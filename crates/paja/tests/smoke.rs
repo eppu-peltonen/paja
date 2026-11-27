@@ -5415,6 +5415,34 @@ fn a_sparse_checkout_lands_when_its_checks_pass() {
 }
 
 #[test]
+fn checks_that_change_the_sparse_checkout_patterns_stop_the_run() {
+    // The patterns decide which tracked files exist in the worktree, so a check that rewrites
+    // them is tampering like a change to git's configuration is.
+    let f = Factory::new(
+        "echo '/*' >> \"$(git rev-parse --git-path info/sparse-checkout)\"\n",
+        "land",
+    );
+    std::fs::create_dir_all(f.repo.join("outside")).unwrap();
+    std::fs::write(f.repo.join("outside/big.txt"), "far away\n").unwrap();
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-q", "-m", "outside"]);
+    git(&f.repo, &["push", "-q", "origin", "main"]);
+    git(&f.repo, &["sparse-checkout", "init", "--cone"]);
+    let (ok, report) = f.run();
+    assert!(!ok, "{report}");
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("git's configuration, hooks or attributes"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr create"));
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "escalated", "{item}");
+}
+
+#[test]
 fn checks_that_change_git_configuration_stop_the_run() {
     // Branch code run by the checks could plant a credential helper for Mestari's own git.
     let f = Factory::new("git config paja.planted yes\n", "land");
