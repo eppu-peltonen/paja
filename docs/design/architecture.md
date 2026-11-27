@@ -436,7 +436,7 @@ recommended.
   `git` have per-subcommand flag lists. Listing a program trusts it: the path checks look only at words that name a
   path (a slash, a leading `.` or a drive letter), so an interpreter such as `python` or `node` can run any code with
   `-c` or `-e`, and a build tool runs whatever the project's scripts say. List a program only when the project
-  accepts that for the roles that get it, and prefer `review` lines sparingly.
+  accepts that for the roles that get it, and use `review` lines sparingly.
 - **Cargo and git flags** come from a list per subcommand, and anything not on it is blocked, so no spelling of an
   option can load other configuration, run a program or reach another file. Cargo runs build, check, test, fmt,
   clippy, run and doc, with plain names for packages, targets, test filters and lints. Git's subcommand comes first
