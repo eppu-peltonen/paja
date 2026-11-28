@@ -9158,13 +9158,14 @@ fn checks_that_change_the_sparse_checkout_patterns_stop_the_run() {
     git(&f.repo, &["sparse-checkout", "init", "--cone"]);
     let (ok, report) = f.run();
     assert!(!ok, "{report}");
+    let error = report["error"].as_str().unwrap();
     assert!(
-        report["error"]
-            .as_str()
-            .unwrap()
-            .contains("git's configuration, hooks or attributes"),
+        error.contains("git's configuration, hooks or attributes"),
         "{report}"
     );
+    // The error names the changed file, so the stop came from the patterns and not another
+    // watched file.
+    assert!(error.contains("sparse-checkout"), "{report}");
     assert!(!f.gh_log().contains("pr create"));
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["status"], "escalated", "{item}");
