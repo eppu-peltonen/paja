@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.3.0
+
+- Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
+  is refused, since Paja puts those on its own issues; give them other labels.
 - Usage pacing is proportionate: Paja no longer stops building on Claude Code's first warning about the weekly
   window. The session (five-hour) window holds builds back from 90% used and a weekly window from 95%
   (`window <percent>` and the new `window weekly <percent>` in `.paja/models`), each until its own reset. A pause an
@@ -27,7 +31,6 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   lane and event. `paja kaava` prints that Kaava summary, and `paja pool status` lists the repository's environments and
   how many items landed in the last 24 hours, and marks each waiting item `outside` (set waiting) or `ready` (waits only
   for a free lane). A lane in a re-review after a fix is now in stage `review`, not `build`.
-
 - `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
   factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its
   next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
@@ -38,10 +41,12 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   remove` deletes such a folder without `--force`. Only a folder with nothing but ignored files left goes this way.
 - Vasara's checks in the sandbox no longer hang when the tests start Paja's sandbox wrapper again (Paja's own smoke
   tests do): the inner wrapper found the git shim instead of the real git, and the shim ran itself forever.
-- Freeing a worktree folder a failed removal left no longer runs `git worktree prune`, which could drop another
-  worktree of the repository whose folder was away for now (an unplugged drive).
-- Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
-  is refused, since Paja puts those on its own issues; give them other labels.
+- Paja Desk has a dark, framed, monospace screen with each lane as a table row, and a matching dark icon. Its Start
+  runs the `paja` it found instead of Desk itself, so the deny-list hook check no longer opens a new Desk window and
+  fails, and no check, shell or git it starts opens a console window. The Held tab is now Needs you, with what it means
+  and what to do, and each item shows the start of its question.
+- A `usage_limit` round keeps Claude Code's raw failed result and error message in the event log, so a real limit hit
+  can be read back later.
 
 ## 0.2.0
 
