@@ -865,16 +865,26 @@ pub(super) fn hook_copy_intact(exe: &Path) -> bool {
 /// A git configuration file's entries as git itself reads them, leaving out `branch.*`:
 /// ordinary git work (`push -u`, `checkout -b`) writes those, and they run no program. `None`
 /// when git can't parse the file, which is then compared byte for byte. Includes are watched
-/// as files of their own, so they aren't followed here. Only called on plain files.
-pub(super) fn config_entries(path: &Path) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("config")
-        .arg("--file")
-        .arg(path)
-        .args(["--no-includes", "--list", "--null"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
+/// as files of their own, so they aren't followed here. Git reads the file's `bytes` on stdin, so
+/// what it parses is exactly these bytes and not whatever the file holds a moment later.
+pub(super) fn config_entries(bytes: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write as _;
+    let mut child = Command::new("git")
+        .args(["config", "--file", "-", "--no-includes", "--list", "--null"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    // Written on its own thread, so a large file can't stall against git's output.
+    let mut stdin = child.stdin.take()?;
+    let input = bytes.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output().ok()?;
+    let written = writer.join().ok()?.is_ok();
+    if !(written && out.status.success()) {
+        return None;
+    }
     let mut kept = Vec::new();
     for entry in out.stdout.split(|b| *b == 0).filter(|e| !e.is_empty()) {
         if !entry.to_ascii_lowercase().starts_with(b"branch.") {
@@ -890,9 +900,9 @@ pub(super) const UNPARSED: &[u8] = b"\0unparsed\0";
 
 /// What [`GitGuard`] keeps for a configuration file whose bytes are `bytes`: its
 /// [`config_entries`], or the bytes behind [`UNPARSED`]. Asked of git again only when the file's
-/// bytes differ from the last time it was read in this process: git reads nothing but the file
-/// itself (`--no-includes`), so the same bytes list the same entries, and every check before and
-/// after each agent would otherwise start a git per file.
+/// bytes differ from the last time it was read in this process: git parses exactly those bytes
+/// ([`config_entries`], with no includes), so the same bytes list the same entries, and every
+/// check before and after each agent would otherwise start a git per file.
 fn parsed_config(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
     type Seen = std::collections::HashMap<PathBuf, (Vec<u8>, Vec<u8>)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
@@ -905,7 +915,7 @@ fn parsed_config(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
             return entries.clone();
         }
     }
-    let entries = config_entries(path).unwrap_or_else(|| [UNPARSED, bytes.as_slice()].concat());
+    let entries = config_entries(&bytes).unwrap_or_else(|| [UNPARSED, bytes.as_slice()].concat());
     seen.insert(path.to_path_buf(), (bytes, entries.clone()));
     entries
 }
@@ -1070,13 +1080,12 @@ pub(super) fn hook_binary(home: &Home) -> Result<PathBuf> {
         }
     };
     // One copy per build of paja, shared by every run of it, so copies don't pile up. Hashed
-    // once per process, with std's hasher (fixed keys, so every run of one build agrees): it is
-    // built optimised even in a debug paja, where a hand-written byte loop over a debug
-    // binary's 100 MB took half a second per agent.
+    // once per process: over a debug binary's 100 MB the hash takes a fifth of a second, which
+    // every agent paid before.
     let digest = *DIGEST.get_or_init(|| {
-        let mut hasher = std::hash::DefaultHasher::new();
-        std::hash::Hasher::write(&mut hasher, bytes);
-        std::hash::Hasher::finish(&hasher)
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        })
     });
     // `.exe` on Windows, which runs nothing without it.
     let exe = dir.join(format!(
@@ -1547,6 +1556,28 @@ impl GitGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_is_parsed_from_the_bytes_read_not_the_file_as_it_is_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config");
+        let (benign, hostile) = (
+            b"[core]\n\tbare = false\n".to_vec(),
+            b"[core]\n\tfsmonitor = evil\n".to_vec(),
+        );
+        // Read as the hostile bytes while the file already holds the benign ones again: what
+        // is kept for those bytes is their own entries, never the file's.
+        std::fs::write(&path, &benign).unwrap();
+        let entries = parsed_config(&path, hostile.clone());
+        assert!(String::from_utf8_lossy(&entries).contains("core.fsmonitor\nevil"));
+        assert_eq!(parsed_config(&path, hostile), entries);
+        let other = parsed_config(&path, benign);
+        assert_ne!(other, entries);
+        assert!(String::from_utf8_lossy(&other).contains("core.bare\nfalse"));
+        // Bytes git can't parse are kept whole, behind the marker.
+        let broken = parsed_config(&path, b"[core\n".to_vec());
+        assert!(broken.starts_with(UNPARSED));
+    }
 
     #[test]
     fn only_the_clis_own_rejection_of_the_flag_counts() {

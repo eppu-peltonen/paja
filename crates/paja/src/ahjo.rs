@@ -694,9 +694,14 @@ pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<Strin
         return Ok(file.clone());
     }
     let file = file_at(repo, &commit, path, &spec)?;
-    seen()
-        .get_or_insert_with(Seen::new)
-        .insert(key, file.clone());
+    let mut kept = seen();
+    let kept = kept.get_or_insert_with(Seen::new);
+    // A long-running process (`run --every`, `mcp`, Paja Desk) reads every new main: only the
+    // latest few hundred files are worth keeping.
+    if kept.len() >= 512 {
+        kept.clear();
+    }
+    kept.insert(key, file.clone());
     Ok(file)
 }
 

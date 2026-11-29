@@ -1049,12 +1049,12 @@ fn a_closed_stdout_ends_paja_with_its_exit_code_not_a_panic() {
     init_repo(&repo);
     for (answer, code) in [("echo '[]'", 0), ("echo 'HTTP 502' >&2; exit 1", 1)] {
         // A slow gh, so stdout is closed before paja writes its report: the pipe is closed
-        // just after paja starts, and paja runs git and two of these before it writes.
+        // just after paja starts, and paja asks gh for the repository first.
         let gh = program(
             tmp.path(),
             &format!("gh-{code}"),
             &format!(
-                "#!/bin/sh\nsleep 0.2\ncase \"$*\" in *nameWithOwner*) echo '{{\"nameWithOwner\": \"acme/app\"}}' ;; *) {answer} ;; esac\n"
+                "#!/bin/sh\ncase \"$*\" in *nameWithOwner*) sleep 1; echo '{{\"nameWithOwner\": \"acme/app\"}}' ;; *) {answer} ;; esac\n"
             ),
         );
         let mut run = paja_command()
