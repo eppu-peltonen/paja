@@ -570,7 +570,8 @@ async function sendAnswer(item, text) {
   for (const b of buttons) b.disabled = true;
   const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
   answering.delete(key);
-  for (const b of buttons) b.disabled = false;
+  // A refresh may have drawn new buttons meanwhile, disabled because the answer was on its way.
+  for (const b of [...buttons, ...byId("panel").querySelectorAll("button.answers")]) b.disabled = false;
   if (result && result.error) {
     // A notice outlives the refresh that may rebuild this item.
     notice(`${key}: error: ${result.error}`);

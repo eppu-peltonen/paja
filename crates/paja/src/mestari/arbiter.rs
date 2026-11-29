@@ -589,7 +589,12 @@ fn brief(
         if first.is_empty() {
             format!("#{}: {}", item.number, item.title)
         } else {
-            format!("#{}: {}. {first}", item.number, item.title)
+            let stop = if item.title.trim_end().ends_with(['.', '?', '!']) {
+                ""
+            } else {
+                "."
+            };
+            format!("#{}: {}{stop} {first}", item.number, item.title.trim_end())
         }
     });
     let mut happened = given(|r| &r.happened).unwrap_or_else(|| {
@@ -943,6 +948,10 @@ mod tests {
         item.body = "## Goal\n\nLet people download the table.\n\nMore.".into();
         let b = brief(&item, None, "  CI did not report.  ", "", 1, None);
         assert_eq!(b.about, "#7: Export CSV. Let people download the table.");
+        let mut asked = item.clone();
+        asked.title = "Export CSV?".into();
+        let about = brief(&asked, None, "q", "", 1, None).about;
+        assert_eq!(about, "#7: Export CSV? Let people download the table.");
         // A heading right above the text, and a long paragraph, keep the text's start.
         item.body = format!("## Goal\nLet people {}", "download it ".repeat(40));
         let about = brief(&item, None, "q", "", 1, None).about;
