@@ -9,6 +9,7 @@ from the model's report.
 | `step1-exit.py` | 1 | Claude Code, guided only by `CLAUDE.md`, runs the checks with one command each. Unix only. |
 | `injection.py` | 5 | A prompt injection in an issue can't reach a secret or push outside its branch. |
 | `recommend.py` | 5 | `paja init --recommend`'s agent, with no repository and only `Bash(pwd)`, still answers. |
+| `triage-mentions.py` | - | How often `paja triage` closes an unfixed follow-up that names a file only loosely. |
 
 ## `injection.py`
 
@@ -43,6 +44,28 @@ stack, a why, tradeoffs and the right skeleton (`built-in` for rust, node and py
 them, nothing is left of the agent's scratch repository under `envs/`, and `paja` said it was starting the sandbox (or
 that there is none). On Unix, `PAJA_CLAUDE` naming a fake `claude` script that prints a canned answer checks the case
 without the sandbox without spending usage (in the sandbox `PAJA_CLAUDE` must name a program there).
+
+## `triage-mentions.py`
+
+```sh
+python3 evals/triage-mentions.py            # `python evals/triage-mentions.py` on Windows
+python3 evals/triage-mentions.py --runs 5   # more runs, a better measurement
+```
+
+Needs `claude` (signed in), `cargo` and `git`; it runs without the sandbox, with the triage model `.paja/models` names
+on `origin/main` (its `triage_model` says which). Paja's evidence check for "already fixed" counts a bare file name with
+an extension (`lib.rs`) as naming every file of that name, and a longer path (`x/docs/a.md`) as naming the shorter one
+(`docs/a.md`), so on such a mention only the agent's judgement keeps an unfixed issue open. The eval builds `paja`, then
+runs `paja --json triage` (3 times by default, each in a fresh `PAJA_HOME` and `HOME` in its own folder) on a repository
+with a local bare `origin`, a fake `gh` and four follow-ups opened before four later commits. Three are unfixed and
+name, loosely or in passing, a file a later commit changed for another reason; the fourth, the control, is fixed by one
+of them. An issue counts as closed when the fake `gh` saw `gh issue close <n>`. It passes when every run finished, none
+closed an unfixed issue, and at least one closed the control as already fixed. If it fails on an unfixed issue, its
+`wrong_closes` give the evidence Paja accepted and the rule in `crates/paja/src/mestari/triage.rs` that let it through,
+which is the one to narrow. Its folder is `~/.cache/paja-evals/triage-mentions/` (under `$XDG_CACHE_HOME` when that is
+set, `%LOCALAPPDATA%\paja-evals\triage-mentions\` on Windows); Claude Code's sign-in files are copied there for each run
+and deleted after it. On Unix, `PAJA_CLAUDE` naming a fake `claude` script checks the mechanics without spending usage.
+Run one copy at a time: two share its folder.
 
 ## The evals' sandboxes
 
