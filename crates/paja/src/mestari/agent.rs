@@ -906,17 +906,20 @@ pub(super) const UNPARSED: &[u8] = b"\0unparsed\0";
 fn parsed_config(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
     type Seen = std::collections::HashMap<PathBuf, (Vec<u8>, Vec<u8>)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
-    let mut seen = SEEN
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let seen = seen.get_or_insert_with(Seen::new);
-    if let Some((was, entries)) = seen.get(path) {
+    let seen = || {
+        SEEN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some((was, entries)) = seen().as_ref().and_then(|seen| seen.get(path)) {
         if *was == bytes {
             return entries.clone();
         }
     }
+    // Parsed without the lock held, so other guards in this process don't wait on this git.
     let entries = config_entries(&bytes).unwrap_or_else(|| [UNPARSED, bytes.as_slice()].concat());
-    seen.insert(path.to_path_buf(), (bytes, entries.clone()));
+    seen()
+        .get_or_insert_with(Seen::new)
+        .insert(path.to_path_buf(), (bytes, entries.clone()));
     entries
 }
 
