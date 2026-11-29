@@ -6727,6 +6727,7 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     )
     .unwrap();
     let late_home = f.tmp.path().join("late-home");
+    std::fs::write(f.tmp.path().join("gh.log"), "").unwrap();
     let (ok, report) = paja_with(&late_home, &f.repo, &["run"], &vars);
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "idle", "{report}");
