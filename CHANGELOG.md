@@ -41,12 +41,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   remove` deletes such a folder without `--force`. Only a folder with nothing but ignored files left goes this way.
 - Vasara's checks in the sandbox no longer hang when the tests start Paja's sandbox wrapper again (Paja's own smoke
   tests do): the inner wrapper found the git shim instead of the real git, and the shim ran itself forever.
-- Paja Desk has a dark, framed, monospace screen with each lane as a table row, and a matching dark icon. Its Start
-  runs the `paja` it found instead of Desk itself, so the deny-list hook check no longer opens a new Desk window and
-  fails, and no check, shell or git it starts opens a console window. The Held tab is now Needs you, with what it means
-  and what to do, and each item shows the start of its question.
-- A `usage_limit` round keeps Claude Code's raw failed result and error message in the event log, so a real limit hit
-  can be read back later.
+- Paja Desk has a dark, framed, monospace screen with each lane as a table row, and a matching dark icon. Its Start runs
+  the `paja` it found instead of Desk itself, so the deny-list hook check no longer opens a new Desk window and fails,
+  and on Windows no check, shell or git it starts opens a console window. The Held tab is now Needs you, with what it
+  means and what to do, and each item shows the start of its question.
+- A `usage_limit` round keeps Claude Code's failed result as Paja read it (`claude_result`) and Paja's error text
+  (`claude_error`) in the event log, and an error round from a Claude Code failure Paja doesn't recognise keeps
+  `claude_result` too, so a real limit hit can be read back later.
 
 ## 0.2.0
 
