@@ -127,7 +127,7 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
         match create_private_dir(dir) {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                win::check_owner_only(dir)
+                win::check_owner_only(dir, win::Allow::OwnerOnly)
             }
             Err(err) => Err(err),
         }
@@ -144,13 +144,29 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// Check, without changing anything, that only this user can enter `dir`: no group or other
-/// permission bits on Unix; on Windows that this user owns it and its ACL is protected and lets
-/// no other account in.
+/// This Windows user's SID as text (`S-1-5-...`), for a command that has to name the account
+/// exactly; None elsewhere, or when Windows can't say.
+pub fn current_user_sid() -> Option<String> {
+    #[cfg(windows)]
+    {
+        win::user_sid_string().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Check, without changing anything, that no other user can enter `dir`: no group or other
+/// permission bits on Unix; on Windows that this user owns it and its ACL lets no account in
+/// but this user, SYSTEM and Administrators, whether set on it or inherited (a folder in the
+/// user's profile has those three). SYSTEM and Administrators can take any folder anyway, so
+/// leaving them out protects nothing. For the factory home; the hook's own folder is held to
+/// [`ensure_private_dir`]'s stricter rule.
 pub fn check_private_dir(dir: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
-        win::check_owner_only(dir)
+        win::check_owner_only(dir, win::Allow::OwnerAndSystem)
     }
     #[cfg(unix)]
     {
@@ -1330,6 +1346,91 @@ mod tests {
         assert!(why.contains("Paja recreates it"), "{why}");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_home_check_lets_system_and_administrators_in_and_nobody_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let icacls = |dir: &Path, args: &[&str]| {
+            let out = Command::new("icacls")
+                .arg(dir)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        // SYSTEM and Administrators, as a folder in the user's profile has them: the home
+        // passes, the hook's folder doesn't.
+        let profile = tmp.path().join("profile");
+        create_private_dir(&profile).unwrap();
+        icacls(
+            &profile,
+            &[
+                "/grant",
+                "*S-1-5-18:(OI)(CI)F",
+                "/grant",
+                "*S-1-5-32-544:(OI)(CI)F",
+            ],
+        );
+        check_private_dir(&profile).unwrap();
+        let why = ensure_private_dir(&profile).unwrap_err().to_string();
+        assert!(why.contains("lets another account in"), "{why}");
+        // Any other account fails both.
+        let shared = tmp.path().join("shared");
+        create_private_dir(&shared).unwrap();
+        icacls(&shared, &["/grant", "*S-1-5-32-545:(R)"]);
+        let why = check_private_dir(&shared).unwrap_err().to_string();
+        assert!(why.contains("lets another account in"), "{why}");
+        assert!(ensure_private_dir(&shared).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_home_check_takes_what_a_profile_folder_inherits_and_nothing_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        let icacls = |dir: &Path, args: &[&str]| {
+            let out = Command::new("icacls")
+                .arg(dir)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        // A parent like a user profile: this user, SYSTEM, Administrators and CREATOR OWNER.
+        // The child is made owner-only (so it is this user's even on an elevated runner) and
+        // then set to inherit, as the default home does.
+        let profile = tmp.path().join("profile");
+        create_private_dir(&profile).unwrap();
+        icacls(
+            &profile,
+            &[
+                "/grant",
+                "*S-1-5-18:(OI)(CI)F",
+                "/grant",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "/grant",
+                "*S-1-3-0:(OI)(CI)(IO)F",
+            ],
+        );
+        let home = profile.join("home");
+        create_private_dir(&home).unwrap();
+        icacls(&home, &["/inheritance:e"]);
+        check_private_dir(&home).unwrap();
+        let why = ensure_private_dir(&home).unwrap_err().to_string();
+        assert!(why.contains("inherits its parent's permissions"), "{why}");
+        // Another account inherited from the parent fails: the parent's entry reaches only
+        // what is made in it, and the child inherits it.
+        let shared = tmp.path().join("shared");
+        create_private_dir(&shared).unwrap();
+        icacls(&shared, &["/grant", "*S-1-5-32-545:(OI)(CI)(IO)R"]);
+        let home = shared.join("home");
+        create_private_dir(&home).unwrap();
+        icacls(&home, &["/inheritance:e"]);
+        let why = check_private_dir(&home).unwrap_err().to_string();
+        assert!(why.contains("lets another account in"), "{why}");
+    }
+
     #[test]
     fn private_dirs_refuse_a_name_that_is_taken() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1413,21 +1514,10 @@ mod win {
     }
 
     /// The current user's SID as text (`S-1-5-...`).
-    fn user_sid_string() -> Result<String> {
+    pub fn user_sid_string() -> Result<String> {
         let user = token_user()?;
-        // SAFETY: `user` holds the TOKEN_USER filled above; ConvertSidToStringSidW allocates
-        // the string, which is freed with LocalFree.
-        unsafe {
-            let sid = (*(user.as_ptr() as *const TOKEN_USER)).User.Sid;
-            let mut text: *mut u16 = std::ptr::null_mut();
-            if ConvertSidToStringSidW(sid, &mut text) == 0 {
-                return Err(Error::last_os_error());
-            }
-            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
-            let out = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
-            LocalFree(text.cast());
-            Ok(out)
-        }
+        // SAFETY: `user` holds the TOKEN_USER filled above, so its SID is valid.
+        unsafe { sid_string((*(user.as_ptr() as *const TOKEN_USER)).User.Sid) }
     }
 
     /// Create `dir` with a protected ACL that gives this user full control, of it and of what
@@ -1466,8 +1556,38 @@ mod win {
         Ok(())
     }
 
-    /// Fail unless this user owns `dir` and its ACL is protected and allows only this user.
-    pub fn check_owner_only(dir: &Path) -> Result<()> {
+    /// Whom [`check_owner_only`] lets into a folder besides its owner.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Allow {
+        /// Nobody: the ACL is protected and allows only this user.
+        OwnerOnly,
+        /// SYSTEM, Administrators and CREATOR OWNER too (each can take the folder anyway, or
+        /// stands for whoever creates something in it), set on the folder or inherited.
+        OwnerAndSystem,
+    }
+
+    /// The accounts [`Allow::OwnerAndSystem`] lets in: SYSTEM, Administrators, CREATOR OWNER.
+    const SYSTEM_SIDS: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-3-0"];
+
+    /// `sid` as text (`S-1-5-...`).
+    ///
+    /// # Safety
+    /// `sid` must point to a valid SID.
+    unsafe fn sid_string(sid: PSID) -> Result<String> {
+        // ConvertSidToStringSidW allocates the string, which is freed with LocalFree.
+        let mut text: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(sid, &mut text) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let out = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        Ok(out)
+    }
+
+    /// Fail unless this user owns `dir` and its ACL allows only this user, and with
+    /// [`Allow::OwnerOnly`] is also protected from inheriting its parent's.
+    pub fn check_owner_only(dir: &Path, allow: Allow) -> Result<()> {
         let user = token_user()?;
         let path = wide(dir.as_os_str());
         let refuse = |why: &str| {
@@ -1506,7 +1626,10 @@ mod win {
                 if GetSecurityDescriptorControl(sd, &mut control, &mut revision) == 0 {
                     return Err(Error::last_os_error());
                 }
-                if control & SE_DACL_PROTECTED == 0 || dacl.is_null() {
+                if dacl.is_null() {
+                    return Err(refuse("lets every account in"));
+                }
+                if allow == Allow::OwnerOnly && control & SE_DACL_PROTECTED == 0 {
                     return Err(refuse("inherits its parent's permissions"));
                 }
                 let mut size = ACL_SIZE_INFORMATION {
@@ -1535,7 +1658,13 @@ mod win {
                         continue;
                     }
                     let sid = std::ptr::addr_of!((*ace).SidStart) as PSID;
-                    if kind != ACCESS_ALLOWED_ACE_TYPE || EqualSid(sid, me) == 0 {
+                    if kind != ACCESS_ALLOWED_ACE_TYPE {
+                        return Err(refuse("lets another account in"));
+                    }
+                    if EqualSid(sid, me) == 0
+                        && (allow == Allow::OwnerOnly
+                            || !SYSTEM_SIDS.contains(&sid_string(sid)?.as_str()))
+                    {
                         return Err(refuse("lets another account in"));
                     }
                 }

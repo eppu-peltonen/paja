@@ -11,6 +11,9 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   older Paja recorded on a warning no longer blocks `paja run`: the next build is judged again by the new rule.
   Install this Paja on every runner before adding a `window weekly` line to `.paja/models`: an older one rejects it.
   A changed share applies from the next hold: one already recorded lasts until its window resets.
+- Windows: Paja Desk's Start no longer refuses the default home folder (`%USERPROFILE%\.paja`). `paja doctor` accepts
+  a home that, like any folder in your profile, lets in only you, SYSTEM and Administrators, and when it does refuse a
+  home its fix names your account by its SID, so the `icacls` commands run as given in PowerShell and in cmd.
 - Talk an escalation through with Mestari before you answer: `paja work discuss N "..."`, the MCP tool `work_discuss`,
   or the talk box in Paja Desk's needs you. Mestari replies from the item, its rounds and its change, and turns a
   direction into the answer for you to confirm (Desk: "Use this answer"). Each message is one short read-only agent
