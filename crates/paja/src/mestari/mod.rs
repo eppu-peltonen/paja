@@ -1260,6 +1260,7 @@ fn run_item(
             ) {
                 let limit = UsageLimit {
                     result: None,
+                    message: None,
                     resets_at: Some(resets_at),
                     nearly: true,
                 };
@@ -2114,6 +2115,10 @@ fn usage_stopped(
             "detail": note,
             "resets_at": limit.resets_at,
             "steps": steps,
+            // Claude Code's failed result and message exactly as it gave them, so the format a
+            // real limit has can be read back from the log (and kept as a test fixture).
+            "claude_result": limit.result,
+            "claude_message": limit.message,
         }),
     )?;
     if again {

@@ -137,6 +137,9 @@ impl std::error::Error for ClaudeFailed {}
 pub(super) struct UsageLimit {
     /// Claude Code's failed result, which still says what the step spent.
     pub(super) result: Option<Value>,
+    /// Claude Code's own message for the failure (its error text), kept with the round so a
+    /// real one can be read back from the log.
+    pub(super) message: Option<String>,
     /// When the window resets, in milliseconds since the epoch, if Claude Code said so.
     pub(super) resets_at: Option<u64>,
     /// Not a stop Claude Code made: the recorded window was nearly used up, so the step was
@@ -153,6 +156,7 @@ pub(super) fn usage_limit(err: &anyhow::Error) -> Option<UsageLimit> {
     };
     limited.then(|| UsageLimit {
         resets_at: reset_time(result.as_ref(), text),
+        message: Some(text.clone()),
         result: result.clone(),
         nearly: false,
     })

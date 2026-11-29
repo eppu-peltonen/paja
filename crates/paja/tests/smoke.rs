@@ -9058,6 +9058,21 @@ fn a_usage_limit_in_a_fresh_build_keeps_the_work_and_waits_for_the_reset() {
     assert_eq!(rounds[0]["data"]["verdict"], "usage_limit", "{rounds:?}");
     assert_eq!(rounds[0]["data"]["resets_at"], resets * 1000, "{rounds:?}");
     assert_eq!(rounds[0]["data"]["steps"][0]["cost_usd"], 0.3, "{rounds:?}");
+    // Claude Code's failed result is kept exactly as it came, with its message, so a real
+    // limit's format can be read back from the log.
+    let kept = &rounds[0]["data"]["claude_result"];
+    assert_eq!(kept["api_error_status"], 429, "{rounds:?}");
+    assert_eq!(
+        kept["result"],
+        format!("Claude usage limit reached|{resets}"),
+        "{rounds:?}"
+    );
+    assert!(
+        rounds[0]["data"]["claude_message"]
+            .as_str()
+            .is_some_and(|m| !m.is_empty()),
+        "{rounds:?}"
+    );
     // Before the reset a second run claims nothing, and says when it can run.
     let calls = f.claude_calls().len();
     let (again, stderr) = f.run_with_stderr();
