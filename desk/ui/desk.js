@@ -548,6 +548,7 @@ function heldDetail(item) {
 // One option of a brief, with a Choose button that sends it as the answer.
 function optionRow(item, option, why) {
   const choose = el("button", { type: "button", className: "answers" }, "Choose");
+  choose.dataset.key = `${item.repo}#${item.number}`;
   choose.disabled = answering.has(`${item.repo}#${item.number}`);
   choose.addEventListener("click", () => sendAnswer(item, option.text));
   const text = [el("span", { className: "grow" }, option.text)];
@@ -570,15 +571,19 @@ async function sendAnswer(item, text) {
   for (const b of buttons) b.disabled = true;
   const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
   answering.delete(key);
-  // A refresh may have drawn new buttons meanwhile, disabled because the answer was on its way.
-  for (const b of [...buttons, ...byId("panel").querySelectorAll("button.answers")]) b.disabled = false;
+  // A refresh may have drawn new buttons meanwhile, disabled because the answer was on its way;
+  // a button of another item whose answer is still on its way stays disabled.
+  for (const b of [...buttons, ...byId("panel").querySelectorAll("button.answers")]) {
+    b.disabled = answering.has(b.dataset.key);
+  }
   if (result && result.error) {
     // A notice outlives the refresh that may rebuild this item.
     notice(`${key}: error: ${result.error}`);
     return false;
   }
   drafts.delete(key);
-  ui.held = null;
+  // Back to the list only if the person is still on this item.
+  if (ui.repo === item.repo && ui.held === item.number) ui.held = null;
   refresh().catch(showError);
   return true;
 }
@@ -589,6 +594,7 @@ function answerForm(item) {
   text.value = drafts.get(key) ?? "";
   text.addEventListener("input", () => drafts.set(key, text.value));
   const send = el("button", { type: "button", className: "answers" }, "Send answer");
+  send.dataset.key = key;
   send.disabled = answering.has(key);
   send.addEventListener("click", () => {
     if (!text.value.trim()) {

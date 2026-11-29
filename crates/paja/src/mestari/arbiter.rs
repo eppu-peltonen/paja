@@ -587,7 +587,7 @@ fn brief(
             .unwrap_or_default();
         let first = lead(&first, ABOUT_CHARS);
         if first.is_empty() {
-            format!("#{}: {}", item.number, item.title)
+            format!("#{}: {}", item.number, item.title.trim_end())
         } else {
             let stop = if item.title.trim_end().ends_with(['.', '?', '!']) {
                 ""
