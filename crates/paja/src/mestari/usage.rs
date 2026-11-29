@@ -255,15 +255,16 @@ pub fn window_nearly_used(
             } else {
                 w.resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
             };
-            let (share, kind) = if session {
-                (shares.session, "session")
+            let (share, kind, line) = if session {
+                (shares.session, "session", "window")
             } else {
-                (shares.weekly, "weekly")
+                (shares.weekly, "weekly", "window weekly")
             };
             (w.used_percent >= f64::from(share)).then(|| WindowHold {
                 resets_at: w.resets_at,
                 why: format!(
-                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%)",
+                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; `{line} \
+                     <percent>` in `.paja/models` on the default branch changes it)",
                     w.used_percent
                 ),
             })
@@ -596,7 +597,8 @@ mod tests {
             .why;
         assert_eq!(
             why,
-            "the weekly usage window is 96% used (Paja stops at 95%)"
+            "the weekly usage window is 96% used (Paja stops at 95%; `window weekly <percent>` in \
+             `.paja/models` on the default branch changes it)"
         );
         // Without a reset time, or with nothing reported, nothing is held back.
         let unknown = step(serde_json::json!({"status": "allowed", "utilization": 0.99}));

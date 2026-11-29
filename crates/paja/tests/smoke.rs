@@ -10109,7 +10109,7 @@ fn a_nearly_used_window_holds_back_the_next_build_but_not_the_review() {
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert_eq!(report["resets_at"], resets * 1000, "{report}");
     assert!(
-        stderr.contains("the session usage window is 93% used (Paja stops at 90%)"),
+        stderr.contains("the session usage window is 93% used (Paja stops at 90%;"),
         "{stderr}"
     );
     assert!(stderr.contains("resumes it from"), "{stderr}");

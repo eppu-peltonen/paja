@@ -491,7 +491,10 @@ when Claude Code stops at the limit), so the item stays active with its worktree
 reset, and stderr says when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item
 to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja held builds back
 on the first warning; its held rounds (no `window_hold`, a detail starting "the usage window is nearly used up") pause
-nothing now, and the next build is judged again by the rule above.
+nothing now, and the next build is judged again by the rule above. A hold with `window_hold` is not judged again: it
+pauses every run (and the pool) until its reset even when `.paja/models` later raises the share, so lanes don't start
+only to hold again. A window with no known name that resets within about five hours of the step is judged on the
+session share even when it is a weekly window near its reset; such a hold lasts at most those five hours.
 
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from

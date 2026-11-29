@@ -293,7 +293,7 @@ impl Pool<'_> {
                 let paused = super::usage_pause(&events, crate::events::now_ms());
                 if let (Some(ms), true) = (paused, said_paused != paused) {
                     progress(&format!(
-                        "Claude Code's usage limit hasn't reset; starting nothing until {}",
+                        "a usage window is used up and hasn't reset; starting nothing until {}",
                         super::format_utc(ms)
                     ));
                 }

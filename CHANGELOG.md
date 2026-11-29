@@ -9,6 +9,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   window. The session (five-hour) window holds builds back from 90% used and a weekly window from 95%
   (`window <percent>` and the new `window weekly <percent>` in `.paja/models`), each until its own reset. A pause an
   older Paja recorded on a warning no longer blocks `paja run`: the next build is judged again by the new rule.
+  Install this Paja on every runner before adding a `window weekly` line to `.paja/models`: an older one rejects it.
+  A changed share applies from the next hold: one already recorded lasts until its window resets.
 - Talk an escalation through with Mestari before you answer: `paja work discuss N "..."`, the MCP tool `work_discuss`,
   or the talk box in Paja Desk's needs you. Mestari replies from the item, its rounds and its change, and turns a
   direction into the answer for you to confirm (Desk: "Use this answer"). Each message is one short read-only agent

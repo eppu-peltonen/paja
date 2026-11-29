@@ -678,10 +678,10 @@ fn run(cli: &Cli) -> Result<()> {
                         match &report {
                             mestari::RunReport::Idle => Some("nothing to do right now"),
                             mestari::RunReport::Paused { .. } => {
-                                Some("Claude Code's usage limit hasn't reset")
+                                Some("a usage window hasn't reset")
                             }
                             mestari::RunReport::UsageLimit { .. } => {
-                                Some("Claude Code's usage limit was hit")
+                                Some("a usage window is used up")
                             }
                             _ => None,
                         }

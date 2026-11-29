@@ -675,8 +675,8 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // The usage window is the account's: before it resets, nothing is claimed or resumed.
     if let Some(resets_at) = usage_pause(&home.events().read_all()?, crate::events::now_ms()) {
         progress(&format!(
-            "Claude Code's usage limit hasn't reset; nothing was started. `paja run` can run \
-             again at {}",
+            "a usage window is used up (Claude Code's limit, or the share `.paja/models` sets) \
+             and hasn't reset; nothing was started. `paja run` can run again at {}",
             format_utc(resets_at)
         ));
         return Ok(RunReport::Paused { resets_at });
@@ -747,8 +747,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         &home.events().read_all()?,
         crate::events::now_ms(),
         config.models.window_shares(),
-    )
-    .map(|hold| hold.resets_at);
+    );
     // Before the claim, so a repository without a workflow never has an item claimed and given
     // back on GitHub at every pass; only when something could be taken, so an idle pass never
     // calls GitHub for it; and before the build, because waiting for CI that will never run
@@ -774,14 +773,13 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         resumed,
     }) = jono::claim_for_run_on(home, &repo, &name, opts.item, nearly.is_none())?
     else {
-        if let Some(resets_at) = nearly {
+        if let Some(WindowHold { resets_at, why }) = nearly {
             let ready = jono::runnable(home, &name)?
                 .iter()
                 .any(|i| wanted(i.number));
             if ready {
                 progress(&format!(
-                    "the usage window is nearly used up, so no new item was started; `paja run` \
-                     can run again at {}",
+                    "{why}, so no new item was started; `paja run` can run again at {}",
                     format_utc(resets_at)
                 ));
                 return Ok(RunReport::Paused { resets_at });
@@ -5246,5 +5244,36 @@ mod tests {
         );
         let bare = super::review_prompt(&item, "base1", "abc123", None, &[], "D", &[], &[]);
         assert!(!bare.contains("noted these findings"), "{bare}");
+    }
+
+    #[test]
+    fn usage_pause_skips_only_a_hold_an_older_paja_made() {
+        let now = 1_000_000;
+        let round = |detail: &str, hold: bool| {
+            let mut data = serde_json::json!({"verdict": "usage_limit", "detail": detail,
+                "resets_at": now + 5});
+            if hold {
+                data["window_hold"] = serde_json::json!(true);
+            }
+            crate::events::Event {
+                v: 1,
+                seq: 1,
+                ts_ms: now,
+                kind: super::EV_ROUND.to_string(),
+                data,
+            }
+        };
+        let old = format!(
+            "{}; it resets at 2026-12-02 22:00 UTC",
+            super::OLD_HOLD_NOTE
+        );
+        assert_eq!(super::usage_pause(&[round(&old, false)], now), None);
+        // A hold with the mark pauses, whatever its text.
+        assert_eq!(super::usage_pause(&[round(&old, true)], now), Some(now + 5));
+        let new = "the weekly usage window is 96% used, so no build was started";
+        assert_eq!(super::usage_pause(&[round(new, true)], now), Some(now + 5));
+        // Claude Code's own stop always pauses.
+        let hit = "Claude Code hit its usage limit; the window resets at 2026-12-02 22:00 UTC";
+        assert_eq!(super::usage_pause(&[round(hit, false)], now), Some(now + 5));
     }
 }

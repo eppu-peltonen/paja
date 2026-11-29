@@ -40,7 +40,8 @@ reset. When a recorded usage window is nearly used up, Mestari starts no build o
 still start. Each of the plan's windows is judged on its own share: the session (five-hour) window from 90% used
 (`window <percent>` in `.paja/models`), a weekly (seven-day) window from 95% (`window weekly <percent>`). Claude Code's
 warning alone holds nothing back, since it comes well before a weekly window is full; a `rejected` status (the limit
-itself) holds until its reset. `paja doctor` warns when none of the
+itself) holds until its reset. A changed share applies from the next hold; one already recorded lasts until its
+window resets. `paja doctor` warns when none of the
 latest five steps reported a window.
 
 ## Watching spend
