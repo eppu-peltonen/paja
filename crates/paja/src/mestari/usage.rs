@@ -468,6 +468,7 @@ mod tests {
         assert_eq!(models.roles["fix"].model, "haiku");
         assert_eq!(models.max_turns["build"], 50);
         assert_eq!(models.window_percent(), 80);
+        assert_eq!(models.window_shares().weekly, 90);
     }
 
     #[test]

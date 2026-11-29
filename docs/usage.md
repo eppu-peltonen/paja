@@ -31,7 +31,7 @@ Paja's own `.paja/models` is the default to compare with: build and fix on sonne
 re-review and the second review on sonnet with medium effort. For a smaller plan, copy
 [`usage-models.example`](./usage-models.example) to `.paja/models` on your default branch. It moves fix, the
 re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn caps and starts no build once 80% of the
-window is used. Expect cheaper items that sometimes need more rounds; if it does, raise the caps.
+session window or 90% of a weekly window is used. Expect cheaper items that sometimes need more rounds; if it does, raise the caps.
 
 ## At a usage limit
 

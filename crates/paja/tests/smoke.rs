@@ -10202,6 +10202,37 @@ fn a_weekly_warning_short_of_its_share_holds_no_build_back() {
 }
 
 #[test]
+fn a_weekly_share_from_main_holds_the_next_build_back() {
+    // `window weekly 80` on main: the same 84% weekly window now holds the next build until the
+    // weekly reset, and the hold names the line that changes it.
+    let f = Factory::new("true\n", "changes");
+    f.on_main(".paja/models", "window weekly 80\n");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    assert_eq!(report["resets_at"], seven * 1000, "{report}");
+    assert!(
+        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; `window weekly"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_hold_an_older_paja_recorded_on_a_warning_pauses_nothing() {
     // An older Paja held builds back on Claude Code's first warning, until the weekly reset days
     // later. Its round is judged again by today's rule, so the queue runs.
