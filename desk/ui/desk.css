@@ -98,7 +98,7 @@ button {
 }
 button.quiet { background: transparent; color: var(--accent); }
 button:disabled { opacity: 0.6; cursor: default; }
-button[hidden] { display: none; }
+[hidden] { display: none !important; }
 #bar button { white-space: nowrap; padding: 1px 8px; }
 label { display: block; margin: 8px 0; }
 input, textarea, select {
