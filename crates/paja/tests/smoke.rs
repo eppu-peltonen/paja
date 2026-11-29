@@ -477,9 +477,15 @@ fn force_does_not_delete_a_worktree_git_still_guards() {
 struct Mcp {
     child: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    /// The server's stdout, line by line, read on a thread of its own so a reply that never
+    /// comes fails the test after [`MCP_REPLY_WITHIN`] instead of hanging it.
+    lines: std::sync::mpsc::Receiver<String>,
     next_id: u64,
 }
+
+/// How long a test waits for one reply from `paja mcp`; the slowest tool call in these tests
+/// takes a few seconds.
+const MCP_REPLY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl Mcp {
     fn start(home: &Path, repo: &Path, env: &[(&str, &Path)]) -> Mcp {
@@ -505,16 +511,46 @@ impl Mcp {
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in stdout.lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
         Mcp {
             stdin: child.stdin.take(),
-            stdout: std::io::BufReader::new(child.stdout.take().unwrap()),
+            lines,
             child,
             next_id: 0,
         }
     }
 
+    /// The server's next line of stdout, failing the test when none comes in time (the server
+    /// is ended then, so it doesn't outlive the test) or the server closed stdout.
+    fn next_line(&mut self, method: &str) -> String {
+        match self.lines.recv_timeout(MCP_REPLY_WITHIN) {
+            Ok(line) => line,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = self.child.kill();
+                panic!(
+                    "paja mcp gave no reply to {method} within {}s; its stderr above says where \
+                     it was",
+                    MCP_REPLY_WITHIN.as_secs()
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("server closed stdout")
+            }
+        }
+    }
+
     fn request(&mut self, method: &str, params: Value) -> Value {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         self.next_id += 1;
         let id = self.next_id;
         let msg =
@@ -524,17 +560,13 @@ impl Mcp {
         if method == "initialize" {
             let note = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
             // The client confirms only after the server's reply, as the protocol asks.
-            let mut line = String::new();
-            self.stdout.read_line(&mut line).unwrap();
+            let line = self.next_line(method);
+            let stdin = self.stdin.as_mut().unwrap();
             writeln!(stdin, "{note}").unwrap();
             return serde_json::from_str(&line).unwrap();
         }
         loop {
-            let mut line = String::new();
-            assert!(
-                self.stdout.read_line(&mut line).unwrap() > 0,
-                "server closed stdout"
-            );
+            let line = self.next_line(method);
             let reply: Value = serde_json::from_str(&line).unwrap();
             if reply["id"] == id {
                 return reply;
@@ -722,6 +754,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_claim",
         "work_set",
         "work_answer",
+        "work_discuss",
         "work_file",
         "doctor",
     ] {
@@ -2553,6 +2586,7 @@ impl Factory {
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
+                 *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -3903,6 +3937,22 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
         ],
     );
     record_env(&home, WORK_5, &repo, &path);
+    // Someone's own worktree of the repository whose folder is away for now (an unplugged
+    // drive): freeing the leftover must not prune it.
+    let away = tmp.path().join("away");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mine",
+            away.to_str().unwrap(),
+        ],
+    );
+    let parked = tmp.path().join("parked-away");
+    std::fs::rename(&away, &parked).unwrap();
     // git removed the worktree, but a build output a program held open stayed behind.
     git(&repo, &["worktree", "remove", path.to_str().unwrap()]);
     std::fs::create_dir_all(path.join("target/debug")).unwrap();
@@ -3924,6 +3974,8 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
     );
     assert!(!path.exists());
     assert!(lost.join("hello.txt").exists());
+    let listed = git_out(&repo, &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains("branch refs/heads/mine"), "{listed}");
     let (_, envs) = paja(&home, &repo, &["env", "list"]);
     assert_eq!(envs.as_array().unwrap().len(), 1, "{envs}");
     // The branch stays, so a reopened item resumes from it.
@@ -7331,6 +7383,302 @@ fn an_arbiter_escalation_reaches_the_person_with_its_own_question() {
         .contains("Which API should the feature use?"));
 }
 
+/// What Mestari says next in a talk: its `structured_output`.
+fn mestari_says(f: &Factory, said: Value) {
+    std::fs::write(
+        f.tmp.path().join("talk.json"),
+        serde_json::json!({
+            "is_error": false, "num_turns": 1, "total_cost_usd": 0.03, "structured_output": said
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// `paja work discuss` with the fake `gh` and `claude`.
+fn discuss(f: &Factory, number: &str, text: &str) -> (bool, Value) {
+    paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "discuss", number, text],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    )
+}
+
+#[test]
+fn talking_an_escalation_through_with_mestari_keeps_the_talk_and_offers_an_answer() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_says(
+        &f,
+        serde_json::json!({
+            "verdict": "escalate",
+            "about": "Item 5 adds a feature file.",
+            "happened": "The reviewer asked which API to call; the issue doesn't say.",
+            "question": "Which API should the feature use?",
+            "options": ["v1", "v2"],
+            "recommended": 2,
+            "recommendation": "v2 is current"
+        }),
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+
+    let arbiter_steps = |f: &Factory| {
+        let (_, usage) = paja(&f.home, &f.repo, &["usage", "--item", "5"]);
+        usage["items"][0]["by_role"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["role"] == "arbiter")
+            .map(|r| r["steps"].as_u64().unwrap())
+            .sum::<u64>()
+    };
+    let before = arbiter_steps(&f);
+
+    // A question gets a reply and no answer.
+    mestari_says(
+        &f,
+        serde_json::json!({"reply": "v2 is what the code calls today."}),
+    );
+    let (ok, talk) = discuss(&f, "5", "Which one does the code use now?");
+    assert!(ok, "{talk}");
+    assert_eq!(talk["reply"], "v2 is what the code calls today.", "{talk}");
+    assert!(talk["answer"].is_null(), "{talk}");
+    assert_eq!(talk["cost_usd"], 0.03, "{talk}");
+
+    // A direction gets the answer Mestari makes of it, and the talk so far is in its prompt.
+    mestari_says(
+        &f,
+        serde_json::json!({"reply": "Then v2 it is.", "answer": "Use the v2 API."}),
+    );
+    let (ok, talk) = discuss(&f, "5", "Go with v2");
+    assert!(ok, "{talk}");
+    assert_eq!(talk["answer"], "Use the v2 API.", "{talk}");
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    // The log is the calls one after another; the last talk is all from its marker on.
+    let last = &args[args.rfind("PAJA-TALK").unwrap()..];
+    for part in [
+        "Which API should the feature use?",
+        "Person: Which one does the code use now?",
+        "Mestari: v2 is what the code calls today.",
+        "Go with v2",
+        "paja/",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Read-only: only reading tools, the read-only git list, and the hook in read-only mode.
+    for part in [
+        "--tools Read,Glob,Grep,Bash ",
+        "--allowedTools Read Glob Grep Bash(git status*) Bash(git diff*) Bash(git log*) \
+         Bash(git show*) Bash(tail *) Bash(head *) Bash(grep *) Bash(wc *) Bash(pwd) --",
+        "--read-only",
+        "--permission-mode auto",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Each message's spend counts with the arbiter's role, once.
+    assert_eq!(arbiter_steps(&f), before + 2);
+
+    // The talk is kept on the item, in order, and its checkout is gone.
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "escalated", "{item}");
+    let kept = item["talk"].as_array().unwrap();
+    assert_eq!(kept.len(), 2, "{item}");
+    assert_eq!(
+        kept[0]["said"], "Which one does the code use now?",
+        "{item}"
+    );
+    assert_eq!(kept[1]["answer"], "Use the v2 API.", "{item}");
+    assert_eq!(events_of(&f, "work.discussed").len(), 2);
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    assert!(
+        !envs.to_string().contains("talk-5"),
+        "the talk's checkout is removed: {envs}"
+    );
+    let shown = paja_command()
+        .args(["work", "show", "5"])
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    for part in [
+        "you: Go with v2",
+        "Mestari: Then v2 it is.",
+        "(answer offered: Use the v2 API.)",
+        "talk it through: paja work discuss 5",
+    ] {
+        assert!(shown.contains(part), "{part} missing from {shown}");
+    }
+
+    // Answering ends the talk with the escalation; a new talk is refused until the next one.
+    let (ok, answered) = paja(
+        &f.home,
+        &f.repo,
+        &["work", "answer", "5", "Use the v2 API."],
+    );
+    assert!(ok, "{answered}");
+    assert!(answered["talk"].is_null(), "{answered}");
+    let (ok, refused) = discuss(&f, "5", "And now?");
+    assert!(!ok, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("not escalated"),
+        "{refused}"
+    );
+    let (ok, empty) = discuss(&f, "5", "  ");
+    assert!(!ok, "{empty}");
+    assert!(
+        empty["error"].as_str().unwrap().contains("say something"),
+        "{empty}"
+    );
+}
+
+#[test]
+fn a_talk_through_the_mcp_door_gives_the_clis_json() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    mestari_says(
+        &f,
+        serde_json::json!({"reply": "Same reply.", "answer": "Do A."}),
+    );
+    let (ok, cli) = discuss(&f, "5", "Do A");
+    assert!(ok, "{cli}");
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, door) = mcp.call(
+        "work_discuss",
+        serde_json::json!({"number": 5, "text": "Do A"}),
+    );
+    assert!(ok, "{door}");
+    assert_eq!(door, cli, "both doors give the same JSON");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["talk"].as_array().unwrap().len(), 2, "{item}");
+}
+
+// Unix only: the wait for the held reply uses the fake's marker file, as the planner's tests do.
+#[cfg(unix)]
+#[test]
+fn one_reply_about_an_item_runs_at_a_time() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    // While Mestari is replying, a second message about the item is refused.
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("talk-hold"), "").unwrap();
+    let first = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "discuss", "5", "Still there?"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(first.id());
+    wait_until(&f, "Mestari's reply running", || {
+        dir.join("talk-alive").exists()
+    });
+    let (ok, second) = discuss(&f, "5", "Hello?");
+    assert!(!ok, "{second}");
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("still answering"),
+        "{second}"
+    );
+    std::fs::remove_file(dir.join("talk-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(first, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["talk"].as_array().unwrap().len(), 1, "{item}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reply_that_returns_after_the_answer_is_not_kept_but_its_spend_is() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("talk-hold"), "").unwrap();
+    let talk = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "discuss", "5", "What now?"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(talk.id());
+    wait_until(&f, "Mestari's reply running", || {
+        dir.join("talk-alive").exists()
+    });
+    let (ok, answered) = paja(&f.home, &f.repo, &["work", "answer", "5", "Use v1"]);
+    assert!(ok, "{answered}");
+    std::fs::remove_file(dir.join("talk-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(talk, std::time::Duration::from_secs(30));
+    assert!(!output.status.success());
+    let said: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        said["error"].as_str().unwrap().contains("isn't kept"),
+        "{said}"
+    );
+    let discussed = events_of(&f, "work.discussed");
+    assert_eq!(discussed.len(), 1, "{discussed:?}");
+    assert_eq!(discussed[0]["data"]["failed"], true, "{discussed:?}");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(item["talk"].is_null(), "{item}");
+}
+
+#[test]
+fn a_talk_without_a_reply_says_so_and_keeps_nothing() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    mestari_says(&f, serde_json::json!({"reply": "  "}));
+    let (ok, talk) = discuss(&f, "5", "What happened?");
+    assert!(!ok, "{talk}");
+    assert!(
+        talk["error"].as_str().unwrap().contains("no reply"),
+        "{talk}"
+    );
+    // Its spend is kept, and it joins no talk.
+    let discussed = events_of(&f, "work.discussed");
+    assert_eq!(discussed.len(), 1, "{discussed:?}");
+    assert_eq!(discussed[0]["data"]["failed"], true, "{discussed:?}");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(item["talk"].is_null(), "{item}");
+}
+
 #[test]
 fn the_arbiter_is_overruled_when_its_answer_would_weaken_a_check() {
     let f = Factory::new("true\n", "escalate");
@@ -9779,7 +10127,10 @@ fn a_nearly_used_window_holds_back_the_next_build_but_not_the_review() {
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert_eq!(report["resets_at"], resets * 1000, "{report}");
-    assert!(stderr.contains("nearly used up"), "{stderr}");
+    assert!(
+        stderr.contains("the session usage window is 93% used (Paja stops at 90%;"),
+        "{stderr}"
+    );
     assert!(stderr.contains("resumes it from"), "{stderr}");
     // The item stays active with its worktree; the one build was reviewed, and no fix started.
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
@@ -9838,6 +10189,109 @@ fn a_window_in_a_real_stream_reaches_the_recorded_step() {
 }
 
 #[test]
+fn a_weekly_warning_short_of_its_share_holds_no_build_back() {
+    // Claude Code warns of the seven-day window long before it is full. At 84% used, with a
+    // fresh session window, the next round's build still starts.
+    let f = Factory::new("true\n", "changes");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_ne!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    assert!(!stderr.contains("no build was started"), "{stderr}");
+    let rounds = round_events(&f);
+    assert!(rounds.len() >= 2, "a second round was built: {rounds:?}");
+    // Each window is kept on the step, with its own share and reset time.
+    let windows = &rounds[0]["data"]["steps"][0]["windows"];
+    assert_eq!(windows["seven_day"]["resets_at"], seven * 1000, "{windows}");
+    assert_eq!(windows["five_hour"]["resets_at"], five * 1000, "{windows}");
+}
+
+#[test]
+fn a_weekly_share_from_main_holds_the_next_build_back() {
+    // `window weekly 80` on main: the same 84% weekly window now holds the next build until the
+    // weekly reset, and the hold names the line that changes it.
+    let f = Factory::new("true\n", "changes");
+    f.on_main(".paja/models", "window weekly 80\n");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    assert_eq!(report["resets_at"], seven * 1000, "{report}");
+    assert!(
+        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; `window weekly"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_hold_an_older_paja_recorded_on_a_warning_pauses_nothing() {
+    // An older Paja held builds back on Claude Code's first warning, until the weekly reset days
+    // later. Its round is judged again by today's rule, so the queue runs.
+    let f = Factory::new("true\n", "land");
+    std::fs::create_dir_all(&f.home).unwrap();
+    let log = f.home.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| e["seq"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let seven = epoch_secs_in(3 * 24 * 3600) * 1000;
+    let now = epoch_secs_in(0) * 1000;
+    let round = |seq: u64, verdict: &str, detail: String, step: Value| {
+        json!({"v": 1, "seq": seq, "ts_ms": now, "kind": "run.round", "data": {
+            "repo": "elsewhere/other", "number": 99, "round": 1, "verdict": verdict,
+            "detail": detail, "steps": [step], "resets_at":
+                if verdict == "usage_limit" { json!(seven) } else { Value::Null }}})
+    };
+    let warned = json!({"step": "build", "window_status": "allowed_warning",
+        "window_used_percent": 83.0, "window_resets_at": seven});
+    let held = format!(
+        "the usage window is nearly used up, so no build was started; it resets at {seven}"
+    );
+    let lines = [
+        round(last + 1, "checks_failed", "failed".into(), warned),
+        round(last + 2, "usage_limit", held, json!({"step": "build"})),
+    ];
+    let mut text = text;
+    for line in lines {
+        text.push_str(&format!("{line}\n"));
+    }
+    std::fs::write(&log, text).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+}
+
+#[test]
 fn a_nearly_used_seven_day_window_holds_back_the_next_build_until_it_resets() {
     // The shape a current Claude Code prints: no top-level utilization, each window's share
     // under `unifiedWindows`. The five-hour limit binds and is allowed, but the seven-day window
@@ -9871,6 +10325,11 @@ fn a_nearly_used_seven_day_window_holds_back_the_next_build_until_it_resets() {
     let (again, stderr) = f.run_with_stderr();
     assert_eq!(again["outcome"], "paused", "{again}\n{stderr}");
     assert_eq!(again["resets_at"], seven * 1000, "{again}");
+    // The pause line names the window that holds it.
+    assert!(
+        stderr.contains("the weekly usage window is 95% used"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -14217,6 +14676,12 @@ fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
     assert_eq!(events_of(&f, "pool.admitted").len(), admitted);
     assert!(events_of(&f, "pool.planning").is_empty());
     assert_eq!(f.claude_calls().len(), calls, "no agent started");
+    // The pause line says what holds it.
+    let said = std::fs::read_to_string(dir.join("pool.err")).unwrap_or_default();
+    assert!(
+        said.contains(": Claude Code's usage limit was hit"),
+        "{said}"
+    );
 }
 
 /// The pool says how to stop it now; its lanes, which read `stop` from the pool, only say they

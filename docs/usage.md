@@ -31,15 +31,19 @@ Paja's own `.paja/models` is the default to compare with: build and fix on sonne
 re-review and the second review on sonnet with medium effort. For a smaller plan, copy
 [`usage-models.example`](./usage-models.example) to `.paja/models` on your default branch. It moves fix, the
 re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn caps and starts no build once 80% of the
-window is used. Expect cheaper items that sometimes need more rounds; if it does, raise the caps.
+session window or 90% of a weekly window is used. Expect cheaper items that sometimes need more rounds; if it does,
+raise the caps.
 
 ## At a usage limit
 
 When a step stops because the plan's usage limit is reached, the run stops, keeps the work and resumes after the
-reset. When the recorded usage window is nearly used up (90% by default, `window <percent>` in `.paja/models`),
-Mestari starts no build or claim until the reset; reviews still start. The used share is the fullest of the plan's
-windows (five-hour, seven-day), and while Claude Code warns, the one it warns of. `paja doctor` warns when none of the
-latest five steps reported a window.
+reset. When a recorded usage window is nearly used up, Mestari starts no build or claim until that window resets; the
+review of a change already built still runs in that round, and later passes start nothing until the reset. Each of the
+plan's windows is judged on its own share: the session (five-hour) window from 90% used (`window <percent>` in
+`.paja/models`), a weekly (seven-day) window from 95% (`window weekly <percent>`). Claude Code's warning alone holds
+nothing back, since it comes well before a weekly window is full; a `rejected` status (the limit itself) holds until
+its reset. A changed share applies from the next hold; one already recorded lasts until its window resets. `paja
+doctor` warns when none of the latest five steps reported a window.
 
 ## Watching spend
 

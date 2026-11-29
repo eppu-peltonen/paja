@@ -143,8 +143,8 @@ pub(super) struct UsageLimit {
     /// When the window resets, in milliseconds since the epoch, if Claude Code said so.
     pub(super) resets_at: Option<u64>,
     /// Not a stop Claude Code made: the recorded window was nearly used up, so the step was
-    /// never started.
-    pub(super) nearly: bool,
+    /// never started. Says which window, for the person.
+    pub(super) nearly: Option<String>,
 }
 
 /// The result Claude Code printed for the failure behind `err`, as Paja read it (the stream folded
@@ -166,7 +166,7 @@ pub(super) fn usage_limit(err: &anyhow::Error) -> Option<UsageLimit> {
         resets_at: reset_time(result.as_ref(), text),
         error: Some(text.clone()),
         result: result.clone(),
-        nearly: false,
+        nearly: None,
     })
 }
 
@@ -689,20 +689,13 @@ pub(super) fn put_back(env: &Env, to: &str) -> Result<()> {
 /// Put the environment's own branch back at `to` and drop every file made since, ignored
 /// ones included, even if the agent switched branches.
 pub(super) fn discard(env: &Env, to: &str) -> Result<()> {
-    for args in [
-        &["checkout", "-q", "-f", "-B", &env.branch, to][..],
-        &["clean", "-q", "-f", "-d", "-x"],
-    ] {
-        let status = git_command()
-            .arg("-C")
-            .arg(&env.path)
-            .args(args)
-            .status()
-            .context("running git")?;
-        if !status.success() {
-            bail!("`git {}` failed in {}", args.join(" "), env.path.display());
-        }
-    }
+    // Through `git()`, whose output is captured: `paja mcp`'s stdout is the MCP protocol, and
+    // an error then says what git said.
+    git(
+        &env.path,
+        &["checkout", "-q", "-f", "-B", env.branch.as_str(), to],
+    )?;
+    git(&env.path, &["clean", "-q", "-f", "-d", "-x"])?;
     Ok(())
 }
 

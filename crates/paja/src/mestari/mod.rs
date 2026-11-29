@@ -30,6 +30,7 @@ mod progress;
 mod triage;
 mod usage;
 
+pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
@@ -228,8 +229,11 @@ pub struct Models {
     pub fallback: Option<String>,
     /// `max-turns <role> <n>` lines: the most turns one session of the role may take.
     pub max_turns: std::collections::BTreeMap<String, u32>,
-    /// `window <percent>`: the share of the usage window that counts as nearly used up.
+    /// `window <percent>`: the share of the session (five-hour) usage window that counts as
+    /// nearly used up.
     pub window: Option<u32>,
+    /// `window weekly <percent>`: the same for a weekly (seven-day) window.
+    pub window_weekly: Option<u32>,
     /// The roles of the lines skipped because this Paja doesn't know them, each once, in file
     /// order, so `paja doctor` can show them where an unattended runner's stderr would not.
     pub skipped: Vec<String>,
@@ -243,9 +247,19 @@ impl Models {
         }
     }
 
-    /// The used share of the usage window, in percent, from which Mestari starts no build.
+    /// The used share of the session usage window, in percent, from which Mestari starts no
+    /// build.
     pub fn window_percent(&self) -> u32 {
         self.window.unwrap_or(90)
+    }
+
+    /// The used shares of the session and weekly usage windows from which Mestari starts no
+    /// build: 90% and 95% unless `.paja/models` says otherwise.
+    pub fn window_shares(&self) -> WindowShares {
+        WindowShares {
+            session: self.window_percent(),
+            weekly: self.window_weekly.unwrap_or(95),
+        }
     }
 
     /// Read the file's text. `#` starts a comment line. A line naming a role this Paja doesn't
@@ -306,15 +320,32 @@ impl Models {
                 continue;
             }
             if role == "window" {
-                let [Ok(percent)] = rest.iter().map(|n| n.parse::<u32>()).collect::<Vec<_>>()[..]
-                else {
-                    bail!("{}: write it as `window <percent>`", at());
+                let (weekly, number) = match rest {
+                    [number] => (false, number),
+                    ["weekly", number] => (true, number),
+                    _ => bail!(
+                        "{}: write it as `window <percent>` (the session window) or `window \
+                         weekly <percent>`",
+                        at()
+                    ),
+                };
+                let Ok(percent) = number.parse::<u32>() else {
+                    bail!(
+                        "{}: write it as `window <percent>` (the session window) or `window \
+                         weekly <percent>`",
+                        at()
+                    );
                 };
                 if !(1..=100).contains(&percent) {
                     bail!("{}: the window share must be from 1 to 100 percent", at());
                 }
-                if models.window.replace(percent).is_some() {
-                    bail!("{}: `window` is named twice; keep one line", at());
+                let (slot, line) = if weekly {
+                    (&mut models.window_weekly, "window weekly")
+                } else {
+                    (&mut models.window, "window")
+                };
+                if slot.replace(percent).is_some() {
+                    bail!("{}: `{line}` is named twice; keep one line", at());
                 }
                 continue;
             }
@@ -642,10 +673,12 @@ pub fn run_once(home: &Home, opts: RunOptions<'_>) -> Result<Pass> {
 /// [`run_once`]'s pass, which sets `sandbox` once it has started one.
 fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<RunReport> {
     // The usage window is the account's: before it resets, nothing is claimed or resumed.
-    if let Some(resets_at) = usage_pause(&home.events().read_all()?, crate::events::now_ms()) {
+    if let Some((resets_at, why)) =
+        usage_pause_why(&home.events().read_all()?, crate::events::now_ms())
+    {
         progress(&format!(
-            "Claude Code's usage limit hasn't reset; nothing was started. `paja run` can run \
-             again at {}",
+            "nothing was started until a usage window resets: {why}. `paja run` can run again \
+             at {}",
             format_utc(resets_at)
         ));
         return Ok(RunReport::Paused { resets_at });
@@ -715,7 +748,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     let nearly = window_nearly_used(
         &home.events().read_all()?,
         crate::events::now_ms(),
-        config.models.window_percent(),
+        config.models.window_shares(),
     );
     // Before the claim, so a repository without a workflow never has an item claimed and given
     // back on GitHub at every pass; only when something could be taken, so an idle pass never
@@ -742,14 +775,13 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         resumed,
     }) = jono::claim_for_run_on(home, &repo, &name, opts.item, nearly.is_none())?
     else {
-        if let Some(resets_at) = nearly {
+        if let Some(WindowHold { resets_at, why }) = nearly {
             let ready = jono::runnable(home, &name)?
                 .iter()
                 .any(|i| wanted(i.number));
             if ready {
                 progress(&format!(
-                    "the usage window is nearly used up, so no new item was started; `paja run` \
-                     can run again at {}",
+                    "{why}, so no new item was started; `paja run` can run again at {}",
                     format_utc(resets_at)
                 ));
                 return Ok(RunReport::Paused { resets_at });
@@ -1297,16 +1329,16 @@ fn run_item(
         // A build the window can't finish buys nothing: keep the work and wait for the reset.
         // Reviews still start, so a built change isn't left unreviewed for a whole window.
         if !skip_build {
-            if let Some(resets_at) = window_nearly_used(
+            if let Some(hold) = window_nearly_used(
                 &home.events().read_all()?,
                 crate::events::now_ms(),
-                models.window_percent(),
+                models.window_shares(),
             ) {
                 let limit = UsageLimit {
                     result: None,
                     error: None,
-                    resets_at: Some(resets_at),
-                    nearly: true,
+                    resets_at: Some(hold.resets_at),
+                    nearly: Some(hold.why),
                 };
                 return usage_stopped(home, repo, item, round, &limit, steps);
             }
@@ -2117,15 +2149,39 @@ fn run_item(
     settle(&scene, &question, &feedback, "", MAX_ROUNDS)
 }
 
+/// The note an older Paja gave a round its "nearly used up" check stopped. Such a round was
+/// judged by a rule that held builds back on Claude Code's first warning, for days on a weekly
+/// window, so it no longer pauses anything: the check is made again, by today's rule, before
+/// the next build.
+const OLD_HOLD_NOTE: &str = "the usage window is nearly used up, so no build was started";
+
 /// The latest reset time any usage-limit stop recorded, in milliseconds since the epoch, when it
 /// is still ahead of `now_ms`. The window is the account's, so it holds every item and repository.
 pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> {
+    usage_pause_why(events, now_ms).map(|(resets, _)| resets)
+}
+
+/// [`usage_pause`], with what holds the runs back, for the person: the window and share of a
+/// hold Mestari made, or Claude Code's own limit.
+pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(u64, String)> {
     events
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
-        .filter_map(|e| e.data["resets_at"].as_u64())
-        .max()
-        .filter(|&resets| resets > now_ms)
+        .filter(|e| {
+            e.data["window_hold"] == true
+                || !e.data["detail"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
+        })
+        .filter_map(|e| Some((e.data["resets_at"].as_u64()?, e)))
+        .max_by_key(|(resets, _)| *resets)
+        .filter(|(resets, _)| *resets > now_ms)
+        .map(|(resets, e)| {
+            let why = e.data["window_why"]
+                .as_str()
+                .unwrap_or("Claude Code's usage limit was hit");
+            (resets, why.to_string())
+        })
 }
 
 /// Whether the item's last round, since it was queued, claimed or answered, already stopped on
@@ -2160,19 +2216,24 @@ fn usage_stopped(
 ) -> Result<RunReport> {
     let again = limit.resets_at.is_none()
         && limit_without_reset(&home.events().read_all()?, &item.repo, item.number);
-    let note = match limit.resets_at {
-        Some(ms) if limit.nearly => format!(
-            "the usage window is nearly used up, so no build was started; it resets at {}",
+    let note = match (limit.resets_at, &limit.nearly) {
+        (Some(ms), Some(why)) => format!(
+            "{why}, so no build was started; it resets at {}",
             format_utc(ms)
         ),
-        Some(ms) => format!(
+        (Some(ms), None) => format!(
             "Claude Code hit its usage limit; the window resets at {}",
             format_utc(ms)
         ),
-        None => "Claude Code hit its usage limit and gave no reset time".to_string(),
+        (None, _) => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
     let mut data = round_data(item, round, "usage_limit", &note, steps);
     data["resets_at"] = json!(limit.resets_at);
+    // A hold Paja made itself, before any step: see `usage_pause`.
+    if let Some(why) = &limit.nearly {
+        data["window_hold"] = json!(true);
+        data["window_why"] = json!(why);
+    }
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
     data["claude_result"] = json!(limit.result.as_ref().map(kept_result));
@@ -3977,6 +4038,7 @@ mod tests {
             priority: crate::jono::Priority::Work,
             claim: None,
             brief: None,
+            talk: Vec::new(),
         }
     }
 
@@ -4606,6 +4668,7 @@ mod tests {
             priority: Default::default(),
             claim: None,
             brief: None,
+            talk: Vec::new(),
         };
         let checks: Vec<String> = ["cargo fmt --all --check", "cargo test"]
             .map(String::from)
@@ -4862,6 +4925,7 @@ mod tests {
             priority: Default::default(),
             claim: None,
             brief: None,
+            talk: Vec::new(),
         };
         let review = super::review_prompt(
             &item,
@@ -5181,6 +5245,7 @@ mod tests {
             priority: Default::default(),
             claim: None,
             brief: None,
+            talk: Vec::new(),
         };
         let noted = [Finding {
             kind: FindingKind::Outside,
@@ -5194,5 +5259,47 @@ mod tests {
         );
         let bare = super::review_prompt(&item, "base1", "abc123", None, &[], "D", &[], &[]);
         assert!(!bare.contains("noted these findings"), "{bare}");
+    }
+
+    #[test]
+    fn usage_pause_skips_only_a_hold_an_older_paja_made() {
+        let now = 1_000_000;
+        let round = |detail: &str, hold: bool| {
+            let mut data = serde_json::json!({"verdict": "usage_limit", "detail": detail,
+                "resets_at": now + 5});
+            if hold {
+                data["window_hold"] = serde_json::json!(true);
+            }
+            crate::events::Event {
+                v: 1,
+                seq: 1,
+                ts_ms: now,
+                kind: super::EV_ROUND.to_string(),
+                data,
+            }
+        };
+        let old = format!(
+            "{}; it resets at 2026-12-02 22:00 UTC",
+            super::OLD_HOLD_NOTE
+        );
+        assert_eq!(super::usage_pause(&[round(&old, false)], now), None);
+        // A hold with the mark pauses, whatever its text.
+        assert_eq!(super::usage_pause(&[round(&old, true)], now), Some(now + 5));
+        let new = "the weekly usage window is 96% used, so no build was started";
+        assert_eq!(super::usage_pause(&[round(new, true)], now), Some(now + 5));
+        // Claude Code's own stop always pauses.
+        let hit = "Claude Code hit its usage limit; the window resets at 2026-12-02 22:00 UTC";
+        assert_eq!(super::usage_pause(&[round(hit, false)], now), Some(now + 5));
+        // The pause says what holds it: the hold's window, or Claude Code's limit.
+        let mut held = round(new, true);
+        held.data["window_why"] = serde_json::json!("the weekly usage window is 96% used");
+        assert_eq!(
+            super::usage_pause_why(&[held], now),
+            Some((now + 5, "the weekly usage window is 96% used".to_string()))
+        );
+        assert_eq!(
+            super::usage_pause_why(&[round(hit, false)], now),
+            Some((now + 5, "Claude Code's usage limit was hit".to_string()))
+        );
     }
 }

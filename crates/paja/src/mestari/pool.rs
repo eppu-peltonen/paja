@@ -300,11 +300,12 @@ impl Pool<'_> {
                 let target = target_lanes(&events, self.name).unwrap_or(self.opts.lanes);
                 let free = (target as usize).saturating_sub(self.lanes.len());
                 // The usage window is the account's: until it resets, no lane or planner starts.
-                let paused = super::usage_pause(&events, crate::events::now_ms());
-                if let (Some(ms), true) = (paused, said_paused != paused) {
+                let pause = super::usage_pause_why(&events, crate::events::now_ms());
+                let paused = pause.as_ref().map(|(ms, _)| *ms);
+                if let (Some((ms, why)), true) = (&pause, said_paused != paused) {
                     progress(&format!(
-                        "Claude Code's usage limit hasn't reset; starting nothing until {}",
-                        super::format_utc(ms)
+                        "starting nothing until {}: {why}",
+                        super::format_utc(*ms)
                     ));
                 }
                 said_paused = paused;
@@ -1383,7 +1384,7 @@ pub struct PoolStatus {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PoolEnv {
     pub name: String,
-    /// `work`, `plan` or `triage`.
+    /// `work`, `plan`, `talk` (Mestari replying to the person about an item) or `triage`.
     pub kind: String,
     /// The item it is for; None for triage.
     pub number: Option<u64>,
@@ -1393,7 +1394,7 @@ pub struct PoolEnv {
 }
 
 /// The environments of `repo` among `envs`: those whose name is the one Paja gives `repo`'s
-/// work, plan or triage environment, oldest first.
+/// work, plan, talk or triage environment, oldest first.
 fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Vec<PoolEnv> {
     let mut mine: Vec<PoolEnv> = envs
         .into_iter()
@@ -1403,7 +1404,7 @@ fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Ve
             } else {
                 let (head, n) = env.name.rsplit_once('-')?;
                 let n: u64 = n.parse().ok()?;
-                let kind = ["work", "plan"]
+                let kind = ["work", "plan", "talk"]
                     .into_iter()
                     .find(|k| head.ends_with(&format!("-{k}")))?;
                 (kind, Some(n))
@@ -3130,7 +3131,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_envs_are_its_work_plan_and_triage_ones_only() {
+    fn a_repositorys_envs_are_its_work_plan_talk_and_triage_ones_only() {
         let env = |name: String, created_ms: u64| crate::ahjo::Env {
             name,
             repo: std::path::PathBuf::from("/r"),
@@ -3145,6 +3146,7 @@ mod tests {
             env(jono::env_name_for("acme/app", "work-7"), 2),
             env(jono::env_name_for("acme/app", "triage"), 3),
             env(jono::env_name_for("acme/app", "plan-9"), 1),
+            env(jono::env_name_for("acme/app", "talk-5"), 4),
             env(jono::env_name_for("acme/site", "work-7"), 0),
             env("demo".into(), 0),
         ];
@@ -3157,7 +3159,8 @@ mod tests {
             [
                 ("plan".to_string(), Some(9)),
                 ("work".to_string(), Some(7)),
-                ("triage".to_string(), None)
+                ("triage".to_string(), None),
+                ("talk".to_string(), Some(5))
             ]
         );
     }

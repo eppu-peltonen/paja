@@ -300,6 +300,16 @@ enum WorkCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Talk an escalated item's question through with Mestari: ask about it, or say what Paja
+    /// should do and Mestari turns it into an answer for you to confirm with `work answer`.
+    Discuss {
+        number: u64,
+        /// A question about the item, or what Paja should do.
+        text: String,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// File a new GitHub issue with the work label (uses `gh`); the next sync queues it.
     File {
         #[arg(long)]
@@ -668,10 +678,10 @@ fn run(cli: &Cli) -> Result<()> {
                         match &report {
                             mestari::RunReport::Idle => Some("nothing to do right now"),
                             mestari::RunReport::Paused { .. } => {
-                                Some("Claude Code's usage limit hasn't reset")
+                                Some("a usage window hasn't reset")
                             }
                             mestari::RunReport::UsageLimit { .. } => {
-                                Some("Claude Code's usage limit was hit")
+                                Some("a usage window is used up")
                             }
                             _ => None,
                         }
@@ -829,6 +839,10 @@ fn run(cli: &Cli) -> Result<()> {
             WorkCommand::Answer { number, text, repo } => {
                 let item = jono::answer(&home, &std::path::absolute(repo)?, *number, text)?;
                 emit(cli, serde_json::to_value(&item)?, || describe_item(&item));
+            }
+            WorkCommand::Discuss { number, text, repo } => {
+                let talk = mestari::discuss(&home, &std::path::absolute(repo)?, *number, text)?;
+                emit(cli, serde_json::to_value(&talk)?, || describe_talk(&talk));
             }
             WorkCommand::File { title, body, repo } => {
                 let filed = jono::file(&home, &std::path::absolute(repo)?, title, body)?;
@@ -1038,7 +1052,7 @@ fn describe_run(report: &mestari::RunReport) -> String {
             None => format!("usage limit; #{number} resumes on the next `paja run`"),
         },
         mestari::RunReport::Paused { resets_at } => format!(
-            "usage limit not reset; `paja run` can run again at {}",
+            "a usage window hasn't reset; `paja run` can run again at {}",
             mestari::format_utc(*resets_at)
         ),
     }
@@ -1167,6 +1181,36 @@ fn describe_live(run: &serde_json::Value) -> Option<String> {
     Some(line)
 }
 
+/// `answer` as an argument to type after `paja work answer N`: in single quotes, which keep the
+/// text as it is in sh and in PowerShell alike, unless it holds one (PowerShell takes curly ones
+/// for it too), a line break, or starts like a flag; then a placeholder.
+fn confirm_arg(answer: &str) -> String {
+    let quoting = [
+        '\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\n', '\r',
+    ];
+    if answer.contains(quoting) || answer.starts_with('-') {
+        "\"<the answer>\"".to_string()
+    } else {
+        format!("'{answer}'")
+    }
+}
+
+fn describe_talk(talk: &mestari::Discussion) -> String {
+    let mut text = format!("Mestari: {}", talk.reply);
+    if let Some(answer) = &talk.answer {
+        text.push_str(&format!("\n\nThe answer, to send: {answer}"));
+        text.push_str(&format!(
+            "\n  confirm: paja work answer {} {}",
+            talk.number,
+            confirm_arg(answer)
+        ));
+    }
+    if let Some(cost) = talk.cost_usd {
+        text.push_str(&format!("\n  (cost ${cost:.2})"));
+    }
+    text
+}
+
 fn describe_item(item: &jono::WorkItem) -> String {
     let mut line = format!(
         "#{}\t{}{}\t{}",
@@ -1208,6 +1252,20 @@ fn describe_item(item: &jono::WorkItem) -> String {
         line.push_str(&brief.describe());
     }
     if item.status == jono::Status::Escalated {
+        for talk in &item.talk {
+            line.push_str(&format!(
+                "\n  you: {}\n  Mestari: {}",
+                talk.said.trim().replace('\n', "\n    "),
+                talk.reply.trim().replace('\n', "\n    ")
+            ));
+            if let Some(answer) = &talk.answer {
+                line.push_str(&format!("\n    (answer offered: {answer})"));
+            }
+        }
+        line.push_str(&format!(
+            "\n  talk it through: paja work discuss {} \"<question or direction>\"",
+            item.number
+        ));
         line.push_str(&format!(
             "\n  answer: paja work answer {} \"<your answer>\"",
             item.number
@@ -1226,4 +1284,15 @@ fn describe(env: &Env) -> String {
         env.port_base,
         env.port_base + env.port_count - 1
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_confirm_argument_is_quoted_only_where_quotes_hold() {
+        assert_eq!(super::confirm_arg("Use v2"), "'Use v2'");
+        for odd in ["don't", "don\u{2019}t", "a\rb", "a\nb", "-x"] {
+            assert_eq!(super::confirm_arg(odd), "\"<the answer>\"", "{odd:?}");
+        }
+    }
 }

@@ -89,9 +89,11 @@ environment's branch or git can't read its HEAD, or when git refuses: uncommitte
 worktree or submodules. A folder git already removed as a worktree but couldn't empty (on Windows, a build output a
 running program held open) is deleted and freed instead of kept when it holds no `.git`, git no longer lists it and
 every entry left in it is ignored by the repository's ignore rules; `paja env remove` deletes such a folder the same
-way, without `--force`. A worktree that only lost its `.git` still holds its sources, so it is kept. One removed
-meanwhile by another sync or `paja env remove` is in neither list. Ignored files, such as build output or a local
-`.env`, go with the worktree. `paja run` prints what its sync freed and kept on stderr.
+way, without `--force`. Neither prunes: git already forgot that worktree, and a prune would also drop every other
+worktree of the repository whose folder is away for now. A worktree that only lost its `.git` still holds its sources,
+so it is kept, and so is a leftover where git stopped before a tracked file. One removed meanwhile by another sync or
+`paja env remove` is in neither list. Ignored files, such as build output or a local `.env`, go with the worktree.
+`paja run` prints what its sync freed and kept on stderr.
 `paja work list|show|next|claim|answer|set`, `paja run` and the matching MCP tools act on the repository of the checkout
 they run in (`--repo`, default the current directory); `paja work list --all` lists every repository's items, each with
 its `repo`, and works outside a checkout unless the log still holds events from before items carried a repository and no
@@ -171,6 +173,10 @@ way an escalated item is queued again with its answer. Setting it `active` or `w
 works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
+read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
+answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
+[landing](./landing.md)).
 `paja work set <issue> waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
 factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
 it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
@@ -219,8 +225,8 @@ run that stops on an error removes the environment it used, but a `work-<issue>`
 changes, since an older release's park may have kept the builder's edits there; one that belongs to another repository
 is never taken, and a hashed name found to belong to another repository stops the run with the `paja env remove <name>`
 fix. `paja env create` and the MCP tool refuse names of that shape (and the triage pass's `<repo>-<hash>-triage`, a
-plan's `<repo>-<hash>-plan-<issue>`, and the old `work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or
-removes an environment a person made.
+plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, and the old `work-<issue>`
+and `plan-<issue>`), so Paja never reuses, resets or removes an environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
@@ -469,17 +475,29 @@ its limit a second time in a run escalates with a question that says so, instead
 
 Agents run with `--output-format stream-json --verbose`; Mestari folds the stream back into its final `result`
 message, with the latest `rate_limit_event`'s `rate_limit_info` added when the result has none of its own. That
-object has the binding limit's `status` and `resetsAt` (`rateLimitType`) and each window's `utilization` under
-`unifiedWindows`; the used share is the fullest window's, with its own reset time, or while the status is a warning
-(or rejected) the binding window's, until the binding limit resets. A step records the usage window when that object
-is there (`window_status`,
-`window_used_percent`, `window_resets_at`; all absent for a Claude Code that reports nothing, and `paja doctor` warns
-when none of the latest five steps has them). Before a `build` or
-`fix` session, and before a new item is claimed, Mestari reads the latest recorded state: if it is a warning (or
-rejected) status, or at least `window <percent>` of the window (a line in `.paja/models`, default 90) is used, and its
-reset time is still ahead, the step isn't started. The round is recorded as `usage_limit`, as when Claude Code stops
-at the limit, so the item stays active with its worktree and `paja run` resumes it after the reset, and stderr says
-when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item to resume is let through. Reviews still start, so a built change isn't left unreviewed.
+object has the binding limit's `status` and `resetsAt` (`rateLimitType`) and each window's `utilization` and
+`resetsAt` under `unifiedWindows`. A step records the usage window when that object is there: `window_status`,
+`window_used_percent` and `window_resets_at` (the fullest window's share and reset, or while the status is a warning
+or rejected the binding window's, until the binding limit resets), and `windows`, each named window's `used_percent`
+and `resets_at` (a top-level `utilization` counts as one window named by `rateLimitType`). All are absent for a Claude
+Code that reports nothing, and `paja doctor` warns when none of the latest five steps has them. Before a `build` or
+`fix` session, and before a new item is claimed, Mestari reads the latest recorded state. It holds the step back when
+the status is `rejected` (the limit is hit) and its reset is still ahead, or when a window that hasn't reset is used
+at least its share: the session share (`window <percent>` in `.paja/models`, default 90) for `five_hour`, the weekly
+share (`window weekly <percent>`, default 95) for a `seven_day` window, and for any other name the session share when
+it resets within about five hours of the step, else the weekly one. A step recorded before `windows` was kept is judged
+on its one window the same way. With several windows over their share, the hold lasts until the latest of them resets.
+A warning status alone holds nothing back: Claude Code warns well before a weekly window is full. When a step is held,
+the round is recorded as `usage_limit` with `window_hold: true`, `window_why` (which window, its share and the line
+that changes it, repeated on each pause line until the reset) and a detail that names the window and its share (as
+when Claude Code stops at the limit), so the item stays active with its worktree and `paja run` resumes it after the
+reset, and stderr says when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item
+to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja held builds back
+on the first warning; its held rounds (no `window_hold`, a detail starting "the usage window is nearly used up") pause
+nothing now, and the next build is judged again by the rule above. A hold with `window_hold` is not judged again: it
+pauses every run (and the pool) until its reset even when `.paja/models` later raises the share, so lanes don't start
+only to hold again. A window with no known name that resets within about five hours of the step is judged on the
+session share even when it is a weekly window near its reset; such a hold lasts at most those five hours.
 
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
@@ -717,9 +735,12 @@ recommended; Paja uses it whenever `sbx` is installed.
   with a protected, owner-only ACL in one step (no window where the parent's applies), and the factory's hook
   directory is created that way or, if it exists, checked before every run to be owned by this user and closed to
   everyone else. Keep `PAJA_HOME` under the user profile (the default), so nobody else can rename the hook directory
-  away. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for
-  hooks on Windows, and Git Bash read them the same way. Agent prompts reach `claude` on stdin, because a review
-  prompt holds the diff and Windows refuses a command line over 32,767 characters.
+  away. `paja doctor` (and Paja Desk's Start, which runs it) checks the home itself less strictly: owned by this user
+  and open to no account but this user, SYSTEM, Administrators and CREATOR OWNER (which stands for whoever creates
+  something in it), set on it or inherited, as a folder in the profile is. SYSTEM and Administrators can take any
+  folder anyway. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for hooks on Windows, and Git Bash
+  read them the same way. Agent prompts reach `claude` on stdin, because a review prompt holds the diff and Windows
+  refuses a command line over 32,767 characters.
 
 It fails closed: unreadable input, missing bounds, a crash and running past its own 20-second deadline all block, and
 the hook command ends in `|| exit 2` so a binary that can't start or is killed blocks too. Claude Code's own hook
@@ -865,12 +886,16 @@ locks, which a new sandbox holds while it starts.
   down, so it is treated the same way. Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a
   git called there usually runs the real git, not the shim. A relative value is read, as git reads it, against the
   directory after any `-C`; git hands down absolute ones, except the `GIT_WORK_TREE=.` a hook gets, which a hook that
-  runs git in another directory makes its own. The `.git` file on the host is never rewritten. Only the git found on
-  `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`, bypasses it. The unit
-  tests run the shim against a fake git on the host; the check against real `sbx` is manual. On Windows, in a sandboxed
-  worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1` must
-  succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not be redirected to the
-  worktree.
+  runs git in another directory makes its own. A wrapper started under the shim (a check whose tests start the wrapper
+  again, as Paja's own smoke tests do through a fake `sbx`) finds the shim first on `PATH`; it recognises it by its last
+  line, `exec "$PAJA_REAL_GIT" "$@"`, which every release's shim ends with, and keeps the real git the outer shim runs.
+  Only an absolute path counts as the real git. Before anything else, a shim whose real git is unset or is itself stops
+  with exit 127 and the reason instead of running itself forever. The `.git` file on the host is never rewritten. Only
+  the git found on `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`,
+  bypasses it. The unit tests run the shim against a fake git on the host; the check against real `sbx` is manual. On
+  Windows, in a sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C
+  <worktree> log -1` must succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not
+  be redirected to the worktree.
 - **Still open.** The sandbox covers only what Paja starts inside it: Paja's own git and `gh` run on the host with
   Mestari's credentials, so GitGuard still watches the shared git files, which the sandbox mounts read-write. The
   other worktrees under `envs/` are mounted too, so code in one worktree can reach another.
@@ -973,7 +998,8 @@ claimed, unless a `paja run` holds the item: then only a run's own claim counts,
 that holds the item keeps that run's steps in the view. `paja work show` and its MCP tool add the same view as `run`
 for an active item.
 
-The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has an
+The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has a
+talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
 answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
 answer on the issue), and "New work" takes a repository, a title and a body, shows them for approval, then calls
 `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds the repository: the

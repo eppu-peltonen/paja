@@ -420,6 +420,9 @@ for (const tab of document.querySelectorAll(".tab")) {
 const drafts = new Map();
 // The items (`repo#number`) whose answer is being sent, so a redrawn button can't send another.
 const answering = new Set();
+// What the person is typing to Mestari, by item, and the items whose reply is on its way.
+const talkDrafts = new Map();
+const talking = new Set();
 
 function renderPanel(force) {
   const body = byId("panel-body");
@@ -541,8 +544,74 @@ function heldDetail(item) {
   } else if (item.note) {
     parts.push(el("div", { className: "question" }, item.note));
   }
+  parts.push(talkBox(item));
   parts.push(answerForm(item));
   return parts;
+}
+
+// The talk with Mestari about the item: each exchange, a "Use this answer" button on the
+// answer Mestari offers, and a box to ask or give a direction. Each message is one short,
+// read-only agent call, so its cost is shown.
+function talkBox(item) {
+  const key = `${item.repo}#${item.number}`;
+  const parts = [
+    el("h3", {}, "Talk it through with Mestari"),
+    el("p", { className: "muted" }, "Ask about the item, or say what Paja should do and Mestari writes the answer for you to confirm."),
+  ];
+  const lines = V.talkLines(item);
+  if (lines.length) {
+    parts.push(el("ul", { className: "talk" }, lines.map((t) => {
+      const said = [el("div", { className: "said" }, ["You: ", t.said])];
+      const reply = el("div", { className: "reply" }, [`Mestari: ${t.reply}`, t.cost ? el("span", { className: "muted" }, ` (${t.cost})`) : ""]);
+      const row = [...said, reply];
+      if (t.answer) {
+        const use = el("button", { type: "button", className: "answers" }, "Use this answer");
+        use.dataset.key = key;
+        use.disabled = answering.has(key);
+        use.addEventListener("click", () => sendAnswer(item, t.answer));
+        row.push(el("div", { className: "line offered" }, [el("span", { className: "grow" }, ["Answer: ", t.answer]), use]));
+      }
+      return el("li", {}, row);
+    })));
+  }
+  const text = el("textarea", { rows: "3", placeholder: "Ask Mestari, or say what Paja should do" });
+  text.value = talkDrafts.get(key) ?? "";
+  // Kept as sent while Mestari replies, so the reply answers what the box shows.
+  text.disabled = talking.has(key);
+  text.addEventListener("input", () => talkDrafts.set(key, text.value));
+  const ask = el("button", { type: "button" }, talking.has(key) ? "Mestari is thinking…" : "Ask Mestari");
+  ask.disabled = talking.has(key);
+  ask.addEventListener("click", () => {
+    if (!text.value.trim()) {
+      notice(`${key}: write a question or a direction first.`);
+      return;
+    }
+    sendTalk(item, text.value);
+  });
+  parts.push(el("div", { className: "answer" }, [
+    text,
+    el("div", { className: "actions" }, [ask]),
+    el("div", { className: "muted" }, ["Or ", el("code", {}, `paja work discuss ${item.number} "<question or direction>"`)]),
+  ]));
+  return el("div", { className: "talk-box" }, parts);
+}
+
+// Send `text` to Mestari about the item; the reply arrives with the next refresh of the item.
+async function sendTalk(item, text) {
+  const key = `${item.repo}#${item.number}`;
+  if (talking.has(key)) return;
+  talking.add(key);
+  renderPanel(true);
+  const result = await invoke("work_discuss", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
+  talking.delete(key);
+  if (result && result.error) {
+    notice(`${key}: error: ${result.error}`);
+    renderPanel(true);
+    return;
+  }
+  if (talkDrafts.get(key) === text) talkDrafts.delete(key);
+  // Forced: a refresh skips redrawing while a box has focus, and the reply should show now.
+  refresh().then(() => renderPanel(true)).catch(showError);
 }
 
 // One option of a brief, with a Choose button that sends it as the answer.

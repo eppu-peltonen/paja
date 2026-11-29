@@ -5,6 +5,23 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.3.0
+
+- Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
+  is refused, since Paja puts those on its own issues; give them other labels.
+- Usage pacing is proportionate: Paja no longer stops building on Claude Code's first warning about the weekly
+  window. The session (five-hour) window holds builds back from 90% used and a weekly window from 95%
+  (`window <percent>` and the new `window weekly <percent>` in `.paja/models`), each until its own reset. A pause an
+  older Paja recorded on a warning no longer blocks `paja run`: the next build is judged again by the new rule.
+  Install this Paja on every runner before adding a `window weekly` line to `.paja/models`: an older one rejects it.
+  A changed share applies from the next hold: one already recorded lasts until its window resets.
+- Windows: Paja Desk's Start no longer refuses the default home folder (`%USERPROFILE%\.paja`). `paja doctor` accepts
+  a home that, like any folder in your profile, lets in only you, SYSTEM and Administrators, and when it does refuse a
+  home its fix names your account by its SID, so the `icacls` commands run as given in PowerShell and in cmd.
+- Talk an escalation through with Mestari before you answer: `paja work discuss N "..."`, the MCP tool `work_discuss`,
+  or the talk box in Paja Desk's needs you. Mestari replies from the item, its rounds and its change, and turns a
+  direction into the answer for you to confirm (Desk: "Use this answer"). Each message is one short read-only agent
+  call with its cost shown; the talk is kept on the item (`talk`) until it is answered.
 - Escalations go through Mestari's arbiter first, CI problems at landing too (a usage limit and merge or
   repository-setting problems go straight to you), and every one reaches you with a brief: what the item is, what
   happened, the decision, and up to four options with one recommended. `paja work show` prints it, `work_list` and
@@ -14,7 +31,6 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   lane and event. `paja kaava` prints that Kaava summary, and `paja pool status` lists the repository's environments and
   how many items landed in the last 24 hours, and marks each waiting item `outside` (set waiting) or `ready` (waits only
   for a free lane). A lane in a re-review after a fix is now in stage `review`, not `build`.
-
 - `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
   factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its
   next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
@@ -23,8 +39,15 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 - A sync frees a closed, parked item's environment whose worktree git already removed but couldn't empty (a build
   output held open on Windows), instead of keeping it with "git couldn't read the HEAD" on every sync; `paja env
   remove` deletes such a folder without `--force`. Only a folder with nothing but ignored files left goes this way.
-- Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
-  is refused, since Paja puts those on its own issues; give them other labels.
+- Vasara's checks in the sandbox no longer hang when the tests start Paja's sandbox wrapper again (Paja's own smoke
+  tests do): the inner wrapper found the git shim instead of the real git, and the shim ran itself forever.
+- Paja Desk has a dark, framed, monospace screen with each lane as a table row, and a matching dark icon. Its Start runs
+  the `paja` it found instead of Desk itself, so the deny-list hook check no longer opens a new Desk window and fails,
+  and on Windows no check, shell or git it starts opens a console window. The Held tab is now Needs you, with what it
+  means and what to do, and each item shows the start of its question.
+- A `usage_limit` round keeps Claude Code's failed result as Paja read it (`claude_result`) and Paja's error text
+  (`claude_error`) in the event log, and an error round from a Claude Code failure Paja doesn't recognise keeps
+  `claude_result` too, so a real limit hit can be read back later.
 
 ## 0.2.0
 
