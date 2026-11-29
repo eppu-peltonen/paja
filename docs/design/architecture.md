@@ -140,9 +140,10 @@ it reopens. When follow-ups come back on, each landed follow-up the rule hid is 
 GitHub events show a reopen since it was hidden (closed and reopened in between, say after a revert), its
 `work.reopened` carries `reopened_on_github: true` and it is queued again. If GitHub can't list the events, the sync
 fails with that error and records nothing, so the next sync asks again. The same question goes to GitHub for every
-landed item the log still has open whose issue the sync lists: its pull request closed the issue, and a person
-reopened it before any sync saw it closed. If its events show a reopen since the landing, its `work.reopened` carries
-`reopened_on_github: true` and it is queued again; otherwise it stays landed until a sync sees the issue close. A line Jono can't read is an error naming the
+landed item the log still has open whose issue the sync lists: its pull request closed the issue, and a person reopened
+it before any sync saw it closed. If its events show a reopen since a minute before the landing (the close comes with
+the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
+again; otherwise it stays landed until a sync sees the issue close. A line Jono can't read is an error naming the
 line.
 
 An issue declares what it needs first with a line in its body that starts with `Depends on` or `Blocked by`, followed by

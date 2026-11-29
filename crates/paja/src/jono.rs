@@ -2113,10 +2113,13 @@ pub fn sync_with(
     }
     // A landed item whose issue is still listed was either not closed by its pull request yet,
     // or closed and reopened on GitHub between two syncs, which no sync saw closed. GitHub's
-    // events tell the two apart: a reopen since the landing needs work again.
+    // events tell the two apart: a reopen since the landing needs work again. GitHub closes the
+    // issue at about the moment the landing is written, so a minute's lean toward a reopen
+    // keeps this machine's clock running ahead from hiding one made just after the landing.
     for (number, landed_at) in landed_open(&events, &name)? {
-        let what = format!("issue #{number}, which Paja landed,");
-        if queued.contains(&number) && reopened_since(&ok, number, landed_at, &what)? {
+        let what = format!("issue #{number}, marked landed while still open,");
+        let since = landed_at.saturating_sub(LANDED_SKEW_MS);
+        if queued.contains(&number) && reopened_since(&ok, number, since, &what)? {
             reopened.insert(number);
         }
     }
@@ -2385,6 +2388,9 @@ fn landed_hidden(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
     Ok(found)
 }
 
+/// How far before a landing a GitHub reopen still counts as one after it, for clock skew.
+const LANDED_SKEW_MS: u64 = 60_000;
+
 /// The landed items of `repo` that the log still has open (no sync saw their issue close), each
 /// with when (milliseconds since the epoch) the landing was written.
 fn landed_open(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
@@ -2412,9 +2418,11 @@ fn landed_open(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
 /// to the second GitHub's times have), read from the issue's events. A listing gh can't give
 /// fails the sync, so the next one asks again instead of the item staying landed unseen.
 /// Cutting to the second leans toward a reopen: one up to a second before the hiding counts too.
-/// `since` is this machine's clock and the events GitHub's; a skew between them matters little,
-/// since the issue was open on GitHub when it was hidden, so a reopen after that needs a close
-/// first. `what` names the issue and why it is asked about, for the error.
+/// `since` is this machine's clock and the events GitHub's. For a follow-up hidden by
+/// `follow-ups = off` a skew matters little: the issue was open on GitHub when it was hidden, so
+/// a reopen after that needs a close first. For a landed item the close comes with the landing,
+/// so the caller passes a `since` a minute early. `what` names the issue and why it is asked
+/// about, for the error, which reads "asking GitHub whether {what} was reopened since then".
 fn reopened_since(ok: &Untampered, number: u64, since: u64, what: &str) -> Result<bool> {
     let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/events");
     let listed = gh(
@@ -2429,8 +2437,8 @@ fn reopened_since(ok: &Untampered, number: u64, since: u64, what: &str) -> Resul
     )
     .with_context(|| {
         format!(
-            "asking GitHub whether {what} was reopened since; the next `paja work sync` asks \
-             again"
+            "asking GitHub whether {what} was reopened since then; the next `paja work sync` \
+             asks again"
         )
     })?;
     Ok(listed
