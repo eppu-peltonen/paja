@@ -1555,6 +1555,7 @@ mod tests {
         let out = std::process::Command::new("git")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", &empty)
+            .current_dir(shallow.path())
             .args(["clone", "-q", "--depth", "1", &url])
             .arg(shallow.path().join("c"))
             .output()
