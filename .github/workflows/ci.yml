@@ -33,7 +33,7 @@ jobs:
       - shell: bash
         env:
           RUSTC_BOOTSTRAP: "1"
-        run: cargo test --test smoke -- -Z unstable-options --report-time 2>&1 | grep -E '^test .*<[0-9.]+s>' | sed -E 's/^test (.*) \.\.\. (ok|FAILED) <([0-9.]+)s>/\3 \1/' | sort -rn | head -80
+        run: cargo test --test smoke -- --test-threads 12 -Z unstable-options --report-time 2>&1 | tee smoke-times.txt | grep 'test result' ; cat smoke-times.txt | grep -E '^test .*<[0-9.]+s>' | sed -E 's/^test (.*) \.\.\. (ok|FAILED) <([0-9.]+)s>/\3 \1/' | sort -rn | head -80
 
   desk:
     # Paja Desk needs a webview to build: WebView2 on Windows, WebKitGTK on Linux. It isn't a
