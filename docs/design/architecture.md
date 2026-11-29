@@ -524,7 +524,8 @@ recorded as `run.started`, `run.step_started` (a builder session's id, before it
 `run.escalated`, plus a `run.follow_up` (`error` `not filed: ...`, never an issue) for each review finding the change landed without. Before an escalation Mestari's arbiter
 agent looks at it: `run.arbitrated` (`number`, `verdict` `answer` or `escalate`, the `answer` or the `question`,
 `model`, `overruled`, `steps`) follows, and for an answer a `work.answered` with `by: arbiter` and a status event that
-queues the item again, with no `run.escalated`. `run.step` (`round`, `role`, `model`,
+queues the item again, with no `run.escalated`. An escalation's `work.status` carries the item's `brief` (see
+`landing.md`), which replays as the item's `brief` until its next status change. `run.step` (`round`, `role`, `model`,
 `reviewer`, `pr`) records that a step starts, so the run can be followed from outside its terminal: an agent step under
 its `.paja/models` role, `checks` for Vasara's checks, and `ci` (or `land` with no CI) once the pull request `pr` is
 open; logs from before `run.step` replay with no steps. `run.pushed` (`commit`) records each push of the item's
@@ -928,9 +929,12 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   dimmed, the items waiting for another reason and that reason, including items set `waiting` with what they wait for
   (from `pool status`; they never show under needs you).
 - **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
-  stopped on them until the person decides; each shows its whole title, the start of the question and what to do (open
-  it to answer); one opens its full question and the answer box (the text survives refreshes), and items whose issue is
-  closed sit in a collapsed `closed issues` group. `out`: the latest items that left a lane with their outcome
+  stopped on them until the person decides; each shows its whole title, the start of the brief's decision (else the
+  question) and what to do (open it to answer); one opens its brief (what the item is, what happened, the decision, and
+  the options, each with a Choose button that sends it as the answer and the recommended one marked with why), the raw
+  question behind `show the raw question`, and the answer box for an answer of the person's own (the text survives
+  refreshes); an item with no brief shows its full question. Items whose issue is closed sit in a collapsed `closed
+  issues` group. `out`: the latest items that left a lane with their outcome
   (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time. Titles wrap rather than being
   cut. The needs you tab carries a count badge.
 - **Events**, along the bottom, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`

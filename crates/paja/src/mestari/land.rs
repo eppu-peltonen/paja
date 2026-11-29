@@ -213,8 +213,11 @@ fn lease(
 
 /// How a landing attempt ended.
 pub(super) enum Landing {
-    /// Landed, or parked as a question for the person.
+    /// Landed.
     Done(RunReport),
+    /// It can't land without a decision: the question, which Mestari's arbiter reads before it
+    /// goes to the person.
+    Escalate(String),
     /// CI failed on the pull request: what the builder needs to fix it in another round.
     Retry(String),
 }
@@ -239,8 +242,7 @@ pub(super) fn land(
     let gh = jono::gh_program();
     let branch = env.branch.as_str();
     let Some(merge_flag) = target.merge_flag() else {
-        return escalated(home, repo, env, item, &no_merge_method(&item.repo), rounds)
-            .map(Landing::Done);
+        return Ok(Landing::Escalate(no_merge_method(&item.repo)));
     };
     let refname = format!("refs/heads/{branch}");
     let lease = lease(home, item, repo, &env.path, &refname, judged)?;
@@ -362,7 +364,7 @@ pub(super) fn land(
             }
             if let Some(late) = err.downcast_ref::<CiTimedOut>() {
                 let question = late.to_string();
-                return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
+                return Ok(Landing::Escalate(question));
             }
             // Only a failed check, or checks that never start because the default branch moved
             // on (GitHub runs none on a conflicting pull request), is the builder's to fix. A
@@ -376,8 +378,7 @@ pub(super) fn land(
                         let question = format!(
                             "CI did not report on {pr}, so Paja did not land it:\n\n{text}"
                         );
-                        return escalated(home, repo, env, item, &question, rounds)
-                            .map(Landing::Done);
+                        return Ok(Landing::Escalate(question));
                     }
                     text
                 }
@@ -402,7 +403,7 @@ pub(super) fn land(
         if let Some(why) = merge_refused(repo, &item.repo, merge_flag) {
             let question =
                 format!("GitHub refused to merge {pr} with `{merge_flag}`:\n\n{err:#}\n\n{why}");
-            return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
+            return Ok(Landing::Escalate(question));
         }
         // The default branch moved again after the catch-up. The branch is kept; the person
         // can queue the item again and Paja merges the new tip in.
@@ -412,7 +413,7 @@ pub(super) fn land(
                  Paja did not land it:\n\n{err:#}\n\nAnswer that it should try again and Paja \
                  will merge the new tip into the branch and check it again."
             );
-            return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
+            return Ok(Landing::Escalate(question));
         }
         // Only a hint on top of the error, for a repository with no CI: the wording is enough.
         if ci == CiMode::None && text.contains("status check") {
@@ -567,11 +568,12 @@ pub(super) fn escalated(
     env: &Env,
     item: &WorkItem,
     question: &str,
+    brief: Option<&jono::Brief>,
     rounds: u32,
 ) -> Result<RunReport> {
     // The branch keeps the work; the worktree and its ports are freed.
     let _ = ahjo::remove(home, &env.name, true);
-    let failed = escalate(home, repo, item, question, rounds)?;
+    let failed = escalate(home, repo, item, question, brief, rounds)?;
     progress(&parked_line(
         &format!("#{} needs a decision", item.number),
         item.number,
@@ -604,15 +606,17 @@ pub(super) fn escalate(
     repo: &Path,
     item: &WorkItem,
     question: &str,
+    brief: Option<&jono::Brief>,
     rounds: u32,
 ) -> Result<Option<anyhow::Error>> {
     // Park the item first, so it never stays active if the comment fails.
-    jono::set_status(
+    jono::set_status_with(
         home,
         &item.repo,
         item.number,
         Status::Escalated,
         Some(question),
+        brief,
     )?;
     record(
         home,

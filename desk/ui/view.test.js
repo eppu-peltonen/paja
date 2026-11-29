@@ -174,7 +174,10 @@ test("the factory strip puts each item at the part holding it", () => {
     envs: [{ number: 618, kind: "work", port_base: 41100, port_count: 100 }],
     landed: [{ number: 617, ts_ms: now - 60000 }, { number: 610, ts_ms: now - 86400000 }],
   };
-  const items = [{ number: 621, status: "escalated", open: true, note: "Which API?\nmore" }];
+  const items = [
+    { number: 621, status: "escalated", open: true, note: "Which API?\nmore" },
+    { number: 622, status: "escalated", open: true, note: "Paja's arbiter looked at this first.\n\nRaw", brief: { decision: "Keep v1?" } },
+  ];
   const by = Object.fromEntries(v.stations(status, items).map((s) => [s.part, s]));
   assert.deepEqual(Object.keys(by), ["Jono", "Ahjo", "Mestari", "Vasara", "Posti", "Main"]);
   assert.deepEqual(
@@ -184,7 +187,8 @@ test("the factory strip puts each item at the part holding it", () => {
   assert.equal(by.Ahjo.rows[0].text, "ports 41100-41199");
   assert.deepEqual(by.Mestari.rows, [{ number: 618, text: "builder writes the change" }]);
   assert.deepEqual(by.Vasara.rows, [{ number: 620, text: "reviewer 2 of 2 reads the diff" }]);
-  assert.deepEqual([by.Posti.count, by.Posti.hot, by.Posti.rows[0].text], [1, true, "Which API?"]);
+  // A brief's decision reads better than the raw question's first line.
+  assert.deepEqual([by.Posti.count, by.Posti.hot, by.Posti.rows.map((r) => r.text)], [2, true, ["Which API?", "Keep v1?"]]);
   // The count is the core's, which sees every landing of the day, not only the latest five.
   assert.deepEqual([by.Main.count, by.Main.note], [7, "last: #617"]);
 });
@@ -215,4 +219,25 @@ test("activity lines name the part that did it", () => {
   assert.equal(part("run.step", { role: "ci" }), "Vasara");
   assert.equal(part("run.step", { role: "re-review" }), "Vasara");
   assert.equal(part("run.escalated"), "Posti");
+});
+
+test("an escalated item's brief shows its four sections and marks the recommended option", () => {
+  const item = {
+    note: "raw",
+    brief: { about: "Adds export.", happened: "", decision: "Which API?", options: ["v1", "v2"], recommended: 1, why: "the issue says v2" },
+  };
+  const b = v.briefSections(item);
+  assert.deepEqual(b.sections.map((s) => s.head), ["What this item is", "The decision"]);
+  assert.deepEqual(b.options, [{ text: "v1", recommended: false }, { text: "v2", recommended: true }]);
+  assert.equal(b.why, "the issue says v2");
+  assert.equal(v.briefSections({ note: "raw" }), null);
+  assert.equal(v.heldPreview(item), "Which API?");
+  assert.equal(v.heldPreview({ note: "raw" }), "raw");
+  assert.equal(v.heldPreview({}), "Paja is waiting for your answer.");
+});
+
+test("short cuts long text at a word", () => {
+  assert.equal(v.short("short"), "short");
+  assert.equal(v.short("one two three four", 10), "one two…");
+  assert.equal(v.short("x".repeat(12), 10), "xxxxxxxxxx…");
 });

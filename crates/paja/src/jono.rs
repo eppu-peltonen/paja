@@ -471,6 +471,10 @@ pub struct WorkItem {
     /// by another runner only once the claim is stale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claim: Option<Claim>,
+    /// For an escalated item, what Mestari tells the person about the decision (from the
+    /// `brief` of its latest `work.status`). Absent otherwise, and in older logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
 }
 
 impl WorkItem {
@@ -510,6 +514,55 @@ pub fn env_name_for(repo: &str, what: &str) -> String {
         format!("{name}-")
     };
     format!("{head}{:06x}-{what}", hash & 0xff_ffff)
+}
+
+/// What Mestari tells the person about an escalation, in four parts, so they can decide without
+/// reading the run: what the item is, what happened, what is undecided, and the options with one
+/// recommended. Written by Mestari's arbiter when it ran, else by Mestari from what it knows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The item in a sentence or two.
+    pub about: String,
+    /// What the rounds did and why they stopped here.
+    pub happened: String,
+    /// The undecided question in plain words, and why it is the person's.
+    pub decision: String,
+    /// Two to four answers the person can pick as they are; empty when the person has to write
+    /// one.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// Which of `options` Mestari recommends, from 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<usize>,
+    /// Why it recommends it.
+    #[serde(default)]
+    pub why: String,
+}
+
+impl Brief {
+    /// The brief as indented lines for the terminal, the options numbered from 1.
+    pub fn describe(&self) -> String {
+        let mut text = format!(
+            "  what it is: {}\n  what happened: {}\n  the decision: {}",
+            self.about.trim(),
+            self.happened.trim().replace('\n', "\n    "),
+            self.decision.trim().replace('\n', "\n    ")
+        );
+        if !self.options.is_empty() {
+            text.push_str("\n  options:");
+            for (i, option) in self.options.iter().enumerate() {
+                text.push_str(&format!("\n  {}. {option}", i + 1));
+                if self.recommended == Some(i) {
+                    if self.why.trim().is_empty() {
+                        text.push_str(" (recommended)");
+                    } else {
+                        text.push_str(&format!(" (recommended: {})", self.why.trim()));
+                    }
+                }
+            }
+        }
+        text
+    }
 }
 
 /// A person's answer to a question Paja asked about an item.
@@ -658,6 +711,9 @@ struct StatusChange {
     number: u64,
     status: Status,
     note: Option<String>,
+    /// The escalation's [`Brief`]. Absent in older logs and for other changes.
+    #[serde(default)]
+    brief: Option<Brief>,
     /// Set when `paja run` claimed the item, so a run that stopped can be told apart from a
     /// person's or another worker's claim. Absent in older logs.
     #[serde(default)]
@@ -795,6 +851,7 @@ fn replay_with_hidden(
                         waiting_on: Vec::new(),
                         priority: issue.priority,
                         claim: None,
+                        brief: None,
                     },
                 );
             }
@@ -838,6 +895,7 @@ fn replay_with_hidden(
                     if item.open && item.status == Status::Landed && !back_from_rules {
                         item.status = Status::Queued;
                         item.note = None;
+                        item.brief = None;
                     }
                 }
             }
@@ -847,6 +905,7 @@ fn replay_with_hidden(
                 if let Some(item) = items.get_mut(&key(change.number)) {
                     item.status = change.status;
                     item.note = change.note;
+                    item.brief = change.brief;
                 }
             }
             EV_WAITING => {
@@ -1234,6 +1293,7 @@ pub fn claim(home: &Home, repo: &str) -> Result<Option<WorkItem>> {
     )?;
     item.status = Status::Active;
     item.note = None;
+    item.brief = None;
     Ok(Some(item))
 }
 
@@ -1291,6 +1351,7 @@ pub fn claim_for_run_item(
         let mut item = item;
         item.status = Status::Active;
         item.note = None;
+        item.brief = None;
         return Ok(Some(RunClaim {
             item,
             lock: run_lock,
@@ -1398,6 +1459,7 @@ pub fn claim_for_run_on(
         let mut item = item;
         item.status = Status::Active;
         item.note = None;
+        item.brief = None;
         item.claim = Some(mine);
         return Ok(Some(RunClaim {
             item,
@@ -1976,6 +2038,18 @@ pub fn set_status(
     status: Status,
     note: Option<&str>,
 ) -> Result<WorkItem> {
+    set_status_with(home, repo, number, status, note, None)
+}
+
+/// [`set_status`], with the [`Brief`] Mestari wrote for an escalation.
+pub fn set_status_with(
+    home: &Home,
+    repo: &str,
+    number: u64,
+    status: Status,
+    note: Option<&str>,
+    brief: Option<&Brief>,
+) -> Result<WorkItem> {
     let lock = home.lock()?;
     let log = home.events();
     let events = pin_legacy(&lock, &log, repo)?;
@@ -1996,13 +2070,14 @@ pub fn set_status(
              it waits for>\"`"
         );
     }
-    log.append(
-        &lock,
-        EV_STATUS,
-        json!({ "repo": repo, "number": number, "status": status, "note": note }),
-    )?;
+    let mut data = json!({ "repo": repo, "number": number, "status": status, "note": note });
+    if let Some(brief) = brief {
+        data["brief"] = serde_json::to_value(brief)?;
+    }
+    log.append(&lock, EV_STATUS, data)?;
     item.status = status;
     item.note = note.map(str::to_string);
+    item.brief = brief.cloned();
     Ok(item)
 }
 
@@ -2635,6 +2710,7 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
         item.answers.push(answer);
         item.status = Status::Queued;
         item.note = None;
+        item.brief = None;
         item
     };
     // The item no longer waits on the person. An issue escalated before Paja labelled

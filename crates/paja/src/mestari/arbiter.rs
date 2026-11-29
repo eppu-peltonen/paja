@@ -35,6 +35,15 @@ struct Ruling {
     options: Vec<String>,
     #[serde(default)]
     recommendation: String,
+    /// Which of `options` it recommends, counted from 1.
+    #[serde(default)]
+    recommended: Option<usize>,
+    /// The item in a sentence or two, for the person.
+    #[serde(default)]
+    about: String,
+    /// What the rounds did and why they stopped, for the person.
+    #[serde(default)]
+    happened: String,
     /// The arbiter's own flag: whether its answer changes, drops, skips or relaxes a test or a
     /// check. An answer without it is overruled, so a missing flag never reads as "no".
     #[serde(default)]
@@ -480,8 +489,12 @@ fn arbiter_prompt(scene: &Scene, question: &str, context: &str, stat: &str) -> S
          (editing the failing test, `.paja/checks`, `.paja/high-risk` or the hook's rules); \
          secrets or credentials; actions outside the repository; a question that names the \
          person or asks for their preference. With `escalate`, give the person a better \
-         question: `question` (what is undecided, in plain words), two to four `options`, and \
-         your `recommendation`, so they can answer in one line. Never copy secrets or run \
+         question, written for someone who hasn't followed the run: `about` (what the item is, \
+         in one or two sentences), `happened` (what the rounds did and why they stopped here, \
+         and why you couldn't settle it), `question` (what is undecided, in plain words, and why \
+         it is the person's), two to four `options`, each an answer the person could send as it \
+         is, `recommended` (the number of the option you recommend, from 1) and \
+         `recommendation` (why), so they can answer in one click. Never copy secrets or run \
          output into any of it, since Paja may post it on the public issue.\n",
         number = item.number,
         title = item.title,
@@ -523,6 +536,92 @@ fn sharpened(ruling: &Ruling) -> Option<String> {
     Some(text)
 }
 
+/// The [`jono::Brief`] the person reads for an escalation: the arbiter's parts where it wrote
+/// them, else what Mestari knows (the issue, what led to the question, the question itself).
+/// `overruled` is why Mestari refused the arbiter's answer, when it did.
+fn brief(
+    item: &WorkItem,
+    ruling: Option<&Ruling>,
+    question: &str,
+    context: &str,
+    round: u32,
+    overruled: Option<&str>,
+) -> jono::Brief {
+    let given = |pick: fn(&Ruling) -> &str| {
+        ruling
+            .map(pick)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let about = given(|r| &r.about).unwrap_or_else(|| {
+        let first = item
+            .body
+            .split("\n\n")
+            .map(str::trim)
+            .find(|p| !p.is_empty() && !p.starts_with('#'))
+            .unwrap_or("");
+        let first = clip(first);
+        if first.is_empty() {
+            format!("#{}: {}", item.number, item.title)
+        } else {
+            format!("#{}: {}. {first}", item.number, item.title)
+        }
+    });
+    let mut happened = given(|r| &r.happened).unwrap_or_else(|| {
+        let rounds = if round == 1 {
+            "1 round".to_string()
+        } else {
+            format!("{round} rounds")
+        };
+        if context.trim().is_empty() {
+            format!("Paja ran {rounds} on it and stopped on the question below.")
+        } else {
+            format!(
+                "Paja ran {rounds} on it and stopped here:\n\n{}",
+                context.trim()
+            )
+        }
+    });
+    if let Some(why) = overruled {
+        happened.push_str(&format!(
+            "\n\nMestari's arbiter wanted to answer it, but a person has to: {why}."
+        ));
+    } else if ruling.is_none() {
+        happened.push_str("\n\nMestari's arbiter couldn't read it, so this comes to you as asked.");
+    }
+    let options: Vec<String> = ruling
+        .map(|r| {
+            r.options
+                .iter()
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .take(4)
+                .collect()
+        })
+        .unwrap_or_default();
+    let recommended = ruling
+        .and_then(|r| r.recommended)
+        .and_then(|n| n.checked_sub(1))
+        .filter(|i| *i < options.len());
+    jono::Brief {
+        about,
+        happened,
+        decision: given(|r| &r.question).unwrap_or_else(|| question.trim().to_string()),
+        options,
+        recommended,
+        why: given(|r| &r.recommendation).unwrap_or_default(),
+    }
+}
+
+/// The brief for an escalation the arbiter can't read (say a usage limit stopped the run): what
+/// Mestari knows, with `context` as what happened.
+pub(super) fn own_brief(item: &WorkItem, question: &str, context: &str, round: u32) -> jono::Brief {
+    let mut own = brief(item, None, question, context, round, None);
+    own.happened = context.trim().to_string();
+    own
+}
+
 /// Run the arbiter on an escalation. Err only for what must stop the run (tampering, Ctrl-C);
 /// an agent that fails or gives no verdict is no reason to hold the person's question back.
 fn consult(
@@ -551,6 +650,9 @@ fn consult(
             "question": {"type": "string"},
             "options": {"type": "array", "items": {"type": "string"}},
             "recommendation": {"type": "string"},
+            "recommended": {"type": "integer", "minimum": 1},
+            "about": {"type": "string"},
+            "happened": {"type": "string"},
             "weakens_a_check": {"type": "boolean"}
         },
         "required": ["verdict", "weakens_a_check"]
@@ -631,10 +733,17 @@ pub(super) fn settle(
         models,
         ..
     } = *scene;
+    // A merge that failed after the worktree was freed leaves the arbiter nothing to read.
+    if !env.path.is_dir() {
+        progress("the worktree is already freed, so the arbiter can't read the change");
+        let brief = brief(item, None, question, context, round, None);
+        return escalated(home, repo, env, item, question, Some(&brief), round);
+    }
     progress("the arbiter is reading the escalation");
     let Some((ruling, used)) = consult(scene, question, context, round)? else {
         // The arbiter didn't run: nothing to record, the person is asked as before.
-        return escalated(home, repo, env, item, question, round);
+        let brief = brief(item, None, question, context, round, None);
+        return escalated(home, repo, env, item, question, Some(&brief), round);
     };
     let model = models.chosen("arbiter").map(|m| m.model.clone());
     let event = |verdict: &str, extra: Value| {
@@ -649,7 +758,8 @@ pub(super) fn settle(
     };
     let Some(ruling) = ruling else {
         event("escalate", json!({ "question": clip(question) }))?;
-        return escalated(home, repo, env, item, question, round);
+        let brief = brief(item, None, question, context, round, None);
+        return escalated(home, repo, env, item, question, Some(&brief), round);
     };
     let refusal = if ruling.verdict == "answer" {
         overruled(scene, question, quoted, context, &ruling)
@@ -708,7 +818,15 @@ pub(super) fn settle(
             "overruled": refusal,
         }),
     )?;
-    escalated(home, repo, env, item, &asked, round)
+    let brief = brief(
+        item,
+        Some(&ruling),
+        question,
+        context,
+        round,
+        refusal.as_deref(),
+    );
+    escalated(home, repo, env, item, &asked, Some(&brief), round)
 }
 
 /// Say on the issue what the arbiter decided and why, and how to override it. The text can quote
@@ -752,8 +870,71 @@ mod tests {
             question: question.into(),
             options: options.iter().map(|o| o.to_string()).collect(),
             recommendation: recommendation.into(),
+            recommended: None,
+            about: String::new(),
+            happened: String::new(),
             weakens_a_check: None,
         }
+    }
+
+    #[test]
+    fn the_brief_takes_the_arbiters_parts_and_its_recommended_option() {
+        let item = crate::mestari::tests::work_item("acme/app", 7);
+        let mut r = ruling(
+            "Which API?",
+            &[" REST ", "", "GraphQL"],
+            "REST is what the issue names",
+        );
+        r.about = "Adds an export.".into();
+        r.happened = "Two reviewers disagreed on the API.".into();
+        r.recommended = Some(1);
+        let b = brief(&item, Some(&r), "raw question", "", 2, None);
+        assert_eq!(b.about, "Adds an export.");
+        assert_eq!(b.happened, "Two reviewers disagreed on the API.");
+        assert_eq!(b.decision, "Which API?");
+        assert_eq!(b.options, ["REST", "GraphQL"]);
+        assert_eq!(b.recommended, Some(0));
+        assert_eq!(b.why, "REST is what the issue names");
+        // A number past the options recommends none.
+        r.recommended = Some(3);
+        assert_eq!(brief(&item, Some(&r), "q", "", 2, None).recommended, None);
+    }
+
+    #[test]
+    fn without_the_arbiter_mestari_writes_the_brief_from_what_it_knows() {
+        let mut item = crate::mestari::tests::work_item("acme/app", 7);
+        item.title = "Export CSV".into();
+        item.body = "## Goal\n\nLet people download the table.\n\nMore.".into();
+        let b = brief(&item, None, "  CI did not report.  ", "", 1, None);
+        assert_eq!(b.about, "#7: Export CSV. Let people download the table.");
+        assert!(
+            b.happened.starts_with("Paja ran 1 round on it"),
+            "{}",
+            b.happened
+        );
+        assert!(b.happened.contains("couldn't read it"), "{}", b.happened);
+        assert_eq!(b.decision, "CI did not report.");
+        assert!(b.options.is_empty() && b.recommended.is_none());
+        // An overruled answer says why it comes to the person.
+        let r = Ruling {
+            verdict: "answer".into(),
+            ..ruling("", &[], "")
+        };
+        let b = brief(
+            &item,
+            Some(&r),
+            "q",
+            "the reviewers split",
+            3,
+            Some("it edits a test"),
+        );
+        assert!(b.happened.contains("3 rounds"), "{}", b.happened);
+        assert!(b.happened.contains("the reviewers split"), "{}", b.happened);
+        assert!(
+            b.happened.ends_with("a person has to: it edits a test."),
+            "{}",
+            b.happened
+        );
     }
 
     #[test]

@@ -7030,8 +7030,11 @@ fn an_arbiter_escalation_reaches_the_person_with_its_own_question() {
         &f,
         serde_json::json!({
             "verdict": "escalate",
+            "about": "Item 5 adds a feature file.",
+            "happened": "The reviewer asked which API to call; the issue doesn't say.",
             "question": "Which API should the feature use?",
             "options": ["v1", "v2", "neither"],
+            "recommended": 2,
             "recommendation": "v2"
         }),
     );
@@ -7051,6 +7054,38 @@ fn an_arbiter_escalation_reaches_the_person_with_its_own_question() {
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["status"], "escalated", "{item}");
     assert!(item["answers"].as_array().unwrap().is_empty(), "{item}");
+    // The person reads it in four parts, the recommended option counted from 0.
+    assert_eq!(
+        item["brief"],
+        serde_json::json!({
+            "about": "Item 5 adds a feature file.",
+            "happened": "The reviewer asked which API to call; the issue doesn't say.",
+            "decision": "Which API should the feature use?",
+            "options": ["v1", "v2", "neither"],
+            "recommended": 1,
+            "why": "v2"
+        }),
+        "{item}"
+    );
+    let shown = paja_command()
+        .args(["work", "show", "5"])
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    for part in [
+        "what it is: Item 5 adds a feature file.",
+        "the decision: Which API should the feature use?",
+        "  2. v2 (recommended: v2)",
+    ] {
+        assert!(shown.contains(part), "{shown}");
+    }
+    // Answering clears it with the escalation.
+    let (ok, answered) = paja(&f.home, &f.repo, &["work", "answer", "5", "v2"]);
+    assert!(ok, "{answered}");
+    assert!(answered["brief"].is_null(), "{answered}");
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 1);
     assert!(f.gh_log().contains("add-label factory-needs-answer"));
     let arbitrated = events_of(&f, "run.arbitrated");
@@ -9919,6 +9954,20 @@ fn a_second_usage_limit_without_a_reset_time_parks_the_item() {
     assert!(question.contains("Wait until it resets"), "{question}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["status"], "escalated", "{item}");
+    // The arbiter can't run at a usage limit: Mestari's own brief offers the one answer.
+    assert_eq!(
+        item["brief"]["options"],
+        serde_json::json!(["The usage window has reset; run it again."]),
+        "{item}"
+    );
+    assert_eq!(item["brief"]["recommended"], 0, "{item}");
+    assert!(
+        item["brief"]["happened"]
+            .as_str()
+            .unwrap()
+            .contains("gave no reset time"),
+        "{item}"
+    );
     // Parked, but the worktree and the builder's edits in it are kept.
     let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
     assert_eq!(envs.as_array().map(Vec::len), Some(1), "{envs}");
@@ -12832,6 +12881,19 @@ fn ci_that_never_reports_escalates_instead_of_spending_a_round() {
         !stderr.contains("sending the failure back to the builder"),
         "{stderr}"
     );
+    // Mestari's arbiter reads it first, and the person gets a brief either way.
+    assert!(
+        stderr.contains("the arbiter is reading the escalation"),
+        "{stderr}"
+    );
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(
+        item["brief"]["decision"]
+            .as_str()
+            .unwrap()
+            .contains("CI did not report"),
+        "{item}"
+    );
 }
 
 /// `paja run` in the factory's checkout with `vars` set, its stdout and stderr read, ended
@@ -13133,6 +13195,16 @@ fn a_merge_github_refuses_escalates_naming_the_setting() {
         "{question}"
     );
     assert!(question.contains("allow squash merging"), "{question}");
+    // The worktree was freed for the merge, so Mestari writes the brief without the arbiter.
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(
+        item["brief"]["decision"]
+            .as_str()
+            .unwrap()
+            .contains("GitHub refused to merge"),
+        "{item}"
+    );
+    assert!(events_of(&f, "run.arbitrated").is_empty());
 }
 
 #[test]

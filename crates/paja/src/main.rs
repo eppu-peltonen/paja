@@ -1203,6 +1203,10 @@ fn describe_item(item: &jono::WorkItem) -> String {
             ));
         }
     }
+    if let (Some(brief), jono::Status::Escalated) = (&item.brief, item.status) {
+        line.push('\n');
+        line.push_str(&brief.describe());
+    }
     if item.status == jono::Status::Escalated {
         line.push_str(&format!(
             "\n  answer: paja work answer {} \"<your answer>\"",
