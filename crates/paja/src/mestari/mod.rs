@@ -3495,23 +3495,47 @@ fn lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Claude Code's result as a round keeps it: [`clip_json`], and when that is still over
-/// [`KEPT_MAX`] bytes, only its fields that aren't lists or objects, plus `rate_limit_info`,
-/// which is what reading a limit needs.
+/// Claude Code's result as a round keeps it: [`clip_json`]; when that is still over
+/// [`KEPT_MAX`] bytes, its fields that aren't lists or objects plus [`KEPT_ALWAYS`]; and when
+/// even that is over, [`KEPT_ALWAYS`] and the plain fields reading a limit needs. The last is
+/// about `KEPT_ALWAYS`' clipped size at most, since Claude Code's `rate_limit_info` is small.
 fn kept_result(result: &Value) -> Value {
+    let size = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len());
     let clipped = clip_json(result);
-    if serde_json::to_string(&clipped).map_or(0, |s| s.len()) <= KEPT_MAX {
+    if size(&clipped) <= KEPT_MAX {
         return clipped;
     }
-    match clipped {
-        Value::Object(map) => Value::Object(
-            map.into_iter()
-                .filter(|(k, v)| k == "rate_limit_info" || !(v.is_array() || v.is_object()))
-                .collect(),
-        ),
-        other => other,
+    let Value::Object(map) = clipped else {
+        return clipped;
+    };
+    let plain: serde_json::Map<String, Value> = map
+        .iter()
+        .filter(|(k, v)| KEPT_ALWAYS.contains(&k.as_str()) || !(v.is_array() || v.is_object()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if size(&Value::Object(plain.clone())) <= KEPT_MAX {
+        return Value::Object(plain);
     }
+    Value::Object(
+        map.into_iter()
+            .filter(|(k, _)| KEPT_ALWAYS.contains(&k.as_str()) || KEPT_PLAIN.contains(&k.as_str()))
+            .collect(),
+    )
 }
+
+/// What a kept result always keeps: the window and what the step spent.
+const KEPT_ALWAYS: [&str; 3] = ["rate_limit_info", "usage", "modelUsage"];
+
+/// The plain fields reading a limit needs, kept when nothing else fits.
+const KEPT_PLAIN: [&str; 7] = [
+    "type",
+    "subtype",
+    "is_error",
+    "api_error_status",
+    "result",
+    "resets_at",
+    "total_cost_usd",
+];
 
 /// The most bytes of Claude Code's result a round keeps whole.
 const KEPT_MAX: usize = 32 * 1024;
@@ -4213,30 +4237,49 @@ mod tests {
     #[test]
     fn a_kept_result_keeps_its_shape_but_not_its_bulk() {
         let long = "x".repeat(10_000);
+        let window = serde_json::json!({"status": "rejected", "resetsAt": 1_800_000_000u64,
+            "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 1_800_000_000u64}}});
         let denials: Vec<Value> = (0..50)
             .map(|i| serde_json::json!({"tool_input": {"content": long.clone()}, "i": i}))
             .collect();
         let result = serde_json::json!({
             "is_error": true, "api_error_status": 429, "result": format!("{long}|1800000000"),
-            "permission_denials": denials, "total_cost_usd": 0.3,
+            "permission_denials": denials, "total_cost_usd": 0.3, "rate_limit_info": window,
+            "usage": {"output_tokens": 7},
         });
+
+        // Every string keeps its end, every list its last items, everything else as it was.
         let kept = super::clip_json(&result);
-        // Still too big to keep whole: only what reading a limit needs is kept.
-        let small = super::kept_result(&result);
-        assert_eq!(small["api_error_status"], 429);
-        assert!(small["result"].as_str().unwrap().ends_with("|1800000000"));
-        assert!(small["permission_denials"].is_null());
-        assert!(serde_json::to_string(&small).unwrap().len() <= super::KEPT_MAX);
-        // A small result is kept as it is.
-        let plain = serde_json::json!({"is_error": true, "api_error_status": 429, "result": "x|1"});
-        assert_eq!(super::kept_result(&plain), plain);
         assert_eq!(kept["api_error_status"], 429);
         assert_eq!(kept["total_cost_usd"], 0.3);
         assert!(kept["result"].as_str().unwrap().ends_with("|1800000000"));
         let denials = kept["permission_denials"].as_array().unwrap();
         assert_eq!(denials.len(), super::CLIP_ITEMS);
         assert_eq!(denials.last().unwrap()["i"], 49);
-        assert!(serde_json::to_string(&kept).unwrap().len() < 100_000);
+
+        // Still too big to keep whole: the plain fields, the window and the spend are kept.
+        let small = super::kept_result(&result);
+        assert_eq!(small["api_error_status"], 429);
+        assert!(small["result"].as_str().unwrap().ends_with("|1800000000"));
+        assert_eq!(small["rate_limit_info"], window);
+        assert_eq!(small["usage"]["output_tokens"], 7);
+        assert!(small["permission_denials"].is_null());
+        assert!(serde_json::to_string(&small).unwrap().len() <= super::KEPT_MAX);
+
+        // Plain fields alone too big: only what reading a limit needs.
+        let mut wide = result.clone();
+        for n in 0..20 {
+            wide[format!("note_{n}")] = Value::String(long.clone());
+        }
+        let least = super::kept_result(&wide);
+        assert!(least.get("note_0").is_none(), "{least}");
+        assert_eq!(least["rate_limit_info"], window);
+        assert_eq!(least["api_error_status"], 429);
+        assert!(serde_json::to_string(&least).unwrap().len() <= super::KEPT_MAX);
+
+        // A small result is kept as it is.
+        let plain = serde_json::json!({"is_error": true, "api_error_status": 429, "result": "x|1"});
+        assert_eq!(super::kept_result(&plain), plain);
     }
 
     #[test]

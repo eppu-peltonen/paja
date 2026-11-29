@@ -452,10 +452,11 @@ Claude Code says when the window resets (a `resets_at` field, or the epoch secon
 reached" text). When Claude Code stopped the step, the round also keeps its failed result as Paja read it (the stream
 folded into its final result, `claude_result`) and Paja's error text (`claude_error`: Paja's prefix, then Claude Code's
 output or the result's text), both bounded (strings clipped to their end, which holds the reset time, so a long output
-loses Paja's prefix first; lists cut to their last 20 items, and a result still over 32 KiB cut to its plain fields and
-`rate_limit_info`); a round from the "nearly used up" check has both null. An `error` round from any Claude Code failure
-that printed a JSON result keeps `claude_result` too (without one, only `detail` has the text), so a limit in a new
-format Paja doesn't recognise is in the log as well. The format of a real limit can then be read back and kept as a test
+loses Paja's prefix first; lists cut to their last 20 items, and a result still over 32 KiB cut to its plain fields,
+`rate_limit_info` and its usage, then if need be to only the fields reading a limit needs); a round from the "nearly
+used up" check has both null. An `error` round from a failed or erroring `claude -p` step that printed a JSON result
+(not a turn-limit stop) keeps `claude_result` too (without one, only `detail` has the text), so a limit in a new format
+Paja doesn't recognise is in the log as well. The format of a real limit can then be read back and kept as a test
 fixture, once its local paths and session id are replaced. Mestari keeps the environment, so the builder's uncommitted
 edits survive, and leaves the item active: the run reports `usage_limit` and the next `paja run` resumes the item in the
 round that was cut off, like after Ctrl-C. A limit hit by the arbiter, triage or the planner is not recorded this way.
