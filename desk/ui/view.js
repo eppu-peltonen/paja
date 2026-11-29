@@ -130,7 +130,8 @@ function doing(lane) {
       return "runs the checks";
     case "review": {
       const n = (lane.reviews || []).length;
-      // Reviewers read one after another: name the one at work.
+      // Mestari runs a round's reviewers one after another (mestari/mod.rs), so the first pending
+      // verdict is the one at work; this wording depends on that.
       const at = (lane.reviews || []).indexOf("pending");
       if (n > 1) return at >= 0 ? `reviewer ${at + 1} of ${n} reads the diff` : `${n} reviewers have read the diff`;
       return "a reviewer reads the diff";

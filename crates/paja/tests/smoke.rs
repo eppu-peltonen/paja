@@ -6715,6 +6715,7 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
         "{pool}"
     );
     assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
+    assert_eq!(pool["waiting"][0]["ready"], false, "{pool}");
     let notices = std::fs::read_to_string(&log).unwrap();
     assert_eq!(notices.lines().count(), 1, "{notices}");
     // No run takes it.
@@ -6829,6 +6830,7 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
         "{pool}"
     );
     assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
+    assert_eq!(pool["waiting"][0]["ready"], false, "{pool}");
     // Labelled waiting and claimed by another runner: backing off keeps that runner's label.
     std::fs::write(
         f.tmp.path().join("view-5.json"),
@@ -13545,10 +13547,13 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
     assert_eq!(status["out"], serde_json::json!([]), "{status}");
     assert_eq!(status["waiting"][0]["number"], 7, "{status}");
     assert_eq!(status["waiting"][0]["why"], "no free lane", "{status}");
+    assert_eq!(status["waiting"][0]["ready"], true, "{status}");
+    assert_eq!(status["waiting"][0]["outside"], false, "{status}");
     // Since the pool started: nothing landed or held yet, one item ready for a lane.
     assert!(status["started_ms"].as_u64().is_some(), "{status}");
     assert!(status["spent_usd"].as_f64().is_some(), "{status}");
     assert_eq!(status["landed_since_start"], 0, "{status}");
+    assert_eq!(status["landed_last_day"], 0, "{status}");
     assert_eq!(status["ready"], 1, "{status}");
     assert_eq!(status["held"], 0, "{status}");
     // The MCP tool returns the same value.
