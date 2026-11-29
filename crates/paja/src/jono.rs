@@ -2102,11 +2102,22 @@ pub fn sync_with(
     // GitHub reopened it while it was hidden (it may have closed and reopened in between), it
     // needs work again.
     let mut reopened = BTreeSet::new();
+    let events = home.events().read_all()?;
     if rules.follow_ups {
-        for (number, hidden_at) in landed_hidden(&home.events().read_all()?, &name)? {
-            if queued.contains(&number) && reopened_since(&ok, number, hidden_at)? {
+        for (number, hidden_at) in landed_hidden(&events, &name)? {
+            let what = format!("follow-up #{number}, hidden while follow-ups were off,");
+            if queued.contains(&number) && reopened_since(&ok, number, hidden_at, &what)? {
                 reopened.insert(number);
             }
+        }
+    }
+    // A landed item whose issue is still listed was either not closed by its pull request yet,
+    // or closed and reopened on GitHub between two syncs, which no sync saw closed. GitHub's
+    // events tell the two apart: a reopen since the landing needs work again.
+    for (number, landed_at) in landed_open(&events, &name)? {
+        let what = format!("issue #{number}, which Paja landed,");
+        if queued.contains(&number) && reopened_since(&ok, number, landed_at, &what)? {
+            reopened.insert(number);
         }
     }
     let mut report = apply_listed(home, &name, &issues, &open_outside, &hidden, &reopened)?;
@@ -2374,14 +2385,37 @@ fn landed_hidden(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
     Ok(found)
 }
 
+/// The landed items of `repo` that the log still has open (no sync saw their issue close), each
+/// with when (milliseconds since the epoch) the landing was written.
+fn landed_open(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
+    let items = replay_repo(events, repo)?;
+    let legacy = legacy_repo(events, repo);
+    let mut found = BTreeMap::new();
+    for item in items
+        .values()
+        .filter(|item| item.open && item.status == Status::Landed)
+    {
+        let landed = events.iter().rev().find(|event| {
+            event.kind == EV_STATUS
+                && event.data["number"] == item.number
+                && event.data["status"] == Status::Landed.as_str()
+                && event_repo(event, legacy) == repo
+        });
+        if let Some(landed) = landed {
+            found.insert(item.number, landed.ts_ms);
+        }
+    }
+    Ok(found)
+}
+
 /// Whether GitHub reopened issue `number` at or after `since` (milliseconds since the epoch, cut
 /// to the second GitHub's times have), read from the issue's events. A listing gh can't give
 /// fails the sync, so the next one asks again instead of the item staying landed unseen.
 /// Cutting to the second leans toward a reopen: one up to a second before the hiding counts too.
 /// `since` is this machine's clock and the events GitHub's; a skew between them matters little,
 /// since the issue was open on GitHub when it was hidden, so a reopen after that needs a close
-/// first.
-fn reopened_since(ok: &Untampered, number: u64, since: u64) -> Result<bool> {
+/// first. `what` names the issue and why it is asked about, for the error.
+fn reopened_since(ok: &Untampered, number: u64, since: u64, what: &str) -> Result<bool> {
     let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/events");
     let listed = gh(
         ok,
@@ -2395,8 +2429,8 @@ fn reopened_since(ok: &Untampered, number: u64, since: u64) -> Result<bool> {
     )
     .with_context(|| {
         format!(
-            "asking GitHub whether follow-up #{number}, hidden while follow-ups were off, was \
-             reopened since; the next `paja work sync` asks again"
+            "asking GitHub whether {what} was reopened since; the next `paja work sync` asks \
+             again"
         )
     })?;
     Ok(listed
@@ -2408,7 +2442,8 @@ fn reopened_since(ok: &Untampered, number: u64, since: u64) -> Result<bool> {
 /// [`apply_with`], where `hidden` are the follow-ups the sync didn't list only because
 /// `follow-ups = off` (their issues are still open on GitHub). Each that closes is recorded as
 /// closed by that rule, so a landed one isn't queued again when follow-ups come back on, unless
-/// it is in `reopened`: GitHub reopened it while it was hidden.
+/// it is in `reopened`: GitHub reopened it while it was hidden, or since it landed while the log
+/// still has it open.
 fn apply_listed(
     home: &Home,
     repo: &str,
@@ -2453,7 +2488,9 @@ fn apply_listed(
                 report.imported.push(issue.number);
             }
             Some(item) => {
-                if !item.open {
+                let reopened_landed =
+                    item.status == Status::Landed && reopened.contains(&issue.number);
+                if !item.open || reopened_landed {
                     let mut data = json!({ "repo": repo, "number": issue.number });
                     if reopened.contains(&issue.number) {
                         data[REOPENED_ON_GITHUB] = json!(true);
@@ -2476,7 +2513,7 @@ fn apply_listed(
             // A dependency Paja has landed counts as done even before GitHub closes it, unless
             // this very sync finds it opened again.
             .filter(|n| {
-                let reopened = items.get(n).is_some_and(|i| !i.open)
+                let reopened = (items.get(n).is_some_and(|i| !i.open) || reopened.contains(n))
                     && !back_from_rules.contains(n)
                     && open.iter().any(|i| i.number == *n);
                 let landed = items.get(n).is_some_and(|i| i.status == Status::Landed);
@@ -3805,6 +3842,58 @@ mod tests {
             "reverted work is queued"
         );
         assert!(format!("{:#}", get(&home, 9).unwrap_err()).contains("paja work sync"));
+    }
+
+    #[test]
+    fn a_landed_item_github_reopened_before_any_sync_saw_it_close_is_queued_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path()).unwrap();
+        let both = [issue(1, "a"), issue(2, "b")];
+        apply(&home, &both).unwrap();
+        set_status(&home, 1, Status::Landed, None).unwrap();
+        // GitHub closed #1 when it landed and reopened it before the next sync: the log still
+        // has it open, and only GitHub's events show the reopen.
+        let events = home.events().read_all().unwrap();
+        let landed = super::landed_open(&events, R).unwrap();
+        assert_eq!(landed.keys().copied().collect::<Vec<_>>(), vec![1]);
+        // Without a reopen since the landing it stays landed, and nothing is written.
+        let quiet = apply(&home, &both).unwrap();
+        assert!(quiet.reopened.is_empty());
+        assert_eq!(get(&home, 1).unwrap().status, Status::Landed);
+        // A dependency on it counts as done while it stays landed...
+        let mut dependent = issue(3, "d");
+        dependent.body = "Depends on #1".into();
+        let all = [issue(1, "a"), issue(2, "b"), dependent];
+        apply(&home, &all).unwrap();
+        assert!(get(&home, 3).unwrap().waiting_on.is_empty());
+        // ...and once GitHub shows the reopen, it is queued again and the dependent waits.
+        let reopened = BTreeSet::from([1]);
+        let back = super::apply_listed(
+            &home,
+            R,
+            &all,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &reopened,
+        )
+        .unwrap();
+        assert_eq!(back.reopened, vec![1]);
+        let item = get(&home, 1).unwrap();
+        assert_eq!((item.open, item.status), (true, Status::Queued));
+        assert_eq!(get(&home, 3).unwrap().waiting_on, vec![1]);
+        let events = home.events().read_all().unwrap();
+        assert!(super::landed_open(&events, R).unwrap().is_empty());
+        // An item the log has open and queued isn't marked reopened, even if asked.
+        let again = super::apply_listed(
+            &home,
+            R,
+            &all,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &reopened,
+        )
+        .unwrap();
+        assert!(again.reopened.is_empty());
     }
 
     #[test]

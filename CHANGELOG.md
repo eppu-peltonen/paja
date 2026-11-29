@@ -14,6 +14,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 - `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
   factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its
   next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
+- An issue Paja landed and someone reopened before the next sync is queued again: the sync asks GitHub's issue events
+  whether it was reopened since the landing, instead of keeping it landed while its issue stays open.
 - Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
   is refused, since Paja puts those on its own issues; give them other labels.
 
