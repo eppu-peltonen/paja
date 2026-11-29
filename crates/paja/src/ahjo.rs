@@ -321,7 +321,6 @@ pub(crate) fn remove_unless(
             // build output a running program held open): only ignored files are left, so delete
             // them. git already forgot the worktree, so nothing is pruned: a prune would also
             // drop every other worktree of the repository whose folder is missing for now.
-            let _ = ok;
             std::fs::remove_dir_all(&env.path).with_context(|| {
                 format!(
                     "deleting {path}, which git no longer knows as a worktree; close what holds \
