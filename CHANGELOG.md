@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
+  factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its
+  next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
+
 ## 0.2.0
 
 - Breaking: a push URL (`PAJA_NOTIFY` or `.paja/notify`) must be `https://`; plain `http://` now works only for this

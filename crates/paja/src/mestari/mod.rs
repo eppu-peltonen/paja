@@ -477,8 +477,10 @@ pub fn is_mistake(err: &anyhow::Error) -> bool {
 /// Set an item's status by hand (`paja work set`, the `work_set` tool) in the checkout at
 /// `checkout`, and do what that means outside the log: queued frees its claim on GitHub, so any
 /// runner may take it; escalated, from another status, labels the issue as waiting for an
-/// answer and sends a Posti notice, as a run's escalation does (set again, it only labels).
-/// Neither can fail the set: what fails is said on stderr.
+/// answer and sends a Posti notice, as a run's escalation does (set again, it only labels);
+/// waiting asks nobody and labels the issue as waiting, which keeps its claim (from escalated,
+/// the needs-answer label comes off), and leaving waiting takes that label off. None of them can
+/// fail the set: what fails is said on stderr.
 pub fn set_status(
     home: &Home,
     checkout: &Path,
@@ -489,6 +491,15 @@ pub fn set_status(
     let name = jono::repo_name(home, checkout)?;
     let was = jono::get(home, &name, number).map(|item| item.status).ok();
     let item = jono::set_status(home, &name, number, status, note)?;
+    // First, so freeing a claim below no longer reads the item as parked.
+    if was == Some(jono::Status::Waiting) && item.status != jono::Status::Waiting {
+        if let Err(err) = jono::clear_waiting(home, checkout, item.number) {
+            progress(&format!(
+                "couldn't take the waiting label off #{}: {err:#}; remove it on GitHub",
+                item.number
+            ));
+        }
+    }
     match item.status {
         jono::Status::Queued => jono::release_claim(home, checkout, item.number),
         jono::Status::Escalated if was != Some(jono::Status::Escalated) => {
@@ -506,13 +517,24 @@ pub fn set_status(
                 ));
             }
         }
-        // It waits on something outside the factory now, not on the person.
-        jono::Status::Waiting if was == Some(jono::Status::Escalated) => {
-            if let Err(err) = jono::clear_needs_answer(home, checkout, item.number) {
+        // It waits on something outside the factory now, not on the person. The waiting label
+        // keeps its claim from going stale, so another home's runner leaves it alone.
+        jono::Status::Waiting => {
+            if let Err(err) = jono::mark_waiting(home, checkout, item.number) {
                 progress(&format!(
-                    "couldn't take the needs-answer label off #{}: {err:#}; remove it on GitHub",
+                    "couldn't label #{} as waiting: {err:#}; another runner may take it once its \
+                     claim goes stale",
                     item.number
                 ));
+            }
+            if was == Some(jono::Status::Escalated) {
+                if let Err(err) = jono::clear_needs_answer(home, checkout, item.number) {
+                    progress(&format!(
+                        "couldn't take the needs-answer label off #{}: {err:#}; remove it on \
+                         GitHub",
+                        item.number
+                    ));
+                }
             }
         }
         _ => {}

@@ -6548,11 +6548,25 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
     assert!(ok, "{item}");
     assert_eq!(item["status"], "waiting", "{item}");
     assert_eq!(item["note"], "a real usage-limit hit", "{item}");
-    // It no longer needs the person: the label comes off and no second notice goes out.
+    // It no longer needs the person: the label comes off and no second notice goes out. The
+    // waiting label keeps its claim from going stale for other runners.
     let gh = f.gh_log();
     assert!(
         gh.contains("issue edit 5 --remove-label factory-needs-answer"),
         "{gh}"
+    );
+    assert!(
+        gh.contains("issue edit 5 --add-label factory-waiting"),
+        "{gh}"
+    );
+    // The pool lists it with the waiting items, with what it waits for, and never as held.
+    let (ok, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
+    assert!(ok, "{pool}");
+    assert_eq!(pool["held"], 0, "{pool}");
+    assert_eq!(pool["waiting"][0]["number"], 5, "{pool}");
+    assert_eq!(
+        pool["waiting"][0]["why"], "waits for a real usage-limit hit",
+        "{pool}"
     );
     let notices = std::fs::read_to_string(&log).unwrap();
     assert_eq!(notices.lines().count(), 1, "{notices}");
@@ -6575,6 +6589,37 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
     let (ok, item) = paja_with(&f.home, &f.repo, &["work", "set", "5", "queued"], &vars);
     assert!(ok, "{item}");
     assert_eq!(item["status"], "queued", "{item}");
+    assert!(
+        f.gh_log()
+            .contains("issue edit 5 --remove-label factory-waiting"),
+        "{}",
+        f.gh_log()
+    );
+    // The MCP tool is the same door: a note is required, and from queued no needs-answer label
+    // is touched.
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, err) = mcp.call(
+        "work_set",
+        serde_json::json!({"number": 5, "status": "waiting"}),
+    );
+    assert!(!ok, "{err}");
+    assert!(
+        err["error"].as_str().unwrap().contains("waiting --note"),
+        "{err}"
+    );
+    let (ok, item) = mcp.call(
+        "work_set",
+        serde_json::json!({"number": 5, "status": "waiting", "note": "a release elsewhere"}),
+    );
+    assert!(ok, "{item}");
+    assert_eq!(item["status"], "waiting", "{item}");
+    mcp.finish();
+    let removed = f
+        .gh_log()
+        .matches("--remove-label factory-needs-answer")
+        .count();
+    assert_eq!(removed, 1, "{}", f.gh_log());
 }
 
 #[test]

@@ -50,6 +50,19 @@ impl Labels {
         format!("{}-claimed", self.work)
     }
 
+    /// The label an item set `waiting` carries on GitHub: the work label and `-waiting`. Like
+    /// `needs-answer`, it keeps the item's claim from going stale, so another home's runner
+    /// leaves it alone while it waits.
+    pub fn waiting(&self) -> String {
+        format!("{}-waiting", self.work)
+    }
+
+    /// Whether an issue's claim never goes stale: the item waits on the person or on something
+    /// outside the factory.
+    fn parked(&self, view: &View) -> bool {
+        view.has_label(&self.needs_answer) || view.has_label(&self.waiting())
+    }
+
     /// Read the file's text: `work <label>`, `follow-up <label>` and `needs-answer <label>`
     /// lines (any may be left out), `#` starts a comment line. Anything else is an error naming the line and the fix.
     pub fn parse(text: &str) -> Result<Self> {
@@ -1450,13 +1463,13 @@ fn view_issue(ok: &Untampered, number: u64) -> Result<View> {
 
 /// Who holds an issue, from its labels and comments, when the issue has the claimed label: the
 /// runner in the first live claim comment, the one that won the race (a loser whose comment
-/// couldn't be deleted is later), else in the latest claim comment. An escalated item (it
-/// carries `needs_answer`) stays claimed however old its claim is.
+/// couldn't be deleted is later), else in the latest claim comment. An escalated or waiting
+/// item (it carries `needs_answer` or the waiting label) stays claimed however old its claim is.
 fn holder(view: &View, labels: &Labels) -> Option<Claim> {
     if !view.has_label(&labels.claimed()) {
         return None;
     }
-    let escalated = view.has_label(&labels.needs_answer);
+    let escalated = labels.parked(view);
     let claims = view.claims();
     let chosen = race_winner(&claims, now_secs()).or(claims.last());
     Some(match chosen {
@@ -1804,7 +1817,7 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
             .into_iter()
             .filter(|c| !c.is_stale(now))
             .collect();
-        let escalated = view.has_label(&labels.needs_answer);
+        let escalated = labels.parked(&view);
         let (delete, stays) = to_free(&live, me.as_deref(), escalated);
         for id in delete {
             let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
@@ -2085,7 +2098,7 @@ fn free_closed(home: &Home, ok: &Untampered, repo: &str, top: &Path) -> (Vec<Str
         let envs = crate::ahjo::replay(&events)?;
         Ok(replay_repo(&events, repo)?
             .values()
-            .filter(|item| !item.open && item.status == Status::Escalated)
+            .filter(|item| !item.open && matches!(item.status, Status::Escalated | Status::Waiting))
             .flat_map(|item| {
                 [
                     (item.number, item.env_name()),
@@ -2156,7 +2169,9 @@ fn still_free(
     checked: Option<&Untampered>,
 ) -> Result<Option<String>> {
     let item = replay_repo(events, repo)?.remove(&number);
-    if !item.is_some_and(|item| !item.open && item.status == Status::Escalated) {
+    if !item.is_some_and(|item| {
+        !item.open && matches!(item.status, Status::Escalated | Status::Waiting)
+    }) {
         return Ok(Some(format!(
             "item #{number} is no longer closed and parked"
         )));
@@ -2649,8 +2664,6 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     Ok(item)
 }
 
-/// Put the repository's `needs-answer` label on escalated item `number`'s issue, creating the
-/// label first when the repository doesn't have it yet. Returns the label.
 /// Take the needs-answer label off `number`'s issue: the item no longer waits on the person.
 /// Returns the label.
 pub fn clear_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
@@ -2660,6 +2673,31 @@ pub fn clear_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<Strin
     Ok(label)
 }
 
+/// Put the repository's waiting label on item `number`'s issue, creating the label first when
+/// the repository doesn't have it yet. Returns the label.
+pub fn mark_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let label = Labels::of_default_branch(&ok)?.waiting();
+    add_label(
+        &ok,
+        number,
+        &label,
+        "c5def5",
+        "Paja waits on something outside the factory: paja work set <number> queued",
+    )?;
+    Ok(label)
+}
+
+/// Take the waiting label off `number`'s issue: the item no longer waits. Returns the label.
+pub fn clear_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let label = Labels::of_default_branch(&ok)?.waiting();
+    remove_label(&ok, number, &label)?;
+    Ok(label)
+}
+
+/// Put the repository's `needs-answer` label on escalated item `number`'s issue, creating the
+/// label first when the repository doesn't have it yet. Returns the label.
 pub fn mark_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.needs_answer;
@@ -2937,6 +2975,26 @@ mod tests {
             comment("b", "2020-01-03T00:00:00Z", 2),
         ]));
         assert_eq!(holder(&stale, &labels).unwrap().runner, "b");
+    }
+
+    #[test]
+    fn a_waiting_or_escalated_item_keeps_its_claim_however_old() {
+        let labels = Labels::default();
+        let view = |extra: &str| -> View {
+            serde_json::from_value(json!({
+                "labels": [{"name": labels.claimed()}, {"name": extra}],
+                "comments": [{
+                    "body": "Claimed by runner a at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z",
+                    "url": "https://example.com/acme/app/issues/5#issuecomment-1",
+                }],
+            }))
+            .unwrap()
+        };
+        for parked in [labels.waiting(), labels.needs_answer.clone()] {
+            assert_eq!(holder(&view(&parked), &labels).unwrap().stale_after, None);
+        }
+        let plain = holder(&view("bug"), &labels).unwrap();
+        assert_eq!(plain.stale_after.as_deref(), Some("2020-01-02T00:00:00Z"));
     }
 
     #[test]

@@ -88,9 +88,10 @@ pub struct NumberArgs {
 pub struct SetArgs {
     /// The GitHub issue number, in the repository of the checkout.
     number: u64,
-    /// queued, active, landed or escalated.
+    /// queued, active, landed, escalated or waiting.
     status: String,
-    /// Why, for example the question an escalation asks.
+    /// Why, for example the question an escalation asks or what a waiting item waits for
+    /// (required for waiting).
     note: Option<String>,
     /// Any path inside the repository. Defaults to the directory the server runs in.
     repo: Option<String>,

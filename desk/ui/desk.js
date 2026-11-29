@@ -388,10 +388,7 @@ function renderNext() {
 }
 
 function nextPanel(status) {
-  const split = V.splitWaiting(status.waiting);
-  const ready = split.ready;
-  // Items that wait on something outside the factory sit here too, never under needs you.
-  const other = [...split.other, ...V.outsideWaits(data.items.filter((i) => i.repo === ui.repo))];
+  const { ready, other } = V.splitWaiting(status.waiting);
   const parts = [el("h3", {}, `ready (${ready.length})`)];
   parts.push(
     el("ul", {}, ready.length

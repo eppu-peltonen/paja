@@ -159,15 +159,18 @@ answers) and queues the item again under the home lock, then posts the answer as
 keeps its `answers`, and every later run passes them to the builder and the reviewers, since agents can't read the
 issue's comments; a reply on the issue alone doesn't reach them, and Paja's question on the issue says so. For the
 same reason `paja work set <issue> queued` refuses an escalated item and points at `paja work answer`; it is the only
-way an escalated item is queued again. Setting it `active` and then `queued` by hand still works, as a deliberate
-escape hatch for an item that needs no answer.
-`paja work set <issue> waiting --note "<what it waits for>"` parks an item on something outside the factory, such as a
-real usage-limit hit to capture, so nobody is asked: the note is required, no run claims it, Posti sends nothing, an
-escalated item's needs-answer label comes off, and Paja Desk lists it under waiting in its next box with what it waits
-for, never under needs you. Waiting is this home's state; the issue keeps any claim it had. `paja work set <issue>
-queued` queues it again.
+way an escalated item is queued again with its answer. Setting it `active` or `waiting` and then `queued` by hand still
+works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work set <issue> waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
+factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
+it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
+queued items in `waiting`, with `why` saying what it waits for, so Paja Desk shows it in its next box and never under
+needs you. The issue gets the waiting label (the work label and `-waiting`), which keeps any claim on it from going
+stale, as the needs-answer label does, so another home's runner leaves it alone. `paja work set <issue> queued` takes
+that label off, frees the claim and queues it again. A closed waiting item's environment is freed like a closed
+escalated one's.
 
 ## The run loop
 
@@ -888,7 +891,8 @@ heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit unde
   first, and the box says the pool is shrinking by that many (the core closes whichever lane frees first, so no row is
   named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a row opens the item's run view in the panel.
 - **Next**, titled `next[ready]`: the ready items (waiting only for a free lane) with their files, then, dimmed, the
-  items waiting for another reason and that reason.
+  items waiting for another reason and that reason, including items set `waiting` with what they wait for (from `pool
+  status`; they never show under needs you).
 - **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
   stopped on them until the person decides; each shows its whole title, the start of the question and what to do (open
   it to answer); one opens its full question and the answer box (the text survives refreshes), and items whose issue is
