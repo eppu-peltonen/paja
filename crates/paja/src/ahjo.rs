@@ -90,8 +90,8 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
     if is_paja_name(opts.name) {
         bail!(
             "environment name {:?} has the shape Paja gives its own environments \
-             (`<repo>-<hash>-work-<n>`, `<repo>-<hash>-plan-<n>`, `<repo>-<hash>-triage`, \
-             `work-<n>`, `plan-<n>`, where \
+             (`<repo>-<hash>-work-<n>`, `<repo>-<hash>-plan-<n>`, `<repo>-<hash>-talk-<n>`, \
+             `<repo>-<hash>-triage`, `work-<n>`, `plan-<n>`, where \
              `<hash>` is any six hex digits), and Paja would reuse, reset and remove it; pick \
              another name",
             opts.name
@@ -102,8 +102,8 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
 
 /// Whether `name` has the shape of a name Paja gives its own environments: what
 /// [`crate::jono::env_name_for`] makes (an optional `<repo>-`, six hex digits, then `-triage`,
-/// `-work-<n>` or a plan's `-plan-<n>`), or the `work-<n>` and `plan-<n>` of releases before
-/// names carried the repository.
+/// `-work-<n>`, a plan's `-plan-<n>` or a talk with Mestari's `-talk-<n>`), or the `work-<n>`
+/// and `plan-<n>` of releases before names carried the repository.
 pub fn is_paja_name(name: &str) -> bool {
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     if ["work-", "plan-"]
@@ -119,7 +119,7 @@ pub fn is_paja_name(name: &str) -> bool {
         hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit())
     };
     name.strip_suffix("-triage").is_some_and(hashed)
-        || ["-work-", "-plan-"].iter().any(|what| {
+        || ["-work-", "-plan-", "-talk-"].iter().any(|what| {
             name.rsplit_once(what)
                 .is_some_and(|(head, n)| number(n) && hashed(head))
         })
@@ -635,6 +635,11 @@ pub(crate) fn git_command() -> Command {
     // terminal), so it fails instead of asking.
     crate::platform::own_process_group(&mut cmd);
     cmd.env("GIT_TERMINAL_PROMPT", "0");
+    // Paja never feeds git its own stdin (a call that has input pipes it). On Windows a git
+    // that inherits a pipe another thread is reading (`paja mcp`'s requests, the stop lines of
+    // a `paja run` started by Paja Desk or a pool) waits at start for that read to end, which
+    // may be never.
+    cmd.stdin(std::process::Stdio::null());
     // `/dev/null` works on Windows too: Git for Windows maps it to `NUL`.
     // Replacement refs would let code in a worktree change the history Paja judges.
     cmd.env("GIT_NO_REPLACE_OBJECTS", "1")
@@ -1646,7 +1651,7 @@ mod tests {
             "acme/home-work-app",
             "acme/x-plan-y",
         ] {
-            for what in ["triage", "work-7", "work-12345", "plan-7"] {
+            for what in ["triage", "work-7", "work-12345", "plan-7", "talk-7"] {
                 let name = crate::jono::env_name_for(repo, what);
                 assert!(is_paja_name(&name), "{name}");
             }
@@ -1667,6 +1672,8 @@ mod tests {
             "app-abcdef-worker",
             "app-abcdef-plan-",
             "app-abcdef-plan-x",
+            "app-abcdef-talk-",
+            "app-abcdef-talk-x",
         ] {
             assert!(!is_paja_name(theirs), "{theirs}");
         }

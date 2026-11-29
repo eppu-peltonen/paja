@@ -305,3 +305,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #repos .actions input { flex: 1; margin: 0; }
 pre.output { max-height: 200px; overflow: auto; background: var(--bg); padding: 6px 8px; }
 #file-result.error { margin-top: 6px; padding: 8px 12px; }
+.box-body .talk { list-style: none; padding: 0; margin: 6px 0; }
+.box-body .talk li { padding: 6px 0; border-top: 1px solid var(--line); }
+.box-body .talk .said, .box-body .talk .reply { white-space: pre-wrap; }
+.box-body .talk .said { color: var(--muted); }
+.box-body .talk .offered { margin-top: 4px; }

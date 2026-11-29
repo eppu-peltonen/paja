@@ -142,6 +142,13 @@ impl Home {
         self.try_runs_lock(repo, &format!("plan-{number}"))
     }
 
+    /// Take the lock a talk with Mestari about item `number` of `repo` holds while Mestari
+    /// replies, without waiting. None when another reply about the item is on its way, so two
+    /// never share the talk's checkout or answer the same talk so far.
+    pub fn try_talk_lock(&self, repo: &str, number: u64) -> Result<Option<RunLock>> {
+        self.try_runs_lock(repo, &format!("talk-{number}"))
+    }
+
     /// Take the lock a `paja triage` pass holds for `repo` while it runs, without waiting. None
     /// when another live pass holds it, so two passes never share the triage checkout.
     pub fn try_triage_lock(&self, repo: &str) -> Result<Option<RunLock>> {

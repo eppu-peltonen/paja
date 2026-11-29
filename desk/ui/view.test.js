@@ -236,6 +236,22 @@ test("an escalated item's brief shows its four sections and marks the recommende
   assert.equal(v.heldPreview({}), "Paja is waiting for your answer.");
 });
 
+test("talkLines shows each exchange with its offered answer and cost", () => {
+  const item = {
+    talk: [
+      { said: "Why?", reply: "Because.", cost_usd: 0.031 },
+      { said: "Use v2", reply: "Then v2.", answer: "Use the v2 API." },
+      { said: "Hm", reply: "Ok.", answer: "  " },
+    ],
+  };
+  assert.deepEqual(v.talkLines(item), [
+    { said: "Why?", reply: "Because.", answer: null, cost: "$0.03" },
+    { said: "Use v2", reply: "Then v2.", answer: "Use the v2 API.", cost: null },
+    { said: "Hm", reply: "Ok.", answer: null, cost: null },
+  ]);
+  assert.deepEqual(v.talkLines({}), []);
+});
+
 test("short cuts long text at a word", () => {
   assert.equal(v.short("short"), "short");
   assert.equal(v.short("one two three four", 10), "one two…");

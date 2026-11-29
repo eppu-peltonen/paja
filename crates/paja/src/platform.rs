@@ -728,9 +728,14 @@ fn output_until(
 ) -> std::io::Result<Bounded> {
     use std::io::{Read, Write};
     use std::process::Stdio;
-    if input.is_some() {
-        cmd.stdin(Stdio::piped());
-    }
+    // Never Paja's own stdin: it may be a pipe another thread reads (`paja mcp`'s requests,
+    // the stop lines of [`stop_on_stdin`]), and on Windows a child that inherits it can wait
+    // at start for that read to end, which may be never.
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
     let mut child = own_process_group(cmd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

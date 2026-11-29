@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Talk an escalation through with Mestari before you answer: `paja work discuss N "..."`, the MCP tool `work_discuss`,
+  or the talk box in Paja Desk's needs you. Mestari replies from the item, its rounds and its change, and turns a
+  direction into the answer for you to confirm (Desk: "Use this answer"). Each message is one short read-only agent
+  call with its cost shown; the talk is kept on the item (`talk`) until it is answered.
 - Escalations go through Mestari's arbiter first, CI problems at landing too (a usage limit and merge or
   repository-setting problems go straight to you), and every one reaches you with a brief: what the item is, what
   happened, the decision, and up to four options with one recommended. `paja work show` prints it, `work_list` and

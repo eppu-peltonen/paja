@@ -140,6 +140,18 @@ returns `answer` or `escalate`.
 Each pass is recorded as `run.arbitrated` (`number`, `verdict`, `answer` or `question`, `model`, `overruled` when
 Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own role).
 
+The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the
+MCP tool `work_discuss`, or the talk box in Paja Desk's needs-you view. Each message is one fresh read-only session on
+the arbiter's model and tools, in a checkout of the default branch of its own that is removed after; it sees the issue,
+the answers so far, the brief, the item's latest five rounds, the change on the item's kept branch and the talk so far.
+Mestari replies in plain words, and when the person says what Paja should do it also writes that as the `answer` to the
+question. It never sends it: the person confirms it with `paja work answer`, or Desk's "Use this answer" button. Each
+exchange is recorded as `work.discussed` (`said`, `reply`, `answer`, `model` and the step under `steps`, which `paja
+usage` counts with the arbiter's role) and is the item's `talk` until its next status change, so an answer ends it. Only
+one reply about an item runs at a time, and one that returns after the item was answered or escalated again is not kept.
+A message Mestari gives no reply to, or whose reply isn't kept, is recorded with `failed: true`: its spend counts, and
+it joins no talk.
+
 ## When a person is asked
 
 A person hears about a chunk only through Posti, after the arbiter has had its look, and only when:

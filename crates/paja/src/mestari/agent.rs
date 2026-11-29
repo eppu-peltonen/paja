@@ -689,20 +689,13 @@ pub(super) fn put_back(env: &Env, to: &str) -> Result<()> {
 /// Put the environment's own branch back at `to` and drop every file made since, ignored
 /// ones included, even if the agent switched branches.
 pub(super) fn discard(env: &Env, to: &str) -> Result<()> {
-    for args in [
-        &["checkout", "-q", "-f", "-B", &env.branch, to][..],
-        &["clean", "-q", "-f", "-d", "-x"],
-    ] {
-        let status = git_command()
-            .arg("-C")
-            .arg(&env.path)
-            .args(args)
-            .status()
-            .context("running git")?;
-        if !status.success() {
-            bail!("`git {}` failed in {}", args.join(" "), env.path.display());
-        }
-    }
+    // Through `git()`, whose output is captured: `paja mcp`'s stdout is the MCP protocol, and
+    // an error then says what git said.
+    git(
+        &env.path,
+        &["checkout", "-q", "-f", "-B", env.branch.as_str(), to],
+    )?;
+    git(&env.path, &["clean", "-q", "-f", "-d", "-x"])?;
     Ok(())
 }
 
