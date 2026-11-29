@@ -159,6 +159,7 @@ async function refresh() {
 
 function render() {
   renderBar();
+  renderFactory();
   renderLanes();
   renderNext();
   renderPanel(false);
@@ -259,6 +260,55 @@ function showHeld() {
   renderPanel(true);
 }
 
+// ---- Factory ----------------------------------------------------------------------------------
+
+// Kaava, read from the default branch, asks git and gh: read again when the repository changes,
+// after a landing, and at most every five minutes otherwise.
+const KAAVA_EVERY_MS = 5 * 60 * 1000;
+const kaava = { repo: null, landed: null, at: 0, value: null, busy: false };
+
+async function refreshKaava() {
+  const repo = ui.repo;
+  const landed = data.status?.landed?.[0]?.ts_ms ?? null;
+  const fresh = kaava.repo === repo && kaava.landed === landed && Date.now() - kaava.at < KAAVA_EVERY_MS;
+  if (!repo || fresh || kaava.busy) return;
+  kaava.busy = true;
+  const value = await invoke("kaava", { repo }).catch((err) => ({ error: String(err) }));
+  kaava.busy = false;
+  Object.assign(kaava, { repo, landed, at: Date.now(), value });
+  if (repo === ui.repo) renderKaava();
+}
+
+function renderKaava() {
+  const line = byId("kaava");
+  const text = kaava.repo === ui.repo ? V.kaavaLine(kaava.value) : "";
+  const fallback = kaava.value?.error ? `can't read it: ${kaava.value.error}` : "reading the default branch…";
+  line.replaceChildren(el("b", {}, "KAAVA"), text || el("span", { className: "muted" }, fallback));
+}
+
+function station(s) {
+  return el("div", { className: s.hot ? "station hot" : "station" }, [
+    el("h3", {}, s.part.toUpperCase()),
+    el("div", { className: "does" }, s.does),
+    el("div", {}, [el("span", { className: "count num" }, String(s.count)), " ", el("span", { className: "muted" }, s.label)]),
+    ...s.rows.map((r) => el("div", { className: "row" }, [r.number != null ? tagLink(r.number) : "", r.text])),
+    s.note ? el("div", { className: "row muted" }, s.note) : "",
+  ]);
+}
+
+function renderFactory() {
+  const mine = data.items.filter((i) => i.repo === ui.repo);
+  const all = V.stations(data.status, mine, Date.now());
+  const parts = [];
+  all.forEach((s, i) => {
+    if (i) parts.push(el("div", { className: "flow" }, "→"));
+    parts.push(station(s));
+  });
+  byId("stations").replaceChildren(...parts);
+  renderKaava();
+  refreshKaava();
+}
+
 // ---- Lanes ------------------------------------------------------------------------------------
 
 function clock(since) {
@@ -266,7 +316,7 @@ function clock(since) {
 }
 
 // The lanes box's columns, in order.
-const LANE_COLUMNS = ["item", "title", "stage", "round", "review", "step", "active", "tokens", "cost", ""];
+const LANE_COLUMNS = ["item", "title", "part", "doing", "round", "review", "step", "active", "tokens", "cost", ""];
 
 function laneRow(card) {
   const minus = el("button", { type: "button", className: "minus", title: "Remove a lane" }, "−");
@@ -282,7 +332,6 @@ function laneRow(card) {
     ]);
   }
   const lane = card.lane;
-  const step = lane.step && lane.step !== lane.stage ? lane.step : "";
   const reviews = lane.stage === "review" && (lane.reviews || []).length
     ? lane.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))
     : "-";
@@ -292,7 +341,8 @@ function laneRow(card) {
       el("div", {}, lane.title),
       el("div", { className: "files" }, V.files(lane.paths).text || "no files named"),
     ]),
-    el("td", {}, [lane.stage, step ? el("span", { className: "muted" }, ` ${step}`) : ""]),
+    el("td", { className: "part" }, V.partOf(lane)),
+    el("td", {}, V.doing(lane)),
     el("td", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(lane.round)]),
     el("td", { className: "marks" }, reviews),
     el("td", { className: "n" }, clock(lane.since_ms)),
@@ -604,6 +654,7 @@ function renderActivity() {
     ...V.activityLines(data.events).map((line) =>
       el("div", { className: "event" }, [
         el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
+        el("span", { className: "part" }, line.part),
         el("span", { className: "what" }, line.what),
         el("span", { className: "who" }, line.number != null ? tagText(line.number) : ""),
         el("span", { className: "detail mono", title: line.detail }, line.detail),

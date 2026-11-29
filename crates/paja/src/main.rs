@@ -161,6 +161,13 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Kaava: what every agent works from, read from the default branch (its commit,
+    /// `CLAUDE.md` and the `.paja` files with how many entries each has, and the model roles).
+    Kaava {
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// The deny-list hook Mestari runs agents under (Claude Code `PreToolUse`). Reads the
     /// tool call on stdin; exits 2 to block, also on any error, and 0 to allow. Prints no
     /// JSON: Claude Code reads only its exit code and stderr.
@@ -506,6 +513,12 @@ fn run(cli: &Cli) -> Result<()> {
             if !report.ok {
                 std::process::exit(1);
             }
+        }
+        Command::Kaava { repo } => {
+            let kaava = paja::kaava::summary(&home, &std::path::absolute(repo)?)?;
+            emit(cli, serde_json::to_value(&kaava)?, || {
+                paja::kaava::describe(&kaava)
+            });
         }
         Command::Env { command } => match command {
             EnvCommand::Create { name, repo, base } => {

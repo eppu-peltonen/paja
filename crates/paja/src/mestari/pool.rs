@@ -1362,6 +1362,52 @@ pub struct PoolStatus {
     pub landing: Option<u64>,
     /// The merging queue: items whose lanes wait for that turn, longest waiting first.
     pub merging: Vec<u64>,
+    /// Ahjo: the repository's environments Paja made (work, plan and triage), oldest first.
+    pub envs: Vec<PoolEnv>,
+}
+
+/// One of the repository's Ahjo environments, as Paja Desk's factory strip shows it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PoolEnv {
+    pub name: String,
+    /// `work`, `plan` or `triage`.
+    pub kind: String,
+    /// The item it is for; None for triage.
+    pub number: Option<u64>,
+    pub port_base: u16,
+    pub port_count: u16,
+    pub created_ms: u64,
+}
+
+/// The environments of `repo` among `envs`: those whose name is the one Paja gives `repo`'s
+/// work, plan or triage environment, oldest first.
+fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Vec<PoolEnv> {
+    let mut mine: Vec<PoolEnv> = envs
+        .into_iter()
+        .filter_map(|env| {
+            let (kind, number) = if env.name.ends_with("-triage") {
+                ("triage", None)
+            } else {
+                let (head, n) = env.name.rsplit_once('-')?;
+                let n: u64 = n.parse().ok()?;
+                let kind = ["work", "plan"]
+                    .into_iter()
+                    .find(|k| head.ends_with(&format!("-{k}")))?;
+                (kind, Some(n))
+            };
+            let what = number.map_or(kind.to_string(), |n| format!("{kind}-{n}"));
+            (jono::env_name_for(repo, &what) == env.name).then(|| PoolEnv {
+                name: env.name,
+                kind: kind.to_string(),
+                number,
+                port_base: env.port_base,
+                port_count: env.port_count,
+                created_ms: env.created_ms,
+            })
+        })
+        .collect();
+    mine.sort_by_key(|e| e.created_ms);
+    mine
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -1930,6 +1976,9 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
         ready,
         landing,
         merging,
+        envs: crate::ahjo::replay(events)
+            .map(|envs| repo_envs(envs.into_values(), repo))
+            .unwrap_or_default(),
     }
 }
 
@@ -3013,6 +3062,39 @@ mod tests {
         assert!(tampered(&[stop(1)], "/r/.git"));
         assert!(!tampered(&[stop(1)], "/other/.git"));
         assert!(!tampered(&[stop(1), checked(2)], "/r/.git"));
+    }
+
+    #[test]
+    fn a_repositorys_envs_are_its_work_plan_and_triage_ones_only() {
+        let env = |name: String, created_ms: u64| crate::ahjo::Env {
+            name,
+            repo: std::path::PathBuf::from("/r"),
+            path: std::path::PathBuf::from("/r/w"),
+            branch: "b".into(),
+            base_commit: "c".into(),
+            port_base: 41000,
+            port_count: 100,
+            created_ms,
+        };
+        let envs = vec![
+            env(jono::env_name_for("acme/app", "work-7"), 2),
+            env(jono::env_name_for("acme/app", "triage"), 3),
+            env(jono::env_name_for("acme/app", "plan-9"), 1),
+            env(jono::env_name_for("acme/site", "work-7"), 0),
+            env("demo".into(), 0),
+        ];
+        let mine: Vec<(String, Option<u64>)> = repo_envs(envs, "acme/app")
+            .into_iter()
+            .map(|e| (e.kind, e.number))
+            .collect();
+        assert_eq!(
+            mine,
+            [
+                ("plan".to_string(), Some(9)),
+                ("work".to_string(), Some(7)),
+                ("triage".to_string(), None)
+            ]
+        );
     }
 
     #[test]

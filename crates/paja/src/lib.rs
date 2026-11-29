@@ -7,6 +7,7 @@ pub mod home;
 pub mod hook;
 pub mod init;
 pub mod jono;
+pub mod kaava;
 pub mod mcp;
 pub mod mestari;
 pub mod platform;

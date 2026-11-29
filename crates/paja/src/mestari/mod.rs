@@ -4878,6 +4878,7 @@ mod tests {
             // Pushes the first commit of a brand-new repository, not a landing.
             "init/scaffold.rs",
             "jono.rs",
+            "kaava.rs",
             "mcp.rs",
             "mestari/builder.rs",
             "mestari/follow_ups.rs",

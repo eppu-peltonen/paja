@@ -6466,6 +6466,47 @@ fn a_mistake_in_how_a_single_run_was_started_sends_no_notice() {
 }
 
 #[test]
+fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(
+        ".paja/models",
+        "# roles\nbuild opus\nreview sonnet medium\nmax-turns build 80\n",
+    );
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    let head = git_out(&f.repo, &["rev-parse", "origin/main"]);
+    assert_eq!(kaava["commit"], head.trim(), "{kaava}");
+    let models = kaava["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == ".paja/models")
+        .unwrap();
+    assert_eq!(
+        (models["present"].clone(), models["entries"].clone()),
+        (Value::Bool(true), 2.into())
+    );
+    assert_eq!(
+        kaava["roles"],
+        serde_json::json!([{"role": "build", "model": "opus"}, {"role": "review", "model": "sonnet"}])
+    );
+    // A branch's own files don't count: only the default branch's.
+    git(&f.repo, &["switch", "-q", "-c", "elsewhere"]);
+    std::fs::write(f.repo.join(".paja/models"), "build haiku\n").unwrap();
+    git(&f.repo, &["commit", "-q", "-am", "branch"]);
+    let (_, again) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert_eq!(again, kaava);
+    // The MCP tool returns the same JSON.
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, tool) = mcp.call("kaava", serde_json::json!({}));
+    assert!(ok, "{tool}");
+    assert_eq!(tool, kaava);
+    mcp.finish();
+}
+
+#[test]
 fn an_item_set_escalated_by_hand_is_labelled_and_notified() {
     let f = Factory::new("true\n", "land");
     let (notifier, log) = fake_notifier(&f);

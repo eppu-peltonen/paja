@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Paja Desk shows the factory: a station per part (Jono, Ahjo, Mestari, Vasara, Posti and what landed today) with
+  the items each holds now, a Kaava line with the rules every agent works from, and which part holds each lane and
+  event. `paja kaava` prints that Kaava summary, and `paja pool status` lists the repository's environments.
+
 - `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
   factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its
   next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
