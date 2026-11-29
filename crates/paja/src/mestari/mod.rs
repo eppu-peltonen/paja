@@ -807,7 +807,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 "error",
                 &error,
                 &mut run.steps,
-                claude_result(&err).map(|r| ("claude_result", clip_json(&r))),
+                claude_result(&err).map(|r| ("claude_result", kept_result(&r))),
             )?;
             record(
                 home,
@@ -2111,24 +2111,13 @@ fn usage_stopped(
         ),
         None => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
-    let steps = std::mem::take(steps);
-    record(
-        home,
-        EV_ROUND,
-        json!({
-            "repo": item.repo,
-            "number": item.number,
-            "round": round,
-            "verdict": "usage_limit",
-            "detail": note,
-            "resets_at": limit.resets_at,
-            "steps": steps,
-            // Claude Code's failed result as Paja read it, and Paja's error text, so the format
-            // a real limit has can be read back from the log (and kept as a test fixture).
-            "claude_result": limit.result.as_ref().map(clip_json),
-            "claude_error": limit.error.as_deref().map(clip),
-        }),
-    )?;
+    let mut data = round_data(item, round, "usage_limit", &note, steps);
+    data["resets_at"] = json!(limit.resets_at);
+    // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
+    // limit has can be read back from the log (and kept as a test fixture).
+    data["claude_result"] = json!(limit.result.as_ref().map(kept_result));
+    data["claude_error"] = json!(limit.error.as_deref().map(clip));
+    record(home, EV_ROUND, data)?;
     if again {
         let question =
             "Paja's run hit Claude Code's usage or rate limit twice in a row and neither \
@@ -3285,15 +3274,7 @@ fn record_round_noted(
     noted: &[Finding],
     approved: Option<Approval>,
 ) -> Result<()> {
-    let steps = std::mem::take(steps);
-    let mut data = json!({
-        "repo": item.repo,
-        "number": item.number,
-        "round": round,
-        "verdict": verdict,
-        "detail": clip(detail),
-        "steps": steps,
-    });
+    let mut data = round_data(item, round, verdict, detail, steps);
     data["noted"] = json!(noted);
     // Every reviewer approved: the commit, how many approved it, and the findings the change
     // lands with, in it and outside it.
@@ -3513,6 +3494,27 @@ fn lines(text: &str) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Claude Code's result as a round keeps it: [`clip_json`], and when that is still over
+/// [`KEPT_MAX`] bytes, only its fields that aren't lists or objects, plus `rate_limit_info`,
+/// which is what reading a limit needs.
+fn kept_result(result: &Value) -> Value {
+    let clipped = clip_json(result);
+    if serde_json::to_string(&clipped).map_or(0, |s| s.len()) <= KEPT_MAX {
+        return clipped;
+    }
+    match clipped {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(k, v)| k == "rate_limit_info" || !(v.is_array() || v.is_object()))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// The most bytes of Claude Code's result a round keeps whole.
+const KEPT_MAX: usize = 32 * 1024;
 
 /// `value` with every string [`clip`]ped and every list cut to its last [`CLIP_ITEMS`] items:
 /// the same shape, bounded, for a result kept in the log that never shrinks.
@@ -4219,6 +4221,15 @@ mod tests {
             "permission_denials": denials, "total_cost_usd": 0.3,
         });
         let kept = super::clip_json(&result);
+        // Still too big to keep whole: only what reading a limit needs is kept.
+        let small = super::kept_result(&result);
+        assert_eq!(small["api_error_status"], 429);
+        assert!(small["result"].as_str().unwrap().ends_with("|1800000000"));
+        assert!(small["permission_denials"].is_null());
+        assert!(serde_json::to_string(&small).unwrap().len() <= super::KEPT_MAX);
+        // A small result is kept as it is.
+        let plain = serde_json::json!({"is_error": true, "api_error_status": 429, "result": "x|1"});
+        assert_eq!(super::kept_result(&plain), plain);
         assert_eq!(kept["api_error_status"], 429);
         assert_eq!(kept["total_cost_usd"], 0.3);
         assert!(kept["result"].as_str().unwrap().ends_with("|1800000000"));

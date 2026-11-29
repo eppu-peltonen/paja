@@ -9059,7 +9059,7 @@ fn a_usage_limit_in_a_fresh_build_keeps_the_work_and_waits_for_the_reset() {
     assert_eq!(rounds[0]["data"]["verdict"], "usage_limit", "{rounds:?}");
     assert_eq!(rounds[0]["data"]["resets_at"], resets * 1000, "{rounds:?}");
     assert_eq!(rounds[0]["data"]["steps"][0]["cost_usd"], 0.3, "{rounds:?}");
-    // Claude Code's failed result is kept exactly as it came, with its message, so a real
+    // Claude Code's failed result is kept as Paja read it (bounded), with its error text, so a real
     // limit's format can be read back from the log.
     let kept = &rounds[0]["data"]["claude_result"];
     assert_eq!(kept["api_error_status"], 429, "{rounds:?}");
