@@ -115,6 +115,7 @@ const WORKTREE_GITDIR_VAR: &str = "PAJA_WT_GITDIR";
 /// `/` against the root, and the git directories), not by spelling, so separators, case, short
 /// names (`RUNNER~1`), symlinks and mount spellings don't matter.
 const GIT_SHIM: &str = r#"#!/bin/sh
+# paja-git-shim
 dir=.
 want=0
 skip=0
@@ -183,6 +184,10 @@ done
 if [ "$gd" = inherited ]; then unset GIT_DIR; fi
 if [ "$wt" = inherited ]; then unset GIT_WORK_TREE; fi
 if [ "$ix" = inherited ]; then unset GIT_INDEX_FILE; fi
+if [ -z "$PAJA_REAL_GIT" ] || [ "$PAJA_REAL_GIT" -ef "$0" ]; then
+  echo "paja git shim: PAJA_REAL_GIT (${PAJA_REAL_GIT:-unset}) is not a real git; it would run this shim again" >&2
+  exit 127
+fi
 exec "$PAJA_REAL_GIT" "$@""#;
 
 /// Puts rustup's directory on `PATH`, points `CARGO_TARGET_DIR` at the build directory
@@ -196,12 +201,20 @@ if [ -n "${{{TARGET_VAR}:-}}" ]; then
   mkdir -p "$CARGO_TARGET_DIR" && pwd > "$CARGO_TARGET_DIR/{TARGET_DIR_FILE}" || true
 fi
 unset {TARGET_VAR}
-if [ -n "${{{WORKTREE_ROOT_VAR}:-}}" ] && PAJA_REAL_GIT=$(command -v git) && shim="$HOME/.paja-shim" && mkdir -p "$shim"; then
+# Run under a shim already (a check whose tests start the wrapper again), `git` on PATH is
+# that shim: the real git is the one it runs, never the shim itself.
+real_git=$(command -v git) || real_git=
+if grep -qx '# paja-git-shim' "$real_git" 2>/dev/null; then
+  real_git=${{PAJA_REAL_GIT:-}}
+  grep -qx '# paja-git-shim' "$real_git" 2>/dev/null && real_git=
+fi
+if [ -n "${{{WORKTREE_ROOT_VAR}:-}}" ] && [ -n "$real_git" ] && shim="$HOME/.paja-shim" && mkdir -p "$shim"; then
   cat > "$shim/git.$$" <<'PAJA_SHIM_END'
 {GIT_SHIM}
 PAJA_SHIM_END
-  chmod +x "$shim/git.$$" && mv -f "$shim/git.$$" "$shim/git" && export PAJA_REAL_GIT && PATH="$shim:$PATH" && export PATH
+  chmod +x "$shim/git.$$" && mv -f "$shim/git.$$" "$shim/git" && PAJA_REAL_GIT=$real_git && export PAJA_REAL_GIT && PATH="$shim:$PATH" && export PATH
 fi
+unset real_git
 exec "$@""#
     )
 }
@@ -1673,6 +1686,69 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(!args.iter().any(|a| a.starts_with(WORKTREE_ROOT_VAR)));
+    }
+
+    /// A check that runs inside the sandbox under the shim and whose tests start the wrapper
+    /// again (Paja's own smoke tests do, through a fake `sbx`) inherits the shim on `PATH` and the
+    /// worktree variables. The inner wrapper must still find the real git, not the shim, which
+    /// would otherwise run itself forever.
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapper_started_under_the_shim_still_runs_the_real_git() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let git = bin.path().join("git");
+        std::fs::write(&git, "#!/bin/sh\necho \"real git $*\"\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let wrapper = wrap();
+        let run = |argv: &[&str]| {
+            let out = Command::new("sh")
+                .args(["-c", &wrapper, "sh"])
+                .args(argv)
+                .current_dir(elsewhere.path())
+                .env("HOME", home.path())
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+                .env(WORKTREE_ROOT_VAR, root.path())
+                .env(WORKTREE_GITDIR_VAR, root.path().join("gitdir"))
+                .env_remove("PAJA_REAL_GIT")
+                .env_remove(TARGET_VAR)
+                .output()
+                .unwrap();
+            (
+                out.status.success(),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            )
+        };
+        // One wrapper: git is the shim, which runs the real git.
+        let (ok, out, err) = run(&["sh", "-c", "command -v git; git status"]);
+        assert!(ok, "{err}");
+        assert!(out.contains(".paja-shim/git"), "{out}");
+        assert!(out.contains("real git status"), "{out}");
+        // A wrapper inside it (a test's fake sbx): still the real git, and it returns.
+        let inner = format!(
+            "sh -c '{}' sh git rev-parse -q --verify MERGE_HEAD",
+            wrapper.replace('\'', r"'\''")
+        );
+        let (ok, out, err) = run(&["sh", "-c", &inner]);
+        assert!(ok, "{err}");
+        assert_eq!(
+            out.trim(),
+            "real git rev-parse -q --verify MERGE_HEAD",
+            "{err}"
+        );
+        // A shim whose real git is itself stops with the reason instead of looping.
+        let shim = home.path().join(".paja-shim").join("git");
+        let looped = Command::new(&shim)
+            .arg("status")
+            .env("PAJA_REAL_GIT", &shim)
+            .output()
+            .unwrap();
+        assert_eq!(looped.status.code(), Some(127));
+        assert!(String::from_utf8_lossy(&looped.stderr).contains("not a real git"));
     }
 
     #[test]

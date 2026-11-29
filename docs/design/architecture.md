@@ -865,10 +865,13 @@ locks, which a new sandbox holds while it starts.
   down, so it is treated the same way. Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a
   git called there usually runs the real git, not the shim. A relative value is read, as git reads it, against the
   directory after any `-C`; git hands down absolute ones, except the `GIT_WORK_TREE=.` a hook gets, which a hook that
-  runs git in another directory makes its own. The `.git` file on the host is never rewritten. Only the git found on
-  `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`, bypasses it. The unit
-  tests run the shim against a fake git on the host; the check against real `sbx` is manual. On Windows, in a sandboxed
-  worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1` must
+  runs git in another directory makes its own. A wrapper started under the shim (a check whose tests start the wrapper
+  again, as Paja's own smoke tests do through a fake `sbx`) finds the shim first on `PATH`; it recognises it by its
+  `# paja-git-shim` line and keeps the real git the outer shim runs, and a shim whose real git is itself stops with exit
+  127 and the reason instead of running itself forever. The `.git` file on the host is never rewritten. Only the git
+  found on `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`, bypasses it.
+  The unit tests run the shim against a fake git on the host; the check against real `sbx` is manual. On Windows, in a
+  sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1` must
   succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not be redirected to the
   worktree.
 - **Still open.** The sandbox covers only what Paja starts inside it: Paja's own git and `gh` run on the host with
