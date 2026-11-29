@@ -1,4 +1,4 @@
-// Paja Desk's window: one screen with the repository's lanes, a side panel (next, held, out)
+// Paja Desk's window: one screen with the repository's lanes, a side panel (next, needs you, out)
 // and the activity strip, all read from the core's commands (`work_list`, `repos`, `pool_status`,
 // `pool_events`, `work_run`) and the event log. It keeps nothing of its own beyond the picked
 // repository, the open tab, the open run view and the answers being typed; every refresh reads
@@ -397,15 +397,16 @@ function outPanel(status) {
   return [
     el("ul", {}, status.out.map((exit) => el("li", {}, [
       el("div", { className: "line" }, [tagLink(exit.number), el("span", { className: "grow", title: exit.title }, exit.title)]),
-      el("div", { className: "sub" }, [`${exit.outcome} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
+      el("div", { className: "sub" }, [`${V.outcomeLabel(exit.outcome)} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
     ]))),
   ];
 }
 
 function heldRow(item) {
   const row = el("li", { className: "clickable" }, [
-    el("div", { className: "line" }, [tagLink(item.number, item.url), el("span", { className: "grow", title: item.title }, item.title)]),
-    el("div", { className: "sub" }, V.firstLine(item.note) || "waiting for your answer"),
+    el("div", { className: "line" }, [tagLink(item.number, item.url), el("span", { className: "grow" }, item.title)]),
+    el("div", { className: "sub preview" }, item.note || "Paja is waiting for your answer."),
+    el("div", { className: "sub action" }, item.open ? "Open to read the question and answer it" : "Open to read the question"),
   ]);
   row.addEventListener("click", (event) => {
     if (event.target.closest("a")) return;
@@ -423,8 +424,10 @@ function heldPanel() {
     if (item) return heldDetail(item);
     ui.held = null;
   }
-  const parts = [];
-  parts.push(el("ul", {}, open.length ? open.map(heldRow) : [el("li", { className: "muted" }, "Nothing is waiting for you.")]));
+  const parts = [
+    el("p", { className: "explain" }, "Paja stopped on these items because it needs a decision from you. Open one, read the question, and send your answer: the item then goes back in the queue."),
+  ];
+  parts.push(el("ul", {}, open.length ? open.map(heldRow) : [el("li", { className: "muted" }, "Nothing needs you.")]));
   if (closed.length) {
     const group = el("details", {}, [el("summary", {}, `closed issues (${closed.length})`), el("ul", {}, closed.map(heldRow))]);
     group.open = ui.closedOpen;
@@ -444,6 +447,7 @@ function heldDetail(item) {
   });
   const parts = [
     el("div", { className: "line" }, [back, tagLink(item.number, item.url), el("strong", { className: "grow" }, item.title)]),
+    el("p", { className: "explain" }, "Paja needs your decision before it goes on with this item. Read the question, then send your answer."),
   ];
   if (!item.open) parts.push(el("p", { className: "muted" }, "Its issue is closed."));
   const last = (item.answers || []).at(-1);
@@ -780,7 +784,7 @@ byId("close-cancel").addEventListener("click", () => byId("closing").close());
 
 // ---- Keyboard ---------------------------------------------------------------------------------
 
-// n: new work, +: add a lane, h: held, Escape: close the run view (a dialog closes itself). None
+// n: new work, +: add a lane, y: the items that need you, Escape: close the run view (a dialog closes itself). None
 // of them does anything while a text box has focus.
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -791,7 +795,7 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     openNewWork();
   } else if (event.key === "+") changeLanes(1);
-  else if (event.key === "h") showHeld();
+  else if (event.key === "y") showHeld();
 });
 
 // ---- About and start --------------------------------------------------------------------------

@@ -95,7 +95,8 @@ function splitWaiting(waiting) {
   return { ready, other: (waiting || []).filter((w) => w.why !== "no free lane") };
 }
 
-// Held items, one line each: the open ones, and those whose issue closed.
+// The items that need the person (escalated: Paja stopped on them until the person answers),
+// the open ones, and those whose issue closed.
 function heldItems(items) {
   const held = (items || []).filter((i) => i.status === "escalated");
   return { open: held.filter((i) => i.open), closed: held.filter((i) => !i.open) };
@@ -120,12 +121,18 @@ function activityLine(event) {
       return line("landed", bits.join(", "));
     }
     case "run.escalated":
-      return line("held", "waiting for an answer");
+      return line("needs you", "waiting for your answer");
     case "pool.lanes":
       return line("lanes", `${d.lanes} lanes`);
     default:
       return null;
   }
+}
+
+// How an item's outcome reads in Desk: the core's `held` (escalated) is an item that needs the
+// person's answer.
+function outcomeLabel(outcome) {
+  return outcome === "held" ? "needs your answer" : outcome;
 }
 
 // The activity strip's lines, oldest first (`pool_events` returns the newest first).
@@ -135,7 +142,7 @@ function activityLines(events) {
 
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, roundLabel, verdictMark, firstLine,
-  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, activityLine, activityLines,
+  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, outcomeLabel, activityLine, activityLines,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

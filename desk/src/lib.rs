@@ -450,6 +450,14 @@ fn paja_program() -> PathBuf {
         .unwrap_or_else(|| candidates.last().cloned().unwrap_or_else(|| "paja".into()))
 }
 
+/// Where the `paja` Desk runs is, as a path: [`paja_program`] when it names a file, else the
+/// first match on `PATH`. None when there is none.
+fn paja_found() -> Option<PathBuf> {
+    let program = paja_program();
+    let found = shown_path(&program, std::env::var_os("PATH").as_deref());
+    found.is_file().then_some(found)
+}
+
 /// The `paja` programs Desk tries, in order.
 fn paja_candidates() -> Vec<PathBuf> {
     let name = if cfg!(windows) { "paja.exe" } else { "paja" };
@@ -579,8 +587,9 @@ fn fit_window(app: &tauri::App) {
 
 /// Start Desk's window.
 pub fn run() {
-    // Desk has no console: the core's `gh` calls must not open one each.
-    paja::platform::set_windowed();
+    // Desk has no console: what the core starts must not open one each. And the core's
+    // `paja` (the deny-list hook's binary) is the installed `paja`, never Desk itself.
+    paja::platform::set_windowed(paja_found());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::new(paja_program()))

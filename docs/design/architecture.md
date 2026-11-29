@@ -857,7 +857,7 @@ inside itself. It shows one repository at a time (a picker in the bar when Desk 
 
 - **Top bar.** The pool's state as a coloured dot and word, the figures since the pool started (running time, landed,
   ready, spend as tokens and dollars) and the actions: `Start` (or `Stop after this step` and `Stop now` while Desk's
-  own pool runs), `Held` (highlighted when above 0; it opens the held tab), `New work` and `Repositories`. The last two
+  own pool runs), `Needs you` (highlighted when above 0; it opens the Needs you tab), `New work` and `Repositories`. The last two
   open as dialogs; Escape or a click outside closes them. An error from the core shows as one line under the bar with the
   text the CLI prints, laid over the top of the regions so it doesn't push them down.
 - **Lanes**, the main region: a card per lane the pool keeps, side by side and wrapping. A card shows the item
@@ -870,12 +870,14 @@ inside itself. It shows one repository at a time (a picker in the bar when Desk 
   by that many (the core closes whichever lane frees first, so no card is named). The core's refusal (0 to 32 lanes)
   shows under the bar. Clicking a card opens the item's run view in place of the side panel.
 - **Side panel**, a third of the width, with three tabs. `Next`: the ready items (waiting only for a free lane) with
-  their files, then, dimmed, the items waiting for another reason and that reason. `Held`: the escalated items, one line
-  each (number, title, first line of the question); one opens its full question and the answer box (the text survives
+  their files, then, dimmed, the items waiting for another reason and that reason. `Needs you`: the escalated items,
+  under a line that says Paja stopped on them until the person decides; each shows its whole title, the start of the
+  question and what to do (open it to answer); one opens its full question and the answer box (the text survives
   refreshes), and items whose issue is closed sit in a collapsed `closed issues` group. `Out`: the latest items that left
-  a lane with their outcome (`landed`, `held`, `failed`, `retired`) and time. The Held tab carries a count badge.
+  a lane with their outcome (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time. Titles
+  in the panel wrap rather than being cut. The Needs you tab carries a count badge.
 - **Activity**, a strip along the bottom: the newest `pool.*` and `run.*` events, newest at the bottom, with time, what
-  happened (`admitted`, `step`, `round`, `landed`, `held`, `lanes`), the item and the detail.
+  happened (`admitted`, `step`, `round`, `landed`, `needs you`, `lanes`), the item and the detail.
 
 Everything comes from `pool_status`, `pool_events`, `work_list`, `repos` and `work_run`, read again every two seconds and
 whenever `events.jsonl` changes (polling its size and time); the commands run off the window's thread, and a refresh
