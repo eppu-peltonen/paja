@@ -809,7 +809,8 @@ impl Sbx {
         )
     }
 
-    /// The command that runs `argv` in the sandbox, in `dir`, with exactly `env` set. The
+    /// The command that runs `argv` in the sandbox, in `dir`, with exactly `env` set, plus
+    /// [`TARGET_VAR`], which the wrapper turns into `CARGO_TARGET_DIR`. The
     /// sandbox does not inherit the host's environment, so nothing else reaches it.
     pub fn command(
         &self,
@@ -1154,6 +1155,18 @@ mod tests {
     }
 
     #[test]
+    fn pruning_looks_where_the_wrapper_builds() {
+        assert!(
+            PRUNE_TARGETS.contains(&format!("t=\"{TARGETS}\"")),
+            "{PRUNE_TARGETS}"
+        );
+        assert!(
+            PRUNE_TARGETS.contains(&format!("\"$d/{TARGET_DIR_FILE}\"")),
+            "{PRUNE_TARGETS}"
+        );
+    }
+
+    #[test]
     fn target_keys_differ_per_worktree_and_are_safe_file_names() {
         let a = target_key("/c/Users/x/.paja/envs/repo-1a2b3c-work-7");
         assert!(a.starts_with("repo-1a2b3c-work-7-"), "{a}");
@@ -1217,13 +1230,17 @@ mod tests {
         // Used a moment ago, the build stays: the worktree may only look gone for now.
         run(kept.path(), PRUNE_TARGETS, None);
         assert!(dir.is_dir(), "a build in use was removed");
-        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
-        std::fs::File::options()
-            .write(true)
-            .open(dir.join(TARGET_DIR_FILE))
-            .unwrap()
-            .set_modified(an_hour_ago)
-            .unwrap();
+        // Both builds unused for two hours: only whether its worktree is there decides.
+        let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        let targets = home.path().join(".cache").join("paja-target");
+        for build in [&dir, &targets.join("w-2")] {
+            std::fs::File::options()
+                .write(true)
+                .open(build.join(TARGET_DIR_FILE))
+                .unwrap()
+                .set_modified(two_hours_ago)
+                .unwrap();
+        }
         run(kept.path(), PRUNE_TARGETS, None);
         assert!(!dir.exists(), "the gone worktree's build stayed");
         assert!(home
