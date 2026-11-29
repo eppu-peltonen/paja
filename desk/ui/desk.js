@@ -418,6 +418,8 @@ for (const tab of document.querySelectorAll(".tab")) {
 
 // What the person has typed, by item, so a refresh or an error never loses it.
 const drafts = new Map();
+// The items (`repo#number`) whose answer is being sent, so a redrawn button can't send another.
+const answering = new Set();
 
 function renderPanel(force) {
   const body = byId("panel-body");
@@ -546,6 +548,7 @@ function heldDetail(item) {
 // One option of a brief, with a Choose button that sends it as the answer.
 function optionRow(item, option, why) {
   const choose = el("button", { type: "button", className: "answers" }, "Choose");
+  choose.disabled = answering.has(`${item.repo}#${item.number}`);
   choose.addEventListener("click", () => sendAnswer(item, option.text));
   const text = [el("span", { className: "grow" }, option.text)];
   if (option.recommended) {
@@ -560,9 +563,13 @@ function optionRow(item, option, why) {
 // second click can't answer an item that is no longer waiting; true when it was recorded.
 async function sendAnswer(item, text) {
   const key = `${item.repo}#${item.number}`;
+  // A refresh can redraw the buttons while the answer is on its way; the set outlives it.
+  if (answering.has(key)) return false;
+  answering.add(key);
   const buttons = [...byId("panel").querySelectorAll("button.answers")];
   for (const b of buttons) b.disabled = true;
   const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
+  answering.delete(key);
   for (const b of buttons) b.disabled = false;
   if (result && result.error) {
     // A notice outlives the refresh that may rebuild this item.
@@ -581,6 +588,7 @@ function answerForm(item) {
   text.value = drafts.get(key) ?? "";
   text.addEventListener("input", () => drafts.set(key, text.value));
   const send = el("button", { type: "button", className: "answers" }, "Send answer");
+  send.disabled = answering.has(key);
   send.addEventListener("click", () => {
     if (!text.value.trim()) {
       notice(`${key}: write an answer first.`);

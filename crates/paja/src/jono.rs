@@ -544,7 +544,7 @@ impl Brief {
     pub fn describe(&self) -> String {
         let mut text = format!(
             "  what it is: {}\n  what happened: {}\n  the decision: {}",
-            self.about.trim(),
+            self.about.trim().replace('\n', "\n    "),
             self.happened.trim().replace('\n', "\n    "),
             self.decision.trim().replace('\n', "\n    ")
         );

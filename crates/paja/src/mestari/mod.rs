@@ -1973,6 +1973,18 @@ fn run_item(
                     };
                     settle(&scene, &question, &question, "", round)
                 }
+                Ok(Landing::Ask {
+                    question,
+                    happened,
+                    option,
+                }) => {
+                    let mut brief = arbiter::own_brief(item, &question, &happened, round);
+                    if let Some(option) = option {
+                        brief.options = vec![option];
+                        brief.recommended = Some(0);
+                    }
+                    land::escalated(home, repo, &env, item, &question, Some(&brief), round)
+                }
                 Err(err) => Err(err),
             };
             match &report {

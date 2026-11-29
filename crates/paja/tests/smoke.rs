@@ -2956,6 +2956,17 @@ fn run_escalates_when_the_repository_allows_no_merge_method() {
         "{report}"
     );
     assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
+    // A repository setting is the person's: no arbiter, and Mestari's own brief says so.
+    assert!(events_of(&f, "run.arbitrated").is_empty());
+    let number = report["number"].to_string();
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", &number]);
+    assert!(
+        item["brief"]["happened"]
+            .as_str()
+            .unwrap()
+            .contains("allows no merge method it can use"),
+        "{item}"
+    );
 }
 
 #[test]
@@ -12266,6 +12277,14 @@ fn a_merge_that_conflicts_at_landing_escalates() {
     let question = report["question"].as_str().unwrap();
     assert!(question.contains("no longer merges"), "{question}");
     assert!(f.gh_log().contains("issue comment 5"), "{}", f.gh_log());
+    // The one answer that helps is offered as the recommended option.
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(
+        item["brief"]["options"],
+        serde_json::json!(["Try again: merge the new tip into the branch and check it again."]),
+        "{item}"
+    );
+    assert_eq!(item["brief"]["recommended"], 0, "{item}");
 }
 
 #[test]
