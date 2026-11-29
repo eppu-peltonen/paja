@@ -10438,6 +10438,7 @@ fn fake_sbx_for_setup(dir: &Path) -> std::path::PathBuf {
     let body = "#!/bin/sh\necho \"$*\" >> D/sbx.log\n\
          case \"$1\" in\ncreate) : > D/created; exit 0 ;;\nexec) shift\n\
          [ -f D/created ] || { echo 'no such sandbox' >&2; exit 1; }\n\
+         mkdir -p D/sandbox-home; HOME=D/sandbox-home; export HOME\n\
          while [ \"$1\" != \"--\" ]; do case \"$1\" in -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
          shift\n\
          case \"$*\" in\n\
@@ -10445,7 +10446,6 @@ fn fake_sbx_for_setup(dir: &Path) -> std::path::PathBuf {
          *sh.rustup.rs*) : > D/rust-installed; exit 0 ;;\n\
          *\"cc --version\"*) [ -f D/rust-installed ]; exit $? ;;\n\
          *\"command -v cc\"*) exit 0 ;;\n\
-         *paja-setup-hash*) mkdir -p D/sandbox-home; HOME=D/sandbox-home; export HOME ;;\n\
          esac\n\
          exec \"$@\" ;;\nesac\n"
         .replace('D', &slash(dir));

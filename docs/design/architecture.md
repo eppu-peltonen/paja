@@ -775,13 +775,16 @@ locks, which a new sandbox holds while it starts.
   `.paja/setup` on the default branch; agents never run in a half-set-up sandbox. Without `.paja/setup`, Paja checks
   for `cc`, `cargo` and `rustfmt` and installs what is missing (Rust through rustup, minimal profile with `rustfmt`
   and `clippy`); this repository's own `.paja/setup` does that, so the default is only a fallback.
-- **Builds.** Every command Paja runs in a worktree in the sandbox (agents and checks) gets `CARGO_TARGET_DIR` set to a
-  directory of its own on the sandbox's disk, `~/.cache/paja-target/<worktree name>-<hash of its path>`, never the
-  mounted worktree's `target/`. On a Windows host the mount loses files the compiler has just written (`rust-lld: cannot
-  open ....rcgu.o`, `extern location ... does not exist`), and cargo's file locks there can't be relied on to keep two
-  cargo processes in one target directory apart. Each such directory holds `.paja-dir`, the worktree it builds for; when
-  a run starts the sandbox, the directories whose worktree is gone are removed, so removed environments don't fill its
-  disk.
+- **Builds.** Every command Paja runs in the sandbox through `Sbx::command` (agents and checks, in whatever directory
+  they run) gets `CARGO_TARGET_DIR` set to a directory of its own on the sandbox's disk,
+  `~/.cache/paja-target/<directory name>-<hash of its path>`, never the mounted worktree's `target/`. On a Windows host
+  the mount loses files the compiler has just written (`rust-lld: cannot open ....rcgu.o`, `extern location ... does
+  not exist`), and cargo's file locks there can't be relied on to keep two cargo processes in one target directory
+  apart. So in the sandbox the worktree's `target/` stays empty: a check or script that needs build output finds it
+  through `$CARGO_TARGET_DIR` (or `cargo run`), and a `build.target-dir` in `.cargo/config.toml` is overridden there.
+  Each such directory holds `.paja-dir`, the directory it builds for, rewritten on every command. Whenever Paja starts
+  the sandbox it removes the build directories whose directory is gone and that no command has used for an hour, so
+  removed environments don't fill its disk; it never follows a symlink there.
 - **Signing in.** Sign in once, inside the sandbox: `sbx exec -it paja claude`, then `/login`. When Claude Code in the
   sandbox reports it is not signed in, the item is parked with that command in the question, rather than failing as a
   check.

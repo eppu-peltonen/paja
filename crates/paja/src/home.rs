@@ -240,7 +240,11 @@ impl Home {
             Err(err) => return Err(err).with_context(|| format!("opening {}", path.display())),
         };
         match file.try_lock() {
-            Ok(()) => Ok(false),
+            // Let go explicitly, as `runs_lock_held` does: see `RunLock`'s `Drop`.
+            Ok(()) => {
+                let _ = file.unlock();
+                Ok(false)
+            }
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(err)) => {
                 Err(err).with_context(|| format!("locking {}", path.display()))
@@ -291,10 +295,26 @@ pub struct RunLock {
     _file: File,
 }
 
+/// Unlocks explicitly before the file closes. Closing releases a lock only once every copy of
+/// the handle is closed, and a child that another thread is starting holds a copy until it
+/// runs its program, so a released lock could still look held for a moment.
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
+
 /// Held while writing; the lock is released when this is dropped or the process exits.
 #[derive(Debug)]
 pub struct HomeLock {
     _file: File,
+}
+
+/// Unlocks explicitly, as [`RunLock`] does.
+impl Drop for HomeLock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
 }
 
 #[cfg(test)]

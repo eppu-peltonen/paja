@@ -185,13 +185,14 @@ if [ "$wt" = inherited ]; then unset GIT_WORK_TREE; fi
 if [ "$ix" = inherited ]; then unset GIT_INDEX_FILE; fi
 exec "$PAJA_REAL_GIT" "$@""#;
 
-/// Puts rustup's directory on `PATH`, installs the git shim when the worktree needs one, then
-/// runs the command it is given.
+/// Puts rustup's directory on `PATH`, points `CARGO_TARGET_DIR` at the build directory
+/// [`TARGET_VAR`] names, installs the git shim when the worktree needs one, then runs the
+/// command it is given.
 fn wrap() -> String {
     format!(
         r#"PATH="$HOME/.cargo/bin:$PATH"; export PATH
 if [ -n "${{{TARGET_VAR}:-}}" ]; then
-  CARGO_TARGET_DIR="{TARGETS}/${TARGET_VAR}"; export CARGO_TARGET_DIR
+  CARGO_TARGET_DIR="{TARGETS}/${{{TARGET_VAR}}}"; export CARGO_TARGET_DIR
   mkdir -p "$CARGO_TARGET_DIR" && pwd > "$CARGO_TARGET_DIR/{TARGET_DIR_FILE}" || true
 fi
 unset {TARGET_VAR}
@@ -219,14 +220,20 @@ const TARGETS: &str = "$HOME/.cache/paja-target";
 /// so [`PRUNE_TARGETS`] can remove the ones whose worktree is gone.
 const TARGET_DIR_FILE: &str = ".paja-dir";
 
-/// Removes the build directories whose worktree no longer exists. Only directories that name
-/// their worktree are touched; it never fails.
-const PRUNE_TARGETS: &str = r#"for d in "$HOME/.cache/paja-target"/*; do
-  [ -f "$d/.paja-dir" ] || continue
-  w=$(cat "$d/.paja-dir")
-  [ -n "$w" ] && [ ! -d "$w" ] && rm -rf "$d"
-done
-true"#;
+/// Removes the build directories whose worktree no longer exists. Only real directories (no
+/// symlinks) that name their worktree are touched, and only when no command has used them for an
+/// hour (the wrapper rewrites `.paja-dir` on every command), so a mount that is missing for a
+/// moment never costs a lane that is building its build. It never fails.
+const PRUNE_TARGETS: &str = r#"t="$HOME/.cache/paja-target"
+if [ -d "$t" ] && [ ! -L "$t" ]; then
+  for d in "$t"/*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/.paja-dir" ] && [ ! -L "$d/.paja-dir" ] || continue
+    [ -n "$(find "$d/.paja-dir" -mmin -60 2>/dev/null)" ] && continue
+    w=$(cat "$d/.paja-dir")
+    [ -n "$w" ] && [ ! -d "$w" ] && rm -rf "$d"
+  done
+fi
+exit 0"#;
 
 /// The directory name under [`TARGETS`] for the sandbox path `root`: its last component, made
 /// safe for a file name, and a hash of the whole path, so two worktrees never share one.
@@ -1166,12 +1173,12 @@ mod tests {
     fn cargo_builds_outside_the_mount_and_gone_worktrees_lose_their_build() {
         let home = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
-        let slash = |p: &Path| p.display().to_string().replace('\\', "/");
+        let home_s = shell_path(home.path());
         let run = |cwd: &Path, script: &str, target: Option<&str>| {
             let mut cmd = Command::new("sh");
             cmd.args(["-c", &wrap(), "sh", "sh", "-c", script])
                 .current_dir(cwd)
-                .env("HOME", slash(home.path()))
+                .env("HOME", &home_s)
                 .env_remove("CARGO_TARGET_DIR")
                 .env_remove(TARGET_VAR);
             if let Some(key) = target {
@@ -1189,7 +1196,7 @@ mod tests {
         let dir = home.path().join(".cache").join("paja-target").join("w-1");
         assert_eq!(
             seen.trim(),
-            format!("{}/.cache/paja-target/w-1|unset", slash(home.path()))
+            format!("{home_s}/.cache/paja-target/w-1|unset")
         );
         assert!(dir.join(TARGET_DIR_FILE).is_file());
         // Without a key nothing is set: a command outside a worktree builds where it would.
@@ -1205,6 +1212,16 @@ mod tests {
         let removed = work.path().to_path_buf();
         drop(work);
         assert!(!removed.exists());
+        // Used a moment ago, the build stays: the worktree may only look gone for now.
+        run(kept.path(), PRUNE_TARGETS, None);
+        assert!(dir.is_dir(), "a build in use was removed");
+        let an_hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join(TARGET_DIR_FILE))
+            .unwrap()
+            .set_modified(an_hour_ago)
+            .unwrap();
         run(kept.path(), PRUNE_TARGETS, None);
         assert!(!dir.exists(), "the gone worktree's build stayed");
         assert!(home
