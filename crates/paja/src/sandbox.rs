@@ -1194,9 +1194,11 @@ mod tests {
             Some("w-1"),
         );
         let dir = home.path().join(".cache").join("paja-target").join("w-1");
-        assert_eq!(
-            seen.trim(),
-            format!("{home_s}/.cache/paja-target/w-1|unset")
+        // Git Bash on Windows spells HOME its own way (`/tmp/...` for the temp directory), so
+        // only the part under HOME is compared; the marker below shows where it landed.
+        assert!(
+            seen.trim().ends_with("/.cache/paja-target/w-1|unset"),
+            "{seen}"
         );
         assert!(dir.join(TARGET_DIR_FILE).is_file());
         // Without a key nothing is set: a command outside a worktree builds where it would.
