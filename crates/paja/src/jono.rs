@@ -2118,7 +2118,7 @@ pub fn sync_with(
     // keeps this machine's clock running ahead from hiding one made just after the landing.
     for (number, landed_at) in landed_open(&events, &name)? {
         let what = format!("issue #{number}, marked landed while still open,");
-        let since = landed_at.saturating_sub(LANDED_SKEW_MS);
+        let since = landed_reopen_since(landed_at);
         if queued.contains(&number) && reopened_since(&ok, number, since, &what)? {
             reopened.insert(number);
         }
@@ -2391,6 +2391,12 @@ fn landed_hidden(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
 /// How far before a landing a GitHub reopen still counts as one after it, for clock skew.
 const LANDED_SKEW_MS: u64 = 60_000;
 
+/// From when (milliseconds since the epoch) a GitHub reopen counts as one after a landing
+/// written at `landed_at`: a minute early, for clock skew.
+fn landed_reopen_since(landed_at: u64) -> u64 {
+    landed_at.saturating_sub(LANDED_SKEW_MS)
+}
+
 /// The landed items of `repo` that the log still has open (no sync saw their issue close), each
 /// with when (milliseconds since the epoch) the landing was written.
 fn landed_open(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
@@ -2441,10 +2447,16 @@ fn reopened_since(ok: &Untampered, number: u64, since: u64, what: &str) -> Resul
              asks again"
         )
     })?;
-    Ok(listed
+    Ok(reopened_at_or_after(&listed, since))
+}
+
+/// Whether any of the reopen times `listed` (one GitHub timestamp per line) is at or after
+/// `since` (milliseconds since the epoch, cut to the second).
+fn reopened_at_or_after(listed: &str, since: u64) -> bool {
+    listed
         .lines()
         .filter_map(parse_utc)
-        .any(|at| at >= since / 1000))
+        .any(|at| at >= since / 1000)
 }
 
 /// [`apply_with`], where `hidden` are the follow-ups the sync didn't list only because
@@ -3850,6 +3862,21 @@ mod tests {
             "reverted work is queued"
         );
         assert!(format!("{:#}", get(&home, 9).unwrap_err()).contains("paja work sync"));
+    }
+
+    #[test]
+    fn a_reopen_up_to_a_minute_before_a_landing_counts_for_clock_skew() {
+        // 2026-01-01T00:10:00Z, in milliseconds.
+        let landed_at = 1_767_226_200_000;
+        let since = super::landed_reopen_since(landed_at);
+        let counts = |at: &str| super::reopened_at_or_after(&format!("{at}\n"), since);
+        assert!(counts("2026-01-01T00:10:05Z"), "after the landing");
+        assert!(counts("2026-01-01T00:09:30Z"), "30 seconds before: skew");
+        assert!(counts("2026-01-01T00:09:00Z"), "a minute before: skew");
+        assert!(!counts("2026-01-01T00:08:00Z"), "2 minutes before");
+        assert!(!super::reopened_at_or_after("", since));
+        assert!(!super::reopened_at_or_after("not a time\n", since));
+        assert_eq!(super::landed_reopen_since(5), 0);
     }
 
     #[test]
