@@ -722,6 +722,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_claim",
         "work_set",
         "work_answer",
+        "work_discuss",
         "work_file",
         "doctor",
     ] {
@@ -2505,6 +2506,7 @@ impl Factory {
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
+                 *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -7108,6 +7110,251 @@ fn an_arbiter_escalation_reaches_the_person_with_its_own_question() {
         .as_str()
         .unwrap()
         .contains("Which API should the feature use?"));
+}
+
+/// What Mestari says next in a talk: its `structured_output`.
+fn mestari_says(f: &Factory, said: Value) {
+    std::fs::write(
+        f.tmp.path().join("talk.json"),
+        serde_json::json!({
+            "is_error": false, "num_turns": 1, "total_cost_usd": 0.03, "structured_output": said
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// `paja work discuss` with the fake `gh` and `claude`.
+fn discuss(f: &Factory, number: &str, text: &str) -> (bool, Value) {
+    paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "discuss", number, text],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    )
+}
+
+#[test]
+fn talking_an_escalation_through_with_mestari_keeps_the_talk_and_offers_an_answer() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_says(
+        &f,
+        serde_json::json!({
+            "verdict": "escalate",
+            "about": "Item 5 adds a feature file.",
+            "happened": "The reviewer asked which API to call; the issue doesn't say.",
+            "question": "Which API should the feature use?",
+            "options": ["v1", "v2"],
+            "recommended": 2,
+            "recommendation": "v2 is current"
+        }),
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+
+    let arbiter_steps = |f: &Factory| {
+        let (_, usage) = paja(&f.home, &f.repo, &["usage", "--item", "5"]);
+        usage["items"][0]["by_role"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["role"] == "arbiter")
+            .map(|r| r["steps"].as_u64().unwrap())
+            .sum::<u64>()
+    };
+    let before = arbiter_steps(&f);
+
+    // A question gets a reply and no answer.
+    mestari_says(
+        &f,
+        serde_json::json!({"reply": "v2 is what the code calls today."}),
+    );
+    let (ok, talk) = discuss(&f, "5", "Which one does the code use now?");
+    assert!(ok, "{talk}");
+    assert_eq!(talk["reply"], "v2 is what the code calls today.", "{talk}");
+    assert!(talk["answer"].is_null(), "{talk}");
+    assert_eq!(talk["cost_usd"], 0.03, "{talk}");
+
+    // A direction gets the answer Mestari makes of it, and the talk so far is in its prompt.
+    mestari_says(
+        &f,
+        serde_json::json!({"reply": "Then v2 it is.", "answer": "Use the v2 API."}),
+    );
+    let (ok, talk) = discuss(&f, "5", "Go with v2");
+    assert!(ok, "{talk}");
+    assert_eq!(talk["answer"], "Use the v2 API.", "{talk}");
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    // The log is the calls one after another; the last talk is all from its marker on.
+    let last = &args[args.rfind("PAJA-TALK").unwrap()..];
+    for part in [
+        "Which API should the feature use?",
+        "Person: Which one does the code use now?",
+        "Mestari: v2 is what the code calls today.",
+        "Go with v2",
+        "paja/",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Read-only: only reading tools, the read-only git list, and the hook in read-only mode.
+    for part in [
+        "--tools Read,Glob,Grep,Bash ",
+        "--allowedTools Read Glob Grep Bash(git status*) Bash(git diff*) Bash(git log*) \
+         Bash(git show*) Bash(tail *) Bash(head *) Bash(grep *) Bash(wc *) Bash(pwd) --",
+        "--read-only",
+        "--permission-mode auto",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Each message's spend counts with the arbiter's role, once.
+    assert_eq!(arbiter_steps(&f), before + 2);
+
+    // The talk is kept on the item, in order, and its checkout is gone.
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "escalated", "{item}");
+    let kept = item["talk"].as_array().unwrap();
+    assert_eq!(kept.len(), 2, "{item}");
+    assert_eq!(
+        kept[0]["said"], "Which one does the code use now?",
+        "{item}"
+    );
+    assert_eq!(kept[1]["answer"], "Use the v2 API.", "{item}");
+    assert_eq!(events_of(&f, "work.discussed").len(), 2);
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    assert!(
+        !envs.to_string().contains("talk-5"),
+        "the talk's checkout is removed: {envs}"
+    );
+    let shown = paja_command()
+        .args(["work", "show", "5"])
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    for part in [
+        "you: Go with v2",
+        "Mestari: Then v2 it is.",
+        "(answer offered: Use the v2 API.)",
+        "talk it through: paja work discuss 5",
+    ] {
+        assert!(shown.contains(part), "{part} missing from {shown}");
+    }
+
+    // Answering ends the talk with the escalation; a new talk is refused until the next one.
+    let (ok, answered) = paja(
+        &f.home,
+        &f.repo,
+        &["work", "answer", "5", "Use the v2 API."],
+    );
+    assert!(ok, "{answered}");
+    assert!(answered["talk"].is_null(), "{answered}");
+    let (ok, refused) = discuss(&f, "5", "And now?");
+    assert!(!ok, "{refused}");
+    assert!(
+        refused["error"].as_str().unwrap().contains("not escalated"),
+        "{refused}"
+    );
+    let (ok, empty) = discuss(&f, "5", "  ");
+    assert!(!ok, "{empty}");
+    assert!(
+        empty["error"].as_str().unwrap().contains("say something"),
+        "{empty}"
+    );
+}
+
+#[test]
+fn a_talk_through_the_mcp_door_gives_the_clis_json_and_one_reply_runs_at_a_time() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    mestari_says(
+        &f,
+        serde_json::json!({"reply": "Same reply.", "answer": "Do A."}),
+    );
+    let (ok, cli) = discuss(&f, "5", "Do A");
+    assert!(ok, "{cli}");
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, door) = mcp.call(
+        "work_discuss",
+        serde_json::json!({"number": 5, "text": "Do A"}),
+    );
+    assert!(ok, "{door}");
+    assert_eq!(door, cli, "both doors give the same JSON");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["talk"].as_array().unwrap().len(), 2, "{item}");
+
+    // While Mestari is replying, a second message about the item is refused.
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("talk-hold"), "").unwrap();
+    let first = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "discuss", "5", "Still there?"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(first.id());
+    wait_until(&f, "Mestari's reply running", || {
+        dir.join("talk-alive").exists()
+    });
+    let (ok, second) = discuss(&f, "5", "Hello?");
+    assert!(!ok, "{second}");
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("still answering"),
+        "{second}"
+    );
+    std::fs::remove_file(dir.join("talk-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(first, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["talk"].as_array().unwrap().len(), 3, "{item}");
+}
+
+#[test]
+fn a_talk_without_a_reply_says_so_and_keeps_nothing() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    mestari_says(&f, serde_json::json!({"reply": "  "}));
+    let (ok, talk) = discuss(&f, "5", "What happened?");
+    assert!(!ok, "{talk}");
+    assert!(
+        talk["error"].as_str().unwrap().contains("no reply"),
+        "{talk}"
+    );
+    // Its spend is kept, and it joins no talk.
+    let discussed = events_of(&f, "work.discussed");
+    assert_eq!(discussed.len(), 1, "{discussed:?}");
+    assert_eq!(discussed[0]["data"]["failed"], true, "{discussed:?}");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(item["talk"].is_null(), "{item}");
 }
 
 #[test]

@@ -30,6 +30,7 @@ mod progress;
 mod triage;
 mod usage;
 
+pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
@@ -3977,6 +3978,7 @@ mod tests {
             priority: crate::jono::Priority::Work,
             claim: None,
             brief: None,
+            talk: Vec::new(),
         }
     }
 
@@ -4606,6 +4608,7 @@ mod tests {
             priority: Default::default(),
             claim: None,
             brief: None,
+            talk: Vec::new(),
         };
         let checks: Vec<String> = ["cargo fmt --all --check", "cargo test"]
             .map(String::from)
@@ -4862,6 +4865,7 @@ mod tests {
             priority: Default::default(),
             claim: None,
             brief: None,
+            talk: Vec::new(),
         };
         let review = super::review_prompt(
             &item,
@@ -5181,6 +5185,7 @@ mod tests {
             priority: Default::default(),
             claim: None,
             brief: None,
+            talk: Vec::new(),
         };
         let noted = [Finding {
             kind: FindingKind::Outside,

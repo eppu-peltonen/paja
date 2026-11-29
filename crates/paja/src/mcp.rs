@@ -108,6 +108,16 @@ pub struct AnswerArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiscussArgs {
+    /// The GitHub issue number of an escalated item.
+    number: u64,
+    /// A question about the item, or what Paja should do.
+    text: String,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct FileArgs {
     /// The issue's title.
     title: String,
@@ -397,6 +407,26 @@ impl PajaMcp {
         call(move || {
             let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
             Ok(serde_json::to_value(jono::answer(
+                &home,
+                &repo,
+                args.number,
+                &args.text,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Mestari: talk an escalated item's question through with Mestari. One fresh read-only agent session reads the item, its brief, its latest rounds, the change on its branch and the talk so far, and replies; when the text says what Paja should do, `answer` is the answer it makes of it, which work_answer sends once the person confirms it. Returns {repo, number, said, reply, answer, cost_usd} and records it as work.discussed, so work_show lists the item's `talk`."
+    )]
+    async fn work_discuss(
+        &self,
+        Parameters(args): Parameters<DiscussArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
+            Ok(serde_json::to_value(crate::mestari::discuss(
                 &home,
                 &repo,
                 args.number,

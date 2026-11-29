@@ -293,10 +293,22 @@ function heldPreview(item) {
   return item?.brief?.decision || item?.note || "Paja is waiting for your answer.";
 }
 
+// An escalated item's talk with Mestari as Desk shows it, oldest first: what the person said,
+// the reply, the answer Mestari offers (null when none) and what the reply cost (null when
+// unknown).
+function talkLines(item) {
+  return (item?.talk || []).map((t) => ({
+    said: t.said || "",
+    reply: t.reply || "",
+    answer: t.answer && t.answer.trim() ? t.answer : null,
+    cost: typeof t.cost_usd === "number" ? usd(t.cost_usd) : null,
+  }));
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview,
+  briefSections, heldPreview, talkLines,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

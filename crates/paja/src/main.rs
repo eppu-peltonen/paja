@@ -300,6 +300,16 @@ enum WorkCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Talk an escalated item's question through with Mestari: ask about it, or say what Paja
+    /// should do and Mestari turns it into an answer for you to confirm with `work answer`.
+    Discuss {
+        number: u64,
+        /// A question about the item, or what Paja should do.
+        text: String,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// File a new GitHub issue with the work label (uses `gh`); the next sync queues it.
     File {
         #[arg(long)]
@@ -830,6 +840,10 @@ fn run(cli: &Cli) -> Result<()> {
                 let item = jono::answer(&home, &std::path::absolute(repo)?, *number, text)?;
                 emit(cli, serde_json::to_value(&item)?, || describe_item(&item));
             }
+            WorkCommand::Discuss { number, text, repo } => {
+                let talk = mestari::discuss(&home, &std::path::absolute(repo)?, *number, text)?;
+                emit(cli, serde_json::to_value(&talk)?, || describe_talk(&talk));
+            }
             WorkCommand::File { title, body, repo } => {
                 let filed = jono::file(&home, &std::path::absolute(repo)?, title, body)?;
                 emit(cli, serde_json::to_value(&filed)?, || filed.url.clone());
@@ -1167,6 +1181,27 @@ fn describe_live(run: &serde_json::Value) -> Option<String> {
     Some(line)
 }
 
+fn describe_talk(talk: &mestari::Discussion) -> String {
+    let mut text = format!("Mestari: {}", talk.reply);
+    if let Some(answer) = &talk.answer {
+        text.push_str(&format!("\n\nThe answer, to send: {answer}"));
+        // Single quotes keep the text as it is in sh and in PowerShell alike, unless it holds one.
+        let quoted = if answer.contains('\'') || answer.contains('\n') {
+            "\"<the answer>\"".to_string()
+        } else {
+            format!("'{answer}'")
+        };
+        text.push_str(&format!(
+            "\n  confirm: paja work answer {} {quoted}",
+            talk.number
+        ));
+    }
+    if let Some(cost) = talk.cost_usd {
+        text.push_str(&format!("\n  (cost ${cost:.2})"));
+    }
+    text
+}
+
 fn describe_item(item: &jono::WorkItem) -> String {
     let mut line = format!(
         "#{}\t{}{}\t{}",
@@ -1208,6 +1243,20 @@ fn describe_item(item: &jono::WorkItem) -> String {
         line.push_str(&brief.describe());
     }
     if item.status == jono::Status::Escalated {
+        for talk in &item.talk {
+            line.push_str(&format!(
+                "\n  you: {}\n  Mestari: {}",
+                talk.said.trim().replace('\n', "\n    "),
+                talk.reply.trim().replace('\n', "\n    ")
+            ));
+            if let Some(answer) = &talk.answer {
+                line.push_str(&format!("\n    (answer offered: {answer})"));
+            }
+        }
+        line.push_str(&format!(
+            "\n  talk it through: paja work discuss {} \"<question or direction>\"",
+            item.number
+        ));
         line.push_str(&format!(
             "\n  answer: paja work answer {} \"<your answer>\"",
             item.number

@@ -162,6 +162,10 @@ answer:
 - In Claude Code, with `/paja:answer`.
 - In a terminal: `paja work answer <number> "<your answer>"`.
 
+Not sure what to answer? Talk it through with Mestari first, in the item's talk box in Paja Desk or with
+`paja work discuss <number> "<question, or what Paja should do>"`. Mestari replies, and when you say what to do it
+writes the answer for you to confirm.
+
 ## 7. Keep going
 
 ```sh

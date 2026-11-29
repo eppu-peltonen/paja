@@ -63,6 +63,22 @@ const GUARDS: [&str; 6] = [
     ".github/workflows/",
 ];
 
+/// The tools of the arbiter and of a talk with Mestari: reading, and read-only local git.
+const READ_ONLY_TOOLS: [&str; 12] = [
+    "Read",
+    "Glob",
+    "Grep",
+    "Bash(git status*)",
+    "Bash(git diff*)",
+    "Bash(git log*)",
+    "Bash(git show*)",
+    "Bash(tail *)",
+    "Bash(head *)",
+    "Bash(grep *)",
+    "Bash(wc *)",
+    "Bash(pwd)",
+];
+
 /// Whether the diff path `path` is one of [`GUARDS`].
 fn is_guard(path: &str) -> bool {
     let path = path.to_lowercase();
@@ -690,20 +706,7 @@ fn consult(
         },
         "required": ["verdict", "weakens_a_check"]
     });
-    let tools = [
-        "Read",
-        "Glob",
-        "Grep",
-        "Bash(git status*)",
-        "Bash(git diff*)",
-        "Bash(git log*)",
-        "Bash(git show*)",
-        "Bash(tail *)",
-        "Bash(head *)",
-        "Bash(grep *)",
-        "Bash(wc *)",
-        "Bash(pwd)",
-    ];
+    let tools = READ_ONLY_TOOLS;
     record_step(
         scene.home,
         scene.item,
@@ -860,6 +863,321 @@ pub(super) fn settle(
         refusal.as_deref(),
     );
     escalated(home, repo, env, item, &asked, Some(&brief), round)
+}
+
+/// What a talk with Mestari about an escalated item returns: what the person said, Mestari's
+/// reply, and the answer it drew from a direction, for the person to confirm.
+#[derive(Debug, Serialize)]
+pub struct Discussion {
+    pub repo: String,
+    pub number: u64,
+    pub said: String,
+    pub reply: String,
+    /// The answer Mestari drew from a direction; null when the person only asked.
+    pub answer: Option<String>,
+    /// Claude Code's estimate of the reply's cost in US dollars, when it gave one.
+    pub cost_usd: Option<f64>,
+}
+
+/// The most rounds of an item a talk is shown, the latest ones.
+const TALK_ROUNDS: usize = 5;
+
+/// Mestari's reply as its schema shapes it.
+#[derive(Debug, Deserialize)]
+struct Reply {
+    reply: String,
+    #[serde(default)]
+    answer: String,
+}
+
+/// Talk the question escalated item `number` waits on through with Mestari: one fresh read-only
+/// agent session that sees the item, its brief, its rounds, the change on its branch and the
+/// talk so far, and replies to `text`. When `text` gives a direction, the reply carries the
+/// answer it makes of it, which `paja work answer` sends. Recorded as `work.discussed`.
+pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Discussion> {
+    let said = text.trim();
+    if said.is_empty() {
+        bail!("say something to Mestari about #{number}: a question, or what Paja should do");
+    }
+    let repo = std::path::absolute(repo)?;
+    ahjo::ensure_untampered(home, &repo)?;
+    let name = jono::repo_name(home, &repo)?;
+    let Some(_lock) = home.try_talk_lock(&name, number)? else {
+        bail!(
+            "Mestari is still answering another message about #{number} of {name}; wait for \
+             its reply, then say more"
+        );
+    };
+    let item = jono::list(home, &name)?
+        .into_iter()
+        .find(|item| item.number == number)
+        .with_context(|| {
+            format!("{name} has no work item #{number}; `paja work list` shows the queue")
+        })?;
+    if item.status != Status::Escalated {
+        bail!(
+            "work item #{number} is {}, not escalated, so there is no question to talk through; \
+             check `paja work show {number}`",
+            item.status.as_str()
+        );
+    }
+    let settings = RepoSettings::read(&repo)?;
+    let branch = settings.branch.as_str();
+    let base = fetch_tip(&repo, branch).with_context(|| {
+        format!(
+            "fetching origin/{branch}; check the network and that `origin` is the GitHub \
+             repository"
+        )
+    })?;
+    let models = Models::parse_on(
+        &read_from_base(&repo, &base, MODELS_FILE)?.unwrap_or_default(),
+        branch,
+    )?;
+    let events = home.events().read_all()?;
+    let rounds = rounds_of(&events, &item);
+    // The escalation the talk is about: a reply that returns after it changed isn't kept.
+    let about = jono::status_seq(&events, &name, number);
+    // The item's branch, which an escalation keeps, holds the change so far.
+    let work = format!("paja/{}", item.env_name());
+    let kept = git(
+        &repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{work}"),
+        ],
+    )
+    .is_ok();
+    let stat = if kept {
+        git(
+            &repo,
+            &[
+                "diff",
+                "--stat",
+                "--no-ext-diff",
+                &format!("{base}...{work}"),
+            ],
+        )
+        .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let prompt = talk_prompt(&item, &rounds, kept.then_some((&work, &stat)), &base, said);
+    let _sandbox = crate::sandbox::enter(start_sandbox(home, &repo, &base)?);
+    let model = models.chosen("arbiter").map(|m| m.model.clone());
+    // A message without a reply still spent: recorded as failed, so `paja usage` counts it.
+    let failed = |result: Option<&Value>, why: String| -> anyhow::Error {
+        if let Some(result) = result {
+            let used = StepUsage::from_result("discuss", None, &models, "arbiter", result);
+            let _ = jono::discussed(
+                home,
+                &name,
+                number,
+                about,
+                json!({ "said": said, "failed": true, "model": model, "steps": [used] }),
+            );
+        }
+        anyhow!(
+            "Mestari couldn't reply about #{number}: {why}; say it again, or answer it yourself"
+        )
+    };
+    let out = match talk_session(home, &repo, &base, &item, &models, &prompt) {
+        Ok(out) => out,
+        Err(err) if is_tampered(&err) => return Err(err),
+        Err(err) => return Err(failed(claude_result(&err).as_ref(), format!("{err:#}"))),
+    };
+    let used = StepUsage::from_result("discuss", None, &models, "arbiter", &out);
+    let Some(reply) = out
+        .get("structured_output")
+        .cloned()
+        .and_then(|v| serde_json::from_value::<Reply>(v).ok())
+        .filter(|r| !r.reply.trim().is_empty())
+    else {
+        return Err(failed(Some(&out), "it gave no reply".to_string()));
+    };
+    let answer = Some(reply.answer.trim().to_string()).filter(|a| !a.is_empty());
+    let cost_usd = used.cost_usd;
+    jono::discussed(
+        home,
+        &name,
+        number,
+        about,
+        json!({
+            "said": said,
+            "reply": reply.reply.trim(),
+            "answer": answer,
+            "model": model,
+            "steps": [used],
+        }),
+    )?;
+    Ok(Discussion {
+        repo: name,
+        number,
+        said: said.to_string(),
+        reply: reply.reply.trim().to_string(),
+        answer,
+        cost_usd,
+    })
+}
+
+/// The latest rounds of the item, as lines `round N: verdict: detail`.
+fn rounds_of(events: &[crate::events::Event], item: &WorkItem) -> Vec<String> {
+    let legacy = jono::legacy_repo(events, &item.repo);
+    let mut lines: Vec<String> = events
+        .iter()
+        .filter(|e| e.kind == EV_ROUND && jono::event_repo(e, legacy) == item.repo)
+        .filter(|e| e.data["number"].as_u64() == Some(item.number))
+        .map(|e| {
+            let detail = e.data["detail"].as_str().unwrap_or("").trim();
+            format!(
+                "round {}: {}{}",
+                e.data["round"].as_u64().unwrap_or(0),
+                e.data["verdict"].as_str().unwrap_or("?"),
+                if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", lead(detail, HAPPENED_CHARS))
+                }
+            )
+        })
+        .collect();
+    let skip = lines.len().saturating_sub(TALK_ROUNDS);
+    lines.drain(..skip);
+    lines
+}
+
+/// What Mestari is asked in a talk. It carries the marker the smoke tests' fake `claude` looks
+/// for.
+fn talk_prompt(
+    item: &WorkItem,
+    rounds: &[String],
+    change: Option<(&String, &String)>,
+    base: &str,
+    said: &str,
+) -> String {
+    let mut text = format!(
+        "PAJA-TALK. You are Mestari, Paja's orchestrator. Paja stopped work item #{number} to ask \
+         the person a question, and the person is talking it through with you. You are \
+         read-only: you can't change files, merge or write to GitHub, and Bash is limited to \
+         read-only local git. The checkout is the default branch.\n\n\
+         Issue #{number}: {title}\n\n{body}\n{answers}",
+        number = item.number,
+        title = item.title,
+        body = item.body,
+        answers = answers(item),
+    );
+    match &item.brief {
+        Some(brief) => {
+            text.push_str("\nWhat Paja told the person:\n\n");
+            text.push_str(&brief.describe());
+            text.push('\n');
+        }
+        None => {
+            text.push_str(&format!(
+                "\nThe question:\n\n{}\n",
+                item.note.as_deref().unwrap_or("")
+            ));
+        }
+    }
+    if !rounds.is_empty() {
+        text.push_str("\nThe latest rounds:\n\n");
+        for line in rounds {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    match change {
+        Some((work, stat)) => text.push_str(&format!(
+            "\nThe change so far is on branch `{work}`; read it with `git diff {base}...{work}` \
+             or `git show {work}:<path>`. Its diff stat:\n\n{stat}\n"
+        )),
+        None => text.push_str("\nNo branch of the change is kept.\n"),
+    }
+    if !item.talk.is_empty() {
+        text.push_str("\nThe talk so far:\n");
+        for talk in &item.talk {
+            text.push_str(&format!(
+                "\nPerson: {}\nMestari: {}\n",
+                talk.said, talk.reply
+            ));
+            if let Some(answer) = &talk.answer {
+                text.push_str(&format!("(answer offered: {answer})\n"));
+            }
+        }
+    }
+    text.push_str(&format!(
+        "\nThe person now says:\n\n{said}\n\n\
+         Reply in `reply`, in plain words for someone who hasn't followed the run, in a few \
+         short paragraphs at most: answer what they ask, from the issue, the change and the \
+         repository's rules, and say plainly what you don't know. When they tell you what Paja \
+         should do, also write that in `answer`, as the answer to the question, an instruction \
+         to the builder that the person confirms before it is sent; leave `answer` empty when \
+         they only ask. Never decide for them, and never copy secrets or run output into either \
+         field.\n"
+    ));
+    text
+}
+
+/// Run Mestari's talk session in a checkout of the default branch of its own, removed after.
+fn talk_session(
+    home: &Home,
+    repo: &Path,
+    base: &str,
+    item: &WorkItem,
+    models: &Models,
+    prompt: &str,
+) -> Result<Value> {
+    let name = jono::env_name_for(&item.repo, &format!("talk-{}", item.number));
+    let branch = format!("refs/heads/paja/{name}");
+    let env = match ahjo::get(home, &name) {
+        Ok(env) if !ahjo::belongs_to(home, &env, repo)? => bail!(
+            "environment {name} belongs to the repository at {}, not {}; two repositories got \
+             the same talk name, so remove it with `paja env remove {name}` if it is stale",
+            env.repo.display(),
+            repo.display()
+        ),
+        Ok(env) => env,
+        Err(_) => {
+            let left = git(repo, &["rev-parse", "--verify", "--quiet", &branch]).is_ok();
+            ahjo::create(
+                home,
+                CreateOptions {
+                    name: &name,
+                    repo,
+                    base: if left { None } else { Some(base) },
+                },
+            )?
+        }
+    };
+    let result = (|| {
+        discard(&env, base)?;
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "reply": {"type": "string"},
+                "answer": {"type": "string"}
+            },
+            "required": ["reply"]
+        });
+        claude(
+            home,
+            &env,
+            base,
+            prompt,
+            &READ_ONLY_TOOLS,
+            Some(&schema),
+            true,
+            &models.args("arbiter"),
+        )
+    })();
+    if !matches!(&result, Err(err) if is_tampered(err)) {
+        // The talk's checkout holds nothing: removed, so the next message starts fresh.
+        if ahjo::remove(home, &name, true).is_ok() {
+            let _ = git(repo, &["branch", "-q", "-D", &format!("paja/{name}")]);
+        }
+    }
+    result
 }
 
 /// Say on the issue what the arbiter decided and why, and how to override it. The text can quote

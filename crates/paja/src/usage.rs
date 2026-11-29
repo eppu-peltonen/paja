@@ -208,7 +208,7 @@ pub fn summarise(
     for event in events {
         if !matches!(
             event.kind.as_str(),
-            EV_ROUND | EV_ARBITRATED | EV_LANDED | EV_ESCALATED
+            EV_ROUND | EV_ARBITRATED | EV_LANDED | EV_ESCALATED | jono::EV_DISCUSSED
         ) || jono::event_repo(event, legacy) != repo
         {
             continue;
@@ -221,8 +221,9 @@ pub fn summarise(
         }
         let acc = items.entry(number).or_default();
         match event.kind.as_str() {
-            // The arbiter's step is spend of its own: it is neither a round nor an outcome.
-            EV_ROUND | EV_ARBITRATED => {
+            // The arbiter's step and a talk with Mestari are spend of their own: neither is a
+            // round nor an outcome.
+            EV_ROUND | EV_ARBITRATED | jono::EV_DISCUSSED => {
                 if event.kind == EV_ROUND {
                     acc.rounds = acc.rounds.max(event.data["round"].as_u64().unwrap_or(0));
                     acc.last_verdict_error = event.data["verdict"] == "error";

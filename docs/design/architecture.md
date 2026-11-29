@@ -163,6 +163,10 @@ way an escalated item is queued again with its answer. Setting it `active` or `w
 works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
+read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
+answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
+[landing](./landing.md)).
 `paja work set <issue> waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
 factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
 it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
@@ -965,7 +969,8 @@ claimed, unless a `paja run` holds the item: then only a run's own claim counts,
 that holds the item keeps that run's steps in the view. `paja work show` and its MCP tool add the same view as `run`
 for an active item.
 
-The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has an
+The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has a
+talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
 answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
 answer on the issue), and "New work" takes a repository, a title and a body, shows them for approval, then calls
 `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds the repository: the

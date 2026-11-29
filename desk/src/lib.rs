@@ -106,6 +106,22 @@ pub fn work_answer_in(home: &Home, repo: &str, number: u64, text: &str, cwd: &Pa
     answered.unwrap_or_else(error)
 }
 
+/// Talk escalated item `number` of `repo` through with Mestari, as `paja --json work discuss`
+/// does: one short read-only agent call that replies, and turns a direction into an answer for
+/// the person to confirm. Returns `{repo, number, said, reply, answer, cost_usd}`.
+#[tauri::command]
+async fn work_discuss(repo: String, number: u64, text: String) -> Value {
+    off_main(move |home| work_discuss_in(home, &repo, number, &text, &checkout())).await
+}
+
+/// [`work_discuss`] for `home`.
+pub fn work_discuss_in(home: &Home, repo: &str, number: u64, text: &str, cwd: &Path) -> Value {
+    let talked = checkout_of(home, repo, cwd)
+        .and_then(|path| paja::mestari::discuss(home, &path, number, text))
+        .and_then(|talk| Ok(serde_json::to_value(talk)?));
+    talked.unwrap_or_else(error)
+}
+
 /// File a new issue with `repo`'s work label, as `paja --json work file` does. Returns
 /// `{"url": ...}`.
 #[tauri::command]
@@ -627,6 +643,7 @@ pub fn run() {
             work_list,
             work_run,
             work_answer,
+            work_discuss,
             work_file,
             about,
             repos,

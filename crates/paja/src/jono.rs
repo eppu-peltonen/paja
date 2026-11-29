@@ -248,6 +248,10 @@ pub const EV_RUNNER: &str = "runner.created";
 /// What GitHub says about an item's claim, recorded when it changes: `{"repo", "number",
 /// "runner", "stale_after"}`, with `runner` null once the claim is gone.
 pub const EV_CLAIM: &str = "work.claim";
+/// The person talked an escalated item's question through with Mestari: `{"repo", "number",
+/// "said", "reply", "answer", "model", "steps"}`, `answer` the answer Mestari drew from it, if
+/// any, and `steps` what the call spent, as a round's are.
+pub const EV_DISCUSSED: &str = "work.discussed";
 
 /// How long a claim lasts without being renewed. A run renews it at each round.
 pub const CLAIM_SECS: u64 = 6 * 60 * 60;
@@ -475,6 +479,10 @@ pub struct WorkItem {
     /// `brief` of its latest `work.status`). Absent otherwise, and in older logs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<Brief>,
+    /// The person's talk with Mestari about the escalation the item waits on, oldest first
+    /// (from its `work.discussed` events since its latest `work.status`). Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub talk: Vec<Talk>,
 }
 
 impl WorkItem {
@@ -567,6 +575,22 @@ impl Brief {
         }
         text
     }
+}
+
+/// One exchange of the person's talk with Mestari about an escalated item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Talk {
+    /// What the person said: a question, or a direction to take.
+    pub said: String,
+    /// Mestari's reply.
+    pub reply: String,
+    /// The answer to the escalation Mestari drew from a direction, for the person to confirm
+    /// with `paja work answer`; absent when the person only asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// Claude Code's estimate of the reply's cost in US dollars, when it gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
 }
 
 /// A person's answer to a question Paja asked about an item.
@@ -701,6 +725,21 @@ struct Round {
     number: u64,
     #[serde(default)]
     steps: Value,
+}
+
+#[derive(Deserialize)]
+struct Discussed {
+    #[serde(default)]
+    said: String,
+    #[serde(default)]
+    reply: String,
+    #[serde(default)]
+    answer: Option<String>,
+    #[serde(default)]
+    steps: Vec<Value>,
+    /// A message Mestari gave no reply to: its spend counts, but it joins no talk.
+    #[serde(default)]
+    failed: bool,
 }
 
 #[derive(Deserialize)]
@@ -856,6 +895,7 @@ fn replay_with_hidden(
                         priority: issue.priority,
                         claim: None,
                         brief: None,
+                        talk: Vec::new(),
                     },
                 );
             }
@@ -900,6 +940,7 @@ fn replay_with_hidden(
                         item.status = Status::Queued;
                         item.note = None;
                         item.brief = None;
+                        item.talk.clear();
                     }
                 }
             }
@@ -910,6 +951,8 @@ fn replay_with_hidden(
                     item.status = change.status;
                     item.note = change.note;
                     item.brief = change.brief;
+                    // A talk belongs to the escalation it was about.
+                    item.talk.clear();
                 }
             }
             EV_WAITING => {
@@ -926,9 +969,26 @@ fn replay_with_hidden(
                     item.answers.push(answered.answer);
                 }
             }
-            EV_ROUND | EV_ARBITRATED => {
+            EV_ROUND | EV_ARBITRATED | EV_DISCUSSED => {
                 let round: Round =
                     serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
+                if event.kind == EV_DISCUSSED {
+                    let talk: Discussed =
+                        serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
+                    if let (Some(item), false) = (items.get_mut(&key(round.number)), talk.failed) {
+                        let cost_usd = talk
+                            .steps
+                            .iter()
+                            .filter_map(|s| s.get("cost_usd").and_then(Value::as_f64))
+                            .reduce(|a, b| a + b);
+                        item.talk.push(Talk {
+                            said: talk.said,
+                            reply: talk.reply,
+                            answer: talk.answer,
+                            cost_usd,
+                        });
+                    }
+                }
                 // Steps that aren't a list count as one step whose usage is unknown.
                 let steps = match round.steps {
                     Value::Null => Vec::new(),
@@ -1298,6 +1358,7 @@ pub fn claim(home: &Home, repo: &str) -> Result<Option<WorkItem>> {
     item.status = Status::Active;
     item.note = None;
     item.brief = None;
+    item.talk.clear();
     Ok(Some(item))
 }
 
@@ -1356,6 +1417,7 @@ pub fn claim_for_run_item(
         item.status = Status::Active;
         item.note = None;
         item.brief = None;
+        item.talk.clear();
         return Ok(Some(RunClaim {
             item,
             lock: run_lock,
@@ -1464,6 +1526,7 @@ pub fn claim_for_run_on(
         item.status = Status::Active;
         item.note = None;
         item.brief = None;
+        item.talk.clear();
         item.claim = Some(mine);
         return Ok(Some(RunClaim {
             item,
@@ -2082,6 +2145,7 @@ pub fn set_status_with(
     item.status = status;
     item.note = note.map(str::to_string);
     item.brief = brief.cloned();
+    item.talk.clear();
     Ok(item)
 }
 
@@ -2661,6 +2725,62 @@ pub fn answer_by_arbiter(
     Ok(())
 }
 
+/// The sequence number of the latest `work.status` of item `number` of `repo` in `events`: the
+/// escalation an item waits on, which a talk with Mestari is about. None when it has none.
+pub fn status_seq(events: &[Event], repo: &str, number: u64) -> Option<u64> {
+    let legacy = legacy_repo(events, repo);
+    events
+        .iter()
+        .rfind(|e| {
+            e.kind == EV_STATUS
+                && event_repo(e, legacy) == repo
+                && e.data["number"].as_u64() == Some(number)
+        })
+        .map(|e| e.seq)
+}
+
+/// Record an exchange of the person's talk with Mestari about escalated item `number` of the
+/// repository named `repo` (`owner/name`) as `work.discussed`: `data` holds its `said`,
+/// `reply`, `answer`, `model` and `steps`, and `failed: true` for a message Mestari gave no
+/// reply to, whose spend counts but which joins no talk. `about` is the [`status_seq`] the
+/// talk started from: refused when the item's status changed since (an answer came in
+/// meanwhile, or a new escalation), as the reply is about a question no longer asked.
+pub fn discussed(
+    home: &Home,
+    repo: &str,
+    number: u64,
+    about: Option<u64>,
+    data: Value,
+) -> Result<WorkItem> {
+    let lock = home.lock()?;
+    let log = home.events();
+    let events = pin_legacy(&lock, &log, repo)?;
+    let item = replay_repo(&events, repo)?
+        .remove(&number)
+        .with_context(|| no_item(repo, number))?;
+    if item.status != Status::Escalated {
+        bail!(
+            "work item #{number} is {} now, so Mestari's reply about its question isn't kept; \
+             check `paja work show {number}`",
+            item.status.as_str()
+        );
+    }
+    if status_seq(&events, repo, number) != about {
+        bail!(
+            "work item #{number} was escalated again with a new question, so Mestari's reply \
+             about the earlier one isn't kept; check `paja work show {number}`"
+        );
+    }
+    let mut data = data;
+    data["repo"] = json!(repo);
+    data["number"] = json!(number);
+    log.append(&lock, EV_DISCUSSED, data)?;
+    let events = log.read_all()?;
+    replay_repo(&events, repo)?
+        .remove(&number)
+        .with_context(|| no_item(repo, number))
+}
+
 /// Answer an escalated item: record the person's answer in the event log and queue the item
 /// again, in one step under the home lock, then post the answer on the issue so it is visible
 /// there too. The next run passes every recorded answer to its agents.
@@ -2715,6 +2835,7 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
         item.status = Status::Queued;
         item.note = None;
         item.brief = None;
+        item.talk.clear();
         item
     };
     // The item no longer waits on the person. An issue escalated before Paja labelled
@@ -3372,6 +3493,54 @@ mod tests {
         // Claimed again while closed.
         set_status(&home, 5, Status::Active, None).unwrap();
         assert!(why(&home).unwrap().contains("no longer closed and parked"));
+    }
+
+    #[test]
+    fn a_talk_belongs_to_the_escalation_it_was_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home")).unwrap();
+        apply(&home, &[issue(5, "A")]).unwrap();
+        let talk = |said: &str| {
+            json!({
+                "said": said, "reply": "ok", "answer": null,
+                "steps": [{"step": "discuss", "role": "arbiter", "cost_usd": 0.25,
+                           "input_tokens": 1, "output_tokens": 1,
+                           "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0,
+                           "num_turns": 1, "duration_ms": 1, "session_id": null}]
+            })
+        };
+        let seq = |home: &Home| status_seq(&home.events().read_all().unwrap(), R, 5);
+        // Not escalated: nothing to talk about.
+        assert!(discussed(&home, R, 5, seq(&home), talk("hi")).is_err());
+        set_status(&home, 5, Status::Escalated, Some("Which API?")).unwrap();
+        let about = seq(&home);
+        let item = discussed(&home, R, 5, about, talk("Why?")).unwrap();
+        assert_eq!(item.talk.len(), 1);
+        assert_eq!(item.talk[0].said, "Why?");
+        assert_eq!(item.talk[0].cost_usd, Some(0.25));
+        assert_eq!(item.usage.as_ref().unwrap().steps, 1);
+        // A message without a reply counts its spend and joins no talk.
+        let mut failed = talk("Again?");
+        failed["failed"] = json!(true);
+        failed.as_object_mut().unwrap().remove("reply");
+        let item = discussed(&home, R, 5, about, failed).unwrap();
+        assert_eq!(item.talk.len(), 1);
+        assert_eq!(item.usage.as_ref().unwrap().steps, 2);
+        // A new escalation starts a new talk, and a reply about the old one is refused.
+        set_status(&home, 5, Status::Escalated, Some("Which port?")).unwrap();
+        let item = list(&home).unwrap().remove(0);
+        assert!(item.talk.is_empty());
+        let err = discussed(&home, R, 5, about, talk("late")).unwrap_err();
+        assert!(format!("{err:#}").contains("escalated again"), "{err:#}");
+        let item = discussed(&home, R, 5, seq(&home), talk("Now?")).unwrap();
+        assert_eq!(item.talk.len(), 1);
+        // Any other status ends it too.
+        let item = set_status(&home, 5, Status::Active, None).unwrap();
+        assert!(item.talk.is_empty());
+        let item = list(&home).unwrap().remove(0);
+        assert!(item.talk.is_empty());
+        let err = discussed(&home, R, 5, seq(&home), talk("x")).unwrap_err();
+        assert!(format!("{err:#}").contains("is active now"), "{err:#}");
     }
 
     #[cfg(unix)]
