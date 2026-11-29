@@ -89,9 +89,11 @@ environment's branch or git can't read its HEAD, or when git refuses: uncommitte
 worktree or submodules. A folder git already removed as a worktree but couldn't empty (on Windows, a build output a
 running program held open) is deleted and freed instead of kept when it holds no `.git`, git no longer lists it and
 every entry left in it is ignored by the repository's ignore rules; `paja env remove` deletes such a folder the same
-way, without `--force`. A worktree that only lost its `.git` still holds its sources, so it is kept. One removed
-meanwhile by another sync or `paja env remove` is in neither list. Ignored files, such as build output or a local
-`.env`, go with the worktree. `paja run` prints what its sync freed and kept on stderr.
+way, without `--force`. Neither prunes: git already forgot that worktree, and a prune would also drop every other
+worktree of the repository whose folder is away for now. A worktree that only lost its `.git` still holds its sources,
+so it is kept, and so is a leftover where git stopped before a tracked file. One removed meanwhile by another sync or
+`paja env remove` is in neither list. Ignored files, such as build output or a local `.env`, go with the worktree.
+`paja run` prints what its sync freed and kept on stderr.
 `paja work list|show|next|claim|answer|set`, `paja run` and the matching MCP tools act on the repository of the checkout
 they run in (`--repo`, default the current directory); `paja work list --all` lists every repository's items, each with
 its `repo`, and works outside a checkout unless the log still holds events from before items carried a repository and no

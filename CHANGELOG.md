@@ -38,6 +38,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   remove` deletes such a folder without `--force`. Only a folder with nothing but ignored files left goes this way.
 - Vasara's checks in the sandbox no longer hang when the tests start Paja's sandbox wrapper again (Paja's own smoke
   tests do): the inner wrapper found the git shim instead of the real git, and the shim ran itself forever.
+- Freeing a worktree folder a failed removal left no longer runs `git worktree prune`, which could drop another
+  worktree of the repository whose folder was away for now (an unplugged drive).
 - Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
   is refused, since Paja puts those on its own issues; give them other labels.
 

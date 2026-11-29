@@ -319,19 +319,12 @@ pub(crate) fn remove_unless(
         Some(ok) if is_leftover(&ok, &env) => {
             // git already removed the worktree but couldn't delete every file (on Windows, a
             // build output a running program held open): only ignored files are left, so delete
-            // them and let git forget the rest.
+            // them. git already forgot the worktree, so nothing is pruned: a prune would also
+            // drop every other worktree of the repository whose folder is missing for now.
             std::fs::remove_dir_all(&env.path).with_context(|| {
                 format!(
                     "deleting {path}, which git no longer knows as a worktree; close what holds \
                      a file in it open, then run `paja env remove {name}`"
-                )
-            })?;
-            git(&ok, &env.repo, &["worktree", "prune"]).with_context(|| {
-                format!(
-                    "pruning worktrees of {repo} after deleting {path}; the folder is gone, so \
-                     run `git -C {repo} worktree prune`, then `paja env remove {name}` to forget \
-                     the environment",
-                    repo = env.repo.display()
                 )
             })?;
         }
