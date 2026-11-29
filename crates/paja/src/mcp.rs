@@ -257,7 +257,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: list the work items of the checkout's repository, oldest first, or of every repository with all."
+        description = "Jono: list the work items of the checkout's repository, oldest first, or of every repository with all. An escalated item carries `brief`: {about, happened, decision, options, recommended (index from 0), why}, what Mestari tells the person about the decision."
     )]
     async fn work_list(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -274,7 +274,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: show one work item of the checkout's repository by its issue number. An active item also carries `run`: its latest run's environment, round, current step and what each finished round spent."
+        description = "Jono: show one work item of the checkout's repository by its issue number. An active item also carries `run`: its latest run's environment, round, current step and what each finished round spent. An escalated item carries `brief`: {about, happened, decision, options, recommended (index from 0), why}, what Mestari tells the person about the decision."
     )]
     async fn work_show(&self, Parameters(args): Parameters<NumberArgs>) -> Result<String, String> {
         let home = self.home.clone();

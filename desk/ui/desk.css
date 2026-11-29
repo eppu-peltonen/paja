@@ -271,6 +271,9 @@ table.lanes .files { color: var(--muted); font-size: 12px; }
 #notices li span { flex: 1; white-space: pre-wrap; }
 #notices li button { padding: 0 8px; }
 .answer textarea { margin-top: 6px; }
+.box-body .options li.option { padding: 6px 0; }
+.box-body .options .recommended { display: block; color: var(--label); font-size: 12px; margin-top: 2px; }
+.box-body .options li.recommended-row { border-left: 2px solid var(--label); padding-left: 8px; }
 .run p { margin: 4px 0; }
 .run .round { margin-top: 8px; }
 .run .round ul { margin: 2px 0 0; padding-left: 18px; list-style: disc; }

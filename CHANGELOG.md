@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Escalations go through Mestari's arbiter first, CI problems at landing too (a usage limit and merge or
+  repository-setting problems go straight to you), and every one reaches you with a brief: what the item is, what
+  happened, the decision, and up to four options with one recommended. `paja work show` prints it, `work_list` and
+  `work_show` carry it as `brief`, and Paja Desk's needs you shows it with a Choose button per option.
 - Paja Desk shows the factory: a station per part (Jono, Ahjo, Mestari, Vasara, Posti and what landed in the last 24
   hours) with the items each holds now, a Kaava line with the rules every agent works from, and which part holds each
   lane and event. `paja kaava` prints that Kaava summary, and `paja pool status` lists the repository's environments and

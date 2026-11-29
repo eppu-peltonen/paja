@@ -1961,6 +1961,30 @@ fn run_item(
                     continue;
                 }
                 Ok(Landing::Done(report)) => Ok(report),
+                // A CI or merge problem: the arbiter reads it before the person does.
+                Ok(Landing::Escalate(question)) => {
+                    let scene = Scene {
+                        home,
+                        repo,
+                        env: &env,
+                        base: &base,
+                        item,
+                        models: &models,
+                    };
+                    settle(&scene, &question, &question, "", round)
+                }
+                Ok(Landing::Ask {
+                    question,
+                    happened,
+                    option,
+                }) => {
+                    let mut brief = arbiter::own_brief(item, &question, &happened, round);
+                    if let Some(option) = option {
+                        brief.options = vec![option];
+                        brief.recommended = Some(0);
+                    }
+                    land::escalated(home, repo, &env, item, &question, Some(&brief), round)
+                }
                 Err(err) => Err(err),
             };
             match &report {
@@ -2162,7 +2186,10 @@ fn usage_stopped(
                         right account), then answer the item to run it again.";
         // Unlike `escalated`, keep the worktree: the retried round's uncommitted edits are
         // still in it, and the answer resumes from there.
-        let failed = land::escalate(home, repo, item, question, round)?;
+        let mut brief = arbiter::own_brief(item, question, &note, round);
+        brief.options = vec!["The usage window has reset; run it again.".to_string()];
+        brief.recommended = Some(0);
+        let failed = land::escalate(home, repo, item, question, Some(&brief), round)?;
         progress(&land::parked_line(
             &format!("#{} needs a decision", item.number),
             item.number,
@@ -3949,6 +3976,7 @@ mod tests {
             waiting_on: Vec::new(),
             priority: crate::jono::Priority::Work,
             claim: None,
+            brief: None,
         }
     }
 
@@ -4577,6 +4605,7 @@ mod tests {
             waiting_on: Vec::new(),
             priority: Default::default(),
             claim: None,
+            brief: None,
         };
         let checks: Vec<String> = ["cargo fmt --all --check", "cargo test"]
             .map(String::from)
@@ -4832,6 +4861,7 @@ mod tests {
             waiting_on: Vec::new(),
             priority: Default::default(),
             claim: None,
+            brief: None,
         };
         let review = super::review_prompt(
             &item,
@@ -5150,6 +5180,7 @@ mod tests {
             waiting_on: Vec::new(),
             priority: Default::default(),
             claim: None,
+            brief: None,
         };
         let noted = [Finding {
             kind: FindingKind::Outside,

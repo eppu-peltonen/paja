@@ -418,6 +418,8 @@ for (const tab of document.querySelectorAll(".tab")) {
 
 // What the person has typed, by item, so a refresh or an error never loses it.
 const drafts = new Map();
+// The items (`repo#number`) whose answer is being sent, so a redrawn button can't send another.
+const answering = new Set();
 
 function renderPanel(force) {
   const body = byId("panel-body");
@@ -479,7 +481,7 @@ function outPanel(status) {
 function heldRow(item) {
   const row = el("li", { className: "clickable" }, [
     el("div", { className: "line" }, [tagLink(item.number, item.url), el("span", { className: "grow" }, item.title)]),
-    el("div", { className: "sub preview" }, item.note || "Paja is waiting for your answer."),
+    el("div", { className: "sub preview" }, V.heldPreview(item)),
     el("div", { className: "sub action" }, item.open ? "Open to read the question and answer it" : "Open to read the question"),
   ]);
   row.addEventListener("click", (event) => {
@@ -521,38 +523,85 @@ function heldDetail(item) {
   });
   const parts = [
     el("div", { className: "line" }, [back, tagLink(item.number, item.url), el("strong", { className: "grow" }, item.title)]),
-    el("p", { className: "explain" }, "Paja needs your decision before it goes on with this item. Read the question, then send your answer."),
+    el("p", { className: "explain" }, "Paja needs your decision before it goes on with this item. Mestari looked at it first; read what it found, then choose an option or write your own answer."),
   ];
   if (!item.open) parts.push(el("p", { className: "muted" }, "Its issue is closed."));
   const last = (item.answers || []).at(-1);
   if (last && last.by === "arbiter") parts.push(el("p", { className: "sub" }, `answered by arbiter: ${last.answer}`));
-  if (item.note) parts.push(el("div", { className: "question" }, item.note));
+  const brief = V.briefSections(item);
+  if (brief) {
+    for (const s of brief.sections) parts.push(el("h3", {}, s.head), el("div", { className: "question" }, s.text));
+    if (brief.options.length) {
+      parts.push(el("h3", {}, "Options"));
+      parts.push(el("ul", { className: "options" }, brief.options.map((o) => optionRow(item, o, brief.why))));
+    }
+    if (item.note) {
+      parts.push(el("details", {}, [el("summary", {}, "show the raw question"), el("div", { className: "question" }, item.note)]));
+    }
+  } else if (item.note) {
+    parts.push(el("div", { className: "question" }, item.note));
+  }
   parts.push(answerForm(item));
   return parts;
 }
 
+// One option of a brief, with a Choose button that sends it as the answer.
+function optionRow(item, option, why) {
+  const choose = el("button", { type: "button", className: "answers" }, "Choose");
+  choose.dataset.key = `${item.repo}#${item.number}`;
+  choose.disabled = answering.has(`${item.repo}#${item.number}`);
+  choose.addEventListener("click", () => sendAnswer(item, option.text));
+  const text = [el("span", { className: "grow" }, option.text)];
+  if (option.recommended) {
+    text.push(el("span", { className: "recommended" }, why ? `recommended: ${why}` : "recommended"));
+  }
+  return el("li", { className: option.recommended ? "option recommended-row" : "option" }, [
+    el("div", { className: "line" }, [el("span", { className: "grow" }, text), choose]),
+  ]);
+}
+
+// Send `text` as the item's answer, every answer button of the panel disabled meanwhile, so a
+// second click can't answer an item that is no longer waiting; true when it was recorded.
+async function sendAnswer(item, text) {
+  const key = `${item.repo}#${item.number}`;
+  // A refresh can redraw the buttons while the answer is on its way; the set outlives it.
+  if (answering.has(key)) return false;
+  answering.add(key);
+  const buttons = [...byId("panel").querySelectorAll("button.answers")];
+  for (const b of buttons) b.disabled = true;
+  const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
+  answering.delete(key);
+  // A refresh may have drawn new buttons meanwhile, disabled because the answer was on its way;
+  // a button of another item whose answer is still on its way stays disabled.
+  for (const b of [...buttons, ...byId("panel").querySelectorAll("button.answers")]) {
+    b.disabled = answering.has(b.dataset.key);
+  }
+  if (result && result.error) {
+    // A notice outlives the refresh that may rebuild this item.
+    notice(`${key}: error: ${result.error}`);
+    return false;
+  }
+  drafts.delete(key);
+  // Back to the list only if the person is still on this item.
+  if (ui.repo === item.repo && ui.held === item.number) ui.held = null;
+  refresh().catch(showError);
+  return true;
+}
+
 function answerForm(item) {
   const key = `${item.repo}#${item.number}`;
-  const text = el("textarea", { rows: "5", placeholder: "Your answer" });
+  const text = el("textarea", { rows: "5", placeholder: "Or write your own answer" });
   text.value = drafts.get(key) ?? "";
   text.addEventListener("input", () => drafts.set(key, text.value));
-  const send = el("button", { type: "button" }, "Send answer");
-  send.addEventListener("click", async () => {
+  const send = el("button", { type: "button", className: "answers" }, "Send answer");
+  send.dataset.key = key;
+  send.disabled = answering.has(key);
+  send.addEventListener("click", () => {
     if (!text.value.trim()) {
       notice(`${key}: write an answer first.`);
       return;
     }
-    send.disabled = true;
-    const result = await invoke("work_answer", { repo: item.repo, number: item.number, text: text.value }).catch((err) => ({ error: String(err) }));
-    send.disabled = false;
-    if (result && result.error) {
-      // A notice outlives the refresh that may rebuild this item.
-      notice(`${key}: error: ${result.error}`);
-      return;
-    }
-    drafts.delete(key);
-    ui.held = null;
-    refresh().catch(showError);
+    sendAnswer(item, text.value);
   });
   return el("div", { className: "answer" }, [
     text,

@@ -67,6 +67,15 @@ function firstLine(text) {
   return line ? line.trim() : "";
 }
 
+// `text` cut to `max` characters at a word, with an ellipsis when it was longer.
+function short(text, max = 80) {
+  const t = String(text || "");
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > max / 2 ? cut.slice(0, at) : cut).trimEnd()}…`;
+}
+
 // The lane count after adding or removing one, within 0 to MAX_LANES; null when it can't move.
 function lanesAfter(target, delta) {
   const next = Number(target) + delta;
@@ -181,7 +190,7 @@ function stations(status, items) {
     },
     {
       part: "Posti", does: "asks you · notices", count: held.length, label: "need you",
-      rows: held.map((i) => ({ number: i.number, text: firstLine(i.note) || "waits for your answer" })),
+      rows: held.map((i) => ({ number: i.number, text: short(firstLine(i.brief?.decision || i.note)) || "waits for your answer" })),
       note: "", hot: held.length > 0,
     },
     {
@@ -262,9 +271,32 @@ function activityLines(events) {
   return [...(events || [])].reverse().map(activityLine).filter(Boolean);
 }
 
+// An escalated item's brief as Desk shows it: the four sections, each option with whether
+// Mestari recommends it. Null when the item has none (older logs, or not escalated), so the raw
+// question shows instead.
+function briefSections(item) {
+  const b = item?.brief;
+  if (!b) return null;
+  return {
+    sections: [
+      { head: "What this item is", text: b.about || "" },
+      { head: "What happened", text: b.happened || "" },
+      { head: "The decision", text: b.decision || "" },
+    ].filter((s) => s.text.trim()),
+    options: (b.options || []).map((text, i) => ({ text, recommended: b.recommended === i })),
+    why: b.why || "",
+  };
+}
+
+// The line a needs-you row previews: the brief's decision, else the question.
+function heldPreview(item) {
+  return item?.brief?.decision || item?.note || "Paja is waiting for your answer.";
+}
+
 const exported = {
-  MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine,
+  MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
+  briefSections, heldPreview,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;
