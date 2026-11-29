@@ -871,8 +871,8 @@ locks, which a new sandbox holds while it starts.
   127 and the reason instead of running itself forever. The `.git` file on the host is never rewritten. Only the git
   found on `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`, bypasses it.
   The unit tests run the shim against a fake git on the host; the check against real `sbx` is manual. On Windows, in a
-  sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1` must
-  succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not be redirected to the
+  sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1`
+  must succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not be redirected to the
   worktree.
 - **Still open.** The sandbox covers only what Paja starts inside it: Paja's own git and `gh` run on the host with
   Mestari's credentials, so GitGuard still watches the shared git files, which the sandbox mounts read-write. The
