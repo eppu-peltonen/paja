@@ -721,7 +721,9 @@ recommended; Paja uses it whenever `sbx` is installed.
   with a protected, owner-only ACL in one step (no window where the parent's applies), and the factory's hook
   directory is created that way or, if it exists, checked before every run to be owned by this user and closed to
   everyone else. Keep `PAJA_HOME` under the user profile (the default), so nobody else can rename the hook directory
-  away. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for
+  away. `paja doctor` (and Paja Desk's Start, which runs it) checks the home itself less strictly: owned by this user
+  and open to no account but this user, SYSTEM and Administrators, set on it or inherited, as a folder in the profile
+  is. SYSTEM and Administrators can take any folder anyway. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for
   hooks on Windows, and Git Bash read them the same way. Agent prompts reach `claude` on stdin, because a review
   prompt holds the diff and Windows refuses a command line over 32,767 characters.
 

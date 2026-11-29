@@ -230,12 +230,7 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
                     format!("{a}, so another account could change what's in it")
                 });
             let fix = if cfg!(windows) {
-                // The owner first: an elevated account's folders belong to Administrators.
-                format!(
-                    "run `icacls \"{0}\" /setowner \"%USERNAME%\"` and then `icacls \"{0}\" \
-                     /inheritance:r /grant:r \"%USERNAME%:(OI)(CI)F\"`",
-                    dir.display()
-                )
+                windows_home_fix(&dir.display().to_string(), &why, &windows_account())
             } else {
                 format!("run `chmod 700 \"{}\"`", dir.display())
             };
@@ -251,6 +246,42 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             format!("check {}", home.root().display()),
         ),
     });
+}
+
+/// This Windows account as `icacls` names it, `DOMAIN\\user` (`DOMAIN` is the computer's name
+/// for a local or Microsoft account), read now so the fix holds no variable: cmd's
+/// `%USERNAME%` stays as it is in PowerShell, and PowerShell's `$env:USERNAME` in cmd.
+fn windows_account() -> String {
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.is_empty() && !user.is_empty() => format!("{domain}\\{user}"),
+        _ if !user.is_empty() => user,
+        // Only when Windows didn't set the variables: the account `whoami` prints.
+        _ => "<the account `whoami` prints>".into(),
+    }
+}
+
+/// The commands that make the Windows home folder `dir` this account's alone, for the reason
+/// `why` the check gave. They name `account` outright, so they run the same in cmd and
+/// PowerShell. The grant comes first, so the account keeps its access if the second command
+/// fails; removing what is inherited then leaves only it. Another owner (an elevated account's
+/// folders belong to Administrators) is replaced first, and an account let in by name is
+/// removed by the person, as icacls shows it.
+fn windows_home_fix(dir: &str, why: &str, account: &str) -> String {
+    let grant = format!(
+        "`icacls \"{dir}\" /grant \"{account}:(OI)(CI)F\"` and then `icacls \"{dir}\" \
+         /inheritance:r`"
+    );
+    if why.contains("is owned by another account") {
+        format!("run `icacls \"{dir}\" /setowner \"{account}\"`, then {grant}")
+    } else if why.contains("lets another account in") {
+        format!(
+            "run {grant}, then `icacls \"{dir}\"` and, for each account it lists besides \
+             {account}, `icacls \"{dir}\" /remove \"<that account>\"`"
+        )
+    } else {
+        format!("run {grant}")
+    }
 }
 
 /// How many of the latest agent steps the usage window check reads.
@@ -794,6 +825,35 @@ fn sandbox(checks: &mut Vec<Check>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_windows_home_fix_names_the_account_and_runs_in_any_shell() {
+        let dir = r"C:\Users\me\.paja";
+        let inherits = windows_home_fix(
+            dir,
+            &format!("{dir} inherits its parent's permissions"),
+            r"PC\me",
+        );
+        assert_eq!(
+            inherits,
+            r#"run `icacls "C:\Users\me\.paja" /grant "PC\me:(OI)(CI)F"` and then `icacls "C:\Users\me\.paja" /inheritance:r`"#
+        );
+        // No shell variable: cmd's and PowerShell's would each stay as text in the other.
+        assert!(
+            !inherits.contains('%') && !inherits.contains('$'),
+            "{inherits}"
+        );
+        let owned = windows_home_fix(dir, "x is owned by another account", r"PC\me");
+        assert!(
+            owned
+                .starts_with(r#"run `icacls "C:\Users\me\.paja" /setowner "PC\me"`, then `icacls"#),
+            "{owned}"
+        );
+        assert!(owned.ends_with("/inheritance:r`"), "{owned}");
+        let others = windows_home_fix(dir, "x lets another account in", r"PC\me");
+        assert!(others.contains("/remove"), "{others}");
+        assert!(others.contains(r"besides PC\me"), "{others}");
+    }
 
     fn rounds(steps: &[serde_json::Value]) -> Vec<crate::events::Event> {
         steps

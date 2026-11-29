@@ -244,7 +244,8 @@ check is `ok`, `warning` or `failed`, and each warning or failure says how to fi
   release (`claude update` fixes it): agents get Anthropic's safety updates only through Claude Code updates. The
   lookup takes a few seconds at most; when it fails (offline), the check says so and stays ok. `PAJA_CLAUDE_LATEST`
   names another source: an `http(s)` URL or a file holding the version.
-- The deny-list hook passes its self-test, and Paja's home folder (`PAJA_HOME`) is private to your user.
+- The deny-list hook passes its self-test, and Paja's home folder (`PAJA_HOME`) is private to your user (on
+  Windows: no account but yours, SYSTEM and Administrators can enter it, as with a folder in your profile).
 - No environment is left over from a closed item. A parked item keeps its environment (worktree and ports) until it is
   answered; if its issue is closed on GitHub instead, `paja work sync` (and `paja run`) in the checkout that made it
   removes it, keeping the branch. It is kept while the issue is still open (its label was removed, say) or `gh` can't
