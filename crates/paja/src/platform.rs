@@ -1419,8 +1419,8 @@ mod tests {
         check_private_dir(&home).unwrap();
         let why = ensure_private_dir(&home).unwrap_err().to_string();
         assert!(why.contains("inherits its parent's permissions"), "{why}");
-        // Another account inherited from the parent fails, even one that only reaches the
-        // folder's children.
+        // Another account inherited from the parent fails: the parent's entry reaches only
+        // what is made in it, and the child inherits it.
         let shared = tmp.path().join("shared");
         create_private_dir(&shared).unwrap();
         icacls(&shared, &["/grant", "*S-1-5-32-545:(OI)(CI)(IO)R"]);

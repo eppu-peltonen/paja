@@ -254,8 +254,8 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
 fn windows_account() -> String {
     match crate::platform::current_user_sid() {
         Some(sid) => format!("*{sid}"),
-        // Only when Windows can't say: the name `whoami` prints goes in its place.
-        None => "<your account>".into(),
+        // Only when Windows can't say: the person puts their account's name in its place.
+        None => "<your account name, as whoami prints it>".into(),
     }
 }
 
