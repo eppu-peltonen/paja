@@ -6714,6 +6714,7 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
         pool["waiting"][0]["why"], "waits for a real usage-limit hit",
         "{pool}"
     );
+    assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
     let notices = std::fs::read_to_string(&log).unwrap();
     assert_eq!(notices.lines().count(), 1, "{notices}");
     // No run takes it.
@@ -6827,6 +6828,7 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
         "set waiting from another machine (its issue has the waiting label)",
         "{pool}"
     );
+    assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
     // Labelled waiting and claimed by another runner: backing off keeps that runner's label.
     std::fs::write(
         f.tmp.path().join("view-5.json"),

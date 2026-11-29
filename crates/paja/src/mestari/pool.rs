@@ -1448,6 +1448,9 @@ pub struct WaitingItem {
     pub number: u64,
     pub title: String,
     pub why: String,
+    /// Whether it waits outside the factory: set `waiting`, here or from another machine (its
+    /// issue has the waiting label). Paja Desk lists these apart from the queue.
+    pub outside: bool,
     /// The files its plan names, once it has one.
     pub paths: Vec<String>,
     /// The item's main folder, as [`LaneStatus::area`].
@@ -1897,6 +1900,7 @@ pub fn from_events(
                 number: item.number,
                 title: item.title.clone(),
                 why: why.to_string(),
+                outside: matches!(&why, Why::HeldBy(runner) if runner == jono::WAITING_HOLDER),
                 area: area(&paths),
                 paths,
             }
@@ -1916,6 +1920,7 @@ pub fn from_events(
                             .as_deref()
                             .unwrap_or("something outside the factory")
                     ),
+                    outside: true,
                     paths: Vec::new(),
                     area: String::new(),
                 }),
@@ -2758,6 +2763,7 @@ mod tests {
         assert!((one.spent_usd - 0.75).abs() < 1e-9);
         assert_eq!(status.waiting[0].why, "no free lane");
         assert_eq!(status.waiting[1].why, "waits on #5");
+        assert!(!status.waiting[1].outside);
         assert_eq!(status.landed[0].number, 6);
         assert_eq!(status.started_ms, Some(2000));
         assert!((status.spent_usd - 0.75).abs() < 1e-9);

@@ -60,7 +60,8 @@ pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
     let tip = ahjo::default_branch(&ok)?;
     if tip.is_none() {
         // Without a default branch every file is Paja's default, unless the checkout has an
-        // origin, which says what to fetch.
+        // origin, which says what to fetch. This read is only for that error: with no default
+        // branch it reads nothing.
         ahjo::show_on_default_branch(&ok, FILES[0])?;
     }
     let mut files = Vec::new();

@@ -146,9 +146,8 @@ function stations(status, items) {
   const lanes = status?.lanes || [];
   const waiting = status?.waiting || [];
   // Items set waiting (here, or from another machine) wait outside the factory, not in the queue.
-  const outside = (w) => /^(waits for |set waiting )/.test(String(w.why));
-  const queued = waiting.filter((w) => !outside(w));
-  const parked = waiting.filter(outside);
+  const queued = waiting.filter((w) => !w.outside);
+  const parked = waiting.filter((w) => w.outside);
   const at = (part) => lanes.filter((l) => partOf(l) === part);
   const lane = (l) => ({ number: l.number, text: doing(l) });
   const held = heldItems(items).open;

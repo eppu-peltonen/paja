@@ -167,8 +167,8 @@ test("the factory strip puts each item at the part holding it", () => {
     ],
     waiting: [
       { number: 624, why: "no free lane" },
-      { number: 463, why: "waits for a real usage-limit hit" },
-      { number: 470, why: "set waiting from another machine (its issue has the waiting label)" },
+      { number: 463, why: "waits for a real usage-limit hit", outside: true },
+      { number: 470, why: "set waiting from another machine (its issue has the waiting label)", outside: true },
     ],
     envs: [{ number: 618, kind: "work", port_base: 41100, port_count: 100 }],
     landed: [{ number: 617, ts_ms: now - 60000 }, { number: 610, ts_ms: now - 86400000 }],

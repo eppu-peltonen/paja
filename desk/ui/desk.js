@@ -265,6 +265,7 @@ function showHeld() {
 // Kaava, read from the default branch, asks git and gh: read again when the repository changes,
 // after a landing, and at most every five minutes otherwise.
 const KAAVA_EVERY_MS = 5 * 60 * 1000;
+const KAAVA_RETRY_MS = 30 * 1000;
 const kaava = { repo: null, landed: null, at: 0, value: null, busy: false };
 
 async function refreshKaava() {
@@ -275,8 +276,10 @@ async function refreshKaava() {
   kaava.busy = true;
   const value = await invoke("kaava", { repo }).catch((err) => ({ error: String(err) }));
   kaava.busy = false;
-  // An error is shown but not kept: the next refresh asks again.
-  Object.assign(kaava, { repo, landed, at: value?.error ? 0 : Date.now(), value });
+  // An error is kept for half a minute, not the full five, so it is asked again soon but not on
+  // every two-second refresh.
+  const at = value?.error ? Date.now() - KAAVA_EVERY_MS + KAAVA_RETRY_MS : Date.now();
+  Object.assign(kaava, { repo, landed, at, value });
   if (repo === ui.repo) renderKaava();
 }
 
