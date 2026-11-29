@@ -3739,11 +3739,18 @@ fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
     let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
     assert!(ok, "{report}");
     for n in numbers.iter().filter(|n| **n != 7) {
+        // 5 is parked as waiting, which frees its environment the same way.
+        let (status, note) = if *n == 5 {
+            ("waiting", "a release elsewhere")
+        } else {
+            ("escalated", "Which API?")
+        };
         let n = n.to_string();
-        let (ok, set) = paja(
+        let (ok, set) = paja_with(
             &home,
             &repo,
-            &["work", "set", &n, "escalated", "--note", "Which API?"],
+            &["work", "set", &n, status, "--note", note],
+            &with_gh,
         );
         assert!(ok, "{set}");
     }
@@ -6590,6 +6597,35 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
     assert!(shown.contains("waiting"), "{shown}");
     assert!(shown.contains("note: a real usage-limit hit"), "{shown}");
     assert!(shown.contains("paja work set 5 queued"), "{shown}");
+    // Escalated from waiting, the waiting label comes off too.
+    let (ok, item) = paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "set", "5", "escalated", "--note", "Still waiting?"],
+        &vars,
+    );
+    assert!(ok, "{item}");
+    assert!(
+        f.gh_log()
+            .contains("issue edit 5 --remove-label factory-waiting"),
+        "{}",
+        f.gh_log()
+    );
+    std::fs::write(f.tmp.path().join("gh.log"), "").unwrap();
+    let (ok, item) = paja_with(
+        &f.home,
+        &f.repo,
+        &[
+            "work",
+            "set",
+            "5",
+            "waiting",
+            "--note",
+            "a real usage-limit hit",
+        ],
+        &vars,
+    );
+    assert!(ok, "{item}");
     let (ok, item) = paja_with(&f.home, &f.repo, &["work", "set", "5", "queued"], &vars);
     assert!(ok, "{item}");
     assert_eq!(item["status"], "queued", "{item}");
@@ -6650,6 +6686,34 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     );
     let (_, item) = paja_with(&f.home, &f.repo, &["work", "show", "5"], &vars);
     assert_eq!(item["claim"]["runner"], "none (labelled waiting)", "{item}");
+    let (_, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
+    assert_eq!(
+        pool["waiting"][0]["why"],
+        "set waiting from another machine (its issue has the waiting label)",
+        "{pool}"
+    );
+    // Labelled waiting and claimed by another runner: backing off keeps that runner's label.
+    std::fs::write(
+        f.tmp.path().join("view-5.json"),
+        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by runner other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        f.tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "Add a feature file", "body": "Please.", "url": "https://example.com/5"}]"#,
+    )
+    .unwrap();
+    let claimed_home = f.tmp.path().join("claimed-home");
+    let (ok, synced) = paja_with(&claimed_home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    std::fs::write(f.tmp.path().join("gh.log"), "").unwrap();
+    let (ok, report) = paja_with(&claimed_home, &f.repo, &["run"], &vars);
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "idle", "{report}");
+    let gh = f.gh_log();
+    assert!(gh.contains("--add-label factory-claimed"), "{gh}");
+    assert!(!gh.contains("--remove-label factory-claimed"), "{gh}");
+    std::fs::remove_file(f.tmp.path().join("view-5.json")).unwrap();
     // Labelled between the sync and the claim: the claim finds the label on the read-back and
     // gives the item back.
     std::fs::write(

@@ -171,7 +171,9 @@ needs you. The issue gets the waiting label (the work label and `-waiting`), so 
 on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
 `none (labelled waiting)`; and a runner that claims an issue which got the label since its last sync finds it on the
 read-back, deletes its own claim comment and records the item as held. Stop a run that holds the item first: a run
-carries on and may land or escalate it. `paja work set <issue> queued` takes
+carries on and may land or escalate it. Statuses are kept per home, as escalations are: a home that never set the item waiting shows it as set waiting
+from another machine. Queued from another home, the item is free for every runner, but the home that set it waiting keeps it
+waiting in its own log until it is queued there too. `paja work set <issue> queued` takes
 that label off, frees the claim and queues it again. A closed waiting item's environment is freed like a closed
 escalated one's.
 

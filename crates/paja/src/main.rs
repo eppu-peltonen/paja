@@ -1172,7 +1172,11 @@ fn describe_item(item: &jono::WorkItem) -> String {
         ));
     }
     if let (Some(claim), true) = (&item.claim, item.status != jono::Status::Landed) {
-        line.push_str(&format!("\n  claimed by runner {}", claim.runner));
+        if claim.runner == jono::WAITING_HOLDER {
+            line.push_str("\n  set waiting from another machine (its issue has the waiting label)");
+        } else {
+            line.push_str(&format!("\n  claimed by runner {}", claim.runner));
+        }
         if let Some(until) = &claim.stale_after {
             line.push_str(&format!(", stale after {until}"));
         }

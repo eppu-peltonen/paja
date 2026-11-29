@@ -497,10 +497,13 @@ pub fn set_status(
     let leaves_waiting = was == Some(jono::Status::Waiting) || item.status == jono::Status::Queued;
     if leaves_waiting && item.status != jono::Status::Waiting {
         if let Err(err) = jono::clear_waiting(home, checkout, item.number) {
-            progress(&format!(
-                "couldn't take the waiting label off #{}: {err:#}; remove it on GitHub",
-                item.number
-            ));
+            // Said only for an item that was waiting here; for any other it is a check.
+            if was == Some(jono::Status::Waiting) {
+                progress(&format!(
+                    "couldn't take the waiting label off #{}: {err:#}; remove it on GitHub",
+                    item.number
+                ));
+            }
         }
     }
     match item.status {

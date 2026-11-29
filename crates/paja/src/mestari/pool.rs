@@ -1548,6 +1548,9 @@ impl std::fmt::Display for Why {
                 let on: Vec<String> = on.iter().map(|n| format!("#{n}")).collect();
                 write!(f, "waits on {}", on.join(", "))
             }
+            Why::HeldBy(runner) if runner == jono::WAITING_HOLDER => {
+                write!(f, "set waiting from another machine (its issue has the waiting label)")
+            }
             Why::HeldBy(runner) => write!(f, "claimed by runner {runner} on GitHub"),
             Why::NoPool => f.write_str("no pool is running"),
             Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
