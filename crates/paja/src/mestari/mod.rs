@@ -229,8 +229,11 @@ pub struct Models {
     pub fallback: Option<String>,
     /// `max-turns <role> <n>` lines: the most turns one session of the role may take.
     pub max_turns: std::collections::BTreeMap<String, u32>,
-    /// `window <percent>`: the share of the usage window that counts as nearly used up.
+    /// `window <percent>`: the share of the session (five-hour) usage window that counts as
+    /// nearly used up.
     pub window: Option<u32>,
+    /// `window weekly <percent>`: the same for a weekly (seven-day) window.
+    pub window_weekly: Option<u32>,
     /// The roles of the lines skipped because this Paja doesn't know them, each once, in file
     /// order, so `paja doctor` can show them where an unattended runner's stderr would not.
     pub skipped: Vec<String>,
@@ -244,9 +247,19 @@ impl Models {
         }
     }
 
-    /// The used share of the usage window, in percent, from which Mestari starts no build.
+    /// The used share of the session usage window, in percent, from which Mestari starts no
+    /// build.
     pub fn window_percent(&self) -> u32 {
         self.window.unwrap_or(90)
+    }
+
+    /// The used shares of the session and weekly usage windows from which Mestari starts no
+    /// build: 90% and 95% unless `.paja/models` says otherwise.
+    pub fn window_shares(&self) -> WindowShares {
+        WindowShares {
+            session: self.window_percent(),
+            weekly: self.window_weekly.unwrap_or(95),
+        }
     }
 
     /// Read the file's text. `#` starts a comment line. A line naming a role this Paja doesn't
@@ -307,15 +320,32 @@ impl Models {
                 continue;
             }
             if role == "window" {
-                let [Ok(percent)] = rest.iter().map(|n| n.parse::<u32>()).collect::<Vec<_>>()[..]
-                else {
-                    bail!("{}: write it as `window <percent>`", at());
+                let (weekly, number) = match rest {
+                    [number] => (false, number),
+                    ["weekly", number] => (true, number),
+                    _ => bail!(
+                        "{}: write it as `window <percent>` (the session window) or `window \
+                         weekly <percent>`",
+                        at()
+                    ),
+                };
+                let Ok(percent) = number.parse::<u32>() else {
+                    bail!(
+                        "{}: write it as `window <percent>` (the session window) or `window \
+                         weekly <percent>`",
+                        at()
+                    );
                 };
                 if !(1..=100).contains(&percent) {
                     bail!("{}: the window share must be from 1 to 100 percent", at());
                 }
-                if models.window.replace(percent).is_some() {
-                    bail!("{}: `window` is named twice; keep one line", at());
+                let (slot, line) = if weekly {
+                    (&mut models.window_weekly, "window weekly")
+                } else {
+                    (&mut models.window, "window")
+                };
+                if slot.replace(percent).is_some() {
+                    bail!("{}: `{line}` is named twice; keep one line", at());
                 }
                 continue;
             }
@@ -716,8 +746,9 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     let nearly = window_nearly_used(
         &home.events().read_all()?,
         crate::events::now_ms(),
-        config.models.window_percent(),
-    );
+        config.models.window_shares(),
+    )
+    .map(|hold| hold.resets_at);
     // Before the claim, so a repository without a workflow never has an item claimed and given
     // back on GitHub at every pass; only when something could be taken, so an idle pass never
     // calls GitHub for it; and before the build, because waiting for CI that will never run
@@ -1298,16 +1329,16 @@ fn run_item(
         // A build the window can't finish buys nothing: keep the work and wait for the reset.
         // Reviews still start, so a built change isn't left unreviewed for a whole window.
         if !skip_build {
-            if let Some(resets_at) = window_nearly_used(
+            if let Some(hold) = window_nearly_used(
                 &home.events().read_all()?,
                 crate::events::now_ms(),
-                models.window_percent(),
+                models.window_shares(),
             ) {
                 let limit = UsageLimit {
                     result: None,
                     error: None,
-                    resets_at: Some(resets_at),
-                    nearly: true,
+                    resets_at: Some(hold.resets_at),
+                    nearly: Some(hold.why),
                 };
                 return usage_stopped(home, repo, item, round, &limit, steps);
             }
@@ -2118,12 +2149,24 @@ fn run_item(
     settle(&scene, &question, &feedback, "", MAX_ROUNDS)
 }
 
+/// The note an older Paja gave a round its "nearly used up" check stopped. Such a round was
+/// judged by a rule that held builds back on Claude Code's first warning, for days on a weekly
+/// window, so it no longer pauses anything: the check is made again, by today's rule, before
+/// the next build.
+const OLD_HOLD_NOTE: &str = "the usage window is nearly used up, so no build was started";
+
 /// The latest reset time any usage-limit stop recorded, in milliseconds since the epoch, when it
 /// is still ahead of `now_ms`. The window is the account's, so it holds every item and repository.
 pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> {
     events
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
+        .filter(|e| {
+            e.data["window_hold"] == true
+                || !e.data["detail"]
+                    .as_str()
+                    .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
+        })
         .filter_map(|e| e.data["resets_at"].as_u64())
         .max()
         .filter(|&resets| resets > now_ms)
@@ -2161,19 +2204,23 @@ fn usage_stopped(
 ) -> Result<RunReport> {
     let again = limit.resets_at.is_none()
         && limit_without_reset(&home.events().read_all()?, &item.repo, item.number);
-    let note = match limit.resets_at {
-        Some(ms) if limit.nearly => format!(
-            "the usage window is nearly used up, so no build was started; it resets at {}",
+    let note = match (limit.resets_at, &limit.nearly) {
+        (Some(ms), Some(why)) => format!(
+            "{why}, so no build was started; it resets at {}",
             format_utc(ms)
         ),
-        Some(ms) => format!(
+        (Some(ms), None) => format!(
             "Claude Code hit its usage limit; the window resets at {}",
             format_utc(ms)
         ),
-        None => "Claude Code hit its usage limit and gave no reset time".to_string(),
+        (None, _) => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
     let mut data = round_data(item, round, "usage_limit", &note, steps);
     data["resets_at"] = json!(limit.resets_at);
+    // A hold Paja made itself, before any step: see `usage_pause`.
+    if limit.nearly.is_some() {
+        data["window_hold"] = json!(true);
+    }
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
     data["claude_result"] = json!(limit.result.as_ref().map(kept_result));

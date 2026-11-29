@@ -10108,7 +10108,10 @@ fn a_nearly_used_window_holds_back_the_next_build_but_not_the_review() {
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert_eq!(report["resets_at"], resets * 1000, "{report}");
-    assert!(stderr.contains("nearly used up"), "{stderr}");
+    assert!(
+        stderr.contains("the session usage window is 93% used (Paja stops at 90%)"),
+        "{stderr}"
+    );
     assert!(stderr.contains("resumes it from"), "{stderr}");
     // The item stays active with its worktree; the one build was reviewed, and no fix started.
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
@@ -10164,6 +10167,78 @@ fn a_window_in_a_real_stream_reaches_the_recorded_step() {
     let used = build["window_used_percent"].as_f64().unwrap_or_default();
     assert!((used - 93.0).abs() < 1e-9, "{build}");
     assert_eq!(build["cost_usd"], 0.25, "{build}");
+}
+
+#[test]
+fn a_weekly_warning_short_of_its_share_holds_no_build_back() {
+    // Claude Code warns of the seven-day window long before it is full. At 84% used, with a
+    // fresh session window, the next round's build still starts.
+    let f = Factory::new("true\n", "changes");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_ne!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    assert!(!stderr.contains("no build was started"), "{stderr}");
+    let rounds = round_events(&f);
+    assert!(rounds.len() >= 2, "a second round was built: {rounds:?}");
+    // Each window is kept on the step, with its own share and reset time.
+    let windows = &rounds[0]["data"]["steps"][0]["windows"];
+    assert_eq!(windows["seven_day"]["resets_at"], seven * 1000, "{windows}");
+    assert_eq!(windows["five_hour"]["resets_at"], five * 1000, "{windows}");
+}
+
+#[test]
+fn a_hold_an_older_paja_recorded_on_a_warning_pauses_nothing() {
+    // An older Paja held builds back on Claude Code's first warning, until the weekly reset days
+    // later. Its round is judged again by today's rule, so the queue runs.
+    let f = Factory::new("true\n", "land");
+    std::fs::create_dir_all(&f.home).unwrap();
+    let log = f.home.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| e["seq"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let seven = epoch_secs_in(3 * 24 * 3600) * 1000;
+    let now = epoch_secs_in(0) * 1000;
+    let round = |seq: u64, verdict: &str, detail: String, step: Value| {
+        json!({"v": 1, "seq": seq, "ts_ms": now, "kind": "run.round", "data": {
+            "repo": "elsewhere/other", "number": 99, "round": 1, "verdict": verdict,
+            "detail": detail, "steps": [step], "resets_at":
+                if verdict == "usage_limit" { json!(seven) } else { Value::Null }}})
+    };
+    let warned = json!({"step": "build", "window_status": "allowed_warning",
+        "window_used_percent": 83.0, "window_resets_at": seven});
+    let held = format!(
+        "the usage window is nearly used up, so no build was started; it resets at {seven}"
+    );
+    let lines = [
+        round(last + 1, "checks_failed", "failed".into(), warned),
+        round(last + 2, "usage_limit", held, json!({"step": "build"})),
+    ];
+    let mut text = text;
+    for line in lines {
+        text.push_str(&format!("{line}\n"));
+    }
+    std::fs::write(&log, text).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
 }
 
 #[test]

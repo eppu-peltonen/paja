@@ -23,5 +23,7 @@ max-turns re-review 15
 max-turns review-2 15
 max-turns plan 10
 
-# Start no build once this share of the usage window is used (default 90).
+# Start no build once this share of the session (five-hour) usage window is used (default 90),
+# or this share of a weekly window (default 95).
 window 80
+window weekly 90
