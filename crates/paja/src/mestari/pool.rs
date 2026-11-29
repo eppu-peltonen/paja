@@ -1335,7 +1335,8 @@ pub struct PoolStatus {
     pub lanes: Vec<LaneStatus>,
     /// The items on a lane.
     pub admitted: Vec<u64>,
-    /// The queued items not on a lane, with why.
+    /// The queued items not on a lane, with why, then the items set `waiting`, with what they
+    /// wait for.
     pub waiting: Vec<WaitingItem>,
     /// The latest landings of the repository, newest first.
     pub landed: Vec<Landing>,
@@ -1546,6 +1547,9 @@ impl std::fmt::Display for Why {
             Why::WaitsOn(on) => {
                 let on: Vec<String> = on.iter().map(|n| format!("#{n}")).collect();
                 write!(f, "waits on {}", on.join(", "))
+            }
+            Why::HeldBy(runner) if runner == jono::WAITING_HOLDER => {
+                write!(f, "set waiting from another machine (its issue has the waiting label)")
             }
             Why::HeldBy(runner) => write!(f, "claimed by runner {runner} on GitHub"),
             Why::NoPool => f.write_str("no pool is running"),
@@ -1836,6 +1840,25 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
                 paths,
             }
         })
+        // Then the items set `waiting`: they wait on something outside the factory, not on a
+        // lane or the person.
+        .chain(
+            items
+                .iter()
+                .filter(|item| item.open && item.status == Status::Waiting)
+                .map(|item| WaitingItem {
+                    number: item.number,
+                    title: item.title.clone(),
+                    why: format!(
+                        "waits for {}",
+                        item.note
+                            .as_deref()
+                            .unwrap_or("something outside the factory")
+                    ),
+                    paths: Vec::new(),
+                    area: String::new(),
+                }),
+        )
         .collect();
     let landed = events
         .iter()

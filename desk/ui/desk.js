@@ -416,7 +416,7 @@ function outPanel(status) {
   return [
     el("ul", {}, status.out.map((exit) => el("li", {}, [
       el("div", { className: "line" }, [tagLink(exit.number), el("span", { className: "grow", title: exit.title }, exit.title)]),
-      el("div", { className: "sub" }, [`${V.outcomeLabel(exit.outcome)} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
+      el("div", { className: "sub" }, [`${V.outcomeLabel(exit.outcome, data.items.find((i) => i.repo === ui.repo && i.number === exit.number)?.status)} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
     ]))),
   ];
 }

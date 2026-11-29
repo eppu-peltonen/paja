@@ -329,7 +329,7 @@ this step**, **Stop now**, **Needs you** (highlighted when something waits on yo
 with its item, stage, round, reviewers' verdicts, clocks, spend and the files it was admitted for; click a row for the
 item's run. **+ add lane** adds a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool
 reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready items, then those waiting
-and why; beside it the panel has **needs you** (the items Paja stopped on until you decide: click one for its question
+and why, including items set `waiting` with what they wait for (they never show under needs you); beside it the panel has **needs you** (the items Paja stopped on until you decide: click one for its question
 and an answer box) and **out** (what left a lane, and how); the **events** box along the bottom shows the latest events.
 You can file new work with **New work** (it shows the issue for approval before filing it). Keys: `n` new work, `+` add
 a lane, `y` needs you, Escape closes the run view. The events box's border shows Desk's version and the `paja` it found,

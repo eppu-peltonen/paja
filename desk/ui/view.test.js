@@ -106,6 +106,12 @@ test("held items split by whether their issue is open", () => {
   assert.deepEqual(closed.map((i) => i.number), [2]);
 });
 
+test("items set waiting sit with the waiting items and never need you", () => {
+  const { ready, other } = v.splitWaiting([{ number: 1, why: "waits for a real usage-limit hit" }]);
+  assert.deepEqual([ready.length, other.map((w) => w.why)], [0, ["waits for a real usage-limit hit"]]);
+  assert.deepEqual(v.heldItems([{ number: 1, status: "waiting", open: true }]).open, []);
+});
+
 test("activity lines say what happened, oldest first", () => {
   const events = [
     { kind: "run.landed", ts_ms: 3, data: { number: 7, merge_commit: "abcdef1234", checks_passed: 3 } },
@@ -127,6 +133,8 @@ test("activity lines say what happened, oldest first", () => {
 test("an escalated outcome reads as needing the person's answer", () => {
   assert.equal(v.outcomeLabel("held"), "needs your answer");
   assert.equal(v.outcomeLabel("landed"), "landed");
+  assert.equal(v.outcomeLabel("held", "waiting"), "held, now waiting");
+  assert.equal(v.outcomeLabel("held", "escalated"), "needs your answer");
 });
 
 test("an item's glyph follows its number and differs between neighbours", () => {

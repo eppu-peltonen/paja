@@ -92,7 +92,7 @@ such as build output or a local `.env`, go with the worktree. `paja run` prints 
 they run in (`--repo`, default the current directory); `paja work list --all` lists every repository's items, each with
 its `repo`, and works outside a checkout unless the log still holds events from before items carried a repository and no
 `work.*` event names one yet. Whether an issue is open is kept apart from the item's status (`queued`, `active`,
-`landed`, `escalated`, set with `work.status`), so an escalation's question survives the issue closing and reopening; a
+`landed`, `escalated`, `waiting`, set with `work.status`), so an escalation's question survives the issue closing and reopening; a
 landed issue that reopens is queued again. `paja work claim` takes the oldest open, queued item that waits on nothing
 and marks it active under the home lock, so two runs never share one.
 
@@ -159,10 +159,23 @@ answers) and queues the item again under the home lock, then posts the answer as
 keeps its `answers`, and every later run passes them to the builder and the reviewers, since agents can't read the
 issue's comments; a reply on the issue alone doesn't reach them, and Paja's question on the issue says so. For the
 same reason `paja work set <issue> queued` refuses an escalated item and points at `paja work answer`; it is the only
-way an escalated item is queued again. Setting it `active` and then `queued` by hand still works, as a deliberate
-escape hatch for an item that needs no answer.
+way an escalated item is queued again with its answer. Setting it `active` or `waiting` and then `queued` by hand still
+works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work set <issue> waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
+factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
+it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
+queued items in `waiting`, with `why` saying what it waits for, so Paja Desk shows it in its next box and never under
+needs you. The issue gets the waiting label (the work label and `-waiting`), so no runner of any home takes it: a claim
+on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
+`none (labelled waiting)`; and a runner that claims an issue which got the label since its last sync finds it on the
+read-back, deletes its own claim comment and records the item as held. Stop a run that holds the item first: a run
+carries on and may land or escalate it. Statuses are kept per home, as escalations are: a home that never set the item waiting shows it as set waiting
+from another machine. Queued from another home, the item is free for every runner, but the home that set it waiting keeps it
+waiting in its own log until it is queued there too. `paja work set <issue> queued` takes
+that label off, frees the claim and queues it again. A closed waiting item's environment is freed like a closed
+escalated one's.
 
 ## The run loop
 
@@ -883,7 +896,8 @@ heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit unde
   first, and the box says the pool is shrinking by that many (the core closes whichever lane frees first, so no row is
   named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a row opens the item's run view in the panel.
 - **Next**, titled `next[ready]`: the ready items (waiting only for a free lane) with their files, then, dimmed, the
-  items waiting for another reason and that reason.
+  items waiting for another reason and that reason, including items set `waiting` with what they wait for (from `pool
+  status`; they never show under needs you).
 - **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
   stopped on them until the person decides; each shows its whole title, the start of the question and what to do (open
   it to answer); one opens its full question and the answer box (the text survives refreshes), and items whose issue is

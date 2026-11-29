@@ -50,6 +50,19 @@ impl Labels {
         format!("{}-claimed", self.work)
     }
 
+    /// The label an item set `waiting` carries on GitHub: the work label and `-waiting`. Like
+    /// `needs-answer`, it keeps the item's claim from going stale, so another home's runner
+    /// leaves it alone while it waits.
+    pub fn waiting(&self) -> String {
+        format!("{}-waiting", self.work)
+    }
+
+    /// Whether an issue's claim never goes stale: the item waits on the person or on something
+    /// outside the factory.
+    fn parked(&self, view: &View) -> bool {
+        view.has_label(&self.needs_answer) || view.has_label(&self.waiting())
+    }
+
     /// Read the file's text: `work <label>`, `follow-up <label>` and `needs-answer <label>`
     /// lines (any may be left out), `#` starts a comment line. Anything else is an error naming the line and the fix.
     pub fn parse(text: &str) -> Result<Self> {
@@ -98,6 +111,17 @@ impl Labels {
                  `work` or `follow-up` already uses; give it its own, since answering removes it",
                 labels.needs_answer
             );
+        }
+        // Paja's own labels come from the work label; a configured one equal to them would be
+        // added and removed with them.
+        for own in [labels.claimed(), labels.waiting()] {
+            if [&labels.follow_up, &labels.needs_answer].contains(&&own) {
+                bail!(
+                    "{LABELS_FILE} on the default branch uses {own:?}, which Paja puts on its own \
+                     issues (the work label and `-claimed` or `-waiting`); give `follow-up` and \
+                     `needs-answer` other labels"
+                );
+            }
         }
         Ok(labels)
     }
@@ -392,6 +416,10 @@ pub enum Status {
     Landed,
     /// Waiting on a person's answer on the issue.
     Escalated,
+    /// Waiting on something outside the factory, which the note names (a real usage-limit hit,
+    /// a release elsewhere). No run takes it and nobody is asked; `paja work set N queued`
+    /// queues it again.
+    Waiting,
 }
 
 impl Status {
@@ -401,6 +429,7 @@ impl Status {
             Status::Active => "active",
             Status::Landed => "landed",
             Status::Escalated => "escalated",
+            Status::Waiting => "waiting",
         }
     }
 }
@@ -1443,15 +1472,19 @@ fn view_issue(ok: &Untampered, number: u64) -> Result<View> {
     })
 }
 
+/// The holder sync records for an issue with the waiting label and no claim, so no runner takes
+/// it while it waits.
+pub const WAITING_HOLDER: &str = "none (labelled waiting)";
+
 /// Who holds an issue, from its labels and comments, when the issue has the claimed label: the
 /// runner in the first live claim comment, the one that won the race (a loser whose comment
-/// couldn't be deleted is later), else in the latest claim comment. An escalated item (it
-/// carries `needs_answer`) stays claimed however old its claim is.
+/// couldn't be deleted is later), else in the latest claim comment. An escalated or waiting
+/// item (it carries `needs_answer` or the waiting label) stays claimed however old its claim is.
 fn holder(view: &View, labels: &Labels) -> Option<Claim> {
     if !view.has_label(&labels.claimed()) {
         return None;
     }
-    let escalated = view.has_label(&labels.needs_answer);
+    let escalated = labels.parked(view);
     let claims = view.claims();
     let chosen = race_winner(&claims, now_secs()).or(claims.last());
     Some(match chosen {
@@ -1557,6 +1590,28 @@ fn claim_on_github(ok: &Untampered, labels: &Labels, number: u64, me: &str) -> R
             return Err(not_taken(err));
         }
     };
+    // Set waiting by some home since the last sync: not this runner's to take. Only this
+    // runner's comment goes, and the claimed label only when no other claim is on the issue:
+    // a waiting item's claim stays however old it is.
+    if view.has_label(&labels.waiting()) {
+        // Every comment of this runner's, also when gh printed no id for the one just posted.
+        let mine = view
+            .claims()
+            .into_iter()
+            .filter(|c| c.runner == me)
+            .filter_map(|c| c.id);
+        for id in own.into_iter().chain(mine).collect::<BTreeSet<u64>>() {
+            let _ = delete_comment(ok, id);
+        }
+        let others = view.claims().iter().any(|c| c.runner != me);
+        if !others {
+            let _ = remove_label(ok, number, &claimed);
+        }
+        return Ok(Race::LostTo(Claim {
+            runner: WAITING_HOLDER.into(),
+            stale_after: None,
+        }));
+    }
     let race = race_result(&view.claims(), me, own, now);
     match (&race, own) {
         (Race::LostTo(_), Some(id)) => {
@@ -1799,7 +1854,7 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
             .into_iter()
             .filter(|c| !c.is_stale(now))
             .collect();
-        let escalated = view.has_label(&labels.needs_answer);
+        let escalated = labels.parked(&view);
         let (delete, stays) = to_free(&live, me.as_deref(), escalated);
         for id in delete {
             let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
@@ -1908,7 +1963,7 @@ fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<Wo
 /// Read a status name as the CLI and MCP tools take it.
 pub fn parse_status(name: &str) -> Result<Status> {
     serde_json::from_value(json!(name)).map_err(|_| {
-        anyhow::anyhow!("unknown status {name:?}; use queued, active, landed or escalated")
+        anyhow::anyhow!("unknown status {name:?}; use queued, active, landed, escalated or waiting")
     })
 }
 
@@ -1933,6 +1988,12 @@ pub fn set_status(
             "work item #{number} is waiting on an answer; answer with `paja work answer {number} \
              \"<your answer>\"` so the next run sees it (if you changed the issue instead, run \
              `paja work sync` and answer \"see the updated issue\")"
+        );
+    }
+    if status == Status::Waiting && note.is_none_or(|n| n.trim().is_empty()) {
+        bail!(
+            "say what work item #{number} waits for: `paja work set {number} waiting --note \"<what \
+             it waits for>\"`"
         );
     }
     log.append(
@@ -1986,14 +2047,25 @@ pub fn sync_with(
         }
         listed.extend(follow_ups);
     }
-    // Who holds each item on GitHub: asked of the issues that carry the claimed label only.
+    // Who holds each item on GitHub: asked of the issues that carry the claimed label only. An
+    // issue with the waiting label and no claim is held all the same: some home set it waiting.
     let claimed = labels.claimed();
+    let waiting = labels.waiting();
     let mut held: BTreeMap<u64, Claim> = BTreeMap::new();
     for l in &listed {
-        if l.labels.iter().any(|label| label.name == claimed) {
+        let has = |name: &str| l.labels.iter().any(|label| label.name == name);
+        if has(&claimed) {
             if let Some(claim) = holder(&view_issue(&ok, l.issue.number)?, &labels) {
                 held.insert(l.issue.number, claim);
             }
+        } else if has(&waiting) {
+            held.insert(
+                l.issue.number,
+                Claim {
+                    runner: WAITING_HOLDER.into(),
+                    stale_after: None,
+                },
+            );
         }
     }
     let seen: BTreeSet<u64> = listed.iter().map(|l| l.issue.number).collect();
@@ -2074,7 +2146,7 @@ fn free_closed(home: &Home, ok: &Untampered, repo: &str, top: &Path) -> (Vec<Str
         let envs = crate::ahjo::replay(&events)?;
         Ok(replay_repo(&events, repo)?
             .values()
-            .filter(|item| !item.open && item.status == Status::Escalated)
+            .filter(|item| !item.open && matches!(item.status, Status::Escalated | Status::Waiting))
             .flat_map(|item| {
                 [
                     (item.number, item.env_name()),
@@ -2145,7 +2217,9 @@ fn still_free(
     checked: Option<&Untampered>,
 ) -> Result<Option<String>> {
     let item = replay_repo(events, repo)?.remove(&number);
-    if !item.is_some_and(|item| !item.open && item.status == Status::Escalated) {
+    if !item.is_some_and(|item| {
+        !item.open && matches!(item.status, Status::Escalated | Status::Waiting)
+    }) {
         return Ok(Some(format!(
             "item #{number} is no longer closed and parked"
         )));
@@ -2638,6 +2712,45 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     Ok(item)
 }
 
+/// Take the needs-answer label off `number`'s issue when it carries it: the item no longer
+/// waits on the person. Returns the label.
+pub fn clear_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let label = Labels::of_default_branch(&ok)?.needs_answer;
+    // Looked at first: removing a label the issue doesn't carry is an error.
+    if view_issue(&ok, number)?.has_label(&label) {
+        remove_label(&ok, number, &label)?;
+    }
+    Ok(label)
+}
+
+/// Put the repository's waiting label on item `number`'s issue, creating the label first when
+/// the repository doesn't have it yet. Returns the label.
+pub fn mark_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let label = Labels::of_default_branch(&ok)?.waiting();
+    add_label(
+        &ok,
+        number,
+        &label,
+        "c5def5",
+        "Paja waits on something outside the factory: paja work set <number> queued",
+    )?;
+    Ok(label)
+}
+
+/// Take the waiting label off `number`'s issue when it carries it, whichever home set it: the
+/// item no longer waits. Returns the label.
+pub fn clear_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let label = Labels::of_default_branch(&ok)?.waiting();
+    // Looked at first: removing a label the issue doesn't carry is an error.
+    if view_issue(&ok, number)?.has_label(&label) {
+        remove_label(&ok, number, &label)?;
+    }
+    Ok(label)
+}
+
 /// Put the repository's `needs-answer` label on escalated item `number`'s issue, creating the
 /// label first when the repository doesn't have it yet. Returns the label.
 pub fn mark_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
@@ -2917,6 +3030,37 @@ mod tests {
             comment("b", "2020-01-03T00:00:00Z", 2),
         ]));
         assert_eq!(holder(&stale, &labels).unwrap().runner, "b");
+    }
+
+    #[test]
+    fn a_labels_file_cannot_reuse_pajas_own_labels() {
+        for text in [
+            "follow-up factory-waiting\n",
+            "needs-answer factory-claimed\n",
+        ] {
+            let err = Labels::parse(text).unwrap_err().to_string();
+            assert!(err.contains("Paja puts on its own"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_or_escalated_item_keeps_its_claim_however_old() {
+        let labels = Labels::default();
+        let view = |extra: &str| -> View {
+            serde_json::from_value(json!({
+                "labels": [{"name": labels.claimed()}, {"name": extra}],
+                "comments": [{
+                    "body": "Claimed by runner a at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z",
+                    "url": "https://example.com/acme/app/issues/5#issuecomment-1",
+                }],
+            }))
+            .unwrap()
+        };
+        for parked in [labels.waiting(), labels.needs_answer.clone()] {
+            assert_eq!(holder(&view(&parked), &labels).unwrap().stale_after, None);
+        }
+        let plain = holder(&view("bug"), &labels).unwrap();
+        assert_eq!(plain.stale_after.as_deref(), Some("2020-01-02T00:00:00Z"));
     }
 
     #[test]

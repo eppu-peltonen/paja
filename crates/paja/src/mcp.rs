@@ -88,9 +88,10 @@ pub struct NumberArgs {
 pub struct SetArgs {
     /// The GitHub issue number, in the repository of the checkout.
     number: u64,
-    /// queued, active, landed or escalated.
+    /// queued, active, landed, escalated or waiting.
     status: String,
-    /// Why, for example the question an escalation asks.
+    /// Why, for example the question an escalation asks or what a waiting item waits for
+    /// (required for waiting).
     note: Option<String>,
     /// Any path inside the repository. Defaults to the directory the server runs in.
     repo: Option<String>,
@@ -366,7 +367,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: set an item's status (queued, active, landed or escalated), with an optional note. Escalated also labels the GitHub issue as waiting for an answer and sends a Posti notice (uses gh); queued frees its claim. An escalated item can't be set to queued: use work_answer, so the next run gets the answer."
+        description = "Jono: set an item's status (queued, active, landed, escalated or waiting), with an optional note. Escalated also labels the GitHub issue as waiting for an answer and sends a Posti notice (uses gh); waiting needs a note saying what the item waits for outside the factory, asks nobody, labels the issue <work>-waiting so no runner of any machine takes it, and takes an escalated item's needs-answer label off; queued takes the waiting label off and frees its claim. An escalated item can't be set to queued: use work_answer, so the next run gets the answer."
     )]
     async fn work_set(&self, Parameters(args): Parameters<SetArgs>) -> Result<String, String> {
         let home = self.home.clone();
