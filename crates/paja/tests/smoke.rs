@@ -6499,6 +6499,85 @@ fn an_item_set_escalated_by_hand_is_labelled_and_notified() {
 }
 
 #[test]
+fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
+    let f = Factory::new("true\n", "land");
+    let (notifier, log) = fake_notifier(&f);
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_NOTIFIER", notifier.as_path()),
+    ];
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    let (ok, item) = paja_with(
+        &f.home,
+        &f.repo,
+        &[
+            "work",
+            "set",
+            "5",
+            "escalated",
+            "--note",
+            "Only a real capture is left",
+        ],
+        &vars,
+    );
+    assert!(ok, "{item}");
+    // A waiting item has to say what it waits for.
+    let (ok, err) = paja_with(&f.home, &f.repo, &["work", "set", "5", "waiting"], &vars);
+    assert!(!ok);
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap()
+            .contains("paja work set 5 waiting --note"),
+        "{err}"
+    );
+    let (ok, item) = paja_with(
+        &f.home,
+        &f.repo,
+        &[
+            "work",
+            "set",
+            "5",
+            "waiting",
+            "--note",
+            "a real usage-limit hit",
+        ],
+        &vars,
+    );
+    assert!(ok, "{item}");
+    assert_eq!(item["status"], "waiting", "{item}");
+    assert_eq!(item["note"], "a real usage-limit hit", "{item}");
+    // It no longer needs the person: the label comes off and no second notice goes out.
+    let gh = f.gh_log();
+    assert!(
+        gh.contains("issue edit 5 --remove-label factory-needs-answer"),
+        "{gh}"
+    );
+    let notices = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(notices.lines().count(), 1, "{notices}");
+    // No run takes it.
+    let (ok, claimed) = paja_with(&f.home, &f.repo, &["work", "claim"], &vars);
+    assert!(ok, "{claimed}");
+    assert_eq!(claimed, Value::Null, "{claimed}");
+    // Read without --json, it says how to queue it again.
+    let shown = paja_command()
+        .args(["work", "show", "5"])
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("waiting"), "{shown}");
+    assert!(shown.contains("note: a real usage-limit hit"), "{shown}");
+    assert!(shown.contains("paja work set 5 queued"), "{shown}");
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "set", "5", "queued"], &vars);
+    assert!(ok, "{item}");
+    assert_eq!(item["status"], "queued", "{item}");
+}
+
+#[test]
 fn an_escalation_and_its_answer_finish_when_every_label_call_fails() {
     let f = Factory::new("true\n", "escalate");
     let (notifier, log) = fake_notifier(&f);

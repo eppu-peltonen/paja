@@ -506,6 +506,15 @@ pub fn set_status(
                 ));
             }
         }
+        // It waits on something outside the factory now, not on the person.
+        jono::Status::Waiting if was == Some(jono::Status::Escalated) => {
+            if let Err(err) = jono::clear_needs_answer(home, checkout, item.number) {
+                progress(&format!(
+                    "couldn't take the needs-answer label off #{}: {err:#}; remove it on GitHub",
+                    item.number
+                ));
+            }
+        }
         _ => {}
     }
     Ok(item)

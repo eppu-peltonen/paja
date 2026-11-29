@@ -106,6 +106,16 @@ test("held items split by whether their issue is open", () => {
   assert.deepEqual(closed.map((i) => i.number), [2]);
 });
 
+test("items waiting outside the factory say what they wait for and never need you", () => {
+  const items = [
+    { number: 1, title: "A", status: "waiting", open: true, note: "a real usage-limit hit" },
+    { number: 2, title: "B", status: "waiting", open: false, note: "x" },
+    { number: 3, title: "C", status: "escalated", open: true, note: "Which API?" },
+  ];
+  assert.deepEqual(v.outsideWaits(items), [{ number: 1, title: "A", why: "waits for a real usage-limit hit" }]);
+  assert.deepEqual(v.heldItems(items).open.map((i) => i.number), [3]);
+});
+
 test("activity lines say what happened, oldest first", () => {
   const events = [
     { kind: "run.landed", ts_ms: 3, data: { number: 7, merge_commit: "abcdef1234", checks_passed: 3 } },

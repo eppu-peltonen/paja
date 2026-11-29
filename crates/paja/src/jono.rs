@@ -392,6 +392,10 @@ pub enum Status {
     Landed,
     /// Waiting on a person's answer on the issue.
     Escalated,
+    /// Waiting on something outside the factory, which the note names (a real usage-limit hit,
+    /// a release elsewhere). No run takes it and nobody is asked; `paja work set N queued`
+    /// queues it again.
+    Waiting,
 }
 
 impl Status {
@@ -401,6 +405,7 @@ impl Status {
             Status::Active => "active",
             Status::Landed => "landed",
             Status::Escalated => "escalated",
+            Status::Waiting => "waiting",
         }
     }
 }
@@ -1908,7 +1913,7 @@ fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<Wo
 /// Read a status name as the CLI and MCP tools take it.
 pub fn parse_status(name: &str) -> Result<Status> {
     serde_json::from_value(json!(name)).map_err(|_| {
-        anyhow::anyhow!("unknown status {name:?}; use queued, active, landed or escalated")
+        anyhow::anyhow!("unknown status {name:?}; use queued, active, landed, escalated or waiting")
     })
 }
 
@@ -1933,6 +1938,12 @@ pub fn set_status(
             "work item #{number} is waiting on an answer; answer with `paja work answer {number} \
              \"<your answer>\"` so the next run sees it (if you changed the issue instead, run \
              `paja work sync` and answer \"see the updated issue\")"
+        );
+    }
+    if status == Status::Waiting && note.is_none_or(|n| n.trim().is_empty()) {
+        bail!(
+            "say what work item #{number} waits for: `paja work set {number} waiting --note \"<what \
+             it waits for>\"`"
         );
     }
     log.append(
@@ -2640,6 +2651,15 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
 
 /// Put the repository's `needs-answer` label on escalated item `number`'s issue, creating the
 /// label first when the repository doesn't have it yet. Returns the label.
+/// Take the needs-answer label off `number`'s issue: the item no longer waits on the person.
+/// Returns the label.
+pub fn clear_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let label = Labels::of_default_branch(&ok)?.needs_answer;
+    remove_label(&ok, number, &label)?;
+    Ok(label)
+}
+
 pub fn mark_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.needs_answer;

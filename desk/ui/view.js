@@ -109,6 +109,14 @@ function heldItems(items) {
   return { open: held.filter((i) => i.open), closed: held.filter((i) => !i.open) };
 }
 
+// The open items that wait on something outside the factory (status `waiting`), as the next
+// box lists waiting items: `{ number, title, why }`, the why saying what each waits for.
+function outsideWaits(items) {
+  return (items || [])
+    .filter((i) => i.status === "waiting" && i.open)
+    .map((i) => ({ number: i.number, title: i.title, why: `waits for ${i.note || "something outside the factory"}` }));
+}
+
 // One activity line from a `pool.*` or `run.*` event, or null for the events the strip skips:
 // `{ ts_ms, what, number, detail }`.
 function activityLine(event) {
@@ -149,7 +157,7 @@ function activityLines(events) {
 
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine,
-  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, outcomeLabel, activityLine, activityLines,
+  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, outsideWaits, outcomeLabel, activityLine, activityLines,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

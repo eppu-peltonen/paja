@@ -92,7 +92,7 @@ such as build output or a local `.env`, go with the worktree. `paja run` prints 
 they run in (`--repo`, default the current directory); `paja work list --all` lists every repository's items, each with
 its `repo`, and works outside a checkout unless the log still holds events from before items carried a repository and no
 `work.*` event names one yet. Whether an issue is open is kept apart from the item's status (`queued`, `active`,
-`landed`, `escalated`, set with `work.status`), so an escalation's question survives the issue closing and reopening; a
+`landed`, `escalated`, `waiting`, set with `work.status`), so an escalation's question survives the issue closing and reopening; a
 landed issue that reopens is queued again. `paja work claim` takes the oldest open, queued item that waits on nothing
 and marks it active under the home lock, so two runs never share one.
 
@@ -161,6 +161,11 @@ issue's comments; a reply on the issue alone doesn't reach them, and Paja's ques
 same reason `paja work set <issue> queued` refuses an escalated item and points at `paja work answer`; it is the only
 way an escalated item is queued again. Setting it `active` and then `queued` by hand still works, as a deliberate
 escape hatch for an item that needs no answer.
+`paja work set <issue> waiting --note "<what it waits for>"` parks an item on something outside the factory, such as a
+real usage-limit hit to capture, so nobody is asked: the note is required, no run claims it, Posti sends nothing, an
+escalated item's needs-answer label comes off, and Paja Desk lists it under waiting in its next box with what it waits
+for, never under needs you. Waiting is this home's state; the issue keeps any claim it had. `paja work set <issue>
+queued` queues it again.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
 

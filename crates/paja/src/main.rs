@@ -303,11 +303,12 @@ enum WorkCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Set an item's status: queued, active, landed or escalated.
+    /// Set an item's status: queued, active, landed, escalated or waiting (on something outside
+    /// the factory, which --note names; nobody is asked).
     Set {
         number: u64,
         status: String,
-        /// Why, for example the question an escalation asks.
+        /// Why, for example the question an escalation asks or what a waiting item waits for.
         #[arg(long)]
         note: Option<String>,
         /// Any path inside the repository (default: current directory).
@@ -1163,6 +1164,12 @@ fn describe_item(item: &jono::WorkItem) -> String {
     );
     if let Some(note) = &item.note {
         line.push_str(&format!("\n  note: {note}"));
+    }
+    if item.status == jono::Status::Waiting {
+        line.push_str(&format!(
+            "\n  queue again: paja work set {} queued",
+            item.number
+        ));
     }
     if let (Some(claim), true) = (&item.claim, item.status != jono::Status::Landed) {
         line.push_str(&format!("\n  claimed by runner {}", claim.runner));
