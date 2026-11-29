@@ -1679,6 +1679,53 @@ fn a_landed_follow_up_github_reopened_while_hidden_by_follow_ups_off_is_queued_w
 }
 
 #[test]
+fn a_landed_item_github_reopened_between_two_syncs_is_queued_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    let gh = queue_gh(tmp.path());
+    let with_gh = [("PAJA_GH", gh.as_path())];
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+    let (_, set) = paja_with(&home, &repo, &["work", "set", "4", "landed"], &with_gh);
+    assert_eq!(set["status"], "landed", "{set}");
+    // #4 is still listed, but GitHub shows no reopen since it landed: it stays landed.
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+    assert_eq!(report["reopened"], serde_json::json!([]), "{report}");
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert!(log.contains("issues/4/events"), "{log}");
+    let (_, item) = paja_with(&home, &repo, &["work", "show", "4"], &with_gh);
+    assert_eq!(item["status"], "landed", "{item}");
+    // GitHub can't list the events: the sync fails, names the issue and records nothing.
+    std::fs::write(tmp.path().join("events-down"), "").unwrap();
+    let events = || std::fs::read_to_string(home.join("events.jsonl")).unwrap();
+    let before = events();
+    let (ok, err) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(!ok, "{err}");
+    let msg = err["error"].as_str().unwrap();
+    assert!(
+        msg.contains("issue #4") && msg.contains("HTTP 503"),
+        "{msg}"
+    );
+    assert_eq!(events(), before, "a failed sync wrote events");
+    std::fs::remove_file(tmp.path().join("events-down")).unwrap();
+    // GitHub closed #4 on landing and someone reopened it before the next sync: it needs work.
+    std::fs::write(
+        tmp.path().join("reopened-on-github"),
+        "2020-01-01T00:00:00Z\n2099-01-01T00:00:00Z\n",
+    )
+    .unwrap();
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+    assert_eq!(report["reopened"], serde_json::json!([4]), "{report}");
+    let (_, item) = paja_with(&home, &repo, &["work", "show", "4"], &with_gh);
+    assert_eq!(item["status"], "queued", "{item}");
+    let (_, next) = paja_with(&home, &repo, &["work", "next"], &with_gh);
+    assert_eq!(next["number"], 4, "{next}");
+}
+
+#[test]
 fn a_failed_reopen_check_fails_the_sync_and_the_next_sync_asks_again() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
