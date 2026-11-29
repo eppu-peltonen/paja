@@ -130,6 +130,87 @@ fn waiting_ahead(
         .collect()
 }
 
+/// The commit Paja last pushed as `item`'s branch, by its latest `run.pushed`.
+fn last_pushed(home: &Home, item: &WorkItem) -> Result<Option<String>> {
+    Ok(home
+        .events()
+        .read_all()?
+        .iter()
+        .rev()
+        .filter(|e| e.kind == EV_PUSHED)
+        .filter(|e| e.data["repo"] == item.repo.as_str() && e.data["number"] == item.number)
+        .find_map(|e| e.data["commit"].as_str().map(str::to_string)))
+}
+
+/// The `--force-with-lease` for pushing `judged` to `refname`, decided from what origin has
+/// right now (`remote`), never from the local remote-tracking ref, which can be stale (GitHub
+/// deleted the branch when an earlier run of this item landed), missing (another checkout
+/// pushed it) or moved by any `git fetch`:
+///
+/// - no such branch: expect none;
+/// - a commit `judged` already holds (`holds`; an earlier round's push the change builds on),
+///   or the commit Paja itself last pushed for this item (`pushed`, its latest `run.pushed`; a
+///   round that rewrote it):
+///   expect that commit, since overwriting it loses nothing of anyone else's;
+/// - anything else, a commit this repository may not even have: `None`, and nothing is pushed.
+///
+/// The remote checks the expected value during the push, so a branch that moves after this look
+/// is refused too.
+fn choose_lease(
+    refname: &str,
+    remote: Option<&str>,
+    holds: bool,
+    pushed: Option<&str>,
+) -> Option<String> {
+    match remote {
+        None => Some(format!("--force-with-lease={refname}:")),
+        Some(sha) if holds || pushed == Some(sha) => {
+            Some(format!("--force-with-lease={refname}:{sha}"))
+        }
+        Some(_) => None,
+    }
+}
+
+/// [`choose_lease`] for `item`'s branch `refname`, asking origin from the worktree `dir`; an
+/// error names `repo`, which outlives the worktree, and the fix.
+fn lease(
+    home: &Home,
+    item: &WorkItem,
+    repo: &Path,
+    dir: &Path,
+    refname: &str,
+    judged: &str,
+) -> Result<String> {
+    let listed = git(dir, &["ls-remote", "--heads", "origin", refname]).with_context(|| {
+        format!(
+            "checking whether {refname} is on origin before pushing it; check the network and \
+             that `git ls-remote origin` works in {}",
+            repo.display()
+        )
+    })?;
+    // `ls-remote` matches patterns by trailing path parts, so only the exact refname counts.
+    let remote = listed.lines().find_map(|line| {
+        let (sha, name) = line.split_once('\t')?;
+        (name.trim() == refname).then(|| sha.trim().to_string())
+    });
+    let holds = remote
+        .as_deref()
+        .is_some_and(|sha| git(dir, &["merge-base", "--is-ancestor", sha, judged]).is_ok());
+    let pushed = last_pushed(home, item)?;
+    let branch = refname.trim_start_matches("refs/heads/");
+    choose_lease(refname, remote.as_deref(), holds, pushed.as_deref()).with_context(|| {
+        format!(
+            "{refname} on origin is at {}, which neither this change builds on nor Paja pushed, \
+             so Paja didn't push over it. Look at it with `git fetch origin {branch}` and `git \
+             log {judged}..FETCH_HEAD` in {}, save anything there that is needed (`git \
+             format-patch {judged}..FETCH_HEAD`), then delete the branch on origin (`git push \
+             origin --delete {branch}`) and answer the item to land it",
+            remote.as_deref().unwrap_or_default(),
+            repo.display()
+        )
+    })
+}
+
 /// How a landing attempt ended.
 pub(super) enum Landing {
     /// Landed, or parked as a question for the person.
@@ -161,6 +242,8 @@ pub(super) fn land(
         return escalated(home, repo, env, item, &no_merge_method(&item.repo), rounds)
             .map(Landing::Done);
     };
+    let refname = format!("refs/heads/{branch}");
+    let lease = lease(home, item, repo, &env.path, &refname, judged)?;
     git(
         &env.path,
         &[
@@ -169,9 +252,24 @@ pub(super) fn land(
             // No `-u`: that would write the branch into the shared git configuration, which
             // other runs' guards watch.
             "origin",
-            &format!("{judged}:refs/heads/{branch}"),
-            &format!("--force-with-lease=refs/heads/{branch}"),
+            &format!("{judged}:{refname}"),
+            &lease,
         ],
+    )
+    .with_context(|| {
+        format!(
+            "pushing {refname} to origin failed; check the network and that {} can push to \
+             origin (`git push --dry-run origin {judged}:{refname}`). If git says `stale info`, \
+             the branch moved on origin while Paja pushed: answer the item to run it again",
+            repo.display()
+        )
+    })?;
+    // Recorded at once, before anything after the push can fail, so a later landing knows the
+    // branch holds Paja's own commit.
+    record(
+        home,
+        EV_PUSHED,
+        json!({ "repo": item.repo, "number": item.number, "commit": judged }),
     )?;
     let title = format!("{} (#{})", item.title, item.number);
     let mut body = format!(
@@ -754,6 +852,21 @@ fn cut_short(body: String, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_push_expects_what_origin_has_only_when_nothing_of_anyone_else_s_is_lost() {
+        let r = "refs/heads/paja/w";
+        let choose = super::choose_lease;
+        assert_eq!(
+            choose(r, None, false, None).unwrap(),
+            format!("--force-with-lease={r}:")
+        );
+        let expect = format!("--force-with-lease={r}:abc");
+        assert_eq!(choose(r, Some("abc"), true, None).unwrap(), expect);
+        assert_eq!(choose(r, Some("abc"), false, Some("abc")).unwrap(), expect);
+        assert!(choose(r, Some("abc"), false, Some("def")).is_none());
+        assert!(choose(r, Some("abc"), false, None).is_none());
+    }
+
     #[test]
     fn a_merge_refusal_is_read_from_github_s_settings() {
         use serde_json::json;
