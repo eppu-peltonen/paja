@@ -2531,6 +2531,7 @@ impl Factory {
                  stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\")\n\
                  if [ ! -f {d}/unhooked ] && [ -n \"$stamp\" ]; then : > \"$stamp\"; fi\n\
                  if [ -f {d}/build-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"s-1\\\", \\\"total_cost_usd\\\": 0.3}}\"; exit 1; fi\n\
+                 if [ -f {d}/build-529 ]; then echo '{{\"is_error\": true, \"api_error_status\": 529, \"result\": \"Overloaded\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.2}}'; exit 1; fi\n\
                  if [ -f {d}/ask.json ]; then cat {d}/ask.json; git checkout -q -- . ; exit 0; fi\n\
                  if [ -f {d}/ask ]; then printf '%s\\n' '{{\"is_error\": false, \"result\": \"I need a decision.\\nPAJA-QUESTION: Which API, A or B? I recommend A. Ask @bob.\"}}'; git checkout -q -- . ; exit 0; fi\n\
                  if [ -f {d}/build-limit-once ] || [ -f {d}/build-limit ]; then rm -f {d}/build-limit-once; echo '{{\"is_error\": true, \"subtype\": \"error_max_turns\", \"num_turns\": 81, \"session_id\": \"s-1\", \"total_cost_usd\": 0.1}}'; exit 1; fi\n\
@@ -9058,6 +9059,22 @@ fn a_usage_limit_in_a_fresh_build_keeps_the_work_and_waits_for_the_reset() {
     assert_eq!(rounds[0]["data"]["verdict"], "usage_limit", "{rounds:?}");
     assert_eq!(rounds[0]["data"]["resets_at"], resets * 1000, "{rounds:?}");
     assert_eq!(rounds[0]["data"]["steps"][0]["cost_usd"], 0.3, "{rounds:?}");
+    // Claude Code's failed result is kept as Paja read it (bounded), with its error text, so a real
+    // limit's format can be read back from the log.
+    let kept = &rounds[0]["data"]["claude_result"];
+    assert_eq!(kept["api_error_status"], 429, "{rounds:?}");
+    assert_eq!(
+        kept["result"],
+        format!("Claude usage limit reached|{resets}"),
+        "{rounds:?}"
+    );
+    let error = rounds[0]["data"]["claude_error"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        error.contains(&format!("usage limit reached|{resets}")),
+        "{rounds:?}"
+    );
     // Before the reset a second run claims nothing, and says when it can run.
     let calls = f.claude_calls().len();
     let (again, stderr) = f.run_with_stderr();
@@ -9065,6 +9082,27 @@ fn a_usage_limit_in_a_fresh_build_keeps_the_work_and_waits_for_the_reset() {
     assert_eq!(again["resets_at"], resets * 1000, "{again}");
     assert!(stderr.contains("can run again at"), "{stderr}");
     assert_eq!(f.claude_calls().len(), calls, "no agent started");
+}
+
+/// A failure Paja doesn't recognise (here a 529, standing in for a usage limit in a new format)
+/// parks the item, and its `error` round keeps Claude Code's result as Paja read it.
+#[test]
+fn an_unrecognised_claude_failure_keeps_its_result_in_the_error_round() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("build-529"), "").unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let rounds = round_events(&f);
+    let last = rounds.last().expect("an error round");
+    assert_eq!(last["data"]["verdict"], "error", "{rounds:?}");
+    assert_eq!(
+        last["data"]["claude_result"]["api_error_status"], 529,
+        "{rounds:?}"
+    );
+    assert_eq!(
+        last["data"]["claude_result"]["result"], "Overloaded",
+        "{rounds:?}"
+    );
 }
 
 #[test]
@@ -9091,6 +9129,9 @@ fn a_nearly_used_window_holds_back_the_next_build_but_not_the_review() {
     assert_eq!(build["window_status"], "allowed_warning", "{build}");
     assert_eq!(build["window_resets_at"], resets * 1000, "{build}");
     assert_eq!(rounds.last().unwrap()["data"]["verdict"], "usage_limit");
+    // No step was stopped by Claude Code, so there is no result of its to keep.
+    assert!(rounds.last().unwrap()["data"]["claude_result"].is_null());
+    assert!(rounds.last().unwrap()["data"]["claude_error"].is_null());
 }
 
 #[test]
@@ -9373,6 +9414,10 @@ fn a_usage_limit_in_a_review_keeps_the_work_and_waits_for_the_reset() {
     let rounds = round_events(&f);
     assert_eq!(rounds.len(), 1, "{rounds:?}");
     assert_eq!(rounds[0]["data"]["verdict"], "usage_limit", "{rounds:?}");
+    assert_eq!(
+        rounds[0]["data"]["claude_result"]["api_error_status"], 429,
+        "{rounds:?}"
+    );
     let steps = rounds[0]["data"]["steps"].as_array().unwrap();
     // The build that finished and the review that hit the limit both spent something.
     assert_eq!(steps.len(), 2, "{steps:?}");

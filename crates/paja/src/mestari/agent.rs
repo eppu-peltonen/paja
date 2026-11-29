@@ -137,11 +137,22 @@ impl std::error::Error for ClaudeFailed {}
 pub(super) struct UsageLimit {
     /// Claude Code's failed result, which still says what the step spent.
     pub(super) result: Option<Value>,
+    /// Paja's error text for the failure: its prefix, then Claude Code's stdout and stderr (or
+    /// the result's text). The round keeps it clipped, beside the result.
+    pub(super) error: Option<String>,
     /// When the window resets, in milliseconds since the epoch, if Claude Code said so.
     pub(super) resets_at: Option<u64>,
     /// Not a stop Claude Code made: the recorded window was nearly used up, so the step was
     /// never started.
     pub(super) nearly: bool,
+}
+
+/// The result Claude Code printed for the failure behind `err`, as Paja read it (the stream folded
+/// into its final result), when there is one: kept with an `error` round, so a failure Paja
+/// doesn't recognise, a usage limit in a new format included, can be read back from the log.
+pub(super) fn claude_result(err: &anyhow::Error) -> Option<Value> {
+    let ClaudeFailed(_, result) = err.chain().find_map(|e| e.downcast_ref::<ClaudeFailed>())?;
+    result.clone()
 }
 
 /// The usage limit behind `err`, if that is what stopped the step.
@@ -153,6 +164,7 @@ pub(super) fn usage_limit(err: &anyhow::Error) -> Option<UsageLimit> {
     };
     limited.then(|| UsageLimit {
         resets_at: reset_time(result.as_ref(), text),
+        error: Some(text.clone()),
         result: result.clone(),
         nearly: false,
     })
