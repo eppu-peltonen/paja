@@ -8,6 +8,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 - `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
   factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its
   next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
+- Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
+  is refused, since Paja puts those on its own issues; give them other labels.
 
 ## 0.2.0
 

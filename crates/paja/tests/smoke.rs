@@ -2475,7 +2475,8 @@ impl Factory {
                  \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'x' not found\" >&2; exit 1; fi\n\
                  if [ -f {d}/label-down ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  case \"$*\" in *\"--add-label factory-claimed\"*) touch {d}/labelled-$3 ;; *\"--remove-label factory-claimed\"*) rm -f {d}/labelled-$3 ;; esac\n\
-                 case \"$*\" in *\"--add-label factory-needs-answer\"*) touch {d}/needs-answer-$3 ;; *\"--remove-label factory-needs-answer\"*) rm -f {d}/needs-answer-$3 ;; esac ;;\n\
+                 case \"$*\" in *\"--add-label factory-needs-answer\"*) touch {d}/needs-answer-$3 ;; *\"--remove-label factory-needs-answer\"*) rm -f {d}/needs-answer-$3 ;; esac\n\
+                 case \"$*\" in *\"--add-label factory-waiting\"*) touch {d}/waiting-$3 ;; *\"--remove-label factory-waiting\"*) rm -f {d}/waiting-$3 ;; esac ;;\n\
                  \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi ;;\n\
                  \"api -X\") if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
@@ -2486,7 +2487,8 @@ impl Factory {
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-after ]; then a=$(cat {d}/after-race-after); if [ -n \"$p\" ]; then p=\"$p,$a\"; else p=$a; fi; fi\n\
                  if [ -n \"$p\" ]; then touch {d}/race-read; fi\n\
                  l=; if [ -f {d}/labelled-$3 ]; then l='{{\"name\": \"factory-claimed\"}}'; fi\n\
-                 if [ -f {d}/needs-answer-$3 ]; then l=\"${{l:+$l, }}{{\\\"name\\\": \\\"factory-needs-answer\\\"}}\"; fi; l=\"[$l]\"\n\
+                 if [ -f {d}/needs-answer-$3 ]; then l=\"${{l:+$l, }}{{\\\"name\\\": \\\"factory-needs-answer\\\"}}\"; fi\n\
+                 if [ -f {d}/waiting-$3 ]; then l=\"${{l:+$l, }}{{\\\"name\\\": \\\"factory-waiting\\\"}}\"; fi; l=\"[$l]\"\n\
                  if [ -f {d}/view-$3.json ] && [ -n \"$p\" ]; then sed -e \"s|\\\"comments\\\":\\[\\]|\\\"comments\\\":[$p]|\" -e t -e \"s|],\\\"labels\\\"|,$p],\\\"labels\\\"|\" {d}/view-$3.json\n\
                  elif [ -f {d}/view-$3.json ]; then cat {d}/view-$3.json\n\
                  else echo \"{{\\\"labels\\\": $l, \\\"comments\\\": [$p]}}\"; fi ;;\n\
@@ -6666,8 +6668,25 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     assert_eq!(report["outcome"], "idle", "{report}");
     let gh = f.gh_log();
     assert!(
-        gh.contains("--add-label factory-claimed") && gh.contains("--remove-label factory-claimed"),
+        gh.contains("--add-label factory-claimed")
+            && gh.contains("api -X DELETE repos/{owner}/{repo}/issues/comments/")
+            && gh.contains("--remove-label factory-claimed"),
         "{gh}"
+    );
+    // The late home records who holds it, so it doesn't try again before its next sync.
+    let (_, item) = paja_with(&late_home, &f.repo, &["work", "show", "5"], &vars);
+    assert_eq!(item["claim"]["runner"], "none (labelled waiting)", "{item}");
+    // Queued from a home that never set it waiting, the label still comes off, so runners can
+    // take it again.
+    std::fs::remove_file(f.tmp.path().join("view-5.json")).unwrap();
+    std::fs::write(f.tmp.path().join("waiting-5"), "").unwrap();
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "set", "5", "queued"], &vars);
+    assert!(ok, "{item}");
+    assert!(
+        f.gh_log()
+            .contains("issue edit 5 --remove-label factory-waiting"),
+        "{}",
+        f.gh_log()
     );
 }
 

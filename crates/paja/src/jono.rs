@@ -1590,10 +1590,27 @@ fn claim_on_github(ok: &Untampered, labels: &Labels, number: u64, me: &str) -> R
             return Err(not_taken(err));
         }
     };
-    // Set waiting by some home since the last sync: not this runner's to take.
+    // Set waiting by some home since the last sync: not this runner's to take. Only this
+    // runner's comment goes, and the claimed label only when no other claim is on the issue:
+    // a waiting item's claim stays however old it is.
     if view.has_label(&labels.waiting()) {
-        take_back(ok, &claimed, number, me, own);
-        return Ok(Race::Gone);
+        // Every comment of this runner's, also when gh printed no id for the one just posted.
+        let mine = view
+            .claims()
+            .into_iter()
+            .filter(|c| c.runner == me)
+            .filter_map(|c| c.id);
+        for id in own.into_iter().chain(mine).collect::<BTreeSet<u64>>() {
+            let _ = delete_comment(ok, id);
+        }
+        let others = view.claims().iter().any(|c| c.runner != me);
+        if !others {
+            let _ = remove_label(ok, number, &claimed);
+        }
+        return Ok(Race::LostTo(Claim {
+            runner: WAITING_HOLDER.into(),
+            stale_after: None,
+        }));
     }
     let race = race_result(&view.claims(), me, own, now);
     match (&race, own) {
@@ -2722,11 +2739,15 @@ pub fn mark_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
     Ok(label)
 }
 
-/// Take the waiting label off `number`'s issue: the item no longer waits. Returns the label.
+/// Take the waiting label off `number`'s issue when it carries it, whichever home set it: the
+/// item no longer waits. Returns the label.
 pub fn clear_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.waiting();
-    remove_label(&ok, number, &label)?;
+    // Looked at first: removing a label the issue doesn't carry is an error.
+    if view_issue(&ok, number)?.has_label(&label) {
+        remove_label(&ok, number, &label)?;
+    }
     Ok(label)
 }
 

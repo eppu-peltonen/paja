@@ -492,7 +492,10 @@ pub fn set_status(
     let was = jono::get(home, &name, number).map(|item| item.status).ok();
     let item = jono::set_status(home, &name, number, status, note)?;
     // First, so freeing a claim below no longer reads the item as parked.
-    if was == Some(jono::Status::Waiting) && item.status != jono::Status::Waiting {
+    // Queued from any home: another home may have set it waiting, and its label would keep
+    // every runner off it.
+    let leaves_waiting = was == Some(jono::Status::Waiting) || item.status == jono::Status::Queued;
+    if leaves_waiting && item.status != jono::Status::Waiting {
         if let Err(err) = jono::clear_waiting(home, checkout, item.number) {
             progress(&format!(
                 "couldn't take the waiting label off #{}: {err:#}; remove it on GitHub",
