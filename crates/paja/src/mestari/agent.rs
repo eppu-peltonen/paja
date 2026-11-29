@@ -859,6 +859,9 @@ pub(super) fn refuse_hook_policies() -> Result<()> {
 /// happens to the file.
 pub(super) static RUNNING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
+/// [`RUNNING`]'s digest, which names the hook's copy.
+static DIGEST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
 /// Whether the hook's copy still matches this paja byte for byte.
 pub(super) fn hook_copy_intact(exe: &Path) -> bool {
     RUNNING
@@ -891,6 +894,28 @@ pub(super) fn config_entries(path: &Path) -> Option<Vec<u8>> {
 
 /// What [`GitGuard`] keeps, in front of the raw bytes, for a configuration file git can't parse.
 pub(super) const UNPARSED: &[u8] = b"\0unparsed\0";
+
+/// What [`GitGuard`] keeps for a configuration file whose bytes are `bytes`: its
+/// [`config_entries`], or the bytes behind [`UNPARSED`]. Asked of git again only when the file's
+/// bytes differ from the last time it was read in this process: git reads nothing but the file
+/// itself (`--no-includes`), so the same bytes list the same entries, and every check before and
+/// after each agent would otherwise start a git per file.
+fn parsed_config(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
+    type Seen = std::collections::HashMap<PathBuf, (Vec<u8>, Vec<u8>)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let mut seen = SEEN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let seen = seen.get_or_insert_with(Seen::new);
+    if let Some((was, entries)) = seen.get(path) {
+        if *was == bytes {
+            return entries.clone();
+        }
+    }
+    let entries = config_entries(path).unwrap_or_else(|| [UNPARSED, bytes.as_slice()].concat());
+    seen.insert(path.to_path_buf(), (bytes, entries.clone()));
+    entries
+}
 
 /// The entries that differ between two [`config_entries`] listings, as `name: old -> new`,
 /// `name added (value)` or `name removed`. Values show only in sections that hold no URLs or
@@ -1051,9 +1076,14 @@ pub(super) fn hook_binary(home: &Home) -> Result<PathBuf> {
             RUNNING.get_or_init(|| read)
         }
     };
-    // One copy per build of paja, shared by every run of it, so copies don't pile up.
-    let digest = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    // One copy per build of paja, shared by every run of it, so copies don't pile up. Hashed
+    // once per process, with std's hasher (fixed keys, so every run of one build agrees): it is
+    // built optimised even in a debug paja, where a hand-written byte loop over a debug
+    // binary's 100 MB took half a second per agent.
+    let digest = *DIGEST.get_or_init(|| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hasher::write(&mut hasher, bytes);
+        std::hash::Hasher::finish(&hasher)
     });
     // `.exe` on Windows, which runs nothing without it.
     let exe = dir.join(format!(
@@ -1449,10 +1479,7 @@ impl GitGuard {
                 } else {
                     // A file git can't parse is kept whole, behind a marker no listing starts
                     // with, so the message never reads its text as entries.
-                    raw.map(|bytes| {
-                        config_entries(path)
-                            .unwrap_or_else(|| [UNPARSED, bytes.as_slice()].concat())
-                    })
+                    raw.map(|bytes| parsed_config(path, bytes))
                 };
                 (path.clone(), content)
             })

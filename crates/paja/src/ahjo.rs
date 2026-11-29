@@ -682,15 +682,37 @@ pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<Strin
     if path.contains('\0') || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
         bail!("reading {spec}: name a file from the top of the tree, such as .paja/checks");
     }
+    // A commit id names the same tree forever (replace refs and grafts are off for this git),
+    // so each file at one is asked of git once per process: a run reads the same few `.paja`
+    // files from main again before every step, three or four gits each.
+    type Seen = std::collections::HashMap<(String, String), Option<String>>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let seen = || {
+        SEEN.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let key = (commit.clone(), path.to_string());
+    if let Some(file) = seen().as_ref().and_then(|seen| seen.get(&key)) {
+        return Ok(file.clone());
+    }
+    let file = file_at(repo, &commit, path, &spec)?;
+    seen()
+        .get_or_insert_with(Seen::new)
+        .insert(key, file.clone());
+    Ok(file)
+}
+
+/// [`show_at`] once `rev` is resolved to `commit`, a commit id.
+fn file_at(repo: &Path, commit: &str, path: &str, spec: &str) -> Result<Option<String>> {
     let mut path = path.to_string();
     // A symbolic link inside the tree (a CLAUDE.md that links to AGENTS.md, say) is followed
     // to the file it names in the same commit, five links deep at most. A link in the middle
     // of the path (a `.paja` that is itself a link) is an error: git lists nothing under it,
     // and the file must not read as missing when a checkout would have it.
     for links in 0..=5 {
-        let entry = blob_at(repo, &commit, &path, &spec)?;
+        let entry = blob_at(repo, commit, &path, spec)?;
         if matches!(entry, Entry::Missing) {
-            if let Some(folder) = not_a_folder(repo, &commit, &path, &spec)? {
+            if let Some(folder) = not_a_folder(repo, commit, &path, spec)? {
                 bail!(
                     "reading {spec}: {folder}, on the way to {path}, is a symbolic link or a file, \
                      not a folder; commit the folder itself in its place"
@@ -709,7 +731,7 @@ pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<Strin
                     anyhow::anyhow!("reading {spec}: it is not UTF-8 text; save it as UTF-8")
                 })
             }
-            Entry::Link(target) => path = link_target(&path, &target, &spec)?,
+            Entry::Link(target) => path = link_target(&path, &target, spec)?,
         }
     }
     bail!("reading {spec}: it is a symbolic link more than five links deep; commit the file itself in its place")

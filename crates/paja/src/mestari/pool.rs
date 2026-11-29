@@ -72,6 +72,16 @@ const PLAN_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// home lock.
 const AHEAD_EVERY: Duration = Duration::from_secs(5);
 
+/// [`AHEAD_EVERY`], or in debug builds `PAJA_TEST_AHEAD_MS`, so a test can watch several looks
+/// go by without waiting seconds for each.
+fn ahead_every() -> Duration {
+    std::env::var("PAJA_TEST_AHEAD_MS")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .and_then(|ms| ms.parse().ok())
+        .map_or(AHEAD_EVERY, Duration::from_millis)
+}
+
 pub struct PoolOptions<'a> {
     /// Any path inside the repository's main checkout.
     pub repo: &'a Path,
@@ -326,7 +336,7 @@ impl Pool<'_> {
                 let ahead = !self.lanes.is_empty()
                     && self.lanes.len() == target as usize
                     && self.planners.len() + self.elsewhere.len() < target as usize
-                    && last_ahead.elapsed() >= AHEAD_EVERY;
+                    && last_ahead.elapsed() >= ahead_every();
                 if (free > 0 || ahead) && paused.is_none() && fatal.is_none() {
                     // A look of either kind plans ahead too, so the next is AHEAD_EVERY later.
                     last_ahead = Instant::now();
