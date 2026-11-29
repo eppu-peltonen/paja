@@ -4482,16 +4482,22 @@ mod tests {
             "[core]\n\tbare = false\n[branch \"x\"]\n\tremote = origin\n",
         )
         .unwrap();
-        let plain = super::config_entries(&file).unwrap();
+        let plain = super::config_entries(&std::fs::read(&file).unwrap()).unwrap();
         std::fs::write(&file, "[core]\n\tbare = false\n").unwrap();
-        assert_eq!(super::config_entries(&file).unwrap(), plain);
+        assert_eq!(
+            super::config_entries(&std::fs::read(&file).unwrap()).unwrap(),
+            plain
+        );
         // A section started on the same line as a branch header still counts.
         std::fs::write(
             &file,
             "[core]\n\tbare = false\n[branch \"x\"][credential]\n\thelper = y\n",
         )
         .unwrap();
-        assert_ne!(super::config_entries(&file).unwrap(), plain);
+        assert_ne!(
+            super::config_entries(&std::fs::read(&file).unwrap()).unwrap(),
+            plain
+        );
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!super::is_high_risk("src/.pajarc", &names));
         assert!(super::is_high_risk("crates/paja/src/hook.rs", &prefixes));

@@ -817,6 +817,7 @@ fn output_until(
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
+    let mut pause = Pause::default();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -842,7 +843,7 @@ fn output_until(
                 timed_out: true,
             });
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        pause.wait(std::time::Duration::from_millis(100));
     };
     if let Some(writer) = writer {
         let _ = writer.join();
@@ -1058,6 +1059,7 @@ pub fn output_within(
         ))
     };
     let start = std::time::Instant::now();
+    let mut pause = Pause::default();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -1065,7 +1067,7 @@ pub fn output_within(
         if start.elapsed() > limit {
             return Err(stopped(&mut child));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        pause.wait(std::time::Duration::from_millis(50));
     };
     // A process it started can hold a pipe open after it exits: the limit covers that too.
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -1093,6 +1095,7 @@ pub fn run_briefly(cmd: &mut Command, limit: std::time::Duration) -> std::io::Re
         .stderr(Stdio::null())
         .spawn()?;
     let start = std::time::Instant::now();
+    let mut pause = Pause::default();
     loop {
         if let Some(status) = child.try_wait()? {
             return if status.success() {
@@ -1109,7 +1112,22 @@ pub fn run_briefly(cmd: &mut Command, limit: std::time::Duration) -> std::io::Re
                 limit.as_secs()
             )));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        pause.wait(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The pause between looks at a child that is still running: a millisecond at first, doubling
+/// up to the wait's own interval, so a command that ends quickly (most git and `gh` calls) is
+/// seen to end at once instead of a whole interval later, and a long one is looked at no more
+/// often than before.
+#[derive(Default)]
+pub(crate) struct Pause(std::time::Duration);
+
+impl Pause {
+    pub(crate) fn wait(&mut self, most: std::time::Duration) {
+        let step = self.0.max(std::time::Duration::from_millis(1)).min(most);
+        std::thread::sleep(step);
+        self.0 = step * 2;
     }
 }
 

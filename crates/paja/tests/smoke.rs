@@ -1048,12 +1048,13 @@ fn a_closed_stdout_ends_paja_with_its_exit_code_not_a_panic() {
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
     init_repo(&repo);
     for (answer, code) in [("echo '[]'", 0), ("echo 'HTTP 502' >&2; exit 1", 1)] {
-        // A slow gh, so stdout is closed before paja writes its report.
+        // A slow gh, so stdout is closed before paja writes its report: the pipe is closed
+        // just after paja starts, and paja asks gh for the repository first.
         let gh = program(
             tmp.path(),
             &format!("gh-{code}"),
             &format!(
-                "#!/bin/sh\nsleep 1\ncase \"$*\" in *nameWithOwner*) echo '{{\"nameWithOwner\": \"acme/app\"}}' ;; *) {answer} ;; esac\n"
+                "#!/bin/sh\ncase \"$*\" in *nameWithOwner*) sleep 1; echo '{{\"nameWithOwner\": \"acme/app\"}}' ;; *) {answer} ;; esac\n"
             ),
         );
         let mut run = paja_command()
@@ -13657,6 +13658,32 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
     // Once the run waits for CI, the default branch moves on from another clone. Once the run
     // has asked on the issue, the fake `gh` is let go, so nothing it left behind holds paja's
     // output open.
+    // The other clone's commit is made before the run, so only its push falls in the wait.
+    let other = dir.join("elsewhere");
+    git(
+        &dir,
+        &[
+            "clone",
+            "-q",
+            dir.join("origin.git").to_str().unwrap(),
+            "elsewhere",
+        ],
+    );
+    std::fs::write(other.join("elsewhere.txt"), "moved on\n").unwrap();
+    git(&other, &["add", "."]);
+    git(
+        &other,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "-m",
+            "elsewhere",
+        ],
+    );
     let mover = {
         let dir = dir.clone();
         std::thread::spawn(move || {
@@ -13680,31 +13707,10 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
                 if started.elapsed().as_secs() >= 300 {
                     return Err("the run never waited for CI");
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(std::time::Duration::from_millis(20));
             }
             // Counted when the wait begins: the run asks on the issue only once it is over.
             let before = comments();
-            let other = dir.join("elsewhere");
-            let origin = dir.join("origin.git");
-            git(
-                &dir,
-                &["clone", "-q", origin.to_str().unwrap(), "elsewhere"],
-            );
-            std::fs::write(other.join("elsewhere.txt"), "moved on\n").unwrap();
-            git(&other, &["add", "."]);
-            git(
-                &other,
-                &[
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@example.com",
-                    "commit",
-                    "-q",
-                    "-m",
-                    "elsewhere",
-                ],
-            );
             git(&other, &["push", "-q", "origin", "HEAD:main"]);
             if comments() != before {
                 return Err("the wait was over before the default branch moved");
@@ -13721,9 +13727,9 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
             Ok(())
         })
     };
-    // Long enough for a loaded runner to move the default branch during it.
+    // Long enough for a loaded runner to push to a local repository during it.
     let (report, stderr) =
-        run_with_vars(&f, &[("PAJA_TEST_CI_WAIT_MS", "30000")], &["--json", "run"]);
+        run_with_vars(&f, &[("PAJA_TEST_CI_WAIT_MS", "8000")], &["--json", "run"]);
     let moved = mover.join().unwrap();
     let waiting = std::fs::read_to_string(dir.join("ci-pid")).unwrap_or_default();
     if let Err(why) = moved {
@@ -13737,7 +13743,7 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
     );
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
-        question.contains("was still going after 30 seconds")
+        question.contains("was still going after 8 seconds")
             && question.contains("put `wait <minutes>` in .paja/ci")
             && question.contains("it is now 30 minutes")
             && question.contains("The change itself needs nothing")
@@ -14413,7 +14419,10 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
 #[test]
 fn a_busy_pool_plans_its_next_item_ahead_and_no_more() {
     let f = pool_factory(true);
-    let pool = start_pool(&f, "1");
+    // A look ahead every half second, so the waits below cover several.
+    let pool = start_pool_with(&f, "1", |cmd| {
+        cmd.env("PAJA_TEST_AHEAD_MS", "500");
+    });
     let planned = |n: u64| {
         events_of(&f, "pool.planned")
             .iter()
@@ -14424,7 +14433,7 @@ fn a_busy_pool_plans_its_next_item_ahead_and_no_more() {
     wait_until(&f, "Beta planned while Alpha builds", || planned(6) == 1);
     assert!(holding(&f, "Alpha"));
     // One lane, one plan ahead: Gamma waits unplanned through the next looks.
-    std::thread::sleep(std::time::Duration::from_secs(8));
+    std::thread::sleep(std::time::Duration::from_secs(2));
     assert_eq!(planned(7), 0, "{:?}", events_of(&f, "pool.planned"));
     let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert!(ok, "{status}");
@@ -14441,7 +14450,7 @@ fn a_busy_pool_plans_its_next_item_ahead_and_no_more() {
     release(&f, "Alpha");
     wait_until(&f, "Beta starting", || holding(&f, "Beta"));
     wait_until(&f, "Gamma planned while Beta builds", || planned(7) == 1);
-    std::thread::sleep(std::time::Duration::from_secs(8));
+    std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(holding(&f, "Beta"));
     assert_eq!(planned(8), 0, "{:?}", events_of(&f, "pool.planned"));
     for t in ["Beta", "Gamma", "Delta"] {
