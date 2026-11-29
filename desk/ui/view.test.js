@@ -151,11 +151,13 @@ test("each lane's stage names the part that holds it and what it does", () => {
   assert.equal(v.doing({ stage: "build", step: "fix" }), "fixer works on the review's findings");
   assert.equal(v.doing({ stage: "review", reviews: ["pass", "pending"] }), "2 reviewers read the diff");
   assert.equal(v.doing({ stage: "land", step: "ci" }), "waits for CI");
+  assert.equal(v.partOf({ stage: "land", step: "ci" }), "Vasara");
 });
 
 test("the factory strip puts each item at the part holding it", () => {
   const now = new Date(2026, 10, 29, 14, 0).getTime();
   const status = {
+    landed_last_day: 7,
     lanes: [
       { number: 618, stage: "build", step: "build" },
       { number: 620, stage: "review", reviews: ["pass", "pending"] },
@@ -169,7 +171,7 @@ test("the factory strip puts each item at the part holding it", () => {
     landed: [{ number: 617, ts_ms: now - 60000 }, { number: 610, ts_ms: now - 86400000 }],
   };
   const items = [{ number: 621, status: "escalated", open: true, note: "Which API?\nmore" }];
-  const by = Object.fromEntries(v.stations(status, items, now).map((s) => [s.part, s]));
+  const by = Object.fromEntries(v.stations(status, items).map((s) => [s.part, s]));
   assert.deepEqual(Object.keys(by), ["Jono", "Ahjo", "Mestari", "Vasara", "Posti", "Main"]);
   assert.deepEqual(
     [by.Jono.count, by.Jono.note],
@@ -179,7 +181,8 @@ test("the factory strip puts each item at the part holding it", () => {
   assert.deepEqual(by.Mestari.rows, [{ number: 618, text: "builder writes the change" }]);
   assert.deepEqual(by.Vasara.rows, [{ number: 620, text: "2 reviewers read the diff" }]);
   assert.deepEqual([by.Posti.count, by.Posti.hot, by.Posti.rows[0].text], [1, true, "Which API?"]);
-  assert.deepEqual([by.Main.count, by.Main.note], [1, "last: #617"]);
+  // The count is the core's, which sees every landing of the day, not only the latest five.
+  assert.deepEqual([by.Main.count, by.Main.note], [7, "last: #617"]);
 });
 
 test("the Kaava line names the commit and what each file holds", () => {
@@ -192,6 +195,11 @@ test("the Kaava line names the commit and what each file holds", () => {
     ],
   };
   assert.equal(v.kaavaLine(kaava), "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default)");
+  kaava.roles = [{ role: "build", model: "opus" }, { role: "review", model: "sonnet" }];
+  assert.equal(
+    v.kaavaLine(kaava),
+    "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default) · roles: build opus, review sonnet",
+  );
   assert.equal(v.kaavaLine({ error: "x" }), "");
 });
 
@@ -200,5 +208,7 @@ test("activity lines name the part that did it", () => {
   assert.equal(part("pool.admitted", { number: 1, lane: 1 }), "Jono");
   assert.equal(part("run.step", { role: "review-2" }), "Vasara");
   assert.equal(part("run.step", { role: "build" }), "Mestari");
+  assert.equal(part("run.step", { role: "ci" }), "Vasara");
+  assert.equal(part("run.step", { role: "re-review" }), "Vasara");
   assert.equal(part("run.escalated"), "Posti");
 });

@@ -275,7 +275,8 @@ async function refreshKaava() {
   kaava.busy = true;
   const value = await invoke("kaava", { repo }).catch((err) => ({ error: String(err) }));
   kaava.busy = false;
-  Object.assign(kaava, { repo, landed, at: Date.now(), value });
+  // An error is shown but not kept: the next refresh asks again.
+  Object.assign(kaava, { repo, landed, at: value?.error ? 0 : Date.now(), value });
   if (repo === ui.repo) renderKaava();
 }
 
@@ -298,7 +299,7 @@ function station(s) {
 
 function renderFactory() {
   const mine = data.items.filter((i) => i.repo === ui.repo);
-  const all = V.stations(data.status, mine, Date.now());
+  const all = V.stations(data.status, mine);
   const parts = [];
   all.forEach((s, i) => {
     if (i) parts.push(el("div", { className: "flow" }, "→"));

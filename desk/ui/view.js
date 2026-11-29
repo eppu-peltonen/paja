@@ -110,9 +110,10 @@ function heldItems(items) {
 }
 
 // The factory part that holds a lane's item at its stage: Ahjo sets up the environment,
-// Mestari's agents build and land, Vasara checks and reviews.
+// Mestari's agents build and land, Vasara checks, reviews and waits for CI.
 const STAGE_PART = { starting: "Ahjo", build: "Mestari", checks: "Vasara", review: "Vasara", land: "Mestari" };
 function partOf(lane) {
+  if (lane.stage === "land" && lane.step === "ci") return "Vasara";
   return STAGE_PART[lane.stage] ?? "Mestari";
 }
 
@@ -136,17 +137,10 @@ function doing(lane) {
   }
 }
 
-// The midnight before `now`, in this machine's time zone.
-function midnight(now) {
-  const day = new Date(now);
-  day.setHours(0, 0, 0, 0);
-  return day.getTime();
-}
-
 // The factory strip: one station per part, in the order work flows, each with what it holds
-// now. `status` is `pool_status`, `items` the repository's work items, `now` the clock.
+// now. `status` is `pool_status`, `items` the repository's work items.
 // Each station is `{ part, does, count, label, rows: [{ number, text }], note, hot }`.
-function stations(status, items, now) {
+function stations(status, items) {
   const lanes = status?.lanes || [];
   const waiting = status?.waiting || [];
   // Items set waiting (here, or from another machine) wait outside the factory, not in the queue.
@@ -157,7 +151,6 @@ function stations(status, items, now) {
   const lane = (l) => ({ number: l.number, text: doing(l) });
   const held = heldItems(items).open;
   const envs = status?.envs || [];
-  const today = (status?.landed || []).filter((l) => l.ts_ms >= midnight(now));
   const last = (status?.landed || [])[0];
   return [
     {
@@ -187,7 +180,7 @@ function stations(status, items, now) {
       note: "", hot: held.length > 0,
     },
     {
-      part: "Main", does: "landed today", count: today.length, label: "landed",
+      part: "Main", does: "landed in the last 24 hours", count: status?.landed_last_day ?? 0, label: "landed",
       rows: [], note: last ? `last: #${last.number}` : "",
     },
   ];
@@ -202,7 +195,9 @@ function kaavaLine(kaava) {
     if (!f.present) return `${name} (default)`;
     return f.path === "CLAUDE.md" ? name : `${name} ${f.entries}`;
   });
-  return `every agent works from ${at}: ${files.join(" · ")}`;
+  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}`);
+  const line = `every agent works from ${at}: ${files.join(" · ")}`;
+  return roles.length ? `${line} · roles: ${roles.join(", ")}` : line;
 }
 
 // The part an activity line belongs to.
@@ -212,7 +207,7 @@ function eventPart(event) {
     case "pool.admitted":
       return "Jono";
     case "run.step":
-      return d.role === "checks" || String(d.role || "").startsWith("review") ? "Vasara" : "Mestari";
+      return ["checks", "ci"].includes(d.role) || /^(re-)?review/.test(String(d.role || "")) ? "Vasara" : "Mestari";
     case "run.round":
       return "Vasara";
     case "run.escalated":

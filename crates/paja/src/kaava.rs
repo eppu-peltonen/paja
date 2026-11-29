@@ -1,23 +1,29 @@
-//! Kaava as the person sees it: what every agent works from, read from the default branch of a
-//! checkout. `paja kaava`, its MCP tool and Paja Desk's factory strip show it. It only reads,
-//! so it never disagrees with what `paja run` reads from the same branch.
+//! Kaava as the person sees it: the harness files every agent works from, read from the default
+//! branch of a checkout as last fetched (`paja run` fetches it before each item, `git fetch`
+//! does too). `paja kaava`, its MCP tool and Paja Desk's factory strip show it. It only reads,
+//! so it never disagrees with what `paja run` reads from the same commit.
 
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::Serialize;
 
 use crate::ahjo;
 use crate::home::Home;
 
-/// The files that make up the harness, in the order Paja Desk shows them.
-pub const FILES: [&str; 6] = [
+/// The files that make up the harness, the ones `paja run` reads from the default branch, in
+/// the order Paja Desk shows them.
+pub const FILES: [&str; 10] = [
     "CLAUDE.md",
     crate::mestari::CHECKS_FILE,
     crate::mestari::HIGH_RISK_FILE,
     crate::mestari::MODELS_FILE,
     crate::hook::COMMANDS_FILE,
-    ".paja/labels",
+    crate::jono::LABELS_FILE,
+    crate::jono::QUEUE_FILE,
+    crate::mestari::CI_FILE,
+    crate::posti::NOTIFY_FILE,
+    crate::sandbox::SETUP_FILE,
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -50,14 +56,21 @@ pub struct KaavaFile {
 /// What every agent of the checkout at `repo` works from, read from its default branch.
 pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
     let ok = ahjo::untampered(home, repo)?;
-    let (commit, branch) = match ahjo::default_branch(&ok)? {
-        Some((commit, branch)) => (Some(commit), Some(branch)),
-        None => (None, None),
-    };
+    // One commit for every file, so a fetch in between can't mix two.
+    let tip = ahjo::default_branch(&ok)?;
+    if tip.is_none() {
+        // Without a default branch every file is Paja's default, unless the checkout has an
+        // origin, which says what to fetch.
+        ahjo::show_on_default_branch(&ok, FILES[0])?;
+    }
     let mut files = Vec::new();
     let mut roles = Vec::new();
     for path in FILES {
-        let text = ahjo::show_on_default_branch(&ok, path)?;
+        let text = match &tip {
+            Some((commit, branch)) => ahjo::show_at(ok.path(), commit, path)
+                .with_context(|| format!("reading {path} from {branch}, the default branch"))?,
+            None => None,
+        };
         let mut count = text.as_deref().map_or(0, |t| entries(path, t));
         if path == crate::mestari::MODELS_FILE {
             roles = text.as_deref().map(models_roles).unwrap_or_default();
@@ -69,6 +82,7 @@ pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
             entries: count,
         });
     }
+    let (commit, branch) = tip.unzip();
     Ok(Kaava {
         commit,
         branch,
@@ -84,8 +98,9 @@ fn entries(path: &str, text: &str) -> usize {
         .count()
 }
 
-/// The roles of a `.paja/models` text and their models, the first line of each role, leaving
-/// out `max-turns` lines. `paja run` checks the file; this only shows it.
+/// The roles of a `.paja/models` text and their models, the first line of each role. Lines
+/// that aren't a role (`max-turns`, `window`, `fallback`) and roles `paja run` doesn't know,
+/// which it skips, are left out. `paja run` checks the file; this only shows it.
 fn models_roles(text: &str) -> Vec<Role> {
     let mut roles: Vec<Role> = Vec::new();
     for line in text.lines().map(str::trim) {
@@ -96,7 +111,7 @@ fn models_roles(text: &str) -> Vec<Role> {
         let (Some(role), Some(model)) = (words.next(), words.next()) else {
             continue;
         };
-        if role != "max-turns" && !roles.iter().any(|r| r.role == role) {
+        if crate::mestari::ROLES.contains(&role) && !roles.iter().any(|r| r.role == role) {
             roles.push(Role {
                 role: role.to_string(),
                 model: model.to_string(),
@@ -150,8 +165,9 @@ mod tests {
     }
 
     #[test]
-    fn roles_come_once_each_with_their_model_and_max_turns_is_left_out() {
-        let text = "# models\nbuild opus\nreview sonnet medium\nbuild haiku\nmax-turns build 80\n";
+    fn roles_come_once_each_with_their_model_and_settings_and_unknown_roles_are_left_out() {
+        let text = "# models\nbuild opus\nreview sonnet medium\nbuild haiku\nmax-turns build 80\n\
+                    window 50\nfallback sonnet\nbuidl opus\n";
         let roles: Vec<(String, String)> = models_roles(text)
             .into_iter()
             .map(|r| (r.role, r.model))

@@ -1351,6 +1351,8 @@ pub struct PoolStatus {
     pub out: Vec<LaneExit>,
     /// How many items landed since the running pool started.
     pub landed_since_start: usize,
+    /// How many items of the repository landed in the last 24 hours, running or not.
+    pub landed_last_day: usize,
     /// How many items left a lane since the running pool started without landing and without
     /// being held: failed, or closed.
     pub retired_since_start: usize,
@@ -1701,6 +1703,8 @@ fn lane_exits(events: &[Event], repo: &str, title: &dyn Fn(u64) -> String) -> Ve
 
 /// How many landings [`status`] shows.
 const LANDINGS: usize = 5;
+/// A day in milliseconds, for what landed in the last one.
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// [`status`] over events already read; `running` says whether a live pool holds the lock, and
 /// `items` are the repository's work items in queue order.
@@ -1939,6 +1943,11 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
         .iter()
         .filter(|e| e.kind == EV_LANDED && e.data["repo"] == repo)
         .count();
+    let day_ago = crate::events::now_ms().saturating_sub(DAY_MS);
+    let landed_last_day = events
+        .iter()
+        .filter(|e| e.kind == EV_LANDED && e.data["repo"] == repo && e.ts_ms >= day_ago)
+        .count();
     let exits = lane_exits(events, repo, &title);
     let retired_since_start = since.map_or(0, |since| {
         exits
@@ -1971,6 +1980,7 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
         tokens,
         out,
         landed_since_start,
+        landed_last_day,
         retired_since_start,
         held,
         ready,
@@ -2747,6 +2757,29 @@ mod tests {
         let text = describe(&status, 67_000);
         assert!(text.contains("running, 1 busy of 3 lanes"), "{text}");
         assert!(text.contains("1m00s"), "{text}");
+    }
+
+    #[test]
+    fn landed_last_day_counts_every_landing_of_the_day_not_only_the_latest_five() {
+        let now = crate::events::now_ms();
+        let landing = |seq: u64, number: u64, ts_ms: u64| Event {
+            ts_ms,
+            ..event(
+                seq,
+                EV_LANDED,
+                json!({"repo": "acme/app", "number": number}),
+            )
+        };
+        let mut events: Vec<Event> = (1..=7).map(|n| landing(n, n, now - n * 60_000)).collect();
+        // Two days ago, and another repository's landing today: neither counts.
+        events.push(landing(8, 8, now - 2 * DAY_MS));
+        events.push(Event {
+            ts_ms: now,
+            ..event(9, EV_LANDED, json!({"repo": "acme/other", "number": 9}))
+        });
+        let status = from_events(&events, "acme/app", false, &[]);
+        assert_eq!(status.landed.len(), LANDINGS);
+        assert_eq!(status.landed_last_day, 7);
     }
 
     #[test]
