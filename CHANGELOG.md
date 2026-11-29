@@ -27,6 +27,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 - A sync frees a closed, parked item's environment whose worktree git already removed but couldn't empty (a build
   output held open on Windows), instead of keeping it with "git couldn't read the HEAD" on every sync; `paja env
   remove` deletes such a folder without `--force`. Only a folder with nothing but ignored files left goes this way.
+- Vasara's checks in the sandbox no longer hang when the tests start Paja's sandbox wrapper again (Paja's own smoke
+  tests do): the inner wrapper found the git shim instead of the real git, and the shim ran itself forever.
 - Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
   is refused, since Paja puts those on its own issues; give them other labels.
 
