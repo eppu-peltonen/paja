@@ -677,7 +677,8 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         usage_pause_why(&home.events().read_all()?, crate::events::now_ms())
     {
         progress(&format!(
-            "{why}, and it hasn't reset; nothing was started. `paja run` can run again at {}",
+            "nothing was started until a usage window resets: {why}. `paja run` can run again \
+             at {}",
             format_utc(resets_at)
         ));
         return Ok(RunReport::Paused { resets_at });

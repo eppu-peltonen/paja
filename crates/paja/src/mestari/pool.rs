@@ -294,7 +294,7 @@ impl Pool<'_> {
                 let paused = pause.as_ref().map(|(ms, _)| *ms);
                 if let (Some((ms, why)), true) = (&pause, said_paused != paused) {
                     progress(&format!(
-                        "{why}, and it hasn't reset; starting nothing until {}",
+                        "starting nothing until {}: {why}",
                         super::format_utc(*ms)
                     ));
                 }

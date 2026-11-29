@@ -130,11 +130,12 @@ pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse>
 /// reports. The status is the top-level one, the limit that binds now. The used share is the
 /// top-level `utilization` when there is one. Otherwise it comes from `unifiedWindows`: while the
 /// status is a warning (or rejected), the binding window's (`rateLimitType`), with the top-level
-/// reset time (or, without one, the binding window's own), so the hold lasts until that limit
-/// resets; else the fullest window's, with its own
-/// reset time, so a window that is nearly used holds builds back until it resets. Every window
-/// counts, whichever model it is for, and `isUsingOverage` (extra usage that keeps work going
-/// past a full window) is not read: both err on holding back.
+/// reset time (or, without one, the binding window's own); else the fullest window's, with its
+/// own reset time. These are what `paja doctor` shows; holds read the reset time
+/// only for a `rejected` status, and the share only for a step recorded before each window was
+/// kept ([`windows_of`] serves the rest). Every window counts, whichever model it is for, and
+/// `isUsingOverage` (extra usage that keeps work going past a full window) is not read: both err
+/// on holding back.
 pub fn window_of(info: &Value) -> (Option<String>, Option<f64>, Option<u64>) {
     let status = info["status"].as_str().map(str::to_string);
     let top_reset = info["resetsAt"].as_u64().map(as_ms);
@@ -558,6 +559,10 @@ mod tests {
         assert_eq!(
             hold(std::slice::from_ref(&rejected), now, shares),
             Some(now + 50 * hour)
+        );
+        assert_eq!(
+            window_nearly_used(std::slice::from_ref(&rejected), now, shares).map(|h| h.why),
+            Some("Claude Code's usage limit is reached".to_string())
         );
         // A top-level share that resets within five hours is the session window's: 90%.
         let used = step(serde_json::json!({"status": "allowed", "utilization": 0.91,

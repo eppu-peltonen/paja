@@ -1052,7 +1052,7 @@ fn describe_run(report: &mestari::RunReport) -> String {
             None => format!("usage limit; #{number} resumes on the next `paja run`"),
         },
         mestari::RunReport::Paused { resets_at } => format!(
-            "usage limit not reset; `paja run` can run again at {}",
+            "a usage window hasn't reset; `paja run` can run again at {}",
             mestari::format_utc(*resets_at)
         ),
     }
