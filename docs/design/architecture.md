@@ -857,9 +857,9 @@ inside itself. It shows one repository at a time (a picker in the bar when Desk 
 
 - **Top bar.** The pool's state as a coloured dot and word, the figures since the pool started (running time, landed,
   ready, spend as tokens and dollars) and the actions: `Start` (or `Stop after this step` and `Stop now` while Desk's
-  own pool runs), `Needs you` (highlighted when above 0; it opens the Needs you tab), `New work` and `Repositories`. The last two
-  open as dialogs; Escape or a click outside closes them. An error from the core shows as one line under the bar with the
-  text the CLI prints, laid over the top of the regions so it doesn't push them down.
+  own pool runs), `Needs you` (highlighted when above 0; it opens the Needs you tab), `New work` and `Repositories`. The
+  last two open as dialogs; Escape or a click outside closes them. An error from the core shows as one line under the
+  bar with the text the CLI prints, laid over the top of the regions so it doesn't push them down.
 - **Lanes**, the main region: a card per lane the pool keeps, side by side and wrapping. A card shows the item
   (number in the item's colour, linking to its issue; title), stage and step, the round (`first`, `rework 1`, ...),
   the reviewers' verdicts while in review (one mark each), clocks for the step and the lane, tokens and dollars, and the
@@ -873,9 +873,9 @@ inside itself. It shows one repository at a time (a picker in the bar when Desk 
   their files, then, dimmed, the items waiting for another reason and that reason. `Needs you`: the escalated items,
   under a line that says Paja stopped on them until the person decides; each shows its whole title, the start of the
   question and what to do (open it to answer); one opens its full question and the answer box (the text survives
-  refreshes), and items whose issue is closed sit in a collapsed `closed issues` group. `Out`: the latest items that left
-  a lane with their outcome (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time. Titles
-  in the panel wrap rather than being cut. The Needs you tab carries a count badge.
+  refreshes), and items whose issue is closed sit in a collapsed `closed issues` group. `Out`: the latest items that
+  left a lane with their outcome (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time.
+  Titles in the panel wrap rather than being cut. The Needs you tab carries a count badge.
 - **Activity**, a strip along the bottom: the newest `pool.*` and `run.*` events, newest at the bottom, with time, what
   happened (`admitted`, `step`, `round`, `landed`, `needs you`, `lanes`), the item and the detail.
 
@@ -884,7 +884,7 @@ whenever `events.jsonl` changes (polling its size and time); the commands run of
 that finishes late never draws over a newer one. Desk holds only the picked repository, the open tab, run view and
 dialog, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s` and
 tokens `2.6M`; each item number has a colour picked from it. Light and dark follow the system. Keys `n` (new work), `+`
-(add a lane), `h` (held) and Escape (close the run view) do nothing while a text box has focus. What is computed from
+(add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text box has focus. What is computed from
 the core's JSON (durations, token counts, file lists, colour tags, the lane cards and counts, the activity lines) is plain
 functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of `cargo test -p paja-desk`
 runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
