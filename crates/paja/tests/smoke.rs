@@ -6733,7 +6733,9 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     let gh = f.gh_log();
     assert!(
         gh.contains("--add-label factory-claimed")
-            && gh.contains("api -X DELETE repos/{owner}/{repo}/issues/comments/")
+            && gh.contains("api -X DELETE ")
+            // Windows passes `{owner}` and `{repo}` without their braces.
+            && gh.contains("/issues/comments/")
             && gh.contains("--remove-label factory-claimed"),
         "{gh}"
     );
