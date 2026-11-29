@@ -11272,14 +11272,11 @@ fn agents_and_checks_run_through_the_sandbox() {
     }
     // Their throwaway PAJA_HOME is inside the sandbox, not a host path.
     let homes = std::fs::read_to_string(f.tmp.path().join("claude-homes.log")).unwrap();
-    // (Git Bash on Windows rewrites `/tmp` to the temp folder on the way in.)
-    let temp = slash(&std::env::temp_dir());
-    let in_temp = format!("{}/paja-home", temp.trim_end_matches('/'));
+    // (Git Bash on Windows rewrites `/tmp` to its own directory on the way in.)
     assert!(
         homes.lines().all(|l| l.ends_with("/tmp/paja-home")
             || l == "/tmp/paja-home"
-            || l.ends_with("Temp/paja-home")
-            || l == in_temp),
+            || l.ends_with("Temp/paja-home")),
         "{homes}"
     );
 }
