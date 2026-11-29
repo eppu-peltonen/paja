@@ -86,7 +86,10 @@ or `follow-ups = off` hides it), when a run holds the item or the item is no lon
 is taken for the removal (`ahjo::remove_unless` decides under the same lock as the removal), when the worktree folder is
 already gone (removing it would prune every missing worktree of the repository), when the worktree isn't on the
 environment's branch or git can't read its HEAD, or when git refuses: uncommitted changes, untracked files, a locked
-worktree or submodules. One removed meanwhile by another sync or `paja env remove` is in neither list. Ignored files,
+worktree or submodules. A folder git already removed as a worktree but couldn't empty (on Windows, a build output a
+running program held open), which holds no `.git` and which git no longer lists, is deleted and freed instead of kept;
+`paja env remove` deletes such a folder the same way, without `--force`. One removed meanwhile by another sync or
+`paja env remove` is in neither list. Ignored files,
 such as build output or a local `.env`, go with the worktree. `paja run` prints what its sync freed and kept on stderr.
 `paja work list|show|next|claim|answer|set`, `paja run` and the matching MCP tools act on the repository of the checkout
 they run in (`--repo`, default the current directory); `paja work list --all` lists every repository's items, each with

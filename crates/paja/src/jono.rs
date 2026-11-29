@@ -2328,6 +2328,11 @@ fn still_free(
             env.name
         )));
     }
+    // A folder git already removed as a worktree, with only files it couldn't delete left,
+    // has no HEAD to check; the removal deletes it.
+    if checked.is_some_and(|ok| crate::ahjo::is_leftover(ok, env)) {
+        return Ok(None);
+    }
     // git runs only in a repository the tamper check passed; without one the removal says
     // why it stops.
     if checked.is_some() {

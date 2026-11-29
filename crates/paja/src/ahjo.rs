@@ -316,6 +316,23 @@ pub(crate) fn remove_unless(
                 std::fs::remove_dir_all(&env.path).with_context(|| format!("deleting {path}"))?;
             }
         }
+        Some(ok) if is_leftover(&ok, &env) => {
+            // git already removed the worktree but couldn't delete every file (on Windows, a
+            // build output a running program held open): only those files are left, so delete
+            // them and let git forget the rest.
+            std::fs::remove_dir_all(&env.path).with_context(|| {
+                format!(
+                    "deleting {path}, which git no longer knows as a worktree; close what holds \
+                     a file in it open, then run `paja env remove {name}`"
+                )
+            })?;
+            git(&ok, &env.repo, &["worktree", "prune"]).with_context(|| {
+                format!(
+                    "pruning worktrees of {} after deleting {path}",
+                    env.repo.display()
+                )
+            })?;
+        }
         Some(ok) if env.path.exists() => {
             let mut args = vec!["worktree", "remove"];
             if force {
@@ -542,6 +559,15 @@ pub fn belongs_to(home: &Home, env: &Env, path: &Path) -> Result<bool> {
 }
 
 /// Whether git still lists `path` as one of `repo`'s worktrees.
+/// Whether `env`'s folder is what a removal left behind: it exists, holds no `.git`, and git
+/// doesn't list it as a worktree of the environment's repository, so no commit or checkout
+/// lives in it.
+pub(crate) fn is_leftover(ok: &Untampered, env: &Env) -> bool {
+    env.path.is_dir()
+        && !env.path.join(".git").exists()
+        && !is_registered_worktree(ok, &env.repo, &env.path)
+}
+
 fn is_registered_worktree(ok: &Untampered, repo: &Path, path: &Path) -> bool {
     let Ok(list) = git(ok, repo, &["worktree", "list", "--porcelain"]) else {
         return true; // can't tell: keep git's own error rather than deleting
