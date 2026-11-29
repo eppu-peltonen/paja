@@ -20,6 +20,9 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   next box with what it waits for, never under needs you. `paja work set N queued` queues it again.
 - An issue Paja landed and someone reopened before the next sync is queued again: the sync asks GitHub's issue events
   whether it was reopened since the landing, instead of keeping it landed while its issue stays open.
+- A sync frees a closed, parked item's environment whose worktree git already removed but couldn't empty (a build
+  output held open on Windows), instead of keeping it with "git couldn't read the HEAD" on every sync; `paja env
+  remove` deletes such a folder without `--force`. Only a folder with nothing but ignored files left goes this way.
 - Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
   is refused, since Paja puts those on its own issues; give them other labels.
 

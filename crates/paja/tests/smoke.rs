@@ -3765,6 +3765,179 @@ fn record_started(home: &Path, repo: &str, number: u64, env: &str) {
 }
 
 #[test]
+fn env_remove_deletes_what_a_failed_worktree_removal_left_without_force() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    std::fs::write(repo.join(".gitignore"), "/target\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "ignore"]);
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("events.jsonl"), "").unwrap();
+    let path = tmp.path().join("tree");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "paja/left",
+            path.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, "left", &repo, &path);
+    git(&repo, &["worktree", "remove", path.to_str().unwrap()]);
+    std::fs::create_dir_all(path.join("target")).unwrap();
+    std::fs::write(path.join("target/app.exe"), "held open").unwrap();
+    let (ok, removed) = paja(&home, &repo, &["env", "remove", "left"]);
+    assert!(ok, "{removed}");
+    assert!(!path.exists());
+    // A worktree git still lists is left to git, which refuses its untracked files.
+    let kept = tmp.path().join("kept");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "paja/kept",
+            kept.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, "kept", &repo, &kept);
+    std::fs::write(kept.join("draft.txt"), "edit\n").unwrap();
+    let (ok, err) = paja(&home, &repo, &["env", "remove", "kept"]);
+    assert!(!ok, "{err}");
+    assert!(kept.join("draft.txt").exists());
+    // A worktree that lost its `.git`, which a prune then stops listing, still holds its sources
+    // and the builder's edit: without --force it stays.
+    let lost = tmp.path().join("lost");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "paja/lost",
+            lost.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, "lost", &repo, &lost);
+    std::fs::write(lost.join("draft.txt"), "edit\n").unwrap();
+    std::fs::create_dir_all(lost.join("target")).unwrap();
+    std::fs::remove_file(lost.join(".git")).unwrap();
+    git(&repo, &["worktree", "prune"]);
+    let (ok, err) = paja(&home, &repo, &["env", "remove", "lost"]);
+    assert!(!ok, "{err}");
+    assert!(lost.join("draft.txt").exists() && lost.join("hello.txt").exists());
+}
+
+#[test]
+fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_environment() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    std::fs::write(repo.join(".gitignore"), "/target\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "ignore"]);
+    std::fs::write(
+        tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "T", "body": "", "url": "https://example.com/5"}, {"number": 6, "title": "T", "body": "", "url": "https://example.com/6"}]"#,
+    )
+    .unwrap();
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             api*) echo closed ;;\n\
+             *) cat {issues} ;;\nesac\n",
+            issues = slash(&tmp.path().join("issues.json"))
+        ),
+    );
+    let with_gh = [("PAJA_GH", gh.as_path())];
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+    for n in ["5", "6"] {
+        let (ok, set) = paja_with(
+            &home,
+            &repo,
+            &["work", "set", n, "escalated", "--note", "Which API?"],
+            &with_gh,
+        );
+        assert!(ok, "{set}");
+    }
+    // 6's worktree lost its `.git` and a prune stopped listing it, but its sources are there.
+    let work_6 = WORK_5.replace("work-5", "work-6");
+    let lost = tmp.path().join("tree-6");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &format!("paja/{work_6}"),
+            lost.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, &work_6, &repo, &lost);
+    std::fs::remove_file(lost.join(".git")).unwrap();
+    git(&repo, &["worktree", "prune"]);
+    let path = tmp.path().join("tree-5");
+    let branch = format!("paja/{WORK_5}");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &branch,
+            path.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, WORK_5, &repo, &path);
+    // git removed the worktree, but a build output a program held open stayed behind.
+    git(&repo, &["worktree", "remove", path.to_str().unwrap()]);
+    std::fs::create_dir_all(path.join("target/debug")).unwrap();
+    std::fs::write(path.join("target/debug/app.exe"), "held open").unwrap();
+
+    std::fs::write(tmp.path().join("issues.json"), "[]").unwrap();
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+    assert_eq!(report["freed"], serde_json::json!([WORK_5]), "{report}");
+    let kept = report["kept"].as_array().unwrap();
+    assert_eq!(kept.len(), 1, "{report}");
+    assert_eq!(kept[0]["env"], work_6.as_str(), "{report}");
+    assert!(
+        kept[0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("git couldn't read the HEAD"),
+        "{report}"
+    );
+    assert!(!path.exists());
+    assert!(lost.join("hello.txt").exists());
+    let (_, envs) = paja(&home, &repo, &["env", "list"]);
+    assert_eq!(envs.as_array().unwrap().len(), 1, "{envs}");
+    // The branch stays, so a reopened item resumes from it.
+    git_out(
+        &repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("refs/heads/{branch}"),
+        ],
+    );
+}
+
+#[test]
 fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));

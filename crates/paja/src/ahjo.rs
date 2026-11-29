@@ -316,6 +316,25 @@ pub(crate) fn remove_unless(
                 std::fs::remove_dir_all(&env.path).with_context(|| format!("deleting {path}"))?;
             }
         }
+        Some(ok) if is_leftover(&ok, &env) => {
+            // git already removed the worktree but couldn't delete every file (on Windows, a
+            // build output a running program held open): only ignored files are left, so delete
+            // them and let git forget the rest.
+            std::fs::remove_dir_all(&env.path).with_context(|| {
+                format!(
+                    "deleting {path}, which git no longer knows as a worktree; close what holds \
+                     a file in it open, then run `paja env remove {name}`"
+                )
+            })?;
+            git(&ok, &env.repo, &["worktree", "prune"]).with_context(|| {
+                format!(
+                    "pruning worktrees of {repo} after deleting {path}; the folder is gone, so \
+                     run `git -C {repo} worktree prune`, then `paja env remove {name}` to forget \
+                     the environment",
+                    repo = env.repo.display()
+                )
+            })?;
+        }
         Some(ok) if env.path.exists() => {
             let mut args = vec!["worktree", "remove"];
             if force {
@@ -539,6 +558,37 @@ pub fn belongs_to(home: &Home, env: &Env, path: &Path) -> Result<bool> {
     let main = main_repo(&ok, path)?;
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     Ok(canonical(&main) == canonical(&env.repo))
+}
+
+/// Whether `env`'s folder is what a removal left behind: it exists, holds no `.git`, git doesn't
+/// list it as a worktree of the environment's repository, and every entry left in it is one the
+/// repository's ignore rules ignore (build output such as `target/`). A worktree that only lost
+/// its `.git`, which a `git worktree prune` also stops listing, still holds its sources, so it
+/// isn't one.
+pub(crate) fn is_leftover(ok: &Untampered, env: &Env) -> bool {
+    env.path.is_dir()
+        && !env.path.join(".git").exists()
+        && !is_registered_worktree(ok, &env.repo, &env.path)
+        && only_ignored_in(ok, &env.repo, &env.path)
+}
+
+/// Whether every entry directly in `dir` is ignored by `repo`'s ignore rules, read as if it were
+/// at the top of the repository. An entry git can't judge (a name that isn't UTF-8, git
+/// failing) counts as not ignored.
+fn only_ignored_in(ok: &Untampered, repo: &Path, dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.into_iter().all(|entry| {
+        let Ok(entry) = entry else { return false };
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            return false;
+        };
+        let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+        let rel = if is_dir { format!("{name}/") } else { name };
+        // check-ignore exits 0 when the path is ignored, 1 when it isn't.
+        git(ok, repo, &["check-ignore", "-q", "--no-index", "--", &rel]).is_ok()
+    })
 }
 
 /// Whether git still lists `path` as one of `repo`'s worktrees.
