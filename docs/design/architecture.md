@@ -449,18 +449,21 @@ when. A new item isn't claimed at all (no status event) and the pass reports `pa
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
 the failed result and the round with the verdict `usage_limit`, adding `resets_at` (milliseconds since the epoch) when
 Claude Code says when the window resets (a `resets_at` field, or the epoch seconds after the `|` in its "usage limit
-reached" text). The round also keeps Claude Code's failed result and its message exactly as they came (`claude_result`,
-`claude_message`), so the format of a real limit can be read back from the log and kept as a test fixture. It keeps the
-environment, so the builder's uncommitted edits survive, and leaves the item active: the run reports `usage_limit` and
-the next `paja run` resumes the item in the round that was cut off, like after Ctrl-C. Before a recorded `resets_at`
-(the window is the account's, so any item's counts) `paja run` claims and resumes nothing: it reports `paused` with
-`resets_at` and says on stderr when it can run again, and `paja run --every` waits until then instead of polling the
-queue; `paja run --workers` likewise starts no lane and no planner until then. When no reset time is known the next run
-may try again, but a second stop in a row without one parks the item with a question to wait until the window resets, so
-a broken sign-in or account can't loop. The parked item keeps its environment, so the builder's uncommitted edits
-survive the question; nothing removes it when the issue is closed instead of answered, so `paja doctor` warns of an
-environment whose item is closed and names the command that frees it. A 401 or 403 stays an error that parks the item
-and asks the person to sign in again.
+reached" text). When Claude Code stopped the step, the round also keeps its failed result as Paja read it (the stream
+folded into its final result, `claude_result`) and Paja's error text (`claude_error`: Claude Code's output after Paja's
+prefix, clipped); a round from the "nearly used up" check has both null. An `error` round from a Claude Code failure
+Paja doesn't recognise keeps `claude_result` too, so a limit in a new format is in the log as well. The format of a real
+limit can then be read back and kept as a test fixture, once its local paths and session id are replaced. A limit hit by
+the arbiter, triage or the planner is not recorded this way. It keeps the environment, so the builder's uncommitted
+edits survive, and leaves the item active: the run reports `usage_limit` and the next `paja run` resumes the item in the
+round that was cut off, like after Ctrl-C. Before a recorded `resets_at` (the window is the account's, so any item's
+counts) `paja run` claims and resumes nothing: it reports `paused` with `resets_at` and says on stderr when it can run
+again, and `paja run --every` waits until then instead of polling the queue; `paja run --workers` likewise starts no
+lane and no planner until then. When no reset time is known the next run may try again, but a second stop in a row
+without one parks the item with a question to wait until the window resets, so a broken sign-in or account can't loop.
+The parked item keeps its environment, so the builder's uncommitted edits survive the question; nothing removes it when
+the issue is closed instead of answered, so `paja doctor` warns of an environment whose item is closed and names the
+command that frees it. A 401 or 403 stays an error that parks the item and asks the person to sign in again.
 
 Before Vasara's checks in every round, Mestari fetches the default branch and merges it into the environment's branch
 when the branch doesn't hold its tip yet, so the checks, the reviewers and CI judge the change as it would land, and a

@@ -800,7 +800,15 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
             // Recorded even with no step: the steps that ran were spent, and the item's last
             // verdict must be `error` (`paja usage` reports failed), not an earlier round's.
             let error = format!("{err:#}");
-            record_round(home, &item, rounds, "error", &error, &mut run.steps)?;
+            record_round_with(
+                home,
+                &item,
+                rounds,
+                "error",
+                &error,
+                &mut run.steps,
+                claude_result(&err).map(|r| ("claude_result", r)),
+            )?;
             record(
                 home,
                 EV_ESCALATED,
@@ -1260,7 +1268,7 @@ fn run_item(
             ) {
                 let limit = UsageLimit {
                     result: None,
-                    message: None,
+                    error: None,
                     resets_at: Some(resets_at),
                     nearly: true,
                 };
@@ -2115,10 +2123,10 @@ fn usage_stopped(
             "detail": note,
             "resets_at": limit.resets_at,
             "steps": steps,
-            // Claude Code's failed result and message exactly as it gave them, so the format a
-            // real limit has can be read back from the log (and kept as a test fixture).
+            // Claude Code's failed result as Paja read it, and Paja's error text, so the format
+            // a real limit has can be read back from the log (and kept as a test fixture).
             "claude_result": limit.result,
-            "claude_message": limit.message,
+            "claude_error": limit.error,
         }),
     )?;
     if again {
@@ -3222,7 +3230,32 @@ fn record_round(
     detail: &str,
     steps: &mut Vec<StepUsage>,
 ) -> Result<()> {
-    record_round_next(home, item, round, verdict, detail, steps, None)
+    record_round_with(home, item, round, verdict, detail, steps, None)
+}
+
+/// [`record_round`] with one more field in the round's data.
+fn record_round_with(
+    home: &Home,
+    item: &WorkItem,
+    round: u32,
+    verdict: &str,
+    detail: &str,
+    steps: &mut Vec<StepUsage>,
+    extra: Option<(&str, Value)>,
+) -> Result<()> {
+    let steps = std::mem::take(steps);
+    let mut data = json!({
+        "repo": item.repo,
+        "number": item.number,
+        "round": round,
+        "verdict": verdict,
+        "detail": clip(detail),
+        "steps": steps,
+    });
+    if let Some((key, value)) = extra {
+        data[key] = value;
+    }
+    record(home, EV_ROUND, data)
 }
 
 /// A round that ended without a next round, with the findings outside the change its review
