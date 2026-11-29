@@ -290,11 +290,12 @@ impl Pool<'_> {
                 let target = target_lanes(&events, self.name).unwrap_or(self.opts.lanes);
                 let free = (target as usize).saturating_sub(self.lanes.len());
                 // The usage window is the account's: until it resets, no lane or planner starts.
-                let paused = super::usage_pause(&events, crate::events::now_ms());
-                if let (Some(ms), true) = (paused, said_paused != paused) {
+                let pause = super::usage_pause_why(&events, crate::events::now_ms());
+                let paused = pause.as_ref().map(|(ms, _)| *ms);
+                if let (Some((ms, why)), true) = (&pause, said_paused != paused) {
                     progress(&format!(
-                        "Claude Code's usage limit hasn't reset; starting nothing until {}",
-                        super::format_utc(ms)
+                        "starting nothing until {}: {why}",
+                        super::format_utc(*ms)
                     ));
                 }
                 said_paused = paused;

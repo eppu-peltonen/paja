@@ -5,6 +5,12 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Usage pacing is proportionate: Paja no longer stops building on Claude Code's first warning about the weekly
+  window. The session (five-hour) window holds builds back from 90% used and a weekly window from 95%
+  (`window <percent>` and the new `window weekly <percent>` in `.paja/models`), each until its own reset. A pause an
+  older Paja recorded on a warning no longer blocks `paja run`: the next build is judged again by the new rule.
+  Install this Paja on every runner before adding a `window weekly` line to `.paja/models`: an older one rejects it.
+  A changed share applies from the next hold: one already recorded lasts until its window resets.
 - Windows: Paja Desk's Start no longer refuses the default home folder (`%USERPROFILE%\.paja`). `paja doctor` accepts
   a home that, like any folder in your profile, lets in only you, SYSTEM and Administrators, and when it does refuse a
   home its fix names your account by its SID, so the `icacls` commands run as given in PowerShell and in cmd.

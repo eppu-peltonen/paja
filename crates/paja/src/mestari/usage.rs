@@ -13,9 +13,15 @@
 //! the window is only ever judged on what was reported, and `paja doctor` warns while none of the
 //! latest steps has a window.
 //!
+//! Every window the result names is kept too (`windows`: each one's used percent and reset time),
+//! because the session (five-hour) and weekly (seven-day) windows are judged apart.
+//!
 //! Before a `build` or `fix` session, and before a new item is claimed, Mestari reads the latest
-//! recorded state ([`window_nearly_used`]); `window <percent>` in `.paja/models` on the default
-//! branch sets the used share that counts as nearly used (default 90).
+//! recorded state ([`window_nearly_used`]): a `rejected` status (the limit is hit), or a window
+//! used at least its share. `window <percent>` in `.paja/models` on the default branch sets the
+//! share for the session window (default 90) and `window weekly <percent>` the share for the
+//! weekly ones (default 95). A warning status alone holds nothing back: Claude Code warns well
+//! before a weekly window is full.
 
 use super::*;
 
@@ -66,19 +72,71 @@ pub struct StepUsage {
     /// When the window resets, in milliseconds since the epoch, if the result said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_resets_at: Option<u64>,
+    /// Each window the result named (`five_hour`, `seven_day` and so on), with its own share
+    /// and reset time. Empty for a result that named none, and in steps recorded before it was
+    /// kept.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub windows: std::collections::BTreeMap<String, WindowUse>,
+}
+
+/// One usage window's state as a step recorded it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowUse {
+    /// The share used, in percent.
+    pub used_percent: f64,
+    /// When it resets, in milliseconds since the epoch.
+    pub resets_at: u64,
+}
+
+/// The window lengths Paja tells apart: a session window lasts five hours, so one that resets
+/// further out than this after the step is a weekly one.
+const SESSION_SPAN_MS: u64 = 5 * 60 * 60 * 1000 + 10 * 60 * 1000;
+
+/// A reset time Claude Code gave in epoch seconds or milliseconds, in milliseconds.
+fn as_ms(n: u64) -> u64 {
+    if n < 100_000_000_000 {
+        n * 1000
+    } else {
+        n
+    }
+}
+
+/// Every window `info` names under `unifiedWindows` that has a share and a reset time, by name.
+/// With none, a top-level `utilization` and `resetsAt` count as one window, named by
+/// `rateLimitType` (or `window`).
+pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse> {
+    let read = |w: &Value| {
+        Some(WindowUse {
+            used_percent: w["utilization"].as_f64()? * 100.0,
+            resets_at: as_ms(w["resetsAt"].as_u64()?),
+        })
+    };
+    let mut windows: std::collections::BTreeMap<String, WindowUse> = info["unifiedWindows"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, w)| Some((name.clone(), read(w)?)))
+        .collect();
+    if windows.is_empty() {
+        if let Some(window) = read(info) {
+            let name = info["rateLimitType"].as_str().unwrap_or("window");
+            windows.insert(name.to_string(), window);
+        }
+    }
+    windows
 }
 
 /// The status, used percent and reset time (milliseconds since the epoch) a `rate_limit_info`
 /// reports. The status is the top-level one, the limit that binds now. The used share is the
 /// top-level `utilization` when there is one. Otherwise it comes from `unifiedWindows`: while the
 /// status is a warning (or rejected), the binding window's (`rateLimitType`), with the top-level
-/// reset time (or, without one, the binding window's own), so the hold lasts until that limit
-/// resets; else the fullest window's, with its own
-/// reset time, so a window that is nearly used holds builds back until it resets. Every window
-/// counts, whichever model it is for, and `isUsingOverage` (extra usage that keeps work going
-/// past a full window) is not read: both err on holding back.
+/// reset time (or, without one, the binding window's own); else the fullest window's, with its
+/// own reset time. These are what `paja doctor` shows; holds read the reset time
+/// only for a `rejected` status, and the share only for a step recorded before each window was
+/// kept ([`windows_of`] serves the rest). Every window counts, whichever model it is for, and
+/// `isUsingOverage` (extra usage that keeps work going past a full window) is not read: both err
+/// on holding back.
 pub fn window_of(info: &Value) -> (Option<String>, Option<f64>, Option<u64>) {
-    let as_ms = |n: u64| if n < 100_000_000_000 { n * 1000 } else { n };
     let status = info["status"].as_str().map(str::to_string);
     let top_reset = info["resetsAt"].as_u64().map(as_ms);
     if let Some(used) = info["utilization"].as_f64() {
@@ -127,29 +185,99 @@ impl StepUsage {
     }
 }
 
-/// The window state the latest step that reported one recorded, when it says the window is nearly
-/// used up (a warning or rejected status, or at least `threshold_percent` used) and its reset
-/// time, still ahead of `now_ms`, is known: that reset time, in milliseconds since the epoch.
-/// A state that has already reset, or that has no reset time, never holds anything back.
+/// Why the next build is held back: the window that is (nearly) used up and when it resets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowHold {
+    /// When the hold ends, in milliseconds since the epoch.
+    pub resets_at: u64,
+    /// What holds it, for the person: `the weekly usage window is 96% used`.
+    pub why: String,
+}
+
+/// The shares `.paja/models` sets: from these, a window counts as nearly used up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowShares {
+    /// The session (five-hour) window's share, in percent.
+    pub session: u32,
+    /// A weekly (seven-day) window's share, in percent.
+    pub weekly: u32,
+}
+
+/// Whether the latest step that reported the window says the next build should wait, and until
+/// when: its status was `rejected` (the limit is hit) with a reset time still ahead, or a window
+/// is used at least its share (the session's for a five-hour window, the weekly one's for a
+/// seven-day window; a window of another name is a session window when it resets within about
+/// five hours of the step) and resets after `now_ms`. With several, the hold lasts until the
+/// latest of them resets. A warning status alone holds nothing back, and a state that has
+/// already reset, or that has no reset time, never does.
 pub fn window_nearly_used(
     events: &[crate::events::Event],
     now_ms: u64,
-    threshold_percent: u32,
-) -> Option<u64> {
-    let latest = StepUsage::recorded(events)
-        .filter(StepUsage::reports_window)
-        .last()?;
-    let warned = latest
-        .window_status
-        .as_deref()
-        .is_some_and(|s| s.contains("warning") || s == "rejected");
-    let used = latest
-        .window_used_percent
-        .is_some_and(|p| p >= f64::from(threshold_percent));
-    (warned || used)
-        .then_some(latest.window_resets_at)
-        .flatten()
-        .filter(|&resets| resets > now_ms)
+    shares: WindowShares,
+) -> Option<WindowHold> {
+    let (recorded_at, latest) = events
+        .iter()
+        .filter(|e| e.kind == EV_ROUND)
+        .flat_map(|e| {
+            e.data["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
+                .map(move |s| (e.ts_ms, s))
+        })
+        .rfind(|(_, s)| s.reports_window())?;
+    if latest.window_status.as_deref() == Some("rejected") {
+        if let Some(resets_at) = latest.window_resets_at.filter(|&r| r > now_ms) {
+            return Some(WindowHold {
+                resets_at,
+                why: "Claude Code's usage limit is reached".to_string(),
+            });
+        }
+    }
+    // A step recorded before each window was kept has only the one it judged.
+    let windows = if latest.windows.is_empty() {
+        match (latest.window_used_percent, latest.window_resets_at) {
+            (Some(used_percent), Some(resets_at)) => [(
+                String::new(),
+                WindowUse {
+                    used_percent,
+                    resets_at,
+                },
+            )]
+            .into_iter()
+            .collect(),
+            _ => std::collections::BTreeMap::new(),
+        }
+    } else {
+        latest.windows
+    };
+    windows
+        .into_iter()
+        .filter(|(_, w)| w.resets_at > now_ms)
+        .filter_map(|(name, w)| {
+            let session = if name.contains("five_hour") {
+                true
+            } else if name.contains("seven_day") {
+                false
+            } else {
+                w.resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
+            };
+            let (share, kind, line) = if session {
+                (shares.session, "session", "window")
+            } else {
+                (shares.weekly, "weekly", "window weekly")
+            };
+            (w.used_percent >= f64::from(share)).then(|| WindowHold {
+                resets_at: w.resets_at,
+                why: format!(
+                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; `{line} \
+                     <percent>` in `.paja/models` on the default branch changes it)",
+                    w.used_percent
+                ),
+            })
+        })
+        .max_by_key(|hold| hold.resets_at)
 }
 
 /// Whether `fallback` spent anything in a step's `models`. Claude Code names models by their
@@ -250,6 +378,7 @@ impl StepUsage {
         let (window_status, window_used_percent, window_resets_at) =
             window_of(&result["rate_limit_info"]);
         StepUsage {
+            windows: windows_of(&result["rate_limit_info"]),
             window_status,
             window_used_percent,
             window_resets_at,
@@ -339,6 +468,7 @@ mod tests {
         assert_eq!(models.roles["fix"].model, "haiku");
         assert_eq!(models.max_turns["build"], 50);
         assert_eq!(models.window_percent(), 80);
+        assert_eq!(models.window_shares().weekly, 90);
     }
 
     #[test]
@@ -397,43 +527,120 @@ mod tests {
 
     #[test]
     fn the_latest_reported_window_decides_whether_it_is_nearly_used() {
-        use super::{window_nearly_used, Models, StepUsage};
+        use super::{window_nearly_used, Models, StepUsage, WindowShares};
         let none = Models::default();
+        let shares = WindowShares {
+            session: 90,
+            weekly: 95,
+        };
+        let hour = 3_600_000u64;
+        let now = 10 * hour;
         let step = |info: serde_json::Value| {
             let result = serde_json::json!({ "rate_limit_info": info });
             let step = StepUsage::from_result("build", None, &none, "build", &result);
             crate::events::Event {
                 v: 1,
                 seq: 1,
-                ts_ms: 0,
+                ts_ms: now,
                 kind: super::EV_ROUND.to_string(),
                 data: serde_json::json!({ "steps": [step] }),
             }
         };
-        let now = 1_000_000;
-        let warned = step(serde_json::json!({"status": "allowed_warning", "resetsAt": 5_000}));
+        let hold = |events: &[crate::events::Event], at: u64, shares: WindowShares| {
+            window_nearly_used(events, at, shares).map(|h| h.resets_at)
+        };
+        let secs = |ms: u64| ms / 1000;
+        // A warning alone holds nothing back, whatever window it is for.
+        let warned = step(serde_json::json!({"status": "allowed_warning",
+            "resetsAt": secs(now + hour)}));
+        assert_eq!(hold(std::slice::from_ref(&warned), now, shares), None);
+        // A rejected status is the limit itself: it holds until its reset.
+        let rejected = step(serde_json::json!({"status": "rejected",
+            "resetsAt": secs(now + 50 * hour)}));
         assert_eq!(
-            window_nearly_used(std::slice::from_ref(&warned), now, 90),
-            Some(5_000_000)
+            hold(std::slice::from_ref(&rejected), now, shares),
+            Some(now + 50 * hour)
         );
-        // A used share over the threshold counts; under it, or already reset, does not.
-        let used =
-            step(serde_json::json!({"status": "allowed", "utilization": 0.91, "resetsAt": 5_000}));
+        assert_eq!(
+            window_nearly_used(std::slice::from_ref(&rejected), now, shares).map(|h| h.why),
+            Some("Claude Code's usage limit is reached".to_string())
+        );
+        // A top-level share that resets within five hours is the session window's: 90%.
+        let used = step(serde_json::json!({"status": "allowed", "utilization": 0.91,
+            "resetsAt": secs(now + hour)}));
         let used_only = std::slice::from_ref(&used);
-        assert_eq!(window_nearly_used(used_only, now, 90), Some(5_000_000));
-        assert_eq!(window_nearly_used(used_only, now, 95), None);
-        assert_eq!(window_nearly_used(used_only, 6_000_000, 90), None);
-        // Without a reset time, or with nothing reported, nothing is held back.
-        let unknown = step(serde_json::json!({"status": "allowed_warning"}));
-        assert_eq!(window_nearly_used(&[unknown], now, 90), None);
+        assert_eq!(hold(used_only, now, shares), Some(now + hour));
+        let stricter = WindowShares {
+            session: 95,
+            ..shares
+        };
+        assert_eq!(hold(used_only, now, stricter), None);
+        assert_eq!(hold(used_only, now + 2 * hour, shares), None);
+        // One that resets days out is a weekly window's: 95%.
+        let weekly = |used: f64| {
+            step(
+                serde_json::json!({"status": "allowed_warning", "utilization": used,
+                "resetsAt": secs(now + 72 * hour)}),
+            )
+        };
+        assert_eq!(hold(&[weekly(0.84)], now, shares), None);
+        assert_eq!(hold(&[weekly(0.93)], now, shares), None);
+        assert_eq!(hold(&[weekly(0.96)], now, shares), Some(now + 72 * hour));
+        // Named windows are judged each by its own share; the later reset ends the hold.
+        let named = |five: f64, seven: f64| {
+            step(
+                serde_json::json!({"status": "allowed", "rateLimitType": "five_hour",
+                "resetsAt": secs(now + hour), "unifiedWindows": {
+                    "five_hour": {"utilization": five, "resetsAt": secs(now + hour)},
+                    "seven_day": {"utilization": seven, "resetsAt": secs(now + 72 * hour)}}}),
+            )
+        };
+        assert_eq!(hold(&[named(0.2, 0.84)], now, shares), None);
+        assert_eq!(hold(&[named(0.92, 0.84)], now, shares), Some(now + hour));
         assert_eq!(
-            window_nearly_used(&[step(serde_json::json!(null))], now, 90),
-            None
+            hold(&[named(0.2, 0.95)], now, shares),
+            Some(now + 72 * hour)
         );
-        // A later report that the window is fine replaces an earlier warning.
-        let fine =
-            step(serde_json::json!({"status": "allowed", "utilization": 0.2, "resetsAt": 5_000}));
-        assert_eq!(window_nearly_used(&[warned, fine], now, 90), None);
+        assert_eq!(
+            hold(&[named(0.92, 0.97)], now, shares),
+            Some(now + 72 * hour)
+        );
+        let why = window_nearly_used(&[named(0.2, 0.96)], now, shares)
+            .unwrap()
+            .why;
+        assert_eq!(
+            why,
+            "the weekly usage window is 96% used (Paja stops at 95%; `window weekly <percent>` in \
+             `.paja/models` on the default branch changes it)"
+        );
+        // Without a reset time, or with nothing reported, nothing is held back.
+        let unknown = step(serde_json::json!({"status": "allowed", "utilization": 0.99}));
+        assert_eq!(hold(&[unknown], now, shares), None);
+        assert_eq!(hold(&[step(serde_json::json!(null))], now, shares), None);
+        // A later report that the window is fine replaces an earlier full one.
+        let fine = step(serde_json::json!({"status": "allowed", "utilization": 0.2,
+            "resetsAt": secs(now + hour)}));
+        assert_eq!(hold(&[used, fine], now, shares), None);
+    }
+
+    #[test]
+    fn the_window_lines_set_the_session_and_weekly_shares() {
+        let models = super::Models::parse("window 85\nwindow weekly 97\n").unwrap();
+        let shares = models.window_shares();
+        assert_eq!((shares.session, shares.weekly), (85, 97));
+        let shares = super::Models::default().window_shares();
+        assert_eq!((shares.session, shares.weekly), (90, 95));
+        for bad in [
+            "window\n",
+            "window weekly\n",
+            "window monthly 90\n",
+            "window weekly 0\n",
+            "window weekly 101\n",
+            "window weekly 90\nwindow weekly 91\n",
+        ] {
+            let err = super::Models::parse(bad).unwrap_err().to_string();
+            assert!(err.contains("window"), "{bad}: {err}");
+        }
     }
 
     #[test]

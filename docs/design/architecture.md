@@ -473,17 +473,29 @@ its limit a second time in a run escalates with a question that says so, instead
 
 Agents run with `--output-format stream-json --verbose`; Mestari folds the stream back into its final `result`
 message, with the latest `rate_limit_event`'s `rate_limit_info` added when the result has none of its own. That
-object has the binding limit's `status` and `resetsAt` (`rateLimitType`) and each window's `utilization` under
-`unifiedWindows`; the used share is the fullest window's, with its own reset time, or while the status is a warning
-(or rejected) the binding window's, until the binding limit resets. A step records the usage window when that object
-is there (`window_status`,
-`window_used_percent`, `window_resets_at`; all absent for a Claude Code that reports nothing, and `paja doctor` warns
-when none of the latest five steps has them). Before a `build` or
-`fix` session, and before a new item is claimed, Mestari reads the latest recorded state: if it is a warning (or
-rejected) status, or at least `window <percent>` of the window (a line in `.paja/models`, default 90) is used, and its
-reset time is still ahead, the step isn't started. The round is recorded as `usage_limit`, as when Claude Code stops
-at the limit, so the item stays active with its worktree and `paja run` resumes it after the reset, and stderr says
-when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item to resume is let through. Reviews still start, so a built change isn't left unreviewed.
+object has the binding limit's `status` and `resetsAt` (`rateLimitType`) and each window's `utilization` and
+`resetsAt` under `unifiedWindows`. A step records the usage window when that object is there: `window_status`,
+`window_used_percent` and `window_resets_at` (the fullest window's share and reset, or while the status is a warning
+or rejected the binding window's, until the binding limit resets), and `windows`, each named window's `used_percent`
+and `resets_at` (a top-level `utilization` counts as one window named by `rateLimitType`). All are absent for a Claude
+Code that reports nothing, and `paja doctor` warns when none of the latest five steps has them. Before a `build` or
+`fix` session, and before a new item is claimed, Mestari reads the latest recorded state. It holds the step back when
+the status is `rejected` (the limit is hit) and its reset is still ahead, or when a window that hasn't reset is used
+at least its share: the session share (`window <percent>` in `.paja/models`, default 90) for `five_hour`, the weekly
+share (`window weekly <percent>`, default 95) for a `seven_day` window, and for any other name the session share when
+it resets within about five hours of the step, else the weekly one. A step recorded before `windows` was kept is judged
+on its one window the same way. With several windows over their share, the hold lasts until the latest of them resets.
+A warning status alone holds nothing back: Claude Code warns well before a weekly window is full. When a step is held,
+the round is recorded as `usage_limit` with `window_hold: true`, `window_why` (which window, its share and the line
+that changes it, repeated on each pause line until the reset) and a detail that names the window and its share (as
+when Claude Code stops at the limit), so the item stays active with its worktree and `paja run` resumes it after the
+reset, and stderr says when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item
+to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja held builds back
+on the first warning; its held rounds (no `window_hold`, a detail starting "the usage window is nearly used up") pause
+nothing now, and the next build is judged again by the rule above. A hold with `window_hold` is not judged again: it
+pauses every run (and the pool) until its reset even when `.paja/models` later raises the share, so lanes don't start
+only to hold again. A window with no known name that resets within about five hours of the step is judged on the
+session share even when it is a weekly window near its reset; such a hold lasts at most those five hours.
 
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
