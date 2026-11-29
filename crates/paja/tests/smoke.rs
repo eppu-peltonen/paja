@@ -7345,6 +7345,48 @@ fn one_reply_about_an_item_runs_at_a_time() {
     assert_eq!(item["talk"].as_array().unwrap().len(), 1, "{item}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_reply_that_returns_after_the_answer_is_not_kept_but_its_spend_is() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("talk-hold"), "").unwrap();
+    let talk = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "discuss", "5", "What now?"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(talk.id());
+    wait_until(&f, "Mestari's reply running", || {
+        dir.join("talk-alive").exists()
+    });
+    let (ok, answered) = paja(&f.home, &f.repo, &["work", "answer", "5", "Use v1"]);
+    assert!(ok, "{answered}");
+    std::fs::remove_file(dir.join("talk-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(talk, std::time::Duration::from_secs(30));
+    assert!(!output.status.success());
+    let said: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        said["error"].as_str().unwrap().contains("isn't kept"),
+        "{said}"
+    );
+    let discussed = events_of(&f, "work.discussed");
+    assert_eq!(discussed.len(), 1, "{discussed:?}");
+    assert_eq!(discussed[0]["data"]["failed"], true, "{discussed:?}");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(item["talk"].is_null(), "{item}");
+}
+
 #[test]
 fn a_talk_without_a_reply_says_so_and_keeps_nothing() {
     let f = Factory::new("true\n", "escalate");

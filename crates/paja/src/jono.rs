@@ -973,9 +973,11 @@ fn replay_with_hidden(
             EV_ROUND | EV_ARBITRATED | EV_DISCUSSED => {
                 let round: Round =
                     serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if event.kind == EV_DISCUSSED {
-                    let talk: Discussed =
-                        serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
+                // A talk record Paja can't read joins no talk; its steps still count below.
+                let talk = (event.kind == EV_DISCUSSED)
+                    .then(|| serde_json::from_value::<Discussed>(event.data.clone()).ok())
+                    .flatten();
+                if let Some(talk) = talk {
                     let item = items.get_mut(&key(round.number));
                     if let (Some(item), false, Some(reply)) = (item, talk.failed, talk.reply) {
                         let cost_usd = talk
@@ -2743,6 +2745,19 @@ pub fn status_seq(events: &[Event], repo: &str, number: u64) -> Option<u64> {
         .map(|e| e.seq)
 }
 
+/// Why [`discussed`] kept no reply: the item moved on from the question it was about. Nothing
+/// was appended, so the caller can still keep what the reply spent.
+#[derive(Debug)]
+pub struct NotKept(String);
+
+impl std::fmt::Display for NotKept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotKept {}
+
 /// Record an exchange of the person's talk with Mestari about escalated item `number` of the
 /// repository named `repo` (`owner/name`) as `work.discussed`: `data` holds its `said`,
 /// `reply`, `answer`, `model` and `steps`, and `failed: true` for a message Mestari gave no
@@ -2765,17 +2780,19 @@ pub fn discussed(
     // A failed message joins no talk, so only its spend is kept, whatever the item is now.
     let failed = data["failed"] == json!(true);
     if !failed && item.status != Status::Escalated {
-        bail!(
+        return Err(NotKept(format!(
             "work item #{number} is {} now, so Mestari's reply about its question isn't kept; \
              check `paja work show {number}`",
             item.status.as_str()
-        );
+        ))
+        .into());
     }
     if !failed && status_seq(&events, repo, number) != about {
-        bail!(
+        return Err(NotKept(format!(
             "work item #{number} was escalated again with a new question, so Mestari's reply \
              about the earlier one isn't kept; check `paja work show {number}`"
-        );
+        ))
+        .into());
     }
     let mut data = data;
     data["repo"] = json!(repo);
@@ -3551,6 +3568,14 @@ mod tests {
                 &home.lock().unwrap(),
                 EV_DISCUSSED,
                 json!({"repo": R, "number": 5, "said": null, "reply": null, "steps": {}}),
+            )
+            .unwrap();
+        assert!(list(&home).unwrap().remove(0).talk.is_empty());
+        home.events()
+            .append(
+                &home.lock().unwrap(),
+                EV_DISCUSSED,
+                json!({"repo": R, "number": 5, "said": 5, "reply": "x", "failed": "yes"}),
             )
             .unwrap();
         assert!(list(&home).unwrap().remove(0).talk.is_empty());

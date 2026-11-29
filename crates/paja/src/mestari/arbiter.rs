@@ -1013,7 +1013,11 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
         }),
     );
     if let Err(err) = kept {
-        // A reply about a question no longer asked isn't kept, but what it spent is.
+        // A reply about a question no longer asked isn't kept, but what it spent is. Any other
+        // error may come after the record was written, so nothing more is recorded then.
+        if err.downcast_ref::<jono::NotKept>().is_none() {
+            return Err(err);
+        }
         let _ = jono::discussed(
             home,
             &name,

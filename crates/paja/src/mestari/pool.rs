@@ -3120,7 +3120,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_envs_are_its_work_plan_and_triage_ones_only() {
+    fn a_repositorys_envs_are_its_work_plan_talk_and_triage_ones_only() {
         let env = |name: String, created_ms: u64| crate::ahjo::Env {
             name,
             repo: std::path::PathBuf::from("/r"),
@@ -3135,6 +3135,7 @@ mod tests {
             env(jono::env_name_for("acme/app", "work-7"), 2),
             env(jono::env_name_for("acme/app", "triage"), 3),
             env(jono::env_name_for("acme/app", "plan-9"), 1),
+            env(jono::env_name_for("acme/app", "talk-5"), 4),
             env(jono::env_name_for("acme/site", "work-7"), 0),
             env("demo".into(), 0),
         ];
@@ -3147,7 +3148,8 @@ mod tests {
             [
                 ("plan".to_string(), Some(9)),
                 ("work".to_string(), Some(7)),
-                ("triage".to_string(), None)
+                ("triage".to_string(), None),
+                ("talk".to_string(), Some(5))
             ]
         );
     }

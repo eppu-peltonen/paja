@@ -102,8 +102,8 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
 
 /// Whether `name` has the shape of a name Paja gives its own environments: what
 /// [`crate::jono::env_name_for`] makes (an optional `<repo>-`, six hex digits, then `-triage`,
-/// `-work-<n>`, a plan's `-plan-<n>` or a talk with Mestari's `-talk-<n>`), or the `work-<n>` and `plan-<n>` of releases before
-/// names carried the repository.
+/// `-work-<n>`, a plan's `-plan-<n>` or a talk with Mestari's `-talk-<n>`), or the `work-<n>`
+/// and `plan-<n>` of releases before names carried the repository.
 pub fn is_paja_name(name: &str) -> bool {
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     if ["work-", "plan-"]

@@ -1181,23 +1181,28 @@ fn describe_live(run: &serde_json::Value) -> Option<String> {
     Some(line)
 }
 
+/// `answer` as an argument to type after `paja work answer N`: in single quotes, which keep the
+/// text as it is in sh and in PowerShell alike, unless it holds one (PowerShell takes curly ones
+/// for it too), a line break, or starts like a flag; then a placeholder.
+fn confirm_arg(answer: &str) -> String {
+    let quoting = [
+        '\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\n', '\r',
+    ];
+    if answer.contains(quoting) || answer.starts_with('-') {
+        "\"<the answer>\"".to_string()
+    } else {
+        format!("'{answer}'")
+    }
+}
+
 fn describe_talk(talk: &mestari::Discussion) -> String {
     let mut text = format!("Mestari: {}", talk.reply);
     if let Some(answer) = &talk.answer {
         text.push_str(&format!("\n\nThe answer, to send: {answer}"));
-        // Single quotes keep the text as it is in sh and in PowerShell alike, unless it holds one
-        // (PowerShell takes curly ones for it too), a line break, or starts like a flag.
-        let quoting = [
-            '\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\n', '\r',
-        ];
-        let quoted = if answer.contains(quoting) || answer.starts_with('-') {
-            "\"<the answer>\"".to_string()
-        } else {
-            format!("'{answer}'")
-        };
         text.push_str(&format!(
-            "\n  confirm: paja work answer {} {quoted}",
-            talk.number
+            "\n  confirm: paja work answer {} {}",
+            talk.number,
+            confirm_arg(answer)
         ));
     }
     if let Some(cost) = talk.cost_usd {
@@ -1279,4 +1284,15 @@ fn describe(env: &Env) -> String {
         env.port_base,
         env.port_base + env.port_count - 1
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_confirm_argument_is_quoted_only_where_quotes_hold() {
+        assert_eq!(super::confirm_arg("Use v2"), "'Use v2'");
+        for odd in ["don't", "don\u{2019}t", "a\rb", "a\nb", "-x"] {
+            assert_eq!(super::confirm_arg(odd), "\"<the answer>\"", "{odd:?}");
+        }
+    }
 }
