@@ -37,9 +37,11 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   way. Each re-reviewer checks the earlier findings in the change as fixes, and sees the earlier `outside` findings
   (also after a red CI) and repeats the ones that still apply. Every review that reads the whole change after an
   earlier one sees them too, such as a high-risk one, one of a fix that merged or rewrote history, and the one after a
-  conflict or failed checks at the turn to land. The log keeps them for a resumed run: a round recorded with no
-  `prior` as `next.noted`, and a round whose review approved as `noted` (empty when none). A red CI at the round limit
-  escalates, and what the change would have landed without is recorded as `not filed: the change did not land`. The
+  conflict or failed checks at the turn to land. The log keeps them for a resumed run: a round recorded with no `prior`
+  as `next.noted`, and a round whose review approved as `noted` (empty when none) and as `approved`, with the findings
+  in the change too and the commit it approved, so a run stopped at the turn to land or in the CI wait lands on resume
+  without another review while the change is still that commit. A red CI at the round limit escalates, and what the
+  change would have landed without is recorded as `not filed: the change did not land`. The
   description goes to `gh` in a file, since ten findings are past Windows' command-line limit, and is cut at GitHub's
   65,536 characters; a reused pull request gets the new round's description (if that edit fails, the landing goes on
   with the old one).
@@ -72,10 +74,11 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 - **Each review is a fresh, short session.** Reviewers never share context with the builder or with each other, which
   keeps them independent and keeps each session small.
 - **One change lands at a time, on the latest default branch.** A change the reviewers approved waits for the
-  repository's turn to land, merges in whatever landed meanwhile, and lands only if Vasara's checks pass again on
-  that merge. A conflict, or checks that fail there, is a round for the builder like any other. It holds the turn
-  through the CI wait, which has a limit (120 minutes, or `.paja/ci`'s `wait <minutes>`): CI still going at the limit
-  escalates, since another round can't unstick it, so one hung CI doesn't hold up every landing in the repository.
+  repository's turn to land, in the order the changes began to wait, merges in whatever landed meanwhile, and lands
+  only if Vasara's checks pass again on that merge. A conflict, or checks that fail there, is a round for the builder
+  like any other, and the change then waits again from the back. It holds the turn through the CI wait, which has a
+  limit (120 minutes, or `.paja/ci`'s `wait <minutes>`): CI still going at the limit escalates, since another round
+  can't unstick it, so one hung CI doesn't hold up every landing in the repository.
 
 ## Escalate, don't wait
 

@@ -50,14 +50,24 @@ fn fake_token() -> String {
     ["ghp", "ABCDEFGHIJKLMNOPQRSTuvwx"].join("_")
 }
 
+/// The `paja` binary to run, on the host: `PAJA_SBX=off`, so neither a sandbox the developer's
+/// shell names nor an `sbx` on their `PATH` is used unless a test sets `PAJA_SBX` itself; and
+/// no sandbox name or passed reason from that shell either.
+fn paja_command() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_paja"));
+    cmd.env("PAJA_SBX", "off")
+        .env_remove("PAJA_SBX_PASSED")
+        .env_remove("PAJA_SBX_NAME");
+    cmd
+}
+
 /// `paja` with extra environment variables, such as `PAJA_GH` pointing at a fake `gh`. A
 /// sandbox the developer's shell names is left out unless `vars` names one.
 fn paja_with(home: &Path, cwd: &Path, args: &[&str], vars: &[(&str, &Path)]) -> (bool, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(cwd)
         .env("PAJA_HOME", home)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-        .env_remove("PAJA_SBX")
         .envs(vars.iter().copied())
         .arg("--json")
         .args(args)
@@ -289,10 +299,7 @@ fn help_and_version_are_json_under_json() {
     let commit = version["commit"].as_str().unwrap();
     assert!(!commit.is_empty(), "{version}");
     // The text names both too.
-    let text = Command::new(env!("CARGO_BIN_EXE_paja"))
-        .arg("--version")
-        .output()
-        .unwrap();
+    let text = paja_command().arg("--version").output().unwrap();
     let text = String::from_utf8_lossy(&text.stdout);
     assert_eq!(
         text.trim(),
@@ -476,7 +483,19 @@ struct Mcp {
 
 impl Mcp {
     fn start(home: &Path, repo: &Path, env: &[(&str, &Path)]) -> Mcp {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_paja"))
+        Mcp::start_with(home, repo, env, |_| {})
+    }
+
+    /// [`Mcp::start`], with `configure` changing the server's command first.
+    fn start_with(
+        home: &Path,
+        repo: &Path,
+        env: &[(&str, &Path)],
+        configure: impl FnOnce(&mut Command),
+    ) -> Mcp {
+        let mut cmd = paja_command();
+        configure(&mut cmd);
+        let mut child = cmd
             .arg("mcp")
             .current_dir(repo)
             .env("PAJA_HOME", home)
@@ -953,7 +972,7 @@ fn a_fetch_without_the_lock_follows_main_only_away_from_what_it_holds() {
         .unwrap();
     lock.lock().unwrap();
     let run = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(&f.repo)
             .env("PAJA_HOME", &f.home)
             .env("PAJA_GH", &f.gh)
@@ -1004,7 +1023,7 @@ fn a_closed_stdout_ends_paja_with_its_exit_code_not_a_panic() {
                 "#!/bin/sh\nsleep 1\ncase \"$*\" in *nameWithOwner*) echo '{{\"nameWithOwner\": \"acme/app\"}}' ;; *) {answer} ;; esac\n"
             ),
         );
-        let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let mut run = paja_command()
             .current_dir(&repo)
             .env("PAJA_HOME", &home)
             .env("PAJA_GH", &gh)
@@ -1237,7 +1256,7 @@ fn work_waits_on_open_dependencies_until_they_close() {
     )
     .unwrap();
     paja_with(&home, &repo, &["work", "sync"], &with_gh);
-    let listed = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let listed = paja_command()
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
         .env("PAJA_GH", &gh)
@@ -1293,7 +1312,7 @@ fn work_answer_says_when_it_cannot_read_the_labels_file() {
     std::fs::write(repo.join(".paja/labels"), "needs-answer\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-q", "-m", "labels"]);
-    let answered = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let answered = paja_command()
         .args(["--json", "work", "answer", "3", "Use v2"])
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
@@ -1376,7 +1395,7 @@ fn work_answer_comments_and_requeues_and_work_file_opens_an_issue() {
         &["work", "set", "3", "escalated", "--note", "Which API?"],
     );
     // Read without --json, the item says how to answer it.
-    let shown = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let shown = paja_command()
         .args(["work", "show", "3"])
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
@@ -2101,7 +2120,7 @@ fn usage_sums_recorded_steps_per_item_and_day_and_counts_unknown_ones() {
         "gh",
         "#!/bin/sh\necho '{\"nameWithOwner\": \"acme/app\"}'\n",
     );
-    let text = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let text = paja_command()
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
         .env("PAJA_GH", &gh)
@@ -2420,6 +2439,7 @@ impl Factory {
         std::fs::write(dir.join("verdict.txt"), verdict).unwrap();
         let script = |name: &str, body: String| program(dir, name, &body);
         let d = slash(dir);
+        let token = fake_token();
         let gh = script(
             "gh",
             format!(
@@ -2431,15 +2451,18 @@ impl Factory {
                  if [ ! -f {d}/no-workflows ]; then echo 'CI	active	1'; fi ;;\n\
                  \"pr view\") if [ -f {d}/pr-open ]; then echo https://example.com/pull/1; else exit 1; fi ;;\n\
                  \"pr edit\") if [ -f {d}/edit-down ]; then echo 'HTTP 502' >&2; exit 1; fi ;;\n\
-                 \"pr merge\") if [ -f {d}/merge-refused ]; then echo 'GraphQL: Squash merges are not allowed on this repository' >&2; exit 1; fi\n\
+                 \"pr merge\") if [ -f {d}/merge-conflicts ]; then echo 'Pull request is not mergeable: the merge commit cannot be cleanly created' >&2; exit 1; fi\n\
+                 if [ -f {d}/merge-refused ]; then echo 'GraphQL: Squash merges are not allowed on this repository' >&2; exit 1; fi\n\
                  if [ -f {d}/checks-required ]; then echo 'GraphQL: Required status check \"CI\" is expected.' >&2; exit 1; fi\n\
                  if [ -f {d}/real-merge ]; then n=${{3##*/}}; b=$(cat {d}/prs/$n); rm -rf {d}/merging; git clone -q {d}/origin.git {d}/merging && cd {d}/merging \
                  && git merge -q --squash origin/$b >/dev/null && git -c user.name=t -c user.email=t@example.com commit -qm \"pull $n\" && git push -q origin HEAD:main 2>/dev/null || exit 1; fi ;;\n\
                  \"pr checks\") if [ -f {d}/ci-none ]; then : > {d}/ci-waiting; echo \"no checks reported on the 'work-5' branch\" >&2; exit 1; fi\n\
                  if [ -f {d}/ci-hold ]; then echo $$ > {d}/ci-pid; printf 'check (ubuntu-latest)\\tpending\\t0\\n'; : > {d}/ci-waiting; fi; while [ -f {d}/ci-hold ]; do sleep 0.1; done\n\
                  if [ -f {d}/ci-silent ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
-                 if [ -f {d}/ci-red-once ]; then rm {d}/ci-red-once; echo 'check (ubuntu-latest)	fail	1m	https://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
-                 \"run view\") echo 'test init_works ... FAILED: Author identity unknown' ;;\n\
+                 case \"$*\" in *--json*) if [ -f {d}/ci-red-seen ] || [ -f {d}/ci-red-always ]; then rm -f {d}/ci-red-seen; echo '[{{\"name\": \"check (ubuntu-latest)\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; else echo '[]'; fi; exit 0 ;; esac\n\
+                 if [ -f {d}/ci-red-always ]; then echo 'check (ubuntu-latest)	fail	1m	https://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi\n\
+                 if [ -f {d}/ci-red-once ]; then mv {d}/ci-red-once {d}/ci-red-seen; echo 'check (ubuntu-latest)	fail	1m	https://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
+                 \"run view\") echo 'test init_works ... FAILED: Author identity unknown'; if [ -f {d}/log-token ]; then echo \"token {token}\"; fi ;;\n\
                  \"pr create\") if [ -f {d}/gh-down ]; then echo 'HTTP 502' >&2; exit 1; fi\n\
                  if [ -f {d}/real-merge ]; then mkdir -p {d}/prs; n=$(( $(ls {d}/prs | wc -l) + 1 )); prev=; for a in \"$@\"; do [ \"$prev\" = --head ] && echo \"$a\" > {d}/prs/$n; prev=$a; done; echo https://example.com/pull/$n; exit 0; fi\n\
                  if [ -f {d}/reuse-prs ]; then touch {d}/pr-open; fi\n\
@@ -2509,7 +2532,7 @@ impl Factory {
                  if [ ! -f {d}/unhooked ] && [ -n \"$stamp\" ]; then : > \"$stamp\"; fi\n\
                  if [ -f {d}/build-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"s-1\\\", \\\"total_cost_usd\\\": 0.3}}\"; exit 1; fi\n\
                  if [ -f {d}/ask.json ]; then cat {d}/ask.json; git checkout -q -- . ; exit 0; fi\n\
-                 if [ -f {d}/ask ]; then printf '%s\\n' '{{\"is_error\": false, \"result\": \"I need a decision.\\nPAJA-QUESTION: Which API, A or B? I recommend A.\"}}'; git checkout -q -- . ; exit 0; fi\n\
+                 if [ -f {d}/ask ]; then printf '%s\\n' '{{\"is_error\": false, \"result\": \"I need a decision.\\nPAJA-QUESTION: Which API, A or B? I recommend A. Ask @bob.\"}}'; git checkout -q -- . ; exit 0; fi\n\
                  if [ -f {d}/build-limit-once ] || [ -f {d}/build-limit ]; then rm -f {d}/build-limit-once; echo '{{\"is_error\": true, \"subtype\": \"error_max_turns\", \"num_turns\": 81, \"session_id\": \"s-1\", \"total_cost_usd\": 0.1}}'; exit 1; fi\n\
                  case \"$*\" in *\"another round\"*) if [ -f {d}/lazy ]; then rm {d}/lazy; git checkout -q -- feature.txt; echo '{{\"is_error\": false, \"result\": \"done\"}}'; exit 0; fi ;; esac\n\
                  if [ -f {d}/cheat ]; then echo true > .paja/checks; git add .paja/checks; fi\n\
@@ -2555,7 +2578,7 @@ impl Factory {
 
     /// `run`, with the progress lines it wrote on stderr.
     fn run_with_stderr(&self) -> (Value, String) {
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(&self.repo)
             .env("PAJA_HOME", &self.home)
             .env("PAJA_GH", &self.gh)
@@ -2662,6 +2685,216 @@ fn run_lands_on_the_default_branch_with_an_allowed_merge_method() {
     assert!(
         log.contains("pr merge https://example.com/pull/1 --merge --delete-branch"),
         "{log}"
+    );
+}
+
+#[test]
+fn run_lands_when_github_deleted_the_branch_an_earlier_landing_pushed() {
+    // An earlier run of item 5 landed and GitHub deleted its branch, but the repository still
+    // has the remote-tracking ref. A bare lease would compare against that ref and refuse the
+    // push as stale.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+            &head,
+        ],
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let origin = f.tmp.path().join("origin.git");
+    let pushed = git_out(
+        &origin,
+        &["rev-parse", &format!("refs/heads/paja/{WORK_5}")],
+    );
+    assert_ne!(
+        pushed, head,
+        "origin's branch is still main's HEAD, so the item's commit was not pushed"
+    );
+    git(
+        &origin,
+        &["cat-file", "-e", &format!("{pushed}:feature.txt")],
+    );
+    let tracking = git_out(
+        &f.repo,
+        &["rev-parse", &format!("refs/remotes/origin/paja/{WORK_5}")],
+    );
+    assert_eq!(tracking, pushed);
+    // The log says what Paja pushed, so a later landing may push over it.
+    let log = std::fs::read_to_string(f.home.join("events.jsonl")).unwrap();
+    let recorded: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["kind"] == "run.pushed")
+        .collect();
+    assert_eq!(recorded.len(), 1, "{log}");
+    assert_eq!(recorded[0]["data"]["commit"], pushed.as_str());
+    assert_eq!(recorded[0]["data"]["number"], 5);
+}
+
+#[test]
+fn run_lands_over_its_own_earlier_push_that_this_checkout_never_tracked() {
+    // Origin has the item's branch at a commit the change builds on (an earlier round, pushed
+    // from another checkout), and this repository has no tracking ref for it.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let branch = format!("refs/heads/paja/{WORK_5}");
+    git(
+        &f.repo,
+        &["push", "-q", "origin", &format!("{head}:{branch}")],
+    );
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            "-d",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+        ],
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let origin = f.tmp.path().join("origin.git");
+    let pushed = git_out(&origin, &["rev-parse", &branch]);
+    git(
+        &origin,
+        &["cat-file", "-e", &format!("{pushed}:feature.txt")],
+    );
+}
+
+/// Origin holding the item's branch at a commit someone else pushed from another clone, one
+/// `f.repo` has never fetched. Returns that commit and the branch's refname.
+fn someone_else_pushed_the_branch(f: &Factory) -> (String, String) {
+    let origin = f.tmp.path().join("origin.git");
+    let other = f.tmp.path().join("other");
+    git(
+        f.tmp.path(),
+        &["clone", "-q", &slash(&origin), &slash(&other)],
+    );
+    std::fs::write(other.join("other.txt"), "someone else's\n").unwrap();
+    git(&other, &["add", "other.txt"]);
+    git(&other, &["commit", "-q", "-m", "someone else's commit"]);
+    let branch = format!("refs/heads/paja/{WORK_5}");
+    git(&other, &["push", "-q", "origin", &format!("HEAD:{branch}")]);
+    (git_out(&other, &["rev-parse", "HEAD"]), branch)
+}
+
+/// The run doesn't land, says why and what to do, and origin keeps `foreign`.
+fn refused_over(f: &Factory, foreign: &str, branch: &str) {
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let said = report.to_string();
+    assert!(
+        said.contains(&format!("{branch} on origin is at {foreign}"))
+            && said.contains("so Paja didn't push over it")
+            && said.contains("git push origin --delete"),
+        "{report}\n{stderr}"
+    );
+    let origin = f.tmp.path().join("origin.git");
+    assert_eq!(git_out(&origin, &["rev-parse", branch]), foreign);
+}
+
+#[test]
+fn run_does_not_overwrite_a_branch_someone_else_moved_on_github() {
+    // The tracking ref is at another commit: Paja doesn't push over a commit it neither builds
+    // on nor pushed.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let (foreign, branch) = someone_else_pushed_the_branch(&f);
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+            &head,
+        ],
+    );
+    refused_over(&f, &foreign, &branch);
+}
+
+#[test]
+fn run_does_not_overwrite_someone_else_s_branch_after_a_fetch_moved_the_tracking_ref() {
+    // A `git fetch` (the one the error advises, say) moved the tracking ref to the other commit:
+    // a bare lease would now push over it, so the tracking ref isn't what decides.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let (foreign, branch) = someone_else_pushed_the_branch(&f);
+    git(&f.repo, &["fetch", "-q", "origin"]);
+    assert_eq!(
+        git_out(
+            &f.repo,
+            &["rev-parse", &format!("refs/remotes/origin/paja/{WORK_5}")]
+        ),
+        foreign
+    );
+    refused_over(&f, &foreign, &branch);
+}
+
+#[test]
+fn run_lands_over_a_commit_it_pushed_itself_that_the_change_no_longer_holds() {
+    // An earlier landing of item 5 pushed a commit that a later round rewrote away (the log's
+    // `run.pushed`), and the tracking ref is elsewhere: Paja pushes over its own commit.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    std::fs::write(f.repo.join("draft.txt"), "an earlier round\n").unwrap();
+    git(&f.repo, &["add", "draft.txt"]);
+    git(&f.repo, &["commit", "-q", "-m", "an earlier round"]);
+    let earlier = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    git(&f.repo, &["reset", "-q", "--hard", &head]);
+    let branch = format!("refs/heads/paja/{WORK_5}");
+    git(
+        &f.repo,
+        &["push", "-q", "origin", &format!("{earlier}:{branch}")],
+    );
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+            &head,
+        ],
+    );
+    std::fs::create_dir_all(&f.home).unwrap();
+    std::fs::write(
+        f.home.join("events.jsonl"),
+        format!(
+            r#"{{"v":1,"seq":1,"ts_ms":1,"kind":"run.pushed","data":{{"repo":"acme/app","number":5,"commit":"{earlier}"}}}}"#
+        ) + "\n",
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let origin = f.tmp.path().join("origin.git");
+    let pushed = git_out(&origin, &["rev-parse", &branch]);
+    assert_ne!(pushed, earlier);
+    git(
+        &origin,
+        &["cat-file", "-e", &format!("{pushed}:feature.txt")],
+    );
+}
+
+#[test]
+fn a_push_origin_refuses_for_another_reason_says_to_check_the_push_not_to_delete() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let hooks = f.tmp.path().join("origin.git").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\necho 'pushes are closed' >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let said = report.to_string();
+    assert!(
+        said.contains(&format!(
+            "pushing refs/heads/paja/{WORK_5} to origin failed"
+        )) && said.contains("pushes are closed")
+            && !said.contains("--delete"),
+        "{report}\n{stderr}"
     );
 }
 
@@ -2993,7 +3226,7 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
                  \"workflow list\") echo 'CI\tactive\t1' ;;\nesac\n"
             ),
         );
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(&repo)
             .env("PAJA_HOME", &home)
             .env("PAJA_GH", &gh)
@@ -3112,7 +3345,7 @@ fn the_default_branch_github_names_is_read_without_origin_head_or_main() {
             slash(tmp.path().join("gh.log").as_path())
         ),
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
         .env("PAJA_GH", &gh)
@@ -3178,7 +3411,7 @@ fn doctor_reads_a_default_branch_that_is_not_main() {
          \"label list\") echo '[{\"name\": \"game\"}]' ;;\n\
          \"workflow list\") echo 'CI\tactive\t1' ;;\nesac\n",
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
         .env("PAJA_GH", &gh)
@@ -3221,7 +3454,7 @@ fn doctor_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let run = |json: bool| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_paja"));
+        let mut cmd = paja_command();
         cmd.current_dir(tmp.path())
             .env("PAJA_HOME", &home)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST);
@@ -3253,7 +3486,7 @@ fn doctor_checks_that_the_sandbox_program_works() {
         "#!/bin/sh\necho 'sbx: daemon not running' >&2\nexit 3\n",
     );
     let sandbox = |sbx: &Path| -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(tmp.path())
             .env("PAJA_HOME", &home)
             .env("PAJA_SBX", sbx)
@@ -3290,6 +3523,103 @@ fn doctor_checks_that_the_sandbox_program_works() {
 }
 
 #[test]
+fn doctor_says_which_backend_agents_run_in_and_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let (good, bad) = (tmp.path().join("good"), tmp.path().join("bad"));
+    for dir in [&good, &bad] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    program(&good, "sbx", "#!/bin/sh\necho 'sbx 0.9'\n");
+    program(
+        &bad,
+        "sbx",
+        "#!/bin/sh\n[ \"$1\" = version ] && exit 0\necho 'cannot connect to the Docker daemon' >&2\nexit 1\n",
+    );
+    // `PAJA_SBX` as `var` says (`None`: unset), with `bin` first on a PATH holding no other `sbx`.
+    let sandbox = |bin: Option<&Path>, var: Option<&str>| -> Value {
+        let mut cmd = paja_command();
+        match var {
+            Some(value) => cmd.env("PAJA_SBX", value),
+            None => cmd.env_remove("PAJA_SBX"),
+        };
+        let output = cmd
+            .current_dir(tmp.path())
+            .env("PAJA_HOME", &home)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .env("PATH", path_without_sbx(bin))
+            .args(["--json", "doctor"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let check = report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "sandbox")
+            .unwrap_or_else(|| panic!("no sandbox check in {report}"))
+            .clone();
+        assert!(
+            !check.to_string().contains("   "),
+            "a run of spaces in {check}"
+        );
+        check
+    };
+    let detected = sandbox(Some(&good), None);
+    assert_eq!(detected["status"], "ok", "{detected}");
+    assert!(
+        detected["detail"]
+            .as_str()
+            .unwrap()
+            .contains("found on PATH"),
+        "{detected}"
+    );
+
+    let broken = sandbox(Some(&bad), None);
+    assert_eq!(broken["status"], "failed", "{broken}");
+    let detail = broken["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("found on PATH") && detail.contains("cannot connect to the Docker daemon"),
+        "{broken}"
+    );
+    let fix = broken["fix"].as_str().unwrap();
+    for part in [
+        "Docker Desktop",
+        "exec -it paja claude",
+        "/login",
+        "PAJA_SBX=off",
+    ] {
+        assert!(fix.contains(part), "missing {part:?} in {broken}");
+    }
+    assert!(
+        !detail.contains("Docker Desktop"),
+        "the fix is in `fix`, not twice: {broken}"
+    );
+
+    // `off` is a warning, and the `sbx` on PATH is not asked.
+    let off = sandbox(Some(&bad), Some("off"));
+    assert_eq!(off["status"], "warning", "{off}");
+    assert!(
+        off["detail"].as_str().unwrap().contains("PAJA_SBX is off"),
+        "{off}"
+    );
+
+    let none = sandbox(None, None);
+    assert_eq!(none["status"], "warning", "{none}");
+    assert!(
+        none["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no `sbx` on PATH"),
+        "{none}"
+    );
+    assert!(
+        none["fix"].as_str().unwrap().contains("install `sbx`"),
+        "{none}"
+    );
+}
+
+#[test]
 fn doctor_warns_of_an_environment_left_by_a_closed_item() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
@@ -3311,7 +3641,7 @@ fn doctor_warns_of_an_environment_left_by_a_closed_item() {
         r#"{"v":1,"seq":7,"ts_ms":1,"kind":"work.closed","data":{"repo":"acme/app","number":5}}"#.to_string(),
     ];
     std::fs::write(home.join("events.jsonl"), events.join("\n") + "\n").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(tmp.path())
         .env("PAJA_HOME", &home)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
@@ -3549,7 +3879,7 @@ fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
     // Every sync tries again: with the run gone and the draft cleared, 9 and 6 go. The text
     // output says what was freed and kept.
     std::fs::remove_file(dirty.join("draft.txt")).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&repo)
         .env("PAJA_HOME", &home)
         .env("PAJA_GH", &gh)
@@ -3729,7 +4059,7 @@ fn doctor_warns_when_claude_code_is_out_of_date() {
     let current = tmp.path().join("current.txt");
     std::fs::write(&current, "2.0.0\n").unwrap();
     let claude_check = |source: &Path| -> Value {
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(tmp.path())
             .env("PAJA_HOME", &home)
             .env("PAJA_CLAUDE", &claude)
@@ -3818,14 +4148,13 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
     let latest = tmp.path().join("latest.txt");
     std::fs::write(&latest, "2.0.0\n").unwrap();
     let doctor = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(&repo)
             .env("PAJA_HOME", &home)
             .env("PAJA_GH", &gh)
             .env("PAJA_CLAUDE", &claude)
             // Not the network: a file that says the installed version is the latest.
             .env("PAJA_CLAUDE_LATEST", &latest)
-            .env_remove("PAJA_SBX")
             .args(["--json", "doctor"])
             .output()
             .unwrap();
@@ -3943,8 +4272,9 @@ fn a_round_that_errors_still_records_what_it_spent() {
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     let detail = round["detail"].as_str().unwrap();
     assert!(!detail.is_empty(), "{round}");
+    let prefix: String = detail.chars().take(40).collect();
     assert!(
-        report["question"].as_str().unwrap().contains(&detail[..40]),
+        report["question"].as_str().unwrap().contains(&prefix),
         "{report}"
     );
     let steps = round["steps"].as_array().unwrap();
@@ -3994,7 +4324,7 @@ fn a_run_resumes_an_item_an_interrupted_run_left_active() {
         ("PAJA_GH", f.gh.as_path()),
         ("PAJA_CLAUDE", f.claude.as_path()),
     ];
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .envs(vars.iter().copied())
@@ -4020,7 +4350,7 @@ fn a_run_resumes_an_item_an_interrupted_run_left_active() {
     assert_eq!(item["status"], "active", "{item}");
 
     // The next run picks the same item up again, in the same environment, and says so.
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .envs(vars.iter().copied())
@@ -4034,6 +4364,55 @@ fn a_run_resumes_an_item_an_interrupted_run_left_active() {
     assert!(stderr.contains("resuming #5"), "{stderr}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["status"], "landed", "{item}");
+}
+
+#[test]
+fn a_run_holds_the_repository_marker_for_its_whole_life() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("hang"), "").unwrap();
+    let home = paja::home::Home::at(&f.home).unwrap();
+    assert!(!home.repo_run_held("acme/app").unwrap());
+    let mut run = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .args(["--json", "run"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while !dir.join("hanging").exists() {
+        if let Some(status) = run.try_wait().unwrap() {
+            panic!("`paja run` exited ({status}) before its builder started");
+        }
+        if started.elapsed().as_secs() >= 300 {
+            let _ = run.kill();
+            let _ = run.wait();
+            panic!("the builder never started");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(
+        home.repo_run_held("acme/app").unwrap(),
+        "held while it runs"
+    );
+    assert!(!home.repo_run_held("acme/other").unwrap());
+    run.kill().unwrap();
+    run.wait().unwrap();
+    // Let the orphaned fake agent end, so it holds nothing (and no output pipe) open.
+    std::fs::remove_file(dir.join("hang")).unwrap();
+    let started = std::time::Instant::now();
+    while home.repo_run_held("acme/app").unwrap() {
+        assert!(
+            started.elapsed().as_secs() < 30,
+            "the marker stayed held after the process was gone"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -4051,7 +4430,7 @@ fn rounds_spent_count_toward_the_cap_when_the_environment_is_lost() {
     assert!(ok);
     git(&f.repo, &["branch", "-D", &format!("paja/{env}")]);
     std::fs::write(dir.join("verdict.txt"), "land").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4085,7 +4464,7 @@ fn rounds_spent_count_toward_the_cap_when_the_environment_is_lost() {
 fn interrupt_run(f: &Factory, marker: &str) {
     let dir = f.tmp.path();
     let _ = std::fs::remove_file(dir.join(marker));
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4176,7 +4555,7 @@ fn slow_run(f: &Factory) -> std::process::Child {
     use std::os::unix::process::CommandExt;
     let dir = f.tmp.path();
     std::fs::write(dir.join("slow"), "").unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let child = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4278,7 +4657,7 @@ fn a_stop_line_on_stdin_lets_the_step_finish_like_the_first_ctrl_c() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     std::fs::write(dir.join("slow"), "").unwrap();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4329,7 +4708,7 @@ fn stop_now_on_stdin_stops_at_once_and_ends_the_agent() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     std::fs::write(dir.join("slow"), "").unwrap();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4426,7 +4805,7 @@ fn the_first_ctrl_c_lets_the_step_finish_and_the_next_run_resumes() {
     assert_eq!(rounds.len(), 1, "{log}");
     assert_eq!(rounds[0]["data"]["verdict"], "stopped", "{log}");
 
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4518,7 +4897,7 @@ fn an_interrupted_builder_session_is_resumed_by_the_next_run() {
         ("PAJA_GH", f.gh.as_path()),
         ("PAJA_CLAUDE", f.claude.as_path()),
     ];
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .envs(vars.iter().copied())
@@ -4676,7 +5055,7 @@ fn a_landing_pass_says_once_that_the_checks_passed() {
     // A pass that lands an item says once that the checks passed, before its reviewers.
     let f = Factory::new("true\n", "land");
     f.on_main(".paja/high-risk", "feature.txt\n");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -4705,7 +5084,7 @@ fn first_wait_of_every(f: &Factory) -> (String, bool, Value) {
 /// [`first_wait_of_every`] with more environment variables.
 fn first_wait_of_every_with(f: &Factory, vars: &[(&str, &Path)]) -> (String, bool, Value) {
     use std::io::{BufRead, BufReader};
-    let mut every = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut every = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -5128,10 +5507,11 @@ fn review_prompts(f: &Factory) -> Vec<String> {
         .collect()
 }
 
-/// A run stopped in the CI wait after its review approved resumes with that review's outside
-/// findings: the approved round's `run.round` keeps them, and the review run again hears them.
+/// A run stopped in the CI wait after its review approved resumes straight to landing: the
+/// approved round's `run.round` keeps the review's findings, so the review isn't run again, the
+/// build and the checks aren't either, and the findings are still listed once.
 #[test]
-fn outside_findings_survive_a_run_stopped_after_its_review_approved() {
+fn a_run_stopped_after_its_review_approved_lands_on_resume_without_reviewing_again() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     f.reviewer_finds(
@@ -5150,16 +5530,177 @@ fn outside_findings_survive_a_run_stopped_after_its_review_approved() {
         approved["data"]["noted"][0]["finding"], "The parser drops a line",
         "{approved}"
     );
+    assert_eq!(
+        approved["data"]["approved"]["findings"][0]["finding"], "The parser drops a line",
+        "{approved}"
+    );
+    assert_eq!(review_prompts(&f).len(), 1);
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
-    let reviews = review_prompts(&f);
-    let last = reviews.last().unwrap_or_else(|| panic!("{stderr}"));
-    assert!(reviews.len() >= 2, "{stderr}");
     assert!(
-        last.contains("noted these findings outside the change")
-            && last.contains("The parser drops a line"),
-        "{last}"
+        stderr.contains("resuming #5 in round 1: the review approved "),
+        "{stderr}"
     );
+    assert!(
+        stderr.contains("the review already approved this change; skipping it"),
+        "{stderr}"
+    );
+    assert_eq!(review_prompts(&f).len(), 1, "reviewed again\n{stderr}");
+    assert_eq!(builds(&f), 1, "built again\n{stderr}");
+    let left: Vec<Value> = events_of(&f, "run.follow_up");
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0]["data"]["error"], "not filed: outside the change");
+    let log = f.gh_log();
+    let last = log.rfind("pr create").expect(&log);
+    assert_eq!(
+        log[last..].matches("The parser drops a line").count(),
+        1,
+        "{log}"
+    );
+}
+
+/// A change approved before the run stopped is still checked and reviewed again on resume when
+/// its worktree changed since: the approval holds only for the commit it approved.
+#[test]
+fn an_approval_does_not_carry_to_a_worktree_changed_since() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("ci-hold"), "").unwrap();
+    interrupt_run(&f, "ci-waiting");
+    std::fs::remove_file(dir.join("ci-hold")).unwrap();
+    let env = f
+        .home
+        .join("envs")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    // Committed, so Paja has nothing left over to commit (CI has no git identity).
+    std::fs::write(env.join("stray.txt"), "changed").unwrap();
+    git(&env, &["add", "stray.txt"]);
+    git(&env, &["commit", "-q", "-m", "stray"]);
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(!stderr.contains("the review approved"), "{stderr}");
+    assert!(!stderr.contains("the review already approved"), "{stderr}");
+    assert_eq!(review_prompts(&f).len(), 2, "{stderr}");
+}
+
+/// The approval names the commit it approved: a rebuild after it, checked and then stopped in
+/// its own review, is reviewed when the run resumes again, not landed on the old approval.
+#[test]
+fn an_approval_does_not_carry_to_a_rebuild_stopped_in_its_review() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("ci-hold"), "").unwrap();
+    interrupt_run(&f, "ci-waiting");
+    std::fs::remove_file(dir.join("ci-hold")).unwrap();
+    let env = f
+        .home
+        .join("envs")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    // Committed, so Paja has nothing left over to commit (CI has no git identity).
+    std::fs::write(env.join("stray.txt"), "changed").unwrap();
+    git(&env, &["add", "stray.txt"]);
+    git(&env, &["commit", "-q", "-m", "stray"]);
+    std::fs::write(dir.join("review-hang"), "").unwrap();
+    interrupt_run(&f, "review-hanging");
+    std::fs::remove_file(dir.join("review-hang")).unwrap();
+    let before = review_prompts(&f).len();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(!stderr.contains("the review already approved"), "{stderr}");
+    assert_eq!(review_prompts(&f).len(), before + 1, "{stderr}");
+}
+
+/// The default branch moved while an approved change was stopped: the resumed run merges it in
+/// and runs the checks again, as at the turn to land, and lands without another review.
+#[test]
+fn an_approved_change_resumed_after_main_moved_is_checked_again_not_reviewed() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("ci-hold"), "").unwrap();
+    interrupt_run(&f, "ci-waiting");
+    std::fs::remove_file(dir.join("ci-hold")).unwrap();
+    f.on_main("other.txt", "elsewhere\n");
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(
+        stderr.contains("moved on; merged it into the branch"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("checks already passed"), "{stderr}");
+    assert!(
+        stderr.contains("the review already approved this change; skipping it"),
+        "{stderr}"
+    );
+    assert_eq!(review_prompts(&f).len(), 1, "{stderr}");
+    let checked = events_of(&f, "run.checked");
+    let last = checked.last().unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(last["data"]["landing"], true, "{last}");
+}
+
+/// When the checks fail with the moved default branch merged in, the approval is gone: the
+/// builder is told main moved on after the review, and the fix is reviewed in full.
+#[test]
+fn an_approved_change_whose_checks_fail_after_main_moved_goes_back_and_is_reviewed() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("ci-hold"), "").unwrap();
+    interrupt_run(&f, "ci-waiting");
+    std::fs::remove_file(dir.join("ci-hold")).unwrap();
+    let block = dir.join("block");
+    std::fs::write(&block, "").unwrap();
+    // Fails once, then passes.
+    let b = slash(&block);
+    f.on_main(
+        ".paja/checks",
+        &format!("test ! -f {b} || {{ rm {b}; false; }}\n"),
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let rounds = events_of(&f, "run.round");
+    let failed = rounds
+        .iter()
+        .find(|r| r["data"]["verdict"] == "checks_failed")
+        .unwrap_or_else(|| panic!("{rounds:?}\n{stderr}"));
+    let feedback = failed["data"]["next"]["feedback"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(feedback.contains("moved on after the review"), "{feedback}");
+    assert!(failed["data"]["next"]["prior"].is_null(), "{failed}");
+    assert_eq!(review_prompts(&f).len(), 2, "{stderr}");
+    assert!(
+        !stderr.contains("the review already approved this change; skipping it"),
+        "{stderr}"
+    );
+}
+
+/// An approval holds for as many reviewers as gave it: a change that `.paja/high-risk` on the
+/// default branch makes high risk while it was stopped is reviewed again, by two.
+#[test]
+fn an_approval_by_one_reviewer_does_not_land_a_change_now_high_risk() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("ci-hold"), "").unwrap();
+    interrupt_run(&f, "ci-waiting");
+    std::fs::remove_file(dir.join("ci-hold")).unwrap();
+    assert_eq!(review_prompts(&f).len(), 1);
+    f.on_main(".paja/high-risk", "feature.txt\n");
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(
+        stderr.contains("the change is high risk now and needs 2 reviewers, but 1 approved it"),
+        "{stderr}"
+    );
+    assert_eq!(review_prompts(&f).len(), 3, "{stderr}");
 }
 
 /// A run stopped in the round after a conflict at the turn to land resumes with the outside
@@ -5497,12 +6038,11 @@ fn run_once_lands_one_of_two_items_and_says_what_it_will_do_without_asking() {
     )
     .unwrap();
     // Stdin is not a terminal here, so the run must not wait for an answer.
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
         .env("PAJA_CLAUDE", &f.claude)
-        .env_remove("PAJA_SBX")
         .args(["--json", "run", "--once"])
         .stdin(std::process::Stdio::null())
         .output()
@@ -5530,12 +6070,11 @@ fn run_once_lands_one_of_two_items_and_says_what_it_will_do_without_asking() {
 /// `paja --json run <args>` on the factory's checkout with no terminal, and `answer` standing in
 /// for the person (debug builds only): its stdout as JSON and its stderr.
 fn run_args(f: &Factory, args: &[&str], answer: Option<&str>) -> (bool, Value, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_paja"));
+    let mut cmd = paja_command();
     cmd.current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
         .env("PAJA_CLAUDE", &f.claude)
-        .env_remove("PAJA_SBX")
         .args(["--json", "run"])
         .args(args)
         .stdin(std::process::Stdio::null());
@@ -5594,12 +6133,11 @@ fn run_item_says_when_it_skips_an_item_left_active() {
     two_items(&f);
     let dir = f.tmp.path();
     std::fs::write(dir.join("hang"), "").unwrap();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
         .env("PAJA_CLAUDE", &f.claude)
-        .env_remove("PAJA_SBX")
         .args(["--json", "run"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -5653,7 +6191,7 @@ fn declining_the_confirmation_leaves_the_queue_as_it_was() {
 #[test]
 fn yes_with_every_is_refused() {
     let f = Factory::new("true\n", "land");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .args(["--json", "run", "--every", "1", "--yes"])
@@ -5671,7 +6209,7 @@ fn yes_with_every_is_refused() {
 fn run_says_what_it_is_doing_on_stderr() {
     // Building takes minutes; a silent run reads as a broken one. Stdout stays one JSON value.
     let f = Factory::new("true\n", "land");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -5699,7 +6237,7 @@ fn run_says_what_it_is_doing_on_stderr() {
 #[test]
 fn run_says_when_it_needs_a_decision() {
     let f = Factory::new("true\n", "escalate");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -5862,7 +6400,7 @@ fn runs_starting_together_send_a_skipped_role_notice_once() {
         ),
     );
     let start = || {
-        Command::new(env!("CARGO_BIN_EXE_paja"))
+        paja_command()
             .current_dir(&f.repo)
             .env("PAJA_HOME", &f.home)
             .env("PAJA_GH", &f.gh)
@@ -5975,7 +6513,7 @@ fn an_escalation_and_its_answer_finish_when_every_label_call_fails() {
     assert_eq!(notices.lines().count(), 1, "{notices}");
     // Taking the label off fails too, and the answer is still recorded and the item queued.
     std::fs::write(f.tmp.path().join("label-down"), "").unwrap();
-    let answer = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let answer = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -6065,7 +6603,7 @@ fn the_arbiter_answers_a_reviewer_escalation_and_the_item_is_queued_again() {
     assert!(events_of(&f, "notify.sent").is_empty());
     assert!(events_of(&f, "run.escalated").is_empty());
     // The text view says who answered, and a person may override it.
-    let shown = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let shown = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -6506,7 +7044,7 @@ fn an_escalated_issue_is_labelled_until_it_is_answered() {
         &[("PAJA_GH", f.gh.as_path())],
     );
     assert!(ok, "{synced}");
-    let listed = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let listed = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -6571,7 +7109,7 @@ fn a_failed_pass_of_run_every_reaches_the_notifier() {
 fn a_push_url_that_is_not_a_url_is_recorded_and_the_run_carries_on() {
     let f = Factory::new("true\n", "escalate");
     f.on_main(".paja/notify", "# where notices go\nntfy.example/paja\n");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -6598,7 +7136,7 @@ fn a_push_url_that_is_not_a_url_is_recorded_and_the_run_carries_on() {
 #[test]
 fn a_plain_http_push_url_to_another_machine_is_refused() {
     let f = Factory::new("true\n", "escalate");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -6621,7 +7159,7 @@ fn a_plain_http_push_url_to_another_machine_is_refused() {
 #[test]
 fn run_text_says_how_to_answer_an_escalation() {
     let f = Factory::new("true\n", "escalate");
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -6658,6 +7196,17 @@ fn the_builder_can_ask_for_a_decision() {
     let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap();
     assert!(gh.contains("issue comment 5"), "{gh}");
     assert!(gh.contains("Which API, A or B?"), "{gh}");
+    // The comment never mentions anyone: the `@` is broken.
+    assert!(gh.contains("@\u{200b}bob"), "{gh}");
+    assert!(!gh.contains("@bob"), "{gh}");
+    let (_, log) = paja(&f.home, &f.repo, &["log"]);
+    let round = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "run.round")
+        .unwrap_or_else(|| panic!("no round recorded: {log}"));
+    assert_eq!(round["data"]["verdict"], "question", "{round}");
     let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
     // The arbiter reads the question; no reviewer runs.
     assert!(
@@ -7027,7 +7576,7 @@ fn env_create_refuses_the_names_paja_gives_its_own_environments() {
     let tmp = tempfile::tempdir().unwrap();
     let (home, repo) = (tmp.path().join("home"), tmp.path().join("repo"));
     init_repo(&repo);
-    let paja_names = ["triage", "work-5"]
+    let paja_names = ["triage", "work-5", "plan-5"]
         .map(|what| paja::jono::env_name_for("acme/app", what))
         .into_iter()
         .chain(["work-5".to_string(), "plan-5".to_string()]);
@@ -7355,7 +7904,7 @@ fn a_duplicate_note_that_fails_is_reported_and_tried_again_next_pass() {
     )
     .unwrap();
     let vars = triage_vars(&dir);
-    let text = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let text = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
@@ -8229,7 +8778,7 @@ fn freeing_takes_the_label_off_even_when_a_claim_comment_cannot_be_deleted() {
     // Another account wrote the claim comment, so GitHub refuses to delete it.
     f.claimed_by_other(true, "2999-01-01T00:00:00Z");
     std::fs::write(f.tmp.path().join("delete-refused"), "").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -8366,7 +8915,7 @@ fn a_resume_that_fails_starts_a_fresh_session() {
     let f = Factory::new("true\n", "changes");
     std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
     std::fs::write(f.tmp.path().join("resume-fails"), "").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -8637,7 +9186,7 @@ fn doctor_warns_while_no_step_reports_a_usage_window() {
         ),
     );
     let window = |f: &Factory| {
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(&f.repo)
             .env("PAJA_HOME", &f.home)
             .env("PAJA_GH", &f.gh)
@@ -8868,7 +9417,7 @@ fn run_every_waits_for_the_reset_instead_of_polling() {
     std::fs::write(f.tmp.path().join("build-429"), "").unwrap();
     std::fs::write(f.tmp.path().join("reset-at"), resets.to_string()).unwrap();
     let started = std::time::Instant::now();
-    let mut every = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut every = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -8937,7 +9486,7 @@ fn a_builder_without_a_session_gets_a_fresh_one_next_round() {
     let f = Factory::new("true\n", "changes");
     std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
     std::fs::write(f.tmp.path().join("no-session"), "").unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let output = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -9352,7 +9901,7 @@ fn the_builder_may_run_what_paja_commands_lists_and_nothing_else() {
 #[test]
 fn a_hook_without_mestaris_list_blocks_everything() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut child = paja_command()
         .args(["hook", "--root"])
         .arg(tmp.path())
         .arg("--home")
@@ -9742,6 +10291,161 @@ fn agents_outside_the_sandbox_run_in_auto_mode_too() {
     }
 }
 
+/// This test process's `PATH` with every folder that holds an `sbx` left out, and `first`, when
+/// given, in front: no `sbx` but a test's own is found. A folder left out that also holds `git`
+/// would take git with it, so that stops the test with what to do.
+fn path_without_sbx(first: Option<&Path>) -> std::ffi::OsString {
+    let (sbx, git) = if cfg!(windows) {
+        ("sbx.exe", "git.exe")
+    } else {
+        ("sbx", "git")
+    };
+    let host = std::env::var_os("PATH").unwrap_or_default();
+    let kept = std::env::split_paths(&host).filter(|dir| {
+        let has_sbx = dir.join(sbx).exists();
+        assert!(
+            !(has_sbx && dir.join(git).exists()),
+            "{} holds both `sbx` and `git`, so this test can't hide that `sbx`; install `sbx` \
+             in a folder of its own on PATH",
+            dir.display()
+        );
+        !has_sbx
+    });
+    std::env::join_paths(first.map(Path::to_path_buf).into_iter().chain(kept)).unwrap()
+}
+
+/// `paja run` as a person runs it, with `PAJA_SBX` as `sbx_var` says (`None`: unset) and `bin`,
+/// when given, first on a `PATH` that otherwise holds no `sbx`. Returns the report and stderr.
+fn run_choosing_sandbox(f: &Factory, bin: Option<&Path>, sbx_var: Option<&str>) -> (Value, String) {
+    let mut cmd = paja_command();
+    match sbx_var {
+        Some(value) => cmd.env("PAJA_SBX", value),
+        None => cmd.env_remove("PAJA_SBX"),
+    };
+    let output = cmd
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PATH", path_without_sbx(bin))
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report = serde_json::from_slice(&output.stdout).unwrap();
+    (report, String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+/// The backend the log's first `run.started` names, and why.
+fn started_backend(f: &Factory) -> (Value, Value) {
+    let started = events_of(f, "run.started");
+    let data = &started[0]["data"];
+    (data["backend"].clone(), data["backend_why"].clone())
+}
+
+#[test]
+fn an_sbx_on_path_is_used_without_paja_sbx() {
+    let f = Factory::new("true\n", "land");
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake_sbx(&bin);
+    let (report, stderr) = run_choosing_sandbox(&f, Some(&bin), None);
+    assert_eq!(report["outcome"], "landed", "{report} {stderr}");
+    assert_eq!(report["sandbox"], true, "{report}");
+    assert!(stderr.contains("found on PATH"), "{stderr}");
+    assert!(stderr.contains("PAJA_SBX=off"), "{stderr}");
+    let log = std::fs::read_to_string(bin.join("sbx.log")).unwrap();
+    // Probed first, then created and used.
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines[..2], ["version", "ls"], "{log}");
+    assert!(log.contains("create --name paja claude"), "{log}");
+    assert!(log.contains("--output-format stream-json"), "{log}");
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("sandbox"), Value::from("detected"))
+    );
+}
+
+#[test]
+fn without_an_sbx_agents_run_on_the_host_and_say_why() {
+    let f = Factory::new("true\n", "land");
+    let (report, stderr) = run_choosing_sandbox(&f, None, None);
+    assert_eq!(report["outcome"], "landed", "{report} {stderr}");
+    assert_eq!(report["sandbox"], false, "{report}");
+    assert!(stderr.contains("no `sbx` on PATH"), "{stderr}");
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("host"), Value::from("not_found"))
+    );
+}
+
+#[test]
+fn an_sbx_on_path_that_does_not_work_stops_the_run_and_names_the_fix() {
+    let f = Factory::new("true\n", "land");
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let d = slash(&bin);
+    program(
+        &bin,
+        "sbx",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> {d}/sbx.log\n\
+             case \"$1\" in\nversion) exit 0 ;;\n\
+             *) echo 'cannot connect to the Docker daemon' >&2; exit 1 ;;\nesac\n"
+        ),
+    );
+    let (report, stderr) = run_choosing_sandbox(&f, Some(&bin), None);
+    let error = report["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{report}"));
+    for part in [
+        " ls` failed: cannot connect",
+        "cannot connect to the Docker daemon",
+        "Docker Desktop",
+        "/login",
+        "PAJA_SBX=off",
+    ] {
+        assert!(error.contains(part), "missing {part:?} in {error}");
+    }
+    // Fail closed: nothing was created, no agent ran, and the item was not taken.
+    let log = std::fs::read_to_string(bin.join("sbx.log")).unwrap();
+    assert!(!log.contains("create"), "{log}");
+    assert!(!f.tmp.path().join("claude-args.log").exists(), "{stderr}");
+    assert!(events_of(&f, "run.started").is_empty());
+}
+
+#[test]
+fn paja_sbx_off_runs_on_the_host_without_asking_sbx() {
+    let f = Factory::new("true\n", "land");
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake_sbx(&bin);
+    let (report, stderr) = run_choosing_sandbox(&f, Some(&bin), Some("off"));
+    assert_eq!(report["outcome"], "landed", "{report} {stderr}");
+    assert_eq!(report["sandbox"], false, "{report}");
+    assert!(stderr.contains("PAJA_SBX is off"), "{stderr}");
+    assert!(!bin.join("sbx.log").exists(), "the `sbx` on PATH was run");
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("host"), Value::from("off"))
+    );
+}
+
+#[test]
+fn paja_sbx_naming_a_program_uses_it_and_records_why() {
+    let f = Factory::new("true\n", "land");
+    let sbx = fake_sbx(f.tmp.path());
+    let (report, stderr) = run_choosing_sandbox(&f, None, Some(sbx.to_str().unwrap()));
+    assert_eq!(report["outcome"], "landed", "{report} {stderr}");
+    assert!(stderr.contains("with PAJA_SBX="), "{stderr}");
+    // A program the person names is not probed with `version` and `ls` first.
+    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
+    assert_ne!(log.lines().next(), Some("version"), "{log}");
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("sandbox"), Value::from("set"))
+    );
+}
+
 /// A fake `sbx` for the setup tests: like [`fake_sbx`], but it never touches the host's packages
 /// (the root step is a no-op), "installs Rust" by creating `rust-installed` (which `cc --version`
 /// needs), and keeps the sandbox's home, where Paja records the setup hash, in `home/`.
@@ -10051,7 +10755,7 @@ fn hook(input: &str) -> (Option<i32>, String) {
 fn hook_with(args: &[&str], input: &str) -> (Option<i32>, String) {
     use std::io::Write;
     use std::process::Stdio;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut child = paja_command()
         .arg("hook")
         .args(args)
         .stdin(Stdio::piped())
@@ -10914,6 +11618,22 @@ fn a_merge_the_builder_leaves_unfinished_stays_in_progress_for_the_next_round() 
         .find(|c| c.contains("isn't finished: these files still have conflicts: feature.txt"))
         .unwrap_or_else(|| panic!("{calls:#?}"));
     assert!(fix.contains("finish the merge"), "{fix}");
+    // Paja started the merge again, so the files hold markers for the builder.
+    assert!(fix.contains("started the merge again"), "{fix}");
+}
+
+#[test]
+fn a_gh_failure_after_main_moved_escalates_instead_of_costing_a_round() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("ci-silent"), "").unwrap();
+    f.main_moves("other.txt", "elsewhere");
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    assert_eq!(report["rounds"], 1, "{report}");
+    assert!(
+        !stderr.contains("CI failed; sending the failure back to the builder"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -11013,6 +11733,33 @@ fn red_ci_goes_back_to_the_builder_with_the_failed_log() {
         "{}",
         f.gh_log()
     );
+}
+
+#[test]
+fn red_ci_on_the_last_round_escalates_redacted_and_names_the_reason() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("ci-red-always"), "").unwrap();
+    std::fs::write(f.tmp.path().join("log-token"), "").unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    assert_eq!(report["rounds"], 5, "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("CI still failed"), "{question}");
+    assert!(!question.contains(&fake_token()), "{question}");
+    let log = f.gh_log();
+    assert!(log.contains("CI still failed"), "{log}");
+    assert!(!log.contains(&fake_token()), "{log}");
+}
+
+#[test]
+fn a_merge_that_conflicts_at_landing_escalates() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("merge-conflicts"), "").unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("no longer merges"), "{question}");
+    assert!(f.gh_log().contains("issue comment 5"), "{}", f.gh_log());
 }
 
 #[test]
@@ -11633,7 +12380,7 @@ fn ci_that_never_reports_escalates_instead_of_spending_a_round() {
 /// `paja run` in the factory's checkout with `vars` set, its stdout and stderr read, ended
 /// and failed past five minutes.
 fn run_with_vars(f: &Factory, vars: &[(&str, &str)], args: &[&str]) -> (Value, String) {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_paja"));
+    let mut cmd = paja_command();
     cmd.current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -11815,7 +12562,7 @@ fn stop_now_in_the_ci_wait(flag: &str) {
         true,
     );
     std::fs::write(dir.join(flag), "").unwrap();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let mut run = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -11866,7 +12613,7 @@ fn doctor_reads_a_ci_wait_as_run_does() {
     let f = Factory::new("test -f feature.txt\n", "land");
     let ci = |text: &str| {
         f.on_main(".paja/ci", text);
-        let output = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let output = paja_command()
             .current_dir(&f.repo)
             .env("PAJA_HOME", &f.home)
             .env("PAJA_GH", &f.gh)
@@ -12053,13 +12800,23 @@ fn pool_factory_with(four: bool, checks: &str) -> Factory {
 
 #[cfg(unix)]
 fn start_pool(f: &Factory, workers: &str) -> std::process::Child {
+    start_pool_with(f, workers, |_| {})
+}
+
+/// [`start_pool`], with `configure` changing the pool's command first.
+#[cfg(unix)]
+fn start_pool_with(
+    f: &Factory,
+    workers: &str,
+    configure: impl FnOnce(&mut Command),
+) -> std::process::Child {
     let log = std::fs::File::create(f.tmp.path().join("pool.err")).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_paja"))
-        .current_dir(&f.repo)
+    let mut cmd = paja_command();
+    configure(&mut cmd);
+    cmd.current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
         .env("PAJA_CLAUDE", &f.claude)
-        .env_remove("PAJA_SBX")
         .args([
             "--json",
             "run",
@@ -12125,6 +12882,165 @@ fn landed(f: &Factory) -> usize {
         .iter()
         .filter(|item| item["status"] == "landed")
         .count()
+}
+
+/// A long-lived `paja mcp` that ran agents in an `sbx` it found never runs them on the host once
+/// that `sbx` is gone from PATH: the next step stops with what to do, and so does the doctor.
+#[cfg(unix)]
+#[test]
+fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
+    let f = Factory::new("true\n", "land");
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let sbx = fake_sbx(&bin);
+    let path = path_without_sbx(Some(&bin));
+    let mut mcp = Mcp::start_with(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+        |cmd| {
+            cmd.env_remove("PAJA_SBX").env("PATH", &path);
+        },
+    );
+    mcp.initialize();
+    let recommend = serde_json::json!({"building": "a todo app", "prefer": []});
+    // The fake agent's answer is no recommendation; what matters is where it ran.
+    let (_, first) = mcp.call("init_recommend", recommend.clone());
+    let log = std::fs::read_to_string(bin.join("sbx.log")).unwrap();
+    assert!(log.starts_with("version\nls\n"), "{log}");
+    assert!(
+        log.contains("--output-format"),
+        "the agent ran in the sandbox: {first}\n{log}"
+    );
+    std::fs::remove_file(&sbx).unwrap();
+    let calls = f.claude_calls().len();
+    let (ok, second) = mcp.call("init_recommend", recommend);
+    assert!(!ok, "{second}");
+    let error = second["error"].as_str().unwrap();
+    assert!(
+        error.contains("was on PATH earlier") && error.contains("PAJA_SBX=off"),
+        "{second}"
+    );
+    assert_eq!(f.claude_calls().len(), calls, "an agent ran on the host");
+    let (_, report) = mcp.call("doctor", serde_json::json!({}));
+    let check = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "sandbox")
+        .unwrap_or_else(|| panic!("{report}"))
+        .clone();
+    assert_eq!(check["status"], "failed", "{check}");
+    assert!(
+        check["fix"]
+            .as_str()
+            .unwrap()
+            .contains("was on PATH earlier"),
+        "{check}"
+    );
+    mcp.finish();
+}
+
+/// A pool chooses where agents run once, and its lanes run there and record why: in the `sbx`
+/// it found on PATH, or on the host when there is none.
+#[cfg(unix)]
+#[test]
+fn a_pools_lanes_run_where_the_pool_chose_and_record_why() {
+    for found in [true, false] {
+        let f = pool_factory(false);
+        let bin = f.tmp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        if found {
+            fake_sbx(&bin);
+        }
+        let path = path_without_sbx(Some(&bin));
+        let pool = start_pool_with(&f, "1", |cmd| {
+            cmd.env_remove("PAJA_SBX").env("PATH", &path);
+        });
+        wait_until(&f, "a lane building", || holding(&f, "Alpha"));
+        for title in ["Alpha", "Beta", "Gamma"] {
+            release(&f, title);
+        }
+        stop_pool(&f, pool);
+        let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap();
+        let first = err.lines().next().unwrap_or_default();
+        let started = events_of(&f, "run.started");
+        assert!(!started.is_empty(), "{err}");
+        let (backend, why) = if found {
+            ("sandbox", "detected")
+        } else {
+            ("host", "not_found")
+        };
+        for run in &started {
+            assert_eq!(run["data"]["backend"], backend, "{run}\n{err}");
+            assert_eq!(run["data"]["backend_why"], why, "{run}\n{err}");
+        }
+        if found {
+            assert!(first.contains("found on PATH"), "{err}");
+            let log = std::fs::read_to_string(bin.join("sbx.log")).unwrap();
+            assert!(log.starts_with("version\nls\n"), "{log}");
+            assert!(log.contains("create --name paja claude"), "{log}");
+        } else {
+            assert!(first.contains("no `sbx` on PATH"), "{err}");
+        }
+    }
+}
+
+/// A lane runs where its pool chose, never choosing again: here the `sbx` the pool found leaves
+/// PATH right after the pool's probe, and the lane, which would find none, stops instead of
+/// running its agents on the host.
+#[cfg(unix)]
+#[test]
+fn a_pools_lane_never_chooses_the_host_for_itself() {
+    let f = pool_factory(false);
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let d = slash(&bin);
+    // `ls`, the probe's last step, takes the program off PATH once it has answered.
+    program(
+        &bin,
+        "sbx",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> {d}/sbx.log\n[ \"$1\" = ls ] && rm -f \"$0\"\nexit 0\n"
+        ),
+    );
+    let path = path_without_sbx(Some(&bin));
+    let pool = start_pool_with(&f, "1", |cmd| {
+        cmd.env_remove("PAJA_SBX").env("PATH", &path);
+    });
+    // The lane stops on the probe it runs again, at the path the pool found.
+    wait_until(&f, "a lane ending", || {
+        let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+        status["out"].as_array().is_some_and(|out| !out.is_empty())
+    });
+    for title in ["Alpha", "Beta", "Gamma"] {
+        release(&f, title);
+    }
+    let reports = stop_pool(&f, pool);
+    let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap();
+    assert!(
+        err.lines()
+            .next()
+            .unwrap_or_default()
+            .contains("found on PATH"),
+        "{err}"
+    );
+    assert!(
+        reports.iter().any(|r| r["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("was found on PATH"))),
+        "{reports:?}\n{err}"
+    );
+    let started = events_of(&f, "run.started");
+    assert!(
+        started.iter().all(|e| e["data"]["backend"] != "host"),
+        "a lane ran on the host: {started:?}\n{reports:?}\n{err}"
+    );
+    // No agent ran at all: none could have run in the gone sandbox.
+    assert!(!f.tmp.path().join("claude-args.log").exists(), "{err}");
 }
 
 /// Stop the pool with a `stop` line and return its stdout lines, one report per item. A pool that
@@ -12235,6 +13151,230 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
     assert_eq!(events_of(&f, "pool.stopped").len(), 1);
 }
 
+/// With its one lane busy, a pool plans the next item ahead, and only that one, so the lane
+/// takes it on that plan once it frees.
+#[cfg(unix)]
+#[test]
+fn a_busy_pool_plans_its_next_item_ahead_and_no_more() {
+    let f = pool_factory(true);
+    let pool = start_pool(&f, "1");
+    let planned = |n: u64| {
+        events_of(&f, "pool.planned")
+            .iter()
+            .filter(|e| e["data"]["number"] == n)
+            .count()
+    };
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    wait_until(&f, "Beta planned while Alpha builds", || planned(6) == 1);
+    assert!(holding(&f, "Alpha"));
+    // One lane, one plan ahead: Gamma waits unplanned through the next looks.
+    std::thread::sleep(std::time::Duration::from_secs(8));
+    assert_eq!(planned(7), 0, "{:?}", events_of(&f, "pool.planned"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert_eq!(status["waiting"][0]["number"], 6, "{status}");
+    assert_eq!(status["waiting"][0]["why"], "no free lane", "{status}");
+    assert_eq!(
+        status["waiting"][0]["paths"],
+        serde_json::json!(["Beta.txt"]),
+        "{status}"
+    );
+
+    // The freed lane takes Beta on the plan it has. Gamma, next, is planned at once, and with
+    // it one plan is ready again, so Delta waits unplanned while Beta builds.
+    release(&f, "Alpha");
+    wait_until(&f, "Beta starting", || holding(&f, "Beta"));
+    wait_until(&f, "Gamma planned while Beta builds", || planned(7) == 1);
+    std::thread::sleep(std::time::Duration::from_secs(8));
+    assert!(holding(&f, "Beta"));
+    assert_eq!(planned(8), 0, "{:?}", events_of(&f, "pool.planned"));
+    for t in ["Beta", "Gamma", "Delta"] {
+        release(&f, t);
+    }
+    wait_until(&f, "all four landing", || landed(&f) == 4);
+    assert_eq!(stop_pool(&f, pool).len(), 4);
+    for n in [5, 6, 7, 8] {
+        let starts = events_of(&f, "pool.planning")
+            .iter()
+            .filter(|e| e["data"]["number"] == n)
+            .count();
+        assert_eq!(starts, 1, "#{n} was planned {starts} times");
+        assert_eq!(planned(n), 1);
+    }
+}
+
+/// A pool admits an item on a plan made before it started, and plans again one whose text
+/// changed since its plan.
+#[cfg(unix)]
+#[test]
+fn a_pool_reuses_an_earlier_plan_and_plans_an_edited_item_again() {
+    let f = pool_factory(false);
+    let issues_at = |touches: &str| {
+        serde_json::json!([
+            {"number": 5, "title": "Alpha feature", "body": "Please.", "url": "https://example.com/5"},
+            {"number": 6, "title": "Beta feature", "body": format!("Please.\n\nTouches: {touches}"),
+             "url": "https://example.com/6"},
+            {"number": 7, "title": "Gamma feature", "body": "Please.", "url": "https://example.com/7"},
+        ])
+        .to_string()
+    };
+    let issues = f.tmp.path().join("issues.json");
+    std::fs::write(&issues, issues_at("docs/old.md")).unwrap();
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    for n in ["5", "6", "7"] {
+        let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", n], &vars);
+        assert!(ok, "{plan}");
+        assert!(plan["basis"].is_string(), "{plan}");
+    }
+    // #6's `Touches:` line is edited; the sync a pool makes as it starts records the edit before
+    // it admits anything.
+    std::fs::write(&issues, issues_at("docs/new.md")).unwrap();
+    let pool = start_pool(&f, "1");
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    let planned_6 = || {
+        events_of(&f, "pool.planned")
+            .iter()
+            .filter(|e| e["data"]["number"] == 6)
+            .count()
+    };
+    wait_until(&f, "Beta planned again", || planned_6() == 2);
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert_eq!(
+        status["lanes"][0]["paths"],
+        serde_json::json!(["Alpha.txt"]),
+        "{status}"
+    );
+    let waiting = |n: u64| {
+        status["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["number"] == n)
+            .unwrap_or_else(|| panic!("{status}"))["paths"]
+            .clone()
+    };
+    assert_eq!(waiting(6), serde_json::json!(["docs/new.md"]));
+    assert_eq!(waiting(7), serde_json::json!(["Gamma.txt"]));
+    for t in ["Alpha", "Beta", "Gamma"] {
+        release(&f, t);
+    }
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+    // The pool planned only #6, the edited item; #5 and #7 ran on the plans made by hand.
+    let planning: Vec<u64> = events_of(&f, "pool.planning")
+        .iter()
+        .map(|e| e["data"]["number"].as_u64().unwrap())
+        .collect();
+    assert_eq!(planning, [6]);
+}
+
+/// Plans made before main listed their files in `.paja/high-risk` are judged by the list main
+/// has when the pool runs: the two items, high risk now, share one lane.
+#[cfg(unix)]
+#[test]
+fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
+    let f = pool_factory(false);
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    for n in ["5", "6"] {
+        let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", n], &vars);
+        assert!(ok, "{plan}");
+        assert_eq!(plan["high_risk"], false, "{plan}");
+    }
+    f.on_main(".paja/high-risk", "Alpha.txt\nBeta.txt\n");
+    let pool = start_pool(&f, "2");
+    wait_until(&f, "Alpha and Gamma building", || {
+        holding(&f, "Alpha") && holding(&f, "Gamma")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!holding(&f, "Beta"), "two high-risk items ran at once");
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    let beta = status["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["number"] == 6)
+        .unwrap_or_else(|| panic!("{status}"))
+        .clone();
+    // Status judges the plans by the list the pool recorded reading, as the pool does.
+    assert_eq!(
+        beta["why"], "overlaps #5: both touch high-risk paths",
+        "{status}"
+    );
+    let read = events_of(&f, "pool.high_risk");
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert_eq!(
+        read[0]["data"]["paths"],
+        serde_json::json!(["Alpha.txt", "Beta.txt"])
+    );
+    release(&f, "Alpha");
+    wait_until(&f, "Beta starting once Alpha is done", || {
+        holding(&f, "Beta")
+    });
+    release(&f, "Beta");
+    release(&f, "Gamma");
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+    let admitted = events_of(&f, "pool.admitted");
+    let risky = |n: u64| {
+        admitted
+            .iter()
+            .find(|e| e["data"]["number"] == n)
+            .map(|e| e["data"]["high_risk"].clone())
+    };
+    assert_eq!(risky(5), Some(true.into()), "{admitted:?}");
+    assert_eq!(risky(6), Some(true.into()), "{admitted:?}");
+    assert_eq!(risky(7), Some(false.into()), "{admitted:?}");
+    // Neither was planned again for it.
+    let planning: Vec<u64> = events_of(&f, "pool.planning")
+        .iter()
+        .map(|e| e["data"]["number"].as_u64().unwrap())
+        .collect();
+    assert_eq!(planning, [7]);
+}
+
+/// main's `.paja/high-risk` changing while lanes run is read at the pool's next sync: a running
+/// lane whose file became high risk keeps a newly high-risk item out, and the next one runs.
+#[cfg(unix)]
+#[test]
+fn a_pool_judges_its_running_lanes_by_the_high_risk_list_after_a_sync() {
+    let f = pool_factory(true);
+    let pool = start_pool(&f, "2");
+    wait_until(&f, "Alpha and Beta building", || {
+        holding(&f, "Alpha") && holding(&f, "Beta")
+    });
+    // Alpha's lane was admitted as low risk; now its file and Gamma's are high risk.
+    f.on_main(".paja/high-risk", "Alpha.txt\nGamma.txt\n");
+    release(&f, "Beta");
+    wait_until(&f, "Delta taking Beta's lane", || holding(&f, "Delta"));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!holding(&f, "Gamma"), "Gamma ran beside high-risk Alpha");
+    release(&f, "Alpha");
+    wait_until(&f, "Gamma starting once Alpha is done", || {
+        holding(&f, "Gamma")
+    });
+    release(&f, "Gamma");
+    release(&f, "Delta");
+    wait_until(&f, "all four landing", || landed(&f) == 4);
+    assert_eq!(stop_pool(&f, pool).len(), 4);
+    let gamma = events_of(&f, "pool.admitted")
+        .into_iter()
+        .find(|e| e["data"]["number"] == 7)
+        .unwrap();
+    assert_eq!(gamma["data"]["high_risk"], true, "{gamma}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
@@ -12341,6 +13481,83 @@ fn a_stopping_pool_ends_its_planners_agents() {
     );
 }
 
+/// A pool that finds a plan of an item already running (one started by hand) starts none of
+/// its own and records no failed plan: it waits, says so, and admits the item on that plan.
+#[cfg(unix)]
+#[test]
+fn a_pool_waits_for_a_plan_started_by_hand_and_uses_it() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let (ok, synced) = paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "sync"],
+        &[("PAJA_GH", f.gh.as_path())],
+    );
+    assert!(ok, "{synced}");
+    std::fs::write(dir.join("plan-hold"), "").unwrap();
+    let by_hand = Command::new(env!("CARGO_BIN_EXE_paja"))
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .env_remove("PAJA_SBX")
+        .args(["--json", "pool", "plan", "5"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(by_hand.id());
+    wait_until(&f, "the hand-run plan's agent running", || {
+        dir.join("plan-alive").exists()
+    });
+    let pool = start_pool(&f, "1");
+    wait_until(&f, "the pool seeing the hand-run plan", || {
+        std::fs::read_to_string(dir.join("pool.err"))
+            .unwrap_or_default()
+            .contains("#5 is being planned by another `paja pool plan`")
+    });
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    // Recorded once as being planned, so status says so, with no planner of the pool's.
+    let planning = events_of(&f, "pool.planning");
+    assert_eq!(planning.len(), 1, "{planning:?}");
+    assert_eq!(planning[0]["data"]["number"], 5, "{planning:?}");
+    assert!(events_of(&f, "pool.planned").is_empty());
+    let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let waiting = status["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["number"] == 5)
+        .unwrap_or_else(|| panic!("#5 not waiting: {status}"))
+        .clone();
+    assert_eq!(
+        waiting["why"], "planning which files it touches",
+        "{status}"
+    );
+    // The hand-run plan finishes; the pool admits #5 on it.
+    std::fs::remove_file(dir.join("plan-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(by_hand, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    let planned: Vec<Value> = events_of(&f, "pool.planned")
+        .into_iter()
+        .filter(|e| e["data"]["number"] == 5)
+        .collect();
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(planned[0]["data"]["source"], "plan", "{planned:?}");
+    let admitted = events_of(&f, "pool.admitted");
+    assert_eq!(admitted[0]["data"]["number"], 5, "{admitted:?}");
+    release(&f, "Alpha");
+    stop_pool(&f, pool);
+}
+
 /// A terminal's Ctrl-C reaches the pool, not its planners: the pool tells each `stop now`, so
 /// the planning agent ends with them.
 #[cfg(unix)]
@@ -12352,12 +13569,11 @@ fn a_ctrl_c_at_the_terminal_ends_a_pools_planners_agents() {
     std::fs::write(dir.join("plan-hold"), "").unwrap();
     let log = std::fs::File::create(dir.join("pool.err")).unwrap();
     // A process group of its own stands in for the terminal's, which Ctrl-C signals whole.
-    let pool = Command::new(env!("CARGO_BIN_EXE_paja"))
+    let pool = paja_command()
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
         .env("PAJA_CLAUDE", &f.claude)
-        .env_remove("PAJA_SBX")
         .args(["--json", "run", "--every", "1", "--workers", "1"])
         .process_group(0)
         .stdin(Stdio::null())
@@ -12405,13 +13621,12 @@ fn a_planner_stopped_now_or_left_by_its_pool_ends_its_agent_and_records_no_plan(
     for say_stop_now in [true, false] {
         std::fs::write(dir.join("plan-hold"), "").unwrap();
         let _ = std::fs::remove_file(dir.join("plan-alive"));
-        let mut planner = Command::new(env!("CARGO_BIN_EXE_paja"))
+        let mut planner = paja_command()
             .current_dir(&f.repo)
             .env("PAJA_HOME", &f.home)
             .env("PAJA_GH", &f.gh)
             .env("PAJA_CLAUDE", &f.claude)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-            .env_remove("PAJA_SBX")
             .args(["--json", "pool", "plan", "7", "--stop-on-stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -12450,6 +13665,78 @@ fn a_planner_stopped_now_or_left_by_its_pool_ends_its_agent_and_records_no_plan(
         let planned = events_of(&f, "pool.planned");
         assert!(planned.is_empty(), "{planned:?}");
     }
+}
+
+/// A planner's checkout carries the repository in its name, and a second plan of the same item
+/// while one runs is refused without recording anything, so it can't replace the first's plan.
+#[cfg(unix)]
+#[test]
+fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_named_by_repository() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let (ok, synced) = paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "sync"],
+        &[("PAJA_GH", f.gh.as_path())],
+    );
+    assert!(ok, "{synced}");
+    std::fs::write(dir.join("plan-hold"), "").unwrap();
+    let planner = Command::new(env!("CARGO_BIN_EXE_paja"))
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .env_remove("PAJA_SBX")
+        .args(["--json", "pool", "plan", "7"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(planner.id());
+    wait_until(&f, "the planning agent running", || {
+        dir.join("plan-alive").exists()
+    });
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    let names: Vec<&str> = envs
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        vec![paja::jono::env_name_for("acme/app", "plan-7")],
+        "{envs}"
+    );
+    let (ok, err) = paja_with(
+        &f.home,
+        &f.repo,
+        &["pool", "plan", "7"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    assert!(!ok, "{err}");
+    let msg = err["error"].as_str().unwrap();
+    assert!(msg.contains("another `paja pool plan 7`"), "{msg}");
+    assert!(events_of(&f, "pool.planned").is_empty());
+    // The first plan finishes and is the one recorded.
+    std::fs::remove_file(dir.join("plan-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(planner, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let planned = events_of(&f, "pool.planned");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(planned[0]["data"]["source"], "plan", "{planned:?}");
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    assert_eq!(envs, serde_json::json!([]), "{envs}");
 }
 
 #[cfg(unix)]
@@ -12518,6 +13805,122 @@ fn two_lanes_at_the_land_turn(f: &Factory) -> (u64, u64) {
     turn
 }
 
+/// Two lanes waiting for the turn to land take it in the order they began to wait, the order
+/// `paja pool status` lists them in, not whichever looks first once it is free. The one that
+/// waited first is paused while the turn comes free, so the other looks first.
+#[cfg(unix)]
+#[test]
+fn lanes_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
+    let f = pool_factory(false);
+    std::fs::write(f.tmp.path().join("own-files"), "").unwrap();
+    for flag in ["real-merge", "ci-hold"] {
+        std::fs::write(f.tmp.path().join(flag), "").unwrap();
+    }
+    let pool = start_pool(&f, "3");
+    wait_until(&f, "three lanes building", || {
+        ["Alpha", "Beta", "Gamma"].iter().all(|t| holding(&f, t))
+    });
+    let status = || paja(&f.home, &f.repo, &["pool", "status"]).1;
+    let merging = |status: &Value| -> Vec<u64> {
+        status["merging"]
+            .as_array()
+            .map(|m| m.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default()
+    };
+    let took = |n: u64| {
+        paja(&f.home, &f.repo, &["log"])
+            .1
+            .as_array()
+            .unwrap()
+            .iter()
+            .rfind(|e| e["kind"] == "run.landing" && e["data"]["number"] == n)
+            .map(|e| e["seq"].as_u64().unwrap())
+    };
+    // One at a time, so the order they begin to wait is known.
+    release(&f, "Alpha");
+    wait_until(&f, "one lane landing", || {
+        status()["landing"].as_u64().is_some()
+    });
+    release(&f, "Beta");
+    wait_until(&f, "a second lane waiting", || {
+        merging(&status()).len() == 1
+    });
+    release(&f, "Gamma");
+    wait_until(&f, "a third lane waiting", || merging(&status()).len() == 2);
+    let order = merging(&status());
+    // Pause the lane that waited first, a child of the pool; it still holds its item, so it
+    // still counts.
+    let first = Command::new("pgrep")
+        .args([
+            "-P",
+            &pool.id().to_string(),
+            "-f",
+            "--",
+            &format!("--item {} ", order[0]),
+        ])
+        .output()
+        .unwrap();
+    let first = String::from_utf8_lossy(&first.stdout).trim().to_string();
+    assert!(
+        !first.is_empty() && !first.contains('\n'),
+        "lane of #{}: {first:?}",
+        order[0]
+    );
+    // Whether the lane got the signal; only the last resume may ignore it.
+    let signal = |sig: &str| {
+        Command::new("kill")
+            .args([sig, first.as_str()])
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    // However the test ends from here, the paused lane is let go again.
+    struct Resume<'a>(&'a dyn Fn(&str) -> bool);
+    impl Drop for Resume<'_> {
+        fn drop(&mut self) {
+            let _ = (self.0)("-CONT");
+        }
+    }
+    let resume = Resume(&signal);
+    // Paused while it doesn't hold the home lock, which it takes briefly at each look, so the
+    // first change can still record its landing.
+    let home_lock = std::fs::OpenOptions::new()
+        .write(true)
+        .open(f.home.join("lock"))
+        .unwrap();
+    loop {
+        assert!(signal("-STOP"), "pausing the lane of #{}", order[0]);
+        match home_lock.try_lock() {
+            Ok(()) => {
+                home_lock.unlock().unwrap();
+                break;
+            }
+            Err(_) => {
+                assert!(signal("-CONT"), "resuming the lane of #{}", order[0]);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+    std::fs::remove_file(f.tmp.path().join("ci-hold")).unwrap();
+    wait_until(&f, "the first change landing", || landed(&f) == 1);
+    // Several looks of the second waiter, each finding the turn free.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let jumped = took(order[1]);
+    drop(resume);
+    assert!(
+        jumped.is_none(),
+        "#{} took the turn while #{} waited longer",
+        order[1],
+        order[0]
+    );
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    let reports = stop_pool(&f, pool);
+    assert!(
+        reports.iter().all(|r| r["outcome"] == "landed"),
+        "{reports:?}"
+    );
+    assert!(took(order[0]).unwrap() < took(order[1]).unwrap());
+}
+
 /// What origin's main holds at `path`, or None.
 #[cfg(unix)]
 fn on_origin(f: &Factory, rev: &str, path: &str) -> Option<String> {
@@ -12570,8 +13973,8 @@ fn two_lanes_ready_at_once_land_one_after_the_other_each_on_the_latest_main() {
             .map(|e| e["seq"].as_u64().unwrap())
             .unwrap_or_else(|| panic!("no {kind} for #{n}"))
     };
-    assert!(seq("run.landed", first) < seq("pool.landing", second));
-    assert!(seq("pool.merging", second) < seq("run.landed", first));
+    assert!(seq("run.landed", first) < seq("run.landing", second));
+    assert!(seq("run.merging", second) < seq("run.landed", first));
     let branch = std::fs::read_to_string(f.tmp.path().join("prs/2")).unwrap();
     let held = on_origin(&f, branch.trim(), &format!("{}.txt", title(first)));
     assert!(held.is_some(), "the second branch lacks the first change");

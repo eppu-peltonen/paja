@@ -19,8 +19,8 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::land::{EV_LANDING, EV_MERGING};
-use super::plan::{blocked_by, overlap, Plan, EV_POOL_PLANNED};
+use super::land::{turn_kind, EV_LANDING, EV_MERGING};
+use super::plan::{blocked_by, judge_high_risk, overlap, text_basis, Plan, EV_POOL_PLANNED};
 use super::EV_CHANGED;
 use super::{progress, EV_LANDED, EV_ROUND, EV_STEP};
 use crate::events::Event;
@@ -44,6 +44,10 @@ pub const EV_POOL_ADMITTED: &str = "pool.admitted";
 /// A lane's change touched files outside the ones it was admitted for:
 /// `{repo, number, lane, outside, admitted}`.
 pub const EV_POOL_DRIFT: &str = "pool.drift";
+/// The pool read main's `.paja/high-risk` and it differs from the list it recorded last (or it
+/// is the first read): `{repo, base, paths}`, `base` the commit read. The pool judges plans by
+/// it, and `paja pool status` does the same from the log.
+pub const EV_POOL_HIGH_RISK: &str = "pool.high_risk";
 
 /// The most lanes one pool runs.
 pub const MAX_LANES: u32 = 32;
@@ -62,6 +66,11 @@ const PLANNER_GRACE: Duration = Duration::from_secs(5);
 /// How long a `pool plan` may take before the pool ends it and counts the plan as failed, so a
 /// hung planner can't hold up planning and admission.
 const PLAN_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// How often a pool whose every lane is busy looks for items to plan ahead, so the next free
+/// lane has its plan waiting. Less often than a tick: each look reads the queue under the
+/// home lock.
+const AHEAD_EVERY: Duration = Duration::from_secs(5);
 
 pub struct PoolOptions<'a> {
     /// Any path inside the repository's main checkout.
@@ -108,7 +117,7 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         bail!("--workers takes 1 to {MAX_LANES} lanes");
     }
     let repo = std::path::absolute(opts.repo)?;
-    let name = super::sync_queue(home, &repo)?;
+    let (name, base) = super::sync_queue_on(home, &repo)?;
     // The key the tamper lock uses for this checkout, read once: the pool looks for a tamper
     // stop on every tick without running git.
     let key = crate::ahjo::repo_key(&repo)?;
@@ -124,6 +133,10 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
              with `paja pool lanes <N>`, or stop it first"
         );
     };
+    // Chosen once, for every lane and planner and the pool's own triage: one that chose for
+    // itself could run on the host after another ran in the sandbox.
+    let backend = crate::sandbox::choose()?;
+    crate::sandbox::pin(&backend);
     record(
         home,
         EV_POOL_LANES,
@@ -135,23 +148,30 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         home.events().append(&lock, EV_POOL_STARTED, data)?.seq
     };
     progress(&format!(
-        "pool of {name}: up to {} lanes (`paja pool lanes <N>` changes it; Ctrl+C stops)",
-        opts.lanes
+        "pool of {name}: up to {} lanes, {} (`paja pool lanes <N>` changes it; Ctrl+C \
+         stops)",
+        opts.lanes,
+        backend.describe()
     ));
     let mut pool = Pool {
         home,
         repo: &repo,
+        backend: &backend,
         name: &name,
         key: &key,
         opts: &opts,
         lanes: BTreeMap::new(),
         planners: BTreeMap::new(),
+        elsewhere: BTreeMap::new(),
         stopped: Vec::new(),
         since,
+        high_risk: None,
+        base,
         held_back: BTreeSet::new(),
         retry_failed_to: 0,
         retried: BTreeSet::new(),
     };
+    pool.read_high_risk();
     let outcome = pool.run();
     // A pool that ends on an error leaves no lane running unsupervised.
     if outcome.is_err() {
@@ -170,6 +190,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
 struct Pool<'a> {
     home: &'a Home,
     repo: &'a Path,
+    /// Where lanes and planners run agents and checks ([`crate::sandbox::pass_to`]).
+    backend: &'a crate::sandbox::Choice,
     name: &'a str,
     /// The checkout's key in the tamper lock.
     key: &'a str,
@@ -177,10 +199,21 @@ struct Pool<'a> {
     lanes: BTreeMap<u32, Lane>,
     /// The `pool plan` runs going, by item, with the seq they started after and when.
     planners: BTreeMap<u64, (Child, u64, Instant)>,
+    /// Items another `paja pool plan` (one started by hand) was planning at the last tick, with
+    /// when the pool first saw it: the pool waits for that plan instead of starting one, counts
+    /// the item as being planned, isn't idle meanwhile, and stops waiting after `PLAN_LIMIT`.
+    elsewhere: BTreeMap<u64, Instant>,
     /// Planners told `stop now`, with when, until they end or are killed.
     stopped: Vec<(Child, Instant)>,
-    /// The seq of this pool's `pool.started`: plans before it are an earlier pool's.
+    /// The seq of this pool's `pool.started`: a failed plan or a `pool.planning` before it is an
+    /// earlier pool's (a good plan from before it is reused while its item's text is unchanged).
     since: u64,
+    /// Main's `.paja/high-risk`, read at the start and at each sync, by which a plan made against
+    /// an older one is judged again; `None` while it can't be read (a plan's own judgement holds).
+    high_risk: Option<Vec<String>>,
+    /// The commit of the default branch's tip the latest sync fetched: `.paja/high-risk` is read
+    /// from it, as the sync read the labels and queue rules, never from a ref that can move.
+    base: String,
     /// Items whose lane ended on an error: not handed out again until the next timed sync, as
     /// `paja run --every` waits after a failed pass.
     held_back: BTreeSet<u64>,
@@ -197,6 +230,7 @@ impl Pool<'_> {
         let every = Duration::from_secs(self.opts.every.saturating_mul(60));
         // The first sync was the one that named the repository.
         let mut last_sync = Instant::now();
+        let mut last_ahead = Instant::now();
         let mut need_sync = false;
         let mut said_idle = false;
         let mut said_paused: Option<u64> = None;
@@ -274,19 +308,33 @@ impl Pool<'_> {
                             self.held_back.clear();
                             self.retry_failed_to = events.last().map_or(0, |e| e.seq);
                         }
-                        match super::sync_queue(self.home, self.repo) {
-                            Ok(_) => {}
+                        match super::sync_queue_on(self.home, self.repo) {
+                            Ok((_, base)) => {
+                                self.base = base;
+                                self.read_high_risk();
+                            }
                             // The next tick tells the lanes and stops, after the usual sleep.
                             Err(err) if super::is_fatal(&err) => fatal = Some(err),
                             Err(err) => self.say_error(&err),
                         }
                     }
                 }
-                if free > 0 && paused.is_none() && fatal.is_none() {
-                    let admitted = self.admit(free)?;
+                // With every lane busy, the next items are planned ahead now and then: only when
+                // the next lane to end frees one (not while `pool lanes` shrinks the pool), and
+                // not while as many plans are on their way as the pool has lanes.
+                // (`pool lanes 0` leaves no lane busy, and nothing to plan ahead for.)
+                let ahead = !self.lanes.is_empty()
+                    && self.lanes.len() == target as usize
+                    && self.planners.len() + self.elsewhere.len() < target as usize
+                    && last_ahead.elapsed() >= AHEAD_EVERY;
+                if (free > 0 || ahead) && paused.is_none() && fatal.is_none() {
+                    // A look of either kind plans ahead too, so the next is AHEAD_EVERY later.
+                    last_ahead = Instant::now();
+                    let admitted = self.admit(free, target as usize)?;
                     if admitted == 0
                         && self.lanes.is_empty()
                         && self.planners.is_empty()
+                        && self.elsewhere.is_empty()
                         && !said_idle
                     {
                         said_idle = true;
@@ -299,8 +347,9 @@ impl Pool<'_> {
     }
 
     /// Hand up to `free` lanes the next items a run could take whose files don't overlap a
-    /// running item's, planning each first. Returns how many started.
-    fn admit(&mut self, free: usize) -> Result<usize> {
+    /// running item's, planning each first, and plan ahead for a pool of `target` lanes.
+    /// Returns how many started.
+    fn admit(&mut self, free: usize, target: usize) -> Result<usize> {
         let busy: BTreeSet<u64> = self.lanes.values().map(|lane| lane.number).collect();
         let next: Vec<WorkItem> = match jono::runnable(self.home, self.name) {
             Ok(items) => items,
@@ -309,9 +358,31 @@ impl Pool<'_> {
                 return Ok(0);
             }
         };
+        let (home, name) = (self.home, self.name);
+        // Probed before the log is read, as `reap` does. A probe that can't read the lock
+        // counts as free: the pool's own planner then says what is wrong.
+        let queued: BTreeSet<u64> = next.iter().map(|item| item.number).collect();
+        keep_waiting(&mut self.elsewhere, &queued, |n| {
+            home.plan_held(name, n).unwrap_or(false)
+        });
         let events = self.home.events().read_all()?;
-        let mut plans = plans_since(&events, self.name, self.since);
-        let retry: BTreeSet<u64> = failed_by(&events, self.name, self.since, self.retry_failed_to)
+        let at = plans_at(&events, self.name, self.since);
+        let failed = failed_of(&at, self.retry_failed_to);
+        let mut plans: BTreeMap<u64, Plan> =
+            at.into_iter().map(|(n, (_, plan))| (n, plan)).collect();
+        if let Some(high_risk) = &self.high_risk {
+            judge_again(&mut plans, high_risk);
+        }
+        for number in give_up(&mut self.elsewhere, &plans, PLAN_LIMIT) {
+            let why = format!(
+                "the other `paja pool plan {number}` took longer than {} minutes",
+                PLAN_LIMIT.as_secs() / 60
+            );
+            // Seen by this tick's choice too, so the item isn't planned again at once.
+            let failed = self.plan_failed(number, &why)?;
+            plans.insert(number, failed);
+        }
+        let retry: BTreeSet<u64> = failed
             .into_iter()
             .filter(|n| !self.retried.contains(n))
             .collect();
@@ -323,11 +394,26 @@ impl Pool<'_> {
             .map(|item| item.number)
             .filter(|n| !busy.contains(n) && !self.held_back.contains(n))
             .collect();
-        let running: Vec<&Plan> = self.lanes.values().map(|lane| &lane.plan).collect();
-        let planning: BTreeSet<u64> = self.planners.keys().copied().collect();
+        // A running lane is judged by the list as it is now too, so a lane whose files became
+        // high risk still keeps another high-risk item out.
+        let lane_plans = judged_lanes(
+            self.lanes.values().map(|lane| &lane.plan),
+            self.high_risk.as_deref(),
+        );
+        let running: Vec<&Plan> = lane_plans.values().collect();
+        let planning: BTreeSet<u64> = self
+            .planners
+            .keys()
+            .chain(self.elsewhere.keys())
+            .copied()
+            .collect();
+        let in_flight = self.planners.len() + self.elsewhere.len();
         // At most as many plans at once as there are free lanes to use them.
-        let room = free.saturating_sub(self.planners.len());
-        let (chosen, to_plan) = choose(&queue, &plans, &running, &planning, free, room);
+        let room = free.saturating_sub(in_flight);
+        let (chosen, mut to_plan) = choose(&queue, &plans, &running, &planning, free, room);
+        if free == 0 {
+            to_plan = plan_ahead(&queue, &plans, &running, &planning, in_flight, target);
+        }
         let chosen: Vec<Plan> = chosen.into_iter().cloned().collect();
         for number in to_plan {
             if retry.contains(&number) {
@@ -350,7 +436,7 @@ impl Pool<'_> {
                     "source": plan.source, "high_risk": plan.high_risk,
                 }),
             )?;
-            match spawn(self.repo, lane, item.number) {
+            match spawn(self.repo, self.backend, lane, item.number) {
                 Ok((child, stdin, report)) => {
                     progress(&format!("lane {lane}: #{} {}", item.number, item.title));
                     self.lanes.insert(
@@ -381,8 +467,46 @@ impl Pool<'_> {
         Ok(started)
     }
 
+    /// Read main's `.paja/high-risk` again, as the lanes' runs and planners do, at the start and
+    /// after each sync, from the commit that sync fetched: no more network. One that can't be
+    /// read is said, and the list read last holds (the plans' own judgement, before any read has
+    /// worked) until a later sync reads it.
+    fn read_high_risk(&mut self) {
+        let before = self.high_risk.clone();
+        let read = high_risk_at(self.repo, &self.base);
+        if let Some(said) = take_list(&mut self.high_risk, read) {
+            progress(&format!(
+                "{said}; check that {} on the default branch is a plain text file",
+                super::HIGH_RISK_FILE
+            ));
+        } else if self.high_risk != before {
+            // Recorded, so `paja pool status` judges plans by the same list.
+            let data = json!({ "repo": self.name, "base": self.base, "paths": self.high_risk });
+            if let Err(err) = record(self.home, EV_POOL_HIGH_RISK, data) {
+                self.say_error(&err);
+            }
+        }
+    }
+
     /// Plan item `number` in a `paja pool plan` of its own, so the pool's ticks go on meanwhile.
+    /// A plan of the item already running (one started by hand) is left to finish: the pool
+    /// takes the plan it records, and starts none of its own meanwhile.
     fn start_planner(&mut self, number: u64) -> Result<()> {
+        if self.home.plan_held(self.name, number).unwrap_or(false) {
+            if let std::collections::btree_map::Entry::Vacant(seen) = self.elsewhere.entry(number) {
+                seen.insert(Instant::now());
+                // Recorded, so `paja pool status` says the item is being planned.
+                record(
+                    self.home,
+                    EV_POOL_PLANNING,
+                    json!({ "repo": self.name, "number": number }),
+                )?;
+                progress(&format!(
+                    "#{number} is being planned by another `paja pool plan`; using its plan"
+                ));
+            }
+            return Ok(());
+        }
         let at = {
             let lock = self.home.lock()?;
             let data = json!({ "repo": self.name, "number": number });
@@ -392,11 +516,13 @@ impl Pool<'_> {
                 .seq
         };
         progress(&format!("planning which files #{number} touches"));
-        match spawn_planner(self.repo, number) {
+        match spawn_planner(self.repo, self.backend, number) {
             Ok(child) => {
                 self.planners.insert(number, (child, at, Instant::now()));
             }
-            Err(err) => self.plan_failed(number, &format!("{err:#}"))?,
+            Err(err) => {
+                self.plan_failed(number, &format!("{err:#}"))?;
+            }
         }
         Ok(())
     }
@@ -407,6 +533,7 @@ impl Pool<'_> {
             self.home,
             self.name,
             &mut self.planners,
+            &mut self.elsewhere,
             PLAN_LIMIT,
             PLANNER_GRACE,
         )? {
@@ -416,7 +543,7 @@ impl Pool<'_> {
     }
 
     /// Record a failed plan, which the pool admits only to an otherwise idle pool.
-    fn plan_failed(&mut self, number: u64, error: &str) -> Result<()> {
+    fn plan_failed(&mut self, number: u64, error: &str) -> Result<Plan> {
         progress(&format!(
             "could not plan #{number} ({error}); it runs only when no other lane is busy"
         ));
@@ -426,9 +553,11 @@ impl Pool<'_> {
             paths: Vec::new(),
             source: "failed".to_string(),
             high_risk: false,
+            basis: None,
             error: Some(error.to_string()),
         };
-        record(self.home, EV_POOL_PLANNED, serde_json::to_value(&failed)?).map(|_| ())
+        record(self.home, EV_POOL_PLANNED, serde_json::to_value(&failed)?)?;
+        Ok(failed)
     }
 
     /// End the plans going: they are read-only, and an item left unplanned is planned again. Each
@@ -600,6 +729,35 @@ fn reap_stopped(stopped: &mut Vec<(Child, Instant)>, grace: Duration) {
     });
 }
 
+/// Keep waiting in `elsewhere` only on items still queued whose other plan still holds its lock.
+fn keep_waiting(
+    elsewhere: &mut BTreeMap<u64, Instant>,
+    queued: &BTreeSet<u64>,
+    held: impl Fn(u64) -> bool,
+) {
+    elsewhere.retain(|&n, _| queued.contains(&n) && held(n));
+}
+
+/// Take out of `elsewhere` the items waited on for longer than `limit`, and return the ones
+/// whose plan failed for it: not one the other plan recorded just now, before letting go.
+fn give_up(
+    elsewhere: &mut BTreeMap<u64, Instant>,
+    plans: &BTreeMap<u64, Plan>,
+    limit: Duration,
+) -> Vec<u64> {
+    let gone: Vec<u64> = elsewhere
+        .iter()
+        .filter(|(_, seen)| seen.elapsed() > limit)
+        .map(|(&n, _)| n)
+        .collect();
+    for number in &gone {
+        elsewhere.remove(number);
+    }
+    gone.into_iter()
+        .filter(|n| !plans.get(n).is_some_and(|plan| plan.source != "failed"))
+        .collect()
+}
+
 /// Take out of `planners` the plans that ended, ending first any going longer than `limit`, and
 /// return each that recorded no plan with why. A plan killed for its time may still have
 /// recorded one in the instant before, which counts like any other.
@@ -607,6 +765,7 @@ fn reap(
     home: &Home,
     repo: &str,
     planners: &mut BTreeMap<u64, (Child, u64, Instant)>,
+    elsewhere: &mut BTreeMap<u64, Instant>,
     limit: Duration,
     grace: Duration,
 ) -> Result<Vec<(u64, String)>> {
@@ -620,11 +779,18 @@ fn reap(
     if ended.is_empty() {
         return Ok(Vec::new());
     }
+    // Probed before the log is read: a plan by another `paja pool plan` is recorded before
+    // its lock is let go, so one that let go meanwhile is in the log read after.
+    let held: BTreeSet<u64> = ended
+        .iter()
+        .filter(|(n, _)| home.plan_held(repo, *n).unwrap_or(false))
+        .map(|(n, _)| *n)
+        .collect();
     // The plan may have been recorded after this tick read the log.
     let events = home.events().read_all()?;
     let mut failed = Vec::new();
     for (number, at) in ended {
-        planners.remove(&number);
+        let kept = planners.remove(&number);
         let planned = events.iter().any(|e| {
             e.seq > at
                 && e.kind == EV_POOL_PLANNED
@@ -632,6 +798,14 @@ fn reap(
                 && e.data["number"] == number
         });
         if planned {
+            continue;
+        }
+        drop(kept);
+        // Refused because another plan of the item is running (one started by hand): that one
+        // records the plan, so the pool waits for it as it does when it finds the lock held
+        // before starting a planner, under the same rules and time limit.
+        if !overdue.contains(&number) && held.contains(&number) {
+            elsewhere.entry(number).or_insert_with(Instant::now);
             continue;
         }
         let why = if overdue.contains(&number) {
@@ -700,6 +874,50 @@ fn follow_lane(home: &Home, repo: &str, n: u32, lane: &mut Lane, events: &[Event
     Ok(())
 }
 
+/// With every lane busy, the items of the runnable `queue` to start planning, so that the first
+/// `target` items a lane that frees could take, in queue order, have a plan ready or on its way.
+/// One that would still wait whichever one lane ends (two `running` lanes block it: an overlap,
+/// both high risk, or a failed plan) isn't counted among them; one that a single lane blocks
+/// counts, though another lane may end first and plan its next item then. A look scans at most
+/// twice `target` items, so items that wait on each other never get the whole queue planned, and at
+/// most `target` plans run at once, counting the `in_flight` ones.
+fn plan_ahead(
+    queue: &[u64],
+    plans: &BTreeMap<u64, Plan>,
+    running: &[&Plan],
+    planning: &BTreeSet<u64>,
+    in_flight: usize,
+    target: usize,
+) -> Vec<u64> {
+    let mut covered = 0;
+    let mut to_plan = Vec::new();
+    for number in queue.iter().take(2 * target) {
+        if covered >= target || in_flight + to_plan.len() >= target {
+            break;
+        }
+        if planning.contains(number) {
+            covered += 1;
+            continue;
+        }
+        match plans.get(number) {
+            None => {
+                to_plan.push(*number);
+                covered += 1;
+            }
+            Some(plan) => {
+                let blocking = running
+                    .iter()
+                    .filter(|lane| blocked_by(plan, &[lane]).is_some())
+                    .count();
+                if blocking < 2 {
+                    covered += 1;
+                }
+            }
+        }
+    }
+    to_plan
+}
+
 /// The items to admit this tick and the ones to start planning, from the runnable `queue` in
 /// order. An item is admitted only once every item before it has a plan, so a plan that
 /// finishes first never puts a later item ahead of an earlier one; an item whose plan overlaps
@@ -739,31 +957,147 @@ fn choose<'p>(
     (chosen, to_plan)
 }
 
-/// The latest plan of each item of `repo` recorded after `since`.
-fn plans_since(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan> {
+/// The plan of each item of `repo` a pool that started at `since` admits it on, with the seq
+/// it was recorded at: the item's latest plan, if it is a plan of the item as it is now. A plan
+/// records the item's title and text it read (`basis`), so one made of older text (an edited
+/// `Touches:` line, or a sync that recorded the edit while the plan ran) is no plan, and the
+/// item is planned again; a `work.changed` of only its link or priority leaves the plan be. A
+/// plan from before `since` (an earlier pool run, or a `paja pool plan` by hand) is reused, but
+/// not one that failed, which a new pool run tries again, nor one without a `basis` (an older
+/// release's), which holds only for the run that made it and until its item next changes.
+fn plans_at(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, (u64, Plan)> {
+    // Work events of an older release name no repository: they are the legacy one's.
+    let legacy = jono::legacy_repo(events, repo);
+    // Per item: its title and text now, and the seq they last changed at.
+    let mut text: BTreeMap<u64, (&str, &str, u64)> = BTreeMap::new();
+    let mut latest: BTreeMap<u64, (u64, Plan)> = BTreeMap::new();
+    for e in events {
+        let kind = e.kind.as_str();
+        let planned = kind == EV_POOL_PLANNED;
+        if !planned && kind != jono::EV_CHANGED && kind != jono::EV_IMPORTED {
+            continue;
+        }
+        let belongs = if planned {
+            e.data["repo"] == repo
+        } else {
+            jono::event_repo(e, legacy) == repo
+        };
+        let Some(number) = e.data["number"].as_u64().filter(|_| belongs) else {
+            continue;
+        };
+        if planned {
+            if let Ok(plan) = serde_json::from_value::<Plan>(e.data.clone()) {
+                latest.insert(number, (e.seq, plan));
+            }
+            continue;
+        }
+        let now = (
+            e.data["title"].as_str().unwrap_or_default(),
+            e.data["body"].as_str().unwrap_or_default(),
+        );
+        // A change of an item never imported is nothing, as in Jono's replay.
+        let applies = kind == jono::EV_IMPORTED || text.contains_key(&number);
+        let differs = text.get(&number).is_none_or(|(t, b, _)| (*t, *b) != now);
+        if applies && differs {
+            text.insert(number, (now.0, now.1, e.seq));
+        }
+    }
+    latest.retain(|number, (seq, plan)| {
+        let (now, changed) = text
+            .get(number)
+            .map_or((None, 0), |(t, b, at)| (Some(text_basis(t, b)), *at));
+        let fits = match &plan.basis {
+            Some(basis) => now.as_ref() == Some(basis),
+            None => changed < *seq,
+        };
+        // A failed plan is tried again by a new pool run.
+        fits && ((plan.source != "failed" && plan.basis.is_some()) || *seq > since)
+    });
+    latest
+}
+
+/// The `.paja/high-risk` list a pool of `repo` read last ([`EV_POOL_HIGH_RISK`]), if any.
+fn high_risk_read(events: &[Event], repo: &str) -> Option<Vec<String>> {
     events
         .iter()
-        .filter(|e| e.seq > since && e.kind == EV_POOL_PLANNED && e.data["repo"] == repo)
-        .filter_map(|e| serde_json::from_value::<Plan>(e.data.clone()).ok())
-        .map(|plan| (plan.number, plan))
+        .rev()
+        .find(|e| e.kind == EV_POOL_HIGH_RISK && e.data["repo"] == repo)
+        .and_then(|e| serde_json::from_value(e.data["paths"].clone()).ok())
+}
+
+/// `.paja/high-risk` as commit `base` (a sync's fetched tip of main) has it. No file is an
+/// empty list.
+fn high_risk_at(repo: &Path, base: &str) -> Result<Vec<String>> {
+    let text = super::read_from_base(repo, base, super::HIGH_RISK_FILE)?;
+    Ok(super::lines(&text.unwrap_or_default()))
+}
+
+/// Take a list just `read` into `list`, or keep the one read last when the read failed: then
+/// what to say, naming the list the plans are judged by meanwhile.
+fn take_list(list: &mut Option<Vec<String>>, read: Result<Vec<String>>) -> Option<String> {
+    match read {
+        Ok(read) => {
+            *list = Some(read);
+            None
+        }
+        Err(err) => Some(format!(
+            "couldn't read main's .paja/high-risk ({err:#}); plans are judged by {} until a \
+             later sync reads it",
+            if list.is_some() {
+                "the list read last"
+            } else {
+                "the list they were made with"
+            }
+        )),
+    }
+}
+
+/// The plans [`plans_at`] gives, without their seqs.
+fn current_plans(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan> {
+    plans_at(events, repo, since)
+        .into_iter()
+        .map(|(number, (_, plan))| (number, plan))
         .collect()
 }
 
-/// The items of `repo` whose latest plan after `since` failed and was recorded at or before
-/// `to`: the ones to plan again.
-fn failed_by(events: &[Event], repo: &str, since: u64, to: u64) -> BTreeSet<u64> {
-    let mut latest: BTreeMap<u64, (u64, bool)> = BTreeMap::new();
-    for e in events {
-        if e.seq > since && e.kind == EV_POOL_PLANNED && e.data["repo"] == repo {
-            if let Some(number) = e.data["number"].as_u64() {
-                latest.insert(number, (e.seq, e.data["source"] == "failed"));
-            }
-        }
+/// The running lanes' plans, by item, each judged again by main's `.paja/high-risk` as last
+/// read (`None`: as they were admitted), so a lane whose files became high risk keeps another
+/// high-risk item out.
+fn judged_lanes<'p>(
+    lanes: impl Iterator<Item = &'p Plan>,
+    high_risk: Option<&[String]>,
+) -> BTreeMap<u64, Plan> {
+    let mut plans: BTreeMap<u64, Plan> = lanes.map(|plan| (plan.number, plan.clone())).collect();
+    if let Some(high_risk) = high_risk {
+        judge_again(&mut plans, high_risk);
     }
-    latest
-        .into_iter()
-        .filter(|(_, (seq, failed))| *failed && *seq <= to)
-        .map(|(number, _)| number)
+    plans
+}
+
+/// Judge each plan's `high_risk` again by main's `.paja/high-risk` now, since one made before
+/// the list last changed was judged by the old list. A failed plan stays as it is: it overlaps
+/// everything anyway.
+fn judge_again(plans: &mut BTreeMap<u64, Plan>, high_risk: &[String]) {
+    for plan in plans.values_mut().filter(|plan| plan.source != "failed") {
+        plan.high_risk = judge_high_risk(&plan.paths, high_risk);
+    }
+}
+
+/// The items of `repo` whose current plan ([`plans_at`]) failed in the pool run that started at
+/// `since` and was recorded at or before `to`: the ones to plan again. An item edited since its
+/// plan failed has no current plan, so it is planned for the edit and keeps its retry.
+#[cfg(test)]
+fn failed_by(events: &[Event], repo: &str, since: u64, to: u64) -> BTreeSet<u64> {
+    failed_of(&plans_at(events, repo, since), to)
+}
+
+/// The items of `plans` ([`plans_at`]) whose current plan failed and was recorded at or before
+/// `to`.
+fn failed_of(plans: &BTreeMap<u64, (u64, Plan)>, to: u64) -> BTreeSet<u64> {
+    plans
+        .iter()
+        .filter(|(_, (seq, plan))| plan.source == "failed" && *seq <= to)
+        .map(|(&number, _)| number)
         .collect()
 }
 
@@ -803,9 +1137,10 @@ fn tell_planner(child: &mut Child) {
 
 /// `paja pool plan <number>` as a child of the pool, reading `stop now` on stdin; its progress
 /// lines go to the pool's stderr.
-fn spawn_planner(repo: &Path, number: u64) -> Result<Child> {
+fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> Result<Child> {
     let exe = std::env::current_exe().context("finding the paja program to plan with")?;
     let mut cmd = Command::new(exe);
+    crate::sandbox::pass_to(backend, &mut cmd);
     // Only the pool stops a planner: a terminal's Ctrl-C would end it at once and leave its
     // agent, which runs in a process group of its own, going. A planner whose pool is gone
     // stops anyway, when its stdin closes.
@@ -839,11 +1174,14 @@ fn spawn_planner(repo: &Path, number: u64) -> Result<Child> {
 /// passed on to stderr with the lane in front; its report comes back on the channel.
 fn spawn(
     repo: &Path,
+    backend: &crate::sandbox::Choice,
     lane: u32,
     number: u64,
 ) -> Result<(Child, Option<ChildStdin>, mpsc::Receiver<String>)> {
     let exe = std::env::current_exe().context("finding the paja program to start a lane with")?;
-    let mut child = Command::new(exe)
+    let mut cmd = Command::new(exe);
+    crate::sandbox::pass_to(backend, &mut cmd);
+    let mut child = cmd
         .args(["--json", "run", "--yes", "--stop-on-stdin", "--lane"])
         .arg("--item")
         .arg(number.to_string())
@@ -1238,7 +1576,7 @@ pub fn status(home: &Home, repo: &str) -> Result<PoolStatus> {
 }
 
 /// Which of `lanes` holds the repository's turn to land, and which wait for it, longest first.
-/// A lane's latest `pool.merging`, `pool.landing`, `run.round` or `run.landed` since its item
+/// A lane's latest `run.merging`, `run.landing`, `run.round` or `run.landed` since its item
 /// started says: a round or a landing after the turn ends it.
 fn land_turns(
     events: &[Event],
@@ -1256,11 +1594,11 @@ fn land_turns(
             .find(|e| {
                 e.data["repo"] == repo
                     && e.data["number"] == lane.number
-                    && [EV_MERGING, EV_LANDING, EV_ROUND, EV_LANDED].contains(&e.kind.as_str())
+                    && [EV_MERGING, EV_LANDING, EV_ROUND, EV_LANDED].contains(&turn_kind(e))
             });
         match latest {
-            Some(e) if e.kind == EV_LANDING => landing = Some(lane.number),
-            Some(e) if e.kind == EV_MERGING => merging.push((e.seq, lane.number)),
+            Some(e) if turn_kind(e) == EV_LANDING => landing = Some(lane.number),
+            Some(e) if turn_kind(e) == EV_MERGING => merging.push((e.seq, lane.number)),
             _ => {}
         }
     }
@@ -1417,9 +1755,15 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
         })
         .unzip();
     let (lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes.into_iter().unzip();
-    let lane_plans: Vec<&Plan> = lane_plans.iter().flatten().collect();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
-    let plans = plans_since(events, repo, since);
+    // As a pool admits them: judged by main's `.paja/high-risk` as the pool last read it.
+    let high_risk = high_risk_read(events, repo);
+    let lane_plans = judged_lanes(lane_plans.iter().flatten(), high_risk.as_deref());
+    let lane_plans: Vec<&Plan> = lane_plans.values().collect();
+    let mut plans = current_plans(events, repo, since);
+    if let Some(high_risk) = &high_risk {
+        judge_again(&mut plans, high_risk);
+    }
     let planning = |number: u64| {
         events
             .iter()
@@ -1640,6 +1984,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_busy_pool_plans_ahead_the_items_a_freed_lane_would_take_next() {
+        let plan = |number: u64, path: &str, source: &str| Plan {
+            repo: "acme/app".into(),
+            number,
+            paths: vec![path.to_string()],
+            source: source.into(),
+            high_risk: false,
+            basis: None,
+            error: None,
+        };
+        let none = BTreeSet::new();
+        // Two busy lanes that no queued item overlaps.
+        let (x, y) = (plan(3, "x.rs", "plan"), plan(4, "y.rs", "plan"));
+        let busy = [&x, &y];
+        // An unplanned item ahead of planned ones is planned: a freed lane takes it first.
+        let plans = BTreeMap::from([(8, plan(8, "b.rs", "plan")), (9, plan(9, "c.rs", "plan"))]);
+        assert_eq!(plan_ahead(&[7, 8, 9], &plans, &busy, &none, 0, 2), [7]);
+        // The first `target` items have plans: nothing more is planned.
+        assert!(plan_ahead(&[8, 9, 10], &plans, &busy, &none, 0, 2).is_empty());
+        // One being planned (again, after a failed plan) counts once.
+        let mut again = plans.clone();
+        again.insert(7, plan(7, "", "failed"));
+        let seven = BTreeSet::from([7]);
+        assert!(plan_ahead(&[7, 8, 10], &again, &busy, &seven, 1, 2).is_empty());
+        // One lane: the lane that ends is the one an overlapping or failed plan waits on, so the
+        // next item is taken next whatever its plan, and nothing more is planned.
+        let one = plan(5, "c.rs", "plan");
+        let mut failed = plans.clone();
+        failed.insert(7, plan(7, "", "failed"));
+        assert!(plan_ahead(&[9, 10], &plans, &[&one], &none, 0, 1).is_empty());
+        assert!(plan_ahead(&[7, 10], &failed, &[&one], &none, 0, 1).is_empty());
+        let lost = plan(5, "", "failed");
+        assert!(plan_ahead(&[8, 10], &plans, &[&lost], &none, 0, 1).is_empty());
+        // Two lanes: a plan still blocked after either ends (it overlaps both, or failed) isn't
+        // one a freed lane takes next; one overlapping just one lane is.
+        let two = plan(4, "b.rs", "plan");
+        let mut waits = failed.clone();
+        let mut on_both = plan(6, "b.rs", "plan");
+        on_both.paths.push("c.rs".into());
+        waits.insert(6, on_both);
+        let lanes = [&one, &two];
+        assert_eq!(
+            plan_ahead(&[6, 7, 9, 10], &waits, &lanes, &none, 0, 2),
+            [10]
+        );
+        // A look scans at most twice the lanes: a queue of items that all wait is left alone.
+        let mut stuck = BTreeMap::new();
+        for n in 20..30 {
+            stuck.insert(n, plan(n, "", "failed"));
+        }
+        let queue: Vec<u64> = (20..30).chain([40]).collect();
+        assert!(plan_ahead(&queue, &stuck, &[&one, &two], &none, 0, 2).is_empty());
+        // No more plans at once than the pool has lanes.
+        assert_eq!(plan_ahead(&[10, 11, 12], &plans, &busy, &none, 1, 2), [10]);
+        assert!(plan_ahead(&[10, 11], &plans, &busy, &none, 2, 2).is_empty());
+    }
+
+    #[test]
     fn an_item_being_planned_again_waits_for_its_new_plan() {
         let failed = Plan {
             repo: "acme/app".into(),
@@ -1647,6 +2049,7 @@ mod tests {
             paths: Vec::new(),
             source: "failed".into(),
             high_risk: false,
+            basis: None,
             error: Some("network".into()),
         };
         let plans = BTreeMap::from([(5, failed)]);
@@ -1685,6 +2088,276 @@ mod tests {
                 .collect::<Vec<_>>(),
             [5, 6]
         );
+    }
+
+    #[test]
+    fn a_pool_reuses_a_plan_of_its_item_as_it_is_now() {
+        // A plan of #n made from `text` (None: an older release's, with no basis).
+        let planned = |seq: u64, number: u64, path: &str, source: &str, text: Option<&str>| {
+            let mut data = json!({"repo": "acme/app", "number": number, "paths": [path],
+                                  "source": source, "high_risk": false});
+            if let Some(text) = text {
+                data["basis"] = json!(text_basis("t", text));
+            }
+            event(seq, EV_POOL_PLANNED, data)
+        };
+        let synced = |seq: u64, kind: &str, number: u64, text: &str, priority: u64| {
+            event(
+                seq,
+                kind,
+                json!({"repo": "acme/app", "number": number, "title": "t", "body": text,
+                       "priority": priority}),
+            )
+        };
+        let imported = |seq, number, text| synced(seq, jono::EV_IMPORTED, number, text, 0);
+        let changed = |seq, number, text| synced(seq, jono::EV_CHANGED, number, text, 0);
+        let events = vec![
+            imported(1, 3, "a"),
+            imported(2, 4, "b"),
+            imported(3, 5, "c"),
+            imported(4, 6, "d"),
+            imported(5, 8, "e"),
+            imported(6, 9, "f"),
+            // Before the pool started at 20:
+            // #3 planned, then only its priority changed: reused.
+            planned(7, 3, "a.rs", "plan", Some("a")),
+            synced(8, jono::EV_CHANGED, 3, "a", 1),
+            // #4 planned, then its text edited: planned again.
+            planned(9, 4, "b.rs", "spec", Some("b")),
+            changed(10, 4, "b2"),
+            // #5 planned, then its plan failed: planned again.
+            planned(11, 5, "c.rs", "plan", Some("c")),
+            planned(12, 5, "", "failed", None),
+            // #6 failed, then planned: reused.
+            planned(13, 6, "", "failed", None),
+            planned(14, 6, "d.rs", "plan", Some("d")),
+            // An older release's plan of #9, with no basis: not reused.
+            planned(15, 9, "f.rs", "plan", None),
+            // Another repository's plan is not this one's, though it fits this one's #7, and
+            // another repository's edit of its #3 leaves this one's #3 be.
+            imported(16, 7, "g"),
+            event(
+                17,
+                EV_POOL_PLANNED,
+                json!({"repo": "acme/other", "number": 7, "paths": ["x"], "source": "plan",
+                       "high_risk": false, "basis": text_basis("t", "g")}),
+            ),
+            event(
+                18,
+                jono::EV_CHANGED,
+                json!({"repo": "acme/other", "number": 3, "title": "t", "body": "other"}),
+            ),
+            // In the run: #8's planner read "e", a sync recorded the edit to "e2" while it ran,
+            // and then it recorded its plan: a plan of the old text.
+            changed(21, 8, "e2"),
+            planned(22, 8, "old.rs", "plan", Some("e")),
+            // An older release's plan of #9 in this run holds, and so does a failed one of #4.
+            planned(23, 9, "f2.rs", "plan", None),
+            planned(24, 4, "", "failed", None),
+        ];
+        let plans = current_plans(&events, "acme/app", 20);
+        let paths = |n: u64| plans.get(&n).map(|p| p.paths.join(" "));
+        assert_eq!(paths(3).as_deref(), Some("a.rs"), "{plans:?}");
+        assert_eq!(paths(5), None, "its latest plan failed before the run");
+        assert_eq!(paths(6).as_deref(), Some("d.rs"));
+        assert_eq!(paths(7), None);
+        assert_eq!(paths(8), None, "a plan of text that changed while it ran");
+        assert_eq!(paths(9).as_deref(), Some("f2.rs"));
+        assert_eq!(
+            plans.get(&4).map(|p| p.source.as_str()),
+            Some("failed"),
+            "a failed plan of this run holds"
+        );
+        assert_eq!(
+            failed_by(&events, "acme/app", 20, 30)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            [4]
+        );
+        // An edit after a plan leaves its item to be planned again, and a failed plan's item is
+        // then no longer one to retry: it is planned for the edit.
+        let mut later = events.clone();
+        later.extend([
+            changed(25, 3, "a2"),
+            changed(26, 9, "f2"),
+            changed(27, 4, "b3"),
+        ]);
+        let plans = current_plans(&later, "acme/app", 20);
+        assert!(
+            [3, 4, 9].iter().all(|n| !plans.contains_key(n)),
+            "{plans:?}"
+        );
+        assert!(failed_by(&later, "acme/app", 20, 30).is_empty());
+        // Planned again from the edited text, the item has a plan again.
+        later.push(planned(28, 3, "a2.rs", "spec", Some("a2")));
+        assert_eq!(current_plans(&later, "acme/app", 20)[&3].paths, ["a2.rs"]);
+    }
+
+    #[test]
+    fn a_plan_is_matched_to_its_item_through_old_events_and_edits_back() {
+        let planned = |seq: u64, number: u64, text: &str| {
+            event(
+                seq,
+                EV_POOL_PLANNED,
+                json!({"repo": "acme/app", "number": number, "paths": ["a.rs"], "source": "plan",
+                       "high_risk": false, "basis": text_basis("t", text)}),
+            )
+        };
+        let work = |seq: u64, kind: &str, number: u64, text: &str, repo: Option<&str>| {
+            let mut data = json!({"number": number, "title": "t", "body": text});
+            if let Some(repo) = repo {
+                data["repo"] = json!(repo);
+            }
+            event(seq, kind, data)
+        };
+        let events = vec![
+            // An older release's import names no repository: it is the legacy one's.
+            work(1, jono::EV_IMPORTED, 10, "x", None),
+            work(2, jono::EV_IMPORTED, 12, "y", Some("acme/app")),
+            planned(3, 10, "x"),
+            // A plan of an item with no import of its own is of nothing the pool can take.
+            planned(4, 11, "z"),
+            // Edited and then edited back to the text the plan read: the plan fits again.
+            planned(5, 12, "y"),
+            work(6, jono::EV_CHANGED, 12, "y2", Some("acme/app")),
+            work(7, jono::EV_CHANGED, 12, "y", Some("acme/app")),
+        ];
+        let plans = current_plans(&events, "acme/app", 20);
+        let numbers: Vec<u64> = plans.keys().copied().collect();
+        assert_eq!(numbers, [10, 12], "{plans:?}");
+        // A failed plan of text a sync changed while it ran is no plan either: the item is
+        // planned again at once, not after a timed sync.
+        let mut failed = events.clone();
+        failed.push(work(30, jono::EV_IMPORTED, 13, "w", Some("acme/app")));
+        failed.push(work(31, jono::EV_CHANGED, 13, "w2", Some("acme/app")));
+        failed.push(event(
+            32,
+            EV_POOL_PLANNED,
+            json!({"repo": "acme/app", "number": 13, "paths": [], "source": "failed",
+                   "high_risk": false, "basis": text_basis("t", "w")}),
+        ));
+        assert!(!current_plans(&failed, "acme/app", 20).contains_key(&13));
+        // One of the text as it is holds for the run.
+        failed.push(event(
+            33,
+            EV_POOL_PLANNED,
+            json!({"repo": "acme/app", "number": 13, "paths": [], "source": "failed",
+                   "high_risk": false, "basis": text_basis("t", "w2")}),
+        ));
+        assert_eq!(current_plans(&failed, "acme/app", 20)[&13].source, "failed");
+        assert!(!current_plans(&failed, "acme/app", 40).contains_key(&13));
+        // Without the edit back, #12's plan is of old text.
+        let plans = current_plans(&events[..6], "acme/app", 20);
+        assert!(!plans.contains_key(&12));
+    }
+
+    #[test]
+    fn a_plan_is_judged_again_by_the_high_risk_list_main_has_now() {
+        let plan = |number: u64, path: &str, source: &str, high_risk: bool| Plan {
+            repo: "acme/app".into(),
+            number,
+            paths: vec![path.to_string()],
+            source: source.into(),
+            high_risk,
+            basis: None,
+            error: None,
+        };
+        let mut plans = BTreeMap::from([
+            (5, plan(5, "crates/paja/src/mestari/plan.rs", "plan", false)),
+            (6, plan(6, "docs/a.md", "spec", true)),
+            (7, plan(7, "crates/", "plan", false)),
+            (8, plan(8, "", "failed", false)),
+        ]);
+        judge_again(&mut plans, &["crates/paja/src/mestari/plan.rs".to_string()]);
+        let risky: Vec<(u64, bool)> = plans.iter().map(|(n, p)| (*n, p.high_risk)).collect();
+        // Newly listed, no longer listed, a directory holding a listed file, a failed plan.
+        assert_eq!(risky, [(5, true), (6, false), (7, true), (8, false)]);
+    }
+
+    #[test]
+    fn main_s_high_risk_list_is_read_from_the_commit_a_sync_fetched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let git = |args: &[&str]| {
+            // No user or system configuration (commit signing, say) and no outer repository.
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(repo)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let commit = |list: &str| {
+            std::fs::create_dir_all(repo.join(".paja")).unwrap();
+            std::fs::write(repo.join(".paja/high-risk"), list).unwrap();
+            git(&["add", "."]);
+            git(&[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-qm",
+                "x",
+            ]);
+            git(&["rev-parse", "HEAD"])
+        };
+        git(&["init", "-q"]);
+        let main = commit("src/hook.rs\n# a comment\n");
+        let other = commit("");
+        // The commit is read, whatever refs say: here the checkout has moved on to `other`.
+        assert_eq!(high_risk_at(repo, &main).unwrap(), ["src/hook.rs"]);
+        assert!(high_risk_at(repo, &other).unwrap().is_empty());
+        let gone = "0".repeat(40);
+        assert!(high_risk_at(repo, &gone).is_err());
+
+        // A read that fails keeps the list read last, and says which list holds.
+        let mut list = None;
+        let said = take_list(&mut list, high_risk_at(repo, &gone)).unwrap();
+        assert!(said.contains("the list they were made with"), "{said}");
+        assert!(take_list(&mut list, high_risk_at(repo, &main)).is_none());
+        let said = take_list(&mut list, Err(anyhow::anyhow!("gone"))).unwrap();
+        assert!(said.contains("the list read last"), "{said}");
+        assert_eq!(list.as_deref(), Some(&["src/hook.rs".to_string()][..]));
+    }
+
+    #[test]
+    fn a_running_lane_is_judged_by_the_high_risk_list_main_has_now() {
+        let plan = |number: u64, path: &str| Plan {
+            repo: "acme/app".into(),
+            number,
+            paths: vec![path.to_string()],
+            source: "plan".into(),
+            high_risk: false,
+            basis: None,
+            error: None,
+        };
+        let lanes = [plan(5, "a.rs"), plan(6, "b.rs")];
+        let list = ["a.rs".to_string()];
+        let judged = judged_lanes(lanes.iter(), Some(&list));
+        assert!(judged[&5].high_risk && !judged[&6].high_risk);
+        // Before any list was read, a lane keeps the judgement it was admitted with.
+        assert!(!judged_lanes(lanes.iter(), None)[&5].high_risk);
+        // So a high-risk item waits for the lane whose file became high risk.
+        let item = Plan {
+            high_risk: true,
+            ..plan(7, "c.rs")
+        };
+        let running: Vec<&Plan> = judged.values().collect();
+        assert!(blocked_by(&item, &running).is_some());
+    }
+
+    #[test]
+    fn a_text_basis_is_the_same_in_every_release() {
+        // A fixed value: changing the function would make every recorded plan look stale.
+        assert_eq!(text_basis("", ""), "af63bd4c8601b7df");
+        assert_ne!(text_basis("a", "b"), text_basis("ab", ""));
     }
 
     #[cfg(unix)]
@@ -1736,6 +2409,7 @@ mod tests {
             &home,
             "acme/app",
             &mut planners,
+            &mut BTreeMap::new(),
             Duration::from_secs(60),
             quick,
         )
@@ -1748,6 +2422,75 @@ mod tests {
         let (mut going, _, _) = planners.remove(&5).unwrap();
         let _ = going.kill();
         let _ = going.wait();
+    }
+
+    /// A planner refused because another `paja pool plan` of the item holds its lock waits for
+    /// that plan: no failure while the lock is held, the other plan's record counts, and with
+    /// the lock let go and nothing recorded it failed.
+    #[cfg(unix)]
+    #[test]
+    fn a_planner_refused_by_another_plan_waits_for_that_plan() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home")).unwrap();
+        let at = record(&home, "test.start", json!({})).unwrap().seq;
+        let ended = || {
+            let mut child = Command::new("true").spawn().unwrap();
+            child.wait().unwrap();
+            child
+        };
+        let long_ago = Instant::now() - Duration::from_secs(50);
+        let (limit, grace) = (Duration::from_secs(60), Duration::from_millis(100));
+        let mut planners = BTreeMap::new();
+        planners.insert(5, (ended(), at, long_ago));
+        planners.insert(6, (ended(), at, long_ago));
+        let other5 = home.try_plan_lock("acme/app", 5).unwrap().unwrap();
+        let other6 = home.try_plan_lock("acme/app", 6).unwrap().unwrap();
+        let mut elsewhere = BTreeMap::new();
+        let failed = reap(
+            &home,
+            "acme/app",
+            &mut planners,
+            &mut elsewhere,
+            limit,
+            grace,
+        )
+        .unwrap();
+        assert!(failed.is_empty(), "{failed:?}");
+        // Both now wait on the other plan, as an item the pool found held before starting one
+        // does, with the wait counted from the refusal.
+        assert!(planners.is_empty());
+        assert_eq!(elsewhere.keys().copied().collect::<Vec<_>>(), [5, 6]);
+        assert!(elsewhere[&5].elapsed() < Duration::from_secs(5));
+        // Once the other plans let go, or an item leaves the queue, the wait on it ends.
+        drop(other5);
+        // Another test's child forked at that moment holds the lock until it execs.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while home.plan_held("acme/app", 5).unwrap() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        keep_waiting(&mut elsewhere, &BTreeSet::from([5, 6, 7]), |n| {
+            home.plan_held("acme/app", n).unwrap_or(false)
+        });
+        assert_eq!(elsewhere.keys().copied().collect::<Vec<_>>(), [6]);
+        keep_waiting(&mut elsewhere, &BTreeSet::from([5]), |_| true);
+        assert!(elsewhere.is_empty());
+        drop(other6);
+        // Past the limit, the wait ends and the plan fails, unless a plan was recorded just
+        // before; one not yet past it stays.
+        let old = Instant::now() - Duration::from_secs(120);
+        elsewhere.extend([(5, old), (6, old), (7, old), (8, Instant::now())]);
+        let plan = |number: u64, source: &str| Plan {
+            repo: "acme/app".into(),
+            number,
+            paths: vec!["src/".into()],
+            source: source.into(),
+            high_risk: false,
+            basis: None,
+            error: None,
+        };
+        let plans = BTreeMap::from([(5, plan(5, "plan")), (6, plan(6, "failed"))]);
+        assert_eq!(give_up(&mut elsewhere, &plans, limit), [6, 7]);
+        assert_eq!(elsewhere.keys().copied().collect::<Vec<_>>(), [8]);
     }
 
     #[cfg(unix)]
@@ -1797,13 +2540,28 @@ mod tests {
         let started = Instant::now();
         let limit = Duration::from_secs(1);
         let grace = Duration::from_secs(60);
-        assert!(reap(&home, "acme/app", &mut planners, limit, grace)
-            .unwrap()
-            .is_empty());
+        assert!(reap(
+            &home,
+            "acme/app",
+            &mut planners,
+            &mut BTreeMap::new(),
+            limit,
+            grace
+        )
+        .unwrap()
+        .is_empty());
         assert!(started.elapsed() < Duration::from_secs(5));
         let deadline = Instant::now() + Duration::from_secs(10);
         let failed = loop {
-            let failed = reap(&home, "acme/app", &mut planners, limit, grace).unwrap();
+            let failed = reap(
+                &home,
+                "acme/app",
+                &mut planners,
+                &mut BTreeMap::new(),
+                limit,
+                grace,
+            )
+            .unwrap();
             if !failed.is_empty() || Instant::now() > deadline {
                 break failed;
             }
@@ -2133,6 +2891,31 @@ mod tests {
         events.extend([round(11, 5), turn(12, EV_LANDING, 7)]);
         let status = from_events(&events, "acme/app", true, &[]);
         assert_eq!((status.landing, status.merging), (Some(7), vec![6]));
+        // A log written before the rename names them `pool.landing` and `pool.merging`.
+        use super::super::land::{OLD_LANDING, OLD_MERGING};
+        let mut old = events.clone();
+        for e in &mut old {
+            e.kind = match e.kind.as_str() {
+                EV_LANDING => OLD_LANDING.to_string(),
+                EV_MERGING => OLD_MERGING.to_string(),
+                _ => e.kind.clone(),
+            };
+        }
+        let status = from_events(&old, "acme/app", true, &[]);
+        assert_eq!((status.landing, status.merging), (Some(7), vec![6]));
+        // Upgraded midway: #5 took the turn and #6 began to wait under the old names, #7 began
+        // to wait after the upgrade; then #6 takes the turn under the new name.
+        events.truncate(7);
+        events.extend([
+            turn(8, OLD_LANDING, 5),
+            turn(9, OLD_MERGING, 6),
+            turn(10, EV_MERGING, 7),
+        ]);
+        let status = from_events(&events, "acme/app", true, &[]);
+        assert_eq!((status.landing, status.merging), (Some(5), vec![6, 7]));
+        events.extend([round(11, 5), turn(12, EV_LANDING, 6)]);
+        let status = from_events(&events, "acme/app", true, &[]);
+        assert_eq!((status.landing, status.merging), (Some(6), vec![7]));
     }
 
     #[test]
@@ -2143,6 +2926,7 @@ mod tests {
             paths: vec![path.to_string()],
             source: "spec".into(),
             high_risk: false,
+            basis: None,
             error: None,
         };
         let numbers = |plans: Vec<&Plan>| plans.iter().map(|p| p.number).collect::<Vec<_>>();

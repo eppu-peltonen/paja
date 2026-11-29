@@ -1,11 +1,26 @@
 use super::*;
 
 /// A run that waits for another to finish landing in the same repository:
-/// `{repo, number, round}`.
-pub(super) const EV_MERGING: &str = "pool.merging";
+/// `{repo, number, round}`. Single runs write it as pool lanes do, so it is a `run.*` event.
+pub(super) const EV_MERGING: &str = "run.merging";
 /// A run that takes its turn to land: `{repo, number, round}`. It holds the turn until the
 /// change lands, or goes back to its builder.
-pub(super) const EV_LANDING: &str = "pool.landing";
+pub(super) const EV_LANDING: &str = "run.landing";
+/// The name [`EV_MERGING`] had in logs written before the rename, read as it.
+pub(super) const OLD_MERGING: &str = "pool.merging";
+/// The name [`EV_LANDING`] had in logs written before the rename, read as it.
+pub(super) const OLD_LANDING: &str = "pool.landing";
+
+/// An event's kind with the turn-to-land events under their current names, so a log written
+/// before the rename reads the same.
+pub(super) fn turn_kind(event: &crate::events::Event) -> &str {
+    match event.kind.as_str() {
+        OLD_MERGING => EV_MERGING,
+        OLD_LANDING => EV_LANDING,
+        other => other,
+    }
+}
+
 /// GitHub's limit for a pull request's description, in characters.
 const PR_BODY_CHARS: usize = 65_536;
 
@@ -13,29 +28,187 @@ const PR_BODY_CHARS: usize = 65_536;
 const LAND_TICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Wait for this repository's turn to land, taken under the home lock and held for as long as
-/// the returned lock lives. Recorded as `pool.merging` while it waits, `pool.landing` once taken.
-/// A `stop now` ends the wait.
+/// the returned lock lives. Recorded as `run.merging` while it waits, `run.landing` once taken.
+/// Turns go in the order runs began to wait, a pool's lanes and single runs alike (`paja pool
+/// status` lists a pool's lanes in that order): a free turn is taken only when no run of the
+/// repository still waiting has waited longer. A run back from its builder after a conflict or
+/// failed checks at the turn waits again from the back. A `stop now` ends the wait.
+///
+/// While it waits, the run holds its item's merging lock ([`Home::try_merging_lock`]), which
+/// is what tells the others it still waits: a `run.merging` left by a run that stopped or
+/// died, or by one whose item a new run has claimed but not brought to the turn yet, holds no
+/// one up. The log is read only when the turn is free, which is seldom; while the longest
+/// waiting run hasn't looked yet, each other waiter reads it once a tick.
 pub(super) fn land_turn(home: &Home, item: &WorkItem, round: u32) -> Result<crate::home::RunLock> {
     let data = json!({ "repo": item.repo, "number": item.number, "round": round });
-    let mut waiting = false;
+    // The seq of this run's `run.merging`, once it waits, and the lock that says it does.
+    let mut waiting: Option<(u64, Option<crate::home::RunLock>)> = None;
+    let mut announced = false;
+    let mut probe_failed = false;
     loop {
         {
             let lock = home.lock()?;
             if let Some(turn) = home.try_land_lock(&item.repo)? {
-                home.events().append(&lock, EV_LANDING, data)?;
-                return Ok(turn);
+                let events = home.events().read_all()?;
+                let failed = std::cell::Cell::new(None);
+                // A probe that fails counts as nobody waiting, so a lock file Paja can't read
+                // costs the order, never the landing.
+                let held = |n: u64| {
+                    home.merging_held(&item.repo, n).unwrap_or_else(|err| {
+                        failed.set(Some(format!("{err:#}")));
+                        false
+                    })
+                };
+                let mine = waiting.as_ref().map(|(seq, _)| *seq);
+                let ahead = waiting_ahead(&events, &item.repo, item.number, mine, held);
+                if let Some(err) = failed.take().filter(|_| !probe_failed) {
+                    probe_failed = true;
+                    progress(&format!(
+                        "couldn't tell whether another run waits to land, so turns may not go \
+                         in order: {err}"
+                    ));
+                }
+                if ahead.is_empty() {
+                    home.events().append(&lock, EV_LANDING, data)?;
+                    return Ok(turn);
+                }
+                // Not this run's turn: the longest waiting takes it at its next look.
+                drop(turn);
             }
-            if !waiting {
-                home.events().append(&lock, EV_MERGING, data.clone())?;
+            if waiting.is_none() {
+                let merging = home.try_merging_lock(&item.repo, item.number)?;
+                // The run lock makes the item this run's alone, so another holder means a run
+                // that outlived its run lock; this run still waits, but others can't see it.
+                if merging.is_none() {
+                    progress(&format!(
+                        "another process holds #{}'s merging lock, so runs waiting after this \
+                         one may land first",
+                        item.number
+                    ));
+                }
+                let event = home.events().append(&lock, EV_MERGING, data.clone())?;
+                waiting = Some((event.seq, merging));
             }
         }
-        if !waiting {
-            waiting = true;
+        if !announced {
+            announced = true;
             progress("another change is landing in this repository; waiting for its turn");
         }
         stop_point()?;
         std::thread::sleep(LAND_TICK);
     }
+}
+
+/// The items of `repo` other than `number` whose runs have waited for the turn to land longer
+/// than this one: since `mine`, the seq of this run's `run.merging`, or at all when it hasn't
+/// waited yet. An item's latest `run.started`, `run.merging`, `run.landing`, `run.round` or
+/// `run.landed` says whether it waits, and only a run still waiting (`held`: its item's merging
+/// lock is held) counts, so a run stopped or ended while it waited holds no one up.
+fn waiting_ahead(
+    events: &[crate::events::Event],
+    repo: &str,
+    number: u64,
+    mine: Option<u64>,
+    held: impl Fn(u64) -> bool,
+) -> Vec<u64> {
+    let mut latest: std::collections::BTreeMap<u64, &crate::events::Event> = Default::default();
+    for e in events {
+        if e.data["repo"] != repo
+            || ![EV_STARTED, EV_MERGING, EV_LANDING, EV_ROUND, EV_LANDED].contains(&turn_kind(e))
+        {
+            continue;
+        }
+        if let Some(n) = e.data["number"].as_u64().filter(|n| *n != number) {
+            latest.insert(n, e);
+        }
+    }
+    latest
+        .into_iter()
+        .filter(|(_, e)| turn_kind(e) == EV_MERGING && mine.is_none_or(|mine| e.seq < mine))
+        .map(|(n, _)| n)
+        .filter(|n| held(*n))
+        .collect()
+}
+
+/// The commit Paja last pushed as `item`'s branch, by its latest `run.pushed`.
+fn last_pushed(home: &Home, item: &WorkItem) -> Result<Option<String>> {
+    Ok(home
+        .events()
+        .read_all()?
+        .iter()
+        .rev()
+        .filter(|e| e.kind == EV_PUSHED)
+        .filter(|e| e.data["repo"] == item.repo.as_str() && e.data["number"] == item.number)
+        .find_map(|e| e.data["commit"].as_str().map(str::to_string)))
+}
+
+/// The `--force-with-lease` for pushing `judged` to `refname`, decided from what origin has
+/// right now (`remote`), never from the local remote-tracking ref, which can be stale (GitHub
+/// deleted the branch when an earlier run of this item landed), missing (another checkout
+/// pushed it) or moved by any `git fetch`:
+///
+/// - no such branch: expect none;
+/// - a commit `judged` already holds (`holds`; an earlier round's push the change builds on),
+///   or the commit Paja itself last pushed for this item (`pushed`, its latest `run.pushed`; a
+///   round that rewrote it):
+///   expect that commit, since overwriting it loses nothing of anyone else's;
+/// - anything else, a commit this repository may not even have: `None`, and nothing is pushed.
+///
+/// The remote checks the expected value during the push, so a branch that moves after this look
+/// is refused too.
+fn choose_lease(
+    refname: &str,
+    remote: Option<&str>,
+    holds: bool,
+    pushed: Option<&str>,
+) -> Option<String> {
+    match remote {
+        None => Some(format!("--force-with-lease={refname}:")),
+        Some(sha) if holds || pushed == Some(sha) => {
+            Some(format!("--force-with-lease={refname}:{sha}"))
+        }
+        Some(_) => None,
+    }
+}
+
+/// [`choose_lease`] for `item`'s branch `refname`, asking origin from the worktree `dir`; an
+/// error names `repo`, which outlives the worktree, and the fix.
+fn lease(
+    home: &Home,
+    item: &WorkItem,
+    repo: &Path,
+    dir: &Path,
+    refname: &str,
+    judged: &str,
+) -> Result<String> {
+    let listed = git(dir, &["ls-remote", "--heads", "origin", refname]).with_context(|| {
+        format!(
+            "checking whether {refname} is on origin before pushing it; check the network and \
+             that `git ls-remote origin` works in {}",
+            repo.display()
+        )
+    })?;
+    // `ls-remote` matches patterns by trailing path parts, so only the exact refname counts.
+    let remote = listed.lines().find_map(|line| {
+        let (sha, name) = line.split_once('\t')?;
+        (name.trim() == refname).then(|| sha.trim().to_string())
+    });
+    let holds = remote
+        .as_deref()
+        .is_some_and(|sha| git(dir, &["merge-base", "--is-ancestor", sha, judged]).is_ok());
+    let pushed = last_pushed(home, item)?;
+    let branch = refname.trim_start_matches("refs/heads/");
+    choose_lease(refname, remote.as_deref(), holds, pushed.as_deref()).with_context(|| {
+        format!(
+            "{refname} on origin is at {}, which neither this change builds on nor Paja pushed, \
+             so Paja didn't push over it. Look at it with `git fetch origin {branch}` and `git \
+             log {judged}..FETCH_HEAD` in {}, save anything there that is needed (`git \
+             format-patch {judged}..FETCH_HEAD`), then delete the branch on origin (`git push \
+             origin --delete {branch}`) and answer the item to land it",
+            remote.as_deref().unwrap_or_default(),
+            repo.display()
+        )
+    })
 }
 
 /// How a landing attempt ended.
@@ -69,6 +242,8 @@ pub(super) fn land(
         return escalated(home, repo, env, item, &no_merge_method(&item.repo), rounds)
             .map(Landing::Done);
     };
+    let refname = format!("refs/heads/{branch}");
+    let lease = lease(home, item, repo, &env.path, &refname, judged)?;
     git(
         &env.path,
         &[
@@ -77,9 +252,24 @@ pub(super) fn land(
             // No `-u`: that would write the branch into the shared git configuration, which
             // other runs' guards watch.
             "origin",
-            &format!("{judged}:refs/heads/{branch}"),
-            &format!("--force-with-lease=refs/heads/{branch}"),
+            &format!("{judged}:{refname}"),
+            &lease,
         ],
+    )
+    .with_context(|| {
+        format!(
+            "pushing {refname} to origin failed; check the network and that {} can push to \
+             origin (`git push --dry-run origin {judged}:{refname}`). If git says `stale info`, \
+             the branch moved on origin while Paja pushed: answer the item to run it again",
+            repo.display()
+        )
+    })?;
+    // Recorded at once, before anything after the push can fail, so a later landing knows the
+    // branch holds Paja's own commit.
+    record(
+        home,
+        EV_PUSHED,
+        json!({ "repo": item.repo, "number": item.number, "commit": judged }),
     )?;
     let title = format!("{} (#{})", item.title, item.number);
     let mut body = format!(
@@ -174,16 +364,24 @@ pub(super) fn land(
                 let question = late.to_string();
                 return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
             }
-            let err = format!("{err:#}");
             // Only a failed check, or checks that never start because the default branch moved
             // on (GitHub runs none on a conflicting pull request), is the builder's to fix. A
             // `gh` or network error, or a repository whose workflows never run, is not.
-            let failed_check = err.contains("\tfail\t");
-            if !failed_check && !default_branch_moved(repo, &target.branch, judged) {
-                let question =
-                    format!("CI did not report on {pr}, so Paja did not land it:\n\n{err}");
-                return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
-            }
+            let err = match err.downcast_ref::<CiFailed>() {
+                Some(failed) => failed.0.clone(),
+                None => {
+                    let text = format!("{err:#}");
+                    let never_started = text.contains("no CI checks appeared");
+                    if !(never_started && default_branch_moved(repo, &target.branch, judged)) {
+                        let question = format!(
+                            "CI did not report on {pr}, so Paja did not land it:\n\n{text}"
+                        );
+                        return escalated(home, repo, env, item, &question, rounds)
+                            .map(Landing::Done);
+                    }
+                    text
+                }
+            };
             let mut why = format!(
                 "CI failed on {pr}, so Paja did not land it. CI runs on GitHub's machines, which \
                  differ from this one (no git identity, a fresh checkout, other temp folders), so \
@@ -204,6 +402,16 @@ pub(super) fn land(
         if let Some(why) = merge_refused(repo, &item.repo, merge_flag) {
             let question =
                 format!("GitHub refused to merge {pr} with `{merge_flag}`:\n\n{err:#}\n\n{why}");
+            return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
+        }
+        // The default branch moved again after the catch-up. The branch is kept; the person
+        // can queue the item again and Paja merges the new tip in.
+        if text.contains("conflict") || text.contains("not mergeable") {
+            let question = format!(
+                "{pr} no longer merges: the default branch moved while the review and CI ran, so \
+                 Paja did not land it:\n\n{err:#}\n\nAnswer that it should try again and Paja \
+                 will merge the new tip into the branch and check it again."
+            );
             return escalated(home, repo, env, item, &question, rounds).map(Landing::Done);
         }
         // Only a hint on top of the error, for a repository with no CI: the wording is enough.
@@ -481,6 +689,11 @@ impl std::error::Error for CiTimedOut {}
 /// going at the limit, which is a [`CiTimedOut`]: the run holds the repository's turn to land
 /// while it waits, so a CI that hangs would otherwise hold up every landing there. `stop now`
 /// ends the wait at once.
+///
+/// Checks that failed are a [`CiFailed`], read from `gh pr checks --json` rather than from the
+/// watch's text, which is clipped to its last 4000 bytes and can lose the failed row. Only the
+/// `fail` bucket counts: a cancelled check (`cancel` bucket) is not the code's fault, so it is
+/// an ordinary error and escalates.
 pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
     const APPEAR: std::time::Duration = std::time::Duration::from_secs(300);
     const AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -516,6 +729,13 @@ pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
         }
         let err = format!("`{gh} {}` failed: {}", args.join(" "), tail(&ended.output));
         if !err.contains("no checks reported") {
+            let failed = run_gh(repo, &["pr", "checks", pr, "--json", "name,bucket,link"])
+                .ok()
+                .map(|json| failed_checks(&json))
+                .unwrap_or_default();
+            if !failed.is_empty() {
+                return Err(CiFailed(failed).into());
+            }
             bail!(err);
         }
         // No checks yet: that is the workflows' to fix, not a hung CI, so it keeps its own
@@ -536,6 +756,39 @@ pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
+}
+
+/// At least one check failed: one row per failed check, with its job link. The builder's to fix.
+#[derive(Debug)]
+struct CiFailed(String);
+
+impl std::fmt::Display for CiFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CiFailed {}
+
+/// One row (`name`, `fail`, `link`) per check in `json` (the output of `gh pr checks --json
+/// name,bucket,link`) whose bucket is `fail`.
+fn failed_checks(json: &str) -> String {
+    let Ok(serde_json::Value::Array(checks)) = serde_json::from_str::<serde_json::Value>(json)
+    else {
+        return String::new();
+    };
+    checks
+        .iter()
+        .filter(|c| c["bucket"] == "fail")
+        .map(|c| {
+            format!(
+                "{}\tfail\t{}",
+                c["name"].as_str().unwrap_or("check"),
+                c["link"].as_str().unwrap_or("")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The question for CI on `pr` still going after `limit`, with the checks as `gh` last showed
@@ -600,6 +853,21 @@ fn cut_short(body: String, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_push_expects_what_origin_has_only_when_nothing_of_anyone_else_s_is_lost() {
+        let r = "refs/heads/paja/w";
+        let choose = super::choose_lease;
+        assert_eq!(
+            choose(r, None, false, None).unwrap(),
+            format!("--force-with-lease={r}:")
+        );
+        let expect = format!("--force-with-lease={r}:abc");
+        assert_eq!(choose(r, Some("abc"), true, None).unwrap(), expect);
+        assert_eq!(choose(r, Some("abc"), false, Some("abc")).unwrap(), expect);
+        assert!(choose(r, Some("abc"), false, Some("def")).is_none());
+        assert!(choose(r, Some("abc"), false, None).is_none());
+    }
+
+    #[test]
     fn a_merge_refusal_is_read_from_github_s_settings() {
         use serde_json::json;
         let why = |v: serde_json::Value, flag: &str| super::merge_refusal(&v, "o/r", flag);
@@ -641,6 +909,83 @@ mod tests {
         // Another method being off says nothing about this one.
         let v = json!({"viewerPermission": "ADMIN", "rebaseMergeAllowed": false});
         assert_eq!(why(v, super::SQUASH), None);
+    }
+
+    #[test]
+    fn the_turn_to_land_goes_to_the_run_that_waited_longest() {
+        use super::*;
+        let ev = |seq: u64, kind: &str, number: u64| crate::events::Event {
+            seq,
+            kind: kind.to_string(),
+            data: json!({ "repo": "o/r", "number": number }),
+            v: 1,
+            ts_ms: 0,
+        };
+        let events = vec![
+            ev(1, EV_STARTED, 5),
+            ev(2, EV_STARTED, 6),
+            ev(3, EV_STARTED, 7),
+            ev(4, EV_MERGING, 6),
+            ev(5, EV_MERGING, 7),
+            ev(6, EV_MERGING, 5),
+            // Another repository's waiter never counts.
+            crate::events::Event {
+                seq: 7,
+                kind: EV_MERGING.to_string(),
+                data: json!({ "repo": "o/other", "number": 8 }),
+                v: 1,
+                ts_ms: 0,
+            },
+        ];
+        let all = |_: u64| true;
+        // #6 waited first, so it goes first; #7 and #5 wait behind it, in that order.
+        assert!(waiting_ahead(&events, "o/r", 6, Some(4), all).is_empty());
+        assert_eq!(waiting_ahead(&events, "o/r", 7, Some(5), all), [6]);
+        assert_eq!(waiting_ahead(&events, "o/r", 5, Some(6), all), [6, 7]);
+        // A run that hasn't waited yet queues behind every waiter.
+        assert_eq!(waiting_ahead(&events, "o/r", 9, None, all), [5, 6, 7]);
+        // A waiter whose run is gone holds no one up.
+        assert!(waiting_ahead(&events, "o/r", 7, Some(5), |n| n != 6).is_empty());
+        // Nor does one whose item moved on: a round, a landing or a new run since it waited.
+        for kind in [EV_LANDING, EV_ROUND, EV_LANDED, EV_STARTED] {
+            let mut moved = events.clone();
+            moved.push(ev(8, kind, 6));
+            assert!(
+                waiting_ahead(&moved, "o/r", 7, Some(5), all).is_empty(),
+                "{kind}"
+            );
+        }
+        // A log written before the rename says `pool.merging` and `pool.landing`: read the same.
+        let renamed = |events: &[crate::events::Event]| -> Vec<crate::events::Event> {
+            events
+                .iter()
+                .cloned()
+                .map(|mut e| {
+                    e.kind = match e.kind.as_str() {
+                        EV_MERGING => OLD_MERGING.to_string(),
+                        EV_LANDING => OLD_LANDING.to_string(),
+                        _ => e.kind,
+                    };
+                    e
+                })
+                .collect()
+        };
+        let old = renamed(&events);
+        assert_eq!(waiting_ahead(&old, "o/r", 5, Some(6), all), [6, 7]);
+        let mut took_turn = events.clone();
+        took_turn.push(ev(8, EV_LANDING, 6));
+        assert_eq!(
+            waiting_ahead(&renamed(&took_turn), "o/r", 5, Some(6), all),
+            [7]
+        );
+        // A log upgraded midway: #6 began to wait before the rename, #7 and #5 after.
+        let mut mixed = events.clone();
+        mixed[3].kind = OLD_MERGING.to_string();
+        assert_eq!(waiting_ahead(&mixed, "o/r", 5, Some(6), all), [6, 7]);
+        assert_eq!(waiting_ahead(&mixed, "o/r", 7, Some(5), all), [6]);
+        // #6 then takes the turn under the new name, and waits no more.
+        mixed.push(ev(8, EV_LANDING, 6));
+        assert_eq!(waiting_ahead(&mixed, "o/r", 5, Some(6), all), [7]);
     }
 
     #[test]

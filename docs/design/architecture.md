@@ -166,16 +166,17 @@ escape hatch for an item that needs no answer.
 
 ## The run loop
 
-Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides
-what lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review
-prompt and verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue,
-`GitGuard`), `arbiter.rs` (the arbiter that settles an escalation, and the rules that overrule it), `land.rs`
-(landing, waiting for CI, escalation), `triage.rs` (`paja triage`) and `detect.rs` (the `init` agents' sandboxes and
-tool lists). Outside the module, `init/generate.rs` (the programs a generated skeleton's agent may run) is high risk
-too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`), follow-ups (`follow_ups.rs`), the builder's
-question and answers (`builder.rs`), where a run is (`live.rs`), the pool (`pool.rs`, `plan.rs`) and the rest of
-`init/` are normal risk. A unit test walks every source file and fails on one that is neither on the list nor named
-as normal risk on purpose.
+Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
+lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
+verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
+(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
+escalation), `triage.rs` (`paja triage`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
+planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch
+and whether it is high risk, which the pool admits it by). Outside the module, `init/generate.rs` (the programs a
+generated skeleton's agent may run) is high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
+follow-ups (`follow_ups.rs`), the builder's question and answers (`builder.rs`), where a run is (`live.rs`), the pool
+(`pool.rs`) and the rest of `init/` are normal risk. A unit test walks every source file and fails on one that is
+neither on the list nor named as normal risk on purpose.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
 `gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/high-risk`, `.paja/models`
@@ -196,11 +197,17 @@ run that stops on an error removes the environment it used, but a `work-<issue>`
 changes, since an older release's park may have kept the builder's edits there; one that belongs to another repository
 is never taken, and a hashed name found to belong to another repository stops the run with the `paja env remove <name>`
 fix. `paja env create` and the MCP tool refuse names of that shape (and the triage pass's `<repo>-<hash>-triage`, a
-plan's `plan-<issue>` and the old `work-<issue>`), so Paja never reuses, resets or removes an environment a person made.
+plan's `<repo>-<hash>-plan-<issue>`, and the old `work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or
+removes an environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
-`idle`. A `--every` loop reports it and tries again after its wait. While it works on an item the run holds an OS file
-lock, `runs/<owner>@<name>@<issue>.lock` in the home, which the operating system releases however the process ends. An
+`idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
+OS file lock, `runs/<owner>@<name>@any.lock`, the repository's run marker: a pool and its lanes, or runs on different
+items, hold it together, and it covers the gaps no item's lock does (a loop sleeping between items, a run still
+starting). `Home::repo_run_held` probes it with a brief exclusive try, so Desk can tell that some run is going;
+`Home::hold_repo_run` waits out such a probe for a few seconds before giving up. While it works on an item the run holds
+an OS file lock, `runs/<owner>@<name>@<issue>.lock` in the home, which the operating system releases however the process
+ends. An
 item a `paja run` claimed (its status change carries `"run": true`) that is still `active` while its lock is free was
 left by a run that stopped (Ctrl-C, a closed terminal, a reboot): the next pass resumes it first, in its environment,
 and says so on stderr. The resumed run goes on in the round that was cut off ("resuming #5 in round 2: the review of
@@ -211,8 +218,13 @@ run event of the item since it was last queued, claimed or answered, not only th
 again before it records a round keeps its round count and blockers: the round, the feedback for the builder, and the
 reviewed commit, blockers and follow-ups the next review narrows itself to. When the checks passed on the branch's HEAD
 (`run.checked`, with the default branch tip they ran against) and the worktree is clean, with no index flags, it skips
-the build; if the default branch is also unchanged it skips the checks too and goes straight to the review. Any other
-state builds and checks again. Items claimed with `paja work claim` are never taken over. Agents, Vasara's checks, git
+the build; if the default branch is also unchanged it skips the checks too and goes straight to the review. When every
+reviewer had already approved that very commit (a run stopped waiting for the turn to land, or in the CI wait), and as
+many reviewers as the change needs now, it skips the review as well ("resuming #5 in round 1: the review approved
+abc1234, which was waiting to land") and goes on to land with the findings that review approved with. If the default
+branch moved, Paja merges it in and runs the checks again first, as at the turn to land: checks that fail, or a
+conflict, go back to the builder as having come after the review, and the fix is reviewed in full. Any other state
+builds and checks again. Items claimed with `paja work claim` are never taken over. Agents, Vasara's checks, git
 and gh run in process groups of their own (Unix: a new process group; Windows: `CREATE_NEW_PROCESS_GROUP`), so the
 terminal's Ctrl-C reaches only `paja`. The first Ctrl-C stops the run at the next step boundary (before a round's build,
 the checks or the review; a change both reviewers passed still lands): the round's steps are recorded with verdict
@@ -254,29 +266,67 @@ checkout once it is over an hour old.
 
 Changes land one at a time per repository, each on the latest default branch, whether from a pool's lanes or from
 runs started apart. A run whose reviewers say `land` first takes the repository's turn to land,
-`runs/<owner>@<name>@land.lock`, under the home lock (`land::land_turn`), recording `pool.merging` (`repo`, `number`,
-`round`) while another run holds it and `pool.landing` once it has it; it holds the turn through the push, the pull
-request, CI and the merge, and lets go when the change lands or goes back to its builder. With the turn it merges the
+`runs/<owner>@<name>@land.lock`, under the home lock (`land::land_turn`), recording `run.merging` (`repo`, `number`,
+`round`) while another run holds it and `run.landing` once it has it (logs written before these were renamed call them
+`pool.merging` and `pool.landing`, and are read the same); it holds the turn through the push, the pull
+request, CI and the merge, and lets go when the change lands or goes back to its builder. Turns go in the order runs
+began to wait, a pool's lanes and single runs alike (`paja pool status` lists a pool's lanes in that order): a run
+takes a free turn only when no other run of the repository still waiting has a `run.merging` older than its own, as
+its item's latest `run.started`, `run.merging`, `run.landing`, `run.round` or `run.landed` shows. A run still
+waits while it holds its item's merging lock, `runs/<owner>@<name>@<number>@merging.lock`, taken with its
+`run.merging` and let go when it takes the turn or stops waiting, so a `run.merging` left by a run that stopped or
+died holds no one up. A run back from its builder after a conflict or failed checks at the turn waits again from the
+back. With the turn it merges the
 latest default branch in again: when that branch moved on while it waited, Vasara's checks run again on the merge
 commit, and only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for
 another round (`conflict` or `checks_failed`) within the five rounds, and the next review reads the whole change.
 A pool admits an item to a lane only when the files it will touch don't overlap a running item's
 (`crates/paja/src/mestari/plan.rs`). Before a lane starts it, the pool plans the item in a `paja pool plan <number>` of
-its own, so its ticks go on meanwhile (at most as many at once as there are free lanes; recorded as `pool.planning`):
-the item's `Touches:` line names the paths when it has one (`source: spec`; the words `and`, `or`, `none` and
-`nothing` and a sentence's punctuation are skipped, though a bracket pair inside a path such as `src/app/(auth)/` stays, and `.` or a path with a `..` part is the whole repository, `./`), else a short read-only agent on the
-`plan` role, in an environment of the default branch under the deny-list hook, lists them (`source: plan`). The plan,
-`pool.planned` (`repo`, `number`, `paths`, `source`, `high_risk`), holds for the pool's run. Two plans overlap when
-they name the same path or one holds the other (`src/` and `src/a.rs`); two high-risk ones (a path under
-`.paja/high-risk`, or a directory holding one) always do, so high-risk changes share one lane; a plan that failed (`source: failed`, with its
-`error`) overlaps everything, so its item runs only in an otherwise idle pool,
-unless it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and
-admits one only once every item before it has a plan, so a plan that finishes first never puts a later item ahead;
-it skips one that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording `pool.admitted` (`repo`,
-`number`, `lane`, `paths`, `source`, `high_risk`). Each round records the paths its change touches as `run.changed`;
-when a lane ends, the paths outside its plan are recorded as `pool.drift` (`outside`, `admitted`), so the planner's
-accuracy can be measured, and the lane is never stopped for it. `paja pool status` shows each lane's `paths` and each
-waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
+its own, so its ticks go on meanwhile, recorded as `pool.planning`. With a lane free, it runs at most as many plans at
+once as there are free lanes. With every lane busy, it looks every 5 seconds and plans ahead, in queue order, until the
+first items a freed lane could take, as many as the pool has lanes, have a plan ready or on its way, so the next lane to
+free has its plan waiting. An item that would still wait whichever one lane ends (two running lanes block it: an
+overlap, both high risk, or a failed plan) isn't one of them. An item that one lane blocks counts, though another lane
+may end first, and that lane then plans its next item itself. A look scans at most twice as many items as the pool has
+lanes, no more plans run at once than the pool has lanes, and none are planned ahead while `pool lanes` shrinks the
+pool. Planning ahead reads the queue as last synced, since a busy pool doesn't sync, and a failed plan is retried only
+after a timed sync, which waits for a free lane. In a plan, the item's `Touches:` line names the paths when it has one
+(`source: spec`; the words `and`, `or`, `none` and `nothing` and a sentence's punctuation are skipped, though a bracket
+pair inside a path such as `src/app/(auth)/` stays, and `.` or a path with a `..` part is the whole repository, `./`),
+else a short read-only agent on the `plan` role, in an environment of the default branch under the deny-list hook, lists
+them (`source: plan`). That environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan
+in one checkout; one of that name made from another repository stops the plan with the `paja env remove <name>` fix, and
+an older release's `plan-<issue>` of this repository, left by a killed plan, is removed with its branch. A plan holds an
+OS lock for its item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja pool plan` of the item while one runs
+is refused within a second and records nothing. A pool that finds the lock held (a plan started by hand) starts no
+planner of its own, records `pool.planning`, says so, counts the item as being planned (it takes one of the pool's
+planning slots), and admits it on the plan that one records, if that is a plan of the item's text as it is now; after 10
+minutes it stops waiting and the plan fails. A planner of the pool's refused because a plan started by hand took the
+lock just after the pool looked waits the same way. An item that leaves the queue meanwhile is no longer waited for. The
+pool looks only when it is about to plan an item: one that already has a plan can be admitted on it while a plan started
+by hand re-plans it. The plan, `pool.planned` (`repo`, `number`, `paths`, `source`, `high_risk`, and `basis`, a
+fingerprint of the item's title and text as the plan read them, which a plan that failed after reading the item has
+too), holds while the item's title and text are what it read: once a sync records them changed (say an edited `Touches:`
+line, even one recorded while the plan ran), the item is planned again when it is next about to be admitted, and a
+change of only its link or priority keeps the plan. A later pool run reuses it, as it does a plan made by hand before
+the pool started, and so does a reopened item whose text is unchanged; a failed plan, or an older release's plan with no
+`basis`, holds only for the pool run that made it, and until its item's text changes. The pool judges each plan's
+`high_risk`, a running lane's too, again by main's `.paja/high-risk` as it reads it at its start and after each sync,
+from the commit of main's tip that sync fetched (the commit, not a ref that could have moved since), keeping the list
+read last, or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list
+changed admits by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk`
+(`repo`, `base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool
+does. Two plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`); two high-risk ones
+(a path under `.paja/high-risk`, or a directory holding one) always do, so high-risk changes share one lane; a plan that
+failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an otherwise idle pool, unless
+it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and admits one
+only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
+that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
+`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`). Each round records the paths its change
+touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as `pool.drift` (`outside`,
+`admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it. `paja pool status` shows
+each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it
+touches`).
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
@@ -287,7 +337,7 @@ process it started), and it never waits on one while it runs lanes. A planner wh
 is gone, stops the same way.
 
 `paja pool status` shows the lane holding the turn (`landing`) and the merging queue (`merging`, longest waiting first),
-from each lane's latest `pool.merging`, `pool.landing`, `run.round` or `run.landed`.
+from each lane's latest `run.merging`, `run.landing`, `run.round` or `run.landed`.
 
 `pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
 MCP tool and Paja Desk, which only draws it. Each lane has `round` (1 up to the five rounds a change gets: the review round, from `run.step` and the
@@ -326,9 +376,13 @@ Then, for at most five rounds:
    "Usage limit" below. Reviewers never resume: each review is a fresh session reading cold.
    A resumed step records `resumed: true` and only its own share of the session's running `total_cost_usd` and
    `modelUsage`. When the issue leaves a decision only the person can make, the builder commits
-   nothing and ends its final message with a line starting `PAJA-QUESTION:`, followed by the question, the options
-   and its recommendation. Mestari then escalates at once with that question: no checks run and no more rounds are
-   spent, and the round is recorded with verdict `question`.
+   nothing and puts a line starting `PAJA-QUESTION:` in its final message (the first such line counts, and the
+   question runs to the end of the message), followed by the question, the options and its recommendation. Mestari
+   then escalates at once with that question: no checks run and no more rounds are spent, and the round is recorded
+   with verdict `question`. Commits the builder made stay on the branch for the next run; uncommitted edits are
+   dropped. Every escalation question, the builder's and a reviewer's alike, is redacted, has its mentions, code
+   fences and comment markers made inert, and has its middle cut (marked "(cut short)") if it runs past 20,000
+   characters (`QUOTED_CHARS`), before it goes on the issue.
 2. Vasara runs each command in `.paja/checks`, read from the default
    branch. A failure goes back to the builder, and so does a
    check run that changed the worktree, its index or its commits, which are put back first. The checks start from a
@@ -436,7 +490,12 @@ agent looks at it: `run.arbitrated` (`number`, `verdict` `answer` or `escalate`,
 queues the item again, with no `run.escalated`. `run.step` (`round`, `role`, `model`,
 `reviewer`, `pr`) records that a step starts, so the run can be followed from outside its terminal: an agent step under
 its `.paja/models` role, `checks` for Vasara's checks, and `ci` (or `land` with no CI) once the pull request `pr` is
-open; logs from before it replay with no steps. `run.checked` (`round`, `commit`, `base`)
+open; logs from before `run.step` replay with no steps. `run.pushed` (`commit`) records each push of the item's
+branch to land it. A later landing pushes over that branch only when origin has none, a commit the change builds on, or
+the latest `run.pushed` commit; anything else is someone else's work, so Paja stops and says how to look at it. It asks
+origin, never the local remote-tracking ref, which a merged pull request's deleted branch or any `git fetch` leaves
+wrong. Logs from before `run.pushed` give no pushed commit, so only the other two cases push. `run.checked` (`round`,
+`commit`, `base`)
 records that Vasara's checks passed on a commit. A round can be recorded twice in one run: a later `run.round` for the
 same `round` is how that round ended, such as a round approved for landing that then fails at the turn to land (a
 conflict or failed checks on the latest default branch, or failed CI) or errors. Readers take the later record: the
@@ -444,21 +503,25 @@ conflict or failed checks on the latest default branch, or failed CI) or errors.
 of the earlier ones and the steps of both. A `run.round` of a round after which the loop goes on carries
 `next`: the `feedback` for the next build and the `prior` review (`reviewed` commit, `blockers`, `follow_ups`, clipped
 like `detail`) or null, and with no `prior` the `noted` findings outside the change the latest review named, for the
-next review. A round whose review approved or escalated has no `next` and carries them as `noted`, an empty list
-when there are none, which a resumed run of that round takes over the earlier ones; a round stopped or ended on an
-error has no `noted`, and older events without these fields stay readable. Each `run.round` event also lists the
-round's agent steps under `steps`: which step (`build`, or `review` with its `reviewer` number), the models used (Claude
-Code's `modelUsage`), the input, output, cache-read and cache-creation tokens, the estimated `cost_usd`, `num_turns`,
-`duration_ms` and `session_id` from the `claude -p` result. A round that stops on an error still records the steps that
-already ran, as a `run.round` with verdict `error` and the error as its detail, before the item is parked. A field the
-result lacks is `null`, never zero, and rounds recorded before steps were kept have none. Replaying those events gives
-each work item a `usage` total (null until a step is recorded) in `paja work` JSON and the matching MCP tools; a step
-with missing fields counts in its `unknown_steps` and adds only the fields it has, so each sum is a lower bound; a
-recorded step Jono can't read counts as unknown and adds nothing, so a bad usage record never stops the queue, and
-the sequence number of its event is listed in `unreadable_events`. While it
-works, `paja run` prints one progress line per step on stderr (the issue it picked, each build round, the checks, each
-review and its verdict, waiting for CI, landed or asked, and with `--every` each wait), so stdout keeps its JSON.
-`paja run --every 5` keeps going, checking an empty queue every five minutes.
+next review. A round whose review approved or escalated has no `next` and carries them as `noted`, an empty list when
+there are none, which a resumed run of that round takes over the earlier ones. A round every reviewer approved also
+carries `approved`: the `reviewed` commit, the `commit` it lands as, how many `reviewers` approved it and all the
+`findings` it lands with, in the change and outside it, so a resumed run lands it without reviewing again. A
+`run.checked` with `landing` true is of Paja's own merge of the default branch into the approved change, which moves the
+approval's `commit` to it; checks on any other commit in that round, or a later review in it that didn't approve, take
+the approval back. A round stopped or ended on an error has no `noted`, and older events without these fields stay
+readable. Each `run.round` event also lists the round's agent steps under `steps`: which step (`build`, or `review` with
+its `reviewer` number), the models used (Claude Code's `modelUsage`), the input, output, cache-read and cache-creation
+tokens, the estimated `cost_usd`, `num_turns`, `duration_ms` and `session_id` from the `claude -p` result. A round that
+stops on an error still records the steps that already ran, as a `run.round` with verdict `error` and the error as its
+detail, before the item is parked. A field the result lacks is `null`, never zero, and rounds recorded before steps were
+kept have none. Replaying those events gives each work item a `usage` total (null until a step is recorded) in `paja
+work` JSON and the matching MCP tools; a step with missing fields counts in its `unknown_steps` and adds only the fields
+it has, so each sum is a lower bound; a recorded step Jono can't read counts as unknown and adds nothing, so a bad usage
+record never stops the queue, and the sequence number of its event is listed in `unreadable_events`. While it works,
+`paja run` prints one progress line per step on stderr (the issue it picked, each build round, the checks, each review
+and its verdict, waiting for CI, landed or asked, and with `--every` each wait), so stdout keeps its JSON. `paja run
+--every 5` keeps going, checking an empty queue every five minutes.
 
 ### Posti
 
@@ -528,8 +591,8 @@ The hook adds to Claude Code's auto mode (always on, see Permissions below); it 
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only
 Paja knows: no `git push`, the programs in `.paja/commands`, and fail closed. A rule goes into the deny-list only when it
 is Paja-specific and auto mode can't know it; broad safety rules belong to Claude Code. For untrusted writers of the
-repository's issues or code, and for long unattended runs (`paja run --every`, pools), the optional sandbox below is
-recommended.
+repository's issues or code, and for long unattended runs (`paja run --every`, pools), the sandbox below is
+recommended; Paja uses it whenever `sbx` is installed.
 
 - **Tools** are allowed by name: the file tools, Bash, and harmless ones such as `TodoWrite`. Any other tool, MCP
   tools included, is blocked. Subagents run in the same worktree in the foreground, under the same hook; one with
@@ -661,12 +724,12 @@ sandbox below closes when it is on.
 
 ### The sandbox
 
-The sandbox is optional and off by default. It is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`)
-backend: set `PAJA_SBX` to the `sbx` program (`PAJA_SBX=sbx`) and `paja run` runs every agent session and every
-check command of Vasara inside one long-lived sandbox named `paja`, which every run reuses. A run reuses it only when
-the directories it needs are mounted in it; otherwise it stops and says to remove the sandbox (`sbx rm paja`) so the
-next run creates it again. Toolchain setup waits (about five minutes) for apt's locks, which a new sandbox holds
-while it starts.
+The sandbox is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) backend, on by default whenever
+one is available: `paja run` (and the pool's lanes, `paja triage`, `paja pool plan` and `paja init`'s agents) runs
+every agent session and every check command of Vasara inside one long-lived sandbox named `paja`, which every run
+reuses. A run reuses it only when the directories it needs are mounted in it; otherwise it stops and says to remove
+the sandbox (`sbx rm paja`) so the next run creates it again. Toolchain setup waits (about five minutes) for apt's
+locks, which a new sandbox holds while it starts.
 
 - **What the code can reach.** Only what is mounted: the factory's `envs/` directory (the worktrees) and the
   repository's own `.git` directory, which commits in a worktree need (unless it is already under `envs/`, as an `init`
@@ -674,13 +737,30 @@ while it starts.
   git's global and system configuration, the factory's event log, the hook's copy of the binary and the stamp are not in
   the sandbox. Code in it gets a throwaway `PAJA_HOME` in the sandbox's own `/tmp` and the same stripped git environment
   as on the host, and none of the host's environment variables.
-- **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If `PAJA_SBX` is
-  set and the sandbox can't start, it stops with an error that says what to install or set up. It never falls back to
-  running on the host. Without `PAJA_SBX`, `paja run` says on stderr that there is no sandbox, and runs as described
-  above, behind the deny-list hook only. The sandbox is named `paja`; `PAJA_SBX_NAME` names another one (the real-`sbx`
-  test uses it, so it never removes the person's own). `.paja/setup` runs with stderr merged into stdout, so a failure's
-  last lines keep their order, and writes a progress line to stderr while it runs. Detection is optional by design: Paja has no Docker dependency, and its tests
-  use a fake `sbx`.
+- **Choosing the backend.** `sandbox::chosen` reads `PAJA_SBX` once per step. `off` or an empty value means the host,
+  with no probe (`off`). Any other value names the `sbx` program (`set`), used as before. Unset, Paja looks for `sbx` on
+  `PATH` (`sbx.exe` on Windows): found, it is used exactly as if `PAJA_SBX` named it (`detected`), after a probe (`sbx
+  version`, then `sbx ls`, which needs the Docker engine, about 10 seconds in all, each in its own process group so a
+  stuck daemon is killed with its children); not found, the host (`not_found`). The first progress line of the step says
+  which and why, `paja doctor` reports the same, and `run.started` records it as `backend` (`sandbox` or `host`) and
+  `backend_why` (`detected`, `set`, `off`, `not_found`), as the step chose, so the log shows which runs ran on the host.
+  A pool chooses once, before its first lane, and passes the choice to every lane and planner it starts, in
+  `PAJA_SBX_PASSED` (the reason and the program; the child's `main` takes it out of its environment, so its agents and
+  checks never see it, and `PAJA_SBX` stays as the person set it), so no lane runs on the host after another ran in the
+  sandbox. The pool's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
+  run on the host, when a later step finds none on `PATH`, and its doctor fails the sandbox check. The probe can't tell
+  whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk passes
+  its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the progress
+  line) and in its Check (the doctor's sandbox check), and a failing check stops it starting a run.
+- **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If a sandbox was
+  chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
+  start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
+  partway through. On the host, `paja run` says so on stderr and runs as described above, behind the deny-list hook
+  only. The sandbox is named `paja`; `PAJA_SBX_NAME` names another one (the real-`sbx` test uses it, so it never removes
+  the person's own). `.paja/setup` runs with stderr merged into stdout, so a failure's last lines keep their order, and
+  writes a progress line to stderr while it runs. Paja has no Docker dependency: with no `sbx` it runs on the host, and
+  its tests use a fake `sbx` (the smoke tests set `PAJA_SBX=off` unless a test chooses otherwise, and clear
+  `PAJA_SBX_NAME` and `PAJA_SBX_PASSED`, so a developer's own `sbx` is never used).
 - **One step's sandbox.** The sandbox a step starts is in use for that step's agents and checks only, on the thread
   that runs it, and is put back when the step ends, an error included. So two calls at once in one long-lived `paja mcp`
   never start an agent in each other's sandbox, or with none once the other has finished.
@@ -706,13 +786,14 @@ while it starts.
   macOS and Linux with one installer and no administrator account setup. A dedicated low-privilege user with ACLs, an
   AppContainer or a restricted token each need per-machine administrator setup on Windows that differs between Home
   and Pro, and none of them hides the owner's files from a process the way a separate VM does; bubblewrap and
-  `sandbox-exec` don't exist on every platform Paja runs on. So Paja has one backend, and the owner opts in.
+  `sandbox-exec` don't exist on every platform Paja runs on. So Paja has one backend, used when it is installed.
 - **Assumptions about `sbx`.** Everything Paja assumes about it is in `crates/paja/src/sandbox.rs`: `sbx exec`
-  with `-w`, `-e` and `--`, `sbx create --name NAME claude PATH...`, and that a mounted path has the same absolute
-  path inside the sandbox, and that `sbx exec -i` passes stdin through. It never returns when the program inside exits
-  before reading all of its stdin, so a shell in the sandbox reads an agent's prompt to the end first and then
-  becomes the agent, with the prompt on a here-document; the prompt is never written to a file the sandbox can
-  reach. The command-line budget counts the whole `sbx` command, wrapping included.
+  with `-w`, `-e` and `--`, `sbx create --name NAME claude PATH...`, that `sbx version` and `sbx ls` succeed when it
+  and the Docker engine work, that a mounted path has the same absolute path inside the sandbox, and that `sbx exec -i`
+  passes stdin through. It never returns when the program inside exits before reading all of its stdin, so a shell in
+  the sandbox reads an agent's prompt to the end first and then becomes the agent, with the prompt on a here-document;
+  the prompt is never written to a file the sandbox can reach. The command-line budget counts the whole `sbx` command,
+  wrapping included.
 - **Git in a worktree on Windows.** A worktree's `.git` file holds the host's path (`gitdir: C:/.../.git/worktrees/x`),
   which doesn't exist in the sandbox, and the sandbox's git (2.47) can't use relative worktree paths. So when the path
   needs translating, Paja passes the sandbox spelling of the worktree and its git directory in, and a `git` shim ahead
@@ -834,9 +915,10 @@ checkout, so it is the CLI's run with its own lock and hook. "Stop after this st
 with `ps`, and then kills it bottom up; a process already reparented away is out of reach), since a run's agents and
 checks are in process groups of their own. The run's output goes to `desk/<owner>@<name>.log` in the home, not to a
 pipe, so a run left going when Desk closes still has somewhere to write; Desk shows its end. Desk refuses to start a run
-while `paja doctor` has a failing check, while its own run of the repository is going, or while any active item's run
-lock is held (a run started from a terminal), probing it under the home lock as the run view does. Closing the window
-while Desk's runs are going asks whether to stop them or leave them running; stopping sends each `stop now` and waits
+while `paja doctor` has a failing check, while its own run of the repository is going, while the repository's run marker
+is held (a `paja run` started from a terminal, even one sleeping between items of `--every` or still starting, which
+holds no item's run lock), or while any active item's run lock is held, probing the item locks under the home lock as
+the run view does. Closing the window while Desk's runs are going asks whether to stop them or leave them running; stopping sends each `stop now` and waits
 for them to end before Desk exits, ending a `paja` still going after the same 15 seconds the same way, so none is left
 stuck. The log file holds output only, never state.
 

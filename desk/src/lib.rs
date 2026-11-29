@@ -579,6 +579,8 @@ fn fit_window(app: &tauri::App) {
 
 /// Start Desk's window.
 pub fn run() {
+    // Desk has no console: the core's `gh` calls must not open one each.
+    paja::platform::set_windowed();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::new(paja_program()))
@@ -1165,6 +1167,12 @@ mod tests {
     #[test]
     fn a_failing_doctor_check_blocks_starting_a_run() {
         let dir = tempfile::tempdir().unwrap();
+        // The doctor runs in this process: on the host, so a developer's own `sbx` on PATH is
+        // never probed (pinned for every test here, which none minds).
+        paja::sandbox::pin(&paja::sandbox::Choice {
+            program: None,
+            why: paja::sandbox::Why::Off,
+        });
         // The checkout has no `.paja/checks` on its default branch, which `paja doctor` fails.
         let (home, _) = escalated_with_checkout(dir.path());
         let runner = Runner::new(dir.path().join("no-paja"));
