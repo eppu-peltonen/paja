@@ -3936,6 +3936,22 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
         ],
     );
     record_env(&home, WORK_5, &repo, &path);
+    // Someone's own worktree of the repository whose folder is away for now (an unplugged
+    // drive): freeing the leftover must not prune it.
+    let away = tmp.path().join("away");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "mine",
+            away.to_str().unwrap(),
+        ],
+    );
+    let parked = tmp.path().join("parked-away");
+    std::fs::rename(&away, &parked).unwrap();
     // git removed the worktree, but a build output a program held open stayed behind.
     git(&repo, &["worktree", "remove", path.to_str().unwrap()]);
     std::fs::create_dir_all(path.join("target/debug")).unwrap();
@@ -3957,6 +3973,8 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
     );
     assert!(!path.exists());
     assert!(lost.join("hello.txt").exists());
+    let listed = git_out(&repo, &["worktree", "list", "--porcelain"]);
+    assert!(listed.contains("branch refs/heads/mine"), "{listed}");
     let (_, envs) = paja(&home, &repo, &["env", "list"]);
     assert_eq!(envs.as_array().unwrap().len(), 1, "{envs}");
     // The branch stays, so a reopened item resumes from it.
