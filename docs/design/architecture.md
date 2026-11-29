@@ -884,10 +884,10 @@ whenever `events.jsonl` changes (polling its size and time); the commands run of
 that finishes late never draws over a newer one. Desk holds only the picked repository, the open tab, run view and
 dialog, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s` and
 tokens `2.6M`; each item number has a colour picked from it. Light and dark follow the system. Keys `n` (new work), `+`
-(add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text box has focus. What is computed from
-the core's JSON (durations, token counts, file lists, colour tags, the lane cards and counts, the activity lines) is plain
-functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of `cargo test -p paja-desk`
-runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
+(add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text box has focus. What is computed
+from the core's JSON (durations, token counts, file lists, colour tags, the lane cards and counts, the activity lines) is
+plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of `cargo test -p
+paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
 
 A lane's run view, opened from its card, is filled by `mestari::live` from the item's latest `run.started` on: the run's
 environment, the round of three, the step it is in (role and model) with a clock since its `run.step`, each finished
