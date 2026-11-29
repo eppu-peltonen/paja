@@ -152,6 +152,9 @@ test("each lane's stage names the part that holds it and what it does", () => {
   assert.equal(v.doing({ stage: "review", reviews: ["pass", "pending"] }), "2 reviewers read the diff");
   assert.equal(v.doing({ stage: "land", step: "ci" }), "waits for CI");
   assert.equal(v.partOf({ stage: "land", step: "ci" }), "Vasara");
+  // A re-review after a fix is Vasara's too (the core puts its step in the review stage).
+  assert.equal(v.partOf({ stage: "review", step: "re-review" }), "Vasara");
+  assert.equal(v.doing({ stage: "build", step: "arbiter" }), "arbiter thinks the escalation through");
 });
 
 test("the factory strip puts each item at the part holding it", () => {

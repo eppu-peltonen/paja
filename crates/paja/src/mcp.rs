@@ -496,7 +496,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Kaava: what every agent works from, read from the repository's default branch. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels; entries counts lines that aren't blank or comments, and a missing file means Paja's defaults), roles: the agent roles .paja/models names}."
+        description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model}], the roles Paja knows that .paja/models names, in file order, the first line of each}."
     )]
     async fn kaava(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();

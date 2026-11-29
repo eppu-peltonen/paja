@@ -123,7 +123,9 @@ function doing(lane) {
     case "starting":
       return "sets up the worktree and ports";
     case "build":
-      return lane.step === "fix" ? "fixer works on the review's findings" : "builder writes the change";
+      if (lane.step === "fix") return "fixer works on the review's findings";
+      if (lane.step === "arbiter") return "arbiter thinks the escalation through";
+      return "builder writes the change";
     case "checks":
       return "runs the checks";
     case "review": {

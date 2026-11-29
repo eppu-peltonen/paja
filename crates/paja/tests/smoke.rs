@@ -6532,6 +6532,45 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
 }
 
 #[test]
+fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_fetch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    // No origin and no `main`: nothing to read, so every file is Paja's default.
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "trunk"]);
+    std::fs::create_dir_all(repo.join(".paja")).unwrap();
+    std::fs::write(repo.join(".paja/checks"), "true\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let vars = [("PAJA_GH", gh.as_path())];
+    let (ok, kaava) = paja_with(&home, &repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    assert_eq!(
+        (kaava["commit"].clone(), kaava["branch"].clone()),
+        (Value::Null, Value::Null),
+        "{kaava}"
+    );
+    let files = kaava["files"].as_array().unwrap();
+    assert_eq!(files.len(), 10, "{kaava}");
+    assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
+    // With an origin that names no default branch, it says what to fetch.
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/acme/app.git",
+        ],
+    );
+    let (ok, error) = paja_with(&home, &repo, &["kaava"], &vars);
+    assert!(!ok, "{error}");
+    let error = error["error"].as_str().unwrap();
+    assert!(error.contains("git fetch origin"), "{error}");
+}
+
+#[test]
 fn pool_status_lists_the_repositorys_work_environments_with_their_ports() {
     let f = Factory::new("true\n", "land");
     // Paja keeps an item's environment while it is parked; one made by hand, and another

@@ -1221,6 +1221,7 @@ fn stage_of(role: &str) -> &'static str {
     match role {
         "checks" => "checks",
         "ci" | "land" => "land",
+        "re-review" => "review",
         role if role.starts_with("review") => "review",
         _ => "build",
     }
@@ -1624,7 +1625,9 @@ pub fn status(home: &Home, repo: &str) -> Result<PoolStatus> {
     let events = home.events().read_all()?;
     let items = jono::list(home, repo)?;
     let running = pool_running(home, repo)?;
-    Ok(from_events(&events, repo, running, &items))
+    let mut status = from_events(&events, repo, running, &items, crate::events::now_ms());
+    status.envs = repo_envs(crate::ahjo::replay(&events)?.into_values(), repo);
+    Ok(status)
 }
 
 /// Which of `lanes` holds the repository's turn to land, and which wait for it, longest first.
@@ -1708,7 +1711,15 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// [`status`] over events already read; `running` says whether a live pool holds the lock, and
 /// `items` are the repository's work items in queue order.
-pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkItem]) -> PoolStatus {
+/// `now_ms` is the clock `landed_last_day` is counted back from. `envs` is left empty:
+/// [`status`] fills it from Ahjo's replay, which can fail.
+pub fn from_events(
+    events: &[Event],
+    repo: &str,
+    running: bool,
+    items: &[WorkItem],
+    now_ms: u64,
+) -> PoolStatus {
     let mine = |e: &&Event| e.data["repo"] == repo;
     let started = events
         .iter()
@@ -1943,7 +1954,7 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
         .iter()
         .filter(|e| e.kind == EV_LANDED && e.data["repo"] == repo)
         .count();
-    let day_ago = crate::events::now_ms().saturating_sub(DAY_MS);
+    let day_ago = now_ms.saturating_sub(DAY_MS);
     let landed_last_day = events
         .iter()
         .filter(|e| e.kind == EV_LANDED && e.data["repo"] == repo && e.ts_ms >= day_ago)
@@ -1986,9 +1997,7 @@ pub fn from_events(events: &[Event], repo: &str, running: bool, items: &[WorkIte
         ready,
         landing,
         merging,
-        envs: crate::ahjo::replay(events)
-            .map(|envs| repo_envs(envs.into_values(), repo))
-            .unwrap_or_default(),
+        envs: Vec::new(),
     }
 }
 
@@ -2734,7 +2743,7 @@ mod tests {
             event(11, EV_POOL_LANES, json!({"repo": "acme/other", "lanes": 9})),
         ];
         let items = [item(7, &[]), item(8, &[5])];
-        let status = from_events(&events, "acme/app", true, &items);
+        let status = from_events(&events, "acme/app", true, &items, 0);
         assert_eq!(status.state, "running");
         assert_eq!(status.target, 3);
         assert_eq!(status.busy, 1);
@@ -2761,7 +2770,7 @@ mod tests {
 
     #[test]
     fn landed_last_day_counts_every_landing_of_the_day_not_only_the_latest_five() {
-        let now = crate::events::now_ms();
+        let now = 10 * DAY_MS;
         let landing = |seq: u64, number: u64, ts_ms: u64| Event {
             ts_ms,
             ..event(
@@ -2771,15 +2780,17 @@ mod tests {
             )
         };
         let mut events: Vec<Event> = (1..=7).map(|n| landing(n, n, now - n * 60_000)).collect();
-        // Two days ago, and another repository's landing today: neither counts.
-        events.push(landing(8, 8, now - 2 * DAY_MS));
+        // Exactly a day ago still counts; a moment before it, and another repository's landing
+        // today, don't.
+        events.push(landing(8, 8, now - DAY_MS));
+        events.push(landing(10, 10, now - DAY_MS - 1));
         events.push(Event {
             ts_ms: now,
             ..event(9, EV_LANDED, json!({"repo": "acme/other", "number": 9}))
         });
-        let status = from_events(&events, "acme/app", false, &[]);
+        let status = from_events(&events, "acme/app", false, &[], now);
         assert_eq!(status.landed.len(), LANDINGS);
-        assert_eq!(status.landed_last_day, 7);
+        assert_eq!(status.landed_last_day, 8);
     }
 
     #[test]
@@ -2880,7 +2891,7 @@ mod tests {
             lane(47, 3, 7, "review", Some("review")),
         ];
         let items = [item(11, &[]), item(14, &[])];
-        let status = from_events(&events, r, true, &items);
+        let status = from_events(&events, r, true, &items, 0);
         let by = |n: u64| status.lanes.iter().find(|l| l.number == n).unwrap();
         assert_eq!((by(5).round, by(6).round, by(7).round), (1, 2, 3));
         assert_eq!(by(5).admitted_ms, 21_000);
@@ -2916,12 +2927,12 @@ mod tests {
         // A reviewer's block shows, and a stopped pool has no lanes and none since its start.
         let mut more = events.clone();
         more.push(reviewed(48, 7, 3, 2, "changes"));
-        let status = from_events(&more, r, true, &items);
+        let status = from_events(&more, r, true, &items, 0);
         assert_eq!(
             status.lanes.iter().find(|l| l.number == 7).unwrap().reviews,
             ["pass", "block"]
         );
-        let stopped = from_events(&events, r, false, &items);
+        let stopped = from_events(&events, r, false, &items, 0);
         assert_eq!(stopped.retired_since_start, 0);
         assert_eq!(stopped.tokens, 0);
         // Only the latest five are out.
@@ -2932,7 +2943,7 @@ mod tests {
             lane(52, 1, 17, "starting", None),
             done(53, 1, 17, "landed"),
         ]);
-        let status = from_events(&many, r, true, &items);
+        let status = from_events(&many, r, true, &items, 0);
         assert_eq!(status.out.len(), 5);
         assert_eq!(status.out[0].number, 17);
     }
@@ -2947,7 +2958,7 @@ mod tests {
             lane(3, 1, 5, "build", Some("build")),
             done,
         ];
-        let status = from_events(&events, "acme/app", true, &[item(5, &[]), item(6, &[])]);
+        let status = from_events(&events, "acme/app", true, &[item(5, &[]), item(6, &[])], 0);
         assert!(
             status.waiting[0].why.contains("timed sync"),
             "{:?}",
@@ -2984,7 +2995,7 @@ mod tests {
             turn(9, EV_MERGING, 7),
             turn(10, EV_MERGING, 6),
         ];
-        let status = from_events(&events, "acme/app", true, &[]);
+        let status = from_events(&events, "acme/app", true, &[], 0);
         assert_eq!(status.landing, Some(5));
         assert_eq!(status.merging, vec![7, 6]);
         let text = describe(&status, 10_000);
@@ -2994,7 +3005,7 @@ mod tests {
         );
         // #5 went back for a round; #7 took the turn.
         events.extend([round(11, 5), turn(12, EV_LANDING, 7)]);
-        let status = from_events(&events, "acme/app", true, &[]);
+        let status = from_events(&events, "acme/app", true, &[], 0);
         assert_eq!((status.landing, status.merging), (Some(7), vec![6]));
         // A log written before the rename names them `pool.landing` and `pool.merging`.
         use super::super::land::{OLD_LANDING, OLD_MERGING};
@@ -3006,7 +3017,7 @@ mod tests {
                 _ => e.kind.clone(),
             };
         }
-        let status = from_events(&old, "acme/app", true, &[]);
+        let status = from_events(&old, "acme/app", true, &[], 0);
         assert_eq!((status.landing, status.merging), (Some(7), vec![6]));
         // Upgraded midway: #5 took the turn and #6 began to wait under the old names, #7 began
         // to wait after the upgrade; then #6 takes the turn under the new name.
@@ -3016,10 +3027,10 @@ mod tests {
             turn(9, OLD_MERGING, 6),
             turn(10, EV_MERGING, 7),
         ]);
-        let status = from_events(&events, "acme/app", true, &[]);
+        let status = from_events(&events, "acme/app", true, &[], 0);
         assert_eq!((status.landing, status.merging), (Some(5), vec![6, 7]));
         events.extend([round(11, 5), turn(12, EV_LANDING, 6)]);
-        let status = from_events(&events, "acme/app", true, &[]);
+        let status = from_events(&events, "acme/app", true, &[], 0);
         assert_eq!((status.landing, status.merging), (Some(6), vec![7]));
     }
 
@@ -3073,10 +3084,10 @@ mod tests {
             lane(2, 1, 5, "build", Some("build")),
             event(3, EV_POOL_STOPPED, json!({"repo": "acme/app"})),
         ];
-        let stopped = from_events(&events, "acme/app", true, &[]);
+        let stopped = from_events(&events, "acme/app", true, &[], 0);
         assert_eq!((stopped.state.as_str(), stopped.busy), ("stopped", 0));
         // No `pool.stopped`, but no live pool holds the lock: it was killed.
-        let died = from_events(&events[..2], "acme/app", false, &[item(9, &[])]);
+        let died = from_events(&events[..2], "acme/app", false, &[item(9, &[])], 0);
         assert_eq!((died.state.as_str(), died.busy), ("stopped", 0));
         assert_eq!(died.waiting[0].why, "no pool is running");
     }
@@ -3138,6 +3149,8 @@ mod tests {
             ("checks", "checks"),
             ("review", "review"),
             ("review-high-risk", "review"),
+            ("re-review", "review"),
+            ("arbiter", "build"),
             ("ci", "land"),
             ("land", "land"),
         ] {
