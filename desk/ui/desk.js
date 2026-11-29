@@ -285,8 +285,9 @@ async function refreshKaava() {
 
 function renderKaava() {
   const line = byId("kaava");
-  const text = kaava.repo === ui.repo ? V.kaavaLine(kaava.value) : "";
-  const fallback = kaava.value?.error ? `can't read it: ${kaava.value.error}` : "reading the default branch…";
+  const mine = kaava.repo === ui.repo;
+  const text = mine ? V.kaavaLine(kaava.value) : "";
+  const fallback = mine && kaava.value?.error ? `can't read it: ${kaava.value.error}` : "reading the default branch…";
   line.replaceChildren(el("b", {}, "KAAVA"), text || el("span", { className: "muted" }, fallback));
 }
 

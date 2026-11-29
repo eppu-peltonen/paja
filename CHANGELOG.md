@@ -8,7 +8,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 - Paja Desk shows the factory: a station per part (Jono, Ahjo, Mestari, Vasara, Posti and what landed in the last 24
   hours) with the items each holds now, a Kaava line with the rules every agent works from, and which part holds each
   lane and event. `paja kaava` prints that Kaava summary, and `paja pool status` lists the repository's environments and
-  how many items landed in the last 24 hours.
+  how many items landed in the last 24 hours, and marks each waiting item `outside` (set waiting) or `ready` (waits only
+  for a free lane). A lane in a re-review after a fix is now in stage `review`, not `build`.
 
 - `paja work set N waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
   factory: nobody is asked, no run takes it, the issue gets the `<work>-waiting` label, and Paja Desk lists it in its

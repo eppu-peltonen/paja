@@ -167,7 +167,8 @@ works, as a deliberate escape hatch for an item that needs no answer; it drops t
 factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
 it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
 queued items in `waiting`, with `why` saying what it waits for and `outside` true (as for an item another home set
-waiting), so Paja Desk shows it in its next box and Jono's station apart from the queue, and never under needs you. The issue gets the waiting label (the work label and `-waiting`), so no runner of any home takes it: a claim
+waiting), so Paja Desk shows it in its next box and Jono's station apart from the queue, and never under needs you. The
+issue gets the waiting label (the work label and `-waiting`), so no runner of any home takes it: a claim
 on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
 `none (labelled waiting)`; and a runner that claims an issue which got the label since its last sync finds it on the
 read-back, deletes its own claim comment and records the item as held. Stop a run that holds the item first: a run
@@ -904,18 +905,18 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   and the items it holds now, as tags with a line each: **Jono** (the queued items; items set `waiting` under them with
   what they wait for), **Ahjo** (the repository's environments from `pool_status`'s `envs`, with their port blocks),
   **Mestari** (lanes building, fixing or landing, and what the agent does), **Vasara** (lanes in checks or review, with
-  how many reviewers read the diff, and lanes waiting for CI), **Posti** (the items that need the person, with the first
-  line of each question; amber while above 0) and **Main** (`landed_last_day`, the items landed in the last 24 hours,
-  and the last one). Under the stations a dashed **Kaava** line says what every agent works from: the default branch's
-  commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when the
-  repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A lane's part comes
-  from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of `land` are
-  Vasara. An event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
-  `run.escalated` is Posti, the rest Mestari.
+  which reviewer of how many reads the diff, and lanes waiting for CI), **Posti** (the items that need the person, with
+  the first line of each question; amber while above 0) and **Main** (`landed_last_day`, the items landed in the last 24
+  hours, and the last one). Under the stations a dashed **Kaava** line says what every agent works from: the default
+  branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
+  the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A lane's part
+  comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
+  `land` are Vasara. An event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round`
+  are Vasara, `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
   admitted for under it), part (the factory part holding it), doing (what it goes through, in plain words: `builder
-  writes the change`, `2 reviewers read the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the
+  writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the
   reviewers' verdicts while in review, one mark each), step and active (clocks for the step and the lane), tokens and
   cost, and a `−` that removes a lane. The lane holding the turn to land and those waiting for it say `merging`. An idle
   lane, and every lane while the pool is stopped, says `idle`. Under the rows `+ add lane` adds one; both call
@@ -923,9 +924,9 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   lanes beyond the count finish their item first, and the box says the pool is shrinking by that many (the core closes
   whichever lane frees first, so no row is named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a
   row opens the item's run view in the panel.
-- **Next**, titled `next[ready]`: the ready items (waiting only for a free lane) with their files, then, dimmed, the
-  items waiting for another reason and that reason, including items set `waiting` with what they wait for (from `pool
-  status`; they never show under needs you).
+- **Next**, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with their files, then,
+  dimmed, the items waiting for another reason and that reason, including items set `waiting` with what they wait for
+  (from `pool status`; they never show under needs you).
 - **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
   stopped on them until the person decides; each shows its whole title, the start of the question and what to do (open
   it to answer); one opens its full question and the answer box (the text survives refreshes), and items whose issue is

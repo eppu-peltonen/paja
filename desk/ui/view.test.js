@@ -89,7 +89,7 @@ test("busy lanes beyond the target are counted, not pinned to a card", () => {
 
 test("waiting items split into ready and the rest", () => {
   const { ready, other } = v.splitWaiting([
-    { number: 1, why: "no free lane" },
+    { number: 1, why: "no free lane", ready: true },
     { number: 2, why: "waits on #12" },
   ]);
   assert.deepEqual(ready.map((w) => w.number), [1]);
@@ -149,7 +149,8 @@ test("each lane's stage names the part that holds it and what it does", () => {
     ["Ahjo", "Mestari", "Vasara", "Vasara", "Mestari"],
   );
   assert.equal(v.doing({ stage: "build", step: "fix" }), "fixer works on the review's findings");
-  assert.equal(v.doing({ stage: "review", reviews: ["pass", "pending"] }), "2 reviewers read the diff");
+  assert.equal(v.doing({ stage: "review", reviews: ["pass", "pending"] }), "reviewer 2 of 2 reads the diff");
+  assert.equal(v.doing({ stage: "review", reviews: ["pass", "block"] }), "2 reviewers have read the diff");
   assert.equal(v.doing({ stage: "land", step: "ci" }), "waits for CI");
   assert.equal(v.partOf({ stage: "land", step: "ci" }), "Vasara");
   // A re-review after a fix is Vasara's too (the core puts its step in the review stage).
@@ -166,7 +167,7 @@ test("the factory strip puts each item at the part holding it", () => {
       { number: 620, stage: "review", reviews: ["pass", "pending"] },
     ],
     waiting: [
-      { number: 624, why: "no free lane" },
+      { number: 624, why: "no free lane", ready: true },
       { number: 463, why: "waits for a real usage-limit hit", outside: true },
       { number: 470, why: "set waiting from another machine (its issue has the waiting label)", outside: true },
     ],
@@ -182,7 +183,7 @@ test("the factory strip puts each item at the part holding it", () => {
   );
   assert.equal(by.Ahjo.rows[0].text, "ports 41100-41199");
   assert.deepEqual(by.Mestari.rows, [{ number: 618, text: "builder writes the change" }]);
-  assert.deepEqual(by.Vasara.rows, [{ number: 620, text: "2 reviewers read the diff" }]);
+  assert.deepEqual(by.Vasara.rows, [{ number: 620, text: "reviewer 2 of 2 reads the diff" }]);
   assert.deepEqual([by.Posti.count, by.Posti.hot, by.Posti.rows[0].text], [1, true, "Which API?"]);
   // The count is the core's, which sees every landing of the day, not only the latest five.
   assert.deepEqual([by.Main.count, by.Main.note], [7, "last: #617"]);

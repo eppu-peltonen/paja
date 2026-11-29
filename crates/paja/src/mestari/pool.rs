@@ -1451,6 +1451,8 @@ pub struct WaitingItem {
     /// Whether it waits outside the factory: set `waiting`, here or from another machine (its
     /// issue has the waiting label). Paja Desk lists these apart from the queue.
     pub outside: bool,
+    /// Whether nothing holds it back but a busy pool (`why` is `no free lane`).
+    pub ready: bool,
     /// The files its plan names, once it has one.
     pub paths: Vec<String>,
     /// The item's main folder, as [`LaneStatus::area`].
@@ -1901,6 +1903,7 @@ pub fn from_events(
                 title: item.title.clone(),
                 why: why.to_string(),
                 outside: matches!(&why, Why::HeldBy(runner) if runner == jono::WAITING_HOLDER),
+                ready: matches!(why, Why::NoFreeLane),
                 area: area(&paths),
                 paths,
             }
@@ -1921,6 +1924,7 @@ pub fn from_events(
                             .unwrap_or("something outside the factory")
                     ),
                     outside: true,
+                    ready: false,
                     paths: Vec::new(),
                     area: String::new(),
                 }),
@@ -2764,6 +2768,7 @@ mod tests {
         assert_eq!(status.waiting[0].why, "no free lane");
         assert_eq!(status.waiting[1].why, "waits on #5");
         assert!(!status.waiting[1].outside);
+        assert!(status.waiting[0].ready && !status.waiting[1].ready);
         assert_eq!(status.landed[0].number, 6);
         assert_eq!(status.started_ms, Some(2000));
         assert!((status.spent_usd - 0.75).abs() < 1e-9);

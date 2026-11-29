@@ -98,8 +98,8 @@ function laneCards(status) {
 
 // The waiting items that wait only for a free lane, and the others with their reason.
 function splitWaiting(waiting) {
-  const ready = (waiting || []).filter((w) => w.why === "no free lane");
-  return { ready, other: (waiting || []).filter((w) => w.why !== "no free lane") };
+  const ready = (waiting || []).filter((w) => w.ready);
+  return { ready, other: (waiting || []).filter((w) => !w.ready) };
 }
 
 // The items that need the person (escalated: Paja stopped on them until the person answers),
@@ -130,7 +130,10 @@ function doing(lane) {
       return "runs the checks";
     case "review": {
       const n = (lane.reviews || []).length;
-      return n > 1 ? `${n} reviewers read the diff` : "a reviewer reads the diff";
+      // Reviewers read one after another: name the one at work.
+      const at = (lane.reviews || []).indexOf("pending");
+      if (n > 1) return at >= 0 ? `reviewer ${at + 1} of ${n} reads the diff` : `${n} reviewers have read the diff`;
+      return "a reviewer reads the diff";
     }
     case "land":
       return lane.step === "ci" ? "waits for CI" : "lands the change";
@@ -156,7 +159,7 @@ function stations(status, items) {
   return [
     {
       part: "Jono", does: "work queue · GitHub issues", count: queued.length, label: "queued",
-      rows: queued.map((w) => ({ number: w.number, text: w.why === "no free lane" ? "ready, waits for a lane" : w.why })),
+      rows: queued.map((w) => ({ number: w.number, text: w.ready ? "ready, waits for a lane" : w.why })),
       note: parked.length ? parked.map((w) => `#${w.number} ${w.why}`).join("; ") : "",
     },
     {
