@@ -144,6 +144,19 @@ pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
+/// This Windows user's SID as text (`S-1-5-...`), for a command that has to name the account
+/// exactly; None elsewhere, or when Windows can't say.
+pub fn current_user_sid() -> Option<String> {
+    #[cfg(windows)]
+    {
+        win::user_sid_string().ok()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Check, without changing anything, that no other user can enter `dir`: no group or other
 /// permission bits on Unix; on Windows that this user owns it and its ACL lets no account in
 /// but this user, SYSTEM and Administrators, whether set on it or inherited (a folder in the
@@ -1371,6 +1384,53 @@ mod tests {
         assert!(ensure_private_dir(&shared).is_err());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn the_home_check_takes_what_a_profile_folder_inherits_and_nothing_more() {
+        let tmp = tempfile::tempdir().unwrap();
+        let icacls = |dir: &Path, args: &[&str]| {
+            let out = Command::new("icacls")
+                .arg(dir)
+                .args(args)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        // A parent like a user profile: this user, SYSTEM, Administrators and CREATOR OWNER.
+        // The child is made owner-only (so it is this user's even on an elevated runner) and
+        // then set to inherit, as the default home does.
+        let profile = tmp.path().join("profile");
+        create_private_dir(&profile).unwrap();
+        icacls(
+            &profile,
+            &[
+                "/grant",
+                "*S-1-5-18:(OI)(CI)F",
+                "/grant",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "/grant",
+                "*S-1-3-0:(OI)(CI)(IO)F",
+            ],
+        );
+        let home = profile.join("home");
+        create_private_dir(&home).unwrap();
+        icacls(&home, &["/inheritance:e"]);
+        check_private_dir(&home).unwrap();
+        let why = ensure_private_dir(&home).unwrap_err().to_string();
+        assert!(why.contains("inherits its parent's permissions"), "{why}");
+        // Another account inherited from the parent fails, even one that only reaches the
+        // folder's children.
+        let shared = tmp.path().join("shared");
+        create_private_dir(&shared).unwrap();
+        icacls(&shared, &["/grant", "*S-1-5-32-545:(OI)(CI)(IO)R"]);
+        let home = shared.join("home");
+        create_private_dir(&home).unwrap();
+        icacls(&home, &["/inheritance:e"]);
+        let why = check_private_dir(&home).unwrap_err().to_string();
+        assert!(why.contains("lets another account in"), "{why}");
+    }
+
     #[test]
     fn private_dirs_refuse_a_name_that_is_taken() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1454,7 +1514,7 @@ mod win {
     }
 
     /// The current user's SID as text (`S-1-5-...`).
-    fn user_sid_string() -> Result<String> {
+    pub fn user_sid_string() -> Result<String> {
         let user = token_user()?;
         // SAFETY: `user` holds the TOKEN_USER filled above, so its SID is valid.
         unsafe { sid_string((*(user.as_ptr() as *const TOKEN_USER)).User.Sid) }

@@ -7,7 +7,7 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 - Windows: Paja Desk's Start no longer refuses the default home folder (`%USERPROFILE%\.paja`). `paja doctor` accepts
   a home that, like any folder in your profile, lets in only you, SYSTEM and Administrators, and when it does refuse a
-  home its fix names your account, so the `icacls` commands run as given in PowerShell and in cmd.
+  home its fix names your account by its SID, so the `icacls` commands run as given in PowerShell and in cmd.
 - Talk an escalation through with Mestari before you answer: `paja work discuss N "..."`, the MCP tool `work_discuss`,
   or the talk box in Paja Desk's needs you. Mestari replies from the item, its rounds and its change, and turns a
   direction into the answer for you to confirm (Desk: "Use this answer"). Each message is one short read-only agent

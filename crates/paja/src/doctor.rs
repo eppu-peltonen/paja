@@ -248,23 +248,22 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     });
 }
 
-/// This Windows account as `icacls` names it, `DOMAIN\\user` (`DOMAIN` is the computer's name
-/// for a local or Microsoft account), read now so the fix holds no variable: cmd's
-/// `%USERNAME%` stays as it is in PowerShell, and PowerShell's `$env:USERNAME` in cmd.
+/// This Windows account as `icacls` takes it: its SID with a `*` in front, which is exact for
+/// any kind of account and holds no character a shell would read (cmd's `%USERNAME%` stays as
+/// it is in PowerShell, and PowerShell's `$env:USERNAME` in cmd).
 fn windows_account() -> String {
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    match std::env::var("USERDOMAIN") {
-        Ok(domain) if !domain.is_empty() && !user.is_empty() => format!("{domain}\\{user}"),
-        _ if !user.is_empty() => user,
-        // Only when Windows didn't set the variables: the account `whoami` prints.
-        _ => "<the account `whoami` prints>".into(),
+    match crate::platform::current_user_sid() {
+        Some(sid) => format!("*{sid}"),
+        // Only when Windows can't say: the name `whoami` prints goes in its place.
+        None => "<your account>".into(),
     }
 }
 
-/// The commands that make the Windows home folder `dir` this account's alone, for the reason
+/// The commands that make the Windows home folder `dir` this account's own, for the reason
 /// `why` the check gave. They name `account` outright, so they run the same in cmd and
-/// PowerShell. The grant comes first, so the account keeps its access if the second command
-/// fails; removing what is inherited then leaves only it. Another owner (an elevated account's
+/// PowerShell, unless the path holds a character one of them reads, which the text then says.
+/// The grant comes first, so the account keeps its access if the second command fails;
+/// removing what is inherited then leaves only it. Another owner (an elevated account's
 /// folders belong to Administrators) is replaced first, and an account let in by name is
 /// removed by the person, as icacls shows it.
 fn windows_home_fix(dir: &str, why: &str, account: &str) -> String {
@@ -272,15 +271,28 @@ fn windows_home_fix(dir: &str, why: &str, account: &str) -> String {
         "`icacls \"{dir}\" /grant \"{account}:(OI)(CI)F\"` and then `icacls \"{dir}\" \
          /inheritance:r`"
     );
-    if why.contains("is owned by another account") {
+    let fix = if why.contains("is owned by another account") {
         format!("run `icacls \"{dir}\" /setowner \"{account}\"`, then {grant}")
     } else if why.contains("lets another account in") {
         format!(
-            "run {grant}, then `icacls \"{dir}\"` and, for each account it lists besides \
-             {account}, `icacls \"{dir}\" /remove \"<that account>\"`"
+            "run {grant}, then `icacls \"{dir}\"` and, for each account it lists besides you, \
+             SYSTEM and Administrators, `icacls \"{dir}\" /remove \"<that account>\"`"
         )
     } else {
         format!("run {grant}")
+    };
+    let powershell = dir.contains(['$', '`']);
+    let cmd = dir.contains('%');
+    match (powershell, cmd) {
+        (true, false) => {
+            format!("{fix} (in cmd: PowerShell reads the `$` or backtick in the path)")
+        }
+        (false, true) => format!("{fix} (in PowerShell: cmd reads the `%` in the path)"),
+        (true, true) => format!(
+            "{fix} (in PowerShell, with the path in single quotes instead of double: each shell \
+             reads a character in it)"
+        ),
+        (false, false) => fix,
     }
 }
 
@@ -829,30 +841,40 @@ mod tests {
     #[test]
     fn the_windows_home_fix_names_the_account_and_runs_in_any_shell() {
         let dir = r"C:\Users\me\.paja";
-        let inherits = windows_home_fix(
-            dir,
-            &format!("{dir} inherits its parent's permissions"),
-            r"PC\me",
+        let me = "*S-1-5-21-1-2-3-1001";
+        let inherits = windows_home_fix(dir, &format!("{dir} lets another account in"), me);
+        assert!(
+            inherits.starts_with(
+                r#"run `icacls "C:\Users\me\.paja" /grant "*S-1-5-21-1-2-3-1001:(OI)(CI)F"` and then `icacls "C:\Users\me\.paja" /inheritance:r`, then"#
+            ),
+            "{inherits}"
         );
-        assert_eq!(
-            inherits,
-            r#"run `icacls "C:\Users\me\.paja" /grant "PC\me:(OI)(CI)F"` and then `icacls "C:\Users\me\.paja" /inheritance:r`"#
+        assert!(
+            inherits.contains("besides you, SYSTEM and Administrators"),
+            "{inherits}"
         );
+        assert!(inherits.contains("/remove"), "{inherits}");
         // No shell variable: cmd's and PowerShell's would each stay as text in the other.
         assert!(
             !inherits.contains('%') && !inherits.contains('$'),
             "{inherits}"
         );
-        let owned = windows_home_fix(dir, "x is owned by another account", r"PC\me");
+        let owned = windows_home_fix(dir, "x is owned by another account", me);
         assert!(
-            owned
-                .starts_with(r#"run `icacls "C:\Users\me\.paja" /setowner "PC\me"`, then `icacls"#),
+            owned.starts_with(
+                r#"run `icacls "C:\Users\me\.paja" /setowner "*S-1-5-21-1-2-3-1001"`, then `icacls"#
+            ),
             "{owned}"
         );
         assert!(owned.ends_with("/inheritance:r`"), "{owned}");
-        let others = windows_home_fix(dir, "x lets another account in", r"PC\me");
-        assert!(others.contains("/remove"), "{others}");
-        assert!(others.contains(r"besides PC\me"), "{others}");
+        // A path one shell would read says which shell to use.
+        let fix = |dir: &str| windows_home_fix(dir, "x lets every account in", me);
+        assert!(
+            fix(r"D:\$work\paja").ends_with("PowerShell reads the `$` or backtick in the path)")
+        );
+        assert!(fix(r"D:\100%\paja").ends_with("cmd reads the `%` in the path)"));
+        assert!(fix(r"D:\$a%\paja").contains("single quotes"));
+        assert!(fix(dir).ends_with("/inheritance:r`"));
     }
 
     fn rounds(steps: &[serde_json::Value]) -> Vec<crate::events::Event> {
