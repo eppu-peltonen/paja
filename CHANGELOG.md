@@ -57,6 +57,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   file never reaches the terminal.
 - The events a run writes while it waits for and takes the turn to land are now `run.merging` and `run.landing`, since
   single runs write them as pool lanes do; logs with the old `pool.merging` and `pool.landing` still read the same.
+- In the sandbox, cargo builds on the sandbox's own disk (`~/.cache/paja-target/`, one directory per working directory)
+  instead of the mounted worktree's `target/`, which on Windows lost the compiler's files (`rust-lld: cannot open
+  ...rcgu.o`) and failed every sandboxed check. When the sandbox starts, it removes the builds of removed worktrees that
+  have sat unused for an hour. A check that reads build output finds it through `$CARGO_TARGET_DIR` or `cargo run`.
+- Landing pushes against what GitHub actually has, not a stale local tracking ref: a branch GitHub deleted after an
+  earlier landing no longer fails with `stale info`, and a branch someone else moved is never overwritten (the error
+  says how to look at it). Each push is recorded as `run.pushed`.
 - Smaller fixes: the Windows install steps check the archive against `SHA256SUMS`; Posti tells you when `.paja/models`
   names a role this Paja doesn't know; Paja Desk on Windows opens no console windows.
 
