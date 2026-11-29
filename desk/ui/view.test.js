@@ -128,3 +128,9 @@ test("an escalated outcome reads as needing the person's answer", () => {
   assert.equal(v.outcomeLabel("held"), "needs your answer");
   assert.equal(v.outcomeLabel("landed"), "landed");
 });
+
+test("an item's glyph follows its number and differs between neighbours", () => {
+  assert.equal(v.glyph(516), v.glyph(516));
+  assert.notEqual(v.glyph(516), v.glyph(517));
+  assert.equal(typeof v.glyph(undefined), "string");
+});

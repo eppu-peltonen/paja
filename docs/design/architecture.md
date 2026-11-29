@@ -862,43 +862,49 @@ phone, comes after v0.1.
 
 The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
 resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
-inside itself. It shows one repository at a time (a picker in the bar when Desk knows more than one) in four regions:
+inside itself. It shows one repository at a time (a picker in the bar when Desk knows more than one). The look is one
+dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in the top border, column
+heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit under the bar: the lanes across the top,
+`next` and the panel side by side, and the events along the bottom.
 
-- **Top bar.** The pool's state as a coloured dot and word, the figures since the pool started (running time, landed,
-  ready, spend as tokens and dollars) and the actions: `Start` (or `Stop after this step` and `Stop now` while Desk's
-  own pool runs), `Needs you` (highlighted when above 0; it opens the Needs you tab), `New work` and `Repositories`. The
-  last two open as dialogs; Escape or a click outside closes them. An error from the core shows as one line under the
-  bar with the text the CLI prints, laid over the top of the regions so it doesn't push them down.
-- **Lanes**, the main region: a card per lane the pool keeps, side by side and wrapping. A card shows the item
-  (number in the item's colour, linking to its issue; title), stage and step, the round (`first`, `rework 1`, ...),
-  the reviewers' verdicts while in review (one mark each), clocks for the step and the lane, tokens and dollars, and the
-  files the lane was admitted for. The lane holding the turn to land and those waiting for it say `merging`. An idle lane,
-  and every lane while the pool is stopped, says `idle`. After the last card a dashed `+` card adds a lane and each card's
-  `−` removes one, both by calling `pool_lanes` with one more or less (a running pool reads it on its next tick, a stopped
-  one starts with it); busy lanes beyond the count finish their item first, and the region says the pool is shrinking
-  by that many (the core closes whichever lane frees first, so no card is named). The core's refusal (0 to 32 lanes)
-  shows under the bar. Clicking a card opens the item's run view in place of the side panel.
-- **Side panel**, a third of the width, with three tabs. `Next`: the ready items (waiting only for a free lane) with
-  their files, then, dimmed, the items waiting for another reason and that reason. `Needs you`: the escalated items,
-  under a line that says Paja stopped on them until the person decides; each shows its whole title, the start of the
-  question and what to do (open it to answer); one opens its full question and the answer box (the text survives
-  refreshes), and items whose issue is closed sit in a collapsed `closed issues` group. `Out`: the latest items that
-  left a lane with their outcome (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time.
-  Titles in the panel wrap rather than being cut. The Needs you tab carries a count badge.
-- **Activity**, a strip along the bottom: the newest `pool.*` and `run.*` events, newest at the bottom, with time, what
-  happened (`admitted`, `step`, `round`, `landed`, `needs you`, `lanes`), the item and the detail.
+- **Top bar.** One line of figures, `Pool:` (a coloured dot and `running` or `stopped`), `Lanes:` (busy of kept), `Up:`,
+  `Spend:` (tokens and dollars), `Landed:` and `Ready:`, since the pool started, then the actions: `Needs you`
+  (highlighted when above 0; it opens the needs you tab), `Start` (or `Stop after this step` and `Stop now` while Desk's
+  own pool runs), `New work` and `Repositories`. The last two open as dialogs; Escape or a click outside closes them. An
+  error from the core shows as one line under the bar with the text the CLI prints, laid over the top of the regions so
+  it doesn't push them down.
+- **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
+  item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
+  admitted for under it), stage and step, round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in
+  review, one mark each), step and active (clocks for the step and the lane), tokens and cost, and a `−` that removes a
+  lane. The lane holding the turn to land and those waiting for it say `merging`. An idle lane, and every lane while the
+  pool is stopped, says `idle`. Under the rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a
+  running pool reads it on its next tick, a stopped one starts with it); busy lanes beyond the count finish their item
+  first, and the box says the pool is shrinking by that many (the core closes whichever lane frees first, so no row is
+  named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a row opens the item's run view in the panel.
+- **Next**, titled `next[ready]`: the ready items (waiting only for a free lane) with their files, then, dimmed, the
+  items waiting for another reason and that reason.
+- **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
+  stopped on them until the person decides; each shows its whole title, the start of the question and what to do (open
+  it to answer); one opens its full question and the answer box (the text survives refreshes), and items whose issue is
+  closed sit in a collapsed `closed issues` group. `out`: the latest items that left a lane with their outcome
+  (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time. Titles wrap rather than being
+  cut. The needs you tab carries a count badge.
+- **Events**, along the bottom, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
+  events, newest at the bottom, with time, what happened (`admitted`, `step`, `round`, `landed`, `needs you`, `lanes`),
+  the item's tag and the detail.
 
-Everything comes from `pool_status`, `pool_events`, `work_list`, `repos` and `work_run`, read again every two seconds and
-whenever `events.jsonl` changes (polling its size and time); the commands run off the window's thread, and a refresh
+Everything comes from `pool_status`, `pool_events`, `work_list`, `repos` and `work_run`, read again every two seconds
+and whenever `events.jsonl` changes (polling its size and time); the commands run off the window's thread, and a refresh
 that finishes late never draws over a newer one. Desk holds only the picked repository, the open tab, run view and
 dialog, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s` and
-tokens `2.6M`; each item number has a colour picked from it. Light and dark follow the system. Keys `n` (new work), `+`
-(add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text box has focus. What is computed
-from the core's JSON (durations, token counts, file lists, colour tags, the lane cards and counts, the activity lines)
-is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of `cargo test -p
-paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
+tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's theme.
+Keys `n` (new work), `+` (add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text box has
+focus. What is computed from the core's JSON (durations, token counts, file lists, colour tags and glyphs, the lanes and
+counts, the activity lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which
+a test of `cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
 
-A lane's run view, opened from its card, is filled by `mestari::live` from the item's latest `run.started` on: the run's
+A lane's run view, opened from its row, is filled by `mestari::live` from the item's latest `run.started` on: the run's
 environment, the round of three, the step it is in (role and model) with a clock since its `run.step`, each finished
 round's verdict and what every step spent (tokens, cost, turns, time, from `run.round`), and the pull request once
 `run.step` names it. The view is read again on every refresh, since a run that is killed writes no event. An active item that no `paja run` holds (its

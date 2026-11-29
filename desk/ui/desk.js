@@ -1,5 +1,5 @@
-// Paja Desk's window: one screen with the repository's lanes, a side panel (next, needs you, out)
-// and the activity strip, all read from the core's commands (`work_list`, `repos`, `pool_status`,
+// Paja Desk's window: one screen of framed boxes, the repository's lanes, what runs next, a
+// panel (needs you, out) and the events, all read from the core's commands (`work_list`, `repos`, `pool_status`,
 // `pool_events`, `work_run`) and the event log. It keeps nothing of its own beyond the picked
 // repository, the open tab, the open run view and the answers being typed; every refresh reads
 // the log again. What is computed from the core's JSON lives in view.js.
@@ -30,7 +30,7 @@ function el(tag, props = {}, children = []) {
 
 // What Desk holds: the picked repository, the open tab, the held item and run view open in the
 // panel, and the last read of the core.
-const ui = { repo: null, tab: "next", held: null, run: null, closedOpen: false };
+const ui = { repo: null, tab: "held", held: null, run: null, closedOpen: false };
 let data = { repos: [], items: [], status: null, events: [] };
 
 // ---- Errors -----------------------------------------------------------------------------------
@@ -92,9 +92,14 @@ function issueUrl(number) {
   return item ? item.url : `https://github.com/${ui.repo}/issues/${number}`;
 }
 
-// `#n` in the item's colour, linking to its issue.
+// The item's tag: its glyph and number on its colour, so one item looks the same everywhere.
+function tagLabel(number) {
+  return `${V.glyph(number)} ${number}`;
+}
+
+// The item's tag, linking to its issue.
 function tagLink(number, url = issueUrl(number)) {
-  const link = el("a", { href: url, className: "tag" }, `#${number}`);
+  const link = el("a", { href: url, className: "tag", title: `#${number}` }, tagLabel(number));
   link.style.setProperty("--tag", V.colourTag(number));
   link.addEventListener("click", (event) => {
     event.preventDefault();
@@ -104,7 +109,7 @@ function tagLink(number, url = issueUrl(number)) {
 }
 
 function tagText(number) {
-  const tag = el("span", { className: "tag" }, `#${number}`);
+  const tag = el("span", { className: "tag" }, tagLabel(number));
   tag.style.setProperty("--tag", V.colourTag(number));
   return tag;
 }
@@ -155,6 +160,7 @@ async function refresh() {
 function render() {
   renderBar();
   renderLanes();
+  renderNext();
   renderPanel(false);
   renderActivity();
   if (byId("repos").open) renderRepoList();
@@ -190,6 +196,8 @@ function renderBar() {
     delete up.dataset.since;
     up.textContent = "-";
   }
+  const busy = running ? (status.lanes || []).length : 0;
+  byId("fig-lanes").textContent = `${busy}/${status?.target ?? 1} busy`;
   byId("fig-landed").textContent = String(status?.landed_since_start ?? 0);
   byId("fig-ready").textContent = String(status?.ready ?? 0);
   byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.usd(status?.spent_usd)}`;
@@ -256,70 +264,73 @@ function clock(since) {
   return el("span", { className: "clock num", "data-since": String(since) }, V.duration(Date.now() - since));
 }
 
-function laneCard(card) {
-  const node = el("div", { className: card.kind === "idle" ? "card idle" : "card" });
+// The lanes box's columns, in order.
+const LANE_COLUMNS = ["item", "title", "stage", "round", "review", "step", "active", "tokens", "cost", ""];
+
+function laneRow(card) {
   const minus = el("button", { type: "button", className: "minus", title: "Remove a lane" }, "−");
   minus.addEventListener("click", (event) => {
     event.stopPropagation();
     changeLanes(-1);
   });
   if (card.kind === "idle") {
-    node.append(el("div", { className: "head" }, el("span", {}, "idle")), minus);
-    return node;
+    return el("tr", { className: "idle" }, [
+      el("td", {}, el("span", { className: "tag empty" }, "· ·")),
+      el("td", { colspan: String(LANE_COLUMNS.length - 2) }, "idle"),
+      el("td", {}, minus),
+    ]);
   }
   const lane = card.lane;
-  node.style.setProperty("--tag", V.colourTag(lane.number));
-  node.append(
-    el("div", { className: "head" }, [tagLink(lane.number), el("span", { className: "title", title: lane.title }, lane.title)]),
-    minus,
-  );
-  const where = [lane.stage, lane.step && lane.step !== lane.stage ? lane.step : null].filter(Boolean).join(" · ");
-  const stage = el("div", { className: "row" }, [
-    el("span", {}, where),
-    el("span", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(lane.round)]),
+  const step = lane.step && lane.step !== lane.stage ? lane.step : "";
+  const reviews = lane.stage === "review" && (lane.reviews || []).length
+    ? lane.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))
+    : "-";
+  const row = el("tr", { className: "busy" }, [
+    el("td", {}, tagLink(lane.number)),
+    el("td", { className: "title" }, [
+      el("div", {}, lane.title),
+      el("div", { className: "files" }, V.files(lane.paths).text || "no files named"),
+    ]),
+    el("td", {}, [lane.stage, step ? el("span", { className: "muted" }, ` ${step}`) : ""]),
+    el("td", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(lane.round)]),
+    el("td", { className: "marks" }, reviews),
+    el("td", { className: "n" }, clock(lane.since_ms)),
+    el("td", { className: "n" }, clock(lane.admitted_ms)),
+    el("td", { className: "n" }, V.tokens(lane.tokens)),
+    el("td", { className: "n" }, V.usd(lane.spent_usd)),
+    el("td", {}, minus),
   ]);
-  node.append(stage);
-  if (lane.stage === "review" && (lane.reviews || []).length) {
-    node.append(
-      el("div", { className: "row" }, [
-        el("span", { className: "muted" }, "reviewers"),
-        el("span", { className: "marks mono" }, lane.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))),
-      ]),
-    );
-  }
-  node.append(
-    el("div", { className: "row" }, [
-      el("span", {}, ["step ", clock(lane.since_ms)]),
-      el("span", {}, ["lane ", clock(lane.admitted_ms)]),
-    ]),
-    el("div", { className: "row" }, [
-      el("span", { className: "num" }, `${V.tokens(lane.tokens)} tokens`),
-      el("span", { className: "num" }, V.usd(lane.spent_usd)),
-    ]),
-    el("div", { className: "files mono" }, V.files(lane.paths).text || "no files named"),
-  );
-  node.addEventListener("click", (event) => {
+  row.addEventListener("click", (event) => {
     if (event.target.closest("a, button")) return;
     openRun(lane.number);
   });
-  return node;
+  return row;
 }
 
 function renderLanes() {
   const box = byId("lanes");
+  const title = byId("lanes-title");
   if (!data.status) {
+    title.textContent = "lanes";
     box.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
     return;
   }
-  const skeleton = el("button", { type: "button", className: "skeleton", title: "Add a lane (+)" }, "+");
-  skeleton.addEventListener("click", () => changeLanes(1));
+  const cards = V.laneCards(data.status);
+  const busy = cards.filter((c) => c.kind === "busy");
+  title.textContent = `lanes[${busy.length}/${cards.length}] + merging[${busy.filter((c) => c.merging).length}]`;
+  const add = el("button", { type: "button", className: "quiet add-lane", title: "Add a lane (+)" }, "+ add lane");
+  add.addEventListener("click", () => changeLanes(1));
   // The core lets every busy lane finish and closes whichever frees first, so the note is the
-  // pool's, not a card's.
+  // pool's, not a row's.
   const shrink = V.shrinkBy(data.status);
   const note = shrink > 0
     ? [el("p", { className: "flag shrink-note" }, `Pool shrinking by ${shrink}: busy lanes finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
     : [];
-  box.replaceChildren(...note, ...V.laneCards(data.status).map(laneCard), skeleton);
+  const table = el("table", { className: "lanes" }, [
+    el("thead", {}, el("tr", {}, LANE_COLUMNS.map((c) => el("th", {}, c)))),
+    el("tbody", {}, cards.map(laneRow)),
+  ]);
+  box.replaceChildren(...note, table, add);
 }
 
 // Add or remove a lane: the lane count the pool keeps, one more or less. A running pool picks it
@@ -363,14 +374,21 @@ function renderPanel(force) {
     return;
   }
   if (ui.run != null) body.replaceChildren(...runPanel(ui.run));
-  else if (ui.tab === "next") body.replaceChildren(...nextPanel(status));
   else if (ui.tab === "held") body.replaceChildren(...heldPanel());
   else body.replaceChildren(...outPanel(status));
 }
 
+// What runs next: the ready items, then those waiting for another reason.
+function renderNext() {
+  const status = data.status;
+  const { ready } = V.splitWaiting(status?.waiting);
+  byId("next-title").textContent = status ? `next[${ready.length}]` : "next";
+  byId("next-body").replaceChildren(...(status ? nextPanel(status) : []));
+}
+
 function nextPanel(status) {
   const { ready, other } = V.splitWaiting(status.waiting);
-  const parts = [el("h3", {}, `Ready (${ready.length})`)];
+  const parts = [el("h3", {}, `ready (${ready.length})`)];
   parts.push(
     el("ul", {}, ready.length
       ? ready.map((w) => el("li", {}, [
@@ -380,7 +398,7 @@ function nextPanel(status) {
       : [el("li", { className: "muted" }, "Nothing ready.")]),
   );
   if (other.length) {
-    parts.push(el("h3", {}, `Waiting (${other.length})`));
+    parts.push(el("h3", {}, `waiting (${other.length})`));
     parts.push(
       el("ul", {}, other.map((w) => el("li", { className: "dim" }, [
         el("div", { className: "line" }, [tagLink(w.number), el("span", { className: "grow", title: w.title }, w.title)]),
