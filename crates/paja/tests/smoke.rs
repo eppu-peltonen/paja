@@ -10275,6 +10275,11 @@ fn a_nearly_used_seven_day_window_holds_back_the_next_build_until_it_resets() {
     let (again, stderr) = f.run_with_stderr();
     assert_eq!(again["outcome"], "paused", "{again}\n{stderr}");
     assert_eq!(again["resets_at"], seven * 1000, "{again}");
+    // The pause line names the window that holds it.
+    assert!(
+        stderr.contains("the weekly usage window is 95% used"),
+        "{stderr}"
+    );
 }
 
 #[test]

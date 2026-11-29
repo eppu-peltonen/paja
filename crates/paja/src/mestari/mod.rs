@@ -673,10 +673,11 @@ pub fn run_once(home: &Home, opts: RunOptions<'_>) -> Result<Pass> {
 /// [`run_once`]'s pass, which sets `sandbox` once it has started one.
 fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<RunReport> {
     // The usage window is the account's: before it resets, nothing is claimed or resumed.
-    if let Some(resets_at) = usage_pause(&home.events().read_all()?, crate::events::now_ms()) {
+    if let Some((resets_at, why)) =
+        usage_pause_why(&home.events().read_all()?, crate::events::now_ms())
+    {
         progress(&format!(
-            "a usage window is used up (Claude Code's limit, or the share `.paja/models` sets) \
-             and hasn't reset; nothing was started. `paja run` can run again at {}",
+            "{why}, and it hasn't reset; nothing was started. `paja run` can run again at {}",
             format_utc(resets_at)
         ));
         return Ok(RunReport::Paused { resets_at });
@@ -2156,6 +2157,12 @@ const OLD_HOLD_NOTE: &str = "the usage window is nearly used up, so no build was
 /// The latest reset time any usage-limit stop recorded, in milliseconds since the epoch, when it
 /// is still ahead of `now_ms`. The window is the account's, so it holds every item and repository.
 pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> {
+    usage_pause_why(events, now_ms).map(|(resets, _)| resets)
+}
+
+/// [`usage_pause`], with what holds the runs back, for the person: the window and share of a
+/// hold Mestari made, or Claude Code's own limit.
+pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(u64, String)> {
     events
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
@@ -2165,9 +2172,15 @@ pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> 
                     .as_str()
                     .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
         })
-        .filter_map(|e| e.data["resets_at"].as_u64())
-        .max()
-        .filter(|&resets| resets > now_ms)
+        .filter_map(|e| Some((e.data["resets_at"].as_u64()?, e)))
+        .max_by_key(|(resets, _)| *resets)
+        .filter(|(resets, _)| *resets > now_ms)
+        .map(|(resets, e)| {
+            let why = e.data["window_why"]
+                .as_str()
+                .unwrap_or("Claude Code's usage limit was hit");
+            (resets, why.to_string())
+        })
 }
 
 /// Whether the item's last round, since it was queued, claimed or answered, already stopped on
@@ -2216,8 +2229,9 @@ fn usage_stopped(
     let mut data = round_data(item, round, "usage_limit", &note, steps);
     data["resets_at"] = json!(limit.resets_at);
     // A hold Paja made itself, before any step: see `usage_pause`.
-    if limit.nearly.is_some() {
+    if let Some(why) = &limit.nearly {
         data["window_hold"] = json!(true);
+        data["window_why"] = json!(why);
     }
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
@@ -5275,5 +5289,16 @@ mod tests {
         // Claude Code's own stop always pauses.
         let hit = "Claude Code hit its usage limit; the window resets at 2026-12-02 22:00 UTC";
         assert_eq!(super::usage_pause(&[round(hit, false)], now), Some(now + 5));
+        // The pause says what holds it: the hold's window, or Claude Code's limit.
+        let mut held = round(new, true);
+        held.data["window_why"] = serde_json::json!("the weekly usage window is 96% used");
+        assert_eq!(
+            super::usage_pause_why(&[held], now),
+            Some((now + 5, "the weekly usage window is 96% used".to_string()))
+        );
+        assert_eq!(
+            super::usage_pause_why(&[round(hit, false)], now),
+            Some((now + 5, "Claude Code's usage limit was hit".to_string()))
+        );
     }
 }

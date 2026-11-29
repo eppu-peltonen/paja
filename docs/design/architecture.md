@@ -486,7 +486,8 @@ share (`window weekly <percent>`, default 95) for a `seven_day` window, and for 
 it resets within about five hours of the step, else the weekly one. A step recorded before `windows` was kept is judged
 on its one window the same way. With several windows over their share, the hold lasts until the latest of them resets.
 A warning status alone holds nothing back: Claude Code warns well before a weekly window is full. When a step is held,
-the round is recorded as `usage_limit` with `window_hold: true` and a detail that names the window and its share (as
+the round is recorded as `usage_limit` with `window_hold: true`, `window_why` (which window, its share and the line
+that changes it, repeated on each pause line until the reset) and a detail that names the window and its share (as
 when Claude Code stops at the limit), so the item stays active with its worktree and `paja run` resumes it after the
 reset, and stderr says when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item
 to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja held builds back

@@ -92,11 +92,19 @@ pub struct WindowUse {
 /// further out than this after the step is a weekly one.
 const SESSION_SPAN_MS: u64 = 5 * 60 * 60 * 1000 + 10 * 60 * 1000;
 
+/// A reset time Claude Code gave in epoch seconds or milliseconds, in milliseconds.
+fn as_ms(n: u64) -> u64 {
+    if n < 100_000_000_000 {
+        n * 1000
+    } else {
+        n
+    }
+}
+
 /// Every window `info` names under `unifiedWindows` that has a share and a reset time, by name.
 /// With none, a top-level `utilization` and `resetsAt` count as one window, named by
 /// `rateLimitType` (or `window`).
 pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse> {
-    let as_ms = |n: u64| if n < 100_000_000_000 { n * 1000 } else { n };
     let read = |w: &Value| {
         Some(WindowUse {
             used_percent: w["utilization"].as_f64()? * 100.0,
@@ -128,7 +136,6 @@ pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse>
 /// counts, whichever model it is for, and `isUsingOverage` (extra usage that keeps work going
 /// past a full window) is not read: both err on holding back.
 pub fn window_of(info: &Value) -> (Option<String>, Option<f64>, Option<u64>) {
-    let as_ms = |n: u64| if n < 100_000_000_000 { n * 1000 } else { n };
     let status = info["status"].as_str().map(str::to_string);
     let top_reset = info["resetsAt"].as_u64().map(as_ms);
     if let Some(used) = info["utilization"].as_f64() {
