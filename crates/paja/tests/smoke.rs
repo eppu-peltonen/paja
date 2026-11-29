@@ -14646,6 +14646,12 @@ fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
     assert_eq!(events_of(&f, "pool.admitted").len(), admitted);
     assert!(events_of(&f, "pool.planning").is_empty());
     assert_eq!(f.claude_calls().len(), calls, "no agent started");
+    // The pause line says what holds it.
+    let said = std::fs::read_to_string(dir.join("pool.err")).unwrap_or_default();
+    assert!(
+        said.contains(": Claude Code's usage limit was hit"),
+        "{said}"
+    );
 }
 
 /// The pool says how to stop it now; its lanes, which read `stop` from the pool, only say they
