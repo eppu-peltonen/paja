@@ -1714,9 +1714,13 @@ mod tests {
         std::fs::write(&git, "#!/bin/sh\necho \"real git $*\"\n").unwrap();
         std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
         let wrapper = wrap();
-        // Runs `cmd` to its end, or kills it after 20 seconds: (ended, success, stdout, stderr).
+        // Runs `cmd` to its end, or kills it and everything it started after 20 seconds:
+        // (ended, success, stdout, stderr). It runs in a process group of its own, so a looping
+        // grandchild that holds the output pipes is killed too and the wait returns.
         let bounded = |cmd: &mut Command| {
+            use std::os::unix::process::CommandExt;
             let mut child = cmd
+                .process_group(0)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
                 .spawn()
@@ -1727,6 +1731,10 @@ mod tests {
                     break true;
                 }
                 if started.elapsed() > std::time::Duration::from_secs(20) {
+                    // SAFETY: killpg only sends a signal to the group this test started.
+                    unsafe {
+                        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     break false;
                 }
