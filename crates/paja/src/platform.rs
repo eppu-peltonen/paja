@@ -57,14 +57,30 @@ pub fn managed_settings_dirs() -> Vec<PathBuf> {
     }
 }
 
-/// The running paja binary. On Linux `/proc/self/exe` still reads it after a rebuild replaced
-/// the file on disk.
+/// The paja binary: the running one, or in a windowed caller (Paja Desk, which calls the core
+/// in-process) the `paja` it named with [`set_windowed`], never the caller's own program. On
+/// Linux `/proc/self/exe` still reads the running one after a rebuild replaced the file on disk.
 pub fn running_exe() -> std::io::Result<PathBuf> {
+    if WINDOWED.load(std::sync::atomic::Ordering::Relaxed) {
+        return windowed_exe(PAJA_PROGRAM.get().and_then(Option::as_ref));
+    }
     let proc = Path::new("/proc/self/exe");
     if cfg!(target_os = "linux") && proc.exists() {
         return Ok(proc.to_path_buf());
     }
     std::env::current_exe()
+}
+
+/// [`running_exe`] in a windowed caller: the `paja` it named, or an error that says how to get
+/// one.
+fn windowed_exe(paja: Option<&PathBuf>) -> std::io::Result<PathBuf> {
+    paja.cloned().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Paja Desk found no paja program next to it or on PATH; reinstall Paja Desk, which \
+             includes it, or install paja and restart Desk",
+        )
+    })
 }
 
 /// Set `path`'s modification time to now, ignoring failure. The file may be a running binary,
@@ -173,7 +189,7 @@ pub fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
 /// which Claude Code on Windows needs anyway, so checks and agents' commands share one shell.
 pub fn shell(script: &str) -> Result<Command> {
     let mut cmd = Command::new(posix_shell()?);
-    cmd.args(["-c", script]);
+    for_caller(&mut cmd).args(["-c", script]);
     Ok(cmd)
 }
 
@@ -599,15 +615,16 @@ pub fn catch_interrupts() -> Result<()> {
 
 /// Run `cmd` in a process group of its own, so the terminal's Ctrl-C reaches only `paja`,
 /// which decides when its children stop. Unix: a new process group; Windows:
-/// `CREATE_NEW_PROCESS_GROUP`, which also makes the child ignore Ctrl-C.
+/// `CREATE_NEW_PROCESS_GROUP`, which also makes the child ignore Ctrl-C, and in a windowed
+/// caller ([`set_windowed`]) no console window either.
 pub fn own_process_group(cmd: &mut Command) -> &mut Command {
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(cmd, 0);
     #[cfg(windows)]
-    {
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NEW_PROCESS_GROUP);
-    }
+    std::os::windows::process::CommandExt::creation_flags(
+        cmd,
+        caller_group_flags(WINDOWED.load(std::sync::atomic::Ordering::Relaxed)),
+    );
     cmd
 }
 
@@ -616,28 +633,28 @@ pub fn own_process_group(cmd: &mut Command) -> &mut Command {
 /// does nothing.
 pub fn no_console(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NO_WINDOW);
-    }
+    std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NO_WINDOW);
     cmd
 }
 
 static WINDOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PAJA_PROGRAM: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
-/// Say the caller is a windowed program (Paja Desk) with no console, so
-/// [`own_group_for_caller`] also starts what it runs without a console window of its own.
-/// `paja` itself never calls it.
-pub fn set_windowed() {
+/// Say the caller is a windowed program (Paja Desk) with no console, which runs the `paja`
+/// binary at `paja` (None when it found none). Then what the core starts opens no console
+/// window of its own ([`own_process_group`], [`for_caller`]), and [`running_exe`] (the binary
+/// the deny-list hook copies and runs) is that `paja`, not the caller. `paja` itself never
+/// calls it.
+pub fn set_windowed(paja: Option<PathBuf>) {
+    let _ = PAJA_PROGRAM.set(paja);
     WINDOWED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The Windows creation flags of [`own_group_for_caller`]: a new process group, and no console
+/// The Windows creation flags of [`own_process_group`]: a new process group, and no console
 /// window when `windowed`.
 #[cfg(windows)]
 fn caller_group_flags(windowed: bool) -> u32 {
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if windowed {
         CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
     } else {
@@ -645,15 +662,17 @@ fn caller_group_flags(windowed: bool) -> u32 {
     }
 }
 
-/// Run `cmd` in a process group of its own, as [`own_process_group`] does, and without a
-/// console window when [`set_windowed`] was called.
-pub fn own_group_for_caller(cmd: &mut Command) -> &mut Command {
-    own_process_group(cmd);
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Start `cmd` without a console window of its own when the caller is windowed
+/// ([`set_windowed`]); otherwise leave it as it is. For a command that keeps the caller's
+/// process group; call it before [`own_process_group`], whose flags replace these.
+pub fn for_caller(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        cmd,
-        caller_group_flags(WINDOWED.load(std::sync::atomic::Ordering::Relaxed)),
-    );
+    if WINDOWED.load(std::sync::atomic::Ordering::Relaxed) {
+        std::os::windows::process::CommandExt::creation_flags(cmd, CREATE_NO_WINDOW);
+    }
     cmd
 }
 
@@ -837,7 +856,7 @@ pub(crate) fn kill_tree(child: &mut std::process::Child) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill")
+        let _ = no_console(&mut Command::new("taskkill"))
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1082,6 +1101,15 @@ mod tests {
     fn a_windowed_caller_gets_no_console_and_keeps_its_own_process_group() {
         assert_eq!(caller_group_flags(false), 0x0000_0200);
         assert_eq!(caller_group_flags(true), 0x0000_0200 | 0x0800_0000);
+    }
+
+    #[test]
+    fn a_windowed_caller_runs_the_paja_it_named_never_itself() {
+        let paja = PathBuf::from("/opt/paja/paja");
+        assert_eq!(windowed_exe(Some(&paja)).unwrap(), paja);
+        let err = windowed_exe(None).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert!(err.to_string().contains("reinstall Paja Desk"), "{err}");
     }
 
     /// Whether process `pid` has ended (or is only a zombie left for its parent to reap).

@@ -324,15 +324,15 @@ wait at once, and the next run resumes the item.
 
 Paja Desk opens big (1440×900, or the screen's size) on one repository's lanes, and follows the event log as it
 changes. The top bar shows whether the pool runs, how long, what it landed and spent, and has **Start**, **Stop after
-this step**, **Stop now**, **Held** (highlighted when something waits on you), **New work** and **Repositories**; a
-repository picker appears when Desk knows more than one. Each lane is a card with its item, stage, round, reviewers'
-verdicts, clocks, spend and the files it was admitted for; click a card for the item's run. The dashed **+** card adds
-a lane and each card's **−** removes one (as `paja pool lanes <N>` does: a running pool reads it on its next tick, and
-a stopped one starts with it). The side panel has **Next** (ready items, then those waiting and why), **Held** (click
-one for its question and an answer box) and **Out** (what left a lane, and how); the strip along the bottom shows the
-latest events. You can file new work with **New work** (it shows the issue for approval before filing it). Keys: `n`
-new work, `+` add a lane, `h` held, Escape closes the run view. The strip's header shows Desk's version and the `paja`
-it found, and warns when the two differ.
+this step**, **Stop now**, **Needs you** (highlighted when something waits on your answer), **New work** and
+**Repositories**; a repository picker appears when Desk knows more than one. Each lane is a card with its item, stage,
+round, reviewers' verdicts, clocks, spend and the files it was admitted for; click a card for the item's run. The dashed
+**+** card adds a lane and each card's **−** removes one (as `paja pool lanes <N>` does: a running pool reads it on its
+next tick, and a stopped one starts with it). The side panel has **Next** (ready items, then those waiting and why),
+**Needs you** (the items Paja stopped on until you decide: click one for its question and an answer box) and **Out**
+(what left a lane, and how); the strip along the bottom shows the latest events. You can file new work with **New work**
+(it shows the issue for approval before filing it). Keys: `n` new work, `+` add a lane, `y` needs you, Escape closes the
+run view. The strip's header shows Desk's version and the `paja` it found, and warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:

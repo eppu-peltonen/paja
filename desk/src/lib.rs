@@ -450,6 +450,22 @@ fn paja_program() -> PathBuf {
         .unwrap_or_else(|| candidates.last().cloned().unwrap_or_else(|| "paja".into()))
 }
 
+/// Where the `paja` Desk runs is, as a path: [`paja_program`] when it names a file, else the
+/// first match on `PATH`. None when there is none.
+fn paja_found() -> Option<PathBuf> {
+    paja_found_in(&paja_candidates(), std::env::var_os("PATH").as_deref())
+}
+
+/// [`paja_found`] with the candidates and `PATH` given: the first candidate that is a file,
+/// else the last one (the bare name) looked up on `path`.
+fn paja_found_in(candidates: &[PathBuf], path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if let Some(found) = candidates.iter().find(|p| p.is_file()) {
+        return Some(found.clone());
+    }
+    let found = shown_path(candidates.last()?, path);
+    found.is_file().then_some(found)
+}
+
 /// The `paja` programs Desk tries, in order.
 fn paja_candidates() -> Vec<PathBuf> {
     let name = if cfg!(windows) { "paja.exe" } else { "paja" };
@@ -579,8 +595,9 @@ fn fit_window(app: &tauri::App) {
 
 /// Start Desk's window.
 pub fn run() {
-    // Desk has no console: the core's `gh` calls must not open one each.
-    paja::platform::set_windowed();
+    // Desk has no console: what the core starts must not open one each. And the core's
+    // `paja` (the deny-list hook's binary) is the installed `paja`, never Desk itself.
+    paja::platform::set_windowed(paja_found());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(Runner::new(paja_program()))
@@ -1333,6 +1350,27 @@ mod tests {
         );
         let full = dir.path().join("x").join("paja");
         assert_eq!(shown_path(&full, None), full);
+    }
+
+    #[test]
+    fn desk_runs_the_paja_next_to_it_then_the_one_on_path_and_never_a_bare_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (desk_dir, bin) = (tmp.path().join("desk"), tmp.path().join("bin"));
+        std::fs::create_dir_all(&desk_dir).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let path = std::env::join_paths([&bin]).unwrap();
+        let candidates = [desk_dir.join("paja"), PathBuf::from("paja")];
+        assert_eq!(paja_found_in(&candidates, Some(&path)), None);
+        std::fs::write(bin.join("paja"), "").unwrap();
+        assert_eq!(
+            paja_found_in(&candidates, Some(&path)),
+            Some(bin.join("paja"))
+        );
+        std::fs::write(desk_dir.join("paja"), "").unwrap();
+        assert_eq!(
+            paja_found_in(&candidates, Some(&path)),
+            Some(desk_dir.join("paja"))
+        );
     }
 
     #[test]

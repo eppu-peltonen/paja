@@ -219,7 +219,11 @@ textarea { resize: vertical; }
 #panel-body li.clickable { cursor: pointer; }
 #panel-body li.clickable:hover { background: var(--card); }
 #panel-body .line { display: flex; gap: 8px; align-items: baseline; }
-#panel-body .line .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Titles wrap so the whole text is readable. */
+#panel-body .line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#panel-body .explain { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+#panel-body .preview { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: 2px; }
+#panel-body .action { color: var(--accent); margin-top: 2px; }
 #panel-body .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #panel-body summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 #panel-body .question { white-space: pre-wrap; margin: 6px 0; }

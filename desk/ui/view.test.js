@@ -120,6 +120,11 @@ test("activity lines say what happened, oldest first", () => {
   assert.equal(lines[2].detail, "abcdef1, 3 checks");
   assert.equal(lines[2].number, 7);
   assert.equal(v.activityLine({ kind: "pool.lanes", ts_ms: 1, data: { lanes: 4 } }).detail, "4 lanes");
-  assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).what, "held");
+  assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).what, "needs you");
   assert.equal(v.activityLine({ kind: "run.round", ts_ms: 1, data: { round: 2, verdict: "changes" } }).detail, "round 2 changes");
+});
+
+test("an escalated outcome reads as needing the person's answer", () => {
+  assert.equal(v.outcomeLabel("held"), "needs your answer");
+  assert.equal(v.outcomeLabel("landed"), "landed");
 });
