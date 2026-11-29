@@ -9958,6 +9958,7 @@ fn fake_sbx(dir: &Path) -> std::path::PathBuf {
             "#!/bin/sh\necho \"$*\" >> {d}/sbx.log\n\
              case \"$1\" in\ncreate) : > {d}/created; exit 0 ;;\nexec) shift\n\
              [ -f {d}/created ] || {{ echo 'no such sandbox' >&2; exit 1; }}\n\
+             HOME={d}/sbx-home; export HOME\n\
              while [ \"$1\" != \"--\" ]; do case \"$1\" in -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
              shift\n\
              case \"$*\" in *\"cc --version\"*) exit 0 ;; esac\n\
@@ -10064,6 +10065,18 @@ fn agents_and_checks_run_through_the_sandbox() {
     // check and the reviewer all went through `exec`.
     assert_eq!(log.matches("create --name paja claude").count(), 1, "{log}");
     assert!(log.contains("test -f feature.txt"), "{log}");
+    // The build agent, the check and the reviewer each build with cargo on the sandbox's own
+    // disk, not in the mounted worktree, which on Windows loses the compiler's files.
+    assert!(log.matches(" -e PAJA_TARGET=").count() >= 3, "{log}");
+    let targets = f.tmp.path().join("sbx-home/.cache/paja-target");
+    let built: Vec<_> = std::fs::read_dir(&targets)
+        .unwrap_or_else(|e| panic!("{}: {e}", targets.display()))
+        .map(|d| d.unwrap().path())
+        .collect();
+    assert!(
+        built.iter().any(|d| d.join(".paja-dir").is_file()),
+        "{built:?}"
+    );
     assert!(
         log.matches("--output-format stream-json").count() >= 2,
         "{log}"
@@ -10128,6 +10141,7 @@ fn fake_sbx_that_hangs_on_unread_stdin(dir: &Path) -> std::path::PathBuf {
             "#!/bin/sh\necho \"<<sbx>> $*\" >> {d}/sbx.log\n\
              case \"$1\" in\ncreate) : > {d}/created; exit 0 ;;\nexec) shift; keep=\n\
              [ -f {d}/created ] || {{ echo 'no such sandbox' >&2; exit 1; }}\n\
+             HOME={d}/sbx-home; export HOME\n\
              while [ \"$1\" != \"--\" ]; do case \"$1\" in -i) keep=1; shift ;; -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
              shift\n\
              case \"$*\" in *\"cc --version\"*) exit 0 ;; esac\n\
@@ -10453,6 +10467,7 @@ fn fake_sbx_for_setup(dir: &Path) -> std::path::PathBuf {
     let body = "#!/bin/sh\necho \"$*\" >> D/sbx.log\n\
          case \"$1\" in\ncreate) : > D/created; exit 0 ;;\nexec) shift\n\
          [ -f D/created ] || { echo 'no such sandbox' >&2; exit 1; }\n\
+         mkdir -p D/sandbox-home; HOME=D/sandbox-home; export HOME\n\
          while [ \"$1\" != \"--\" ]; do case \"$1\" in -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
          shift\n\
          case \"$*\" in\n\
@@ -10460,7 +10475,6 @@ fn fake_sbx_for_setup(dir: &Path) -> std::path::PathBuf {
          *sh.rustup.rs*) : > D/rust-installed; exit 0 ;;\n\
          *\"cc --version\"*) [ -f D/rust-installed ]; exit $? ;;\n\
          *\"command -v cc\"*) exit 0 ;;\n\
-         *paja-setup-hash*) mkdir -p D/sandbox-home; HOME=D/sandbox-home; export HOME ;;\n\
          esac\n\
          exec \"$@\" ;;\nesac\n"
         .replace('D', &slash(dir));

@@ -240,7 +240,11 @@ impl Home {
             Err(err) => return Err(err).with_context(|| format!("opening {}", path.display())),
         };
         match file.try_lock() {
-            Ok(()) => Ok(false),
+            // Let go explicitly, as `runs_lock_held` does: see `RunLock`'s `Drop`.
+            Ok(()) => {
+                let _ = file.unlock();
+                Ok(false)
+            }
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(err)) => {
                 Err(err).with_context(|| format!("locking {}", path.display()))
@@ -291,10 +295,26 @@ pub struct RunLock {
     _file: File,
 }
 
+/// Unlocks explicitly before the file closes. Closing releases a lock only once every copy of
+/// the handle is closed, and a child that another thread is starting holds a copy until it
+/// runs its program, so a released lock could still look held for a moment.
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
+
 /// Held while writing; the lock is released when this is dropped or the process exits.
 #[derive(Debug)]
 pub struct HomeLock {
     _file: File,
+}
+
+/// Unlocks explicitly, as [`RunLock`] does.
+impl Drop for HomeLock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
 }
 
 #[cfg(test)]
@@ -375,10 +395,9 @@ mod tests {
         // The run is gone but its file is left behind: free again.
         drop(lock);
         assert!(home.runs_lock_path(repo, "7").exists());
-        // A child another test forked in the instant before the drop shares the lock until it
-        // execs, so the lock may be let go a moment later. `run_held` probes by taking the lock
-        // for an instant, and a child forked during a probe shares that too, so the next run
-        // may find it held for a moment as well: both checks wait out such a child.
+        // The lock and the probe unlock explicitly, so a child another test forks meanwhile
+        // can't keep them; Windows may still release a lock a moment late, so both checks
+        // wait a little as a safety margin.
         let deadline = Instant::now() + Duration::from_secs(10);
         let wait = |what: &str| {
             assert!(Instant::now() < deadline, "{what}");
