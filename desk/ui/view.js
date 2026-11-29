@@ -40,7 +40,14 @@ function files(paths, shown = FILES_SHOWN) {
 // Consecutive numbers land far apart (the golden angle).
 function colourTag(number) {
   const hue = Math.round((Number(number) * 137.508) % 360);
-  return `hsl(${hue} 62% 48%)`;
+  return `hsl(${hue} 70% 28%)`;
+}
+
+// A shape for an item's number, shown with its colour, so neighbours differ in two ways.
+const GLYPHS = ["▷", "▲", "◆", "▼", "□", "◇", "▽", "△"];
+function glyph(number) {
+  const n = Math.abs(Math.trunc(Number(number) || 0));
+  return GLYPHS[n % GLYPHS.length];
 }
 
 // `first`, `rework 1`, `rework 2`: the review round (1 up) as the person reads it.
@@ -141,7 +148,7 @@ function activityLines(events) {
 }
 
 const exported = {
-  MAX_LANES, duration, tokens, usd, files, colourTag, roundLabel, verdictMark, firstLine,
+  MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, outcomeLabel, activityLine, activityLines,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
