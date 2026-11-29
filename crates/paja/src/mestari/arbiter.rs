@@ -536,6 +536,24 @@ fn sharpened(ruling: &Ruling) -> Option<String> {
     Some(text)
 }
 
+/// How much of the issue's first paragraph a brief's `about` keeps.
+const ABOUT_CHARS: usize = 300;
+/// How much of what led to an escalation a brief's `happened` keeps when Mestari writes it.
+const HAPPENED_CHARS: usize = 1500;
+
+/// The start of `text`, cut at a word to at most `max` characters, with `…` when it was longer.
+fn lead(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max).collect();
+    let cut = match cut.rfind(char::is_whitespace) {
+        Some(at) if at > cut.len() / 2 => &cut[..at],
+        _ => &cut,
+    };
+    format!("{}…", cut.trim_end())
+}
+
 /// The [`jono::Brief`] the person reads for an escalation: the arbiter's parts where it wrote
 /// them, else what Mestari knows (the issue, what led to the question, the question itself).
 /// `overruled` is why Mestari refused the arbiter's answer, when it did.
@@ -555,13 +573,19 @@ fn brief(
             .map(str::to_string)
     };
     let about = given(|r| &r.about).unwrap_or_else(|| {
-        let first = item
+        // The body's first paragraph of text, heading lines left out.
+        let text: Vec<&str> = item
             .body
-            .split("\n\n")
+            .lines()
             .map(str::trim)
-            .find(|p| !p.is_empty() && !p.starts_with('#'))
-            .unwrap_or("");
-        let first = clip(first);
+            .filter(|l| !l.starts_with('#'))
+            .collect();
+        let first = text
+            .split(|l| l.is_empty())
+            .map(|p| p.join(" "))
+            .find(|p| !p.is_empty())
+            .unwrap_or_default();
+        let first = lead(&first, ABOUT_CHARS);
         if first.is_empty() {
             format!("#{}: {}", item.number, item.title)
         } else {
@@ -579,7 +603,7 @@ fn brief(
         } else {
             format!(
                 "Paja ran {rounds} on it and stopped here:\n\n{}",
-                context.trim()
+                lead(context.trim(), HAPPENED_CHARS)
             )
         }
     });
@@ -590,20 +614,24 @@ fn brief(
     } else if ruling.is_none() {
         happened.push_str("\n\nMestari's arbiter couldn't read it, so this comes to you as asked.");
     }
-    let options: Vec<String> = ruling
-        .map(|r| {
-            r.options
-                .iter()
-                .map(|o| o.trim().to_string())
-                .filter(|o| !o.is_empty())
-                .take(4)
-                .collect()
-        })
-        .unwrap_or_default();
-    let recommended = ruling
+    // The recommended option is named by its place among the arbiter's options as given, so
+    // it is found before blank ones are dropped.
+    let given_options = ruling.map(|r| r.options.as_slice()).unwrap_or_default();
+    let pick = ruling
         .and_then(|r| r.recommended)
-        .and_then(|n| n.checked_sub(1))
-        .filter(|i| *i < options.len());
+        .and_then(|n| n.checked_sub(1));
+    let mut options = Vec::new();
+    let mut recommended = None;
+    for (at, option) in given_options.iter().enumerate() {
+        let option = option.trim();
+        if option.is_empty() || options.len() == 4 {
+            continue;
+        }
+        if pick == Some(at) {
+            recommended = Some(options.len());
+        }
+        options.push(option.to_string());
+    }
     jono::Brief {
         about,
         happened,
@@ -895,8 +923,16 @@ mod tests {
         assert_eq!(b.options, ["REST", "GraphQL"]);
         assert_eq!(b.recommended, Some(0));
         assert_eq!(b.why, "REST is what the issue names");
-        // A number past the options recommends none.
+        // The number counts the options as given, blank ones too.
         r.recommended = Some(3);
+        assert_eq!(
+            brief(&item, Some(&r), "q", "", 2, None).recommended,
+            Some(1)
+        );
+        // A number past the options, or naming a blank one, recommends none.
+        r.recommended = Some(4);
+        assert_eq!(brief(&item, Some(&r), "q", "", 2, None).recommended, None);
+        r.recommended = Some(2);
         assert_eq!(brief(&item, Some(&r), "q", "", 2, None).recommended, None);
     }
 
@@ -907,6 +943,18 @@ mod tests {
         item.body = "## Goal\n\nLet people download the table.\n\nMore.".into();
         let b = brief(&item, None, "  CI did not report.  ", "", 1, None);
         assert_eq!(b.about, "#7: Export CSV. Let people download the table.");
+        // A heading right above the text, and a long paragraph, keep the text's start.
+        item.body = format!("## Goal\nLet people {}", "download it ".repeat(40));
+        let about = brief(&item, None, "q", "", 1, None).about;
+        assert!(
+            about.starts_with("#7: Export CSV. Let people download"),
+            "{about}"
+        );
+        assert!(
+            about.ends_with('…') && about.chars().count() < 340,
+            "{about}"
+        );
+        item.body = "## Goal\n\nLet people download the table.\n\nMore.".into();
         assert!(
             b.happened.starts_with("Paja ran 1 round on it"),
             "{}",

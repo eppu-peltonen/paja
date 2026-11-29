@@ -12896,6 +12896,32 @@ fn ci_that_never_reports_escalates_instead_of_spending_a_round() {
     );
 }
 
+#[test]
+fn ci_that_never_reports_twice_gets_one_arbiter_retry_then_reaches_the_person() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("ci-silent"), "").unwrap();
+    arbiter_answers(&f, "Run it again; CI may have been slow to start.");
+    let (first, _) = f.run_with_stderr();
+    assert_arbitrated(&f, &first, "Run it again; CI may have been slow to start.");
+    // CI stays silent: the arbiter's second answer is overruled, so it can't loop.
+    let (second, stderr) = f.run_with_stderr();
+    assert_eq!(second["outcome"], "escalated", "{second}\n{stderr}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbitrated.len(), 2, "{arbitrated:?}");
+    assert!(arbitrated[1]["data"]["overruled"]
+        .as_str()
+        .unwrap()
+        .contains("at most once"));
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(
+        item["brief"]["happened"]
+            .as_str()
+            .unwrap()
+            .contains("wanted to answer it, but a person has to"),
+        "{item}"
+    );
+}
+
 /// `paja run` in the factory's checkout with `vars` set, its stdout and stderr read, ended
 /// and failed past five minutes.
 fn run_with_vars(f: &Factory, vars: &[(&str, &str)], args: &[&str]) -> (Value, String) {

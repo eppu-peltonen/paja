@@ -545,8 +545,8 @@ function heldDetail(item) {
 
 // One option of a brief, with a Choose button that sends it as the answer.
 function optionRow(item, option, why) {
-  const choose = el("button", { type: "button" }, "Choose");
-  choose.addEventListener("click", () => sendAnswer(item, option.text, choose));
+  const choose = el("button", { type: "button", className: "answers" }, "Choose");
+  choose.addEventListener("click", () => sendAnswer(item, option.text));
   const text = [el("span", { className: "grow" }, option.text)];
   if (option.recommended) {
     text.push(el("span", { className: "recommended" }, why ? `recommended: ${why}` : "recommended"));
@@ -556,12 +556,14 @@ function optionRow(item, option, why) {
   ]);
 }
 
-// Send `text` as the item's answer, `button` disabled meanwhile; true when it was recorded.
-async function sendAnswer(item, text, button) {
+// Send `text` as the item's answer, every answer button of the panel disabled meanwhile, so a
+// second click can't answer an item that is no longer waiting; true when it was recorded.
+async function sendAnswer(item, text) {
   const key = `${item.repo}#${item.number}`;
-  button.disabled = true;
+  const buttons = [...byId("panel").querySelectorAll("button.answers")];
+  for (const b of buttons) b.disabled = true;
   const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
-  button.disabled = false;
+  for (const b of buttons) b.disabled = false;
   if (result && result.error) {
     // A notice outlives the refresh that may rebuild this item.
     notice(`${key}: error: ${result.error}`);
@@ -578,13 +580,13 @@ function answerForm(item) {
   const text = el("textarea", { rows: "5", placeholder: "Or write your own answer" });
   text.value = drafts.get(key) ?? "";
   text.addEventListener("input", () => drafts.set(key, text.value));
-  const send = el("button", { type: "button" }, "Send answer");
+  const send = el("button", { type: "button", className: "answers" }, "Send answer");
   send.addEventListener("click", () => {
     if (!text.value.trim()) {
       notice(`${key}: write an answer first.`);
       return;
     }
-    sendAnswer(item, text.value, send);
+    sendAnswer(item, text.value);
   });
   return el("div", { className: "answer" }, [
     text,

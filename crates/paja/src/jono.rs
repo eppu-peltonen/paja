@@ -527,7 +527,7 @@ pub struct Brief {
     pub happened: String,
     /// The undecided question in plain words, and why it is the person's.
     pub decision: String,
-    /// Two to four answers the person can pick as they are; empty when the person has to write
+    /// Up to four answers the person can pick as they are; empty when the person has to write
     /// one.
     #[serde(default)]
     pub options: Vec<String>,
@@ -551,7 +551,11 @@ impl Brief {
         if !self.options.is_empty() {
             text.push_str("\n  options:");
             for (i, option) in self.options.iter().enumerate() {
-                text.push_str(&format!("\n  {}. {option}", i + 1));
+                text.push_str(&format!(
+                    "\n  {}. {}",
+                    i + 1,
+                    option.replace('\n', "\n     ")
+                ));
                 if self.recommended == Some(i) {
                     if self.why.trim().is_empty() {
                         text.push_str(" (recommended)");
