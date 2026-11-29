@@ -38,20 +38,22 @@ h3 { margin: 12px 0 4px; font-size: 13px; }
 ul { list-style: none; margin: 0; padding: 0; }
 pre { white-space: pre-wrap; margin: 4px 0; }
 
-/* Top bar: one line of figures, labels in amber. */
+/* Top bar: figures with amber labels, then the actions; it wraps only in a narrow window. */
 #bar {
   position: relative;
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 18px;
+  gap: 4px 14px;
+  font-size: 12px;
   padding: 6px 14px;
 }
 #bar select { width: auto; margin: 0; max-width: 260px; padding: 2px 6px; }
 #state { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); }
 .dot.running { background: var(--ok); }
-#figures { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0; min-width: 0; }
+#figures { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; }
 #figures div { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; }
 #figures dt { color: var(--label); }
 #figures dd { margin: 0; color: var(--fg); font-weight: 600; }
@@ -97,7 +99,7 @@ button {
 button.quiet { background: transparent; color: var(--accent); }
 button:disabled { opacity: 0.6; cursor: default; }
 button[hidden] { display: none; }
-#bar button { white-space: nowrap; }
+#bar button { white-space: nowrap; padding: 1px 8px; }
 label { display: block; margin: 8px 0; }
 input, textarea, select {
   display: block;
@@ -198,6 +200,8 @@ table.lanes .files { color: var(--muted); font-size: 12px; }
   border-radius: 2px;
   color: #fff;
   background: var(--tag);
+  /* A light edge keeps dark tags visible on the dark screen. */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
   font-family: var(--mono);
   font-weight: 600;
   white-space: nowrap;
@@ -247,7 +251,7 @@ table.lanes .files { color: var(--muted); font-size: 12px; }
 .event { display: flex; gap: 14px; white-space: nowrap; line-height: 1.55; }
 .event .when { color: var(--muted); }
 .event .what { width: 10ch; flex: none; color: var(--head); }
-.event .who { width: 7ch; flex: none; }
+.event .who { width: 10ch; flex: none; }
 .event .detail { color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
 
 /* Dialogs */

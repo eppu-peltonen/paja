@@ -196,8 +196,9 @@ function renderBar() {
     delete up.dataset.since;
     up.textContent = "-";
   }
-  const busy = running ? (status.lanes || []).length : 0;
-  byId("fig-lanes").textContent = `${busy}/${status?.target ?? 1} busy`;
+  // The same busy and kept counts as the lanes box's title.
+  const cards = status ? V.laneCards(status) : [];
+  byId("fig-lanes").textContent = status ? `${cards.filter((c) => c.kind === "busy").length}/${cards.length} busy` : "-";
   byId("fig-landed").textContent = String(status?.landed_since_start ?? 0);
   byId("fig-ready").textContent = String(status?.ready ?? 0);
   byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.usd(status?.spent_usd)}`;
@@ -227,7 +228,7 @@ byId("repo-pick").addEventListener("change", () => {
 byId("start").addEventListener("click", async () => {
   const lanes = data.status?.target ?? 1;
   if (lanes < 1) {
-    showError("The pool has 0 lanes: add a lane with the + card, then Start.");
+    showError("The pool has 0 lanes: add a lane with + add lane (or the + key), then Start.");
     return;
   }
   const result = await invoke("run_start", { repo: ui.repo, every: true, workers: lanes }).catch((err) => ({ error: String(err) }));

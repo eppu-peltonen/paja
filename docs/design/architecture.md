@@ -867,12 +867,12 @@ dark, monospace screen: each region below the bar is a box with a cyan frame and
 heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit under the bar: the lanes across the top,
 `next` and the panel side by side, and the events along the bottom.
 
-- **Top bar.** One line of figures, `Pool:` (a coloured dot and `running` or `stopped`), `Lanes:` (busy of kept), `Up:`,
-  `Spend:` (tokens and dollars), `Landed:` and `Ready:`, since the pool started, then the actions: `Needs you`
-  (highlighted when above 0; it opens the needs you tab), `Start` (or `Stop after this step` and `Stop now` while Desk's
-  own pool runs), `New work` and `Repositories`. The last two open as dialogs; Escape or a click outside closes them. An
-  error from the core shows as one line under the bar with the text the CLI prints, laid over the top of the regions so
-  it doesn't push them down.
+- **Top bar.** A line of figures (wrapping under the actions when the window is narrow), `Pool:` (a coloured dot and
+  `running` or `stopped`), `Lanes:` (busy of kept), `Up:`, `Spend:` (tokens and dollars), `Landed:` and `Ready:`, since
+  the pool started, then the actions: `Needs you` (highlighted when above 0; it opens the needs you tab), `Start` (or
+  `Stop after this step` and `Stop now` while Desk's own pool runs), `New work` and `Repositories`. The last two open as
+  dialogs; Escape or a click outside closes them. An error from the core shows as one line under the bar with the text
+  the CLI prints, laid over the top of the regions so it doesn't push them down.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
   admitted for under it), stage and step, round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in

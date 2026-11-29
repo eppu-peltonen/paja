@@ -40,7 +40,7 @@ function files(paths, shown = FILES_SHOWN) {
 // Consecutive numbers land far apart (the golden angle).
 function colourTag(number) {
   const hue = Math.round((Number(number) * 137.508) % 360);
-  return `hsl(${hue} 70% 38%)`;
+  return `hsl(${hue} 70% 28%)`;
 }
 
 // A shape for an item's number, shown with its colour, so neighbours differ in two ways.

@@ -333,7 +333,7 @@ and why; beside it the panel has **needs you** (the items Paja stopped on until 
 and an answer box) and **out** (what left a lane, and how); the **events** box along the bottom shows the latest events.
 You can file new work with **New work** (it shows the issue for approval before filing it). Keys: `n` new work, `+` add
 a lane, `y` needs you, Escape closes the run view. The events box's border shows Desk's version and the `paja` it found,
-and warns when the two differ.
+and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:
