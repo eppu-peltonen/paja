@@ -729,14 +729,15 @@ struct Round {
 
 #[derive(Deserialize)]
 struct Discussed {
+    // Read leniently, as a round's steps are: one event Paja can't read must not stop the queue.
     #[serde(default)]
-    said: String,
+    said: Option<String>,
     #[serde(default)]
-    reply: String,
+    reply: Option<String>,
     #[serde(default)]
     answer: Option<String>,
     #[serde(default)]
-    steps: Vec<Value>,
+    steps: Value,
     /// A message Mestari gave no reply to: its spend counts, but it joins no talk.
     #[serde(default)]
     failed: bool,
@@ -975,15 +976,18 @@ fn replay_with_hidden(
                 if event.kind == EV_DISCUSSED {
                     let talk: Discussed =
                         serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                    if let (Some(item), false) = (items.get_mut(&key(round.number)), talk.failed) {
+                    let item = items.get_mut(&key(round.number));
+                    if let (Some(item), false, Some(reply)) = (item, talk.failed, talk.reply) {
                         let cost_usd = talk
                             .steps
+                            .as_array()
+                            .map_or(&[][..], |s| &s[..])
                             .iter()
                             .filter_map(|s| s.get("cost_usd").and_then(Value::as_f64))
                             .reduce(|a, b| a + b);
                         item.talk.push(Talk {
-                            said: talk.said,
-                            reply: talk.reply,
+                            said: talk.said.unwrap_or_default(),
+                            reply,
                             answer: talk.answer,
                             cost_usd,
                         });
@@ -2758,14 +2762,16 @@ pub fn discussed(
     let item = replay_repo(&events, repo)?
         .remove(&number)
         .with_context(|| no_item(repo, number))?;
-    if item.status != Status::Escalated {
+    // A failed message joins no talk, so only its spend is kept, whatever the item is now.
+    let failed = data["failed"] == json!(true);
+    if !failed && item.status != Status::Escalated {
         bail!(
             "work item #{number} is {} now, so Mestari's reply about its question isn't kept; \
              check `paja work show {number}`",
             item.status.as_str()
         );
     }
-    if status_seq(&events, repo, number) != about {
+    if !failed && status_seq(&events, repo, number) != about {
         bail!(
             "work item #{number} was escalated again with a new question, so Mestari's reply \
              about the earlier one isn't kept; check `paja work show {number}`"
@@ -3532,6 +3538,22 @@ mod tests {
         assert!(item.talk.is_empty());
         let err = discussed(&home, R, 5, about, talk("late")).unwrap_err();
         assert!(format!("{err:#}").contains("escalated again"), "{err:#}");
+        // What a refused reply spent is still kept, as a failed message.
+        let steps = |home: &Home| list(home).unwrap().remove(0).usage.unwrap().steps;
+        let spent = steps(&home);
+        let mut late = talk("late");
+        late["failed"] = json!(true);
+        discussed(&home, R, 5, about, late).unwrap();
+        assert_eq!(steps(&home), spent + 1);
+        // An event Paja can't read in full joins no talk and stops nothing.
+        home.events()
+            .append(
+                &home.lock().unwrap(),
+                EV_DISCUSSED,
+                json!({"repo": R, "number": 5, "said": null, "reply": null, "steps": {}}),
+            )
+            .unwrap();
+        assert!(list(&home).unwrap().remove(0).talk.is_empty());
         let item = discussed(&home, R, 5, seq(&home), talk("Now?")).unwrap();
         assert_eq!(item.talk.len(), 1);
         // Any other status ends it too.

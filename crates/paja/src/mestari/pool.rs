@@ -1373,7 +1373,7 @@ pub struct PoolStatus {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PoolEnv {
     pub name: String,
-    /// `work`, `plan` or `triage`.
+    /// `work`, `plan`, `talk` (Mestari replying to the person about an item) or `triage`.
     pub kind: String,
     /// The item it is for; None for triage.
     pub number: Option<u64>,
@@ -1383,7 +1383,7 @@ pub struct PoolEnv {
 }
 
 /// The environments of `repo` among `envs`: those whose name is the one Paja gives `repo`'s
-/// work, plan or triage environment, oldest first.
+/// work, plan, talk or triage environment, oldest first.
 fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Vec<PoolEnv> {
     let mut mine: Vec<PoolEnv> = envs
         .into_iter()
@@ -1393,7 +1393,7 @@ fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Ve
             } else {
                 let (head, n) = env.name.rsplit_once('-')?;
                 let n: u64 = n.parse().ok()?;
-                let kind = ["work", "plan"]
+                let kind = ["work", "plan", "talk"]
                     .into_iter()
                     .find(|k| head.ends_with(&format!("-{k}")))?;
                 (kind, Some(n))

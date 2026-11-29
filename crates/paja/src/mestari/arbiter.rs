@@ -908,9 +908,11 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
              its reply, then say more"
         );
     };
-    let item = jono::list(home, &name)?
-        .into_iter()
-        .find(|item| item.number == number)
+    // One read of the log for the item, its rounds and the escalation the talk is about, so
+    // they agree.
+    let events = home.events().read_all()?;
+    let item = jono::replay_repo(&events, &name)?
+        .remove(&number)
         .with_context(|| {
             format!("{name} has no work item #{number}; `paja work list` shows the queue")
         })?;
@@ -933,7 +935,6 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
         &read_from_base(&repo, &base, MODELS_FILE)?.unwrap_or_default(),
         branch,
     )?;
-    let events = home.events().read_all()?;
     let rounds = rounds_of(&events, &item);
     // The escalation the talk is about: a reply that returns after it changed isn't kept.
     let about = jono::status_seq(&events, &name, number);
@@ -998,7 +999,7 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
     };
     let answer = Some(reply.answer.trim().to_string()).filter(|a| !a.is_empty());
     let cost_usd = used.cost_usd;
-    jono::discussed(
+    let kept = jono::discussed(
         home,
         &name,
         number,
@@ -1008,9 +1009,20 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
             "reply": reply.reply.trim(),
             "answer": answer,
             "model": model,
-            "steps": [used],
+            "steps": [&used],
         }),
-    )?;
+    );
+    if let Err(err) = kept {
+        // A reply about a question no longer asked isn't kept, but what it spent is.
+        let _ = jono::discussed(
+            home,
+            &name,
+            number,
+            about,
+            json!({ "said": said, "failed": true, "model": model, "steps": [used] }),
+        );
+        return Err(err);
+    }
     Ok(Discussion {
         repo: name,
         number,

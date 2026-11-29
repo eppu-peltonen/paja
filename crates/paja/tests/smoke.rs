@@ -7268,7 +7268,7 @@ fn talking_an_escalation_through_with_mestari_keeps_the_talk_and_offers_an_answe
 }
 
 #[test]
-fn a_talk_through_the_mcp_door_gives_the_clis_json_and_one_reply_runs_at_a_time() {
+fn a_talk_through_the_mcp_door_gives_the_clis_json() {
     let f = Factory::new("true\n", "escalate");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
@@ -7296,7 +7296,16 @@ fn a_talk_through_the_mcp_door_gives_the_clis_json_and_one_reply_runs_at_a_time(
     assert_eq!(door, cli, "both doors give the same JSON");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["talk"].as_array().unwrap().len(), 2, "{item}");
+}
 
+// Unix only: the wait for the held reply uses the fake's marker file, as the planner's tests do.
+#[cfg(unix)]
+#[test]
+fn one_reply_about_an_item_runs_at_a_time() {
+    let f = Factory::new("true\n", "escalate");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
     // While Mestari is replying, a second message about the item is refused.
     let dir = f.tmp.path();
     std::fs::write(dir.join("talk-hold"), "").unwrap();
@@ -7333,7 +7342,7 @@ fn a_talk_through_the_mcp_door_gives_the_clis_json_and_one_reply_runs_at_a_time(
         String::from_utf8_lossy(&output.stderr)
     );
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
-    assert_eq!(item["talk"].as_array().unwrap().len(), 3, "{item}");
+    assert_eq!(item["talk"].as_array().unwrap().len(), 1, "{item}");
 }
 
 #[test]

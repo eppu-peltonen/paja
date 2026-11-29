@@ -149,7 +149,8 @@ question. It never sends it: the person confirms it with `paja work answer`, or 
 exchange is recorded as `work.discussed` (`said`, `reply`, `answer`, `model` and the step under `steps`, which `paja
 usage` counts with the arbiter's role) and is the item's `talk` until its next status change, so an answer ends it. Only
 one reply about an item runs at a time, and one that returns after the item was answered or escalated again is not kept.
-A message Mestari gives no reply to is recorded with `failed: true`: its spend counts, and it joins no talk.
+A message Mestari gives no reply to, or whose reply isn't kept, is recorded with `failed: true`: its spend counts, and
+it joins no talk.
 
 ## When a person is asked
 

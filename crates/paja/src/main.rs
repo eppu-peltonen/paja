@@ -1185,8 +1185,12 @@ fn describe_talk(talk: &mestari::Discussion) -> String {
     let mut text = format!("Mestari: {}", talk.reply);
     if let Some(answer) = &talk.answer {
         text.push_str(&format!("\n\nThe answer, to send: {answer}"));
-        // Single quotes keep the text as it is in sh and in PowerShell alike, unless it holds one.
-        let quoted = if answer.contains('\'') || answer.contains('\n') {
+        // Single quotes keep the text as it is in sh and in PowerShell alike, unless it holds one
+        // (PowerShell takes curly ones for it too), a line break, or starts like a flag.
+        let quoting = [
+            '\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\n', '\r',
+        ];
+        let quoted = if answer.contains(quoting) || answer.starts_with('-') {
             "\"<the answer>\"".to_string()
         } else {
             format!("'{answer}'")
