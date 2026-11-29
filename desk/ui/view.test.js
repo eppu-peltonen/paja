@@ -133,6 +133,8 @@ test("activity lines say what happened, oldest first", () => {
 test("an escalated outcome reads as needing the person's answer", () => {
   assert.equal(v.outcomeLabel("held"), "needs your answer");
   assert.equal(v.outcomeLabel("landed"), "landed");
+  assert.equal(v.outcomeLabel("held", "waiting"), "held, now waiting");
+  assert.equal(v.outcomeLabel("held", "escalated"), "needs your answer");
 });
 
 test("an item's glyph follows its number and differs between neighbours", () => {

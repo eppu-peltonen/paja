@@ -367,7 +367,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: set an item's status (queued, active, landed, escalated or waiting), with an optional note. Escalated also labels the GitHub issue as waiting for an answer and sends a Posti notice (uses gh); waiting needs a note saying what the item waits for outside the factory, asks nobody, and takes an escalated item's needs-answer label off; queued frees its claim. An escalated item can't be set to queued: use work_answer, so the next run gets the answer."
+        description = "Jono: set an item's status (queued, active, landed, escalated or waiting), with an optional note. Escalated also labels the GitHub issue as waiting for an answer and sends a Posti notice (uses gh); waiting needs a note saying what the item waits for outside the factory, asks nobody, labels the issue <work>-waiting so no runner of any machine takes it, and takes an escalated item's needs-answer label off; queued takes the waiting label off and frees its claim. An escalated item can't be set to queued: use work_answer, so the next run gets the answer."
     )]
     async fn work_set(&self, Parameters(args): Parameters<SetArgs>) -> Result<String, String> {
         let home = self.home.clone();

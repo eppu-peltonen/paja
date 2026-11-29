@@ -112,6 +112,17 @@ impl Labels {
                 labels.needs_answer
             );
         }
+        // Paja's own labels come from the work label; a configured one equal to them would be
+        // added and removed with them.
+        for own in [labels.claimed(), labels.waiting()] {
+            if [&labels.follow_up, &labels.needs_answer].contains(&&own) {
+                bail!(
+                    "{LABELS_FILE} on the default branch uses {own:?}, which Paja puts on its own \
+                     issues (the work label and `-claimed` or `-waiting`); give `follow-up` and \
+                     `needs-answer` other labels"
+                );
+            }
+        }
         Ok(labels)
     }
 
@@ -1461,6 +1472,10 @@ fn view_issue(ok: &Untampered, number: u64) -> Result<View> {
     })
 }
 
+/// The holder sync records for an issue with the waiting label and no claim, so no runner takes
+/// it while it waits.
+pub const WAITING_HOLDER: &str = "none (labelled waiting)";
+
 /// Who holds an issue, from its labels and comments, when the issue has the claimed label: the
 /// runner in the first live claim comment, the one that won the race (a loser whose comment
 /// couldn't be deleted is later), else in the latest claim comment. An escalated or waiting
@@ -1575,6 +1590,11 @@ fn claim_on_github(ok: &Untampered, labels: &Labels, number: u64, me: &str) -> R
             return Err(not_taken(err));
         }
     };
+    // Set waiting by some home since the last sync: not this runner's to take.
+    if view.has_label(&labels.waiting()) {
+        take_back(ok, &claimed, number, me, own);
+        return Ok(Race::Gone);
+    }
     let race = race_result(&view.claims(), me, own, now);
     match (&race, own) {
         (Race::LostTo(_), Some(id)) => {
@@ -2010,14 +2030,25 @@ pub fn sync_with(
         }
         listed.extend(follow_ups);
     }
-    // Who holds each item on GitHub: asked of the issues that carry the claimed label only.
+    // Who holds each item on GitHub: asked of the issues that carry the claimed label only. An
+    // issue with the waiting label and no claim is held all the same: some home set it waiting.
     let claimed = labels.claimed();
+    let waiting = labels.waiting();
     let mut held: BTreeMap<u64, Claim> = BTreeMap::new();
     for l in &listed {
-        if l.labels.iter().any(|label| label.name == claimed) {
+        let has = |name: &str| l.labels.iter().any(|label| label.name == name);
+        if has(&claimed) {
             if let Some(claim) = holder(&view_issue(&ok, l.issue.number)?, &labels) {
                 held.insert(l.issue.number, claim);
             }
+        } else if has(&waiting) {
+            held.insert(
+                l.issue.number,
+                Claim {
+                    runner: WAITING_HOLDER.into(),
+                    stale_after: None,
+                },
+            );
         }
     }
     let seen: BTreeSet<u64> = listed.iter().map(|l| l.issue.number).collect();
@@ -2664,12 +2695,15 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     Ok(item)
 }
 
-/// Take the needs-answer label off `number`'s issue: the item no longer waits on the person.
-/// Returns the label.
+/// Take the needs-answer label off `number`'s issue when it carries it: the item no longer
+/// waits on the person. Returns the label.
 pub fn clear_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.needs_answer;
-    remove_label(&ok, number, &label)?;
+    // Looked at first: removing a label the issue doesn't carry is an error.
+    if view_issue(&ok, number)?.has_label(&label) {
+        remove_label(&ok, number, &label)?;
+    }
     Ok(label)
 }
 
@@ -2975,6 +3009,17 @@ mod tests {
             comment("b", "2020-01-03T00:00:00Z", 2),
         ]));
         assert_eq!(holder(&stale, &labels).unwrap().runner, "b");
+    }
+
+    #[test]
+    fn a_labels_file_cannot_reuse_pajas_own_labels() {
+        for text in [
+            "follow-up factory-waiting\n",
+            "needs-answer factory-claimed\n",
+        ] {
+            let err = Labels::parse(text).unwrap_err().to_string();
+            assert!(err.contains("Paja puts on its own"), "{err}");
+        }
     }
 
     #[test]

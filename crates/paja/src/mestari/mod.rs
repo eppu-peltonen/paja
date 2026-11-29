@@ -478,8 +478,8 @@ pub fn is_mistake(err: &anyhow::Error) -> bool {
 /// `checkout`, and do what that means outside the log: queued frees its claim on GitHub, so any
 /// runner may take it; escalated, from another status, labels the issue as waiting for an
 /// answer and sends a Posti notice, as a run's escalation does (set again, it only labels);
-/// waiting asks nobody and labels the issue as waiting, which keeps its claim (from escalated,
-/// the needs-answer label comes off), and leaving waiting takes that label off. None of them can
+/// waiting asks nobody, labels the issue as waiting, so no runner takes it, and takes a
+/// needs-answer label off; leaving waiting takes the waiting label off. None of them can
 /// fail the set: what fails is said on stderr.
 pub fn set_status(
     home: &Home,
@@ -527,14 +527,13 @@ pub fn set_status(
                     item.number
                 ));
             }
-            if was == Some(jono::Status::Escalated) {
-                if let Err(err) = jono::clear_needs_answer(home, checkout, item.number) {
-                    progress(&format!(
-                        "couldn't take the needs-answer label off #{}: {err:#}; remove it on \
-                         GitHub",
-                        item.number
-                    ));
-                }
+            // Whatever it was before: an item escalated once and set active by hand still
+            // carries the label.
+            if let Err(err) = jono::clear_needs_answer(home, checkout, item.number) {
+                progress(&format!(
+                    "couldn't take the needs-answer label off #{}: {err:#}; remove it on GitHub",
+                    item.number
+                ));
             }
         }
         _ => {}

@@ -2474,7 +2474,8 @@ impl Factory {
                  echo https://example.com/acme/app/issues/$3#issuecomment-$id ;; *) if [ -f {d}/gh-down ]; then exit 1; fi ;; esac ;;\n\
                  \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'x' not found\" >&2; exit 1; fi\n\
                  if [ -f {d}/label-down ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
-                 case \"$*\" in *\"--add-label factory-claimed\"*) touch {d}/labelled-$3 ;; *\"--remove-label factory-claimed\"*) rm -f {d}/labelled-$3 ;; esac ;;\n\
+                 case \"$*\" in *\"--add-label factory-claimed\"*) touch {d}/labelled-$3 ;; *\"--remove-label factory-claimed\"*) rm -f {d}/labelled-$3 ;; esac\n\
+                 case \"$*\" in *\"--add-label factory-needs-answer\"*) touch {d}/needs-answer-$3 ;; *\"--remove-label factory-needs-answer\"*) rm -f {d}/needs-answer-$3 ;; esac ;;\n\
                  \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi ;;\n\
                  \"api -X\") if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
@@ -2484,7 +2485,8 @@ impl Factory {
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-before ]; then b=$(cat {d}/after-race-before); if [ -n \"$p\" ]; then p=\"$b,$p\"; else p=$b; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-after ]; then a=$(cat {d}/after-race-after); if [ -n \"$p\" ]; then p=\"$p,$a\"; else p=$a; fi; fi\n\
                  if [ -n \"$p\" ]; then touch {d}/race-read; fi\n\
-                 l='[]'; if [ -f {d}/labelled-$3 ]; then l='[{{\"name\": \"factory-claimed\"}}]'; fi\n\
+                 l=; if [ -f {d}/labelled-$3 ]; then l='{{\"name\": \"factory-claimed\"}}'; fi\n\
+                 if [ -f {d}/needs-answer-$3 ]; then l=\"${{l:+$l, }}{{\\\"name\\\": \\\"factory-needs-answer\\\"}}\"; fi; l=\"[$l]\"\n\
                  if [ -f {d}/view-$3.json ] && [ -n \"$p\" ]; then sed -e \"s|\\\"comments\\\":\\[\\]|\\\"comments\\\":[$p]|\" -e t -e \"s|],\\\"labels\\\"|,$p],\\\"labels\\\"|\" {d}/view-$3.json\n\
                  elif [ -f {d}/view-$3.json ]; then cat {d}/view-$3.json\n\
                  else echo \"{{\\\"labels\\\": $l, \\\"comments\\\": [$p]}}\"; fi ;;\n\
@@ -6620,6 +6622,53 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
         .matches("--remove-label factory-needs-answer")
         .count();
     assert_eq!(removed, 1, "{}", f.gh_log());
+}
+
+#[test]
+fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
+    let f = Factory::new("true\n", "land");
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    // Labelled waiting before this home's sync: the sync records it as held, so the run takes
+    // nothing and claims nothing.
+    std::fs::write(
+        f.tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "Add a feature file", "body": "Please.", "url": "https://example.com/5", "labels": [{"name": "factory-waiting"}]}]"#,
+    )
+    .unwrap();
+    let (ok, report) = paja_with(&f.home, &f.repo, &["run"], &vars);
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "idle", "{report}");
+    assert!(
+        !f.gh_log().contains("--add-label factory-claimed"),
+        "{}",
+        f.gh_log()
+    );
+    let (_, item) = paja_with(&f.home, &f.repo, &["work", "show", "5"], &vars);
+    assert_eq!(item["claim"]["runner"], "none (labelled waiting)", "{item}");
+    // Labelled between the sync and the claim: the claim finds the label on the read-back and
+    // gives the item back.
+    std::fs::write(
+        f.tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "Add a feature file", "body": "Please.", "url": "https://example.com/5"}]"#,
+    )
+    .unwrap();
+    std::fs::write(
+        f.tmp.path().join("view-5.json"),
+        r#"{"labels":[{"name": "factory-waiting"}],"comments":[]}"#,
+    )
+    .unwrap();
+    let late_home = f.tmp.path().join("late-home");
+    let (ok, report) = paja_with(&late_home, &f.repo, &["run"], &vars);
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "idle", "{report}");
+    let gh = f.gh_log();
+    assert!(
+        gh.contains("--add-label factory-claimed") && gh.contains("--remove-label factory-claimed"),
+        "{gh}"
+    );
 }
 
 #[test]

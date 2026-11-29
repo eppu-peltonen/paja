@@ -167,8 +167,10 @@ works, as a deliberate escape hatch for an item that needs no answer; it drops t
 factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
 it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
 queued items in `waiting`, with `why` saying what it waits for, so Paja Desk shows it in its next box and never under
-needs you. The issue gets the waiting label (the work label and `-waiting`), which keeps any claim on it from going
-stale, as the needs-answer label does, so another home's runner leaves it alone. `paja work set <issue> queued` takes
+needs you. The issue gets the waiting label (the work label and `-waiting`), so no runner of any home takes it: a claim
+on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
+`none (labelled waiting)`; and a runner that claims an issue which got the label since its last sync finds it on the
+read-back and gives the claim back. `paja work set <issue> queued` takes
 that label off, frees the claim and queues it again. A closed waiting item's environment is freed like a closed
 escalated one's.
 

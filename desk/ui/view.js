@@ -138,7 +138,9 @@ function activityLine(event) {
 
 // How an item's outcome reads in Desk: the core's `held` (escalated) is an item that needs the
 // person's answer.
-function outcomeLabel(outcome) {
+function outcomeLabel(outcome, now) {
+  // An item held then set waiting needs nobody any more.
+  if (outcome === "held" && now === "waiting") return "held, now waiting";
   return outcome === "held" ? "needs your answer" : outcome;
 }
 
