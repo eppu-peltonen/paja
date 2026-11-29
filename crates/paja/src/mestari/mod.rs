@@ -800,7 +800,15 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
             // Recorded even with no step: the steps that ran were spent, and the item's last
             // verdict must be `error` (`paja usage` reports failed), not an earlier round's.
             let error = format!("{err:#}");
-            record_round(home, &item, rounds, "error", &error, &mut run.steps)?;
+            record_round_with(
+                home,
+                &item,
+                rounds,
+                "error",
+                &error,
+                &mut run.steps,
+                claude_result(&err).map(|r| ("claude_result", kept_result(&r))),
+            )?;
             record(
                 home,
                 EV_ESCALATED,
@@ -1260,6 +1268,7 @@ fn run_item(
             ) {
                 let limit = UsageLimit {
                     result: None,
+                    error: None,
                     resets_at: Some(resets_at),
                     nearly: true,
                 };
@@ -2102,20 +2111,13 @@ fn usage_stopped(
         ),
         None => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
-    let steps = std::mem::take(steps);
-    record(
-        home,
-        EV_ROUND,
-        json!({
-            "repo": item.repo,
-            "number": item.number,
-            "round": round,
-            "verdict": "usage_limit",
-            "detail": note,
-            "resets_at": limit.resets_at,
-            "steps": steps,
-        }),
-    )?;
+    let mut data = round_data(item, round, "usage_limit", &note, steps);
+    data["resets_at"] = json!(limit.resets_at);
+    // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
+    // limit has can be read back from the log (and kept as a test fixture).
+    data["claude_result"] = json!(limit.result.as_ref().map(kept_result));
+    data["claude_error"] = json!(limit.error.as_deref().map(clip));
+    record(home, EV_ROUND, data)?;
     if again {
         let question =
             "Paja's run hit Claude Code's usage or rate limit twice in a row and neither \
@@ -3217,7 +3219,44 @@ fn record_round(
     detail: &str,
     steps: &mut Vec<StepUsage>,
 ) -> Result<()> {
-    record_round_next(home, item, round, verdict, detail, steps, None)
+    record_round_with(home, item, round, verdict, detail, steps, None)
+}
+
+/// [`record_round`] with one more field in the round's data.
+fn record_round_with(
+    home: &Home,
+    item: &WorkItem,
+    round: u32,
+    verdict: &str,
+    detail: &str,
+    steps: &mut Vec<StepUsage>,
+    extra: Option<(&str, Value)>,
+) -> Result<()> {
+    let mut data = round_data(item, round, verdict, detail, steps);
+    if let Some((key, value)) = extra {
+        data[key] = value;
+    }
+    record(home, EV_ROUND, data)
+}
+
+/// The fields every round records.
+fn round_data(
+    item: &WorkItem,
+    round: u32,
+    verdict: &str,
+    detail: &str,
+    steps: &mut Vec<StepUsage>,
+) -> Value {
+    // Recorded once: an error later in the run must not count these steps again.
+    let steps = std::mem::take(steps);
+    json!({
+        "repo": item.repo,
+        "number": item.number,
+        "round": round,
+        "verdict": verdict,
+        "detail": clip(detail),
+        "steps": steps,
+    })
 }
 
 /// A round that ended without a next round, with the findings outside the change its review
@@ -3235,15 +3274,7 @@ fn record_round_noted(
     noted: &[Finding],
     approved: Option<Approval>,
 ) -> Result<()> {
-    let steps = std::mem::take(steps);
-    let mut data = json!({
-        "repo": item.repo,
-        "number": item.number,
-        "round": round,
-        "verdict": verdict,
-        "detail": clip(detail),
-        "steps": steps,
-    });
+    let mut data = round_data(item, round, verdict, detail, steps);
     data["noted"] = json!(noted);
     // Every reviewer approved: the commit, how many approved it, and the findings the change
     // lands with, in it and outside it.
@@ -3263,16 +3294,7 @@ fn record_round_next(
     steps: &mut Vec<StepUsage>,
     next: Option<Next>,
 ) -> Result<()> {
-    // Recorded once: an error later in the run must not count these steps again.
-    let steps = std::mem::take(steps);
-    let mut data = json!({
-        "repo": item.repo,
-        "number": item.number,
-        "round": round,
-        "verdict": verdict,
-        "detail": clip(detail),
-        "steps": steps,
-    });
+    let mut data = round_data(item, round, verdict, detail, steps);
     if let Some(next) = next {
         data["next"] = json!({
             "feedback": clip(next.feedback),
@@ -3472,6 +3494,72 @@ fn lines(text: &str) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// Claude Code's result as a round keeps it: [`clip_json`]; when that is still over
+/// [`KEPT_MAX`] bytes, its fields that aren't lists or objects plus [`KEPT_ALWAYS`]; and when
+/// even that is over, [`KEPT_ALWAYS`] and the plain fields reading a limit needs. The last is
+/// about `KEPT_ALWAYS`' clipped size at most, since Claude Code's `rate_limit_info` is small.
+fn kept_result(result: &Value) -> Value {
+    let size = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len());
+    let clipped = clip_json(result);
+    if size(&clipped) <= KEPT_MAX {
+        return clipped;
+    }
+    let Value::Object(map) = clipped else {
+        return clipped;
+    };
+    let plain: serde_json::Map<String, Value> = map
+        .iter()
+        .filter(|(k, v)| KEPT_ALWAYS.contains(&k.as_str()) || !(v.is_array() || v.is_object()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if size(&Value::Object(plain.clone())) <= KEPT_MAX {
+        return Value::Object(plain);
+    }
+    Value::Object(
+        map.into_iter()
+            .filter(|(k, _)| KEPT_ALWAYS.contains(&k.as_str()) || KEPT_PLAIN.contains(&k.as_str()))
+            .collect(),
+    )
+}
+
+/// What a kept result always keeps: the window and what the step spent.
+const KEPT_ALWAYS: [&str; 3] = ["rate_limit_info", "usage", "modelUsage"];
+
+/// The plain fields reading a limit needs, kept when nothing else fits.
+const KEPT_PLAIN: [&str; 7] = [
+    "type",
+    "subtype",
+    "is_error",
+    "api_error_status",
+    "result",
+    "resets_at",
+    "total_cost_usd",
+];
+
+/// The most bytes of Claude Code's result a round keeps whole.
+const KEPT_MAX: usize = 32 * 1024;
+
+/// `value` with every string [`clip`]ped and every list cut to its last [`CLIP_ITEMS`] items:
+/// the same shape, bounded, for a result kept in the log that never shrinks.
+fn clip_json(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(clip(s)),
+        Value::Array(items) => Value::Array(
+            items[items.len().saturating_sub(CLIP_ITEMS)..]
+                .iter()
+                .map(clip_json)
+                .collect(),
+        ),
+        Value::Object(map) => {
+            Value::Object(map.iter().map(|(k, v)| (k.clone(), clip_json(v))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many items of a list [`clip_json`] keeps.
+const CLIP_ITEMS: usize = 20;
 
 fn clip(text: &str) -> String {
     const MAX: usize = 4000;
@@ -4144,6 +4232,54 @@ mod tests {
         // No time, or a stray number that is no epoch: unknown.
         assert_eq!(super::reset_time(None, "limit reached|42"), None);
         assert_eq!(super::reset_time(None, "limit reached"), None);
+    }
+
+    #[test]
+    fn a_kept_result_keeps_its_shape_but_not_its_bulk() {
+        let long = "x".repeat(10_000);
+        let window = serde_json::json!({"status": "rejected", "resetsAt": 1_800_000_000u64,
+            "unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": 1_800_000_000u64}}});
+        let denials: Vec<Value> = (0..50)
+            .map(|i| serde_json::json!({"tool_input": {"content": long.clone()}, "i": i}))
+            .collect();
+        let result = serde_json::json!({
+            "is_error": true, "api_error_status": 429, "result": format!("{long}|1800000000"),
+            "permission_denials": denials, "total_cost_usd": 0.3, "rate_limit_info": window,
+            "usage": {"output_tokens": 7},
+        });
+
+        // Every string keeps its end, every list its last items, everything else as it was.
+        let kept = super::clip_json(&result);
+        assert_eq!(kept["api_error_status"], 429);
+        assert_eq!(kept["total_cost_usd"], 0.3);
+        assert!(kept["result"].as_str().unwrap().ends_with("|1800000000"));
+        let denials = kept["permission_denials"].as_array().unwrap();
+        assert_eq!(denials.len(), super::CLIP_ITEMS);
+        assert_eq!(denials.last().unwrap()["i"], 49);
+
+        // Still too big to keep whole: the plain fields, the window and the spend are kept.
+        let small = super::kept_result(&result);
+        assert_eq!(small["api_error_status"], 429);
+        assert!(small["result"].as_str().unwrap().ends_with("|1800000000"));
+        assert_eq!(small["rate_limit_info"], window);
+        assert_eq!(small["usage"]["output_tokens"], 7);
+        assert!(small["permission_denials"].is_null());
+        assert!(serde_json::to_string(&small).unwrap().len() <= super::KEPT_MAX);
+
+        // Plain fields alone too big: only what reading a limit needs.
+        let mut wide = result.clone();
+        for n in 0..20 {
+            wide[format!("note_{n}")] = Value::String(long.clone());
+        }
+        let least = super::kept_result(&wide);
+        assert!(least.get("note_0").is_none(), "{least}");
+        assert_eq!(least["rate_limit_info"], window);
+        assert_eq!(least["api_error_status"], 429);
+        assert!(serde_json::to_string(&least).unwrap().len() <= super::KEPT_MAX);
+
+        // A small result is kept as it is.
+        let plain = serde_json::json!({"is_error": true, "api_error_status": 429, "result": "x|1"});
+        assert_eq!(super::kept_result(&plain), plain);
     }
 
     #[test]
