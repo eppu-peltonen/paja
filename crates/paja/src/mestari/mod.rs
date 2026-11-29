@@ -97,6 +97,9 @@ pub const EV_CHECKED: &str = "run.checked";
 /// A builder session's work was thrown away (the hook never ran), so it is never resumed.
 pub const EV_STEP_DISCARDED: &str = "run.step_discarded";
 pub const EV_LANDED: &str = "run.landed";
+/// Mestari pushed an item's branch to land it: `{repo, number, commit}`. A later landing of the
+/// item may push over that commit (see `land::choose_lease`).
+pub const EV_PUSHED: &str = "run.pushed";
 /// The files a round's change touches against the default branch, once its checks passed:
 /// `{repo, number, round, paths}`.
 pub const EV_CHANGED: &str = "run.changed";

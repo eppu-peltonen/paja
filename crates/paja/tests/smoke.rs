@@ -2689,6 +2689,216 @@ fn run_lands_on_the_default_branch_with_an_allowed_merge_method() {
 }
 
 #[test]
+fn run_lands_when_github_deleted_the_branch_an_earlier_landing_pushed() {
+    // An earlier run of item 5 landed and GitHub deleted its branch, but the repository still
+    // has the remote-tracking ref. A bare lease would compare against that ref and refuse the
+    // push as stale.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+            &head,
+        ],
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let origin = f.tmp.path().join("origin.git");
+    let pushed = git_out(
+        &origin,
+        &["rev-parse", &format!("refs/heads/paja/{WORK_5}")],
+    );
+    assert_ne!(
+        pushed, head,
+        "origin's branch is still main's HEAD, so the item's commit was not pushed"
+    );
+    git(
+        &origin,
+        &["cat-file", "-e", &format!("{pushed}:feature.txt")],
+    );
+    let tracking = git_out(
+        &f.repo,
+        &["rev-parse", &format!("refs/remotes/origin/paja/{WORK_5}")],
+    );
+    assert_eq!(tracking, pushed);
+    // The log says what Paja pushed, so a later landing may push over it.
+    let log = std::fs::read_to_string(f.home.join("events.jsonl")).unwrap();
+    let recorded: Vec<Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["kind"] == "run.pushed")
+        .collect();
+    assert_eq!(recorded.len(), 1, "{log}");
+    assert_eq!(recorded[0]["data"]["commit"], pushed.as_str());
+    assert_eq!(recorded[0]["data"]["number"], 5);
+}
+
+#[test]
+fn run_lands_over_its_own_earlier_push_that_this_checkout_never_tracked() {
+    // Origin has the item's branch at a commit the change builds on (an earlier round, pushed
+    // from another checkout), and this repository has no tracking ref for it.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    let branch = format!("refs/heads/paja/{WORK_5}");
+    git(
+        &f.repo,
+        &["push", "-q", "origin", &format!("{head}:{branch}")],
+    );
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            "-d",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+        ],
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let origin = f.tmp.path().join("origin.git");
+    let pushed = git_out(&origin, &["rev-parse", &branch]);
+    git(
+        &origin,
+        &["cat-file", "-e", &format!("{pushed}:feature.txt")],
+    );
+}
+
+/// Origin holding the item's branch at a commit someone else pushed from another clone, one
+/// `f.repo` has never fetched. Returns that commit and the branch's refname.
+fn someone_else_pushed_the_branch(f: &Factory) -> (String, String) {
+    let origin = f.tmp.path().join("origin.git");
+    let other = f.tmp.path().join("other");
+    git(
+        f.tmp.path(),
+        &["clone", "-q", &slash(&origin), &slash(&other)],
+    );
+    std::fs::write(other.join("other.txt"), "someone else's\n").unwrap();
+    git(&other, &["add", "other.txt"]);
+    git(&other, &["commit", "-q", "-m", "someone else's commit"]);
+    let branch = format!("refs/heads/paja/{WORK_5}");
+    git(&other, &["push", "-q", "origin", &format!("HEAD:{branch}")]);
+    (git_out(&other, &["rev-parse", "HEAD"]), branch)
+}
+
+/// The run doesn't land, says why and what to do, and origin keeps `foreign`.
+fn refused_over(f: &Factory, foreign: &str, branch: &str) {
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let said = report.to_string();
+    assert!(
+        said.contains(&format!("{branch} on origin is at {foreign}"))
+            && said.contains("so Paja didn't push over it")
+            && said.contains("git push origin --delete"),
+        "{report}\n{stderr}"
+    );
+    let origin = f.tmp.path().join("origin.git");
+    assert_eq!(git_out(&origin, &["rev-parse", branch]), foreign);
+}
+
+#[test]
+fn run_does_not_overwrite_a_branch_someone_else_moved_on_github() {
+    // The tracking ref is at another commit: Paja doesn't push over a commit it neither builds
+    // on nor pushed.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let (foreign, branch) = someone_else_pushed_the_branch(&f);
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+            &head,
+        ],
+    );
+    refused_over(&f, &foreign, &branch);
+}
+
+#[test]
+fn run_does_not_overwrite_someone_else_s_branch_after_a_fetch_moved_the_tracking_ref() {
+    // A `git fetch` (the one the error advises, say) moved the tracking ref to the other commit:
+    // a bare lease would now push over it, so the tracking ref isn't what decides.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let (foreign, branch) = someone_else_pushed_the_branch(&f);
+    git(&f.repo, &["fetch", "-q", "origin"]);
+    assert_eq!(
+        git_out(
+            &f.repo,
+            &["rev-parse", &format!("refs/remotes/origin/paja/{WORK_5}")]
+        ),
+        foreign
+    );
+    refused_over(&f, &foreign, &branch);
+}
+
+#[test]
+fn run_lands_over_a_commit_it_pushed_itself_that_the_change_no_longer_holds() {
+    // An earlier landing of item 5 pushed a commit that a later round rewrote away (the log's
+    // `run.pushed`), and the tracking ref is elsewhere: Paja pushes over its own commit.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let head = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    std::fs::write(f.repo.join("draft.txt"), "an earlier round\n").unwrap();
+    git(&f.repo, &["add", "draft.txt"]);
+    git(&f.repo, &["commit", "-q", "-m", "an earlier round"]);
+    let earlier = git_out(&f.repo, &["rev-parse", "HEAD"]);
+    git(&f.repo, &["reset", "-q", "--hard", &head]);
+    let branch = format!("refs/heads/paja/{WORK_5}");
+    git(
+        &f.repo,
+        &["push", "-q", "origin", &format!("{earlier}:{branch}")],
+    );
+    git(
+        &f.repo,
+        &[
+            "update-ref",
+            &format!("refs/remotes/origin/paja/{WORK_5}"),
+            &head,
+        ],
+    );
+    std::fs::create_dir_all(&f.home).unwrap();
+    std::fs::write(
+        f.home.join("events.jsonl"),
+        format!(
+            r#"{{"v":1,"seq":1,"ts_ms":1,"kind":"run.pushed","data":{{"repo":"acme/app","number":5,"commit":"{earlier}"}}}}"#
+        ) + "\n",
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let origin = f.tmp.path().join("origin.git");
+    let pushed = git_out(&origin, &["rev-parse", &branch]);
+    assert_ne!(pushed, earlier);
+    git(
+        &origin,
+        &["cat-file", "-e", &format!("{pushed}:feature.txt")],
+    );
+}
+
+#[test]
+fn a_push_origin_refuses_for_another_reason_says_to_check_the_push_not_to_delete() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let hooks = f.tmp.path().join("origin.git").join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-receive");
+    std::fs::write(&hook, "#!/bin/sh\necho 'pushes are closed' >&2\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let said = report.to_string();
+    assert!(
+        said.contains(&format!(
+            "pushing refs/heads/paja/{WORK_5} to origin failed"
+        )) && said.contains("pushes are closed")
+            && !said.contains("--delete"),
+        "{report}\n{stderr}"
+    );
+}
+
+#[test]
 fn run_takes_a_work_item_before_an_older_follow_up_and_the_follow_up_next() {
     let f = Factory::new("test -f feature.txt\n", "land");
     // The fake gh lists follow-up #3, older than work item #5, under the follow-up label only.

@@ -490,7 +490,12 @@ agent looks at it: `run.arbitrated` (`number`, `verdict` `answer` or `escalate`,
 queues the item again, with no `run.escalated`. `run.step` (`round`, `role`, `model`,
 `reviewer`, `pr`) records that a step starts, so the run can be followed from outside its terminal: an agent step under
 its `.paja/models` role, `checks` for Vasara's checks, and `ci` (or `land` with no CI) once the pull request `pr` is
-open; logs from before it replay with no steps. `run.checked` (`round`, `commit`, `base`)
+open; logs from before `run.step` replay with no steps. `run.pushed` (`commit`) records each push of the item's
+branch to land it. A later landing pushes over that branch only when origin has none, a commit the change builds on, or
+the latest `run.pushed` commit; anything else is someone else's work, so Paja stops and says how to look at it. It asks
+origin, never the local remote-tracking ref, which a merged pull request's deleted branch or any `git fetch` leaves
+wrong. Logs from before `run.pushed` give no pushed commit, so only the other two cases push. `run.checked` (`round`,
+`commit`, `base`)
 records that Vasara's checks passed on a commit. A round can be recorded twice in one run: a later `run.round` for the
 same `round` is how that round ended, such as a round approved for landing that then fails at the turn to land (a
 conflict or failed checks on the latest default branch, or failed CI) or errors. Readers take the later record: the
