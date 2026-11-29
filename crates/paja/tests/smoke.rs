@@ -9129,6 +9129,9 @@ fn a_nearly_used_window_holds_back_the_next_build_but_not_the_review() {
     assert_eq!(build["window_status"], "allowed_warning", "{build}");
     assert_eq!(build["window_resets_at"], resets * 1000, "{build}");
     assert_eq!(rounds.last().unwrap()["data"]["verdict"], "usage_limit");
+    // No step was stopped by Claude Code, so there is no result of its to keep.
+    assert!(rounds.last().unwrap()["data"]["claude_result"].is_null());
+    assert!(rounds.last().unwrap()["data"]["claude_error"].is_null());
 }
 
 #[test]

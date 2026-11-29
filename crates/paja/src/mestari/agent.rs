@@ -138,7 +138,7 @@ pub(super) struct UsageLimit {
     /// Claude Code's failed result, which still says what the step spent.
     pub(super) result: Option<Value>,
     /// Paja's error text for the failure: its prefix, then Claude Code's stdout and stderr (or
-    /// the result's text), clipped. Kept with the round, beside the result.
+    /// the result's text). The round keeps it clipped, beside the result.
     pub(super) error: Option<String>,
     /// When the window resets, in milliseconds since the epoch, if Claude Code said so.
     pub(super) resets_at: Option<u64>,

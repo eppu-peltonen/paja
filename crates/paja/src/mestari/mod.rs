@@ -807,7 +807,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 "error",
                 &error,
                 &mut run.steps,
-                claude_result(&err).map(|r| ("claude_result", r)),
+                claude_result(&err).map(|r| ("claude_result", clip_json(&r))),
             )?;
             record(
                 home,
@@ -2125,8 +2125,8 @@ fn usage_stopped(
             "steps": steps,
             // Claude Code's failed result as Paja read it, and Paja's error text, so the format
             // a real limit has can be read back from the log (and kept as a test fixture).
-            "claude_result": limit.result,
-            "claude_error": limit.error,
+            "claude_result": limit.result.as_ref().map(clip_json),
+            "claude_error": limit.error.as_deref().map(clip),
         }),
     )?;
     if again {
@@ -3243,19 +3243,31 @@ fn record_round_with(
     steps: &mut Vec<StepUsage>,
     extra: Option<(&str, Value)>,
 ) -> Result<()> {
+    let mut data = round_data(item, round, verdict, detail, steps);
+    if let Some((key, value)) = extra {
+        data[key] = value;
+    }
+    record(home, EV_ROUND, data)
+}
+
+/// The fields every round records.
+fn round_data(
+    item: &WorkItem,
+    round: u32,
+    verdict: &str,
+    detail: &str,
+    steps: &mut Vec<StepUsage>,
+) -> Value {
+    // Recorded once: an error later in the run must not count these steps again.
     let steps = std::mem::take(steps);
-    let mut data = json!({
+    json!({
         "repo": item.repo,
         "number": item.number,
         "round": round,
         "verdict": verdict,
         "detail": clip(detail),
         "steps": steps,
-    });
-    if let Some((key, value)) = extra {
-        data[key] = value;
-    }
-    record(home, EV_ROUND, data)
+    })
 }
 
 /// A round that ended without a next round, with the findings outside the change its review
@@ -3301,16 +3313,7 @@ fn record_round_next(
     steps: &mut Vec<StepUsage>,
     next: Option<Next>,
 ) -> Result<()> {
-    // Recorded once: an error later in the run must not count these steps again.
-    let steps = std::mem::take(steps);
-    let mut data = json!({
-        "repo": item.repo,
-        "number": item.number,
-        "round": round,
-        "verdict": verdict,
-        "detail": clip(detail),
-        "steps": steps,
-    });
+    let mut data = round_data(item, round, verdict, detail, steps);
     if let Some(next) = next {
         data["next"] = json!({
             "feedback": clip(next.feedback),
@@ -3510,6 +3513,27 @@ fn lines(text: &str) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
+
+/// `value` with every string [`clip`]ped and every list cut to its last [`CLIP_ITEMS`] items:
+/// the same shape, bounded, for a result kept in the log that never shrinks.
+fn clip_json(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(clip(s)),
+        Value::Array(items) => Value::Array(
+            items[items.len().saturating_sub(CLIP_ITEMS)..]
+                .iter()
+                .map(clip_json)
+                .collect(),
+        ),
+        Value::Object(map) => {
+            Value::Object(map.iter().map(|(k, v)| (k.clone(), clip_json(v))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many items of a list [`clip_json`] keeps.
+const CLIP_ITEMS: usize = 20;
 
 fn clip(text: &str) -> String {
     const MAX: usize = 4000;
@@ -4182,6 +4206,26 @@ mod tests {
         // No time, or a stray number that is no epoch: unknown.
         assert_eq!(super::reset_time(None, "limit reached|42"), None);
         assert_eq!(super::reset_time(None, "limit reached"), None);
+    }
+
+    #[test]
+    fn a_kept_result_keeps_its_shape_but_not_its_bulk() {
+        let long = "x".repeat(10_000);
+        let denials: Vec<Value> = (0..50)
+            .map(|i| serde_json::json!({"tool_input": {"content": long.clone()}, "i": i}))
+            .collect();
+        let result = serde_json::json!({
+            "is_error": true, "api_error_status": 429, "result": format!("{long}|1800000000"),
+            "permission_denials": denials, "total_cost_usd": 0.3,
+        });
+        let kept = super::clip_json(&result);
+        assert_eq!(kept["api_error_status"], 429);
+        assert_eq!(kept["total_cost_usd"], 0.3);
+        assert!(kept["result"].as_str().unwrap().ends_with("|1800000000"));
+        let denials = kept["permission_denials"].as_array().unwrap();
+        assert_eq!(denials.len(), super::CLIP_ITEMS);
+        assert_eq!(denials.last().unwrap()["i"], 49);
+        assert!(serde_json::to_string(&kept).unwrap().len() < 100_000);
     }
 
     #[test]
