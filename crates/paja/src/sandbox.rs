@@ -221,14 +221,15 @@ const TARGETS: &str = "$HOME/.cache/paja-target";
 const TARGET_DIR_FILE: &str = ".paja-dir";
 
 /// Removes the build directories whose worktree no longer exists. Only real directories (no
-/// symlinks) that name their worktree are touched, and only when no command has used them for an
-/// hour (the wrapper rewrites `.paja-dir` on every command), so a mount that is missing for a
-/// moment never costs a lane that is building its build. It never fails.
+/// symlinks) that name their worktree are touched, and only when nothing in their top two levels
+/// changed for an hour (the wrapper rewrites `.paja-dir` on every command, and cargo writes under
+/// `debug/` while it builds), so a mount that is missing for a moment never costs a lane that is
+/// building its build. It never fails.
 const PRUNE_TARGETS: &str = r#"t="$HOME/.cache/paja-target"
 if [ -d "$t" ] && [ ! -L "$t" ]; then
   for d in "$t"/*; do
     [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/.paja-dir" ] && [ ! -L "$d/.paja-dir" ] || continue
-    [ -n "$(find "$d/.paja-dir" -mmin -60 2>/dev/null)" ] && continue
+    [ -n "$(find "$d" -maxdepth 2 -mmin -60 2>/dev/null | head -n 1)" ] && continue
     w=$(cat "$d/.paja-dir")
     [ -n "$w" ] && [ ! -d "$w" ] && rm -rf "$d"
   done
@@ -243,6 +244,8 @@ fn target_key(root: &str) -> String {
         .rsplit('/')
         .next()
         .unwrap_or_default()
+        // A leading `.` would hide the directory from the prune's `*`.
+        .trim_start_matches('.')
         .chars()
         .map(|c| match c {
             c if c.is_ascii_alphanumeric() || "-_.".contains(c) => c,
@@ -1178,6 +1181,7 @@ mod tests {
                 .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)),
             "{odd}"
         );
+        assert!(!target_key("/w/.hidden").starts_with('.'));
     }
 
     /// Cargo in the sandbox builds on the sandbox's own disk, one directory per worktree, and the
@@ -1230,28 +1234,67 @@ mod tests {
         // Used a moment ago, the build stays: the worktree may only look gone for now.
         run(kept.path(), PRUNE_TARGETS, None);
         assert!(dir.is_dir(), "a build in use was removed");
-        // Both builds unused for two hours: only whether its worktree is there decides.
-        let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        // Both builds unused since 2000: only whether its worktree is there decides.
         let targets = home.path().join(".cache").join("paja-target");
-        for build in [&dir, &targets.join("w-2")] {
-            std::fs::File::options()
-                .write(true)
-                .open(build.join(TARGET_DIR_FILE))
-                .unwrap()
-                .set_modified(two_hours_ago)
-                .unwrap();
-        }
+        run(
+            &targets,
+            "touch -t 200001010000 w-1/.paja-dir w-1 w-2/.paja-dir w-2",
+            None,
+        );
         run(kept.path(), PRUNE_TARGETS, None);
         assert!(!dir.exists(), "the gone worktree's build stayed");
-        assert!(home
-            .path()
-            .join(".cache/paja-target/w-2")
-            .join(TARGET_DIR_FILE)
-            .is_file());
+        assert!(targets.join("w-2").join(TARGET_DIR_FILE).is_file());
         assert!(
             unnamed.is_dir(),
             "a directory that names no worktree was removed"
         );
+    }
+
+    /// Pruning never follows a symlink: not the build root, not a build directory, not a
+    /// marker. (Unix only: Windows needs privileges to make symlinks.)
+    #[cfg(unix)]
+    #[test]
+    fn pruning_never_follows_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let home = tempfile::tempdir().unwrap();
+        let sh = |script: &str| {
+            let out = Command::new("sh")
+                .args(["-c", script])
+                .current_dir(home.path())
+                .env("HOME", home.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        // A stale build of a gone worktree, outside the build root.
+        let elsewhere = home.path().join("elsewhere");
+        let stale = elsewhere.join("b");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join(TARGET_DIR_FILE), "/gone/worktree\n").unwrap();
+        sh("touch -t 200001010000 elsewhere/b/.paja-dir elsewhere/b");
+        let root = home.path().join(".cache").join("paja-target");
+        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+
+        // The build root itself is a symlink.
+        symlink(&elsewhere, &root).unwrap();
+        sh(PRUNE_TARGETS);
+        assert!(stale.is_dir(), "pruned through a symlinked build root");
+        std::fs::remove_file(&root).unwrap();
+
+        // A build directory that is a symlink, and one whose marker is.
+        std::fs::create_dir_all(&root).unwrap();
+        symlink(&stale, root.join("linked")).unwrap();
+        let marked = root.join("marked");
+        std::fs::create_dir_all(&marked).unwrap();
+        symlink(stale.join(TARGET_DIR_FILE), marked.join(TARGET_DIR_FILE)).unwrap();
+        sh("touch -h -t 200001010000 .cache/paja-target/linked .cache/paja-target/marked/.paja-dir .cache/paja-target/marked");
+        sh(PRUNE_TARGETS);
+        assert!(stale.is_dir(), "pruned through a symlinked build directory");
+        assert!(
+            root.join("linked").symlink_metadata().is_ok(),
+            "removed a symlinked build directory"
+        );
+        assert!(marked.is_dir(), "pruned by a symlinked marker");
     }
 
     #[test]
