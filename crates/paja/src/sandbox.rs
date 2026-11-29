@@ -224,12 +224,15 @@ const TARGET_DIR_FILE: &str = ".paja-dir";
 /// symlinks) that name their worktree are touched, and only when nothing in their top two levels
 /// changed for an hour (the wrapper rewrites `.paja-dir` on every command, and cargo writes under
 /// `debug/` while it builds), so a mount that is missing for a moment never costs a lane that is
-/// building its build. It never fails.
+/// building its build. A worktree made again at the same path in the instant between the checks
+/// and the removal loses its new build, which costs one rebuild. A `find` that fails keeps the
+/// build. It never fails.
 const PRUNE_TARGETS: &str = r#"t="$HOME/.cache/paja-target"
 if [ -d "$t" ] && [ ! -L "$t" ]; then
   for d in "$t"/*; do
     [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/.paja-dir" ] && [ ! -L "$d/.paja-dir" ] || continue
-    [ -n "$(find "$d" -maxdepth 2 -mmin -60 2>/dev/null | head -n 1)" ] && continue
+    recent=$(find "$d" -maxdepth 2 -mmin -60 2>/dev/null) || continue
+    [ -n "$recent" ] && continue
     w=$(cat "$d/.paja-dir")
     [ -n "$w" ] && [ ! -d "$w" ] && rm -rf "$d"
   done
