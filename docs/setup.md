@@ -230,6 +230,9 @@ code they are given, so without a sandbox the hook can't keep the agent from run
 
 ## Check the setup
 
+`paja kaava` shows what every agent works from: the default branch's commit as last fetched, `CLAUDE.md` and each
+`.paja` file with how many entries it has (or `(default)` when it is missing), and the model of each agent role.
+
 `paja doctor` (with `--repo <path>`; the default is the current directory) checks that this machine and the repository
 are ready, so you find out what is missing before `paja run` fails partway. It changes nothing in the repository. Each
 check is `ok`, `warning` or `failed`, and each warning or failure says how to fix it:
@@ -322,18 +325,22 @@ wait at once, and the next run resumes the item.
 
 ## Paja Desk
 
-Paja Desk opens big (1440×900, or the screen's size) on one repository's lanes, and follows the event log as it
-changes. The top bar shows whether the pool runs, how long, what it landed and spent, and has **Start**, **Stop after
-this step**, **Stop now**, **Needs you** (highlighted when something waits on your answer), **New work** and
-**Repositories**; a repository picker appears when Desk knows more than one. Each lane is a row in the **lanes** box
-with its item, stage, round, reviewers' verdicts, clocks, spend and the files it was admitted for; click a row for the
-item's run. **+ add lane** adds a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool
-reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready items, then those waiting
-and why, including items set `waiting` with what they wait for (they never show under needs you); beside it the panel has **needs you** (the items Paja stopped on until you decide: click one for its question
-and an answer box) and **out** (what left a lane, and how); the **events** box along the bottom shows the latest events.
-You can file new work with **New work** (it shows the issue for approval before filing it). Keys: `n` new work, `+` add
-a lane, `y` needs you, Escape closes the run view. The events box's border shows Desk's version and the `paja` it found,
-and a line under the bar warns when the two differ.
+Paja Desk opens big (1440×900, or the screen's size) on one repository's lanes, and follows the event log as it changes.
+The top bar shows whether the pool runs, how long, what it landed and spent, and has **Start**, **Stop after this
+step**, **Stop now**, **Needs you** (highlighted when something waits on your answer), **New work** and
+**Repositories**; a repository picker appears when Desk knows more than one. The **factory** box across the top shows
+each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and their ports), Mestari (agents
+building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you) and what landed in the last 24
+hours, with a Kaava line under them naming the commit, rules and models every agent works from. Each lane is a row in
+the **lanes** box with its item, the part holding it and what it is doing, round, reviewers' verdicts, clocks, spend and
+the files it was admitted for; click a row for the item's run. **+ add lane** adds a lane and each row's **−** removes
+one (as `paja pool lanes <N>` does: a running pool reads it on its next tick, and a stopped one starts with it). The
+**next** box lists the ready items, then those waiting and why, including items set `waiting` with what they wait for
+(they never show under needs you); beside it the panel has **needs you** (the items Paja stopped on until you decide:
+click one for its question and an answer box) and **out** (what left a lane, and how); the **events** box along the
+bottom shows the latest events. You can file new work with **New work** (it shows the issue for approval before filing
+it). Keys: `n` new work, `+` add a lane, `y` needs you, Escape closes the run view. The events box's border shows Desk's
+version and the `paja` it found, and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:

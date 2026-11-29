@@ -6466,6 +6466,141 @@ fn a_mistake_in_how_a_single_run_was_started_sends_no_notice() {
 }
 
 #[test]
+fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(
+        ".paja/models",
+        "# roles\nbuild opus\nreview sonnet medium\nmax-turns build 80\nwindow 50\nfallback sonnet\n",
+    );
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    let head = git_out(&f.repo, &["rev-parse", "origin/main"]);
+    assert_eq!(kaava["commit"], head.trim(), "{kaava}");
+    let models = kaava["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == ".paja/models")
+        .unwrap();
+    assert_eq!(
+        (models["present"].clone(), models["entries"].clone()),
+        (Value::Bool(true), 2.into())
+    );
+    assert_eq!(
+        kaava["roles"],
+        serde_json::json!([{"role": "build", "model": "opus"}, {"role": "review", "model": "sonnet"}])
+    );
+    // A file that isn't on the default branch is Paja's default.
+    let notify = kaava["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == ".paja/notify")
+        .unwrap();
+    assert_eq!(
+        (notify["present"].clone(), notify["entries"].clone()),
+        (Value::Bool(false), 0.into()),
+        "{kaava}"
+    );
+    let shown = paja_command()
+        .args(["kaava"])
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("notify (default)"), "{shown}");
+    assert!(
+        shown.contains("roles: build opus, review sonnet"),
+        "{shown}"
+    );
+    // A branch's own files don't count: only the default branch's.
+    git(&f.repo, &["switch", "-q", "-c", "elsewhere"]);
+    std::fs::write(f.repo.join(".paja/models"), "build haiku\n").unwrap();
+    git(&f.repo, &["commit", "-q", "-am", "branch"]);
+    let (_, again) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert_eq!(again, kaava);
+    // The MCP tool returns the same JSON.
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, tool) = mcp.call("kaava", serde_json::json!({}));
+    assert!(ok, "{tool}");
+    assert_eq!(tool, kaava);
+    mcp.finish();
+}
+
+#[test]
+fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_fetch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    // No origin and no `main`: nothing to read, so every file is Paja's default.
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "trunk"]);
+    std::fs::create_dir_all(repo.join(".paja")).unwrap();
+    std::fs::write(repo.join(".paja/checks"), "true\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let vars = [("PAJA_GH", gh.as_path())];
+    let (ok, kaava) = paja_with(&home, &repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    assert_eq!(
+        (kaava["commit"].clone(), kaava["branch"].clone()),
+        (Value::Null, Value::Null),
+        "{kaava}"
+    );
+    let files = kaava["files"].as_array().unwrap();
+    assert_eq!(files.len(), 10, "{kaava}");
+    assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
+    // With an origin that names no default branch, it says what to fetch.
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/acme/app.git",
+        ],
+    );
+    let (ok, error) = paja_with(&home, &repo, &["kaava"], &vars);
+    assert!(!ok, "{error}");
+    let error = error["error"].as_str().unwrap();
+    assert!(error.contains("git fetch origin"), "{error}");
+}
+
+#[test]
+fn pool_status_lists_the_repositorys_work_environments_with_their_ports() {
+    let f = Factory::new("true\n", "land");
+    // Paja keeps an item's environment while it is parked; one made by hand, and another
+    // repository's, are not this repository's factory's.
+    let env = |seq: u64, name: &str| {
+        format!(
+            r#"{{"v":1,"seq":{seq},"ts_ms":1,"kind":"env.created","data":{{"name":"{name}","repo":"/nowhere/app","path":"/nowhere/{name}","branch":"paja/{name}","base_commit":"abc","port_base":4{seq}00,"port_count":100,"created_ms":{seq}}}}}"#
+        )
+    };
+    let events = [
+        env(1, WORK_5),
+        env(2, "demo"),
+        env(3, &WORK_5.replace("app-a9afab", "other-123456")),
+    ];
+    std::fs::create_dir_all(&f.home).unwrap();
+    std::fs::write(f.home.join("events.jsonl"), events.join("\n") + "\n").unwrap();
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
+    assert!(ok, "{pool}");
+    assert_eq!(
+        pool["envs"],
+        serde_json::json!([{
+            "name": WORK_5, "kind": "work", "number": 5,
+            "port_base": 4100, "port_count": 100, "created_ms": 1
+        }]),
+        "{pool}"
+    );
+}
+
+#[test]
 fn an_item_set_escalated_by_hand_is_labelled_and_notified() {
     let f = Factory::new("true\n", "land");
     let (notifier, log) = fake_notifier(&f);
@@ -6579,6 +6714,8 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
         pool["waiting"][0]["why"], "waits for a real usage-limit hit",
         "{pool}"
     );
+    assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
+    assert_eq!(pool["waiting"][0]["ready"], false, "{pool}");
     let notices = std::fs::read_to_string(&log).unwrap();
     assert_eq!(notices.lines().count(), 1, "{notices}");
     // No run takes it.
@@ -6692,6 +6829,8 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
         "set waiting from another machine (its issue has the waiting label)",
         "{pool}"
     );
+    assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
+    assert_eq!(pool["waiting"][0]["ready"], false, "{pool}");
     // Labelled waiting and claimed by another runner: backing off keeps that runner's label.
     std::fs::write(
         f.tmp.path().join("view-5.json"),
@@ -13408,10 +13547,13 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
     assert_eq!(status["out"], serde_json::json!([]), "{status}");
     assert_eq!(status["waiting"][0]["number"], 7, "{status}");
     assert_eq!(status["waiting"][0]["why"], "no free lane", "{status}");
+    assert_eq!(status["waiting"][0]["ready"], true, "{status}");
+    assert_eq!(status["waiting"][0]["outside"], false, "{status}");
     // Since the pool started: nothing landed or held yet, one item ready for a lane.
     assert!(status["started_ms"].as_u64().is_some(), "{status}");
     assert!(status["spent_usd"].as_f64().is_some(), "{status}");
     assert_eq!(status["landed_since_start"], 0, "{status}");
+    assert_eq!(status["landed_last_day"], 0, "{status}");
     assert_eq!(status["ready"], 1, "{status}");
     assert_eq!(status["held"], 0, "{status}");
     // The MCP tool returns the same value.

@@ -295,6 +295,18 @@ async fn repo_doctor(repo: String) -> Value {
     .await
 }
 
+/// Kaava for `repo`'s checkout, as `paja --json kaava` prints it: what every agent works from.
+#[tauri::command]
+async fn kaava(repo: String) -> Value {
+    off_main(move |home| {
+        checkout_of(home, &repo, &checkout())
+            .and_then(|path| paja::kaava::summary(home, &path))
+            .and_then(|kaava| Ok(serde_json::to_value(kaava)?))
+            .unwrap_or_else(error)
+    })
+    .await
+}
+
 /// Start `paja run` for `repo`: one item, or `every` to keep going. Refused while a check of
 /// `paja doctor` fails (the error lists the fixes) or a run of `repo` is going.
 #[tauri::command]
@@ -620,6 +632,7 @@ pub fn run() {
             repos,
             repo_add,
             repo_doctor,
+            kaava,
             run_start,
             run_stop,
             pool_status,

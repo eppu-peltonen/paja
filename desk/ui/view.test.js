@@ -89,7 +89,7 @@ test("busy lanes beyond the target are counted, not pinned to a card", () => {
 
 test("waiting items split into ready and the rest", () => {
   const { ready, other } = v.splitWaiting([
-    { number: 1, why: "no free lane" },
+    { number: 1, why: "no free lane", ready: true },
     { number: 2, why: "waits on #12" },
   ]);
   assert.deepEqual(ready.map((w) => w.number), [1]);
@@ -141,4 +141,78 @@ test("an item's glyph follows its number and differs between neighbours", () => 
   assert.equal(v.glyph(516), v.glyph(516));
   assert.notEqual(v.glyph(516), v.glyph(517));
   assert.equal(typeof v.glyph(undefined), "string");
+});
+
+test("each lane's stage names the part that holds it and what it does", () => {
+  assert.deepEqual(
+    ["starting", "build", "checks", "review", "land"].map((stage) => v.partOf({ stage })),
+    ["Ahjo", "Mestari", "Vasara", "Vasara", "Mestari"],
+  );
+  assert.equal(v.doing({ stage: "build", step: "fix" }), "fixer works on the review's findings");
+  assert.equal(v.doing({ stage: "review", reviews: ["pass", "pending"] }), "reviewer 2 of 2 reads the diff");
+  assert.equal(v.doing({ stage: "review", reviews: ["pass", "block"] }), "2 reviewers have read the diff");
+  assert.equal(v.doing({ stage: "land", step: "ci" }), "waits for CI");
+  assert.equal(v.partOf({ stage: "land", step: "ci" }), "Vasara");
+  // A re-review after a fix is Vasara's too (the core puts its step in the review stage).
+  assert.equal(v.partOf({ stage: "review", step: "re-review" }), "Vasara");
+  assert.equal(v.doing({ stage: "build", step: "arbiter" }), "arbiter thinks the escalation through");
+});
+
+test("the factory strip puts each item at the part holding it", () => {
+  const now = new Date(2026, 10, 29, 14, 0).getTime();
+  const status = {
+    landed_last_day: 7,
+    lanes: [
+      { number: 618, stage: "build", step: "build" },
+      { number: 620, stage: "review", reviews: ["pass", "pending"] },
+    ],
+    waiting: [
+      { number: 624, why: "no free lane", ready: true },
+      { number: 463, why: "waits for a real usage-limit hit", outside: true },
+      { number: 470, why: "set waiting from another machine (its issue has the waiting label)", outside: true },
+    ],
+    envs: [{ number: 618, kind: "work", port_base: 41100, port_count: 100 }],
+    landed: [{ number: 617, ts_ms: now - 60000 }, { number: 610, ts_ms: now - 86400000 }],
+  };
+  const items = [{ number: 621, status: "escalated", open: true, note: "Which API?\nmore" }];
+  const by = Object.fromEntries(v.stations(status, items).map((s) => [s.part, s]));
+  assert.deepEqual(Object.keys(by), ["Jono", "Ahjo", "Mestari", "Vasara", "Posti", "Main"]);
+  assert.deepEqual(
+    [by.Jono.count, by.Jono.note],
+    [1, "#463 waits for a real usage-limit hit; #470 set waiting from another machine (its issue has the waiting label)"],
+  );
+  assert.equal(by.Ahjo.rows[0].text, "ports 41100-41199");
+  assert.deepEqual(by.Mestari.rows, [{ number: 618, text: "builder writes the change" }]);
+  assert.deepEqual(by.Vasara.rows, [{ number: 620, text: "reviewer 2 of 2 reads the diff" }]);
+  assert.deepEqual([by.Posti.count, by.Posti.hot, by.Posti.rows[0].text], [1, true, "Which API?"]);
+  // The count is the core's, which sees every landing of the day, not only the latest five.
+  assert.deepEqual([by.Main.count, by.Main.note], [7, "last: #617"]);
+});
+
+test("the Kaava line names the commit and what each file holds", () => {
+  const kaava = {
+    branch: "origin/main", commit: "4516e2fcd2fd",
+    files: [
+      { path: "CLAUDE.md", present: true, entries: 105 },
+      { path: ".paja/checks", present: true, entries: 3 },
+      { path: ".paja/labels", present: false, entries: 0 },
+    ],
+  };
+  assert.equal(v.kaavaLine(kaava), "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default)");
+  kaava.roles = [{ role: "build", model: "opus" }, { role: "review", model: "sonnet" }];
+  assert.equal(
+    v.kaavaLine(kaava),
+    "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default) · roles: build opus, review sonnet",
+  );
+  assert.equal(v.kaavaLine({ error: "x" }), "");
+});
+
+test("activity lines name the part that did it", () => {
+  const part = (kind, data = {}) => v.activityLine({ kind, ts_ms: 1, data }).part;
+  assert.equal(part("pool.admitted", { number: 1, lane: 1 }), "Jono");
+  assert.equal(part("run.step", { role: "review-2" }), "Vasara");
+  assert.equal(part("run.step", { role: "build" }), "Mestari");
+  assert.equal(part("run.step", { role: "ci" }), "Vasara");
+  assert.equal(part("run.step", { role: "re-review" }), "Vasara");
+  assert.equal(part("run.escalated"), "Posti");
 });

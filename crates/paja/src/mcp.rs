@@ -496,6 +496,20 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model}], the roles Paja knows that .paja/models names, in file order, the first line of each}."
+    )]
+    async fn kaava(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(crate::kaava::summary(
+                &home,
+                &checkout(args.repo)?,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Triage the open follow-up issues: one cheap agent reading the default branch sorts each into keep, duplicate of #N, already fixed (with the commit or file that shows it) or not worth doing. Duplicates and already-fixed issues are closed with a comment giving the reason and the evidence; not-worth-doing ones are only listed. A duplicate's original gets a comment naming it; a note that failed is tried again by later passes. Returns {repo, base, items: [{number, title, verdict, duplicate_of, evidence, reason, closed, error}], closed, not_worth_doing, retried_notes: [{number, on, error}] (left out when empty)}."
     )]
     async fn triage(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {

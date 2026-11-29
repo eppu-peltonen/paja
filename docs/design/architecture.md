@@ -166,8 +166,9 @@ works, as a deliberate escape hatch for an item that needs no answer; it drops t
 `paja work set <issue> waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
 factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
 it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
-queued items in `waiting`, with `why` saying what it waits for, so Paja Desk shows it in its next box and never under
-needs you. The issue gets the waiting label (the work label and `-waiting`), so no runner of any home takes it: a claim
+queued items in `waiting`, with `why` saying what it waits for and `outside` true (as for an item another home set
+waiting), so Paja Desk shows it in its next box and Jono's station apart from the queue, and never under needs you. The
+issue gets the waiting label (the work label and `-waiting`), so no runner of any home takes it: a claim
 on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
 `none (labelled waiting)`; and a runner that claims an issue which got the label since its last sync finds it on the
 read-back, deletes its own claim comment and records the item as held. Stop a run that holds the item first: a run
@@ -361,8 +362,22 @@ share, else the first path's top folder, empty without paths) and, in `review`, 
 `reviewer`, `verdict`). A waiting item has an `area` too. The pool has `tokens` next to `spent_usd`, `out` (the latest
 five items that left a lane, newest first: `number`, `title`, `outcome` and `ts_ms`; the outcome is `landed`, `held`
 for an escalation, `failed` for a run that errored, or `retired` for an item closed without landing, from the lane's
-`done`), `retired_since_start` (the `failed` and `retired` exits since the pool started) and `target`, 1 for a repository that never recorded a lane count. `run.checked` records
-`checks_passed` and `run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
+`done`), `retired_since_start` (the `failed` and `retired` exits since the pool started), `landed_last_day` (the
+repository's landings in the last 24 hours, running or not; `landed` keeps only the latest five), `target`, 1 for a
+repository that never recorded a lane count, and `envs`: the repository's Ahjo environments Paja made, oldest first
+(`name`, `kind` `work`, `plan` or `triage`, the item's `number`, `port_base`, `port_count`, `created_ms`), those whose
+name is the one Paja gives that repository's environment of that kind. `run.checked` records `checks_passed` and
+`run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
+
+`paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
+reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item).
+It gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/models`,
+`.paja/commands`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
+`entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
+`.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
+`max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out). It only reads, and checks
+nothing: `paja doctor` and `paja run` do. Without a default branch every file is a default, unless the checkout has an
+origin remote, which is an error that says what to fetch.
 
 Then, for at most five rounds:
 
@@ -877,8 +892,8 @@ The window opens at 1440×900 (the screen's size when that is smaller; `desk/tau
 resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
 inside itself. It shows one repository at a time (a picker in the bar when Desk knows more than one). The look is one
 dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in the top border, column
-heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit under the bar: the lanes across the top,
-`next` and the panel side by side, and the events along the bottom.
+heads are dim cyan capitals, and the bar's labels are amber. Five boxes sit under the bar: the factory across the top,
+the lanes under it, `next` and the panel side by side, and the events along the bottom.
 
 - **Top bar.** A line of figures, `Pool:` (a coloured dot and `running` or `stopped`), `Lanes:` (busy of kept), `Up:`,
   `Spend:` (tokens and dollars), `Landed:` and `Ready:`, since the pool started, then the actions: `Needs you`
@@ -886,18 +901,32 @@ heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit unde
   own pool runs), `New work` and `Repositories`, which wrap under the figures when the window is narrow. The last two
   open as dialogs; Escape or a click outside closes them. An error from the core shows as one line under the bar with
   the text the CLI prints, laid over the top of the regions so it doesn't push them down.
+- **Factory**: one station per part, in the order work flows, each with its name, what it does in a few words, a count
+  and the items it holds now, as tags with a line each: **Jono** (the queued items; items set `waiting` under them with
+  what they wait for), **Ahjo** (the repository's environments from `pool_status`'s `envs`, with their port blocks),
+  **Mestari** (lanes building, fixing or landing, and what the agent does), **Vasara** (lanes in checks or review, with
+  which reviewer of how many reads the diff, and lanes waiting for CI), **Posti** (the items that need the person, with
+  the first line of each question; amber while above 0) and **Main** (`landed_last_day`, the items landed in the last 24
+  hours, and the last one). Under the stations a dashed **Kaava** line says what every agent works from: the default
+  branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
+  the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A lane's part
+  comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
+  `land` are Vasara. An event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round`
+  are Vasara, `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
-  admitted for under it), stage and step, round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in
-  review, one mark each), step and active (clocks for the step and the lane), tokens and cost, and a `−` that removes a
-  lane. The lane holding the turn to land and those waiting for it say `merging`. An idle lane, and every lane while the
-  pool is stopped, says `idle`. Under the rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a
-  running pool reads it on its next tick, a stopped one starts with it); busy lanes beyond the count finish their item
-  first, and the box says the pool is shrinking by that many (the core closes whichever lane frees first, so no row is
-  named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a row opens the item's run view in the panel.
-- **Next**, titled `next[ready]`: the ready items (waiting only for a free lane) with their files, then, dimmed, the
-  items waiting for another reason and that reason, including items set `waiting` with what they wait for (from `pool
-  status`; they never show under needs you).
+  admitted for under it), part (the factory part holding it), doing (what it goes through, in plain words: `builder
+  writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the
+  reviewers' verdicts while in review, one mark each), step and active (clocks for the step and the lane), tokens and
+  cost, and a `−` that removes a lane. The lane holding the turn to land and those waiting for it say `merging`. An idle
+  lane, and every lane while the pool is stopped, says `idle`. Under the rows `+ add lane` adds one; both call
+  `pool_lanes` with one more or less (a running pool reads it on its next tick, a stopped one starts with it); busy
+  lanes beyond the count finish their item first, and the box says the pool is shrinking by that many (the core closes
+  whichever lane frees first, so no row is named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a
+  row opens the item's run view in the panel.
+- **Next**, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with their files, then,
+  dimmed, the items waiting for another reason and that reason, including items set `waiting` with what they wait for
+  (from `pool status`; they never show under needs you).
 - **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
   stopped on them until the person decides; each shows its whole title, the start of the question and what to do (open
   it to answer); one opens its full question and the answer box (the text survives refreshes), and items whose issue is
@@ -905,18 +934,20 @@ heads are dim cyan capitals, and the bar's labels are amber. Four boxes sit unde
   (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time. Titles wrap rather than being
   cut. The needs you tab carries a count badge.
 - **Events**, along the bottom, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
-  events, newest at the bottom, with time, what happened (`admitted`, `step`, `round`, `landed`, `needs you`, `lanes`),
-  the item's tag and the detail.
+  events, newest at the bottom, with time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends
+  rounds, `Posti` asks the person, `Mestari` the rest), what happened (`admitted`, `step`, `round`, `landed`, `needs
+  you`, `lanes`), the item's tag and the detail.
 
-Everything comes from `pool_status`, `pool_events`, `work_list`, `repos` and `work_run`, read again every two seconds
-and whenever `events.jsonl` changes (polling its size and time); the commands run off the window's thread, and a refresh
-that finishes late never draws over a newer one. Desk holds only the picked repository, the open tab, run view and
-dialog, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s` and
-tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's theme.
-Keys `n` (new work), `+` (add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text box has
-focus. What is computed from the core's JSON (durations, token counts, file lists, colour tags and glyphs, the lanes and
-counts, the activity lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which
-a test of `cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
+Everything comes from `pool_status`, `pool_events`, `work_list`, `repos`, `work_run` and `kaava`, read again every two
+seconds and whenever `events.jsonl` changes (polling its size and time); the commands run off the window's thread, and a
+refresh that finishes late never draws over a newer one. Desk holds only the picked repository, the open tab, run view
+and dialog, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
+and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's
+theme. Keys `n` (new work), `+` (add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text
+box has focus. What is computed from the core's JSON (durations, token counts, file lists, colour tags and glyphs, the
+lanes and counts, the activity lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under
+Node, which a test of `cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners
+have it).
 
 A lane's run view, opened from its row, is filled by `mestari::live` from the item's latest `run.started` on: the run's
 environment, the round of three, the step it is in (role and model) with a clock since its `run.step`, each finished

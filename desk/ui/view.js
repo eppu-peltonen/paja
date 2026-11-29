@@ -98,8 +98,8 @@ function laneCards(status) {
 
 // The waiting items that wait only for a free lane, and the others with their reason.
 function splitWaiting(waiting) {
-  const ready = (waiting || []).filter((w) => w.why === "no free lane");
-  return { ready, other: (waiting || []).filter((w) => w.why !== "no free lane") };
+  const ready = (waiting || []).filter((w) => w.ready);
+  return { ready, other: (waiting || []).filter((w) => !w.ready) };
 }
 
 // The items that need the person (escalated: Paja stopped on them until the person answers),
@@ -109,11 +109,124 @@ function heldItems(items) {
   return { open: held.filter((i) => i.open), closed: held.filter((i) => !i.open) };
 }
 
+// The factory part that holds a lane's item at its stage: Ahjo sets up the environment,
+// Mestari's agents build and land, Vasara checks, reviews and waits for CI.
+const STAGE_PART = { starting: "Ahjo", build: "Mestari", checks: "Vasara", review: "Vasara", land: "Mestari" };
+function partOf(lane) {
+  if (lane.stage === "land" && lane.step === "ci") return "Vasara";
+  return STAGE_PART[lane.stage] ?? "Mestari";
+}
+
+// What a lane's item is going through, in plain words.
+function doing(lane) {
+  switch (lane.stage) {
+    case "starting":
+      return "sets up the worktree and ports";
+    case "build":
+      if (lane.step === "fix") return "fixer works on the review's findings";
+      if (lane.step === "arbiter") return "arbiter thinks the escalation through";
+      return "builder writes the change";
+    case "checks":
+      return "runs the checks";
+    case "review": {
+      const n = (lane.reviews || []).length;
+      // Mestari runs a round's reviewers one after another (mestari/mod.rs), so the first pending
+      // verdict is the one at work; this wording depends on that.
+      const at = (lane.reviews || []).indexOf("pending");
+      if (n > 1) return at >= 0 ? `reviewer ${at + 1} of ${n} reads the diff` : `${n} reviewers have read the diff`;
+      return "a reviewer reads the diff";
+    }
+    case "land":
+      return lane.step === "ci" ? "waits for CI" : "lands the change";
+    default:
+      return lane.stage || "";
+  }
+}
+
+// The factory strip: one station per part, in the order work flows, each with what it holds
+// now. `status` is `pool_status`, `items` the repository's work items.
+// Each station is `{ part, does, count, label, rows: [{ number, text }], note, hot }`.
+function stations(status, items) {
+  const lanes = status?.lanes || [];
+  const waiting = status?.waiting || [];
+  // Items set waiting (here, or from another machine) wait outside the factory, not in the queue.
+  const queued = waiting.filter((w) => !w.outside);
+  const parked = waiting.filter((w) => w.outside);
+  const at = (part) => lanes.filter((l) => partOf(l) === part);
+  const lane = (l) => ({ number: l.number, text: doing(l) });
+  const held = heldItems(items).open;
+  const envs = status?.envs || [];
+  const last = (status?.landed || [])[0];
+  return [
+    {
+      part: "Jono", does: "work queue · GitHub issues", count: queued.length, label: "queued",
+      rows: queued.map((w) => ({ number: w.number, text: w.ready ? "ready, waits for a lane" : w.why })),
+      note: parked.length ? parked.map((w) => `#${w.number} ${w.why}`).join("; ") : "",
+    },
+    {
+      part: "Ahjo", does: "environments · worktree and ports", count: envs.length, label: "open",
+      rows: envs.map((e) => ({
+        number: e.number,
+        text: `${e.kind === "work" ? "" : `${e.kind} · `}ports ${e.port_base}-${e.port_base + e.port_count - 1}`,
+      })),
+      note: at("Ahjo").length ? `setting up ${at("Ahjo").length}` : "",
+    },
+    {
+      part: "Mestari", does: "builds, fixes and lands", count: at("Mestari").length, label: "working",
+      rows: at("Mestari").map(lane), note: "",
+    },
+    {
+      part: "Vasara", does: "checks, CI and reviewers", count: at("Vasara").length, label: "verifying",
+      rows: at("Vasara").map(lane), note: "",
+    },
+    {
+      part: "Posti", does: "asks you · notices", count: held.length, label: "need you",
+      rows: held.map((i) => ({ number: i.number, text: firstLine(i.note) || "waits for your answer" })),
+      note: "", hot: held.length > 0,
+    },
+    {
+      part: "Main", does: "landed in the last 24 hours", count: status?.landed_last_day ?? 0, label: "landed",
+      rows: [], note: last ? `last: #${last.number}` : "",
+    },
+  ];
+}
+
+// The Kaava line: what every agent works from, from `kaava`'s JSON.
+function kaavaLine(kaava) {
+  if (!kaava || kaava.error) return "";
+  const at = kaava.branch && kaava.commit ? `${kaava.branch} ${kaava.commit.slice(0, 7)}` : "no default branch";
+  const files = (kaava.files || []).map((f) => {
+    const name = f.path.replace(/^\.paja\//, "");
+    if (!f.present) return `${name} (default)`;
+    return f.path === "CLAUDE.md" ? name : `${name} ${f.entries}`;
+  });
+  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}`);
+  const line = `every agent works from ${at}: ${files.join(" · ")}`;
+  return roles.length ? `${line} · roles: ${roles.join(", ")}` : line;
+}
+
+// The part an activity line belongs to.
+function eventPart(event) {
+  const d = event.data || {};
+  switch (event.kind) {
+    case "pool.admitted":
+      return "Jono";
+    case "run.step":
+      return ["checks", "ci"].includes(d.role) || /^(re-)?review/.test(String(d.role || "")) ? "Vasara" : "Mestari";
+    case "run.round":
+      return "Vasara";
+    case "run.escalated":
+      return "Posti";
+    default:
+      return "Mestari";
+  }
+}
+
 // One activity line from a `pool.*` or `run.*` event, or null for the events the strip skips:
 // `{ ts_ms, what, number, detail }`.
 function activityLine(event) {
   const d = event.data || {};
-  const line = (what, detail) => ({ ts_ms: event.ts_ms, what, number: d.number ?? null, detail });
+  const line = (what, detail) => ({ ts_ms: event.ts_ms, what, number: d.number ?? null, detail, part: eventPart(event) });
   switch (event.kind) {
     case "pool.admitted":
       return line("admitted", `lane ${d.lane ?? "?"}: ${files(d.paths).text || "no files named"}`);
@@ -151,7 +264,7 @@ function activityLines(events) {
 
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine,
-  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, outcomeLabel, activityLine, activityLines,
+  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;
