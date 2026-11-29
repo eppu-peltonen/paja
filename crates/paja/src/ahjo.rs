@@ -585,6 +585,11 @@ pub(crate) fn git_command() -> Command {
     // terminal), so it fails instead of asking.
     crate::platform::own_process_group(&mut cmd);
     cmd.env("GIT_TERMINAL_PROMPT", "0");
+    // Paja never feeds git its own stdin (a call that has input pipes it). On Windows a git
+    // that inherits a pipe another thread is reading (`paja mcp`'s requests, the stop lines of
+    // a `paja run` started by Paja Desk or a pool) waits at start for that read to end, which
+    // may be never.
+    cmd.stdin(std::process::Stdio::null());
     // `/dev/null` works on Windows too: Git for Windows maps it to `NUL`.
     // Replacement refs would let code in a worktree change the history Paja judges.
     cmd.env("GIT_NO_REPLACE_OBJECTS", "1")
