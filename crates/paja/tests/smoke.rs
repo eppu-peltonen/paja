@@ -477,9 +477,15 @@ fn force_does_not_delete_a_worktree_git_still_guards() {
 struct Mcp {
     child: std::process::Child,
     stdin: Option<std::process::ChildStdin>,
-    stdout: std::io::BufReader<std::process::ChildStdout>,
+    /// The server's stdout, line by line, read on a thread of its own so a reply that never
+    /// comes fails the test after [`MCP_REPLY_WITHIN`] instead of hanging it.
+    lines: std::sync::mpsc::Receiver<String>,
     next_id: u64,
 }
+
+/// How long a test waits for one reply from `paja mcp`; the slowest tool call in these tests
+/// takes a few seconds.
+const MCP_REPLY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl Mcp {
     fn start(home: &Path, repo: &Path, env: &[(&str, &Path)]) -> Mcp {
@@ -505,16 +511,46 @@ impl Mcp {
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
+        let (tx, lines) = std::sync::mpsc::channel();
+        let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in stdout.lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
         Mcp {
             stdin: child.stdin.take(),
-            stdout: std::io::BufReader::new(child.stdout.take().unwrap()),
+            lines,
             child,
             next_id: 0,
         }
     }
 
+    /// The server's next line of stdout, failing the test when none comes in time (the server
+    /// is ended then, so it doesn't outlive the test) or the server closed stdout.
+    fn next_line(&mut self, method: &str) -> String {
+        match self.lines.recv_timeout(MCP_REPLY_WITHIN) {
+            Ok(line) => line,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = self.child.kill();
+                panic!(
+                    "paja mcp gave no reply to {method} within {}s; its stderr above says where \
+                     it was",
+                    MCP_REPLY_WITHIN.as_secs()
+                );
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("server closed stdout")
+            }
+        }
+    }
+
     fn request(&mut self, method: &str, params: Value) -> Value {
-        use std::io::{BufRead, Write};
+        use std::io::Write;
         self.next_id += 1;
         let id = self.next_id;
         let msg =
@@ -524,17 +560,13 @@ impl Mcp {
         if method == "initialize" {
             let note = serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
             // The client confirms only after the server's reply, as the protocol asks.
-            let mut line = String::new();
-            self.stdout.read_line(&mut line).unwrap();
+            let line = self.next_line(method);
+            let stdin = self.stdin.as_mut().unwrap();
             writeln!(stdin, "{note}").unwrap();
             return serde_json::from_str(&line).unwrap();
         }
         loop {
-            let mut line = String::new();
-            assert!(
-                self.stdout.read_line(&mut line).unwrap() > 0,
-                "server closed stdout"
-            );
+            let line = self.next_line(method);
             let reply: Value = serde_json::from_str(&line).unwrap();
             if reply["id"] == id {
                 return reply;
