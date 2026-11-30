@@ -744,12 +744,12 @@ pub fn output_until_stopped_with_input(
 }
 
 /// What a running step printed so far, handed on while it runs: every `every`, `watch` is
-/// called with the bytes of stdout that came since its last call (none, when nothing came),
-/// and once more with the rest when the step ends. It runs on the waiting thread, so a slow
-/// one delays only the next look at the child.
+/// called with the bytes of stdout that came since its last call (none, when nothing came) and
+/// `false`, and once more with the rest and `true` when the step ended. It runs on the waiting
+/// thread, so a slow one delays only the next look at the child.
 pub struct Watch<'a> {
     pub every: std::time::Duration,
-    pub watch: &'a mut dyn FnMut(&[u8]),
+    pub watch: &'a mut dyn FnMut(&[u8], bool),
 }
 
 /// [`output_until_stopped_with_input`], handing stdout to `watch` as it comes: for a figure a
@@ -885,7 +885,7 @@ fn output_until(
             .map(|b| b.get(watched..).unwrap_or_default().to_vec())
             .unwrap_or_default();
         watched += new.len();
-        (watch.watch)(&new);
+        (watch.watch)(&new, false);
     };
     let mut pause = Pause::default();
     let status = loop {
@@ -924,7 +924,7 @@ fn output_until(
     }
     let stdout = read(stdout, None);
     if let Some(watch) = &mut watch {
-        (watch.watch)(stdout.get(watched..).unwrap_or_default());
+        (watch.watch)(stdout.get(watched..).unwrap_or_default(), true);
     }
     Ok(Bounded {
         output: std::process::Output {
@@ -1325,10 +1325,10 @@ mod tests {
             "echo first; while [ ! -f '{}' ]; do sleep 0.05; done; echo second",
             go.display()
         );
-        let mut seen: Vec<String> = Vec::new();
-        let mut watch = |bytes: &[u8]| {
-            if !bytes.is_empty() {
-                seen.push(String::from_utf8_lossy(bytes).into_owned());
+        let mut seen: Vec<(String, bool)> = Vec::new();
+        let mut watch = |bytes: &[u8], ended: bool| {
+            if !bytes.is_empty() || ended {
+                seen.push((String::from_utf8_lossy(bytes).into_owned(), ended));
                 // The step goes on only once its first line was handed on.
                 let _ = std::fs::write(&go, "");
             }
@@ -1343,7 +1343,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "first\nsecond\n");
-        assert_eq!(seen, ["first\n", "second\n"]);
+        // The second line comes while it runs or with the end, whichever is first.
+        let text: String = seen.iter().map(|(bytes, _)| bytes.as_str()).collect();
+        assert_eq!(text, "first\nsecond\n");
+        assert_eq!(seen[0], ("first\n".to_string(), false));
+        assert!(seen.last().unwrap().1, "{seen:?}");
     }
 
     #[cfg(unix)]

@@ -444,6 +444,9 @@ pub const EV_USAGE_LIVE: &str = "usage.live";
 /// How often a running agent step's spend is recorded, when it changed.
 pub const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long a figure recorded while a session runs waits for the home lock before it is skipped.
+const LIVE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The token counts of a running session, added up from the `assistant` messages of its
 /// `stream-json` output as they come. Claude Code prints one message for each part of a model
 /// reply, all with the reply's id and its usage so far, so each reply counts once, at the latest
@@ -534,7 +537,14 @@ pub(super) fn record_live(
     done: bool,
 ) -> Result<()> {
     let [input, output, cache_read, cache_creation] = counts;
-    let lock = home.lock()?;
+    // A figure on the way is only for show: written when the lock comes soon, else skipped, so
+    // the step's wait (and a stop the person asks for) never waits long on it. The session's
+    // final figures wait as any write does.
+    let lock = if done {
+        home.lock()?
+    } else {
+        home.lock_within(LIVE_LOCK_WAIT)?
+    };
     home.events().append(
         &lock,
         EV_USAGE_LIVE,

@@ -2618,7 +2618,7 @@ impl Factory {
                  if [ -f {d}/hang ]; then : > {d}/hanging; while [ -f {d}/hang ]; do sleep 0.1; done; exit 1; fi\n\
                  case \"$*\" in *\"another round\"*) if [ -f {d}/hang-fix ]; then : > {d}/hanging; while [ -f {d}/hang-fix ]; do sleep 0.1; done; exit 1; fi ;; esac\n\
                  if [ -f {d}/slow ]; then : > {d}/slowing; while [ -f {d}/slow ]; do sleep 0.1; done; fi\n\
-                 for w in $(ls {d}/holds 2>/dev/null); do case \"$*\" in *\"$w feature\"*) : > {d}/holding-$w; while [ -f {d}/holds/$w ]; do sleep 0.1; done ;; esac; done\n\
+                 for w in $(ls {d}/holds 2>/dev/null); do case \"$*\" in *\"$w feature\"*) : > {d}/holding-$w; if [ -f {d}/live.jsonl ]; then cat {d}/live.jsonl; fi; while [ -f {d}/holds/$w ]; do sleep 0.1; done ;; esac; done\n\
                  if [ -f {d}/main-moves.sh ]; then sh {d}/main-moves.sh; rm {d}/main-moves.sh; fi\n\
                  if [ -f {d}/fix-moves-main.sh ] && case \"$*\" in *\"another round\"*) true ;; *) false ;; esac; then sh {d}/fix-moves-main.sh; rm {d}/fix-moves-main.sh; fi\n\
                  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then case \"$*\" in *\"another round\"*) if [ -f {d}/leave-merge ]; then rm {d}/leave-merge; echo '{{\"is_error\": false, \"result\": \"done\"}}'; exit 0; fi\n\
@@ -15274,6 +15274,42 @@ fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
         // first is timing. Neither is a lane's.
         .filter(|report| report["outcome"] != "triage")
         .collect()
+}
+
+/// While a lane's agent runs, what it spent so far shows in the pool's status before its round
+/// is recorded: its tokens, and a cost marked as still growing.
+#[cfg(unix)]
+#[test]
+fn a_running_lanes_tokens_show_before_its_round_ends() {
+    let f = pool_factory(false);
+    let reply = json!({"type": "assistant", "message": {"id": "m-1", "usage": {
+        "input_tokens": 40, "output_tokens": 2, "cache_read_input_tokens": 500,
+        "cache_creation_input_tokens": 8}}});
+    std::fs::write(f.tmp.path().join("live.jsonl"), format!("{reply}\n")).unwrap();
+    let pool = start_pool(&f, "1");
+    // Recorded at the session's next 30-second look at its output.
+    let mut status = Value::Null;
+    wait_until(&f, "the lane's live tokens", || {
+        status = paja(&f.home, &f.repo, &["pool", "status"]).1;
+        status["uncosted_tokens"] == 550
+    });
+    let lane = &status["lanes"][0];
+    assert_eq!(lane["tokens"], 550, "{status}");
+    assert_eq!(lane["uncosted_tokens"], 550, "{status}");
+    assert_eq!(status["tokens"], 550, "{status}");
+    let shown = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .args(["pool", "status"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("spent $0.00+"), "{text}");
+    for title in ["Alpha", "Beta", "Gamma"] {
+        let _ = std::fs::remove_file(f.tmp.path().join("holds").join(title));
+    }
+    stop_pool(&f, pool);
 }
 
 /// A lane's run that finds the weekly window used past its share starts nothing; the pool then

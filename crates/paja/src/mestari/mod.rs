@@ -2727,13 +2727,13 @@ fn record_step(
     reviewers: Option<u32>,
 ) -> Result<()> {
     let model = models.and_then(|m| m.chosen(role)).map(|c| c.model.clone());
-    live_step(LiveStep {
+    live_step((role != "arbiter").then(|| LiveStep {
         repo: item.repo.clone(),
         number: item.number,
         round,
         role: role.to_string(),
         reviewer,
-    });
+    }));
     record(
         home,
         EV_STEP,

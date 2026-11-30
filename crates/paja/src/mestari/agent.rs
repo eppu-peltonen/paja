@@ -437,11 +437,13 @@ impl Drop for LiveScope {
     }
 }
 
-/// Name the step the next agents of this thread's scope belong to; outside a scope, nothing.
-pub(super) fn live_step(step: LiveStep) {
+/// Name the step the next agents of this thread's scope belong to, or none for an agent whose
+/// spend no `run.round` records (the arbiter's goes in `run.arbitrated`): counted live, it would
+/// drop out of the lane's figures once the next round is recorded. Outside a scope, nothing.
+pub(super) fn live_step(step: Option<LiveStep>) {
     LIVE.with(|slot| {
         if let Some(current) = slot.borrow_mut().as_mut() {
-            *current = Some(step);
+            *current = step;
         }
     });
 }
@@ -705,13 +707,14 @@ pub(super) fn claude_with(
     });
     let mut tally = LiveTally::default();
     let mut shown = [0; 4];
-    let mut watch = |bytes: &[u8]| {
+    let mut watch = |bytes: &[u8], ended: bool| {
         let Some((step, call)) = &live else {
             return;
         };
         tally.feed(bytes);
         let counts = tally.counts();
-        if counts != shown {
+        // Once the session ended, its final figures follow below.
+        if counts != shown && !ended {
             // Only a figure to show: a write that fails doesn't stop the agent.
             let _ = record_live(home, step, call, counts, None, false);
             shown = counts;
@@ -2165,6 +2168,42 @@ impl GitGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_items_run_names_the_step_its_agents_spend_for() {
+        let step = |round| LiveStep {
+            repo: "acme/app".to_string(),
+            number: 5,
+            round,
+            role: "build".to_string(),
+            reviewer: None,
+        };
+        // Outside a run (a planner, a spec draft), naming a step does nothing.
+        live_step(Some(step(1)));
+        assert_eq!(current_live_step(), None);
+        {
+            let _run = live_scope();
+            assert_eq!(current_live_step(), None);
+            live_step(Some(step(1)));
+            assert_eq!(current_live_step(), Some(step(1)));
+            {
+                // A scope inside it starts with no step and gives the outer one back.
+                let _inner = live_scope();
+                assert_eq!(current_live_step(), None);
+            }
+            assert_eq!(current_live_step(), Some(step(1)));
+            // The arbiter's spend goes in no round, so it names none.
+            live_step(None);
+            assert_eq!(current_live_step(), None);
+        }
+        assert_eq!(current_live_step(), None);
+        // Another thread has a scope of its own.
+        let _run = live_scope();
+        live_step(Some(step(2)));
+        std::thread::spawn(|| assert_eq!(current_live_step(), None))
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn a_command_line_is_measured_as_windows_quotes_it() {
