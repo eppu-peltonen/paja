@@ -11071,11 +11071,13 @@ fn a_usage_limit_in_a_review_keeps_the_work_and_waits_for_the_reset() {
 fn a_run_after_the_reset_resumes_the_kept_round_without_building_again() {
     let f = Factory::new("true\n", "land");
     // A reset a moment ahead; the review of the finished build hits the limit.
-    let resets = epoch_secs_in(2);
+    let resets = epoch_secs_in(15);
     std::fs::write(f.tmp.path().join("review-429"), "").unwrap();
     std::fs::write(f.tmp.path().join("reset-at"), resets.to_string()).unwrap();
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    // Still ahead when recorded, so this is the resume after a known reset, not a retry.
+    assert_eq!(report["resets_at"], resets * 1000, "{report}");
     let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
     assert_eq!(envs.as_array().map(Vec::len), Some(1), "{envs}");
     // Let the window reset, and the limit go away.
@@ -11180,6 +11182,22 @@ fn a_second_usage_limit_without_a_reset_time_parks_the_item() {
     // Parked, but the worktree and the builder's edits in it are kept.
     let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
     assert_eq!(envs.as_array().map(Vec::len), Some(1), "{envs}");
+}
+
+#[test]
+fn a_usage_limit_whose_reset_time_has_passed_counts_as_none() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("build-429"), "").unwrap();
+    // 2023-11-14 22:13:20 UTC: long past, as from a skewed clock or a stale window.
+    std::fs::write(f.tmp.path().join("reset-at"), "1700000000").unwrap();
+    let (first, stderr) = f.run_with_stderr();
+    assert_eq!(first["outcome"], "usage_limit", "{first}\n{stderr}");
+    assert!(first["resets_at"].is_null(), "{first}");
+    let rounds = round_events(&f);
+    assert!(rounds[0]["data"]["resets_at"].is_null(), "{rounds:?}");
+    // So the second stop in a row parks the item instead of trying again at once forever.
+    let (second, stderr) = f.run_with_stderr();
+    assert_eq!(second["outcome"], "escalated", "{second}\n{stderr}");
 }
 
 #[test]

@@ -175,11 +175,21 @@ pub(super) fn usage_limit(err: &anyhow::Error) -> Option<UsageLimit> {
 }
 
 /// When the window resets, from Claude Code's result: a `resets_at` field (seconds or
-/// milliseconds), else the epoch seconds after the `|` in its "usage limit reached|<seconds>"
+/// milliseconds); else the `resetsAt` of the `rejected` window in its `rate_limit_info` (the
+/// stream's last `rate_limit_event`, folded in by [`fold_stream`]), which is where Claude Code
+/// says it today, while its text reads "You've hit your 5-hour limit · resets 3pm (UTC)"; else
+/// the epoch seconds after the `|` in an older Claude Code's "usage limit reached|<seconds>"
 /// text, in the result or the error text.
 pub(super) fn reset_time(result: Option<&Value>, text: &str) -> Option<u64> {
     let as_ms = |n: u64| if n < 100_000_000_000 { n * 1000 } else { n };
     if let Some(n) = result.and_then(|r| r["resets_at"].as_u64()) {
+        return Some(as_ms(n));
+    }
+    let rejected = result
+        .map(|r| &r["rate_limit_info"])
+        .filter(|info| info["status"] == "rejected")
+        .and_then(|info| info["resetsAt"].as_u64());
+    if let Some(n) = rejected {
         return Some(as_ms(n));
     }
     let from_text = |text: &str| {
@@ -2022,6 +2032,42 @@ mod tests {
         assert_eq!(folded["rate_limit_info"]["status"], "allowed");
         assert_eq!(fold_stream(own.as_bytes()), own.as_bytes());
         assert_eq!(fold_stream(b"a\nb"), b"a\nb");
+    }
+
+    /// A real Claude Code stream at the usage limit (`tests/fixtures/usage-limit-stream.jsonl`):
+    /// Claude Code 2.1.332 run with `-p --output-format stream-json --verbose`, its API answering
+    /// 429 with a rejected five-hour window, with its `init` message dropped and its ids replaced.
+    /// The step is a usage limit, and it resumes when the window resets, though the text carries
+    /// no epoch.
+    #[test]
+    fn a_real_stream_at_the_limit_is_a_usage_limit_with_its_reset_time() {
+        let stream = include_str!("../../tests/fixtures/usage-limit-stream.jsonl");
+        let folded: Value = serde_json::from_slice(&fold_stream(stream.as_bytes())).unwrap();
+        assert_eq!(folded["type"], "result");
+        assert_eq!(folded["is_error"], true);
+        // The text says when in words, never as an epoch.
+        let text = folded["result"].as_str().unwrap();
+        assert!(text.starts_with("You've hit your"), "{text}");
+        assert!(!text.contains('|'), "{text}");
+        let err = anyhow::Error::new(ClaudeFailed(text.to_string(), Some(folded)));
+        let limit = usage_limit(&err).expect("a 429 is a usage limit");
+        // 2026-11-30 15:00:00 UTC, the rejected window's `resetsAt` ("resets 3pm (UTC)" in the text).
+        assert_eq!(limit.resets_at, Some(1_796_050_800_000));
+    }
+
+    #[test]
+    fn only_a_rejected_window_says_when_a_limit_resets() {
+        let window = |status: &str| serde_json::json!({"rate_limit_info": {"status": status, "resetsAt": 1_796_050_800u64}});
+        assert_eq!(
+            reset_time(Some(&window("rejected")), ""),
+            Some(1_796_050_800_000)
+        );
+        // A window that still allows requests is not the limit that stopped the step.
+        assert_eq!(reset_time(Some(&window("allowed_warning")), ""), None);
+        // A `resets_at` field of the result's own comes first.
+        let mut both = window("rejected");
+        both["resets_at"] = serde_json::json!(1_795_804_200u64);
+        assert_eq!(reset_time(Some(&both), ""), Some(1_795_804_200_000));
     }
 
     #[test]
