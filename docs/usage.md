@@ -90,3 +90,7 @@ The record comes from the event log alone. Per round it lists each step's role a
 changed, each reviewer's verdict, the findings and whether the next round settled them, and each step's cost, tokens and
 time. It ends with the totals per role and model. Here a step whose cost or tokens are missing counts as not recorded
 and adds nothing.
+
+`paja usage` counts finished rounds. While a round runs, `paja pool status` and Paja Desk's lanes and `Spend:` also
+count what its agents spent so far, updated every 30 seconds: the tokens as they come, and each agent's cost once it
+finishes, so the cost shows a `+` until then.
