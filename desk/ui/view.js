@@ -450,7 +450,7 @@ function modelChanges(models, entered) {
 
 // The board's columns, in the order work moves, from `pool_board`: each `{ key, title, count,
 // hot, cards }`. Done counts every landed item, though it holds only the newest; needs you is hot
-// while it holds any.
+// while it holds any. `closed` is needs you's escalated items whose issue closed: not counted.
 const COLUMNS = [
   ["backlog", "backlog"],
   ["ready", "ready"],
@@ -462,7 +462,8 @@ function boardColumns(board) {
   return COLUMNS.map(([key, title]) => {
     const cards = board?.[key] || [];
     const count = key === "done" ? board?.done_total ?? cards.length : cards.length;
-    return { key, title, count, hot: key === "needs_you" && count > 0, cards };
+    const closed = key === "needs_you" ? board?.needs_you_closed || [] : [];
+    return { key, title, count, hot: key === "needs_you" && count > 0, cards, closed };
   });
 }
 

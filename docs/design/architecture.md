@@ -397,7 +397,8 @@ name is the one Paja gives that repository's environment of that kind. `run.chec
 repository on a card in the column of its state, replayed from the log with the pool rebuilt as `pool::status` does:
 `backlog` (open queued items held back by something other than a lane, with `blocked` saying what, from the waiting
 item's `why`, and items set `waiting`), `ready` (waiting only for a free lane, or for a pool to run them), `needs_you`
-(open escalated items), `running` (active items and those on a lane, by lane, with `lane` and `stage`: the lane's
+(open escalated items, with `needs_you_closed` holding those whose issue was closed, which Desk folds under the column
+and doesn't count), `running` (active items and those on a lane, by lane, with `lane` and `stage`: the lane's
 stage, or `fix` for its fix step, else the stage in progress) and `done` (landed items, newest landing first, the
 latest 30, with `done_total` counting them all). A card has `number`, `title`, `url`, `cost_usd` and `tokens` (the
 item's `usage`, every run), `started_ms` (its first `run.started`), `landed_ms`, `took_ms` (from one to the other) and
@@ -1113,15 +1114,15 @@ next boxes), **Runs / history** and **Events**; **Repositories** and **Settings*
   `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
-  admitted for under it, or, for a failed plan, `files unknown, runs alone`), part (the factory part holding it), doing (what it goes through, in plain words: `builder
-  writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the
-  reviewers' verdicts while in review, one mark each), step and active (clocks for the step and the lane), tokens and
-  cost, and a `−` that removes a lane. The lane holding the turn to land and those waiting for it say `merging`. An idle
-  lane, and every lane while the pool is stopped, says `idle`. Under the rows `+ add lane` adds one; both call
-  `pool_lanes` with one more or less (a running pool reads it on its next tick, a stopped one starts with it); busy
-  lanes beyond the count finish their item first, and the box says the pool is shrinking by that many (the core closes
-  whichever lane frees first, so no row is named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a
-  row opens the item's card detail.
+  admitted for under it, or, for a failed plan, `files unknown, runs alone`), part (the factory part holding it), doing
+  (what it goes through, in plain words: `builder writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`),
+  round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in review, one mark each), step and active
+  (clocks for the step and the lane), tokens and cost, and a `−` that removes a lane. The lane holding the turn to land
+  and those waiting for it say `merging`. An idle lane, and every lane while the pool is stopped, says `idle`. Under the
+  rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a running pool reads it on its next tick, a
+  stopped one starts with it); busy lanes beyond the count finish their item first, and the box says the pool is
+  shrinking by that many (the core closes whichever lane frees first, so no row is named). The core's refusal (0 to 32
+  lanes) shows under the bar. Clicking a row opens the item's card detail.
 - **Next**, in the factory view, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with
   their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
   what they wait for (from `pool status`; they never show under needs you).
@@ -1129,7 +1130,8 @@ next boxes), **Runs / history** and **Events**; **Repositories** and **Settings*
   (what the item is, what happened, the decision, and the options, each with a Choose button that sends it as the
   answer and the recommended one marked with why), the raw question behind `show the raw question`, the talk with
   Mestari, and the answer box for an answer of the person's own (the text survives refreshes); an item with no brief
-  shows its full question. Nothing the person needs to read is cut. After an answer the card stays open and shows the
+  shows its full question. Escalated items whose issue is closed sit in a folded `closed issues` group under the needs
+  you column and open the same way (they aren't counted as needing the person). Nothing the person needs to read is cut. After an answer the card stays open and shows the
   item back in the queue.
 - **Events**, the events view, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
   events, newest at the bottom, with time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends

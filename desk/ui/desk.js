@@ -31,7 +31,7 @@ function el(tag, props = {}, children = []) {
 
 // What Desk holds: the picked repository, the open view, the card whose detail is open, whether
 // the done column is open, and the last read of the core.
-const ui = { repo: null, view: "board", card: null, doneOpen: true };
+const ui = { repo: null, view: "board", card: null, doneOpen: true, closedOpen: false };
 let data = { repos: [], items: [], status: null, board: null, events: [] };
 
 // ---- Errors -----------------------------------------------------------------------------------
@@ -484,6 +484,14 @@ function renderBoard() {
     } else {
       body = cards.length ? cards : [el("p", { className: "muted" }, "Empty.")];
     }
+    if (col.closed.length) {
+      const group = el("details", {}, [el("summary", {}, `closed issues (${col.closed.length})`), ...col.closed.map((c) => boardCard(c, col.key))]);
+      group.open = ui.closedOpen;
+      group.addEventListener("toggle", () => {
+        ui.closedOpen = group.open;
+      });
+      body = [...body, group];
+    }
     const title = el("h2", { className: "box-title" }, [col.title, el("span", { className: col.hot ? "count hot" : "count" }, `[${col.count}]`)]);
     return el("section", { className: col.hot ? "box column hot" : "box column" }, [title, el("div", { className: "box-body" }, body)]);
   }));
@@ -818,7 +826,7 @@ function renderDetail(force) {
   const parts = [
     el("div", { className: "line" }, [close, tagLink(number, item?.url), el("strong", { className: "grow" }, item ? item.title : "")]),
   ];
-  const card = V.boardColumns(data.board).flatMap((c) => c.cards).find((c) => c.number === number);
+  const card = V.boardColumns(data.board).flatMap((c) => [...c.cards, ...c.closed]).find((c) => c.number === number);
   if (card) parts.push(stageBar(card));
   if (item?.status === "escalated") parts.push(...heldParts(item));
   parts.push(el("h3", {}, "Run"), ...runPanel(number));

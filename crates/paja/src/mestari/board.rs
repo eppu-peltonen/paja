@@ -40,6 +40,9 @@ pub struct Board {
     pub ready: Vec<Card>,
     /// Open items Mestari escalated: they wait on the person's answer.
     pub needs_you: Vec<Card>,
+    /// Escalated items whose issue was closed: their question can still be read, and no run
+    /// takes them. Shown folded under the needs you column; not counted as needing the person.
+    pub needs_you_closed: Vec<Card>,
     /// Items a run is working on (or was, when it stopped without putting them back).
     pub running: Vec<Card>,
     /// The latest landed items, newest first, at most [`DONE_SHOWN`].
@@ -219,6 +222,11 @@ pub fn from_events(
         .filter(|i| i.open && i.status == Status::Escalated)
         .map(&card)
         .collect();
+    let needs_you_closed = items
+        .iter()
+        .filter(|i| !i.open && i.status == Status::Escalated)
+        .map(&card)
+        .collect();
 
     let item_of = |number: u64| items.iter().find(|i| i.number == number);
     let (mut ready, mut backlog) = (Vec::new(), Vec::new());
@@ -249,6 +257,7 @@ pub fn from_events(
         backlog,
         ready,
         needs_you,
+        needs_you_closed,
         running,
         done,
         done_total,
@@ -837,6 +846,8 @@ mod tests {
         assert_eq!(numbers(&board.backlog), [2]);
         assert_eq!(board.backlog[0].blocked.as_deref(), Some("waits on #1"));
         assert_eq!(numbers(&board.needs_you), [3]);
+        // Closed, but its question can still be read.
+        assert_eq!(numbers(&board.needs_you_closed), [7]);
         assert_eq!(numbers(&board.running), [4]);
         assert_eq!(numbers(&board.done), [6, 5]);
         assert_eq!(board.done_total, 2);

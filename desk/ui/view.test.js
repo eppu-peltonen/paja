@@ -383,6 +383,7 @@ const BOARD = {
   backlog: [{ number: 2 }],
   ready: [{ number: 3 }, { number: 4 }],
   needs_you: [{ number: 5 }],
+  needs_you_closed: [{ number: 8 }],
   running: [{ number: 6 }],
   done: [{ number: 7 }],
   done_total: 40,
@@ -395,6 +396,8 @@ test("the board has five columns in the order work moves, needs you hot while it
   assert.deepEqual(cols.map((c) => c.title), ["backlog", "ready", "needs you", "running", "done"]);
   assert.deepEqual(cols.map((c) => c.count), [1, 2, 1, 1, 40]);
   assert.deepEqual(cols.map((c) => c.hot), [false, false, true, false, false]);
+  assert.deepEqual(cols[2].closed.map((c) => c.number), [8]);
+  assert.deepEqual(cols[0].closed, []);
   assert.equal(v.boardColumns({ needs_you: [] })[2].hot, false);
   assert.deepEqual(v.boardColumns(null).map((c) => c.count), [0, 0, 0, 0, 0]);
 });
