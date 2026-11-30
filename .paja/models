@@ -21,12 +21,11 @@ triage sonnet
 # plan (the pool's planner, listing the files an item will touch) reads code to predict where
 # a change lands; a wrong guess puts two lanes on the same files.
 plan sonnet
-# init (`paja init`'s agent, which reads a repository to find its stacks and checks) needs a
-# capable model; with no line it runs on the account's default.
-init sonnet
-# arbiter (settles an escalation an agent can decide) stands in for the person, so it runs on
-# the strongest model; it runs rarely.
-arbiter fable
+# init (`paja init`'s agent, which reads a repository to find its stacks and checks) decides
+# least: it runs once per repository, and Paja keeps only what the default branch's files back up.
+init haiku
+# arbiter (settles an escalation an agent can decide) stands in for the person.
+arbiter opus
 # The most turns one session of a role may take: `max-turns <role> <turns>`. A role with no
 # line gets 80 (build, fix) or 30 (the reviews); no session runs uncapped.
 max-turns build 80
