@@ -13,8 +13,7 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    # A test that hangs fails the job instead of holding it for hours; a Windows run takes
-    # about 20 minutes.
+    # A test that hangs fails the job instead of holding it for hours.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +23,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - if: runner.os != 'Windows'
+        run: cargo test
+      # The tests start tens of thousands of gits, and Git for Windows' `cmd\git.exe` is a
+      # launcher that starts `mingw64\bin\git.exe` in turn: two process starts for each. Only
+      # the tests get the real one first, after the build, which still finds the tools it did.
+      - if: runner.os == 'Windows'
+        run: |
+          cargo test --no-run
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$env:ProgramFiles\Git\mingw64\bin;$env:PATH"
+          Write-Output "git: $((Get-Command git).Source)"
+          cargo test
 
   desk:
     # Paja Desk needs a webview to build: WebView2 on Windows, WebKitGTK on Linux. It isn't a
