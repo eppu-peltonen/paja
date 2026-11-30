@@ -111,7 +111,8 @@ returns `answer` or `escalate`.
   item that keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when
   the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or anything
   under `.github/workflows/`, or when the escalation or the answer may weaken a check. The arbiter's own
-  `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`. Word and path rules back it up:
+  `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`. Word
+  and path rules back it up:
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
     and the summaries are written by reviewers, who are asked whether a change weakens a check, so one kind of
