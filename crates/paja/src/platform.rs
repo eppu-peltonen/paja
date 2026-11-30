@@ -707,7 +707,8 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// A command for `program`, made the way every program the core starts is: without a console
 /// window of its own when the caller is windowed ([`set_windowed`]), as Paja Desk is. Desk runs
 /// the core in its own process, so a console program started with a bare `Command::new` opens
-/// a console window on Windows; a test keeps `Command::new` out of the rest of the core.
+/// a console window on Windows; `clippy.toml`'s `disallowed-methods` keeps `Command::new` out
+/// of the rest of the core and Desk.
 pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     #[allow(clippy::disallowed_methods)] // The one place the core makes a command.
     let mut cmd = Command::new(program);

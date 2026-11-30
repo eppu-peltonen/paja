@@ -1,6 +1,6 @@
 # Every program Paja starts is made with `paja::platform::command`, which opens no console
 # window when the caller is Paja Desk; a bare `Command::new` from Desk's process opens one on
-# Windows. Tests, the smoke test and its fake tool may use it.
+# Windows. Tests, the smoke test, its fake tool and the build script may use it.
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "use `platform::command`, which keeps Paja Desk from opening a console window on Windows" },
 ]
