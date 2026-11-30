@@ -28,8 +28,9 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
 - **Lanes.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.
 
 Paja's own `.paja/models` is the default to compare with: build and fix on sonnet, the first review on opus, the
-re-review and the second review on sonnet with medium effort. For a smaller plan, copy
-[`usage-models.example`](./usage-models.example) to `.paja/models` on your default branch. It moves fix, the
+re-review and the second review on sonnet with medium effort, holding builds and claims at 90% of the session window
+and 95% of a weekly one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models`
+on your default branch. It moves fix, the
 re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn caps and starts no build once 80% of the
 session window or 90% of a weekly window is used. Expect cheaper items that sometimes need more rounds; if it does,
 raise the caps.
