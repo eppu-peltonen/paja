@@ -33,6 +33,43 @@ function el(tag, props = {}, children = []) {
 const ui = { repo: null, tab: "held", held: null, run: null, closedOpen: false };
 let data = { repos: [], items: [], status: null, events: [] };
 
+// ---- Busy buttons -----------------------------------------------------------------------------
+
+// A button that calls the core is disabled and says what it is doing until the call comes back
+// (`V.busy`). A refresh draws some buttons again while their call runs (lanes, answers,
+// repositories): those carry a key, and `working` holds the busy label each key's copies show.
+const working = new Map();
+
+// Mark a drawn `button` as the one for `key`; a copy drawn while its call runs shows it busy.
+function busyKey(button, key) {
+  button.dataset.busy = key;
+  button.dataset.idle = button.textContent;
+  if (working.has(key)) {
+    button.disabled = true;
+    button.textContent = working.get(key);
+  }
+  return button;
+}
+
+// `V.busy` for a keyed button: a second click on any copy does nothing, and every copy drawn
+// meanwhile gets its idle label back with the button that was clicked.
+async function busyKeyed(button, label, call) {
+  const key = button.dataset.busy;
+  if (working.has(key)) return undefined;
+  working.set(key, label);
+  try {
+    return await V.busy(button, label, call);
+  } finally {
+    working.delete(key);
+    for (const b of document.querySelectorAll("button[data-busy]")) {
+      if (b !== button && b.dataset.busy === key) {
+        b.disabled = false;
+        b.textContent = b.dataset.idle;
+      }
+    }
+  }
+}
+
 // ---- Errors -----------------------------------------------------------------------------------
 
 // One line under the bar: the core's text. A refresh's error goes with the next good refresh; an
@@ -240,27 +277,25 @@ byId("start").addEventListener("click", async () => {
     showError("The pool has 0 lanes: add a lane with + add lane (or the + key), then Start.");
     return;
   }
-  const result = await invoke("run_start", { repo: ui.repo, every: true, workers: lanes }).catch((err) => ({ error: String(err) }));
-  settle(result);
+  const result = await V.busy(byId("start"), "Starting…", () =>
+    invoke("run_start", { repo: ui.repo, every: true, workers: lanes }).catch((err) => ({ error: String(err) })));
+  if (result !== undefined) settle(result);
 });
 
 for (const [id, now] of [["stop", false], ["stop-now", true]]) {
   byId(id).addEventListener("click", async () => {
-    const result = await invoke("run_stop", { repo: ui.repo, now }).catch((err) => ({ error: String(err) }));
-    settle(result);
+    const result = await V.busy(byId(id), "Stopping…", () =>
+      invoke("run_stop", { repo: ui.repo, now }).catch((err) => ({ error: String(err) })));
+    if (result !== undefined) settle(result);
   });
 }
 
 // The usage window may have been reset early: ask Claude Code now. A window under its limit
 // releases the pause, and the pool goes on at its next tick.
 byId("check-usage").addEventListener("click", async () => {
-  const button = byId("check-usage");
-  button.disabled = true;
-  button.textContent = "Checking…";
-  const result = await invoke("pool_check_usage", { repo: ui.repo }).catch((err) => ({ error: String(err) }));
-  button.disabled = false;
-  button.textContent = "Check usage now";
-  settle(result);
+  const result = await V.busy(byId("check-usage"), "Checking…", () =>
+    invoke("pool_check_usage", { repo: ui.repo }).catch((err) => ({ error: String(err) })));
+  if (result !== undefined) settle(result);
 });
 
 // An action's reply: its error on the line under the bar, else the error goes; then read again.
@@ -348,10 +383,11 @@ function clock(since) {
 const LANE_COLUMNS = ["item", "title", "part", "doing", "round", "review", "step", "active", "tokens", "cost", ""];
 
 function laneRow(card) {
-  const minus = el("button", { type: "button", className: "minus", title: "Remove a lane" }, "−");
+  const minus = busyKey(el("button", { type: "button", className: "minus", title: "Remove a lane" }, "−"), "lanes-remove");
+  minus.disabled = working.has("lanes-add") || working.has("lanes-remove");
   minus.addEventListener("click", (event) => {
     event.stopPropagation();
-    changeLanes(-1);
+    changeLanes(-1, minus);
   });
   if (card.kind === "idle") {
     return el("tr", { className: "idle" }, [
@@ -398,8 +434,9 @@ function renderLanes() {
   const cards = V.laneCards(data.status);
   const busy = cards.filter((c) => c.kind === "busy");
   title.textContent = `lanes[${busy.length}/${cards.length}] + merging[${busy.filter((c) => c.merging).length}]`;
-  const add = el("button", { type: "button", className: "quiet add-lane", title: "Add a lane (+)" }, "+ add lane");
-  add.addEventListener("click", () => changeLanes(1));
+  const add = busyKey(el("button", { type: "button", className: "quiet add-lane", title: "Add a lane (+)" }, "+ add lane"), "lanes-add");
+  add.disabled = working.has("lanes-add") || working.has("lanes-remove");
+  add.addEventListener("click", () => changeLanes(1, add));
   // The core lets every busy lane finish and closes whichever frees first, so the note is the
   // pool's, not a row's.
   const shrink = V.shrinkBy(data.status);
@@ -415,17 +452,21 @@ function renderLanes() {
 
 // Add or remove a lane: the lane count the pool keeps, one more or less. A running pool picks it
 // up on its next tick, a stopped one starts with it. The core's refusal is shown as it comes.
-async function changeLanes(delta) {
-  if (!data.status) return;
+// The lane buttons are busy meanwhile, and a second click or `+` does nothing.
+async function changeLanes(delta, button) {
+  if (!data.status || !button || working.has("lanes-add") || working.has("lanes-remove")) return;
   const target = data.status.target ?? 1;
   const next = V.lanesAfter(target, delta) ?? target + delta;
   if (next < 0) {
     showError(`error: a pool runs 0 to ${V.MAX_LANES} lanes; there is no lane left to remove`);
     return;
   }
-  const result = await invoke("pool_lanes", { repo: ui.repo, lanes: next }).catch((err) => ({ error: String(err) }));
+  const result = await busyKeyed(button, delta > 0 ? "Adding…" : "Removing…", () =>
+    invoke("pool_lanes", { repo: ui.repo, lanes: next }).catch((err) => ({ error: String(err) })));
+  if (result === undefined) return;
   if (result && !result.error && data.status) data.status.target = result.lanes;
   settle(result);
+  // Drawn after the call is over, so no lane button is left busy.
   if (data.status) renderLanes();
 }
 
@@ -592,7 +633,8 @@ function talkBox(item) {
         const use = el("button", { type: "button", className: "answers" }, "Use this answer");
         use.dataset.key = key;
         use.disabled = answering.has(key);
-        use.addEventListener("click", () => sendAnswer(item, t.answer));
+        busyKey(use, `answer ${key} ${t.answer}`);
+        use.addEventListener("click", () => busyKeyed(use, "Sending…", () => sendAnswer(item, t.answer)));
         row.push(el("div", { className: "line offered" }, [el("span", { className: "grow" }, ["Answer: ", t.answer]), use]));
       }
       return el("li", {}, row);
@@ -643,7 +685,8 @@ function optionRow(item, option, why) {
   const choose = el("button", { type: "button", className: "answers" }, "Choose");
   choose.dataset.key = `${item.repo}#${item.number}`;
   choose.disabled = answering.has(`${item.repo}#${item.number}`);
-  choose.addEventListener("click", () => sendAnswer(item, option.text));
+  busyKey(choose, `answer ${choose.dataset.key} ${option.text}`);
+  choose.addEventListener("click", () => busyKeyed(choose, "Sending…", () => sendAnswer(item, option.text)));
   const text = [el("span", { className: "grow" }, option.text)];
   if (option.recommended) {
     text.push(el("span", { className: "recommended" }, why ? `recommended: ${why}` : "recommended"));
@@ -689,12 +732,13 @@ function answerForm(item) {
   const send = el("button", { type: "button", className: "answers" }, "Send answer");
   send.dataset.key = key;
   send.disabled = answering.has(key);
+  busyKey(send, `answer ${key} form`);
   send.addEventListener("click", () => {
     if (!text.value.trim()) {
       notice(`${key}: write an answer first.`);
       return;
     }
-    sendAnswer(item, text.value);
+    busyKeyed(send, "Sending…", () => sendAnswer(item, text.value));
   });
   return el("div", { className: "answer" }, [
     text,
@@ -884,6 +928,7 @@ byId("file-back").addEventListener("click", () => showFiling("edit"));
 // "Write spec": Claude turns the words in the form into a spec issue, which replaces them for
 // the person to edit. Nothing is filed until they review it and press "File issue".
 byId("file-draft").addEventListener("click", async () => {
+  if (drafting) return;
   const result = byId("file-result");
   // A spec still in the form is written again from the person's words quoted at its end, as
   // they stand now, so an edit to those words counts and the spec isn't quoted inside itself.
@@ -897,7 +942,7 @@ byId("file-draft").addEventListener("click", async () => {
     return;
   }
   // The form is locked while Claude writes, so the draft never overwrites words typed meanwhile.
-  const locked = ["file-draft", "file-review", "file-cancel", "file-repo", "file-title", "file-body"];
+  const locked = ["file-review", "file-cancel", "file-repo", "file-title", "file-body"];
   for (const id of locked) byId(id).disabled = true;
   drafting = true;
   const repo = byId("file-repo").value;
@@ -906,9 +951,8 @@ byId("file-draft").addEventListener("click", async () => {
     ? "Writing the spec again from your words under \"Asked for as\"; edits to the spec above them are replaced. This takes a minute or two."
     : "Writing the spec: Claude is reading the repository, which takes a minute or two.";
   result.hidden = false;
-  const drafted = await invoke("work_draft", { repo, text }).catch((err) => ({
-    error: String(err),
-  }));
+  const drafted = await V.busy(byId("file-draft"), "Writing…", () =>
+    invoke("work_draft", { repo, text }).catch((err) => ({ error: String(err) })));
   for (const id of locked) byId(id).disabled = false;
   drafting = false;
   if (drafted && !drafted.error && byId("file-repo").value !== repo) {
@@ -929,13 +973,13 @@ byId("file-draft").addEventListener("click", async () => {
 byId("file-send").addEventListener("click", async () => {
   const send = byId("file-send");
   const result = byId("file-result");
-  send.disabled = true;
-  const filed = await invoke("work_file", {
-    repo: byId("file-repo").value,
-    title: byId("file-title").value,
-    body: byId("file-body").value,
-  }).catch((err) => ({ error: String(err) }));
-  send.disabled = false;
+  const filed = await V.busy(send, "Filing…", () =>
+    invoke("work_file", {
+      repo: byId("file-repo").value,
+      title: byId("file-title").value,
+      body: byId("file-body").value,
+    }).catch((err) => ({ error: String(err) })));
+  if (filed === undefined) return;
   result.hidden = false;
   if (filed && filed.error) {
     // The text stays in the form, to fix and send again.
@@ -971,12 +1015,12 @@ const repoNotes = new Map();
 
 function repoRow(repo) {
   const buttons = [];
-  const act = (label, call, quiet) => {
-    const button = el("button", { type: "button", className: quiet ? "quiet" : "" }, label);
+  // Each button is drawn again by every refresh while the dialog is open; its key keeps a copy busy.
+  const act = (label, doing, call, quiet) => {
+    const button = busyKey(el("button", { type: "button", className: quiet ? "quiet" : "" }, label), `repo ${repo.repo} ${label}`);
     button.addEventListener("click", async () => {
-      button.disabled = true;
-      const result = await call().catch((err) => ({ error: String(err) }));
-      button.disabled = false;
+      const result = await busyKeyed(button, doing, () => call().catch((err) => ({ error: String(err) })));
+      if (result === undefined) return;
       if (result && result.error) repoNotes.set(repo.repo, `error: ${result.error}`);
       else if (result && result.checks) repoNotes.set(repo.repo, checkText(result));
       else repoNotes.delete(repo.repo);
@@ -986,13 +1030,13 @@ function repoRow(repo) {
   };
   const runs = repo.runs || {};
   if (runs.desk) {
-    act("Stop after this step", () => invoke("run_stop", { repo: repo.repo, now: false }));
-    act("Stop now", () => invoke("run_stop", { repo: repo.repo, now: true }), true);
+    act("Stop after this step", "Stopping…", () => invoke("run_stop", { repo: repo.repo, now: false }));
+    act("Stop now", "Stopping…", () => invoke("run_stop", { repo: repo.repo, now: true }), true);
   } else if (!runs.terminal && repo.checkout) {
-    act("Run one item", () => invoke("run_start", { repo: repo.repo, every: false }));
-    act("Keep running", () => invoke("run_start", { repo: repo.repo, every: true }));
+    act("Run one item", "Starting…", () => invoke("run_start", { repo: repo.repo, every: false }));
+    act("Keep running", "Starting…", () => invoke("run_start", { repo: repo.repo, every: true }));
   }
-  if (repo.checkout) act("Check", () => invoke("repo_check", { repo: repo.repo }), true);
+  if (repo.checkout) act("Check", "Checking…", () => invoke("repo_check", { repo: repo.repo }), true);
   const children = [
     el("div", { className: "row" }, [el("strong", {}, repo.repo), el("span", { className: "muted" }, repo.checkout ?? "checkout unknown: add it below")]),
     ...(repo.checkout_error ? [el("div", { className: "muted" }, "not confirmed with gh: " + repo.checkout_error)] : []),
@@ -1024,7 +1068,9 @@ byId("repo-add").addEventListener("click", async () => {
   const path = byId("repo-path").value.trim();
   const out = byId("repo-result");
   if (!path) return;
-  const result = await invoke("repo_add", { path }).catch((err) => ({ error: String(err) }));
+  const result = await V.busy(byId("repo-add"), "Adding…", () =>
+    invoke("repo_add", { path }).catch((err) => ({ error: String(err) })));
+  if (result === undefined) return;
   out.hidden = false;
   out.className = result && result.error ? "error" : "muted";
   out.textContent = result && result.error ? `error: ${result.error}` : `Added; ${(result.imported || []).length} new items.`;
@@ -1144,6 +1190,8 @@ byId("show-settings").addEventListener("click", () => openSettings().catch(showE
 byId("settings-cancel").addEventListener("click", () => byId("settings").close());
 byId("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  // Enter in a field submits too: a save on its way is not sent twice.
+  if (byId("settings-save").disabled) return;
   const entered = {};
   for (const input of byId("settings-fields").querySelectorAll("[data-key]")) entered[input.dataset.key] = input.value;
   const bad = V.badNumbers(settingsShown, entered);
@@ -1168,34 +1216,36 @@ byId("settings-form").addEventListener("submit", async (event) => {
     return;
   }
   // One at a time: a value Paja refuses stops there, with its reason, and the rest stay as typed.
-  for (const change of changes) {
-    const report = await invoke("settings_set", change).catch((err) => ({ error: String(err) }));
-    if (report.error) {
-      settingsResult(`error: ${report.error}`, true);
-      return;
+  await V.busy(byId("settings-save"), "Saving…", async () => {
+    for (const change of changes) {
+      const report = await invoke("settings_set", change).catch((err) => ({ error: String(err) }));
+      if (report.error) {
+        settingsResult(`error: ${report.error}`, true);
+        return;
+      }
+      settingsShown = report;
     }
-    settingsShown = report;
-  }
-  for (const change of modelChanges) {
-    const report = await invoke("models_set", { repo: modelsShown.repo, ...change }).catch((err) => ({ error: String(err) }));
-    if (report.error) {
-      settingsResult(`error: ${report.error}`, true);
-      return;
+    for (const change of modelChanges) {
+      const report = await invoke("models_set", { repo: modelsShown.repo, ...change }).catch((err) => ({ error: String(err) }));
+      if (report.error) {
+        settingsResult(`error: ${report.error}`, true);
+        return;
+      }
+      modelsShown = report;
     }
-    modelsShown = report;
-  }
-  renderSettings(settingsShown);
-  if (modelChanges.length) {
-    // The factory strip's Kaava line names each role's model: read it again.
-    kaava.at = 0;
-    kaava.staleAt = Date.now();
-    refreshKaava();
-    await loadModels();
-  }
-  settingsResult(
-    "Saved. A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
-    false,
-  );
+    renderSettings(settingsShown);
+    if (modelChanges.length) {
+      // The factory strip's Kaava line names each role's model: read it again.
+      kaava.at = 0;
+      kaava.staleAt = Date.now();
+      refreshKaava();
+      await loadModels();
+    }
+    settingsResult(
+      "Saved. A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
+      false,
+    );
+  });
 });
 
 // Closing while Desk's runs are going asks what happens to them.
@@ -1233,7 +1283,7 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === "s") {
     event.preventDefault();
     openSettings().catch(showError);
-  } else if (event.key === "+") changeLanes(1);
+  } else if (event.key === "+") changeLanes(1, document.querySelector(".add-lane"));
   else if (event.key === "y") showHeld();
 });
 
