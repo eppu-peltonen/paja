@@ -1940,13 +1940,14 @@ mod tests {
         let owner = owner_config(dir.path()).unwrap();
         assert_eq!(owner.hooks_path.as_deref(), Some("two"));
         assert_eq!(owner.attributes_file.as_deref(), Some("attrs"));
-        assert_eq!(owner.includes.len(), 1, "{:?}", owner.includes);
-        assert_eq!(owner.includes[0].1, "extra.cfg");
-        assert!(
-            owner.includes[0].0.ends_with("config"),
-            "{:?}",
-            owner.includes
-        );
+        // Only the repository's own: the machine's global configuration may have includes too.
+        let own: Vec<_> = owner
+            .includes
+            .iter()
+            .filter(|(origin, _)| origin.ends_with(".git/config"))
+            .collect();
+        assert_eq!(own.len(), 1, "{:?}", owner.includes);
+        assert_eq!(own[0].1, "extra.cfg");
     }
 
     #[test]
@@ -2453,29 +2454,47 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn guard_fails_closed_on_a_hooks_path_or_attributes_file_git_cannot_expand() {
-        for key in ["core.hooksPath", "core.attributesFile"] {
+        for (section, name) in [("core", "hooksPath"), ("core", "attributesFile")] {
             let tmp = tempfile::tempdir().unwrap();
             let repo = tmp.path().join("repo");
+            let worktree = tmp.path().join("wt");
             std::fs::create_dir_all(&repo).unwrap();
-            for args in [
-                &["init", "-q"][..],
-                &["config", key, "~no-such-user-for-paja/x"][..],
-            ] {
+            let git = |args: &[&str]| {
                 let out = Command::new("git")
                     .arg("-C")
                     .arg(&repo)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
                     .args(args)
                     .output()
                     .unwrap();
                 assert!(out.status.success(), "git {args:?}: {}", tail(&out));
-            }
-            let err = GitGuard::new(&repo)
+            };
+            git(&["init", "-q", "-b", "main"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "c"]);
+            git(&[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                worktree.to_str().unwrap(),
+            ]);
+            // Only the main checkout, on `main`, reads it: the worktree's own git, and so the
+            // guard's first `rev-parse` there, never does.
+            let included = tmp.path().join("main-only.inc");
+            let entry = format!("[{section}]\n\t{name} = ~no-such-user-for-paja/x\n");
+            std::fs::write(&included, entry).unwrap();
+            git(&[
+                "config",
+                "includeIf.onbranch:main.path",
+                included.to_str().unwrap(),
+            ]);
+            let err = GitGuard::new(&worktree)
                 .err()
-                .unwrap_or_else(|| panic!("a {key} git can't expand"));
-            // git itself refuses it, so the guard fails on its first git there.
+                .unwrap_or_else(|| panic!("a {name} git can't expand"));
             assert!(
-                format!("{err:#}").contains("~no-such-user-for-paja/x"),
-                "{key}: {err:#}"
+                format!("{err:#}").contains("core.hooksPath or core.attributesFile entry"),
+                "{name}: {err:#}"
             );
         }
     }
