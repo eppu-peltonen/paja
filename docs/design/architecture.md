@@ -371,8 +371,9 @@ item ahead; it skips one that overlaps a busy lane's plan, or one admitted in th
 doesn't, recording `pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's
 `error`). Each round records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan
 are recorded as `pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured. The lane is never
-stopped for it; the paths it touched only keep later items off them while it runs. `paja pool status` shows each lane's
-`paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
+stopped for it; the paths it touched only keep other items off them while it runs, and while its item waits to resume on
+its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja pool status` shows each lane's `paths`
+and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and

@@ -401,8 +401,8 @@ impl Pool<'_> {
             plans.remove(number);
         }
         // A waiting item an earlier run left on its branch holds that branch's files too, as it
-        // will once it runs.
-        let plans = waiting_now(&events, self.name, &plans);
+        // will once it runs. Only compared by: what is recorded and stored is its own plan.
+        let held = waiting_now(&events, self.name, &plans);
         let queue: Vec<u64> = next
             .iter()
             .map(|item| item.number)
@@ -426,11 +426,16 @@ impl Pool<'_> {
         let in_flight = self.planners.len() + self.elsewhere.len();
         // At most as many plans at once as there are free lanes to use them.
         let room = free.saturating_sub(in_flight);
-        let (chosen, mut to_plan) = choose(&queue, &plans, &running, &planning, free, room);
+        let (chosen, mut to_plan) = choose(&queue, &held, &running, &planning, free, room);
         if free == 0 {
-            to_plan = plan_ahead(&queue, &plans, &running, &planning, in_flight, target);
+            to_plan = plan_ahead(&queue, &held, &running, &planning, in_flight, target);
         }
-        let chosen: Vec<Plan> = chosen.into_iter().cloned().collect();
+        // Recorded and kept as the item's own plan, so `pool.admitted` and `pool.drift` say what
+        // the planner named; the lane holds its earlier branch's files through `lanes_now`.
+        let chosen: Vec<Plan> = chosen
+            .into_iter()
+            .map(|plan| plans.get(&plan.number).unwrap_or(plan).clone())
+            .collect();
         for number in to_plan {
             if retry.contains(&number) {
                 self.retried.insert(number);
@@ -1099,17 +1104,23 @@ fn lanes_now<'p>(
     repo: &str,
     lanes: impl Iterator<Item = (u64, &'p Plan)>,
 ) -> BTreeMap<u64, Plan> {
+    // One pass over the log: each item's `run.changed` events, in order.
+    let mut changed: BTreeMap<u64, Vec<&Event>> = BTreeMap::new();
+    for e in events
+        .iter()
+        .filter(|e| e.kind == EV_CHANGED && e.data["repo"] == repo)
+    {
+        if let Some(number) = e.data["number"].as_u64() {
+            changed.entry(number).or_default().push(e);
+        }
+    }
     lanes
         .map(|(begun, plan)| {
             let mut plan = plan.clone();
             if plan.source != "failed" {
-                let of_item = |e: &&Event| {
-                    e.kind == EV_CHANGED
-                        && e.data["repo"] == repo
-                        && e.data["number"] == plan.number
-                };
-                let before = events.iter().rev().filter(|e| e.seq <= begun).find(of_item);
-                let since = events.iter().filter(|e| e.seq > begun).filter(of_item);
+                let of_item = changed.get(&plan.number).map_or(&[][..], Vec::as_slice);
+                let before = of_item.iter().rev().find(|e| e.seq <= begun);
+                let since = of_item.iter().filter(|e| e.seq > begun);
                 for path in before
                     .into_iter()
                     .chain(since)
@@ -1569,7 +1580,8 @@ pub struct WaitingItem {
     pub outside: bool,
     /// Whether nothing holds it back but a busy pool (`why` is `no free lane`).
     pub ready: bool,
-    /// The files its plan names, once it has one.
+    /// The files it holds once it has a plan: the ones its plan names, and those of its latest
+    /// `run.changed` from an earlier run whose branch it will resume on, sorted.
     pub paths: Vec<String>,
     /// The item's main folder, as [`LaneStatus::area`].
     pub area: String,
@@ -2053,10 +2065,11 @@ pub fn from_events(
     let waiting: Vec<WaitingItem> = queued
         .into_iter()
         .map(|(item, why)| {
-            let paths = plans
+            let mut paths = plans
                 .get(&item.number)
                 .map(|plan| plan.paths.clone())
                 .unwrap_or_default();
+            paths.sort();
             WaitingItem {
                 number: item.number,
                 title: item.title.clone(),
@@ -3217,6 +3230,41 @@ mod tests {
         let status = from_events(&many, r, true, &items, 0);
         assert_eq!(status.out.len(), 5);
         assert_eq!(status.out[0].number, 17);
+    }
+
+    #[test]
+    fn a_waiting_item_holds_its_earlier_branch_s_files_in_the_status() {
+        let planned = |seq: u64, number: u64, path: &str| {
+            event(
+                seq,
+                EV_POOL_PLANNED,
+                json!({"repo": "acme/app", "number": number, "paths": [path],
+                       "source": "plan", "high_risk": false}),
+            )
+        };
+        let events = vec![
+            // An earlier run of #6 left its branch editing src/c.rs.
+            event(
+                1,
+                EV_CHANGED,
+                json!({"repo": "acme/app", "number": 6, "round": 1, "paths": ["src/c.rs"]}),
+            ),
+            event(2, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 2})),
+            planned(3, 9, "src/c.rs"),
+            planned(4, 6, "z.rs"),
+            lane(5, 1, 9, "starting", None),
+            event(
+                6,
+                EV_POOL_ADMITTED,
+                json!({"repo": "acme/app", "number": 9, "lane": 1, "paths": ["src/c.rs"],
+                       "source": "plan", "high_risk": false}),
+            ),
+            lane(7, 1, 9, "build", Some("build")),
+        ];
+        let status = from_events(&events, "acme/app", true, &[item(6, &[])], 0);
+        let waiting = &status.waiting[0];
+        assert_eq!(waiting.why, "overlaps #9: src/c.rs", "{waiting:?}");
+        assert_eq!(waiting.paths, ["src/c.rs", "z.rs"]);
     }
 
     #[test]
