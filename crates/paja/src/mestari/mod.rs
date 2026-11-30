@@ -2300,9 +2300,13 @@ fn usage_stopped(
     limit: &UsageLimit,
     steps: &mut Vec<StepUsage>,
 ) -> Result<RunReport> {
-    // A reset time already past (a skewed clock, a stale window) says nothing about when to try
-    // again: it counts as none, so a second such stop still parks the item instead of looping.
-    let resets_at = limit.resets_at.filter(|&ms| ms > crate::events::now_ms());
+    // A reset time Claude Code gave that is already past (a skewed clock, a stale window) says
+    // nothing about when to try again: it counts as none, so a second such stop still parks the
+    // item instead of looping. A hold Paja made itself has just checked its time is ahead.
+    let resets_at = match limit.nearly {
+        Some(_) => limit.resets_at,
+        None => limit.resets_at.filter(|&ms| ms > crate::events::now_ms()),
+    };
     let again = resets_at.is_none()
         && limit_without_reset(&home.events().read_all()?, &item.repo, item.number);
     let note = match (resets_at, &limit.nearly) {
