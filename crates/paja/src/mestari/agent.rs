@@ -1414,16 +1414,27 @@ impl GitGuard {
         let main_checkout = common.parent().unwrap_or(&common).to_path_buf();
         // Asked without Paja's own override, which would answer `/dev/null`. Reading the
         // configuration runs no hook.
-        let owner_hooks = Command::new("git")
-            .arg("-C")
-            .arg(worktree)
-            .args(["config", "--path", "core.hooksPath"])
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-            .unwrap_or_default();
-        if !owner_hooks.is_empty() {
+        // Read in the worktree and in the main checkout: a conditional include active in only
+        // one of them can set it there alone.
+        let owner_setting = |key: &str| -> Vec<String> {
+            let mut values = Vec::new();
+            for base in [worktree, main_checkout.as_path()] {
+                let value = Command::new("git")
+                    .arg("-C")
+                    .arg(base)
+                    .args(["config", "--path", key])
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+                    .unwrap_or_default();
+                if !value.is_empty() && !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+            values
+        };
+        for owner_hooks in owner_setting("core.hooksPath") {
             hooks.push(main_checkout.join(owner_hooks));
         }
         // The owner's global configuration, which Mestari's own git reads.
@@ -1550,16 +1561,7 @@ impl GitGuard {
         }
         // A global attributes file the owner chose, wherever it is. After the includes, so one
         // that names an included configuration file is refused too.
-        let attributes = Command::new("git")
-            .arg("-C")
-            .arg(worktree)
-            .args(["config", "--path", "core.attributesFile"])
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-            .unwrap_or_default();
-        if !attributes.is_empty() {
+        for attributes in owner_setting("core.attributesFile") {
             // Mestari's own git reads a relative one here, gh's in the main checkout.
             // The directory resolved, the name as written: a symlink a branch committed at the
             // name doesn't make the owner's setting name the configuration.
@@ -2216,6 +2218,60 @@ mod tests {
                 expected.display()
             );
         }
+    }
+
+    #[test]
+    fn guard_watches_hooks_and_attributes_an_include_sets_only_in_the_main_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&main)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", tail(&out));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.name=paja",
+            "-c",
+            "user.email=paja@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ]);
+        let worktree = tmp.path().join("work");
+        run(&["worktree", "add", "-q", worktree.to_str().unwrap()]);
+        let branch = run(&["branch", "--show-current"]);
+        let (hooks, attrs) = (
+            tmp.path().join("owner-hooks"),
+            tmp.path().join("owner-attrs"),
+        );
+        std::fs::write(
+            main.join(".git/onlymain"),
+            format!(
+                "[core]\n\thooksPath = {}\n\tattributesFile = {}\n",
+                hooks.display(),
+                attrs.display()
+            ),
+        )
+        .unwrap();
+        run(&[
+            "config",
+            &format!("includeIf.onbranch:{branch}.path"),
+            "onlymain",
+        ]);
+        let guard = GitGuard::new(&worktree).unwrap();
+        assert!(guard.hooks.contains(&hooks), "{:?}", guard.hooks);
+        assert!(guard.files.contains(&attrs), "{:?}", guard.files);
+        assert!(guard.raw.contains(&attrs), "{:?}", guard.raw);
     }
 
     #[test]

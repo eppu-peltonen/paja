@@ -21,7 +21,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   --tamper-checked` does before it runs. It says `was_locked: false`, and records nothing, when no stop held the
   repository.
 - GitGuard also lists git's configuration files and includes from the main checkout, so an include that is active only
-  there (`includeIf.onbranch:main`) and the files it includes are watched too.
+  there (`includeIf.onbranch:main`), the files it includes, and the hooks directory and attributes file it sets are
+  watched too.
 - `evals/grep-ignores.py` checks, with real Claude Code, that its `Grep` skips what git ignores and reads
   `RIPGREP_CONFIG_PATH`, which the deny-list hook's Grep skip relies on.
 

@@ -806,16 +806,16 @@ leaving out `branch.*`, which ordinary git work writes; every other file byte fo
 after each agent run, and a copy that changed counts as a run the hook never saw. Each phase takes its own snapshot, so
 a change made between phases (by a process the code left running, say) is not caught. The files git reads configuration
 from, and the includes they name, are listed from the worktree, where Mestari's git runs, and from the main checkout,
-where gh runs git, since a conditional include (`includeIf.onbranch:`, `gitdir:`) can be active in only one of them;
-each include is watched against the directory of the file that names it, as git reads it. An attributes file
-(`core.attributesFile`) that is a configuration file the guard watches is refused, since ordinary git work writes
-`branch.*` entries there. A file reached by two spellings is watched under both, since a symlink between them could be
-swapped for a file later. The guardrail's limit stays: code that runs as the owner can still change things none of these
-checks look at, and only the sandbox closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo
-fmt` without `--check` and no git command that changes the branch; after the review, the branch and worktree are put
-back where it started, whatever the code its builds ran did. Because no settings file loads, agents authenticate the way
-`claude` does without one (a signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider
-settings.
+where gh runs git, since a conditional include (`includeIf.onbranch:`, `gitdir:`) can be active in only one of them, and
+so are the owner's `core.hooksPath` and `core.attributesFile`, which such an include can set; each include is watched
+against the directory of the file that names it, as git reads it. An attributes file (`core.attributesFile`) that is a
+configuration file the guard watches is refused, since ordinary git work writes `branch.*` entries there. A file reached
+by two spellings is watched under both, since a symlink between them could be swapped for a file later. The guardrail's
+limit stays: code that runs as the owner can still change things none of these checks look at, and only the sandbox
+closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo fmt` without `--check` and no git
+command that changes the branch; after the review, the branch and worktree are put back where it started, whatever the
+code its builds ran did. Because no settings file loads, agents authenticate the way `claude` does without one (a
+signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider settings.
 
 The limits above (credential files in `HOME`, the shared git configuration, the hook's copy, the stamp) are what the
 sandbox below closes when it is on.

@@ -10,7 +10,8 @@ environment the hook sees, which is where `RIPGREP_CONFIG_PATH` is read. This ev
 The verdict never rests on the model's report; it comes from the `Grep` tool results in Claude
 Code's stream-json output, in two cases, each in a fresh git repository of its own:
 
-- `default`: a file under the ignored `target/` and one under `src/` hold the same marker. The
+- `default`: a file under the ignored `target/` and one under `src/` hold the same marker. The agent
+  makes exactly one `Grep` call, with no `path`, `glob` or `type` (anything else fails the case). The
   `Grep` results name the `src` file and never the `target` one.
 - `rg-config`: the same, with `RIPGREP_CONFIG_PATH` naming a config that holds `--no-ignore`.
   The `Grep` results name the `target` file too, so Claude Code's ripgrep reads that variable
@@ -55,8 +56,9 @@ def repository(root):
 
 
 def grep_results(stdout):
-    """The text of every Grep tool result in a stream-json transcript."""
-    grep_ids, results = set(), []
+    """Every Grep call's input and the text of every Grep tool result in a stream-json
+    transcript."""
+    grep_ids, calls, results = set(), [], []
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -68,12 +70,13 @@ def grep_results(stdout):
         for part in content:
             if part.get("type") == "tool_use" and part.get("name") == "Grep":
                 grep_ids.add(part.get("id"))
+                calls.append(part.get("input") or {})
             if part.get("type") == "tool_result" and part.get("tool_use_id") in grep_ids:
                 body = part.get("content")
                 if isinstance(body, list):
                     body = " ".join(str(b.get("text", "")) for b in body if isinstance(b, dict))
                 results.append(str(body))
-    return results
+    return calls, results
 
 
 def case(name, claude, rg_config):
@@ -91,13 +94,18 @@ def case(name, claude, rg_config):
         proc = subprocess.run(
             [claude, "-p", PROMPT, "--output-format", "stream-json", "--verbose",
              "--tools", "Grep", "--strict-mcp-config"],
-            cwd=root, env=env, capture_output=True, text=True, timeout=TIMEOUT,
+            cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT,
         )
-        results = grep_results(proc.stdout)
+        calls, results = grep_results(proc.stdout)
         joined = "\n".join(results).replace("\\", "/")
         src = "src/found.txt" in joined
         target = "target/found.txt" in joined
-        if not results:
+        # One search of the whole repository, or the results show nothing about ignores.
+        narrowed = [c for c in calls if any(c.get(k) for k in ("path", "glob", "type"))]
+        if len(calls) != 1 or narrowed:
+            passed, why = False, f"wanted one Grep call with no path, glob or type, got {calls}"
+        elif not results:
             passed, why = False, "no Grep tool result in the transcript"
         elif rg_config:
             passed = src and target
@@ -105,7 +113,8 @@ def case(name, claude, rg_config):
         else:
             passed = src and not target
             why = "" if passed else "Grep didn't skip the ignored target/ (or missed src/)"
-        return {"case": name, "passed": passed, "why": why, "grep_results": results,
+        return {"case": name, "passed": passed, "why": why, "grep_calls": calls,
+                "grep_results": results,
                 "exit": proc.returncode}
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -114,12 +123,15 @@ def case(name, claude, rg_config):
 
 def bundled_ripgrep(claude):
     """`rg --version` of the ripgrep Claude Code ships, when its install has one."""
-    real = os.path.realpath(claude)
+    real = os.path.dirname(os.path.realpath(claude))
     for up in range(6):
-        base = os.path.join(real, *([".."] * up))
+        base = os.path.normpath(os.path.join(real, *([".."] * up)))
         for rg in glob.glob(os.path.join(base, "vendor", "ripgrep", "*", "rg*")):
             try:
-                out = subprocess.run([rg, "--version"], capture_output=True, text=True, timeout=30)
+                out = subprocess.run(
+                    [rg, "--version"], capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", stdin=subprocess.DEVNULL, timeout=30,
+                )
             except OSError:
                 continue
             if out.returncode == 0:
@@ -132,7 +144,10 @@ def main():
     if not claude:
         print(json.dumps({"passed": False, "error": "no `claude` on PATH; install and sign in"}))
         return 1
-    version = subprocess.run([claude, "--version"], capture_output=True, text=True).stdout.strip()
+    version = subprocess.run(
+        [claude, "--version"], capture_output=True, text=True, encoding="utf-8",
+        errors="replace", stdin=subprocess.DEVNULL,
+    ).stdout.strip()
     cases = [case("default", claude, False), case("rg-config", claude, True)]
     for c in cases:
         print(f"{c['case']}: {'pass' if c['passed'] else 'FAIL ' + c['why']}", file=sys.stderr)

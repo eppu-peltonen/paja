@@ -88,9 +88,10 @@ python3 evals/grep-ignores.py     # `python evals/grep-ignores.py` on Windows
 
 Needs `claude` (signed in) and `git`. Pins what the deny-list hook's `Grep` skip assumes about Claude Code. In a fresh
 git repository whose `.gitignore` names `target/`, an agent with only `Grep` searches for a marker that a file under
-`src/` and one under `target/` both hold. The case passes when the `Grep` result names `src/found.txt` and not
-`target/found.txt`. A second case sets `RIPGREP_CONFIG_PATH` to a config holding `--no-ignore` and passes when the
-result names both files, which shows that Claude Code's ripgrep reads that variable from the environment Claude Code,
-and so the hook, starts with. The verdict comes from the `Grep` tool results in the stream-json transcript, not from
-the model's reply. The JSON also gives Claude Code's version and, where the install ships ripgrep as its own file, that
-ripgrep's version (`null` when it is built into Claude Code). Last run passing: Claude Code 2.1.332 on Linux.
+`src/` and one under `target/` both hold. The agent must make exactly one `Grep` call with no `path`, `glob` or `type`,
+and the case passes when its result names `src/found.txt` and not `target/found.txt`. A second case sets
+`RIPGREP_CONFIG_PATH` to a config holding `--no-ignore` and passes when the result names both files, which shows that
+Claude Code's ripgrep reads that variable from the environment Claude Code, and so the hook, starts with. The verdict
+comes from the `Grep` tool results in the stream-json transcript, not from the model's reply. The JSON also gives Claude
+Code's version and, where the install ships ripgrep as its own file, that ripgrep's version (`null` when it is built
+into Claude Code). Last run passing: Claude Code 2.1.332 on Linux.
