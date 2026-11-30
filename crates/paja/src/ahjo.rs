@@ -694,17 +694,49 @@ pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<Strin
     if rev.starts_with('-') || rev.contains(':') {
         bail!("reading {spec}: {rev:?} is not a revision; pass a branch name or a commit id");
     }
-    let commit = format!("{rev}^{{commit}}");
-    let resolved = run_git(repo, &["rev-parse", "--verify", &commit])?;
-    if !resolved.status.success() {
-        return Err(git_failed(
-            &spec,
-            repo,
-            &format!("git rev-parse {commit}"),
-            &resolved,
-        ));
-    }
-    let commit = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
+    // A full object id names the same commit forever, so it is resolved once per process: a
+    // run reads main's `.paja` files at the same commit before every step.
+    static RESOLVED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
+        std::sync::Mutex::new(None);
+    let resolved_ids = || {
+        RESOLVED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let full_id =
+        matches!(rev.len(), 40 | 64) && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let known = full_id
+        .then(|| {
+            resolved_ids()
+                .as_ref()
+                .and_then(|ids| ids.get(rev).cloned())
+        })
+        .flatten();
+    let commit = match known {
+        Some(commit) => commit,
+        None => {
+            let commit = format!("{rev}^{{commit}}");
+            let resolved = run_git(repo, &["rev-parse", "--verify", &commit])?;
+            if !resolved.status.success() {
+                return Err(git_failed(
+                    &spec,
+                    repo,
+                    &format!("git rev-parse {commit}"),
+                    &resolved,
+                ));
+            }
+            let commit = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
+            if full_id {
+                let mut ids = resolved_ids();
+                let ids = ids.get_or_insert_with(Default::default);
+                if ids.len() >= 512 {
+                    ids.clear();
+                }
+                ids.insert(rev.to_string(), commit.clone());
+            }
+            commit
+        }
+    };
     if path.contains('\0') || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
         bail!("reading {spec}: name a file from the top of the tree, such as .paja/checks");
     }
@@ -1322,6 +1354,35 @@ mod tests {
             show_at(repo, &head, "kept.txt").unwrap().as_deref(),
             Some("kept\n")
         );
+        // A full id is resolved once per process: asked again, an annotated tag's id still
+        // reads its commit, and a tree's id or one git doesn't have is still refused.
+        git_unchecked(
+            repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "tag",
+                "-a",
+                "-m",
+                "t",
+                "v1",
+            ],
+        )
+        .unwrap();
+        let tag = git_unchecked(repo, &["rev-parse", "v1"]).unwrap();
+        assert_ne!(tag, head);
+        let tree = git_unchecked(repo, &["rev-parse", "HEAD^{tree}"]).unwrap();
+        let unknown = "0123456789abcdef0123456789abcdef01234567";
+        for _ in 0..2 {
+            assert_eq!(
+                show_at(repo, &tag, ".paja/checks").unwrap().as_deref(),
+                Some("cargo test\n")
+            );
+            assert!(show_at(repo, &tree, "kept.txt").is_err());
+            assert!(show_at(repo, unknown, "kept.txt").is_err());
+        }
         // An empty file is a file; a symbolic link and a file that isn't UTF-8 are errors. They
         // go in the index by hand, so the test needs no symbolic link on disk (Windows).
         let add = |mode: &str, name: &str, content: &[u8]| {
