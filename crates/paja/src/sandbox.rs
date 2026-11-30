@@ -117,7 +117,9 @@ const WORKTREE_GITDIR_VAR: &str = "PAJA_WT_GITDIR";
 /// redirected: they make a repository where their arguments say, so a test that clones from
 /// inside the worktree gets a clone of its own, and an inherited worktree `GIT_DIR`,
 /// `GIT_WORK_TREE` or `GIT_INDEX_FILE` is cleared for them. Only the subcommand as written
-/// counts: an alias of them is redirected like any other command.
+/// counts: an alias of them is redirected like any other command. A directory inside the
+/// worktree that has a `.git` of its own (a repository a test made there) is not the worktree,
+/// as git's own search stops there too: commands in it are not redirected either.
 const GIT_SHIM: &str = r#"#!/bin/sh
 # Every path below runs PAJA_REAL_GIT: never this shim itself, which would run forever.
 if [ -z "$PAJA_REAL_GIT" ] || [ "$PAJA_REAL_GIT" -ef "$0" ]; then
@@ -198,6 +200,8 @@ while [ -n "$p" ]; do
     fi
     exec "$PAJA_REAL_GIT" --git-dir="$PAJA_WT_GITDIR" --work-tree="$PAJA_WT_ROOT" "$@"
   fi
+  # A repository of its own inside the worktree (a test's clone): git stops here too.
+  [ -e "$p/.git" ] && break
   [ "$p" = / ] && break
   p=$(dirname "$p")
 done
@@ -1506,7 +1510,7 @@ mod tests {
     }
 
     #[test]
-    fn the_git_shim_never_redirects_clone_or_init() {
+    fn the_git_shim_never_redirects_clone_init_or_a_repository_they_made() {
         let root = tempfile::tempdir().unwrap();
         let sub = root.path().join("sub");
         std::fs::create_dir(&sub).unwrap();
@@ -1554,6 +1558,22 @@ mod tests {
                 &[("GIT_DIR", "/x"), ("GIT_WORK_TREE", "/y")]
             ),
             "dir= tree= env=/x wt=/y"
+        );
+        // A repository made inside the worktree is its own: commands in it aren't redirected,
+        // and the worktree's inherited git directory is cleared for them.
+        let nested = sub.join("clone");
+        std::fs::create_dir_all(nested.join(".git")).unwrap();
+        let deeper = nested.join("src");
+        std::fs::create_dir(&deeper).unwrap();
+        assert_eq!(shim_sees(&root_s, &nested, &["log"]), miss);
+        assert_eq!(shim_sees(&root_s, &deeper, &["status"]), miss);
+        assert_eq!(
+            shim_sees(&root_s, root.path(), &["-C", &shell_path(&nested), "log"]),
+            miss
+        );
+        assert_eq!(
+            shim_sees_in(&root_s, gitdir_s, &nested, &["log"], &inherited),
+            miss
         );
         // Only the subcommand counts: `clone` as an argument of another one is redirected.
         assert_eq!(

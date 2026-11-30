@@ -615,8 +615,8 @@ pub(super) fn git_identity(repo: &Path) -> Vec<(&'static str, String)> {
         vars.push(("GIT_COMMITTER_EMAIL", email));
     }
     // Without it, editor and system files the owner ignores everywhere would be committed.
-    // Mestari sets two config entries; when there is no ignore file, the second repeats the
-    // first, so git's own default ignore file still applies.
+    // This is the second of the config entries `without_credentials` sets; when there is no
+    // ignore file, it repeats the first, so git's own default ignore file still applies.
     let (key, value) = match get("core.excludesFile") {
         Some(file) => ("core.excludesFile", file),
         None => ("credential.helper", String::new()),

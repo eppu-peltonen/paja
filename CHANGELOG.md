@@ -5,8 +5,9 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
-- Sandbox: a check whose tests run `git clone` or `git init` from inside the worktree works in the Docker sandbox
-  (on Windows, where the git shim is used); the shim used to aim them at the worktree's own repository. Checks no
+- Sandbox: a check whose tests run `git clone` or `git init` from inside the worktree, or run git in a repository they
+  made there, works in the Docker sandbox (on Windows, where the git shim is used); the shim used to aim them at the
+  worktree's own repository. Checks no
   longer print git's graft-file hint on every git command, so a failing check's output shows the failing test.
 
 ## 0.3.0
