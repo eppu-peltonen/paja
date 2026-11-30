@@ -1080,16 +1080,16 @@ byId("settings-form").addEventListener("submit", async (event) => {
     return;
   }
   const changes = V.settingsChanges(settingsShown, entered);
-  const typed = {};
+  const picked = {};
   for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
-    typed[input.dataset.role] = { ...typed[input.dataset.role], [input.dataset.part]: input.value };
+    picked[input.dataset.role] = { ...picked[input.dataset.role], [input.dataset.part]: input.value };
   }
-  const noModel = V.effortsWithoutModel(modelsShown, typed);
+  const noModel = V.effortsWithoutModel(modelsShown, picked);
   if (noModel.length) {
     settingsResult(`Not saved: ${noModel.join(", ")} names an effort but no model. Choose the model too, or set the effort back to default.`, true);
     return;
   }
-  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, typed) : [];
+  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, picked) : [];
   if (!changes.length && !modelChanges.length) {
     settingsResult("Nothing changed.", false);
     return;
