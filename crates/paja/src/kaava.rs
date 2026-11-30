@@ -36,6 +36,17 @@ pub struct Kaava {
     /// The agent roles `.paja/models` names, in its order, then those only Paja's settings
     /// choose a model for, each with the model it runs on.
     pub roles: Vec<Role>,
+    /// The usage limits a run of the repository stops at, in percent of each window: the
+    /// person's `session-limit` and `weekly-limit` settings, else the `window` lines of
+    /// `.paja/models` on the default branch, else 90 and 95.
+    pub limits: Limits,
+}
+
+/// The shares of the usage windows after which no new build starts.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq)]
+pub struct Limits {
+    pub session: u32,
+    pub weekly: u32,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -112,6 +123,7 @@ fn summary_with(
     }
     let mut files = Vec::new();
     let mut roles = Vec::new();
+    let mut models_text = None;
     for path in FILES {
         let text = match &tip {
             Some((commit, branch)) => ahjo::show_at(ok.path(), commit, path)
@@ -122,6 +134,7 @@ fn summary_with(
         if path == crate::mestari::MODELS_FILE {
             roles = text.as_deref().map(models_roles).unwrap_or_default();
             count = roles.len();
+            models_text = text.clone();
         }
         files.push(KaavaFile {
             path: path.to_string(),
@@ -146,13 +159,39 @@ fn summary_with(
             }
         }
     }
+    let settings = crate::settings::Settings::from_events(events);
+    let limits = limits_of(
+        models_text.as_deref(),
+        tip.as_ref().map_or("main", |(_, b)| b.as_str()),
+        &settings,
+    );
     let (commit, branch) = tip.unzip();
     Ok(Kaava {
         commit,
         branch,
         files,
         roles,
+        limits,
     })
+}
+
+/// The shares a run judges by (`Models::window_shares`): the settings, else the file's `window`
+/// lines, else the defaults. A file Paja can't read leaves the settings and the defaults;
+/// `paja run --check` reports the file itself.
+fn limits_of(models: Option<&str>, branch: &str, settings: &crate::settings::Settings) -> Limits {
+    let shares = models
+        .and_then(|text| crate::mestari::Models::parse_on(text, branch).ok())
+        .map_or(
+            crate::mestari::WindowShares {
+                session: settings.session_limit_or(None),
+                weekly: settings.weekly_limit_or(None),
+            },
+            |models| models.window_shares(settings),
+        );
+    Limits {
+        session: shares.session,
+        weekly: shares.weekly,
+    }
 }
 
 fn entries(path: &str, text: &str) -> usize {
@@ -274,6 +313,24 @@ mod tests {
             2
         );
         assert_eq!(entries("CLAUDE.md", "# Title\n\ntext\n"), 2);
+    }
+
+    #[test]
+    fn the_limits_are_the_settings_then_the_files_window_lines_then_the_defaults() {
+        let none = crate::settings::Settings::default();
+        let lim = |text: Option<&str>, s: &crate::settings::Settings| {
+            let l = limits_of(text, "main", s);
+            (l.session, l.weekly)
+        };
+        assert_eq!(lim(None, &none), (90, 95));
+        assert_eq!(lim(Some("window 50\nwindow weekly 60\n"), &none), (50, 60));
+        let set = crate::settings::Settings {
+            session_limit: Some(70),
+            ..Default::default()
+        };
+        assert_eq!(lim(Some("window 50\nwindow weekly 60\n"), &set), (70, 60));
+        // A file Paja can't read is left to the settings and the defaults.
+        assert_eq!(lim(Some("window banana\n"), &set), (70, 95));
     }
 
     #[test]

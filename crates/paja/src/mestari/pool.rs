@@ -1450,7 +1450,7 @@ pub fn lanes(home: &Home, repo: &str, lanes: Option<u32>) -> Result<Lanes> {
 
 /// Whether a live pool holds `repo`'s pool lock: taken and let go of at once, under the home
 /// lock, under which a pool takes it too.
-fn pool_running(home: &Home, repo: &str) -> Result<bool> {
+pub(super) fn pool_running(home: &Home, repo: &str) -> Result<bool> {
     let _home = home.lock()?;
     Ok(home.try_pool_lock(repo)?.is_none())
 }
@@ -1829,6 +1829,10 @@ fn lane_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
     reviews
 }
 
+/// [`WaitingItem::why`] for an item that waits only for a pool to run it: the board counts it
+/// as ready.
+pub(super) const NO_POOL: &str = "no pool is running";
+
 /// Why a queued item isn't in a lane, which [`WaitingItem::why`] says in words.
 enum Why {
     /// It waits on these other items.
@@ -1862,7 +1866,7 @@ impl std::fmt::Display for Why {
                 )
             }
             Why::HeldBy(runner) => write!(f, "claimed by runner {runner} on GitHub"),
-            Why::NoPool => f.write_str("no pool is running"),
+            Why::NoPool => f.write_str(NO_POOL),
             Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
             Why::Planning => f.write_str("planning which files it touches"),
             Why::LaneErrored(error) => {

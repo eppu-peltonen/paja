@@ -321,6 +321,14 @@ enum PoolCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// The board: every work item as a card in the column of its state (backlog, ready, needs
+    /// you, running, done) with its stages, spend and time, plus what was spent today and
+    /// yesterday, the usage windows, each lane's recent activity and the newest status changes.
+    Board {
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// Check the usage window now with one tiny Claude Code session (no tools, the cheapest
     /// model) and record what it found. A window under its limit releases a usage pause, so a
     /// window reset early lets a paused pool go on; a paused pool also checks on its own every
@@ -1081,6 +1089,13 @@ fn run(cli: &Cli) -> Result<()> {
                 let status = mestari::pool::status(&home, &name)?;
                 emit(cli, serde_json::to_value(&status)?, || {
                     mestari::pool::describe(&status, paja::events::now_ms())
+                });
+            }
+            PoolCommand::Board { repo } => {
+                let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
+                let board = mestari::board::board(&home, &name)?;
+                emit(cli, serde_json::to_value(&board)?, || {
+                    mestari::board::describe(&board)
                 });
             }
         },

@@ -379,6 +379,111 @@ test("a model row's dropdown offers the file, then Paja's models, and keeps a mo
   assert.equal(v.modelOptions(models, { model: "opus", file: "sonnet" }).length, 5);
 });
 
+const BOARD = {
+  backlog: [{ number: 2 }],
+  ready: [{ number: 3 }, { number: 4 }],
+  needs_you: [{ number: 5 }],
+  needs_you_closed: [{ number: 8 }],
+  running: [{ number: 6 }],
+  done: [{ number: 7 }],
+  done_total: 40,
+  runners: [{ lane: 1, up: true }, { lane: 2, up: true }, { lane: 3, up: false }],
+  spend: { today: { cost_usd: 1.5, input_tokens: 1200000, output_tokens: 34000 }, yesterday: { cost_usd: 0.25 } },
+};
+
+test("the board has five columns in the order work moves, needs you hot while it holds any", () => {
+  const cols = v.boardColumns(BOARD);
+  assert.deepEqual(cols.map((c) => c.title), ["backlog", "ready", "needs you", "running", "done"]);
+  assert.deepEqual(cols.map((c) => c.count), [1, 2, 1, 1, 40]);
+  assert.deepEqual(cols.map((c) => c.hot), [false, false, true, false, false]);
+  assert.deepEqual(cols[2].closed.map((c) => c.number), [8]);
+  assert.deepEqual(cols[0].closed, []);
+  assert.equal(v.boardColumns({ needs_you: [] })[2].hot, false);
+  assert.deepEqual(v.boardColumns(null).map((c) => c.count), [0, 0, 0, 0, 0]);
+});
+
+test("the top bar counts the columns, the runners up and the spend", () => {
+  assert.deepEqual(v.barCounts(BOARD), {
+    needs: 1, running: 1, ready: 2, done: 40, runners: "2/3", today: "$1.50", yesterday: "$0.25",
+  });
+  assert.equal(v.barCounts(null).runners, "0/0");
+  assert.equal(v.spendLine(BOARD.spend.today), "$1.50 · 1.2M in · 34.0k out");
+});
+
+test("a card says where it runs, how long it took and what it spent", () => {
+  const card = { stage: "review", lane: 2, cost_usd: 0.5, tokens: 12345, took_ms: 433000 };
+  assert.equal(v.cardFacts(card, "running"), "review on lane 2 · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts({ ...card, lane: null, stage: null }, "running"), "on its own run · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts(card, "done"), "took 7m 13s · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts(card, "ready"), "$0.50 · 12.3k tokens");
+  assert.equal(v.stageTitle({ name: "review", round: 2, state: "failed" }), "review, round 2: failed");
+  assert.equal(v.stageTitle({ name: "plan", round: null, state: "now" }), "plan: in progress");
+});
+
+test("usage windows read against the limit Paja stops at", () => {
+  const windows = [
+    { name: "five_hour", kind: "session", used_percent: 40.4, resets_at: 3600000 },
+    { name: "seven_day", kind: "weekly", used_percent: 85, resets_at: 7200000 },
+  ];
+  // The limits a run judges by (a `.paja/models` line may set the weekly one to 80).
+  assert.deepEqual(v.windowRows(windows, { session: 90, weekly: 80 }, 0), [
+    { label: "session (five_hour)", used: 40, limit: 90, near: false, resets: "resets in 1h 0m" },
+    { label: "weekly (seven_day)", used: 85, limit: 80, near: true, resets: "resets in 2h 0m" },
+  ]);
+  // No limit known: none is shown and nothing is marked near.
+  const unknown = v.windowRows(windows, null, 0);
+  assert.deepEqual(unknown.map((w) => [w.limit, w.near]), [[null, false], [null, false]]);
+  // Across repositories only what Settings sets applies to all.
+  const report = { settings: [
+    { key: "session-limit", value: null, default: 90 },
+    { key: "weekly-limit", value: 80, default: 95 },
+  ] };
+  assert.deepEqual(v.settingLimits(report), { session: null, weekly: 80 });
+  assert.deepEqual(v.settingLimits(null), { session: null, weekly: null });
+});
+
+test("the boards of several repositories merge into one with every card keeping its repository", () => {
+  const a = {
+    backlog: [], ready: [{ number: 1 }], needs_you: [{ number: 2 }], needs_you_closed: [], running: [],
+    done: [{ number: 3, landed_ms: 10 }], done_total: 5,
+    runners: [{ lane: 1, up: true }],
+    spend: { today: { date: "d", cost_usd: 1, input_tokens: 10, output_tokens: 1, steps: 1 }, yesterday: {} },
+    windows: [{ name: "five_hour" }], feed: [{ ts_ms: 5, number: 3 }],
+  };
+  const b = {
+    backlog: [{ number: 1 }], ready: [], needs_you: [], needs_you_closed: [{ number: 9 }], running: [{ number: 4 }],
+    done: [{ number: 3, landed_ms: 20 }], done_total: 2,
+    runners: [{ lane: 1, up: false }],
+    spend: { today: { date: "d", cost_usd: 0.5, input_tokens: 5, output_tokens: 2, steps: 2 }, yesterday: {} },
+    windows: [{ name: "five_hour" }], feed: [{ ts_ms: 9, number: 4 }],
+  };
+  const m = v.mergeBoards({ "z/b": b, "a/a": a });
+  assert.deepEqual(m.ready, [{ number: 1, repo: "a/a" }]);
+  assert.deepEqual(m.backlog, [{ number: 1, repo: "z/b" }]);
+  assert.deepEqual(m.needs_you_closed, [{ number: 9, repo: "z/b" }]);
+  // The same number in two repositories stays two cards, newest landing first.
+  assert.deepEqual(m.done.map((c) => [c.repo, c.landed_ms]), [["z/b", 20], ["a/a", 10]]);
+  assert.equal(m.done_total, 7);
+  assert.deepEqual(m.spend.today, { date: "d", cost_usd: 1.5, input_tokens: 15, output_tokens: 3, steps: 3 });
+  assert.deepEqual(m.runners.map((r) => [r.repo, r.up]), [["a/a", true], ["z/b", false]]);
+  assert.deepEqual(m.feed.map((l) => [l.repo, l.ts_ms]), [["z/b", 9], ["a/a", 5]]);
+  assert.equal(m.windows.length, 1);
+  // The counts of the top bar and the columns read the merged board like any other.
+  assert.deepEqual(v.barCounts(m), {
+    needs: 1, running: 1, ready: 1, done: 7, runners: "1/2", today: "$1.50", yesterday: "$0.00",
+  });
+  assert.deepEqual(v.boardColumns(m).map((c) => c.count), [1, 1, 1, 1, 7]);
+  assert.deepEqual(v.mergeBoards({}).ready, []);
+});
+
+test("the feed and the runners name things by what they mean to the person", () => {
+  assert.equal(v.feedChange({ from: "active", to: "escalated" }), "running → needs you");
+  assert.equal(v.feedChange({ from: null, to: "queued" }), "new → queued");
+  assert.equal(v.runnerText({ up: true, number: 12, stage: "review" }), "#12 review");
+  assert.equal(v.runnerText({ up: true }), "idle");
+  assert.equal(v.runnerText({ up: false }), "down");
+});
+
 test("a drafted spec is written again from the words it quotes, as edited", () => {
   const body = "## Goal\n\nX.\n\n---\n\nAsked for as:\n\n> make buttons\n>\n> change when clicked, and blue\n";
   assert.equal(v.askedFor(body), "make buttons\n\nchange when clicked, and blue");

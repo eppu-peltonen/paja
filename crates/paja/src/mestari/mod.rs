@@ -19,6 +19,7 @@ use crate::jono::{self, Status, WorkItem};
 
 mod agent;
 mod arbiter;
+pub mod board;
 mod builder;
 mod detect;
 mod follow_ups;
@@ -5210,6 +5211,8 @@ mod tests {
             "jono.rs",
             "kaava.rs",
             "mcp.rs",
+            // Reads the log only: the board Desk and `paja pool board` show.
+            "mestari/board.rs",
             "mestari/builder.rs",
             "mestari/follow_ups.rs",
             "mestari/live.rs",

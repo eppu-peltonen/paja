@@ -413,6 +413,20 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "Mestari: the board, every work item as a card in the column of its state (backlog, ready, needs_you, running, done) with its stages (plan, build or fix, checks, review per round, land: done, now, failed or todo), spend and time; what the repository spent today and yesterday; the usage windows; each lane's recent activity; and the newest status changes."
+    )]
+    async fn pool_board(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let name = jono::repo_name(&home, &checkout(args.repo)?)?;
+            Ok(serde_json::to_value(crate::mestari::board::board(
+                &home, &name,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Mestari: what each work item and each day spent, from the recorded steps: per item the rounds, steps by role and model, tokens, turns, wall time and outcome; totals per day and overall; the median and 90th percentile per landed item. Steps whose usage couldn't be read are counted as unknown, never as zero. `item` keeps one item, `since` (YYYY-MM-DD, UTC) the steps from that date."
     )]
     async fn usage(&self, Parameters(args): Parameters<UsageArgs>) -> Result<String, String> {

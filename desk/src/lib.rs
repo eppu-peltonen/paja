@@ -402,6 +402,19 @@ pub fn pool_status_in(home: &Home, repo: &str) -> Value {
         .unwrap_or_else(error)
 }
 
+/// The board of `repo`, as `paja --json pool board` prints it.
+#[tauri::command]
+async fn pool_board(repo: String) -> Value {
+    off_main(move |home| pool_board_in(home, &repo)).await
+}
+
+/// [`pool_board`] for `home`.
+pub fn pool_board_in(home: &Home, repo: &str) -> Value {
+    paja::mestari::board::board(home, repo)
+        .and_then(|board| Ok(serde_json::to_value(board)?))
+        .unwrap_or_else(error)
+}
+
 /// Check the usage window now, as `paja --json pool check-usage` does: one tiny Claude Code
 /// session, recorded, which releases a usage pause when the window is under its limit.
 #[tauri::command]
@@ -756,6 +769,7 @@ pub fn run() {
             run_start,
             run_stop,
             pool_status,
+            pool_board,
             pool_check_usage,
             pool_lanes,
             pool_events,
@@ -1397,6 +1411,14 @@ mod tests {
         assert_eq!(status["target"], 2, "{status}");
         assert_eq!(status["waiting"][0]["number"], 3, "{status}");
         assert!(pool_lanes_in(&home, "acme/app", Some(99))["error"].is_string());
+        // The board Desk draws is `paja pool board`'s: the stopped pool's item is ready.
+        let board = pool_board_in(&home, "acme/app");
+        assert_eq!(board["ready"][0]["number"], 3, "{board}");
+        assert_eq!(
+            board["runners"].as_array().map(Vec::len),
+            Some(2),
+            "{board}"
+        );
     }
 
     #[test]

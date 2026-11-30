@@ -458,6 +458,144 @@ function modelChanges(models, entered) {
   return changes;
 }
 
+// ---- Board ------------------------------------------------------------------------------------
+
+// The board's columns, in the order work moves, from `pool_board`: each `{ key, title, count,
+// hot, cards }`. Done counts every landed item, though it holds only the newest; needs you is hot
+// while it holds any. `closed` is needs you's escalated items whose issue closed: not counted.
+const COLUMNS = [
+  ["backlog", "backlog"],
+  ["ready", "ready"],
+  ["needs_you", "needs you"],
+  ["running", "running"],
+  ["done", "done"],
+];
+function boardColumns(board) {
+  return COLUMNS.map(([key, title]) => {
+    const cards = board?.[key] || [];
+    const count = key === "done" ? board?.done_total ?? cards.length : cards.length;
+    const closed = key === "needs_you" ? board?.needs_you_closed || [] : [];
+    return { key, title, count, hot: key === "needs_you" && count > 0, cards, closed };
+  });
+}
+
+// The top bar's counts, from `pool_board`: `runners` is `up/kept`, the lanes a running pool
+// keeps of all it has.
+function barCounts(board) {
+  const runners = board?.runners || [];
+  return {
+    needs: (board?.needs_you || []).length,
+    running: (board?.running || []).length,
+    ready: (board?.ready || []).length,
+    done: board?.done_total ?? 0,
+    runners: `${runners.filter((r) => r.up).length}/${runners.length}`,
+    today: usd(board?.spend?.today?.cost_usd),
+    yesterday: usd(board?.spend?.yesterday?.cost_usd),
+  };
+}
+
+// How a stage's state reads, for its segment's tooltip.
+const STAGE_STATES = { done: "done", now: "in progress", failed: "failed", todo: "not started" };
+function stageTitle(stage) {
+  const round = stage.round != null && stage.name !== "plan" ? `, round ${stage.round}` : "";
+  return `${stage.name}${round}: ${STAGE_STATES[stage.state] ?? stage.state}`;
+}
+
+// The line under a card's title: for running, its stage and where it runs; for done, how long it
+// took; then what it spent.
+function cardFacts(card, column) {
+  const facts = [];
+  if (column === "running") {
+    const where = card.lane != null ? `lane ${card.lane}` : "its own run";
+    facts.push(card.stage ? `${card.stage} on ${where}` : `on ${where}`);
+  }
+  if (column === "done" && card.took_ms != null) facts.push(`took ${duration(card.took_ms)}`);
+  facts.push(`${usd(card.cost_usd)} · ${tokens(card.tokens)} tokens`);
+  return facts.join(" · ");
+}
+
+// A day of spend: `$1.23 · 1.2M in · 34.0k out`.
+function spendLine(day) {
+  return `${usd(day?.cost_usd)} · ${tokens(day?.input_tokens)} in · ${tokens(day?.output_tokens)} out`;
+}
+
+// The usage windows against the limits Paja stops at: `limits` is `{ session, weekly }` in
+// percent (null for one not known), each `{ label, used, limit, near, resets }` with `used` and
+// `limit` whole percents. The limit is the one a run judges by (`kaava`'s `limits`: the setting,
+// else the repository's `.paja/models` line, else the default), so `near` is where Paja stops.
+function windowRows(windows, limits, now) {
+  return (windows || []).map((w) => {
+    const lim = limits?.[w.kind] ?? null;
+    return {
+      label: `${w.kind} (${w.name})`,
+      used: Math.round(w.used_percent),
+      limit: lim,
+      near: lim != null && w.used_percent >= lim,
+      resets: `resets in ${duration(w.resets_at - now)}`,
+    };
+  });
+}
+
+// The limits Paja's settings set (`settings`'s report), `{ session, weekly }`, a limit left unset
+// null: with several repositories a repository's own `.paja/models` line may differ, so only
+// what is set applies to all of them.
+function settingLimits(report) {
+  const set = (key) => (report?.settings || []).find((x) => x.key === key)?.value ?? null;
+  return { session: set("session-limit"), weekly: set("weekly-limit") };
+}
+
+// The boards of several repositories (`{ repo: board }`, from `pool_board`) as one board: every
+// card carries its `repo`, the columns, the counts and the spend add up, done is the newest 30 of
+// all, and runners and feed lines carry their repository. The usage windows are the account's,
+// the same in every board.
+const DONE_SHOWN = 30;
+const FEED_SHOWN = 40;
+function mergeBoards(boards) {
+  const entries = Object.entries(boards || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const tag = (repo, list) => (list || []).map((x) => ({ ...x, repo }));
+  const all = (key) => entries.flatMap(([repo, b]) => tag(repo, b[key]));
+  const day = (key) => {
+    const sum = { date: "", cost_usd: 0, input_tokens: 0, output_tokens: 0, steps: 0 };
+    for (const [, b] of entries) {
+      const d = b.spend?.[key] || {};
+      sum.date = sum.date || d.date || "";
+      for (const f of ["cost_usd", "input_tokens", "output_tokens", "steps"]) sum[f] += d[f] || 0;
+    }
+    return sum;
+  };
+  const byNewest = (a, b) => (b.landed_ms ?? 0) - (a.landed_ms ?? 0) || b.number - a.number;
+  return {
+    backlog: all("backlog"),
+    ready: all("ready"),
+    needs_you: all("needs_you"),
+    needs_you_closed: all("needs_you_closed"),
+    running: all("running"),
+    done: all("done").sort(byNewest).slice(0, DONE_SHOWN),
+    done_total: entries.reduce((n, [, b]) => n + (b.done_total ?? (b.done || []).length), 0),
+    runners: all("runners"),
+    spend: { today: day("today"), yesterday: day("yesterday") },
+    windows: entries[0]?.[1].windows || [],
+    feed: all("feed").sort((a, b) => b.ts_ms - a.ts_ms).slice(0, FEED_SHOWN),
+  };
+}
+
+// A status as the person reads it: the core's `escalated` needs them, `active` is running.
+const STATUS_WORDS = { escalated: "needs you", active: "running" };
+function statusWord(status) {
+  return STATUS_WORDS[status] ?? status;
+}
+
+// A feed line's change: `queued → running`, or `new → queued` for an imported item.
+function feedChange(line) {
+  return `${line.from ? statusWord(line.from) : "new"} → ${statusWord(line.to)}`;
+}
+
+// What a runner is doing: `#12 review`, `idle`, or `down` while no pool keeps it.
+function runnerText(runner) {
+  if (runner.number != null) return `#${runner.number} ${runner.stage ?? ""}`.trim();
+  return runner.up ? "idle" : "down";
+}
+
 // The person's words a drafted spec quotes after its "Asked for as:" line (`paja work draft`
 // writes them as `> ` lines), as they stand in the form; null when the body holds no such line.
 function askedFor(body) {
@@ -514,6 +652,7 @@ const exported = {
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor, filedNotice,
+  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, runnerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

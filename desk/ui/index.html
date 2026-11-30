@@ -8,55 +8,86 @@
   </head>
   <body>
     <header id="bar">
-      <select id="repo-pick" title="Repository" hidden></select>
       <dl id="figures">
-        <div><dt>Pool:</dt><dd id="state"><span id="state-dot" class="dot"></span><span id="state-word">stopped</span></dd></div>
-        <div><dt>Lanes:</dt><dd id="fig-lanes" class="num">-</dd></div>
-        <div><dt>Up:</dt><dd id="fig-up" class="num">-</dd></div>
-        <div><dt>Spend:</dt><dd id="fig-spend" class="num">0 · $0.00</dd></div>
-        <div><dt>Landed:</dt><dd id="fig-landed" class="num">0</dd></div>
+        <div id="fig-needs-box" title="Items Paja stopped on until you answer a question (y opens the first)"><dt>Needs you:</dt><dd id="fig-needs" class="num">0</dd></div>
+        <div><dt>Running:</dt><dd id="fig-running" class="num">0</dd></div>
         <div><dt>Ready:</dt><dd id="fig-ready" class="num">0</dd></div>
+        <div><dt>Done:</dt><dd id="fig-done" class="num">0</dd></div>
+        <div title="Lanes a running pool keeps, of all it has"><dt>Runners up:</dt><dd id="fig-runners" class="num">-</dd></div>
+        <div title="What the repository's agent steps spent (UTC days)"><dt>Today:</dt><dd id="fig-today" class="num">$0.00</dd></div>
+        <div><dt>Yesterday:</dt><dd id="fig-yesterday" class="num">$0.00</dd></div>
       </dl>
       <div id="bar-actions">
-        <button id="held-button" type="button" class="quiet" title="Items Paja stopped on until you answer a question (y)">Needs you <span id="held-count" class="num">0</span></button>
-        <button id="start" type="button" hidden>Start</button>
+        <span id="state"><span id="state-dot" class="dot"></span><span id="state-word">stopped</span><span id="fig-up" class="num muted"></span></span>
+        <button id="start" type="button" hidden title="Keep running: work through the queue with the lanes the pool keeps">Start</button>
         <button id="stop" type="button" hidden>Stop after this step</button>
         <button id="stop-now" type="button" class="quiet" hidden>Stop now</button>
         <button id="new-work" type="button" class="quiet" title="New work (n)">New work</button>
-        <button id="show-repos" type="button" class="quiet">Repositories</button>
-        <button id="show-settings" type="button" class="quiet" title="Settings (s)">Settings</button>
       </div>
       <p id="error" class="error" hidden></p>
     </header>
+    <nav id="views">
+      <button type="button" class="view-tab" data-view="board" title="Board (b)">Board</button>
+      <button type="button" class="view-tab" data-view="factory" title="Factory (f)">Factory</button>
+      <button type="button" class="view-tab" data-view="runs">Runs / history</button>
+      <button type="button" class="view-tab" data-view="events" title="Events (e)">Events</button>
+      <button id="show-repos" type="button" class="view-tab">Repositories</button>
+      <button id="show-settings" type="button" class="view-tab" title="Settings (s)">Settings</button>
+      <select id="repo-pick" title="Repository" hidden></select>
+    </nav>
     <p id="paused" class="notice" hidden><span id="paused-text"></span> <button id="check-usage" type="button" class="quiet" title="Ask Claude Code how much of the usage window is used now">Check usage now</button></p>
     <p id="versions" class="warning" hidden></p>
     <div id="screen">
-      <section id="factory" class="box">
-        <h2 class="box-title">factory</h2>
-        <div id="stations" class="box-body"></div>
-        <p id="kaava" title="Kaava: the rules every agent works from, read from the default branch"></p>
-      </section>
-      <main id="lanes-region" class="box">
-        <h2 id="lanes-title" class="box-title">lanes</h2>
-        <div id="lanes" class="box-body"></div>
+      <main id="view-board" class="view">
+        <div id="board"></div>
       </main>
-      <section id="next" class="box">
-        <h2 id="next-title" class="box-title">next</h2>
-        <div id="next-body" class="box-body"></div>
-      </section>
-      <aside id="panel" class="box">
-        <nav id="tabs" class="box-title">
-          <button type="button" class="tab" data-tab="held" title="Items Paja stopped on until you answer a question">needs you<span id="tab-held-count" class="badge" hidden></span></button>
-          <button type="button" class="tab" data-tab="out">out</button>
-        </nav>
-        <ul id="notices"></ul>
-        <div id="panel-body" class="box-body"></div>
+      <div id="view-factory" class="view" hidden>
+        <section id="factory" class="box">
+          <h2 class="box-title">factory</h2>
+          <div id="stations" class="box-body"></div>
+          <p id="kaava" title="Kaava: the rules every agent works from, read from the default branch"></p>
+        </section>
+        <section id="lanes-region" class="box">
+          <h2 id="lanes-title" class="box-title">lanes</h2>
+          <div id="lanes" class="box-body"></div>
+        </section>
+        <section id="next" class="box">
+          <h2 id="next-title" class="box-title">next</h2>
+          <div id="next-body" class="box-body"></div>
+        </section>
+      </div>
+      <div id="view-runs" class="view" hidden>
+        <section id="runs" class="box">
+          <h2 class="box-title">runs / history</h2>
+          <div id="runs-body" class="box-body"></div>
+        </section>
+      </div>
+      <div id="view-events" class="view" hidden>
+        <section id="activity" class="box">
+          <h2 class="box-title">events <span id="about" class="muted"></span></h2>
+          <div id="activity-lines" class="box-body"></div>
+        </section>
+      </div>
+      <aside id="side">
+        <section id="spend-box" class="box">
+          <h2 class="box-title">spend</h2>
+          <div id="spend-body" class="box-body"></div>
+        </section>
+        <section id="runners-box" class="box">
+          <h2 id="runners-title" class="box-title">runners</h2>
+          <div id="runners-body" class="box-body"></div>
+        </section>
+        <section id="feed-box" class="box">
+          <h2 class="box-title">activity</h2>
+          <div id="feed-body" class="box-body"></div>
+        </section>
       </aside>
-      <section id="activity" class="box">
-        <h2 class="box-title">events <span id="about" class="muted"></span></h2>
-        <div id="activity-lines" class="box-body"></div>
-      </section>
     </div>
+    <ul id="notices"></ul>
+
+    <dialog id="card">
+      <div id="card-body" class="box-body"></div>
+    </dialog>
 
     <dialog id="closing">
       <p>Paja Desk is running <strong id="closing-repos"></strong>. What should happen to those runs?</p>

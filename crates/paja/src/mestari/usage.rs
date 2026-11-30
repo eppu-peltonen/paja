@@ -250,13 +250,7 @@ pub fn window_nearly_used(
         .into_iter()
         .filter(|(_, w)| w.resets_at > now_ms)
         .filter_map(|(name, w)| {
-            let session = if name.contains("five_hour") {
-                true
-            } else if name.contains("seven_day") {
-                false
-            } else {
-                w.resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
-            };
+            let session = window_is_session(&name, w.resets_at, recorded_at);
             let (share, kind) = if session {
                 (shares.session, "session")
             } else {
@@ -276,9 +270,23 @@ pub fn window_nearly_used(
         .max_by_key(|hold| hold.resets_at)
 }
 
+/// Whether a window a step recorded at `recorded_at` is a session (five-hour) window rather than
+/// a weekly one: by its name, else a window that resets within about five hours of the step.
+pub(super) fn window_is_session(name: &str, resets_at: u64, recorded_at: u64) -> bool {
+    if name.contains("five_hour") {
+        true
+    } else if name.contains("seven_day") {
+        false
+    } else {
+        resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
+    }
+}
+
 /// The steps that may report the window, oldest first, each with when it was recorded: the
 /// agent steps of `run.round` events and the usage checks of `usage.checked` events.
-fn window_steps(events: &[crate::events::Event]) -> impl Iterator<Item = (u64, StepUsage)> + '_ {
+pub(super) fn window_steps(
+    events: &[crate::events::Event],
+) -> impl Iterator<Item = (u64, StepUsage)> + '_ {
     events.iter().flat_map(|e| {
         let steps: Vec<&Value> = match e.kind.as_str() {
             EV_ROUND => e.data["steps"].as_array().into_iter().flatten().collect(),
