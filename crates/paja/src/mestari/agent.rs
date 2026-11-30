@@ -615,8 +615,8 @@ pub(super) fn git_identity(repo: &Path) -> Vec<(&'static str, String)> {
         vars.push(("GIT_COMMITTER_EMAIL", email));
     }
     // Without it, editor and system files the owner ignores everywhere would be committed.
-    // Mestari sets two config entries; when there is no ignore file, the second repeats the
-    // first, so git's own default ignore file still applies.
+    // This is the second of the config entries `without_credentials` sets; when there is no
+    // ignore file, it repeats the first, so git's own default ignore file still applies.
     let (key, value) = match get("core.excludesFile") {
         Some(file) => ("core.excludesFile", file),
         None => ("credential.helper", String::new()),
@@ -1251,9 +1251,13 @@ pub(super) fn without_credentials(
         .env("GIT_SSH_COMMAND", "false")
         // Configuration from the environment comes last, and an empty helper clears the list
         // so far, so no credential helper from the repository's own config runs either.
-        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_COUNT", "3")
         .env("GIT_CONFIG_KEY_0", "credential.helper")
         .env("GIT_CONFIG_VALUE_0", "")
+        // The graft file above is turned off on purpose: without this, every git command
+        // prints a deprecation hint about it, and a failing check's output is buried in them.
+        .env("GIT_CONFIG_KEY_2", "advice.graftFileDeprecated")
+        .env("GIT_CONFIG_VALUE_2", "false")
         // Without the global config, commits still need the owner's name and email.
         .envs(git_identity);
 }
@@ -1559,6 +1563,44 @@ impl GitGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_gets_every_git_config_entry_it_is_counted_and_no_graft_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(dir.path())
+            .args(["config", "--get", "advice.graftFileDeprecated"]);
+        without_credentials(&mut cmd, dir.path(), git_identity(dir.path()));
+        // Every entry the count names is set, so git neither stops on a missing key nor drops
+        // one.
+        let envs: std::collections::HashMap<String, String> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        let count: usize = envs["GIT_CONFIG_COUNT"].parse().unwrap();
+        for i in 0..count {
+            assert!(envs.contains_key(&format!("GIT_CONFIG_KEY_{i}")), "key {i}");
+            assert!(
+                envs.contains_key(&format!("GIT_CONFIG_VALUE_{i}")),
+                "value {i}"
+            );
+        }
+        assert!(!envs.contains_key(&format!("GIT_CONFIG_KEY_{count}")));
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false");
+    }
 
     #[test]
     fn a_config_is_parsed_from_the_bytes_read_not_the_file_as_it_is_later() {

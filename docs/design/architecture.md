@@ -762,29 +762,31 @@ needs to sign in and toolchain managers use to find cargo, so code they run can 
 as `.netrc` or cargo's `credentials.toml`), and a token written into the remote's URL is not covered: closing those is
 the sandbox's job. That code could also change the git configuration, hooks or attributes the worktree shares with the
 repository, to make Mestari's own git run a program with Mestari's credentials. So Paja's own git never runs hooks or a
-file-system monitor, and no git Paja starts honours replacement refs or grafts, and Mestari snapshots those files, and
-the owner's global git configuration, before each agent and check run. Those files include every file git reads
-configuration from and the worktree's links to the repository. If they changed, it parks the item, records
-`run.tampered` and stops with an error naming the changed files, and for a configuration file the entries added, removed
-or changed with their old and new values (shown only in sections such as `core.` and `extensions.`, and never when they
-look like a URL with a user or a header; a name holding a URL shows only its section and key), so a person can tell what
-wrote them (a `--every` loop included), without running git or gh there again, not even to clean up or comment on the
-issue. The guard also notices another environment's links and configuration changing; an environment another run (a pool's other lane) is adding while the snapshot is taken, whose `gitdir` and `commondir` aren't both written yet, is left to the next snapshot, and one removed meanwhile doesn't count. Until a person has checked that
-repository (found by its shared git directory, however its path is spelled) and runs `paja run --tamper-checked`, every
-command and MCP tool that runs git or gh there refuses: later runs, `work sync`, `env create` and `env remove`. The
-check lives in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and Jono's gh helper
-require, so a new command there can't run either without the check. Ahjo checks under the home lock with the events it
-read under it, since a stop recorded meanwhile must be seen. Mestari runs git and gh through its own helpers after
-`ahjo::ensure_untampered`. Configuration files are compared by the entries git reads, leaving out `branch.*`, which
-ordinary git work writes; every other file byte for byte. The hook's copy is checked again after each agent run, and a
-copy that changed counts as a run the hook never saw. Each phase takes its own snapshot, so a change made between phases
-(by a process the code left running, say) is not caught, nor is a relative include resolved against a file other than
-the repository's or the owner's main configuration. The guardrail's limit stays: code that runs as the owner can still
-change things none of these checks look at, and only the sandbox closes that. Reviewers run the hook with `--read-only`:
-no file edits, no `cargo fmt` without `--check` and no git command that changes the branch; after the review, the branch
-and worktree are put back where it started, whatever the code its builds ran did. Because no settings file loads, agents
-authenticate the way `claude` does without one (a signed-in subscription or `ANTHROPIC_API_KEY`), not through
-`apiKeyHelper` or provider settings.
+file-system monitor, no git Paja starts honours replacement refs or grafts (and git's deprecation hint about grafts is
+silenced, so it doesn't bury a check's output), and Mestari snapshots those files, and the owner's global git
+configuration, before each agent and check run. Those files include every file git reads configuration from and the
+worktree's links to the repository. If they changed, it parks the item, records `run.tampered` and stops with an error
+naming the changed files, and for a configuration file the entries added, removed or changed with their old and new
+values (shown only in sections such as `core.` and `extensions.`, and never when they look like a URL with a user or a
+header; a name holding a URL shows only its section and key), so a person can tell what wrote them (a `--every` loop
+included), without running git or gh there again, not even to clean up or comment on the issue. The guard also notices
+another environment's links and configuration changing; an environment another run (a pool's other lane) is adding while
+the snapshot is taken, whose `gitdir` and `commondir` aren't both written yet, is left to the next snapshot, and one
+removed meanwhile doesn't count. Until a person has checked that repository (found by its shared git directory, however
+its path is spelled) and runs `paja run --tamper-checked`, every command and MCP tool that runs git or gh there refuses:
+later runs, `work sync`, `env create` and `env remove`. The check lives in Ahjo: `ahjo::untampered` returns a proof
+(`Untampered`) that Ahjo's git helper and Jono's gh helper require, so a new command there can't run either without the
+check. Ahjo checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen.
+Mestari runs git and gh through its own helpers after `ahjo::ensure_untampered`. Configuration files are compared by the
+entries git reads, leaving out `branch.*`, which ordinary git work writes; every other file byte for byte. The hook's
+copy is checked again after each agent run, and a copy that changed counts as a run the hook never saw. Each phase takes
+its own snapshot, so a change made between phases (by a process the code left running, say) is not caught, nor is a
+relative include resolved against a file other than the repository's or the owner's main configuration. The guardrail's
+limit stays: code that runs as the owner can still change things none of these checks look at, and only the sandbox
+closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo fmt` without `--check` and no git
+command that changes the branch; after the review, the branch and worktree are put back where it started, whatever the
+code its builds ran did. Because no settings file loads, agents authenticate the way `claude` does without one (a
+signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider settings.
 
 The limits above (credential files in `HOME`, the shared git configuration, the hook's copy, the stamp) are what the
 sandbox below closes when it is on.
@@ -883,19 +885,26 @@ locks, which a new sandbox holds while it starts.
   inherited `GIT_WORK_TREE` that is the worktree is cleared for those and for another repository the caller chose, and
   so is an inherited `GIT_INDEX_FILE` in the worktree's git directory. A value naming any other directory is the
   caller's own and left alone; one set to the worktree's own, for any of the three, can't be told from git handing it
-  down, so it is treated the same way. Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a
-  git called there usually runs the real git, not the shim. A relative value is read, as git reads it, against the
-  directory after any `-C`; git hands down absolute ones, except the `GIT_WORK_TREE=.` a hook gets, which a hook that
-  runs git in another directory makes its own. A wrapper started under the shim (a check whose tests start the wrapper
-  again, as Paja's own smoke tests do through a fake `sbx`) finds the shim first on `PATH`; it recognises it by its last
-  line, `exec "$PAJA_REAL_GIT" "$@"`, which every release's shim ends with, and keeps the real git the outer shim runs.
-  Only an absolute path counts as the real git. Before anything else, a shim whose real git is unset or is itself stops
-  with exit 127 and the reason instead of running itself forever. The `.git` file on the host is never rewritten. Only
-  the git found on `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`,
-  bypasses it. The unit tests run the shim against a fake git on the host; the check against real `sbx` is manual. On
-  Windows, in a sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C
-  <worktree> log -1` must succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not
-  be redirected to the worktree.
+  down, so it is treated the same way. `clone` and `init` are never redirected, since they make a repository where their
+  arguments say: a test that runs `git clone` from inside the worktree gets a clone of its own, not one aimed at the
+  worktree's git directory, and the worktree's inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` are cleared for
+  them. Only the subcommand as written counts, so an alias of them is redirected like any other command. A repository of
+  its own inside the worktree (one a test made there: a `.git` file, a `.git` directory holding a `HEAD`, or a bare
+  repository) is not the worktree, so git commands in it aren't redirected either; an empty `.git` directory, which git
+  passes over, doesn't count. Cloning the worktree itself still fails in the sandbox, since git reads its `.git` file's
+  host path. Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a git called there usually
+  runs the real git, not the shim. A relative value is read, as git reads it, against the directory after any `-C`; git
+  hands down absolute ones, except the `GIT_WORK_TREE=.` a hook gets, which a hook that runs git in another directory
+  makes its own. A wrapper started under the shim (a check whose tests start the wrapper again, as Paja's own smoke
+  tests do through a fake `sbx`) finds the shim first on `PATH`; it recognises it by its last line, `exec
+  "$PAJA_REAL_GIT" "$@"`, which every release's shim ends with, and keeps the real git the outer shim runs. Only an
+  absolute path counts as the real git. Before anything else, a shim whose real git is unset or is itself stops with
+  exit 127 and the reason instead of running itself forever. The `.git` file on the host is never rewritten. Only the
+  git found on `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`, bypasses
+  it. The unit tests run the shim against a fake git on the host; the check against real `sbx` is manual. On Windows, in
+  a sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1`
+  must succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not be redirected to
+  the worktree.
 - **Still open.** The sandbox covers only what Paja starts inside it: Paja's own git and `gh` run on the host with
   Mestari's credentials, so GitGuard still watches the shared git files, which the sandbox mounts read-write. The
   other worktrees under `envs/` are mounted too, so code in one worktree can reach another.
