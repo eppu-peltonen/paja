@@ -126,6 +126,15 @@ test("activity lines say what happened, oldest first", () => {
   assert.equal(lines[2].detail, "abcdef1, 3 checks");
   assert.equal(lines[2].number, 7);
   assert.equal(v.activityLine({ kind: "pool.lanes", ts_ms: 1, data: { lanes: 4 } }).detail, "4 lanes");
+  // A failed plan and a failed run say why, not just that no files were named.
+  const admitted = v.activityLine({ kind: "pool.admitted", ts_ms: 1, data: { number: 35, lane: 1, paths: [], source: "failed", error: "no claude on PATH" } });
+  assert.equal(admitted.detail, "lane 1: its files are unknown, so it runs alone (planning failed: no claude on PATH)");
+  const failed = v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "error", error: "no claude on PATH" } });
+  assert.deepEqual([failed.what, failed.detail, failed.number], ["failed", "lane 1: no claude on PATH", 35]);
+  const old = v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "error" } });
+  assert.equal(old.detail, "lane 1: the run failed; `paja run --item 35` shows why");
+  assert.equal(v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "build" } }), null);
+  assert.equal(v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "landed" } }), null);
   assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).what, "needs you");
   assert.equal(v.activityLine({ kind: "run.round", ts_ms: 1, data: { round: 2, verdict: "changes" } }).detail, "round 2 changes");
 });

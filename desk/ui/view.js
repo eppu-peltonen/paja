@@ -237,8 +237,17 @@ function activityLine(event) {
   const d = event.data || {};
   const line = (what, detail) => ({ ts_ms: event.ts_ms, what, number: d.number ?? null, detail, part: eventPart(event) });
   switch (event.kind) {
-    case "pool.admitted":
-      return line("admitted", `lane ${d.lane ?? "?"}: ${files(d.paths).text || "no files named"}`);
+    case "pool.admitted": {
+      // A plan that failed names no files: the item runs alone, and the line says why.
+      const named = files(d.paths).text;
+      if (named) return line("admitted", `lane ${d.lane ?? "?"}: ${named}`);
+      const why = d.source === "failed" ? `its files are unknown, so it runs alone${d.error ? ` (planning failed: ${d.error})` : ""}` : "no files named";
+      return line("admitted", `lane ${d.lane ?? "?"}: ${why}`);
+    }
+    case "pool.lane":
+      // Only a lane whose run failed: its error, which the queue's line repeats with what to do.
+      if (d.stage !== "done" || d.outcome !== "error") return null;
+      return line("failed", `lane ${d.lane ?? "?"}: ${d.error || "the run failed; `paja run --item " + (d.number ?? "<number>") + "` shows why"}`);
     case "run.step":
       return line("step", [d.role, d.model].filter(Boolean).join(" on "));
     case "run.round":

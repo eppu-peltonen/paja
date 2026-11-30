@@ -444,7 +444,7 @@ impl Pool<'_> {
                 EV_POOL_ADMITTED,
                 json!({
                     "repo": self.name, "number": item.number, "lane": lane, "paths": plan.paths,
-                    "source": plan.source, "high_risk": plan.high_risk,
+                    "source": plan.source, "high_risk": plan.high_risk, "error": plan.error,
                 }),
             )?;
             match spawn(self.repo, self.backend, lane, item.number) {
@@ -469,6 +469,7 @@ impl Pool<'_> {
                 Err(err) => {
                     let mut done = record_lane_data(self.name, lane, item.number, "done", None);
                     done["outcome"] = json!("error");
+                    done["error"] = json!(format!("{err:#}"));
                     record(self.home, EV_POOL_LANE, done)?;
                     self.held_back.insert(item.number);
                     self.say_error(&err);
@@ -634,6 +635,10 @@ impl Pool<'_> {
         }
         let mut done = record_lane_data(self.name, n, lane.number, "done", None);
         done["outcome"] = json!(outcome);
+        // Why it failed, so `paja pool status` and Paja Desk can say it, not only stderr.
+        if outcome == "error" {
+            done["error"] = report["error"].clone();
+        }
         // A run that found a usage window used up to its share started nothing and recorded
         // nothing: the pool keeps its hold, so it doesn't admit the item again every tick.
         if outcome == "paused" {
@@ -1659,8 +1664,9 @@ enum Why {
     /// Its files overlap this lane's item's, for this reason.
     Overlaps(u64, String),
     Planning,
-    /// Its last lane ended on an error; it waits for the next timed sync.
-    LaneErrored,
+    /// Its last lane ended on this error (none in logs of older releases); it waits for the next
+    /// timed sync or a new pool run.
+    LaneErrored(u64, Option<String>),
     /// Nothing but a busy pool: it is ready.
     NoFreeLane,
     /// The pool starts nothing until a usage window resets at this time.
@@ -1675,16 +1681,29 @@ impl std::fmt::Display for Why {
                 write!(f, "waits on {}", on.join(", "))
             }
             Why::HeldBy(runner) if runner == jono::WAITING_HOLDER => {
-                write!(f, "set waiting from another machine (its issue has the waiting label)")
+                write!(
+                    f,
+                    "set waiting from another machine (its issue has the waiting label)"
+                )
             }
             Why::HeldBy(runner) => write!(f, "claimed by runner {runner} on GitHub"),
             Why::NoPool => f.write_str("no pool is running"),
             Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
             Why::Planning => f.write_str("planning which files it touches"),
-            Why::LaneErrored => f.write_str(
-                "its last run ended on an error; it is held back until a timed sync (see --every), \
-                 and may have waited for a free lane since",
-            ),
+            Why::LaneErrored(number, error) => {
+                match error {
+                    Some(error) => write!(f, "its last run failed: {error}. ")?,
+                    None => write!(
+                        f,
+                        "its last run failed (`paja run --item {number}` in the repository shows \
+                         why). "
+                    )?,
+                }
+                f.write_str(
+                    "Fix that (`paja run --check` checks the setup), then stop and start the pool \
+                     to try it again now; otherwise it is tried again at the next timed sync",
+                )
+            }
             Why::NoFreeLane => f.write_str("no free lane"),
             Why::Paused(until) => write!(
                 f,
@@ -1925,6 +1944,7 @@ pub fn from_events(
     };
     // The item's latest lane since the pool started ended on an error: it waits for the next
     // timed sync, as `--every` waits after a failed pass.
+    // `Some(error)` when it did, the error `None` in logs of older releases.
     let errored = |number: u64| {
         events
             .iter()
@@ -1933,7 +1953,8 @@ pub fn from_events(
             .find(|e| {
                 e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["number"] == number
             })
-            .is_some_and(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
+            .filter(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
+            .map(|e| e.data["error"].as_str().map(str::to_string))
     };
     let admitted: Vec<u64> = lanes.iter().map(|lane| lane.number).collect();
     let paused = pause_why(events, repo, now_ms).map(|(until_ms, why)| PoolPause { until_ms, why });
@@ -1954,8 +1975,8 @@ pub fn from_events(
             Why::Overlaps(other, why)
         } else if planning(item.number) {
             Why::Planning
-        } else if errored(item.number) {
-            Why::LaneErrored
+        } else if let Some(error) = errored(item.number) {
+            Why::LaneErrored(item.number, error)
         } else {
             Why::NoFreeLane
         }
@@ -3107,22 +3128,35 @@ mod tests {
     }
 
     #[test]
-    fn an_item_whose_lane_errored_says_it_waits_for_the_next_timed_sync() {
+    fn an_item_whose_lane_errored_says_why_and_what_to_do() {
         let mut done = lane(4, 1, 5, "done", None);
         done.data["outcome"] = json!("error");
-        let events = vec![
+        done.data["error"] = json!("no `claude` on PATH");
+        let mut events = vec![
             event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 1})),
             lane(2, 1, 5, "starting", None),
             lane(3, 1, 5, "build", Some("build")),
             done,
         ];
         let status = from_events(&events, "acme/app", true, &[item(5, &[]), item(6, &[])], 0);
+        let why = &status.waiting[0].why;
         assert!(
-            status.waiting[0].why.contains("timed sync"),
+            why.starts_with("its last run failed: no `claude` on PATH. Fix that")
+                && why.contains("stop and start the pool")
+                && why.contains("timed sync"),
+            "{why}"
+        );
+        assert_eq!(status.waiting[1].why, "no free lane");
+        // An older release's lane recorded no error: the item's own command shows it.
+        events[3].data.as_object_mut().unwrap().remove("error");
+        let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
+        assert!(
+            status.waiting[0]
+                .why
+                .starts_with("its last run failed (`paja run --item 5` in the repository"),
             "{:?}",
             status.waiting
         );
-        assert_eq!(status.waiting[1].why, "no free lane");
     }
 
     #[test]

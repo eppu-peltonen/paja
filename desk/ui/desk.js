@@ -355,7 +355,7 @@ function laneRow(card) {
     el("td", {}, tagLink(lane.number)),
     el("td", { className: "title" }, [
       el("div", {}, lane.title),
-      el("div", { className: "files" }, V.files(lane.paths).text || "no files named"),
+      el("div", { className: "files" }, V.files(lane.paths).text || "files unknown, runs alone"),
     ]),
     el("td", { className: "part" }, V.partOf(lane)),
     el("td", {}, V.doing(lane)),

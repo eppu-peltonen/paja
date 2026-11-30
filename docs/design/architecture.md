@@ -272,11 +272,13 @@ count, the latest `pool.lanes` event (`repo`, `lanes`), and hands each free lane
 (`jono::runnable`: items a stopped run left active first, then ready ones, never one a live run holds). `paja pool
 lanes <N>` records a new count, which the running pool reads on its next tick: a higher one starts lanes then, and a
 lower one lets running items finish and starts none until the busy lanes are under it. An item whose lane ended on an
-error waits for the next timed sync, as `--every` waits after a failed pass; `paja pool status` gives that as the
-item's reason for waiting, and keeps giving it after the sync, since the log doesn't record the sync, so the item may
+error waits for the next timed sync or a new pool run, as `--every` waits after a failed pass; `paja pool status`
+gives that as the item's reason for waiting, with the run's error and what to do (fix it, `paja run --check`, then
+stop and start the pool), and keeps giving it after the sync, since the log doesn't record the sync, so the item may
 then be waiting only for a free lane. The pool records `pool.started` (`repo`, `lanes`, `pid`), `pool.lane` (`repo`,
 `lane`, `number`, `stage`, `step`) for every step a lane's run starts (`stage` is `starting`, `build`, `checks`,
-`review`, `land`, then `done` with the run's `outcome`) and `pool.stopped`; `paja pool status` and its MCP tool
+`review`, `land`, then `done` with the run's `outcome`, and its `error` when the outcome is `error`) and
+`pool.stopped`; `paja pool status` and its MCP tool
 `pool_status` rebuild the pool from them and the lock alone: its `state` is `running` only while a live pool holds
 `runs/<repo>@pool.lock` and no `pool.stopped` follows the latest `pool.started`, so a pool that was killed, which
 records no `pool.stopped`, reads as stopped and shows no busy lanes. Ctrl-C or a `stop` line stops admitting and is
@@ -350,7 +352,7 @@ failed (`source: failed`, with its `error`) overlaps everything, so its item run
 it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and admits one
 only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
 that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
-`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`). Each round records the paths its change
+`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's `error`). Each round records the paths its change
 touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as `pool.drift` (`outside`,
 `admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it. `paja pool status` shows
 each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it
@@ -1048,7 +1050,9 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
   the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A lane's part
   comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
-  `land` are Vasara. An event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round`
+  `land` are Vasara. The events strip has a line for each `pool.admitted` (the lane and its files, or, for a failed
+  plan, that its files are unknown and why) and each lane that ended on an error (`failed`, with the error). An
+  event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round`
   are Vasara, `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
