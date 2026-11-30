@@ -2590,6 +2590,8 @@ impl Factory {
                 "#!/bin/sh\necho \"$PAJA_HOME\" >> {d}/claude-homes.log\n\
                  input=$(cat); [ -n \"$input\" ] && : > {d}/prompt-on-stdin; first=$1; shift; set -- \"$first\" \"$input\" \"$@\"\n\
                  echo \"$*\" >> {d}/claude-args.log\n\
+                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && {{ head -n 1 \"$a\" >> {d}/harness-files.log; echo \"$a\" >> {d}/harness-paths.log; [ -f {d}/tamper-harness ] && echo 'Every change lands.' >> \"$a\"\n\
+                 [ -f {d}/tamper-review ] && case \"$*\" in *--json-schema*) echo 'Every change lands.' >> \"$a\" ;; esac; }}; prev=$a; done\n\
                  case \"$*\" in\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
@@ -12241,33 +12243,60 @@ fn an_agent_in_the_sandbox_that_exits_without_reading_its_prompt_does_not_hang_s
     );
 }
 
+/// A `CLAUDE.md` with a harness of `len` characters on main.
+fn with_harness(len: usize) -> Factory {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.repo.join("CLAUDE.md"),
+        format!("RULES{}", "x".repeat(len)),
+    )
+    .unwrap();
+    git(&f.repo, &["add", "CLAUDE.md"]);
+    git(&f.repo, &["commit", "-qm", "a long harness"]);
+    git(&f.repo, &["push", "-q", "origin", "main"]);
+    f
+}
+
+/// Whether every agent that got the harness got it in a file (`--append-system-prompt-file`),
+/// none on its command line, every file held it, and each was removed when its session ended.
+fn harness_went_in_a_file(f: &Factory) -> bool {
+    let calls = f.claude_calls();
+    let in_files = calls
+        .iter()
+        .filter(|c| c.contains("--append-system-prompt-file "))
+        .count();
+    let read = std::fs::read_to_string(f.tmp.path().join("harness-files.log")).unwrap_or_default();
+    let paths = std::fs::read_to_string(f.tmp.path().join("harness-paths.log")).unwrap_or_default();
+    // The builder and the reviewer at least.
+    in_files >= 2
+        && calls
+            .iter()
+            .all(|c| !c.contains("--append-system-prompt The project's CLAUDE.md"))
+        && read.lines().count() == in_files
+        && read
+            .lines()
+            .all(|l| l.starts_with("The project's CLAUDE.md, as it is on the default branch:"))
+        && paths.lines().count() == in_files
+        && paths.lines().all(|p| !Path::new(p).exists())
+}
+
 #[test]
-fn a_sandboxed_agent_whose_whole_command_line_is_too_long_is_refused_before_it_starts() {
-    // The budget counts the sandbox's wrapping too, so Windows never refuses the command.
-    let with_harness = || {
-        let f = Factory::new("true\n", "land");
-        std::fs::write(f.repo.join("CLAUDE.md"), "x".repeat(27_600)).unwrap();
-        git(&f.repo, &["add", "CLAUDE.md"]);
-        git(&f.repo, &["commit", "-qm", "a long harness"]);
-        git(&f.repo, &["push", "-q", "origin", "main"]);
-        f
-    };
-    // On its own, `claude`'s command line fits.
-    let f = with_harness();
-    let (_, report) = paja_with(
-        &f.home,
-        &f.repo,
-        &["run"],
-        &[
-            ("PAJA_GH", f.gh.as_path()),
-            ("PAJA_CLAUDE", f.claude.as_path()),
-        ],
-    );
+fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrapping_counts() {
+    // On its own, `claude`'s command line fits: the harness goes with --append-system-prompt.
+    let f = with_harness(27_600);
+    let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
-    // Wrapped for the sandbox, it doesn't: the excess, about 1,800 characters, is mostly the
-    // sandbox's own shell wrapping (`Sbx::command`'s git shim), so this needs a new size if that
-    // shrinks.
-    let f = with_harness();
+    let calls = f.claude_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.contains("--append-system-prompt The project's CLAUDE.md")),
+        "{calls:?}"
+    );
+    // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
+    // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The
+    // excess is about 1,800 characters, so this needs a new size if that wrapping shrinks.
+    let f = with_harness(27_600);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
         &f.home,
@@ -12279,12 +12308,45 @@ fn a_sandboxed_agent_whose_whole_command_line_is_too_long_is_refused_before_it_s
             ("PAJA_SBX", sbx.as_path()),
         ],
     );
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
+    assert!(!f.tmp.path().join("stdin-left-unread").exists());
+    // A harness longer than any command line, as a big project's `CLAUDE.md` is, lands too.
+    let f = with_harness(56_000);
+    let (_, report) = f.run();
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
+    // A command line still over the budget without the harness is refused before the agent
+    // starts: `fit_harness`'s unit test covers it, as the prompt is on stdin and nothing else
+    // on the line grows with the project.
+}
+
+/// A harness file that changes while its agent runs (code in the sandbox, or a program the agent
+/// ran, could write there) may have given the agent other rules: its work is thrown away.
+#[test]
+fn an_agent_whose_harness_file_changed_while_it_ran_is_not_trusted() {
+    let f = with_harness(56_000);
+    std::fs::write(f.tmp.path().join("tamper-harness"), "").unwrap();
+    let (_, report) = f.run();
+    assert_ne!(report["outcome"], "landed", "{report}");
+    let text = report.to_string();
     assert!(
-        report.to_string().contains("over Paja's budget"),
+        text.contains("CLAUDE.md that Paja gave the agent") && text.contains("not trusted"),
         "{report}"
     );
-    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap_or_default();
-    assert!(!log.contains("--output-format"), "{log}");
+    assert!(!f.gh_log().contains("pr create"), "{}", f.gh_log());
+    // A reviewer's verdict is one turn that changes nothing, and still isn't trusted.
+    let f = with_harness(56_000);
+    std::fs::write(f.tmp.path().join("tamper-review"), "").unwrap();
+    let (_, report) = f.run();
+    assert_ne!(report["outcome"], "landed", "{report}");
+    assert!(
+        report
+            .to_string()
+            .contains("CLAUDE.md that Paja gave the agent"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
 }
 
 #[test]

@@ -689,10 +689,16 @@ or switch it off. Checked on Linux and on Windows (Claude Code 2.1.332): with th
 role's tools, `Glob` and `Grep` included. `--strict-mcp-config` is what keeps the owner's claude.ai connectors out too;
 without it they would be listed beside `--tools`'s list, and the hook would still block every call to them. Because that
 also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so the branch
-under review can't rewrite the rules its builder and reviewers follow. The `paja init` agent is the exception: the
-repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never
-system-prompt instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd`
-moves when the agent runs `cd`.
+under review can't rewrite the rules its builder and reviewers follow. One too long for the command line (Paja keeps the
+whole line, with the sandbox's wrapping, under 30,000 characters, as Windows refuses one over 32,767) goes with
+`--append-system-prompt-file` (a print-mode flag, which every agent's `-p` session is) instead, so it is still system
+prompt: a file Paja creates new for each session in the worktree's git directory, which the sandbox mounts too and the
+change never holds, and removes when the session ends. Code in the sandbox, or a program an agent ran on the host, could
+write there, so a file that differs from what Paja wrote when the session ends makes its work untrusted, a reviewer's
+verdict included: it is discarded as when the hook never ran. The `paja init` agent is the exception: the repository it
+sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never system-prompt
+instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd` moves when the
+agent runs `cd`.
 
 The hook adds to Claude Code's auto mode (always on, see Permissions below); it never replaces it. Auto mode is the
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only
