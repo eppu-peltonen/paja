@@ -51,9 +51,8 @@ the real repository, to the smoke tests.
   into a spec issue before filing, its tools and its checkout). `usage.rs` (what a step spent), `progress.rs` (stderr
   text), `follow_ups.rs`, `builder.rs` (the builder's question and answers), `pool.rs` (`paja run --workers`: lanes,
   each a `paja run --item` of its own), `live.rs` (where a run is, read from the log), `record.rs` (`paja work record`: an item's run record, read
-  from the log) and `ready.rs` (`paja run
-  --check`: whether each part is ready for a run) are normal risk. Outside `mestari/`, `init/generate.rs` (the programs
-  a generated skeleton's agent may run) is high risk too.
+  from the log) and `ready.rs` (`paja run --check`: whether each part is ready for a run) are normal risk. Outside
+  `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent may run) is high risk too.
 - `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/labels`: Vasara's check commands, the
   high-risk path prefixes, the model per agent role, the programs agents may run besides local git (`review <program>`
   for reviewers too; `cargo` when missing) and the repository's `work`, `follow-up` and `needs-answer` issue labels

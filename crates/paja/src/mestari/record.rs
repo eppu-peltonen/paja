@@ -710,6 +710,11 @@ fn code_list(paths: &[String]) -> String {
         .join(", ")
 }
 
+/// The first 12 characters of a commit; cut by chars so a malformed value can't split one.
+fn short(commit: &str) -> String {
+    commit.chars().take(12).collect()
+}
+
 fn model_of(model: &Option<String>) -> &str {
     model.as_deref().unwrap_or("the default model")
 }
@@ -885,7 +890,7 @@ fn markdown(record: &Record) -> String {
                 let commit = check
                     .commit
                     .as_deref()
-                    .map(|c| format!(" on `{}`", &c[..c.len().min(12)]))
+                    .map(|c| format!(" on `{}`", short(c)))
                     .unwrap_or_default();
                 let landing = if check.landing {
                     " (the merge to land)"
@@ -929,7 +934,7 @@ fn markdown(record: &Record) -> String {
                 let commit = approved
                     .commit
                     .as_deref()
-                    .map(|c| format!(" `{}`", &c[..c.len().min(12)]))
+                    .map(|c| format!(" `{}`", short(c)))
                     .unwrap_or_default();
                 let by = approved
                     .reviewers
@@ -1082,7 +1087,7 @@ fn markdown(record: &Record) -> String {
         out.push(format!("- Pull request: {pr}"));
     }
     for commit in &record.landing.pushed {
-        out.push(format!("- Pushed `{}`", &commit[..commit.len().min(12)]));
+        out.push(format!("- Pushed `{}`", short(commit)));
     }
     for landed in &record.landing.landed {
         let rounds = landed
@@ -1092,7 +1097,7 @@ fn markdown(record: &Record) -> String {
         let merge = landed
             .merge_commit
             .as_deref()
-            .map(|c| format!(" as `{}`", &c[..c.len().min(12)]))
+            .map(|c| format!(" as `{}`", short(c)))
             .unwrap_or_default();
         out.push(format!(
             "- Landed {}{rounds}{merge}",
@@ -1431,6 +1436,25 @@ mod tests {
         assert_eq!(record.escalations[0].question, None);
         assert_eq!(record.reverts, [Revert { pr: None }]);
         assert!(record.markdown.contains("The issue has no text."));
+    }
+
+    #[test]
+    fn a_multibyte_commit_is_shortened_by_characters() {
+        let odd = "ééééééééééééééé";
+        let events = vec![
+            event(1, EV_CHECKED, json!({"round": 1, "commit": odd})),
+            event(
+                2,
+                EV_ROUND,
+                json!({"round": 1, "verdict": "approved",
+                "approved": {"commit": odd, "reviewers": 1}}),
+            ),
+            event(3, EV_PUSHED, json!({"commit": odd})),
+            event(4, EV_LANDED, json!({"pr": "u", "merge_commit": odd})),
+        ];
+        let record = from_events(&events, &item(Status::Queued));
+        assert!(record.markdown.contains(&"é".repeat(12)));
+        assert!(!record.markdown.contains(&"é".repeat(13)));
     }
 
     #[test]
