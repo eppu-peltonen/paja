@@ -402,10 +402,13 @@ function modelRows(models, kaava) {
   });
 }
 
-// The roles whose row names an effort but no model, which Paja refuses: an effort needs a model.
-function effortsWithoutModel(entered) {
+// The roles whose row adds an effort with no model, which Paja refuses: an effort needs a model.
+// A row whose chosen model was cleared is a hand-back to the file (see `modelChanges`), whatever
+// its effort still says.
+function effortsWithoutModel(models, entered) {
+  const chosen = (role) => (models?.roles || []).find((r) => r.role === role)?.model;
   return Object.entries(entered || {})
-    .filter(([, e]) => !String(e.model ?? "").trim() && String(e.effort ?? "").trim())
+    .filter(([role, e]) => !String(e.model ?? "").trim() && String(e.effort ?? "").trim() && !chosen(role))
     .map(([role]) => role);
 }
 

@@ -1087,7 +1087,7 @@ byId("settings-form").addEventListener("submit", async (event) => {
   for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
     typed[input.dataset.role] = { ...typed[input.dataset.role], [input.dataset.part]: input.value };
   }
-  const noModel = V.effortsWithoutModel(typed);
+  const noModel = V.effortsWithoutModel(modelsShown, typed);
   if (noModel.length) {
     settingsResult(`Not saved: ${noModel.join(", ")} names an effort but no model. Choose the model too, or set the effort back to default.`, true);
     return;

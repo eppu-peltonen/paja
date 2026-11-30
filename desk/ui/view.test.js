@@ -349,5 +349,12 @@ test("Save sends only the model rows that changed, and an emptied one goes back 
     { role: "review", model: null, effort: null },
     { role: "plan", model: "sonnet", effort: "max" },
   ]);
-  assert.deepEqual(v.effortsWithoutModel({ build: { model: "", effort: "high" }, plan: { model: "opus", effort: "high" } }), ["build"]);
+  assert.deepEqual(
+    v.effortsWithoutModel(MODELS, { build: { model: "", effort: "high" }, plan: { model: "opus", effort: "high" } }),
+    ["build"],
+  );
+  // Clearing a chosen model hands the role back to the file, even with its effort still set.
+  const cleared = { review: { model: "", effort: "high" } };
+  assert.deepEqual(v.effortsWithoutModel(MODELS, cleared), []);
+  assert.deepEqual(v.modelChanges(MODELS, cleared), [{ role: "review", model: null, effort: null }]);
 });
