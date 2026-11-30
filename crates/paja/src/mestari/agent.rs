@@ -2051,7 +2051,7 @@ mod tests {
         assert!(!text.contains('|'), "{text}");
         let err = anyhow::Error::new(ClaudeFailed(text.to_string(), Some(folded)));
         let limit = usage_limit(&err).expect("a 429 is a usage limit");
-        // 2026-12-01 05:00:00 UTC, the rejected window's `resetsAt`.
+        // 2026-11-30 15:00:00 UTC, the rejected window's `resetsAt` ("resets 3pm (UTC)" in the text).
         assert_eq!(limit.resets_at, Some(1_796_050_800_000));
     }
 

@@ -11183,6 +11183,22 @@ fn a_second_usage_limit_without_a_reset_time_parks_the_item() {
 }
 
 #[test]
+fn a_usage_limit_whose_reset_time_has_passed_counts_as_none() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("build-429"), "").unwrap();
+    // 2023-11-14 22:13:20 UTC: long past, as from a skewed clock or a stale window.
+    std::fs::write(f.tmp.path().join("reset-at"), "1700000000").unwrap();
+    let (first, stderr) = f.run_with_stderr();
+    assert_eq!(first["outcome"], "usage_limit", "{first}\n{stderr}");
+    assert!(first["resets_at"].is_null(), "{first}");
+    let rounds = round_events(&f);
+    assert!(rounds[0]["data"]["resets_at"].is_null(), "{rounds:?}");
+    // So the second stop in a row parks the item instead of trying again at once forever.
+    let (second, stderr) = f.run_with_stderr();
+    assert_eq!(second["outcome"], "escalated", "{second}\n{stderr}");
+}
+
+#[test]
 fn a_builder_without_a_session_gets_a_fresh_one_next_round() {
     let f = Factory::new("true\n", "changes");
     std::fs::write(f.tmp.path().join("then-land"), "").unwrap();

@@ -2300,9 +2300,12 @@ fn usage_stopped(
     limit: &UsageLimit,
     steps: &mut Vec<StepUsage>,
 ) -> Result<RunReport> {
-    let again = limit.resets_at.is_none()
+    // A reset time already past (a skewed clock, a stale window) says nothing about when to try
+    // again: it counts as none, so a second such stop still parks the item instead of looping.
+    let resets_at = limit.resets_at.filter(|&ms| ms > crate::events::now_ms());
+    let again = resets_at.is_none()
         && limit_without_reset(&home.events().read_all()?, &item.repo, item.number);
-    let note = match (limit.resets_at, &limit.nearly) {
+    let note = match (resets_at, &limit.nearly) {
         (Some(ms), Some(why)) => format!(
             "{why}, so no build was started; it resets at {}",
             format_utc(ms)
@@ -2314,7 +2317,7 @@ fn usage_stopped(
         (None, _) => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
     let mut data = round_data(item, round, "usage_limit", &note, steps);
-    data["resets_at"] = json!(limit.resets_at);
+    data["resets_at"] = json!(resets_at);
     // A hold Paja made itself, before any step: see `usage_pause`.
     if let Some(why) = &limit.nearly {
         data["window_hold"] = json!(true);
@@ -2351,7 +2354,7 @@ fn usage_stopped(
             rounds: round,
         });
     }
-    progress(&match limit.resets_at {
+    progress(&match resets_at {
         Some(ms) => format!(
             "{note}; #{} stays active and `paja run` resumes it from {}",
             item.number,
@@ -2365,7 +2368,7 @@ fn usage_stopped(
     Ok(RunReport::UsageLimit {
         number: item.number,
         rounds: round,
-        resets_at: limit.resets_at,
+        resets_at,
     })
 }
 
