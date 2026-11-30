@@ -762,8 +762,9 @@ needs to sign in and toolchain managers use to find cargo, so code they run can 
 as `.netrc` or cargo's `credentials.toml`), and a token written into the remote's URL is not covered: closing those is
 the sandbox's job. That code could also change the git configuration, hooks or attributes the worktree shares with the
 repository, to make Mestari's own git run a program with Mestari's credentials. So Paja's own git never runs hooks or a
-file-system monitor, and no git Paja starts honours replacement refs or grafts (nor prints git's hint about the graft file turned off), and Mestari snapshots those files, and
-the owner's global git configuration, before each agent and check run. Those files include every file git reads
+file-system monitor, no git Paja starts honours replacement refs or grafts (with git's hint that grafts are off
+turned off too, so it doesn't bury a check's output), and Mestari snapshots those files, and the owner's global git
+configuration, before each agent and check run. Those files include every file git reads
 configuration from and the worktree's links to the repository. If they changed, it parks the item, records
 `run.tampered` and stops with an error naming the changed files, and for a configuration file the entries added, removed
 or changed with their old and new values (shown only in sections such as `core.` and `extensions.`, and never when they
@@ -886,8 +887,9 @@ locks, which a new sandbox holds while it starts.
   down, so it is treated the same way. `clone` and `init` are never redirected, since they make a repository where
   their arguments say: a test that runs `git clone` from inside the worktree gets a clone of its own, not one aimed at
   the worktree's git directory, and the worktree's inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` are
-  cleared for them. Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a
-  git called there usually runs the real git, not the shim. A relative value is read, as git reads it, against the
+  cleared for them. Only the subcommand as written counts, so an alias of them is redirected like any other command.
+  Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a git called there usually runs the
+  real git, not the shim. A relative value is read, as git reads it, against the
   directory after any `-C`; git hands down absolute ones, except the `GIT_WORK_TREE=.` a hook gets, which a hook that
   runs git in another directory makes its own. A wrapper started under the shim (a check whose tests start the wrapper
   again, as Paja's own smoke tests do through a fake `sbx`) finds the shim first on `PATH`; it recognises it by its last

@@ -1565,6 +1565,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn code_gets_every_git_config_entry_it_is_counted_and_no_graft_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(dir.path())
+            .args(["config", "--get", "advice.graftFileDeprecated"]);
+        without_credentials(&mut cmd, dir.path(), git_identity(dir.path()));
+        // Every entry the count names is set, so git neither stops on a missing key nor drops
+        // one.
+        let envs: std::collections::HashMap<String, String> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_string(), v?.to_str()?.to_string())))
+            .collect();
+        let count: usize = envs["GIT_CONFIG_COUNT"].parse().unwrap();
+        for i in 0..count {
+            assert!(envs.contains_key(&format!("GIT_CONFIG_KEY_{i}")), "key {i}");
+            assert!(
+                envs.contains_key(&format!("GIT_CONFIG_VALUE_{i}")),
+                "value {i}"
+            );
+        }
+        assert!(!envs.contains_key(&format!("GIT_CONFIG_KEY_{count}")));
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false");
+    }
+
+    #[test]
     fn a_config_is_parsed_from_the_bytes_read_not_the_file_as_it_is_later() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config");

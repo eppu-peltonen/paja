@@ -116,7 +116,8 @@ const WORKTREE_GITDIR_VAR: &str = "PAJA_WT_GITDIR";
 /// names (`RUNNER~1`), symlinks and mount spellings don't matter. `clone` and `init` are never
 /// redirected: they make a repository where their arguments say, so a test that clones from
 /// inside the worktree gets a clone of its own, and an inherited worktree `GIT_DIR`,
-/// `GIT_WORK_TREE` or `GIT_INDEX_FILE` is cleared for them.
+/// `GIT_WORK_TREE` or `GIT_INDEX_FILE` is cleared for them. Only the subcommand as written
+/// counts: an alias of them is redirected like any other command.
 const GIT_SHIM: &str = r#"#!/bin/sh
 # Every path below runs PAJA_REAL_GIT: never this shim itself, which would run forever.
 if [ -z "$PAJA_REAL_GIT" ] || [ "$PAJA_REAL_GIT" -ef "$0" ]; then
@@ -150,7 +151,7 @@ for a in "$@"; do
   fi
   case "$a" in
     -C) want=1 ;;
-    -c|--namespace|--super-prefix|--config-env) skip=1 ;;
+    -c|--namespace|--super-prefix|--config-env|--attr-source) skip=1 ;;
     --git-dir) fgd=1; want=2 ;;
     --work-tree) fwt=1; skip=1 ;;
     --git-dir=*) fgd=1; gdv=${a#--git-dir=} ;;
@@ -1516,6 +1517,7 @@ mod tests {
         for args in [
             &["clone", "-q", "/src", "/dst"][..],
             &["-c", "k=v", "clone", "/src", "/dst"],
+            &["--attr-source", "HEAD", "clone", "/src", "/dst"],
             &["-C", &sub_s, "init", "-q", "/new"],
             &["init", "-q", "/new"],
         ] {
