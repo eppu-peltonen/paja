@@ -425,18 +425,17 @@ Then, for at most five rounds:
    dropped. Every escalation question, the builder's and a reviewer's alike, is redacted, has its mentions, code
    fences and comment markers made inert, and has its middle cut (marked "(cut short)") if it runs past 20,000
    characters (`QUOTED_CHARS`), before it goes on the issue.
-2. Vasara runs each command in `.paja/checks`, read from the default
-   branch. A failure goes back to the builder, and so does a
-   check run that changed the worktree, its index or its commits, which are put back first. The checks start from a
-   fresh index, so the only assume-unchanged or skip-worktree flags left are the ones sparse checkout gives; a check
-   run that changes those flags changed the index. When the branch itself left files hidden behind such flags
-   (assume-unchanged, or skip-worktree where sparse checkout doesn't put it), the rebuild drops any uncommitted edits
-   behind them, so the round goes back to the builder at once, with verdict `index_flags` and feedback naming the
-   files, before any check runs. In a sparse checkout, putting the worktree back also writes a file a check left at a
-   tracked path outside the cone back as committed and lets sparse checkout remove it again (as discarding a round's
-   work does), and a change that touches files outside the cone, which the checks never build or run, gets a warning
-   on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside the
-   cone isn't in the rebuilt index, so it isn't named.
+2. Vasara runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, and so
+   does a check run that changed the worktree, its index or its commits, which are put back first. The checks start from
+   a fresh index, so the only assume-unchanged or skip-worktree flags left are the ones git itself puts back (sparse
+   checkout's, or the owner's `core.ignoreStat`); a check run that changes those flags changed the index. When the
+   branch itself left files hidden behind such flags (flags the rebuilt index doesn't put back), the rebuild drops any
+   uncommitted edits behind them, so the round goes back to the builder at once, with verdict `index_flags` and feedback
+   naming the files, before any check runs. In a sparse checkout, putting the worktree back also writes a file a check
+   left at a tracked path outside the cone back as committed and lets sparse checkout remove it again (as discarding a
+   round's work does), and a change that touches files outside the cone, which the checks never build or run, gets a
+   warning on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside
+   the cone isn't in the rebuilt index, so it isn't named.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is
    on the default branch, and
    answers `land`, `changes` (blockers) or `escalate`, plus other findings that Mestari sends back to the builder as the

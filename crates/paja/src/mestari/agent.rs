@@ -665,9 +665,9 @@ pub(super) fn has_index_flags(listing: &str) -> bool {
 }
 
 /// The paths a `git ls-files -v` listing taken `before` the index was rebuilt shows hidden that
-/// the rebuilt index (`after`) no longer hides: marked assume-unchanged (a lowercase tag), or
-/// skip-worktree (`S`) where sparse checkout doesn't put that flag. Edits behind those flags
-/// were dropped by the rebuild.
+/// the rebuilt index (`after`) doesn't put back: marked assume-unchanged (a lowercase tag; the
+/// owner's `core.ignoreStat` puts it back on every file) or skip-worktree (`S`; sparse checkout
+/// puts it back outside the cone). Edits behind those flags were dropped by the rebuild.
 pub(super) fn hidden_by_flags(before: &str, after: &str) -> Vec<String> {
     let tags = |listing: &str| -> std::collections::HashMap<String, char> {
         listing
@@ -683,7 +683,7 @@ pub(super) fn hidden_by_flags(before: &str, after: &str) -> Vec<String> {
     let mut hidden: Vec<String> = tags(before)
         .into_iter()
         .filter(|(path, tag)| {
-            tag.is_ascii_lowercase() || *tag == 'S' && now.get(path) != Some(&'S')
+            (tag.is_ascii_lowercase() || *tag == 'S') && now.get(path) != Some(tag)
         })
         .map(|(path, _)| path)
         .collect();
@@ -2202,6 +2202,14 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let err = hook_settings(&root, &home, false, &[]).unwrap_err();
         assert!(format!("{err:#}").contains("is not valid UTF-8"), "{err:#}");
+    }
+
+    #[test]
+    fn only_flags_the_rebuilt_index_drops_count_as_hidden() {
+        let before = "h a.txt\nS out/b.txt\nS in/c.txt\nh kept.txt\nH d.txt\n";
+        // Sparse checkout puts `S` back outside its cone, `core.ignoreStat` puts `h` back.
+        let after = "H a.txt\nS out/b.txt\nH in/c.txt\nh kept.txt\nH d.txt\n";
+        assert_eq!(hidden_by_flags(before, after), ["a.txt", "in/c.txt"]);
     }
 
     #[test]

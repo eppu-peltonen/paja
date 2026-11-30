@@ -10960,6 +10960,18 @@ fn a_change_outside_the_sparse_cone_is_warned_about() {
 }
 
 #[test]
+fn an_owner_whose_git_marks_every_file_assume_unchanged_still_lands() {
+    // `core.ignoreStat` makes git mark each file it checks out assume-unchanged, so the rebuilt
+    // index has the same flags: that is the owner's setting, not the builder hiding anything.
+    let f = Factory::new("true\n", "land");
+    git(&f.repo, &["config", "core.ignoreStat", "true"]);
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert_eq!(report["rounds"], 1, "{report}");
+    assert!(!stderr.contains("behind index flags"), "{stderr}");
+}
+
+#[test]
 fn a_builder_that_hides_a_file_is_told_and_the_index_rebuilt() {
     // Edits behind an assume-unchanged flag are never committed; the rebuild before the checks
     // drops them, and the builder hears why.
