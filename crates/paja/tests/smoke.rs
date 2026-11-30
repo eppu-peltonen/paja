@@ -12241,33 +12241,57 @@ fn an_agent_in_the_sandbox_that_exits_without_reading_its_prompt_does_not_hang_s
     );
 }
 
-#[test]
-fn a_sandboxed_agent_whose_whole_command_line_is_too_long_is_refused_before_it_starts() {
-    // The budget counts the sandbox's wrapping too, so Windows never refuses the command.
-    let with_harness = || {
-        let f = Factory::new("true\n", "land");
-        std::fs::write(f.repo.join("CLAUDE.md"), "x".repeat(27_600)).unwrap();
-        git(&f.repo, &["add", "CLAUDE.md"]);
-        git(&f.repo, &["commit", "-qm", "a long harness"]);
-        git(&f.repo, &["push", "-q", "origin", "main"]);
-        f
+/// A `CLAUDE.md` with a harness of `len` characters on main.
+fn with_harness(len: usize) -> Factory {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.repo.join("CLAUDE.md"),
+        format!("RULES{}", "x".repeat(len)),
+    )
+    .unwrap();
+    git(&f.repo, &["add", "CLAUDE.md"]);
+    git(&f.repo, &["commit", "-qm", "a long harness"]);
+    git(&f.repo, &["push", "-q", "origin", "main"]);
+    f
+}
+
+/// Whether every agent got the harness on stdin, at the head of its prompt, and none on its
+/// command line. The fake `claude` logs its stdin as its second argument.
+fn harness_went_on_stdin(f: &Factory) -> bool {
+    let calls = f.claude_calls();
+    let input = |c: &String| {
+        c.split(" --output-format")
+            .next()
+            .unwrap_or_default()
+            .to_string()
     };
-    // On its own, `claude`'s command line fits.
-    let f = with_harness();
-    let (_, report) = paja_with(
-        &f.home,
-        &f.repo,
-        &["run"],
-        &[
-            ("PAJA_GH", f.gh.as_path()),
-            ("PAJA_CLAUDE", f.claude.as_path()),
-        ],
-    );
+    calls
+        .iter()
+        .all(|c| !c.contains("--append-system-prompt The project's CLAUDE.md"))
+        && calls.iter().any(|c| {
+            input(c)
+                .contains("The project's CLAUDE.md, as it is on the default branch:\n\nRULESxxx")
+        })
+}
+
+#[test]
+fn a_harness_too_long_for_the_command_line_goes_on_stdin_and_the_sandbox_wrapping_counts() {
+    // On its own, `claude`'s command line fits: the harness goes with --append-system-prompt.
+    let f = with_harness(27_600);
+    let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
-    // Wrapped for the sandbox, it doesn't: the excess, about 1,800 characters, is mostly the
-    // sandbox's own shell wrapping (`Sbx::command`'s git shim), so this needs a new size if that
-    // shrinks.
-    let f = with_harness();
+    let calls = f.claude_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.contains("--append-system-prompt The project's CLAUDE.md")),
+        "{calls:?}"
+    );
+    // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
+    // (`Sbx::command`'s git shim), so the harness goes at the head of the prompt on stdin and
+    // the item still lands. The excess is about 1,800 characters, so this needs a new size if
+    // that wrapping shrinks.
+    let f = with_harness(27_600);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
         &f.home,
@@ -12279,12 +12303,14 @@ fn a_sandboxed_agent_whose_whole_command_line_is_too_long_is_refused_before_it_s
             ("PAJA_SBX", sbx.as_path()),
         ],
     );
-    assert!(
-        report.to_string().contains("over Paja's budget"),
-        "{report}"
-    );
-    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap_or_default();
-    assert!(!log.contains("--output-format"), "{log}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(harness_went_on_stdin(&f), "{:?}", f.claude_calls());
+    assert!(!f.tmp.path().join("stdin-left-unread").exists());
+    // A harness longer than any command line, as a big project's `CLAUDE.md` is, lands too.
+    let f = with_harness(56_000);
+    let (_, report) = f.run();
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(harness_went_on_stdin(&f), "{:?}", f.claude_calls());
 }
 
 #[test]

@@ -367,6 +367,27 @@ pub(super) enum Harness {
 /// [`claude`], with `programs` (when given) as the programs the hook lets it run instead of
 /// `.paja/commands`: for a repository that has no such file yet; and `harness`, whether the
 /// default branch's `CLAUDE.md` goes in the system prompt.
+/// The length of `cmd`'s command line as Windows quotes it for an `.exe`, with the sandbox's
+/// wrapping when there is one: at most each argument in quotes and a space, and a `\` before
+/// every `"` or `\`. A `.cmd` or `.bat` goes through `cmd.exe`, which escapes differently.
+fn command_line_length(cmd: &Command) -> usize {
+    std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|arg| {
+            let arg = arg.to_string_lossy();
+            arg.len() + 3 + arg.matches(['"', '\\']).count()
+        })
+        .sum()
+}
+
+/// The prompt with the harness at its head, for a harness too long for the command line.
+fn harness_on_stdin(harness: &str, prompt: &str) -> String {
+    format!(
+        "{harness}\n\n(Paja passed the project's CLAUDE.md here because it is too long for the \
+         command line; follow it as the project's rules.)\n\n---\n\n{prompt}"
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claude_with(
     home: &Home,
@@ -416,47 +437,48 @@ pub(super) fn claude_with(
     };
     // The prompt goes on stdin, not the command line: a review prompt holds the diff, and
     // Windows refuses a command line over 32,767 characters (os error 206).
-    let args = claude_args(
-        (sbx.is_none()).then_some(settings),
-        harness,
-        read_only,
-        model_args,
-        tools,
-        schema,
-    );
-    let mut cmd = match &sbx {
-        Some(sbx) => {
-            let mut argv = vec![program.clone()];
-            argv.extend(args);
-            let argv = crate::sandbox::draining_stdin(&argv);
-            let mut cmd = in_sandbox(sbx, &env.path, git_identity, Err(&argv))?;
-            // `sbx exec` passes stdin through only when asked to, and the program it runs
-            // reads all of it before the agent starts (see `draining_stdin`).
-            crate::sandbox::keep_stdin(&mut cmd);
-            cmd
-        }
-        None => {
-            let mut cmd = crate::platform::command(&program);
-            cmd.current_dir(&env.path);
-            without_credentials(
-                &mut cmd,
-                scratch.0.as_deref().unwrap_or(&env.path),
-                git_identity,
-            );
-            cmd.args(&args);
-            cmd
-        }
-    };
-    // Measured on the whole command, with the sandbox's wrapping when there is one, as Windows
-    // quotes it for an `.exe`: at most each argument in quotes and a space, and a `\` before
-    // every `"` or `\`. A `.cmd` or `.bat` goes through `cmd.exe`, which escapes differently.
-    let line: usize = std::iter::once(cmd.get_program())
-        .chain(cmd.get_args())
-        .map(|arg| {
-            let arg = arg.to_string_lossy();
-            arg.len() + 3 + arg.matches(['"', '\\']).count()
+    let build = |harness: String| -> Result<Command> {
+        let args = claude_args(
+            (sbx.is_none()).then(|| settings.clone()),
+            harness,
+            read_only,
+            model_args,
+            tools,
+            schema,
+        );
+        Ok(match &sbx {
+            Some(sbx) => {
+                let mut argv = vec![program.clone()];
+                argv.extend(args);
+                let argv = crate::sandbox::draining_stdin(&argv);
+                let mut cmd = in_sandbox(sbx, &env.path, git_identity.clone(), Err(&argv))?;
+                // `sbx exec` passes stdin through only when asked to, and the program it runs
+                // reads all of it before the agent starts (see `draining_stdin`).
+                crate::sandbox::keep_stdin(&mut cmd);
+                cmd
+            }
+            None => {
+                let mut cmd = crate::platform::command(&program);
+                cmd.current_dir(&env.path);
+                without_credentials(
+                    &mut cmd,
+                    scratch.0.as_deref().unwrap_or(&env.path),
+                    git_identity.clone(),
+                );
+                cmd.args(&args);
+                cmd
+            }
         })
-        .sum();
+    };
+    let mut cmd = build(harness.clone())?;
+    // A `CLAUDE.md` too long for the command line goes at the head of the prompt on stdin
+    // instead, where Claude Code itself puts a project's `CLAUDE.md`.
+    let mut input = prompt.to_string();
+    if command_line_length(&cmd) > COMMAND_LINE_BUDGET && !harness.is_empty() {
+        cmd = build(String::new())?;
+        input = harness_on_stdin(&harness, prompt);
+    }
+    let line = command_line_length(&cmd);
     if line > COMMAND_LINE_BUDGET {
         let longest = cmd
             .get_args()
@@ -475,14 +497,13 @@ pub(super) fn claude_with(
     }
     let before = git_head(&env.path);
     let status_before = git_status(&env.path);
-    let output = crate::platform::output_until_stopped_with_input(
-        &mut cmd,
-        Some(prompt.as_bytes().to_vec()),
-    )
-    .map(|mut out| {
-        out.stdout = fold_stream(&out.stdout);
-        out
-    });
+    let output =
+        crate::platform::output_until_stopped_with_input(&mut cmd, Some(input.into_bytes())).map(
+            |mut out| {
+                out.stdout = fold_stream(&out.stdout);
+                out
+            },
+        );
     drop(scratch);
     let hooked = stamp.exists();
     let _ = std::fs::remove_file(&stamp);
