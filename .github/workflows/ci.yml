@@ -32,12 +32,14 @@ jobs:
         run: |
           cargo test --no-run
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # git's own directory (`git --exec-path`) holds the real git.exe; its DLLs are in
-          # mingw64\bin, two levels up, which also has a curl.exe that then comes first.
+          # git's own directory (`git --exec-path`, <prefix>\libexec\git-core) holds the real
+          # git.exe; its DLLs are in <prefix>\bin (`ucrt64\bin` or `mingw64\bin`, depending on
+          # the build), which also has a curl.exe that then comes first. Paja's shell lookup
+          # then finds Git's sh.exe through PATH (Git\bin), not next to this git.
           $launcher = (Get-Command git).Source
           $real = (git --exec-path) -replace '/', '\'
-          $dlls = Split-Path (Split-Path $real)
-          $env:PATH = "$real;$dlls\bin;$env:PATH"
+          $prefix = Split-Path (Split-Path $real)
+          $env:PATH = "$real;$prefix\bin;$env:PATH"
           $git = (Get-Command git).Source
           git --version
           if ($LASTEXITCODE -ne 0 -or $git -ne (Join-Path $real "git.exe")) {
