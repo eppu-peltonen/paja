@@ -184,6 +184,19 @@ pub struct SettingsSetArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct ModelSetArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    repo: Option<String>,
+    /// The role: build, fix, review, re-review, review-2, triage, plan or arbiter.
+    role: String,
+    /// The model: an alias (fable, opus, sonnet, haiku) or a full model name. Leave it out to
+    /// put the role back to the repository's .paja/models.
+    model: Option<String>,
+    /// The effort: low, medium, high, xhigh or max. Leave it out for the model's own.
+    effort: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct LogArgs {
     /// Only the last N events.
     limit: Option<usize>,
@@ -608,6 +621,41 @@ impl PajaMcp {
                 &home,
                 &args.key,
                 args.value.as_deref(),
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The model each agent role runs on in this repository as chosen in Paja's settings (`paja settings models`), which wins over the role's line in the repository's .paja/models: {repo, roles: [{role, model, effort, about}], suggested, efforts}, model null when the role follows .paja/models. The choices are kept in Paja's home, out of reach of the change under review."
+    )]
+    async fn models(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let name = crate::jono::repo_name(&home, &checkout(args.repo)?)?;
+            Ok(serde_json::to_value(crate::settings::show_models(
+                &home, &name,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Choose the model (and optionally the effort) an agent role runs on in this repository, over its .paja/models line, or with no model put the role back to the file, as `paja settings model` does. Returns the repository's choices, as the models tool does. A role, model or effort Paja doesn't take changes nothing and is an error saying what it takes."
+    )]
+    async fn models_set(
+        &self,
+        Parameters(args): Parameters<ModelSetArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let name = crate::jono::repo_name(&home, &checkout(args.repo)?)?;
+            Ok(serde_json::to_value(crate::settings::set_model(
+                &home,
+                &name,
+                &args.role,
+                args.model.as_deref(),
+                args.effort.as_deref(),
             )?)?)
         })
         .await

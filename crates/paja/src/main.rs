@@ -255,6 +255,32 @@ enum SettingsCommand {
         /// The setting's name, as `paja settings` lists it.
         key: String,
     },
+    /// Show the model each agent role runs on in this repository, as chosen here; a role with
+    /// none follows the repository's `.paja/models`.
+    Models {
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Choose the model a role runs on in this repository, over its `.paja/models` line:
+    /// build, fix, review, re-review, review-2, triage, plan or arbiter.
+    Model {
+        /// The role.
+        role: String,
+        /// The model: an alias (fable, opus, sonnet, haiku) or a full model name. Leave it out
+        /// with --reset.
+        #[arg(required_unless_present = "reset")]
+        model: Option<String>,
+        /// The effort: low, medium, high, xhigh or max (default: the model's own).
+        #[arg(long, conflicts_with = "reset")]
+        effort: Option<String>,
+        /// Put the role back to the repository's `.paja/models`.
+        #[arg(long, conflicts_with = "model")]
+        reset: bool,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -991,6 +1017,32 @@ fn run(cli: &Cli) -> Result<()> {
                 paja::usage::describe(&report)
             });
         }
+        Command::Settings {
+            command: Some(SettingsCommand::Models { repo }),
+        } => {
+            let name = paja::jono::repo_name(&home, &std::path::absolute(repo)?)?;
+            let report = paja::settings::show_models(&home, &name)?;
+            emit(cli, serde_json::to_value(&report)?, || {
+                paja::settings::describe_models(&report)
+            });
+        }
+        Command::Settings {
+            command:
+                Some(SettingsCommand::Model {
+                    role,
+                    model,
+                    effort,
+                    reset: _,
+                    repo,
+                }),
+        } => {
+            let name = paja::jono::repo_name(&home, &std::path::absolute(repo)?)?;
+            let report =
+                paja::settings::set_model(&home, &name, role, model.as_deref(), effort.as_deref())?;
+            emit(cli, serde_json::to_value(&report)?, || {
+                paja::settings::describe_models(&report)
+            });
+        }
         Command::Settings { command } => {
             let report = match command {
                 None => paja::settings::show(&home)?,
@@ -998,6 +1050,9 @@ fn run(cli: &Cli) -> Result<()> {
                     paja::settings::set(&home, key, Some(value))?
                 }
                 Some(SettingsCommand::Reset { key }) => paja::settings::set(&home, key, None)?,
+                Some(SettingsCommand::Models { .. } | SettingsCommand::Model { .. }) => {
+                    unreachable!("handled above")
+                }
             };
             emit(cli, serde_json::to_value(&report)?, || {
                 paja::settings::describe(&report)

@@ -23,6 +23,9 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
 - **`.paja/models`.** One line per role sets its model and optionally its effort. Models differ most in cost: the
   build and fix roles are the most steps, the first review reads the most. A role with no line runs on your account's
   default model.
+- **Models in Settings.** Paja Desk's Settings, under **Models for** a repository (or `paja settings model <role>
+  <model>`), choose a role's model for that repository over its `.paja/models` line, without a pull request: for
+  example Fable for build and review while a new project's design is young, then empty again to follow the file.
 - **`max-turns`.** Caps the turns of one session of a role (80 for build and fix, 30 for reviews when no line says
   otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round.
 - **Lanes.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.

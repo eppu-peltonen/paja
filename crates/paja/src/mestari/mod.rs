@@ -79,7 +79,7 @@ pub const ROLES: [&str; 9] = [
     "arbiter",
 ];
 /// The effort levels Claude Code takes.
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 pub const EV_STARTED: &str = "run.started";
 pub const EV_ROUND: &str = "run.round";
@@ -238,6 +238,32 @@ pub struct Models {
     /// The roles of the lines skipped because this Paja doesn't know them, each once, in file
     /// order, so `paja run --check` can show them where an unattended runner's stderr would not.
     pub skipped: Vec<String>,
+    /// The roles whose model the person chose in Paja's settings for this repository
+    /// ([`Models::with_choices`]), which win over the file's line.
+    pub chosen_in_settings: Vec<String>,
+}
+
+/// Whether `word` is a plain model or effort name: letters, digits, `.`, `-`, `_`, `[`, `]`,
+/// and no leading `-`, which would reach `claude` as a flag of its own.
+pub fn plain_word(word: &str) -> bool {
+    !word.is_empty()
+        && !word.starts_with('-')
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']'))
+}
+
+/// `.paja/models` as the default branch's commit `base` has it, with the models the person
+/// chose for the repository `name` (`owner/name`) in Paja's settings over its lines. The
+/// choices live in the home's event log, which agents can't reach, so a change under review
+/// can no more pick its reviewers' models through them than through the file.
+pub fn models_on(home: &Home, name: &str, repo: &Path, base: &str, branch: &str) -> Result<Models> {
+    let models = Models::parse_on(
+        &read_from_base(repo, base, MODELS_FILE)?.unwrap_or_default(),
+        branch,
+    )?;
+    let events = home.events().read_all()?;
+    Ok(models.with_choices(crate::settings::model_choices(&events, name)))
 }
 
 impl Models {
@@ -269,13 +295,7 @@ impl Models {
     /// [`Models::parse`], with errors naming the default branch the file was read from.
     pub fn parse_on(text: &str, branch: &str) -> Result<Self> {
         let mut models = Models::default();
-        // A leading `-` would reach `claude` as a flag of its own.
-        let plain = |word: &str| {
-            !word.starts_with('-')
-                && word
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']'))
-        };
+        let plain = plain_word;
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -382,6 +402,15 @@ impl Models {
             }
         }
         Ok(models)
+    }
+
+    /// These models with the person's `choices` (role to model) over the file's lines.
+    pub fn with_choices(mut self, choices: std::collections::BTreeMap<String, RoleModel>) -> Self {
+        for (role, chosen) in choices {
+            self.roles.insert(role.clone(), chosen);
+            self.chosen_in_settings.push(role);
+        }
+        self
     }
 
     /// The most turns one session of the role may take: the file's `max-turns` line, or 80 for
@@ -728,7 +757,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     } else {
         jono::repo_name(home, &repo)?
     };
-    let config = read_config(&repo, &base, target)?;
+    let config = read_config(home, &name, &repo, &base, target)?;
     // A skipped `.paja/models` line is only a warning on stderr, which nobody reads at an
     // unattended runner, so Posti tells of each skipped role once.
     crate::posti::skipped_roles(
@@ -1130,7 +1159,13 @@ struct Config {
 /// Read and check the default branch's configuration once, before an item is claimed: a
 /// mistake there is one fix on that branch, so it stops the pass instead of parking every item
 /// in turn.
-fn read_config(repo: &Path, base: &str, target: RepoSettings) -> Result<Config> {
+fn read_config(
+    home: &Home,
+    name: &str,
+    repo: &Path,
+    base: &str,
+    target: RepoSettings,
+) -> Result<Config> {
     let branch = target.branch.as_str();
     let checks = read_from_base(repo, base, CHECKS_FILE)?.with_context(|| {
         format!("{CHECKS_FILE} is missing on {branch}; add the check commands there")
@@ -1141,10 +1176,7 @@ fn read_config(repo: &Path, base: &str, target: RepoSettings) -> Result<Config> 
         bail!("{CHECKS_FILE} on {branch} has no commands; add the check commands there");
     }
     let high_risk = lines(&read_from_base(repo, base, HIGH_RISK_FILE)?.unwrap_or_default());
-    let models = Models::parse_on(
-        &read_from_base(repo, base, MODELS_FILE)?.unwrap_or_default(),
-        branch,
-    )?;
+    let models = models_on(home, name, repo, base, branch)?;
     let commands = crate::hook::Commands::parse(
         read_from_base(repo, base, crate::hook::COMMANDS_FILE)?.as_deref(),
     )?;

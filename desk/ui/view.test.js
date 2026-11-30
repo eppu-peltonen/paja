@@ -208,6 +208,8 @@ test("the Kaava line names the commit and what each file holds", () => {
     v.kaavaLine(kaava),
     "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default) · roles: build opus, review sonnet",
   );
+  kaava.roles[1].set_in = "settings";
+  assert.ok(v.kaavaLine(kaava).endsWith("roles: build opus, review sonnet (settings)"));
   assert.equal(v.kaavaLine({ error: "x" }), "");
 });
 
@@ -309,4 +311,37 @@ test("a number field with text it can't take is refused, not saved as empty", ()
   assert.deepEqual(v.badNumbers(SETTINGS, entered), ["session-limit"]);
   assert.deepEqual(v.badNumbers(SETTINGS, { "session-limit": "101", "weekly-limit": "" }), ["session-limit"]);
   assert.deepEqual(v.badNumbers(SETTINGS, { "session-limit": " 90 ", "weekly-limit": "1" }), []);
+});
+
+const MODELS = {
+  repo: "acme/app",
+  roles: [
+    { role: "build", model: null, effort: null, about: "Builds the change." },
+    { role: "review", model: "fable", effort: "high", about: "Reviews." },
+    { role: "arbiter", model: null, effort: null, about: "Settles." },
+    { role: "plan", model: null, effort: null, about: "Plans." },
+  ],
+};
+const KAAVA = { roles: [{ role: "build", model: "opus", set_in: "models", file_model: "opus" }, { role: "review", model: "fable", set_in: "settings", file_model: "opus" }] };
+
+test("model rows show the choice and what the repository's file gives each role", () => {
+  const rows = v.modelRows(MODELS, KAAVA);
+  assert.deepEqual(rows.map((r) => [r.role, r.model, r.effort, r.file]), [
+    ["build", "", "", "opus"],
+    ["review", "fable", "high", "opus"],
+    ["arbiter", "", "", "opus (as review)"],
+    ["plan", "", "", "the account's default"],
+  ]);
+  assert.deepEqual(v.modelRows(null, null), []);
+});
+
+test("Save sends only the model rows that changed, and an emptied one goes back to the file", () => {
+  const same = { build: { model: "", effort: "" }, review: { model: "fable", effort: "high" } };
+  assert.deepEqual(v.modelChanges(MODELS, same), []);
+  const changed = { build: { model: " opus ", effort: "" }, review: { model: "", effort: "high" }, plan: { model: "sonnet", effort: "max" } };
+  assert.deepEqual(v.modelChanges(MODELS, changed), [
+    { role: "build", model: "opus", effort: null },
+    { role: "review", model: null, effort: null },
+    { role: "plan", model: "sonnet", effort: "max" },
+  ]);
 });

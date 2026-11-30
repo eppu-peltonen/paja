@@ -283,10 +283,7 @@ fn make(
     let (paths, source) = match touches_line(&item.body) {
         Some(paths) => (paths, "spec"),
         None => {
-            let models = Models::parse_on(
-                &read_from_base(repo, &base, MODELS_FILE)?.unwrap_or_default(),
-                branch,
-            )?;
+            let models = models_on(home, &item.repo, repo, &base, branch)?;
             let _sandbox = crate::sandbox::enter(start_sandbox(home, repo, &base)?);
             (ask(home, repo, &base, &item, &models)?, "plan")
         }

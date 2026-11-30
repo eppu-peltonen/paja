@@ -33,14 +33,21 @@ pub struct Kaava {
     /// The default branch as Paja names it (`origin/main`).
     pub branch: Option<String>,
     pub files: Vec<KaavaFile>,
-    /// The agent roles `.paja/models` names, in its order, with the model each runs on.
+    /// The agent roles `.paja/models` names, in its order, then those only Paja's settings
+    /// choose a model for, each with the model it runs on.
     pub roles: Vec<Role>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Role {
     pub role: String,
+    /// The model the role runs on: the person's choice in Paja's settings when there is one,
+    /// else the file's.
     pub model: String,
+    /// Where the model comes from: `models` (the file) or `settings`.
+    pub set_in: &'static str,
+    /// The file's model for the role, when it names one.
+    pub file_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -53,8 +60,37 @@ pub struct KaavaFile {
     pub entries: usize,
 }
 
-/// What every agent of the checkout at `repo` works from, read from its default branch.
+/// What every agent of the checkout at `repo` works from, read from its default branch, with
+/// the models chosen in Paja's settings for the repository its last `paja work sync` named.
 pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
+    let name = checkout_name(home, repo)?;
+    summary_for(home, repo, name.as_deref())
+}
+
+/// The repository (`owner/name`) whose last recorded checkout is the same repository as
+/// `repo`, if any. Read from the log, so it asks GitHub nothing.
+fn checkout_name(home: &Home, repo: &Path) -> Result<Option<String>> {
+    let Ok(key) = ahjo::repo_key(repo) else {
+        return Ok(None);
+    };
+    let mut latest = std::collections::BTreeMap::new();
+    for event in home.events().read_all()? {
+        if event.kind != crate::jono::EV_CHECKOUT {
+            continue;
+        }
+        if let (Some(name), Some(path)) = (event.data["repo"].as_str(), event.data["path"].as_str())
+        {
+            latest.insert(name.to_string(), path.to_string());
+        }
+    }
+    Ok(latest.into_iter().find_map(|(name, path)| {
+        let path = Path::new(&path);
+        (path.is_dir() && ahjo::repo_key(path).is_ok_and(|k| k == key)).then_some(name)
+    }))
+}
+
+/// [`summary`] with the models chosen for the repository `name` (`owner/name`), or none.
+pub fn summary_for(home: &Home, repo: &Path, name: Option<&str>) -> Result<Kaava> {
     let ok = ahjo::untampered(home, repo)?;
     // One commit for every file, so a fetch in between can't mix two.
     let tip = ahjo::default_branch(&ok)?;
@@ -82,6 +118,23 @@ pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
             present: text.is_some(),
             entries: count,
         });
+    }
+    if let Some(name) = name {
+        let chosen = crate::settings::model_choices(&home.events().read_all()?, name);
+        for (role, choice) in chosen {
+            match roles.iter_mut().find(|r| r.role == role) {
+                Some(shown) => {
+                    shown.model = choice.model;
+                    shown.set_in = "settings";
+                }
+                None => roles.push(Role {
+                    role,
+                    model: choice.model,
+                    set_in: "settings",
+                    file_model: None,
+                }),
+            }
+        }
     }
     let (commit, branch) = tip.unzip();
     Ok(Kaava {
@@ -116,6 +169,8 @@ fn models_roles(text: &str) -> Vec<Role> {
             roles.push(Role {
                 role: role.to_string(),
                 model: model.to_string(),
+                set_in: "models",
+                file_model: Some(model.to_string()),
             });
         }
     }
@@ -145,7 +200,10 @@ pub fn describe(kaava: &Kaava) -> String {
         let roles: Vec<String> = kaava
             .roles
             .iter()
-            .map(|r| format!("{} {}", r.role, r.model))
+            .map(|r| match r.set_in {
+                "settings" => format!("{} {} (settings)", r.role, r.model),
+                _ => format!("{} {}", r.role, r.model),
+            })
             .collect();
         line.push_str(&format!("\n  roles: {}", roles.join(", ")));
     }

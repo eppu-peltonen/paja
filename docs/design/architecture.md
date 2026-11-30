@@ -852,6 +852,20 @@ notice. The push URL is kept in the log, which `paja log` prints, so one with a 
 a repository decides for itself (its checks, high-risk paths, models and turn caps) stays in its `.paja` files, read
 from the default branch, out of reach of the change under review.
 
+One choice is a repository's rather than the machine's: the model an agent role runs on there. The person picks it in
+Desk's Settings, under **Models for** the repository chosen in Desk, or with `paja settings model <role> <model>
+[--effort <effort>]` (`--reset` to hand the role back to the file; `paja settings models` lists them; MCP tools
+`models` and `models_set`). Each choice is a `settings.model` event, `{repo, role, model, effort}`, keyed by the
+repository's `owner/name`, with a null model for back to the file. A role with a choice runs on it instead of its line
+in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) still apply. Every role but `init`, which
+runs before Paja knows the repository by name, can be chosen, and the model must be a plain name (letters, digits, `.`,
+`-`, `_`, `[`, `]`) and the effort a known one, as in the file. The choices live in the home's log, which agents can't
+reach, so like the file they are out of reach of the change under review. `paja run`, the pool's planner, `paja
+triage` and `paja work discuss` read them with the file (`mestari::models_on`), and Kaava's roles say where each model
+comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository run on a stronger
+model while its design is young, say Fable for build and review, and come back to the file's lineup later without a
+pull request.
+
 ### The sandbox
 
 The sandbox is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) backend, on by default whenever

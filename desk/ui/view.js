@@ -209,7 +209,7 @@ function kaavaLine(kaava) {
     if (!f.present) return `${name} (default)`;
     return f.path === "CLAUDE.md" ? name : `${name} ${f.entries}`;
   });
-  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}`);
+  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}${r.set_in === "settings" ? " (settings)" : ""}`);
   const line = `every agent works from ${at}: ${files.join(" · ")}`;
   return roles.length ? `${line} · roles: ${roles.join(", ")}` : line;
 }
@@ -379,10 +379,45 @@ function settingsChanges(report, entered) {
   return changes;
 }
 
+// The Settings dialog's model rows for one repository, from `paja --json settings models` and
+// that repository's Kaava (`kaava`, for what `.paja/models` says): one per role, each `{ role,
+// about, model, effort, file }`. `model` and `effort` are what is chosen ("" when the role
+// follows the file); `file` says what the file gives it: its model, or for an arbiter with no
+// line the review's, else the account's default.
+function modelRows(models, kaava) {
+  const fileModel = (role) => (kaava?.roles || []).find((r) => r.role === role)?.file_model || null;
+  return (models?.roles || []).map((r) => {
+    let file = fileModel(r.role);
+    if (!file && r.role === "arbiter" && fileModel("review")) file = `${fileModel("review")} (as review)`;
+    return {
+      role: r.role,
+      about: r.about || "",
+      model: settingText(r.model),
+      effort: settingText(r.effort),
+      file: file || "the account's default",
+    };
+  });
+}
+
+// What Save sends for the model rows: `{ role, model, effort }` for each row whose entered
+// model or effort differs from what is chosen, with `model: null` (and `effort: null`) for a
+// row emptied back to `.paja/models`. `entered` maps roles to `{ model, effort }`.
+function modelChanges(models, entered) {
+  const changes = [];
+  for (const r of models?.roles || []) {
+    if (!(r.role in entered)) continue;
+    const model = String(entered[r.role].model ?? "").trim();
+    const effort = model ? String(entered[r.role].effort ?? "").trim() : "";
+    if (model === settingText(r.model) && effort === settingText(r.effort)) continue;
+    changes.push({ role: r.role, model: model || null, effort: effort || null });
+  }
+  return changes;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers,
+  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelChanges,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;
