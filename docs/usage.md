@@ -34,7 +34,8 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
 Paja's own `.paja/models` is the default to compare with. The roles that decide something run on strong models:
 build (which decides how a change is made), the first review, the second high-risk review and the arbiter, which stands
 in for the person, on opus. Fix and the normal-risk re-review, which act on the reviewers' named findings, run on
-sonnet, and so do plan and triage. Init, which runs once per repository and whose findings Paja checks against the
+sonnet, and so do plan and triage. Spec, which drafts the issue the builder and reviewers work from, runs on
+opus. Init, which runs once per repository and whose findings Paja checks against the
 default branch's files, runs on haiku. Builds and claims hold at 90% of the session window and 95% of a weekly
 one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models` on your default
 branch. It moves build to sonnet, fix, the re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn

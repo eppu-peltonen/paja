@@ -807,10 +807,21 @@ function dialogOpen() {
 
 // Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
 // Escape or its Cancel.
+// Set while Claude writes a spec: New work stays open until the spec comes back.
+let drafting = false;
+// The last spec Claude wrote and the words it was written from, so Write spec again starts
+// from those words, not from the spec.
+let lastDraft = null;
+
+byId("filing").addEventListener("cancel", (event) => {
+  if (drafting) event.preventDefault();
+});
+
 for (const id of ["repos", "filing", "settings"]) {
   const dialog = byId(id);
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
+    if (id === "filing" && drafting) return;
     const box = dialog.getBoundingClientRect();
     const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
     if (!inside) dialog.close();
@@ -858,29 +869,38 @@ byId("file-back").addEventListener("click", () => showFiling("edit"));
 byId("file-draft").addEventListener("click", async () => {
   const draft = byId("file-draft");
   const result = byId("file-result");
-  const text = [byId("file-title").value.trim(), byId("file-body").value.trim()].filter(Boolean).join("\n\n");
+  const typed = [byId("file-title").value.trim(), byId("file-body").value.trim()].filter(Boolean).join("\n\n");
+  // A spec still in the form is redrafted from the words it was written from.
+  const text = lastDraft && byId("file-body").value.includes("\nAsked for as:\n") ? lastDraft.said : typed;
   if (!byId("file-repo").value || !text) {
     result.className = "error";
     result.textContent = "Pick a repository and say what you want, in the title or the body.";
     result.hidden = false;
     return;
   }
-  draft.disabled = true;
-  byId("file-review").disabled = true;
+  // The form is locked while Claude writes, so the draft never overwrites words typed meanwhile.
+  const locked = ["file-draft", "file-review", "file-cancel", "file-repo", "file-title", "file-body"];
+  for (const id of locked) byId(id).disabled = true;
+  drafting = true;
+  const repo = byId("file-repo").value;
   result.className = "muted";
   result.textContent = "Writing the spec: Claude is reading the repository, which takes a minute or two.";
   result.hidden = false;
-  const drafted = await invoke("work_draft", { repo: byId("file-repo").value, text }).catch((err) => ({
+  const drafted = await invoke("work_draft", { repo, text }).catch((err) => ({
     error: String(err),
   }));
-  draft.disabled = false;
-  byId("file-review").disabled = false;
+  for (const id of locked) byId(id).disabled = false;
+  drafting = false;
+  if (!drafted.error && byId("file-repo").value !== repo) {
+    drafted.error = `the spec was written for ${repo}, and the form now names ${byId("file-repo").value}; pick ${repo} and press Write spec again`;
+  }
   if (drafted && drafted.error) {
     // The person's words stay in the form.
     result.className = "error";
     result.textContent = `error: ${drafted.error}`;
     return;
   }
+  lastDraft = { said: drafted.said };
   byId("file-title").value = drafted.title;
   byId("file-body").value = drafted.body;
   result.className = "muted";
@@ -914,6 +934,7 @@ byId("file-send").addEventListener("click", async () => {
   result.replaceChildren("Filed ", link);
   byId("file-title").value = "";
   byId("file-body").value = "";
+  lastDraft = null;
   showFiling("edit");
 });
 
