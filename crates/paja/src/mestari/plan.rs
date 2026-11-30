@@ -1,4 +1,4 @@
-//! `paja pool plan`: which files a work item will likely touch, so the pool admits to a lane
+//! `paja pool plan`: which files a work item will likely touch, so the pool admits to a worker
 //! only items that don't overlap a running one. The item's `Touches:` line names them when it
 //! has one; otherwise a short, read-only planning agent reads the default branch and lists them.
 

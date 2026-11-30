@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use tauri::{Emitter, Manager};
 
 pub mod runs;
-use runs::Runner;
+use runs::Launcher;
 
 /// The event the window hears when it asked to close while Desk's runs are going, with their
 /// repositories, so the person decides whether to stop them or leave them running.
@@ -263,15 +263,15 @@ fn lookup_listed_checkout(
 
 /// The repositories Paja knows: every one with a work item or a remembered checkout, with the
 /// checkout Desk would use (null when it doesn't know one) and where its runs stand
-/// ([`Runner::status`]).
+/// ([`Launcher::status`]).
 #[tauri::command]
-async fn repos(runner: tauri::State<'_, Runner>) -> Result<Value, String> {
-    let runner = runner.inner().clone();
-    Ok(off_main(move |home| repos_in(home, &runner, &checkout())).await)
+async fn repos(launcher: tauri::State<'_, Launcher>) -> Result<Value, String> {
+    let launcher = launcher.inner().clone();
+    Ok(off_main(move |home| repos_in(home, &launcher, &checkout())).await)
 }
 
 /// [`repos`] for `home`.
-pub fn repos_in(home: &Home, runner: &Runner, cwd: &Path) -> Value {
+pub fn repos_in(home: &Home, launcher: &Launcher, cwd: &Path) -> Value {
     let listed = (|| -> anyhow::Result<Value> {
         let mut names: Vec<String> = list_items(home, cwd)?
             .into_iter()
@@ -295,7 +295,7 @@ pub fn repos_in(home: &Home, runner: &Runner, cwd: &Path) -> Value {
                     "repo": repo,
                     "checkout": checkout,
                     "checkout_error": checkout_error,
-                    "runs": runner.status(home, repo),
+                    "runs": launcher.status(home, repo),
                 })
             })
             .collect();
@@ -345,20 +345,23 @@ async fn kaava(repo: String) -> Value {
 /// `paja run --check` fails (the error lists the fixes) or a run of `repo` is going.
 #[tauri::command]
 async fn run_start(
-    runner: tauri::State<'_, Runner>,
+    launcher: tauri::State<'_, Launcher>,
     repo: String,
     every: bool,
     workers: Option<u32>,
 ) -> Result<Value, String> {
-    let runner = runner.inner().clone();
-    Ok(off_main(move |home| run_start_in(home, &runner, &repo, every, workers, &checkout())).await)
+    let launcher = launcher.inner().clone();
+    Ok(
+        off_main(move |home| run_start_in(home, &launcher, &repo, every, workers, &checkout()))
+            .await,
+    )
 }
 
-/// [`run_start`] for `home`. `workers` runs a pool of that many lanes (`paja run --every
+/// [`run_start`] for `home`. `workers` runs a pool of that many workers (`paja run --every
 /// --workers`), with `every`.
 pub fn run_start_in(
     home: &Home,
-    runner: &Runner,
+    launcher: &Launcher,
     repo: &str,
     every: bool,
     workers: Option<u32>,
@@ -384,7 +387,7 @@ pub fn run_start_in(
                 failed.join("\n")
             );
         }
-        runner.start(home, repo, &path, every, workers)
+        launcher.start(home, repo, &path, every, workers)
     });
     started.unwrap_or_else(error)
 }
@@ -428,17 +431,17 @@ async fn pool_check_usage(repo: String) -> Value {
     .await
 }
 
-/// Set the lane count of `repo`'s pool, as `paja --json pool lanes <N>` does, or with null
+/// Set the worker count of `repo`'s pool, as `paja --json pool workers <N>` does, or with null
 /// show it. A running pool reads it on its next tick.
 #[tauri::command]
-async fn pool_lanes(repo: String, lanes: Option<u32>) -> Value {
-    off_main(move |home| pool_lanes_in(home, &repo, lanes)).await
+async fn pool_workers(repo: String, workers: Option<u32>) -> Value {
+    off_main(move |home| pool_workers_in(home, &repo, workers)).await
 }
 
-/// [`pool_lanes`] for `home`.
-pub fn pool_lanes_in(home: &Home, repo: &str, lanes: Option<u32>) -> Value {
-    paja::mestari::pool::lanes(home, repo, lanes)
-        .and_then(|lanes| Ok(serde_json::to_value(lanes)?))
+/// [`pool_workers`] for `home`.
+pub fn pool_workers_in(home: &Home, repo: &str, workers: Option<u32>) -> Value {
+    paja::mestari::pool::workers(home, repo, workers)
+        .and_then(|workers| Ok(serde_json::to_value(workers)?))
         .unwrap_or_else(error)
 }
 
@@ -510,7 +513,7 @@ pub fn settings_set_in(home: &Home, key: &str, value: Option<&str>) -> Value {
         .unwrap_or_else(error)
 }
 
-/// The event kinds the pool view's stream shows: the pool's own and its lanes' runs'.
+/// The event kinds the pool view's stream shows: the pool's own and its workers' runs'.
 const STREAM_KINDS: [&str; 2] = ["pool.", "run."];
 
 /// The latest `limit` events of `repo`'s pool and runs, newest first, as `paja --json log`
@@ -539,15 +542,15 @@ pub fn pool_events_in(home: &Home, repo: &str, limit: usize) -> Value {
 /// Ask Desk's run of `repo` to stop after the step in flight, or `now`.
 #[tauri::command]
 async fn run_stop(
-    runner: tauri::State<'_, Runner>,
+    launcher: tauri::State<'_, Launcher>,
     repo: String,
     now: bool,
 ) -> Result<Value, String> {
-    let runner = runner.inner().clone();
+    let launcher = launcher.inner().clone();
     Ok(off_main(move |home| {
-        runner
+        launcher
             .stop(&repo, now)
-            .map(|()| runner.status(home, &repo))
+            .map(|()| launcher.status(home, &repo))
             .unwrap_or_else(error)
     })
     .await)
@@ -559,12 +562,12 @@ async fn run_stop(
 #[tauri::command]
 async fn close_desk(
     app: tauri::AppHandle,
-    runner: tauri::State<'_, Runner>,
+    launcher: tauri::State<'_, Launcher>,
     stop: bool,
 ) -> Result<(), String> {
     if stop {
-        let runner = runner.inner().clone();
-        tauri::async_runtime::spawn_blocking(move || runner.stop_all_now(runs::STOP_NOW_GRACE))
+        let launcher = launcher.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || launcher.stop_all_now(runs::STOP_NOW_GRACE))
             .await
             .map_err(|err| err.to_string())?;
     }
@@ -743,11 +746,11 @@ pub fn run() {
     paja::platform::set_windowed(paja_found());
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(Runner::new(paja_program()))
+        .manage(Launcher::new(paja_program()))
         .on_window_event(|window, event| {
             // Closing while Desk's runs are going asks the person first.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let running = window.state::<Runner>().running();
+                let running = window.state::<Launcher>().running();
                 if !running.is_empty() {
                     api.prevent_close();
                     let _ = window.emit(CLOSE_ASKED, running);
@@ -771,7 +774,7 @@ pub fn run() {
             pool_status,
             pool_board,
             pool_check_usage,
-            pool_lanes,
+            pool_workers,
             pool_events,
             settings,
             settings_set,
@@ -801,7 +804,7 @@ mod tests {
 
     /// The plain functions behind the screen (`desk/ui/view.js`) have their tests in
     /// `desk/ui/view.test.js`, run by Node, so the desk CI job (`cargo test -p paja-desk`, on
-    /// runners that have Node) runs them. Without Node on `PATH` the test says so and passes.
+    /// CI runners that have Node) runs them. Without Node on `PATH` the test says so and passes.
     #[test]
     fn the_screens_view_functions_pass_their_node_tests() {
         let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
@@ -1059,7 +1062,7 @@ mod tests {
         assert_eq!(items.len(), 1, "{listed}");
         assert_eq!(items[0]["repo"], "acme/app");
         assert_eq!(items[0]["status"], "escalated");
-        let repos = repos_in(&home, &Runner::new(dir.path().join("no-paja")), &cwd);
+        let repos = repos_in(&home, &Launcher::new(dir.path().join("no-paja")), &cwd);
         assert!(repos.get("error").is_none(), "{repos}");
     }
 
@@ -1270,8 +1273,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (home, checkout) = escalated_with_checkout(dir.path());
         moved_checkout(&home, dir.path());
-        let runner = Runner::new(dir.path().join("no-paja"));
-        let listed = repos_in(&home, &runner, dir.path());
+        let launcher = Launcher::new(dir.path().join("no-paja"));
+        let listed = repos_in(&home, &launcher, dir.path());
         assert_eq!(listed[0]["repo"], "acme/app", "{listed}");
         assert_eq!(listed[0]["checkout"], json!(checkout), "{listed}");
         assert_eq!(listed[0]["checkout_error"], Value::Null, "{listed}");
@@ -1283,8 +1286,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (home, _) = escalated_with_checkout(dir.path());
         import(&home, "acme/lib", 1, "Fix the parser");
-        let runner = Runner::new(dir.path().join("no-paja"));
-        let first = repos_in(&home, &runner, dir.path());
+        let launcher = Launcher::new(dir.path().join("no-paja"));
+        let first = repos_in(&home, &launcher, dir.path());
         assert_eq!(first[1]["checkout"], Value::Null, "{first}");
         // A checkout of acme/lib, added under Repositories (a sync records `work.checkout`).
         let lib = dir.path().join("lib");
@@ -1305,7 +1308,7 @@ mod tests {
             )
             .unwrap();
         drop(lock);
-        let second = repos_in(&home, &runner, dir.path());
+        let second = repos_in(&home, &launcher, dir.path());
         assert_eq!(second[1]["checkout"], json!(lib), "{second}");
     }
 
@@ -1315,8 +1318,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (home, checkout) = escalated_with_checkout(dir.path());
         std::fs::write(checkout.join("gh-down"), "").unwrap();
-        let runner = Runner::new(dir.path().join("no-paja"));
-        let listed = repos_in(&home, &runner, dir.path());
+        let launcher = Launcher::new(dir.path().join("no-paja"));
+        let listed = repos_in(&home, &launcher, dir.path());
         assert_eq!(listed[0]["checkout"], json!(checkout), "{listed}");
         let error = listed[0]["checkout_error"].as_str().unwrap_or_default();
         assert!(error.contains("HTTP 502"), "{listed}");
@@ -1356,13 +1359,13 @@ mod tests {
         });
         // The checkout has no `origin` and so no default branch to read, which Ahjo's checks fail.
         let (home, _) = escalated_with_checkout(dir.path());
-        let runner = Runner::new(dir.path().join("no-paja"));
-        let started = run_start_in(&home, &runner, "acme/app", false, None, dir.path());
+        let launcher = Launcher::new(dir.path().join("no-paja"));
+        let started = run_start_in(&home, &launcher, "acme/app", false, None, dir.path());
         let error = started["error"].as_str().unwrap_or_default();
         assert!(error.contains("the run check found"), "{started}");
         // Each failure names its part.
         assert!(error.contains("\nAhjo origin: "), "{started}");
-        assert!(runner.running().is_empty());
+        assert!(launcher.running().is_empty());
     }
 
     #[cfg(unix)]
@@ -1371,8 +1374,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (home, checkout) = escalated_with_checkout(dir.path());
         import(&home, "acme/lib", 1, "Fix the parser");
-        let runner = Runner::new(dir.path().join("no-paja"));
-        let listed = repos_in(&home, &runner, dir.path());
+        let launcher = Launcher::new(dir.path().join("no-paja"));
+        let listed = repos_in(&home, &launcher, dir.path());
         assert_eq!(listed[0]["repo"], "acme/app", "{listed}");
         assert_eq!(listed[0]["checkout"], json!(checkout), "{listed}");
         assert_eq!(listed[0]["runs"]["desk"], false, "{listed}");
@@ -1394,28 +1397,31 @@ mod tests {
     }
 
     #[test]
-    fn the_lane_count_desk_sets_is_the_one_paja_reads() {
+    fn the_worker_count_desk_sets_is_the_one_paja_reads() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         import(&home, "acme/app", 3, "Add a login page");
-        assert_eq!(pool_lanes_in(&home, "acme/app", None)["lanes"], Value::Null);
-        let set = pool_lanes_in(&home, "acme/app", Some(2));
-        assert_eq!(set["lanes"], 2, "{set}");
+        assert_eq!(
+            pool_workers_in(&home, "acme/app", None)["workers"],
+            Value::Null
+        );
+        let set = pool_workers_in(&home, "acme/app", Some(2));
+        assert_eq!(set["workers"], 2, "{set}");
         assert_eq!(set["running"], false, "{set}");
-        // The same as `paja pool lanes` and `paja pool status` read.
-        let lanes = paja::mestari::pool::lanes(&home, "acme/app", None).unwrap();
-        assert_eq!(lanes.lanes, Some(2));
+        // The same as `paja pool workers` and `paja pool status` read.
+        let workers = paja::mestari::pool::workers(&home, "acme/app", None).unwrap();
+        assert_eq!(workers.workers, Some(2));
         let status = pool_status_in(&home, "acme/app");
         let core = paja::mestari::pool::status(&home, "acme/app").unwrap();
         assert_eq!(status, serde_json::to_value(core).unwrap());
         assert_eq!(status["target"], 2, "{status}");
         assert_eq!(status["waiting"][0]["number"], 3, "{status}");
-        assert!(pool_lanes_in(&home, "acme/app", Some(99))["error"].is_string());
+        assert!(pool_workers_in(&home, "acme/app", Some(99))["error"].is_string());
         // The board Desk draws is `paja pool board`'s: the stopped pool's item is ready.
         let board = pool_board_in(&home, "acme/app");
         assert_eq!(board["ready"][0]["number"], 3, "{board}");
         assert_eq!(
-            board["runners"].as_array().map(Vec::len),
+            board["workers"].as_array().map(Vec::len),
             Some(2),
             "{board}"
         );
@@ -1493,8 +1499,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         import(&home, "acme/app", 3, "Add a login page");
-        pool_lanes_in(&home, "acme/app", Some(2));
-        pool_lanes_in(&home, "acme/other", Some(4));
+        pool_workers_in(&home, "acme/app", Some(2));
+        pool_workers_in(&home, "acme/other", Some(4));
         {
             let lock = home.lock().unwrap();
             home.events()
@@ -1512,7 +1518,7 @@ mod tests {
             .iter()
             .map(|e| e["kind"].as_str().unwrap())
             .collect();
-        assert_eq!(kinds, ["run.step", "pool.lanes"]);
+        assert_eq!(kinds, ["run.step", "pool.workers"]);
         assert_eq!(
             pool_events_in(&home, "acme/app", 1)
                 .as_array()

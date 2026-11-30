@@ -13,13 +13,13 @@
         <div><dt>Running:</dt><dd id="fig-running" class="num">0</dd></div>
         <div><dt>Ready:</dt><dd id="fig-ready" class="num">0</dd></div>
         <div><dt>Done:</dt><dd id="fig-done" class="num">0</dd></div>
-        <div title="Lanes a running pool keeps, of all it has"><dt>Runners up:</dt><dd id="fig-runners" class="num">-</dd></div>
+        <div title="Workers a running pool keeps, of all it has"><dt>Workers up:</dt><dd id="fig-up" class="num">-</dd></div>
         <div title="What the repository's agent steps spent (UTC days)"><dt>Today:</dt><dd id="fig-today" class="num">$0.00</dd></div>
         <div><dt>Yesterday:</dt><dd id="fig-yesterday" class="num">$0.00</dd></div>
       </dl>
       <div id="bar-actions">
         <span id="state"><span id="state-dot" class="dot"></span><span id="state-word">stopped</span><span id="fig-up" class="num muted"></span></span>
-        <button id="start" type="button" hidden title="Keep running: work through the queue with the lanes the pool keeps">Start</button>
+        <button id="start" type="button" hidden title="Keep running: work through the queue with the workers the pool keeps">Start</button>
         <button id="stop" type="button" hidden>Stop after this step</button>
         <button id="stop-now" type="button" class="quiet" hidden>Stop now</button>
         <button id="new-work" type="button" class="quiet" title="New work (n)">New work</button>
@@ -47,9 +47,9 @@
           <div id="stations" class="box-body"></div>
           <p id="kaava" title="Kaava: the rules every agent works from, read from the default branch"></p>
         </section>
-        <section id="lanes-region" class="box">
-          <h2 id="lanes-title" class="box-title">lanes</h2>
-          <div id="lanes" class="box-body"></div>
+        <section id="workers-region" class="box">
+          <h2 id="workers-title" class="box-title">workers</h2>
+          <div id="workers" class="box-body"></div>
         </section>
         <section id="next" class="box">
           <h2 id="next-title" class="box-title">next</h2>
@@ -73,9 +73,9 @@
           <h2 class="box-title">spend</h2>
           <div id="spend-body" class="box-body"></div>
         </section>
-        <section id="runners-box" class="box">
-          <h2 id="runners-title" class="box-title">runners</h2>
-          <div id="runners-body" class="box-body"></div>
+        <section id="activity-box" class="box">
+          <h2 id="activity-title" class="box-title">workers</h2>
+          <div id="activity-body" class="box-body"></div>
         </section>
         <section id="feed-box" class="box">
           <h2 class="box-title">activity</h2>

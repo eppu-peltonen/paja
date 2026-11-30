@@ -47,7 +47,18 @@ impl EventLog {
     /// Bytes after the last newline that are not a whole event are a write that was cut off
     /// (crash, full disk). It was never acknowledged, so it is skipped rather than treated as
     /// corruption. Any bad line that ends in a newline is an error naming its line.
+    ///
+    /// Events an older release wrote under names since renamed are read under today's names
+    /// ([`crate::compat::upgrade`]), so every replay sees one spelling. The lines themselves
+    /// are never changed; [`EventLog::tail`] shows them as written.
     pub fn read_all(&self) -> Result<Vec<Event>> {
+        let mut events = self.read_as_written()?;
+        events.iter_mut().for_each(crate::compat::upgrade);
+        Ok(events)
+    }
+
+    /// Every event in order, exactly as written.
+    fn read_as_written(&self) -> Result<Vec<Event>> {
         let Some(bytes) = self.read_bytes()? else {
             return Ok(Vec::new());
         };
@@ -76,9 +87,9 @@ impl EventLog {
         fs::metadata(&self.path).map_or(0, |m| m.len())
     }
 
-    /// The last `limit` events (all of them when `limit` is None), oldest first.
+    /// The last `limit` events (all of them when `limit` is None), oldest first, as written.
     pub fn tail(&self, limit: Option<usize>) -> Result<Vec<Event>> {
-        let mut events = self.read_all()?;
+        let mut events = self.read_as_written()?;
         if let Some(limit) = limit {
             let skip = events.len().saturating_sub(limit);
             events.drain(..skip);

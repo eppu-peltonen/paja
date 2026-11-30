@@ -152,7 +152,7 @@ textarea { resize: vertical; }
 }
 .view { min-width: 0; min-height: 0; display: grid; gap: 16px 12px; padding-top: 6px; }
 #view-board, #view-runs, #view-events { grid-template-rows: minmax(0, 1fr); }
-/* The factory view: the stations across the top, the lanes under them, then what runs next. */
+/* The factory view: the stations across the top, the workers under them, then what runs next. */
 #view-factory { grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
 
 /* The board: five columns of cards. */
@@ -180,7 +180,7 @@ textarea { resize: vertical; }
 .seg-now { background: var(--accent); }
 .seg-failed { background: var(--error-fg); }
 
-/* The side panel: spend, runners and the activity feed. */
+/* The side panel: spend, workers and the activity feed. */
 #side { min-width: 0; min-height: 0; display: grid; gap: 16px; padding-top: 6px; grid-template-rows: auto auto minmax(0, 1fr); }
 #side .box-body { max-height: 34vh; }
 #feed-box .box-body { max-height: none; }
@@ -190,10 +190,10 @@ textarea { resize: vertical; }
 .meter { height: 5px; background: var(--line); border-radius: 1px; }
 .meter span { display: block; height: 100%; background: var(--accent); border-radius: 1px; }
 .window.near .meter span { background: var(--label); }
-.runner { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
-.runner.down { color: var(--muted); }
-.runner .lane-name { min-width: 7ch; flex: none; overflow-wrap: anywhere; }
-.runner .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.worker { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.worker.down { color: var(--muted); }
+.worker .worker-name { min-width: 7ch; flex: none; overflow-wrap: anywhere; }
+.worker .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .activity { display: inline-flex; gap: 1px; flex: none; }
 .tick { width: 4px; height: 10px; background: var(--line); }
 .tick.busy { background: var(--ok); }
@@ -259,9 +259,9 @@ textarea { resize: vertical; }
 #kaava b { color: var(--label); letter-spacing: 1px; margin-right: 8px; }
 .part { color: var(--label); }
 
-/* Lanes: one table row each. */
-table.lanes { width: 100%; border-collapse: collapse; }
-table.lanes th {
+/* Workers: one table row each. */
+table.workers { width: 100%; border-collapse: collapse; }
+table.workers th {
   color: var(--head);
   font-weight: 400;
   text-transform: uppercase;
@@ -269,13 +269,13 @@ table.lanes th {
   padding: 0 10px 2px 0;
   white-space: nowrap;
 }
-table.lanes td { padding: 2px 10px 2px 0; vertical-align: top; white-space: nowrap; }
-table.lanes td.title { white-space: normal; width: 100%; overflow-wrap: anywhere; }
-table.lanes td.n { text-align: right; font-variant-numeric: tabular-nums; }
-table.lanes tr.busy { cursor: pointer; }
-table.lanes tr.busy:hover td { background: var(--card); }
-table.lanes tr.idle td { color: var(--muted); }
-table.lanes .files { color: var(--muted); font-size: 12px; }
+table.workers td { padding: 2px 10px 2px 0; vertical-align: top; white-space: nowrap; }
+table.workers td.title { white-space: normal; width: 100%; overflow-wrap: anywhere; }
+table.workers td.n { text-align: right; font-variant-numeric: tabular-nums; }
+table.workers tr.busy { cursor: pointer; }
+table.workers tr.busy:hover td { background: var(--card); }
+table.workers tr.idle td { color: var(--muted); }
+table.workers .files { color: var(--muted); font-size: 12px; }
 .flag { color: var(--label); font-weight: 600; }
 .minus {
   width: 20px;
@@ -287,7 +287,7 @@ table.lanes .files { color: var(--muted); font-size: 12px; }
   border: 1px solid var(--line);
 }
 .minus:hover { color: var(--accent); border-color: var(--accent); }
-.add-lane { margin-top: 6px; border-style: dashed; }
+.add-worker { margin-top: 6px; border-style: dashed; }
 .shrink-note { margin: 0 0 4px; }
 .marks { letter-spacing: 2px; }
 .mark-pass { color: var(--ok); }

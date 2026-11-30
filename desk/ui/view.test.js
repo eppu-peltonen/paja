@@ -40,47 +40,47 @@ test("rounds, marks and first lines", () => {
   assert.equal(v.firstLine(null), "");
 });
 
-test("adding and removing a lane stays within 0 to 32", () => {
-  assert.equal(v.lanesAfter(1, 1), 2);
-  assert.equal(v.lanesAfter(1, -1), 0);
-  assert.equal(v.lanesAfter(0, -1), null);
-  assert.equal(v.lanesAfter(32, 1), null);
-  assert.equal(v.lanesAfter(31, 1), 32);
+test("adding and removing a worker stays within 0 to 32", () => {
+  assert.equal(v.workersAfter(1, 1), 2);
+  assert.equal(v.workersAfter(1, -1), 0);
+  assert.equal(v.workersAfter(0, -1), null);
+  assert.equal(v.workersAfter(32, 1), null);
+  assert.equal(v.workersAfter(31, 1), 32);
 });
 
-const lane = (n, number) => ({ lane: n, number, title: `t${number}`, stage: "build", paths: [] });
+const worker = (n, number) => ({ worker: n, number, title: `t${number}`, stage: "build", paths: [] });
 
-test("a stopped pool shows idle cards, one per lane kept", () => {
-  const cards = v.laneCards({ state: "stopped", target: 2, lanes: [], merging: [], landing: null });
+test("a stopped pool shows idle cards, one per worker kept", () => {
+  const cards = v.workerCards({ state: "stopped", target: 2, workers: [], merging: [], landing: null });
   assert.deepEqual(cards.map((c) => c.kind), ["idle", "idle"]);
-  const none = v.laneCards({ state: "stopped", target: 0, lanes: [] });
+  const none = v.workerCards({ state: "stopped", target: 0, workers: [] });
   assert.equal(none.length, 0);
 });
 
-test("a running pool shows busy lanes, idle slots, merging and closing", () => {
+test("a running pool shows busy workers, idle slots, merging and closing", () => {
   const status = {
     state: "running",
     target: 3,
-    lanes: [lane(2, 11), lane(1, 10)],
+    workers: [worker(2, 11), worker(1, 10)],
     landing: 10,
     merging: [11],
   };
-  const cards = v.laneCards(status);
+  const cards = v.workerCards(status);
   assert.deepEqual(cards.map((c) => c.kind), ["busy", "busy", "idle"]);
-  assert.deepEqual(cards.slice(0, 2).map((c) => c.lane.number), [10, 11]);
+  assert.deepEqual(cards.slice(0, 2).map((c) => c.worker.number), [10, 11]);
   assert.deepEqual(cards.slice(0, 2).map((c) => c.merging), [true, true]);
   assert.equal(v.shrinkBy(status), 0);
 });
 
-test("busy lanes beyond the target are counted, not pinned to a card", () => {
+test("busy workers beyond the target are counted, not pinned to a card", () => {
   const status = {
     state: "running",
     target: 1,
-    lanes: [lane(1, 10), lane(2, 11)],
+    workers: [worker(1, 10), worker(2, 11)],
     landing: null,
     merging: [],
   };
-  const cards = v.laneCards(status);
+  const cards = v.workerCards(status);
   assert.equal(cards.length, 2);
   assert.equal(cards.every((c) => !c.merging && c.closing === undefined), true);
   assert.equal(v.shrinkBy(status), 1);
@@ -89,7 +89,7 @@ test("busy lanes beyond the target are counted, not pinned to a card", () => {
 
 test("waiting items split into ready and the rest", () => {
   const { ready, other } = v.splitWaiting([
-    { number: 1, why: "no free lane", ready: true },
+    { number: 1, why: "no free worker", ready: true },
     { number: 2, why: "waits on #12" },
   ]);
   assert.deepEqual(ready.map((w) => w.number), [1]);
@@ -116,25 +116,25 @@ test("activity lines say what happened, oldest first", () => {
   const events = [
     { kind: "run.landed", ts_ms: 3, data: { number: 7, merge_commit: "abcdef1234", checks_passed: 3 } },
     { kind: "run.step", ts_ms: 2, data: { number: 7, role: "builder", model: "opus" } },
-    { kind: "pool.admitted", ts_ms: 1, data: { number: 7, lane: 1, paths: ["a.rs", "b.rs"] } },
+    { kind: "pool.admitted", ts_ms: 1, data: { number: 7, worker: 1, paths: ["a.rs", "b.rs"] } },
     { kind: "run.tampered", ts_ms: 0, data: {} },
   ];
   const lines = v.activityLines(events);
   assert.deepEqual(lines.map((l) => l.what), ["admitted", "step", "landed"]);
-  assert.equal(lines[0].detail, "lane 1: a.rs, b.rs");
+  assert.equal(lines[0].detail, "worker 1: a.rs, b.rs");
   assert.equal(lines[1].detail, "builder on opus");
   assert.equal(lines[2].detail, "abcdef1, 3 checks");
   assert.equal(lines[2].number, 7);
-  assert.equal(v.activityLine({ kind: "pool.lanes", ts_ms: 1, data: { lanes: 4 } }).detail, "4 lanes");
+  assert.equal(v.activityLine({ kind: "pool.workers", ts_ms: 1, data: { workers: 4 } }).detail, "4 workers");
   // A failed plan and a failed run say why, not just that no files were named.
-  const admitted = v.activityLine({ kind: "pool.admitted", ts_ms: 1, data: { number: 35, lane: 1, paths: [], source: "failed", error: "no claude on PATH" } });
-  assert.equal(admitted.detail, "lane 1: its files are unknown, so it runs alone (planning failed: no claude on PATH)");
-  const failed = v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "error", error: "no claude on PATH" } });
-  assert.deepEqual([failed.what, failed.detail, failed.number], ["failed", "lane 1: no claude on PATH", 35]);
-  const old = v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "error" } });
-  assert.equal(old.detail, "lane 1: the run failed; the pool's output says why");
-  assert.equal(v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "build" } }), null);
-  assert.equal(v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "landed" } }), null);
+  const admitted = v.activityLine({ kind: "pool.admitted", ts_ms: 1, data: { number: 35, worker: 1, paths: [], source: "failed", error: "no claude on PATH" } });
+  assert.equal(admitted.detail, "worker 1: its files are unknown, so it runs alone (planning failed: no claude on PATH)");
+  const failed = v.activityLine({ kind: "pool.worker", ts_ms: 1, data: { number: 35, worker: 1, stage: "done", outcome: "error", error: "no claude on PATH" } });
+  assert.deepEqual([failed.what, failed.detail, failed.number], ["failed", "worker 1: no claude on PATH", 35]);
+  const old = v.activityLine({ kind: "pool.worker", ts_ms: 1, data: { number: 35, worker: 1, stage: "done", outcome: "error" } });
+  assert.equal(old.detail, "worker 1: the run failed; the pool's output says why");
+  assert.equal(v.activityLine({ kind: "pool.worker", ts_ms: 1, data: { number: 35, worker: 1, stage: "build" } }), null);
+  assert.equal(v.activityLine({ kind: "pool.worker", ts_ms: 1, data: { number: 35, worker: 1, stage: "done", outcome: "landed" } }), null);
   assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).what, "needs you");
   assert.equal(v.activityLine({ kind: "run.round", ts_ms: 1, data: { round: 2, verdict: "changes" } }).detail, "round 2 changes");
 });
@@ -152,7 +152,7 @@ test("an item's glyph follows its number and differs between neighbours", () => 
   assert.equal(typeof v.glyph(undefined), "string");
 });
 
-test("each lane's stage names the part that holds it and what it does", () => {
+test("each worker's stage names the part that holds it and what it does", () => {
   assert.deepEqual(
     ["starting", "build", "checks", "review", "land"].map((stage) => v.partOf({ stage })),
     ["Ahjo", "Mestari", "Vasara", "Vasara", "Mestari"],
@@ -171,12 +171,12 @@ test("the factory strip puts each item at the part holding it", () => {
   const now = new Date(2026, 10, 29, 14, 0).getTime();
   const status = {
     landed_last_day: 7,
-    lanes: [
+    workers: [
       { number: 618, stage: "build", step: "build" },
       { number: 620, stage: "review", reviews: ["pass", "pending"] },
     ],
     waiting: [
-      { number: 624, why: "no free lane", ready: true },
+      { number: 624, why: "no free worker", ready: true },
       { number: 463, why: "waits for a real usage-limit hit", outside: true },
       { number: 470, why: "set waiting from another machine (its issue has the waiting label)", outside: true },
     ],
@@ -224,7 +224,7 @@ test("the Kaava line names the commit and what each file holds", () => {
 
 test("activity lines name the part that did it", () => {
   const part = (kind, data = {}) => v.activityLine({ kind, ts_ms: 1, data }).part;
-  assert.equal(part("pool.admitted", { number: 1, lane: 1 }), "Jono");
+  assert.equal(part("pool.admitted", { number: 1, worker: 1 }), "Jono");
   assert.equal(part("run.step", { role: "review-2" }), "Vasara");
   assert.equal(part("run.step", { role: "build" }), "Mestari");
   assert.equal(part("run.step", { role: "ci" }), "Vasara");
@@ -387,7 +387,7 @@ const BOARD = {
   running: [{ number: 6 }],
   done: [{ number: 7 }],
   done_total: 40,
-  runners: [{ lane: 1, up: true }, { lane: 2, up: true }, { lane: 3, up: false }],
+  workers: [{ worker: 1, up: true }, { worker: 2, up: true }, { worker: 3, up: false }],
   spend: { today: { cost_usd: 1.5, input_tokens: 1200000, output_tokens: 34000 }, yesterday: { cost_usd: 0.25 } },
 };
 
@@ -402,18 +402,18 @@ test("the board has five columns in the order work moves, needs you hot while it
   assert.deepEqual(v.boardColumns(null).map((c) => c.count), [0, 0, 0, 0, 0]);
 });
 
-test("the top bar counts the columns, the runners up and the spend", () => {
+test("the top bar counts the columns, the workers up and the spend", () => {
   assert.deepEqual(v.barCounts(BOARD), {
-    needs: 1, running: 1, ready: 2, done: 40, runners: "2/3", today: "$1.50", yesterday: "$0.25",
+    needs: 1, running: 1, ready: 2, done: 40, workers: "2/3", today: "$1.50", yesterday: "$0.25",
   });
-  assert.equal(v.barCounts(null).runners, "0/0");
+  assert.equal(v.barCounts(null).workers, "0/0");
   assert.equal(v.spendLine(BOARD.spend.today), "$1.50 · 1.2M in · 34.0k out");
 });
 
 test("a card says where it runs, how long it took and what it spent", () => {
-  const card = { stage: "review", lane: 2, cost_usd: 0.5, tokens: 12345, took_ms: 433000 };
-  assert.equal(v.cardFacts(card, "running"), "review on lane 2 · $0.50 · 12.3k tokens");
-  assert.equal(v.cardFacts({ ...card, lane: null, stage: null }, "running"), "on its own run · $0.50 · 12.3k tokens");
+  const card = { stage: "review", worker: 2, cost_usd: 0.5, tokens: 12345, took_ms: 433000 };
+  assert.equal(v.cardFacts(card, "running"), "review on worker 2 · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts({ ...card, worker: null, stage: null }, "running"), "on its own run · $0.50 · 12.3k tokens");
   assert.equal(v.cardFacts(card, "done"), "took 7m 13s · $0.50 · 12.3k tokens");
   assert.equal(v.cardFacts(card, "ready"), "$0.50 · 12.3k tokens");
   assert.equal(v.stageTitle({ name: "review", round: 2, state: "failed" }), "review, round 2: failed");
@@ -446,14 +446,14 @@ test("the boards of several repositories merge into one with every card keeping 
   const a = {
     backlog: [], ready: [{ number: 1 }], needs_you: [{ number: 2 }], needs_you_closed: [], running: [],
     done: [{ number: 3, landed_ms: 10 }], done_total: 5,
-    runners: [{ lane: 1, up: true }],
+    workers: [{ worker: 1, up: true }],
     spend: { today: { date: "d", cost_usd: 1, input_tokens: 10, output_tokens: 1, steps: 1 }, yesterday: {} },
     windows: [{ name: "five_hour" }], feed: [{ ts_ms: 5, number: 3 }],
   };
   const b = {
     backlog: [{ number: 1 }], ready: [], needs_you: [], needs_you_closed: [{ number: 9 }], running: [{ number: 4 }],
     done: [{ number: 3, landed_ms: 20 }], done_total: 2,
-    runners: [{ lane: 1, up: false }],
+    workers: [{ worker: 1, up: false }],
     spend: { today: { date: "d", cost_usd: 0.5, input_tokens: 5, output_tokens: 2, steps: 2 }, yesterday: {} },
     windows: [{ name: "five_hour" }], feed: [{ ts_ms: 9, number: 4 }],
   };
@@ -465,23 +465,23 @@ test("the boards of several repositories merge into one with every card keeping 
   assert.deepEqual(m.done.map((c) => [c.repo, c.landed_ms]), [["z/b", 20], ["a/a", 10]]);
   assert.equal(m.done_total, 7);
   assert.deepEqual(m.spend.today, { date: "d", cost_usd: 1.5, input_tokens: 15, output_tokens: 3, steps: 3 });
-  assert.deepEqual(m.runners.map((r) => [r.repo, r.up]), [["a/a", true], ["z/b", false]]);
+  assert.deepEqual(m.workers.map((r) => [r.repo, r.up]), [["a/a", true], ["z/b", false]]);
   assert.deepEqual(m.feed.map((l) => [l.repo, l.ts_ms]), [["z/b", 9], ["a/a", 5]]);
   assert.equal(m.windows.length, 1);
   // The counts of the top bar and the columns read the merged board like any other.
   assert.deepEqual(v.barCounts(m), {
-    needs: 1, running: 1, ready: 1, done: 7, runners: "1/2", today: "$1.50", yesterday: "$0.00",
+    needs: 1, running: 1, ready: 1, done: 7, workers: "1/2", today: "$1.50", yesterday: "$0.00",
   });
   assert.deepEqual(v.boardColumns(m).map((c) => c.count), [1, 1, 1, 1, 7]);
   assert.deepEqual(v.mergeBoards({}).ready, []);
 });
 
-test("the feed and the runners name things by what they mean to the person", () => {
+test("the feed and the workers name things by what they mean to the person", () => {
   assert.equal(v.feedChange({ from: "active", to: "escalated" }), "running → needs you");
   assert.equal(v.feedChange({ from: null, to: "queued" }), "new → queued");
-  assert.equal(v.runnerText({ up: true, number: 12, stage: "review" }), "#12 review");
-  assert.equal(v.runnerText({ up: true }), "idle");
-  assert.equal(v.runnerText({ up: false }), "down");
+  assert.equal(v.workerText({ up: true, number: 12, stage: "review" }), "#12 review");
+  assert.equal(v.workerText({ up: true }), "idle");
+  assert.equal(v.workerText({ up: false }), "down");
 });
 
 test("a drafted spec is written again from the words it quotes, as edited", () => {

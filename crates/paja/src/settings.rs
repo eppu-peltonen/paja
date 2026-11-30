@@ -398,7 +398,7 @@ fn role_about(role: &str) -> &'static str {
         "re-review" => "A normal-risk review of only the fix, against the earlier findings.",
         "review-2" => "The second reviewer of a high-risk change; both must agree.",
         "triage" => "`paja triage`: closes duplicate and already-fixed follow-ups.",
-        "plan" => "The pool's planner: which files an item will touch, so lanes don't collide.",
+        "plan" => "The pool's planner: which files an item will touch, so workers don't collide.",
         "arbiter" => "Settles an escalation before it reaches you, when an agent can decide it.",
         "spec" => "Turns a few words from New work into a spec issue for you to edit and file.",
         _ => "",

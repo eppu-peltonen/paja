@@ -21,7 +21,7 @@ use std::process::{Command, Stdio};
 /// The environment variable that names the `sbx` program, or is `off` for the host.
 pub const PROGRAM_VAR: &str = "PAJA_SBX";
 
-/// Set on a child Paja (a pool's lane or planner) by [`pass_to`]: its parent's choice, as
+/// Set on a child Paja (a pool's worker or planner) by [`pass_to`]: its parent's choice, as
 /// `why:program` for a sandbox and `why` for the host, so the child runs where its parent
 /// chose and says why. `PAJA_SBX` stays as the person set it. The child's `main` takes this out
 /// of its environment as it starts ([`take_passed`]), so agents, checks and the Paja they run
@@ -33,7 +33,7 @@ pub const PASSED_VAR: &str = "PAJA_SBX_PASSED";
 static PINNED: std::sync::OnceLock<Choice> = std::sync::OnceLock::new();
 
 /// Make every later [`chosen`] in this process return `choice` (the first pin wins). A pool
-/// pins the choice it made, so its own daily triage runs where its lanes do.
+/// pins the choice it made, so its own daily triage runs where its workers do.
 pub fn pin(choice: &Choice) {
     let _ = PINNED.set(choice.clone());
 }
@@ -268,7 +268,7 @@ const TARGET_DIR_FILE: &str = ".paja-dir";
 /// Removes the build directories whose worktree no longer exists. Only real directories (no
 /// symlinks) that name their worktree are touched, and only when nothing in their top two levels
 /// changed for an hour (the wrapper rewrites `.paja-dir` on every command, and cargo writes under
-/// `debug/` while it builds), so a mount that is missing for a moment never costs a lane that is
+/// `debug/` while it builds), so a mount that is missing for a moment never costs a worker that is
 /// building its build. A worktree made again at the same path in the instant between the checks
 /// and the removal loses its new build, which costs one rebuild. A `find` that fails keeps the
 /// build. It never fails.
@@ -484,7 +484,7 @@ pub fn chosen() -> Choice {
 }
 
 /// Make `cmd`, a child Paja, use `choice`, made once by its parent, instead of choosing again:
-/// a pool whose lanes chose each for themselves could start one on the host after another
+/// a pool whose workers chose each for themselves could start one on the host after another
 /// in the sandbox, were `sbx` to leave `PATH` while it runs. A detected `sbx` is probed again
 /// in the child, which fails closed when it stopped working.
 pub fn pass_to(choice: &Choice, cmd: &mut Command) {

@@ -1,5 +1,5 @@
 // Paja Desk's window: a top bar of counts and controls, nav buttons for the views (the board of
-// work items, the factory, runs and history, the events), a side panel (spend, runners, the
+// work items, the factory, runs and history, the events), a side panel (spend, workers, the
 // activity feed) and a card's detail, all read from the core's commands (`work_list`, `repos`,
 // `pool_status`, `pool_board`, `pool_events`, `work_run`) and the event log. It keeps nothing of
 // its own beyond the picked repository, the open view, the open card and the answers being typed;
@@ -42,7 +42,7 @@ let data = { repos: [], items: [], status: null, board: null, events: [] };
 // ---- Busy buttons -----------------------------------------------------------------------------
 
 // A button that calls the core is disabled and says what it is doing until the call comes back
-// (`V.busy`). A refresh draws some buttons again while their call runs (lanes, answers,
+// (`V.busy`). A refresh draws some buttons again while their call runs (workers, answers,
 // repositories): those carry a key, and `working` holds the busy label each key's copies show.
 const working = new Map();
 
@@ -250,7 +250,7 @@ function renderViews() {
   if (ui.view === "board") renderBoard();
   else if (ui.view === "factory") {
     renderFactory();
-    renderLanes();
+    renderWorkers();
     renderNext();
   } else if (ui.view === "runs") renderRuns();
   else renderActivity();
@@ -313,7 +313,7 @@ function renderBar() {
   byId("fig-running").textContent = String(counts.running);
   byId("fig-ready").textContent = String(counts.ready);
   byId("fig-done").textContent = String(counts.done);
-  byId("fig-runners").textContent = data.board ? counts.runners : "-";
+  byId("fig-up").textContent = data.board ? counts.workers : "-";
   byId("fig-today").textContent = counts.today;
   byId("fig-yesterday").textContent = counts.yesterday;
 
@@ -335,13 +335,13 @@ byId("repo-pick").addEventListener("change", () => {
 });
 
 byId("start").addEventListener("click", async () => {
-  const lanes = data.status?.target ?? 1;
-  if (lanes < 1) {
-    showError("The pool has 0 lanes: add a lane with + add lane (or the + key), then Start.");
+  const workers = data.status?.target ?? 1;
+  if (workers < 1) {
+    showError("The pool has 0 workers: add a worker with + add worker (or the + key), then Start.");
     return;
   }
   const result = await V.busy(byId("start"), "Starting…", () =>
-    invoke("run_start", { repo: ui.repo, every: true, workers: lanes }).catch((err) => ({ error: String(err) })));
+    invoke("run_start", { repo: ui.repo, every: true, workers: workers }).catch((err) => ({ error: String(err) })));
   if (result !== undefined) settle(result);
 });
 
@@ -442,101 +442,101 @@ function renderFactory() {
   refreshKaava();
 }
 
-// ---- Lanes ------------------------------------------------------------------------------------
+// ---- Workers ------------------------------------------------------------------------------------
 
 function clock(since) {
   return el("span", { className: "clock num", "data-since": String(since) }, V.duration(Date.now() - since));
 }
 
-// The lanes box's columns, in order.
-const LANE_COLUMNS = ["item", "title", "part", "doing", "round", "review", "step", "active", "tokens", "cost", ""];
+// The workers box's columns, in order.
+const WORKER_COLUMNS = ["item", "title", "part", "doing", "round", "review", "step", "active", "tokens", "cost", ""];
 
-function laneRow(card) {
-  const minus = busyKey(el("button", { type: "button", className: "minus", title: "Remove a lane" }, "−"), "lanes-remove");
-  minus.disabled = working.has("lanes-add") || working.has("lanes-remove");
+function workerRow(card) {
+  const minus = busyKey(el("button", { type: "button", className: "minus", title: "Remove a worker" }, "−"), "workers-remove");
+  minus.disabled = working.has("workers-add") || working.has("workers-remove");
   minus.addEventListener("click", (event) => {
     event.stopPropagation();
-    changeLanes(-1, minus);
+    changeWorkers(-1, minus);
   });
   if (card.kind === "idle") {
     return el("tr", { className: "idle" }, [
       el("td", {}, el("span", { className: "tag empty" }, "· ·")),
-      el("td", { colspan: String(LANE_COLUMNS.length - 2) }, "idle"),
+      el("td", { colspan: String(WORKER_COLUMNS.length - 2) }, "idle"),
       el("td", {}, minus),
     ]);
   }
-  const lane = card.lane;
-  const reviews = lane.stage === "review" && (lane.reviews || []).length
-    ? lane.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))
+  const worker = card.worker;
+  const reviews = worker.stage === "review" && (worker.reviews || []).length
+    ? worker.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))
     : "-";
   const row = el("tr", { className: "busy" }, [
-    el("td", {}, tagLink(lane.number)),
+    el("td", {}, tagLink(worker.number)),
     el("td", { className: "title" }, [
-      el("div", {}, lane.title),
-      el("div", { className: "files" }, V.files(lane.paths).text || "files unknown, runs alone"),
+      el("div", {}, worker.title),
+      el("div", { className: "files" }, V.files(worker.paths).text || "files unknown, runs alone"),
     ]),
-    el("td", { className: "part" }, V.partOf(lane)),
-    el("td", {}, V.doing(lane)),
-    el("td", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(lane.round)]),
+    el("td", { className: "part" }, V.partOf(worker)),
+    el("td", {}, V.doing(worker)),
+    el("td", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(worker.round)]),
     el("td", { className: "marks" }, reviews),
-    el("td", { className: "n" }, clock(lane.since_ms)),
-    el("td", { className: "n" }, clock(lane.admitted_ms)),
-    el("td", { className: "n" }, V.tokens(lane.tokens)),
-    el("td", { className: "n", title: V.spendTitle(lane.uncosted_tokens) }, V.spend(lane.spent_usd, lane.uncosted_tokens)),
+    el("td", { className: "n" }, clock(worker.since_ms)),
+    el("td", { className: "n" }, clock(worker.admitted_ms)),
+    el("td", { className: "n" }, V.tokens(worker.tokens)),
+    el("td", { className: "n", title: V.spendTitle(worker.uncosted_tokens) }, V.spend(worker.spent_usd, worker.uncosted_tokens)),
     el("td", {}, minus),
   ]);
   row.addEventListener("click", (event) => {
     if (event.target.closest("a, button")) return;
-    openCard(lane.number);
+    openCard(worker.number);
   });
   return row;
 }
 
-function renderLanes() {
-  const box = byId("lanes");
-  const title = byId("lanes-title");
+function renderWorkers() {
+  const box = byId("workers");
+  const title = byId("workers-title");
   if (!data.status) {
-    title.textContent = "lanes";
+    title.textContent = "workers";
     box.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
     return;
   }
-  const cards = V.laneCards(data.status);
+  const cards = V.workerCards(data.status);
   const busy = cards.filter((c) => c.kind === "busy");
-  title.textContent = `lanes[${busy.length}/${cards.length}] + merging[${busy.filter((c) => c.merging).length}]`;
-  const add = busyKey(el("button", { type: "button", className: "quiet add-lane", title: "Add a lane (+)" }, "+ add lane"), "lanes-add");
-  add.disabled = working.has("lanes-add") || working.has("lanes-remove");
-  add.addEventListener("click", () => changeLanes(1, add));
-  // The core lets every busy lane finish and closes whichever frees first, so the note is the
+  title.textContent = `workers[${busy.length}/${cards.length}] + merging[${busy.filter((c) => c.merging).length}]`;
+  const add = busyKey(el("button", { type: "button", className: "quiet add-worker", title: "Add a worker (+)" }, "+ add worker"), "workers-add");
+  add.disabled = working.has("workers-add") || working.has("workers-remove");
+  add.addEventListener("click", () => changeWorkers(1, add));
+  // The core lets every busy worker finish and closes whichever frees first, so the note is the
   // pool's, not a row's.
   const shrink = V.shrinkBy(data.status);
   const note = shrink > 0
-    ? [el("p", { className: "flag shrink-note" }, `Pool shrinking by ${shrink}: busy lanes finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
+    ? [el("p", { className: "flag shrink-note" }, `Pool shrinking by ${shrink}: busy workers finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
     : [];
-  const table = el("table", { className: "lanes" }, [
-    el("thead", {}, el("tr", {}, LANE_COLUMNS.map((c) => el("th", {}, c)))),
-    el("tbody", {}, cards.map(laneRow)),
+  const table = el("table", { className: "workers" }, [
+    el("thead", {}, el("tr", {}, WORKER_COLUMNS.map((c) => el("th", {}, c)))),
+    el("tbody", {}, cards.map(workerRow)),
   ]);
   box.replaceChildren(...note, table, add);
 }
 
-// Add or remove a lane: the lane count the pool keeps, one more or less. A running pool picks it
+// Add or remove a worker: the worker count the pool keeps, one more or less. A running pool picks it
 // up on its next tick, a stopped one starts with it. The core's refusal is shown as it comes.
-// The lane buttons are busy meanwhile, and a second click or `+` does nothing.
-async function changeLanes(delta, button) {
-  if (!data.status || !button || working.has("lanes-add") || working.has("lanes-remove")) return;
+// The worker buttons are busy meanwhile, and a second click or `+` does nothing.
+async function changeWorkers(delta, button) {
+  if (!data.status || !button || working.has("workers-add") || working.has("workers-remove")) return;
   const target = data.status.target ?? 1;
-  const next = V.lanesAfter(target, delta) ?? target + delta;
+  const next = V.workersAfter(target, delta) ?? target + delta;
   if (next < 0) {
-    showError(`error: a pool runs 0 to ${V.MAX_LANES} lanes; there is no lane left to remove`);
+    showError(`error: a pool runs 0 to ${V.MAX_WORKERS} workers; there is no worker left to remove`);
     return;
   }
   const result = await busyKeyed(button, delta > 0 ? "Adding…" : "Removing…", () =>
-    invoke("pool_lanes", { repo: ui.repo, lanes: next }).catch((err) => ({ error: String(err) })));
+    invoke("pool_workers", { repo: ui.repo, workers: next }).catch((err) => ({ error: String(err) })));
   if (result === undefined) return;
-  if (result && !result.error && data.status) data.status.target = result.lanes;
+  if (result && !result.error && data.status) data.status.target = result.workers;
   settle(result);
-  // Drawn after the call is over, so no lane button is left busy.
-  if (data.status) renderLanes();
+  // Drawn after the call is over, so no worker button is left busy.
+  if (data.status) renderWorkers();
 }
 
 // ---- Board ------------------------------------------------------------------------------------
@@ -599,7 +599,7 @@ function renderBoard() {
   }));
 }
 
-// ---- Side panel: spend, runners and the activity feed -------------------------------------
+// ---- Side panel: spend, workers and the activity feed -------------------------------------
 
 // Paja's settings, for the usage limits the spend box shows the windows against when every
 // repository is shown; read at the start, after Settings saves, and every minute. One repository's
@@ -615,10 +615,10 @@ setInterval(() => readLimits(), 60 * 1000);
 function renderSide() {
   const board = data.board;
   const spend = byId("spend-body");
-  const runners = byId("runners-body");
+  const workers = byId("activity-body");
   const feed = byId("feed-body");
   if (!board) {
-    for (const box of [spend, runners, feed]) box.replaceChildren();
+    for (const box of [spend, workers, feed]) box.replaceChildren();
     return;
   }
   const now = Date.now();
@@ -651,15 +651,15 @@ function renderSide() {
     ...(windows.length ? windows : [el("p", { className: "muted" }, "No step has reported a usage window that is still open.")]),
   );
 
-  const up = board.runners.filter((r) => r.up).length;
-  byId("runners-title").textContent = `runners[${up}/${board.runners.length}]`;
-  runners.replaceChildren(...(board.runners.length ? board.runners.map((r) => el("div", { className: r.up ? "runner" : "runner down" }, [
+  const up = board.workers.filter((r) => r.up).length;
+  byId("activity-title").textContent = `workers[${up}/${board.workers.length}]`;
+  workers.replaceChildren(...(board.workers.length ? board.workers.map((r) => el("div", { className: r.up ? "worker" : "worker down" }, [
     el("span", { className: r.up ? "dot running" : "dot" }),
-    el("span", { className: "lane-name" }, ui.all ? `${r.repo} lane ${r.lane}` : `lane ${r.lane}`),
-    el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : V.runnerText(r)),
+    el("span", { className: "worker-name" }, ui.all ? `${r.repo} worker ${r.worker}` : `worker ${r.worker}`),
+    el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : V.workerText(r)),
     el("span", { className: "activity", title: "the last hour, five minutes a mark" },
       r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
-  ])) : [el("p", { className: "muted" }, "No lanes.")]));
+  ])) : [el("p", { className: "muted" }, "No workers.")]));
 
   feed.replaceChildren(...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
     el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
@@ -712,7 +712,7 @@ function nextPanel(status) {
 // ---- Runs / history view ----------------------------------------------------------------------
 
 // The items that landed, with how long each took and what it spent, then the latest items that
-// left a lane and how.
+// left a worker and how.
 function renderRuns() {
   const body = byId("runs-body");
   const board = data.board;
@@ -740,8 +740,8 @@ function renderRuns() {
   ]));
   const landedHead = board.done_total > board.done.length ? `landed (newest ${board.done.length} of ${board.done_total})` : `landed (${board.done_total})`;
   body.replaceChildren(
-    el("h3", {}, "left a lane"),
-    el("ul", {}, out.length ? out : [el("li", { className: "muted" }, "Nothing has left a lane yet.")]),
+    el("h3", {}, "left a worker"),
+    el("ul", {}, out.length ? out : [el("li", { className: "muted" }, "Nothing has left a worker yet.")]),
     el("h3", {}, landedHead),
     el("ul", {}, landed.length ? landed : [el("li", { className: "muted" }, "Nothing landed yet.")]),
   );
@@ -1457,7 +1457,7 @@ byId("close-cancel").addEventListener("click", () => byId("closing").close());
 
 // ---- Keyboard ---------------------------------------------------------------------------------
 
-// b, f, e: the board, factory and events views, n: new work, s: settings, +: add a lane, y: the
+// b, f, e: the board, factory and events views, n: new work, s: settings, +: add a worker, y: the
 // first item that needs you (Escape closes a card or a dialog itself). None of them does anything
 // while a text box has focus or a dialog is open.
 const VIEW_KEYS = { b: "board", f: "factory", e: "events" };
@@ -1472,7 +1472,7 @@ document.addEventListener("keydown", (event) => {
   } else if (event.key === "s") {
     event.preventDefault();
     openSettings().catch(showError);
-  } else if (event.key === "+") changeLanes(1, document.querySelector(".add-lane"));
+  } else if (event.key === "+") changeWorkers(1, document.querySelector(".add-worker"));
   else if (event.key === "y") showHeld();
 });
 

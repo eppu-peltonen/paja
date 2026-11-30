@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::plan::EV_POOL_PLANNED;
-use super::pool::{EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_LANE};
+use super::pool::{EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_WORKER};
 use super::{
     Finding, StepUsage, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_DRAFTED, EV_ESCALATED, EV_LANDED,
     EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP, EV_STEP_DISCARDED,
@@ -37,9 +37,9 @@ pub struct Record {
     pub spec: Spec,
     /// The latest plan of the item (`pool.planned`); None when it ran without a pool.
     pub plan: Option<PlanPart>,
-    /// Each time a pool admitted it to a lane, oldest first.
+    /// Each time a pool admitted it to a worker, oldest first.
     pub admitted: Vec<Admission>,
-    /// Each time a lane's change touched files outside the ones it was admitted for.
+    /// Each time a worker's change touched files outside the ones it was admitted for.
     pub drift: Vec<Drift>,
     /// Every run of the item, oldest first, each with its rounds.
     pub runs: Vec<Run>,
@@ -75,7 +75,7 @@ pub struct PlanPart {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Admission {
-    pub lane: Option<u64>,
+    pub worker: Option<u64>,
     pub paths: Vec<String>,
     pub source: Option<String>,
     pub high_risk: Option<bool>,
@@ -83,7 +83,7 @@ pub struct Admission {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Drift {
-    pub lane: Option<u64>,
+    pub worker: Option<u64>,
     /// The files touched outside the admitted ones.
     pub outside: Vec<String>,
     pub admitted: Vec<String>,
@@ -193,11 +193,11 @@ pub struct Discarded {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Failure {
-    /// `round` for a round that ended in an error or a stop, `lane` for a pool lane that ended
+    /// `round` for a round that ended in an error or a stop, `worker` for a pool worker that ended
     /// in an error.
     pub kind: String,
     pub round: Option<u32>,
-    pub lane: Option<u64>,
+    pub worker: Option<u64>,
     pub verdict: Option<String>,
     pub detail: Option<String>,
 }
@@ -381,21 +381,21 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                 })
             }
             EV_POOL_ADMITTED => record.admitted.push(Admission {
-                lane: data["lane"].as_u64(),
+                worker: data["worker"].as_u64(),
                 paths: strings(&data["paths"]),
                 source: text(&data["source"]),
                 high_risk: data["high_risk"].as_bool(),
             }),
             EV_POOL_DRIFT => record.drift.push(Drift {
-                lane: data["lane"].as_u64(),
+                worker: data["worker"].as_u64(),
                 outside: strings(&data["outside"]),
                 admitted: strings(&data["admitted"]),
             }),
-            EV_POOL_LANE if data["stage"] == "done" && data["outcome"] == "error" => {
+            EV_POOL_WORKER if data["stage"] == "done" && data["outcome"] == "error" => {
                 record.failures.push(Failure {
-                    kind: "lane".to_string(),
+                    kind: "worker".to_string(),
                     round: None,
-                    lane: data["lane"].as_u64(),
+                    worker: data["worker"].as_u64(),
                     verdict: Some("error".to_string()),
                     detail: text(&data["error"]),
                 })
@@ -475,7 +475,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                             record.failures.push(Failure {
                                 kind: "round".to_string(),
                                 round: Some(round.round),
-                                lane: None,
+                                worker: None,
                                 verdict,
                                 detail: round.detail.clone(),
                             });
@@ -813,9 +813,9 @@ fn markdown(record: &Record) -> String {
         }
     }
     for admission in &record.admitted {
-        let lane = admission
-            .lane
-            .map_or("a lane".to_string(), |n| format!("lane {n}"));
+        let worker = admission
+            .worker
+            .map_or("a worker".to_string(), |n| format!("worker {n}"));
         let risk = match admission.high_risk {
             Some(true) => ", high risk",
             Some(false) => ", normal risk",
@@ -827,16 +827,16 @@ fn markdown(record: &Record) -> String {
             .map(|s| format!(" (from {s})"))
             .unwrap_or_default();
         out.push(format!(
-            "- Admitted to {lane} for {}{source}{risk}",
+            "- Admitted to {worker} for {}{source}{risk}",
             code_list(&admission.paths)
         ));
     }
     for drift in &record.drift {
-        let lane = drift
-            .lane
-            .map_or("Its lane".to_string(), |n| format!("Lane {n}"));
+        let worker = drift
+            .worker
+            .map_or("Its worker".to_string(), |n| format!("Worker {n}"));
         out.push(format!(
-            "- {lane} touched files outside the admitted ones: {}",
+            "- {worker} touched files outside the admitted ones: {}",
             code_list(&drift.outside)
         ));
     }
@@ -1045,10 +1045,10 @@ fn markdown(record: &Record) -> String {
         out.push("## Failures".to_string());
         out.push(String::new());
         for f in &record.failures {
-            let what = match (f.round, f.lane) {
+            let what = match (f.round, f.worker) {
                 (Some(r), _) => format!("Round {r}"),
-                (None, Some(l)) => format!("Lane {l}"),
-                (None, None) => "A lane".to_string(),
+                (None, Some(l)) => format!("Worker {l}"),
+                (None, None) => "A worker".to_string(),
             };
             let detail = f
                 .detail
@@ -1172,7 +1172,7 @@ mod tests {
             event(
                 3,
                 EV_POOL_ADMITTED,
-                json!({"lane": 1, "paths": ["src/parse.rs"],
+                json!({"worker": 1, "paths": ["src/parse.rs"],
                 "source": "touches", "high_risk": false}),
             ),
             event(4, EV_STARTED, json!({"env": "app-1"})),
@@ -1286,7 +1286,7 @@ mod tests {
         let plan = record.plan.clone().unwrap();
         assert_eq!(plan.paths, ["src/parse.rs"]);
         assert_eq!(plan.high_risk, Some(false));
-        assert_eq!(record.admitted[0].lane, Some(1));
+        assert_eq!(record.admitted[0].worker, Some(1));
         assert_eq!(record.runs.len(), 3);
         let rounds = &record.runs[0].rounds;
         assert_eq!(rounds.len(), 2);
@@ -1339,7 +1339,7 @@ mod tests {
             "# Run record: #7 Add a parser",
             "> Parse it.",
             "- Files: `src/parse.rs`",
-            "- Admitted to lane 1",
+            "- Admitted to worker 1",
             "#### Round 1: changes",
             "- Vasara's checks: 3 passed on `abc123`",
             "- Reviewer 1: changes",
@@ -1415,7 +1415,7 @@ mod tests {
                 json!({"round": "two", "steps": [{"cost_usd": "x"},
                 {"step": "build"}]}),
             ),
-            event(5, EV_POOL_ADMITTED, json!({"lane": "x", "paths": "no"})),
+            event(5, EV_POOL_ADMITTED, json!({"worker": "x", "paths": "no"})),
             event(6, EV_ESCALATED, json!({})),
             event(7, EV_LANDED, json!({})),
             event(8, jono::EV_REOPENED, json!({})),
@@ -1487,7 +1487,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drafted_spec_and_a_failed_lane_are_shown() {
+    fn a_drafted_spec_and_a_failed_worker_are_shown() {
         let mut events = log();
         events.push(Event {
             v: 1,
@@ -1498,12 +1498,12 @@ mod tests {
         });
         events.push(event(
             41,
-            EV_POOL_LANE,
-            json!({"lane": 2, "stage": "done", "outcome": "error", "error": "it broke"}),
+            EV_POOL_WORKER,
+            json!({"worker": 2, "stage": "done", "outcome": "error", "error": "it broke"}),
         ));
         let record = from_events(&events, &item(Status::Queued));
         assert!(record.spec.drafted);
         assert!(record.markdown.contains("Drafted with `paja work draft`."));
-        assert!(record.markdown.contains("- Lane 2 error: it broke"));
+        assert!(record.markdown.contains("- Worker 2 error: it broke"));
     }
 }

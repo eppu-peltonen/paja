@@ -176,11 +176,11 @@ impl Notice {
 }
 
 /// Tell the person, in one notice, of the roles in `skipped` (the `.paja/models` roles this
-/// Paja doesn't know) that no earlier notice for `repo` named, so a runner left unattended
+/// Paja doesn't know) that no earlier notice for `repo` named, so a factory left unattended
 /// hears of them without anyone running `paja run --check`. A notice that was tried counts,
 /// delivered or not, so a channel that is down doesn't bring the same notice back at every
 /// pass. Posti's lock for `repo` is held from reading the log until the notice is recorded, so
-/// processes starting together (a pool's lanes) send it once; a process that can't get it in
+/// processes starting together (a pool's workers) send it once; a process that can't get it in
 /// time leaves the notice to the next pass.
 pub fn skipped_roles(home: &Home, checkout: &Path, repo: &str, branch: &str, skipped: &[String]) {
     if skipped.is_empty() {

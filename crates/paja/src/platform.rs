@@ -466,7 +466,7 @@ pub fn print_line(text: impl std::fmt::Display) {
 }
 
 /// How the first stop's message says to stop now: 0 a second Ctrl-C, 1 a `stop now` line on
-/// stdin ([`stop_on_stdin`]), 2 not at all (a pool's lane: the pool says it), 3 no message at
+/// stdin ([`stop_on_stdin`]), 2 not at all (a pool's worker: the pool says it), 3 no message at
 /// all (a pool's planner, which the pool stops without asking anyone).
 static STOP_HINT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -527,7 +527,7 @@ fn interrupted() {
 pub enum StopFrom {
     /// A program a person drives, such as Paja Desk: the first stop says to send `stop now`.
     Program,
-    /// A pool, to one of its lanes: the pool, not the lane, says how to stop now.
+    /// A pool, to one of its workers: the pool, not the worker, says how to stop now.
     Pool,
     /// A pool, to one of its planners: nothing is said, and stdin closing stops now, since a
     /// plan is no use once its pool is gone.
@@ -538,9 +538,9 @@ pub enum StopFrom {
 /// (Paja Desk): a `stop` line counts as the first Ctrl-C (stop after this step) and `stop now`
 /// as the second. The same on every platform, since a windowed program has no console to send
 /// Ctrl-C through. Other lines are ignored, and stdin closing (the program that started the
-/// run exited) leaves the run going, except for a pool's planner. A pool's lane reads its stop
-/// requests the same way, but the pool, not the lane, says how to stop now: the pool's own
-/// stdin or a terminal's Ctrl-C, which reaches the lane too.
+/// run exited) leaves the run going, except for a pool's planner. A pool's worker reads its stop
+/// requests the same way, but the pool, not the worker, says how to stop now: the pool's own
+/// stdin or a terminal's Ctrl-C, which reaches the worker too.
 pub fn stop_on_stdin(from: StopFrom) {
     STOP_HINT.store(
         match from {

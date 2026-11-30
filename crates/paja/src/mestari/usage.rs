@@ -579,7 +579,7 @@ pub struct LiveSpend {
 }
 
 /// What `repo`'s item `number` spent in agent sessions recorded live after the event `after`
-/// (its latest `run.round`, or the start of its lane): each session's latest figures added up.
+/// (its latest `run.round`, or the start of its worker): each session's latest figures added up.
 pub fn live_spend(
     events: &[crate::events::Event],
     repo: &str,

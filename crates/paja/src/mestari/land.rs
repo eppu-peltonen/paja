@@ -1,7 +1,7 @@
 use super::*;
 
 /// A run that waits for another to finish landing in the same repository:
-/// `{repo, number, round}`. Single runs write it as pool lanes do, so it is a `run.*` event.
+/// `{repo, number, round}`. Single runs write it as pool workers do, so it is a `run.*` event.
 pub(super) const EV_MERGING: &str = "run.merging";
 /// A run that takes its turn to land: `{repo, number, round}`. It holds the turn until the
 /// change lands, or goes back to its builder.
@@ -29,8 +29,8 @@ const LAND_TICK: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Wait for this repository's turn to land, taken under the home lock and held for as long as
 /// the returned lock lives. Recorded as `run.merging` while it waits, `run.landing` once taken.
-/// Turns go in the order runs began to wait, a pool's lanes and single runs alike (`paja pool
-/// status` lists a pool's lanes in that order): a free turn is taken only when no run of the
+/// Turns go in the order runs began to wait, a pool's workers and single runs alike (`paja pool
+/// status` lists a pool's workers in that order): a free turn is taken only when no run of the
 /// repository still waiting has waited longer. A run back from its builder after a conflict or
 /// failed checks at the turn waits again from the back. A `stop now` ends the wait.
 ///
