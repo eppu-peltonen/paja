@@ -10,18 +10,18 @@
 //! records `status`, the used percent and the reset time on the step (`window_status`,
 //! `window_used_percent`, `window_resets_at`; see [`window_of`] for which window's). A Claude Code
 //! whose result has no `rate_limit_info` leaves all three `None`, and then nothing is held back:
-//! the window is only ever judged on what was reported, and `paja doctor` warns while none of the
-//! latest steps has a window.
+//! the window is only ever judged on what was reported, and `paja run --check` warns while none of
+//! the latest steps has a window.
 //!
 //! Every window the result names is kept too (`windows`: each one's used percent and reset time),
 //! because the session (five-hour) and weekly (seven-day) windows are judged apart.
 //!
 //! Before a `build` or `fix` session, and before a new item is claimed, Mestari reads the latest
 //! recorded state ([`window_nearly_used`]): a `rejected` status (the limit is hit), or a window
-//! used at least its share. `window <percent>` in `.paja/models` on the default branch sets the
-//! share for the session window (default 90) and `window weekly <percent>` the share for the
-//! weekly ones (default 95). A warning status alone holds nothing back: Claude Code warns well
-//! before a weekly window is full.
+//! used at least its share. The `session-limit` setting sets the share for the session window
+//! and `weekly-limit` the share for the weekly ones; unset, `window <percent>` and `window
+//! weekly <percent>` in `.paja/models` on the default branch do, else 90 and 95. A warning
+//! status alone holds nothing back: Claude Code warns well before a weekly window is full.
 
 use super::*;
 
@@ -131,7 +131,7 @@ pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse>
 /// top-level `utilization` when there is one. Otherwise it comes from `unifiedWindows`: while the
 /// status is a warning (or rejected), the binding window's (`rateLimitType`), with the top-level
 /// reset time (or, without one, the binding window's own); else the fullest window's, with its
-/// own reset time. These are what `paja doctor` shows; holds read the reset time
+/// own reset time. These are what `paja run --check` shows; holds read the reset time
 /// only for a `rejected` status, and the share only for a step recorded before each window was
 /// kept ([`windows_of`] serves the rest). Every window counts, whichever model it is for, and
 /// `isUsingOverage` (extra usage that keeps work going past a full window) is not read: both err
@@ -192,9 +192,11 @@ pub struct WindowHold {
     pub resets_at: u64,
     /// What holds it, for the person: `the weekly usage window is 96% used`.
     pub why: String,
+    /// Claude Code's own limit holds it (a `rejected` status), not a share Paja chose.
+    pub rejected: bool,
 }
 
-/// The shares `.paja/models` sets: from these, a window counts as nearly used up.
+/// The shares the settings or `.paja/models` set: from these, a window counts as nearly used up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowShares {
     /// The session (five-hour) window's share, in percent.
@@ -231,7 +233,8 @@ pub fn window_nearly_used(
         if let Some(resets_at) = latest.window_resets_at.filter(|&r| r > now_ms) {
             return Some(WindowHold {
                 resets_at,
-                why: "Claude Code's usage limit is reached".to_string(),
+                why: super::REJECTED_WHY.to_string(),
+                rejected: true,
             });
         }
     }
@@ -263,18 +266,20 @@ pub fn window_nearly_used(
             } else {
                 w.resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
             };
-            let (share, kind, line) = if session {
-                (shares.session, "session", "window")
+            let (share, kind) = if session {
+                (shares.session, "session")
             } else {
-                (shares.weekly, "weekly", "window weekly")
+                (shares.weekly, "weekly")
             };
             (w.used_percent >= f64::from(share)).then(|| WindowHold {
                 resets_at: w.resets_at,
                 why: format!(
-                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; `{line} \
-                     <percent>` in `.paja/models` on the default branch changes it)",
+                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; changing \
+                     the {kind} limit in Paja Desk's Settings, or `paja settings set {kind}-limit \
+                     <percent>`, releases this hold)",
                     w.used_percent
                 ),
+                rejected: false,
             })
         })
         .max_by_key(|hold| hold.resets_at)
@@ -467,8 +472,9 @@ mod tests {
         assert_eq!(models.roles["build"].model, "sonnet");
         assert_eq!(models.roles["fix"].model, "haiku");
         assert_eq!(models.max_turns["build"], 50);
-        assert_eq!(models.window_percent(), 80);
-        assert_eq!(models.window_shares().weekly, 90);
+        let none = crate::settings::Settings::default();
+        assert_eq!(models.window_shares(&none).session, 80);
+        assert_eq!(models.window_shares(&none).weekly, 90);
     }
 
     #[test]
@@ -610,8 +616,9 @@ mod tests {
             .why;
         assert_eq!(
             why,
-            "the weekly usage window is 96% used (Paja stops at 95%; `window weekly <percent>` in \
-             `.paja/models` on the default branch changes it)"
+            "the weekly usage window is 96% used (Paja stops at 95%; changing the weekly limit in \
+             Paja Desk's Settings, or `paja settings set weekly-limit <percent>`, releases this \
+             hold)"
         );
         // Without a reset time, or with nothing reported, nothing is held back.
         let unknown = step(serde_json::json!({"status": "allowed", "utilization": 0.99}));
@@ -634,10 +641,24 @@ mod tests {
     #[test]
     fn the_window_lines_set_the_session_and_weekly_shares() {
         let models = super::Models::parse("window 85\nwindow weekly 97\n").unwrap();
-        let shares = models.window_shares();
+        let none = crate::settings::Settings::default();
+        let shares = models.window_shares(&none);
         assert_eq!((shares.session, shares.weekly), (85, 97));
-        let shares = super::Models::default().window_shares();
+        let shares = super::Models::default().window_shares(&none);
         assert_eq!((shares.session, shares.weekly), (90, 95));
+        // The person's settings win over the file's lines, each on its own.
+        let set = crate::settings::Settings {
+            weekly_limit: Some(99),
+            ..crate::settings::Settings::default()
+        };
+        let shares = models.window_shares(&set);
+        assert_eq!((shares.session, shares.weekly), (85, 99));
+        let set = crate::settings::Settings {
+            session_limit: Some(70),
+            ..set
+        };
+        let shares = super::Models::default().window_shares(&set);
+        assert_eq!((shares.session, shares.weekly), (70, 99));
         for bad in [
             "window\n",
             "window weekly\n",

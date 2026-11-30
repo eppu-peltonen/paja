@@ -25,7 +25,7 @@ safety improvements arrive with Claude Code updates, so keep Claude Code current
 **Without a sandbox, code an agent writes runs as you when the checks run.** The hook is a guardrail, not a sandbox.
 Tests and build scripts on the branch run as your user, with your files and your sign-ins (for example credential files
 in your home folder). Paja detects changes to git's configuration and hooks and stops (see below), but it cannot see
-everything such code does. `paja doctor` warns while there is no sandbox, and `paja run` says so before it starts.
+everything such code does. `paja run --check` warns while there is no sandbox, and `paja run` says so before it starts.
 
 ## The sandbox
 
@@ -46,7 +46,7 @@ checks run on your machine as described above.
 anything. `PAJA_SBX=<program>` names the `sbx` program to use, as a path or a name on `PATH`; then a sandbox that can't
 start stops the run in the same way. On Windows, PowerShell: `$env:PAJA_SBX = "off"`.
 
-`paja doctor` and the first progress line of `paja run` say which way agents run and why: `sbx` found on `PATH`,
+`paja run --check` and the first progress line of `paja run` say which way agents run and why: `sbx` found on `PATH`,
 `PAJA_SBX` set, `PAJA_SBX` off, or no `sbx` found. Each `run.started` event in the log records it too, as `backend`
 (`sandbox` or `host`) and `backend_why` (`detected`, `set`, `off` or `not_found`).
 
@@ -70,8 +70,8 @@ paja run --every 5
 ```
 
 In PowerShell: `$env:GH_TOKEN = "<the token>"`. Your other terminals keep your own sign-in. Check with `gh auth status`
-and `paja doctor`. Paja needs the token to merge pull requests, so the repository's settings must let it; if you protect
-the default branch, a token cannot get around that. Don't write the token in a file in the repository.
+and `paja run --check`. Paja needs the token to merge pull requests, so the repository's settings must let it; if you
+protect the default branch, a token cannot get around that. Don't write the token in a file in the repository.
 
 ## Stopping and undoing
 

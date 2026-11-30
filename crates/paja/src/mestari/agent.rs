@@ -145,6 +145,9 @@ pub(super) struct UsageLimit {
     /// Not a stop Claude Code made: the recorded window was nearly used up, so the step was
     /// never started. Says which window, for the person.
     pub(super) nearly: Option<String>,
+    /// With `nearly`: the window that holds is Claude Code's own `rejected` limit, which a
+    /// changed usage-limit setting doesn't release.
+    pub(super) nearly_rejected: bool,
 }
 
 /// The result Claude Code printed for the failure behind `err`, as Paja read it (the stream folded
@@ -167,6 +170,7 @@ pub(super) fn usage_limit(err: &anyhow::Error) -> Option<UsageLimit> {
         error: Some(text.clone()),
         result: result.clone(),
         nearly: None,
+        nearly_rejected: false,
     })
 }
 

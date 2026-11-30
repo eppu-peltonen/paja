@@ -37,14 +37,18 @@ raise the caps.
 
 ## At a usage limit
 
-When a step stops because the plan's usage limit is reached, the run stops, keeps the work and resumes after the
-reset. When a recorded usage window is nearly used up, Mestari starts no build or claim until that window resets; the
-review of a change already built still runs in that round, and later passes start nothing until the reset. Each of the
-plan's windows is judged on its own share: the session (five-hour) window from 90% used (`window <percent>` in
-`.paja/models`), a weekly (seven-day) window from 95% (`window weekly <percent>`). Claude Code's warning alone holds
-nothing back, since it comes well before a weekly window is full; a `rejected` status (the limit itself) holds until
-its reset. A changed share applies from the next hold; one already recorded lasts until its window resets. `paja
-doctor` warns when none of the latest five steps reported a window.
+When a step stops because the plan's usage limit is reached, the run stops, keeps the work and resumes after the reset.
+When a recorded usage window is nearly used up, Mestari starts no build or claim until that window resets; the review of
+a change already built still runs in that round, and later passes start nothing until the reset. Each of the plan's
+windows is judged on its own share: the session (five-hour) window from 90% used, a weekly (seven-day) window from 95%.
+Change them under **Usage limits** in Paja Desk's **Settings**, or with `paja settings set session-limit <percent>` and
+`paja settings set weekly-limit <percent>`; they apply to every repository on the machine. Set, they win over a
+repository's `window <percent>` and `window weekly <percent>` lines in `.paja/models`, which otherwise decide. Claude
+Code's warning alone holds nothing back, since it comes well before a weekly window is full; a `rejected` status (the
+limit itself) holds until its reset. A changed `window` line applies from the next hold; one already recorded lasts
+until its window resets. Changing a limit in **Settings** releases a hold Paja made, and the next build is judged by the
+new limit; Claude Code's own limit still holds until its reset. `paja run --check` warns when none of the latest five
+steps reported a window.
 
 ## Watching spend
 

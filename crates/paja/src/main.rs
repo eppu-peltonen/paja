@@ -46,6 +46,15 @@ enum Command {
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+        /// Start nothing: check that a run can start. Each part says whether it is ready (Jono's
+        /// `gh` sign-in and work label, Ahjo's git, checkout and sandbox, Mestari's `claude`,
+        /// deny-list hook and models, Vasara's checks and CI, the home folder). Each check is ok,
+        /// a warning or failed, with its fix; the exit code is non-zero when any failed.
+        #[arg(
+            long,
+            conflicts_with_all = ["every", "once", "item", "yes", "tamper_checked", "stop_on_stdin", "lane"]
+        )]
+        check: bool,
         /// Keep going: after each item take the next, and when the queue is empty or a run
         /// fails, check again every this many minutes. Prints one JSON value per line, one
         /// per item.
@@ -153,9 +162,8 @@ enum Command {
         #[arg(long, requires = "new")]
         dir: Option<PathBuf>,
     },
-    /// Check that this machine and repository are ready for `paja run`: git, `gh`, `claude`,
-    /// the deny-list hook, the repository's labels and `.paja` files, and the sandbox. Each
-    /// check is ok, a warning or failed, with its fix; the exit code is non-zero when any failed.
+    /// The old name of `paja run --check`, kept so scripts that call it keep working.
+    #[command(hide = true)]
     Doctor {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
@@ -217,11 +225,35 @@ enum Command {
         #[arg(long, value_name = "DATE")]
         since: Option<String>,
     },
+    /// Paja's settings for this machine: the usage limits Mestari stops at, how often a
+    /// kept-running Paja checks for work and how notices reach you. Without a subcommand, shows
+    /// each with its value or default. Paja Desk's Settings change the same ones.
+    Settings {
+        #[command(subcommand)]
+        command: Option<SettingsCommand>,
+    },
     /// Show the event log, newest last.
     Log {
         /// Only the last N events.
         #[arg(long)]
         limit: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Set a setting: `session-limit` and `weekly-limit` (percent, 1 to 100), `check-every`
+    /// (minutes), `notifications` (auto, desktop or off) or `push-url` (an https:// URL).
+    Set {
+        /// The setting's name, as `paja settings` lists it.
+        key: String,
+        /// Its new value.
+        value: String,
+    },
+    /// Put a setting back to its default.
+    Reset {
+        /// The setting's name, as `paja settings` lists it.
+        key: String,
     },
 }
 
@@ -523,15 +555,7 @@ fn run(cli: &Cli) -> Result<()> {
                 describe_triage(&report)
             });
         }
-        Command::Doctor { repo } => {
-            let report = paja::doctor::run_checks(&home, repo)?;
-            emit(cli, serde_json::to_value(&report)?, || {
-                describe_doctor(&report)
-            });
-            if !report.ok {
-                std::process::exit(1);
-            }
-        }
+        Command::Doctor { repo } => check_run(cli, &home, repo)?,
         Command::TamperChecked { repo } => {
             let done = ahjo::tamper_checked(&home, &std::path::absolute(repo)?)?;
             emit(cli, serde_json::to_value(&done)?, || {
@@ -596,7 +620,11 @@ fn run(cli: &Cli) -> Result<()> {
             }
         },
         Command::Run {
+            repo, check: true, ..
+        } => check_run(cli, &home, repo)?,
+        Command::Run {
             repo,
+            check: _,
             every,
             once,
             item,
@@ -745,6 +773,19 @@ fn run(cli: &Cli) -> Result<()> {
                     }
                 }
                 if let Some(why) = wait {
+                    // A wait for a usage window's reset ends early when the person changes a
+                    // usage limit in the settings, which releases a hold Paja made. The log only
+                    // grows, so it is read again only once its size changed; the size is taken
+                    // first, so a change landing during the read below is still seen.
+                    let log_size = || home.events().size();
+                    let mut size_seen = log_size();
+                    let limits_seen = reset.map(|_| {
+                        home.events()
+                            .read_all()
+                            .map(|events| paja::settings::limits_changed_at(&events))
+                            .unwrap_or_default()
+                    });
+                    let mut ticks = 0u32;
                     let until = match reset {
                         Some(ms) => {
                             let ahead = ms.saturating_sub(paja::events::now_ms());
@@ -765,6 +806,26 @@ fn run(cli: &Cli) -> Result<()> {
                     };
                     while std::time::Instant::now() < until && paja::platform::interrupts() == 0 {
                         std::thread::sleep(std::time::Duration::from_millis(200));
+                        ticks += 1;
+                        // Every two seconds, without the home lock: a read sees whole events.
+                        if let Some(seen) = limits_seen.filter(|_| ticks.is_multiple_of(10)) {
+                            let size = log_size();
+                            if size == size_seen {
+                                continue;
+                            }
+                            size_seen = size;
+                            let now = home
+                                .events()
+                                .read_all()
+                                .map(|events| paja::settings::limits_changed_at(&events))
+                                .unwrap_or(seen);
+                            if now != seen {
+                                mestari::progress(
+                                    "a usage limit changed in the settings; checking again now",
+                                );
+                                break;
+                            }
+                        }
                     }
                     if paja::platform::interrupts() > 0 {
                         break;
@@ -930,6 +991,18 @@ fn run(cli: &Cli) -> Result<()> {
                 paja::usage::describe(&report)
             });
         }
+        Command::Settings { command } => {
+            let report = match command {
+                None => paja::settings::show(&home)?,
+                Some(SettingsCommand::Set { key, value }) => {
+                    paja::settings::set(&home, key, Some(value))?
+                }
+                Some(SettingsCommand::Reset { key }) => paja::settings::set(&home, key, None)?,
+            };
+            emit(cli, serde_json::to_value(&report)?, || {
+                paja::settings::describe(&report)
+            });
+        }
         Command::Log { limit } => {
             let events = home.events().tail(*limit)?;
             emit(cli, serde_json::to_value(&events)?, || {
@@ -964,23 +1037,36 @@ fn run_json(pass: &mestari::Pass) -> Result<serde_json::Value> {
     Ok(value)
 }
 
-fn describe_doctor(report: &paja::doctor::Report) -> String {
+/// `paja run --check` (and its old name, `paja doctor`): exits non-zero when a check failed.
+fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
+    let report = mestari::ready::check(home, repo)?;
+    emit(cli, serde_json::to_value(&report)?, || {
+        describe_check(&report)
+    });
+    if !report.ok {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn describe_check(report: &mestari::ready::Report) -> String {
     let mut out = Vec::new();
     for check in &report.checks {
         out.push(format!(
-            "{:<8}{}: {}",
+            "{:<8}{:<8}{}: {}",
             check.status.as_str(),
+            check.part.as_str(),
             check.name,
             check.detail
         ));
         if let Some(fix) = &check.fix {
-            out.push(format!("        fix: {fix}"));
+            out.push(format!("                fix: {fix}"));
         }
     }
     out.push(if report.ok {
         "ready: no check failed".to_string()
     } else {
-        "not ready: fix the failed checks above, then run `paja doctor` again".to_string()
+        "not ready: fix the failed checks above, then run `paja run --check` again".to_string()
     });
     out.push(format!("more on errors and fixes: {}", report.help));
     out.join("\n")

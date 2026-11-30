@@ -33,7 +33,7 @@ Rust. [`docs/setup.md`](docs/setup.md) also covers setting up a repository and s
 
 ```sh
 paja init                        # add Paja's files (.paja/, CLAUDE.md) to a project
-paja doctor                      # check this machine and the repository, with the fix for each problem
+paja run --check                 # check that a run can start, part by part, with the fix for each problem
 paja work list                   # the queue, imported from issues with the work label
 paja run --every 5               # build, check, review and land queued items; when idle, look again every 5 min
 paja usage                       # what the runs spent against your Claude plan
@@ -45,7 +45,7 @@ paja log                         # the append-only event log
 the running item live. [`docs/usage.md`](docs/usage.md) shows what an item usually costs and how `.paja/models`
 changes it; [`docs/safety.md`](docs/safety.md) covers what agents can and can't do on your machine.
 
-To work with Paja from Claude Code (`/paja:init`, `/paja:doctor`, `/paja:status`, `/paja:answer`, `/paja:spec` and the MCP tools), install the plugin:
+To work with Paja from Claude Code (`/paja:init`, `/paja:check`, `/paja:status`, `/paja:answer`, `/paja:spec` and the MCP tools), install the plugin:
 
 ```sh
 claude plugin install paja --marketplace eppu-peltonen/paja

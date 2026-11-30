@@ -24,6 +24,7 @@
         <button id="stop-now" type="button" class="quiet" hidden>Stop now</button>
         <button id="new-work" type="button" class="quiet" title="New work (n)">New work</button>
         <button id="show-repos" type="button" class="quiet">Repositories</button>
+        <button id="show-settings" type="button" class="quiet" title="Settings (s)">Settings</button>
       </div>
       <p id="error" class="error" hidden></p>
     </header>
@@ -73,7 +74,7 @@
       <h2>Repositories</h2>
       <p class="muted">
         Runs start the installed <code>paja run</code> in the repository's checkout, exactly as in a terminal. Paja
-        checks the repository first with <code>paja doctor</code> and won't start while a check fails.
+        checks the repository first with <code>paja run --check</code> and won't start while a check fails.
       </p>
       <ul id="repo-list"></ul>
       <div class="actions">
@@ -81,6 +82,23 @@
         <button id="repo-add" type="button">Add</button>
       </div>
       <p id="repo-result" hidden></p>
+    </dialog>
+
+    <dialog id="settings">
+      <h2>Settings</h2>
+      <p class="muted">
+        Paja's settings for this computer. They apply to every repository and to runs started here, from Desk or a
+        terminal. Leave a field empty to use its default; for the usage limits that is a repository's own line in
+        <code>.paja/models</code>, when it has one.
+      </p>
+      <form id="settings-form" method="dialog">
+        <div id="settings-fields"></div>
+        <div class="actions">
+          <button id="settings-save" type="submit">Save</button>
+          <button id="settings-cancel" type="button" class="quiet">Close</button>
+        </div>
+      </form>
+      <p id="settings-result" hidden></p>
     </dialog>
 
     <dialog id="filing">

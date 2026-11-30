@@ -177,7 +177,7 @@ impl Notice {
 
 /// Tell the person, in one notice, of the roles in `skipped` (the `.paja/models` roles this
 /// Paja doesn't know) that no earlier notice for `repo` named, so a runner left unattended
-/// hears of them without anyone running `paja doctor`. A notice that was tried counts,
+/// hears of them without anyone running `paja run --check`. A notice that was tried counts,
 /// delivered or not, so a channel that is down doesn't bring the same notice back at every
 /// pass. Posti's lock for `repo` is held from reading the log until the notice is recorded, so
 /// processes starting together (a pool's lanes) send it once; a process that can't get it in
@@ -260,12 +260,13 @@ static PUSH_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// Send `notice` on every channel that is on, for the checkout at `checkout`. Never fails.
 pub fn send(home: &Home, checkout: &Path, notice: &Notice) {
-    if let Some((channel, mut cmd)) = local_notifier(notice) {
+    let settings = crate::settings::Settings::read(home).unwrap_or_default();
+    if let Some((channel, mut cmd)) = local_notifier(notice, &settings) {
         let result = crate::platform::run_briefly(&mut cmd, LIMIT)
             .map_err(|e| format!("the {channel} notifier didn't run: {e}"));
         outcome(home, notice, channel, result, &LOCAL_WARNED);
     }
-    match push_url(home, checkout) {
+    match push_url(home, checkout, &settings) {
         Ok(None) => {}
         Ok(Some(url)) => {
             let result = push(&url, notice);
@@ -276,9 +277,14 @@ pub fn send(home: &Home, checkout: &Path, notice: &Notice) {
 }
 
 /// The local channel: `PAJA_NOTIFIER` names a program (run with the title and the text), or
-/// `desktop`, or `none`. Unset, it is a desktop notification when stderr is a terminal, so a
-/// script or a test never pops one up.
-fn local_notifier(notice: &Notice) -> Option<(&'static str, std::process::Command)> {
+/// `desktop`, or `none`. Unset, the `notifications` setting decides: `desktop` always shows
+/// one, `off` never, and `auto` (the default) shows one when stderr is a terminal, so a script
+/// or a test never pops one up.
+fn local_notifier(
+    notice: &Notice,
+    settings: &crate::settings::Settings,
+) -> Option<(&'static str, std::process::Command)> {
+    use crate::settings::Notifications;
     let desktop = || {
         (
             "desktop",
@@ -286,7 +292,13 @@ fn local_notifier(notice: &Notice) -> Option<(&'static str, std::process::Comman
         )
     };
     let Some(chosen) = std::env::var_os("PAJA_NOTIFIER") else {
-        return std::io::IsTerminal::is_terminal(&std::io::stderr()).then(desktop);
+        return match settings.notifications.unwrap_or_default() {
+            Notifications::Desktop => Some(desktop()),
+            Notifications::Off => None,
+            Notifications::Auto => {
+                std::io::IsTerminal::is_terminal(&std::io::stderr()).then(desktop)
+            }
+        };
     };
     if chosen.is_empty() || chosen == "none" {
         return None;
@@ -299,11 +311,17 @@ fn local_notifier(notice: &Notice) -> Option<(&'static str, std::process::Comman
     Some(("PAJA_NOTIFIER", cmd))
 }
 
-/// The push URL: `PAJA_NOTIFY`, else the first line of `.paja/notify` on the default branch
-/// that isn't empty or a `#` comment. A repository the tamper lock holds isn't read.
-fn push_url(home: &Home, checkout: &Path) -> Result<Option<String>, String> {
+/// The push URL: `PAJA_NOTIFY`, else the `push-url` setting, else the first line of
+/// `.paja/notify` on the default branch that isn't empty or a `#` comment. A repository the
+/// tamper lock holds isn't read.
+fn push_url(
+    home: &Home,
+    checkout: &Path,
+    settings: &crate::settings::Settings,
+) -> Result<Option<String>, String> {
     let url = match std::env::var("PAJA_NOTIFY") {
         Ok(url) if !url.trim().is_empty() => url.trim().to_string(),
+        _ if settings.push_url.is_some() => settings.push_url.clone().unwrap_or_default(),
         _ => {
             let Ok(ok) = crate::ahjo::untampered(home, checkout) else {
                 return Ok(None);
@@ -320,16 +338,23 @@ fn push_url(home: &Home, checkout: &Path) -> Result<Option<String>, String> {
             }
         }
     };
-    if url.starts_with("https://") {
-        return Ok(Some(url));
+    check_push_url(&url).map_err(|e| {
+        format!("the push URL in PAJA_NOTIFY, the push-url setting or {NOTIFY_FILE} {e}")
+    })?;
+    Ok(Some(url))
+}
+
+/// Whether `url` may be a push URL: `https://`, or `http://` only for this machine, since a
+/// notice crosses the network. The error says what it must be.
+pub fn check_push_url(url: &str) -> Result<(), String> {
+    if url.starts_with("https://") || url.strip_prefix("http://").is_some_and(loopback) {
+        return Ok(());
     }
-    if url.strip_prefix("http://").is_some_and(loopback) {
-        return Ok(Some(url));
-    }
-    Err(format!(
-        "the push URL in PAJA_NOTIFY or {NOTIFY_FILE} must start with https:// (http:// only for \
-         this machine: localhost, 127.x.x.x or [::1]), since a notice crosses the network"
-    ))
+    Err(
+        "must start with https:// (http:// only for this machine: localhost, 127.x.x.x or \
+         [::1]), since a notice crosses the network"
+            .to_string(),
+    )
 }
 
 /// Whether the rest of an `http://` URL names this machine: `localhost`, `127.x.x.x` or

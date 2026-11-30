@@ -70,6 +70,12 @@ impl EventLog {
         Ok(events)
     }
 
+    /// The log's size in bytes, 0 when it is missing or can't be read. It only grows, so a wait
+    /// can read the log again only once this changed.
+    pub fn size(&self) -> u64 {
+        fs::metadata(&self.path).map_or(0, |m| m.len())
+    }
+
     /// The last `limit` events (all of them when `limit` is None), oldest first.
     pub fn tail(&self, limit: Option<usize>) -> Result<Vec<Event>> {
         let mut events = self.read_all()?;

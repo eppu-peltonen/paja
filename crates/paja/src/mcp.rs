@@ -174,6 +174,16 @@ pub struct LanesArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct SettingsSetArgs {
+    /// The setting's name: session-limit, weekly-limit, check-every, notifications or push-url.
+    key: String,
+    /// Its new value as text (a number for the limits and check-every; auto, desktop or off for
+    /// notifications; an https:// URL for push-url). Leave it out to put the setting back to
+    /// its default.
+    value: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct LogArgs {
     /// Only the last N events.
     limit: Option<usize>,
@@ -512,17 +522,24 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Check that this machine and the repository are ready for paja run: git, gh, claude, the deny-list hook, the repository's labels and .paja files, and the sandbox. Returns {checks: [{name, status (ok, warning or failed), detail, fix}], ok}."
+        description = "Check that a paja run of the repository can start, starting nothing (`paja run --check`). Each check belongs to the part it is about: Jono (gh, its sign-in, the work label), Ahjo (git, the checkout, left-over environments, the sandbox), Mestari (claude, the deny-list hook, the usage window, write access, .paja/models), Vasara (.paja/checks, CI) and Paja (the home folder). Returns {checks: [{part, name, status (ok, warning or failed), detail, fix}], ok, help}."
     )]
-    async fn doctor(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+    async fn run_check(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
-            Ok(serde_json::to_value(crate::doctor::run_checks(
+            Ok(serde_json::to_value(crate::mestari::ready::check(
                 &home,
                 &checkout(args.repo)?,
             )?)?)
         })
         .await
+    }
+
+    #[tool(
+        description = "The old name of run_check, kept for plugin skills written before it; use run_check. Returns the same JSON."
+    )]
+    async fn doctor(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        self.run_check(Parameters(args)).await
     }
 
     #[tool(
@@ -565,6 +582,32 @@ impl PajaMcp {
             Ok(serde_json::to_value(crate::mestari::triage(
                 &home,
                 &checkout(args.repo)?,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Paja's settings for this machine, as `paja --json settings` prints them: {settings: [{key, value, default, takes, about}]}, value null when the setting is at its default. session-limit and weekly-limit are the used shares (percent) of the session and weekly usage windows from which Mestari starts no build (set, they win over .paja/models); check-every the minutes between checks for work when Paja Desk keeps a run going; notifications (auto, desktop, off) and push-url how notices reach the person."
+    )]
+    async fn settings(&self) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || Ok(serde_json::to_value(crate::settings::show(&home)?)?)).await
+    }
+
+    #[tool(
+        description = "Change one of Paja's settings (see the settings tool), or with no value put it back to its default, as `paja settings set` and `paja settings reset` do. Returns every setting, as the settings tool does. A value the setting doesn't take changes nothing and is an error saying what it takes."
+    )]
+    async fn settings_set(
+        &self,
+        Parameters(args): Parameters<SettingsSetArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(crate::settings::set(
+                &home,
+                &args.key,
+                args.value.as_deref(),
             )?)?)
         })
         .await

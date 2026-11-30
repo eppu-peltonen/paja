@@ -803,7 +803,7 @@ function dialogOpen() {
 
 // Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
 // Escape or its Cancel.
-for (const id of ["repos", "filing"]) {
+for (const id of ["repos", "filing", "settings"]) {
   const dialog = byId(id);
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
@@ -901,7 +901,7 @@ function repoRow(repo) {
       const result = await call().catch((err) => ({ error: String(err) }));
       button.disabled = false;
       if (result && result.error) repoNotes.set(repo.repo, `error: ${result.error}`);
-      else if (result && result.checks) repoNotes.set(repo.repo, doctorText(result));
+      else if (result && result.checks) repoNotes.set(repo.repo, checkText(result));
       else repoNotes.delete(repo.repo);
       refresh().catch(showError);
     });
@@ -915,7 +915,7 @@ function repoRow(repo) {
     act("Run one item", () => invoke("run_start", { repo: repo.repo, every: false }));
     act("Keep running", () => invoke("run_start", { repo: repo.repo, every: true }));
   }
-  if (repo.checkout) act("Check", () => invoke("repo_doctor", { repo: repo.repo }), true);
+  if (repo.checkout) act("Check", () => invoke("repo_check", { repo: repo.repo }), true);
   const children = [
     el("div", { className: "row" }, [el("strong", {}, repo.repo), el("span", { className: "muted" }, repo.checkout ?? "checkout unknown: add it below")]),
     ...(repo.checkout_error ? [el("div", { className: "muted" }, "not confirmed with gh: " + repo.checkout_error)] : []),
@@ -928,8 +928,8 @@ function repoRow(repo) {
   return el("li", {}, children);
 }
 
-function doctorText(report) {
-  const lines = report.checks.map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`);
+function checkText(report) {
+  const lines = report.checks.map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${(c.part ?? "").padEnd(7)} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`);
   lines.unshift(report.ok ? "Ready to run." : "A check failed; runs won't start until it is fixed.");
   return lines.join("\n");
 }
@@ -955,6 +955,99 @@ byId("repo-add").addEventListener("click", async () => {
   refresh().catch(showError);
 });
 
+// ---- Settings ---------------------------------------------------------------------------------
+
+// Paja's settings (`settings`), one field each, grouped; Save sends what changed (`settings_set`).
+let settingsShown = null;
+
+function settingInput(field) {
+  const id = `setting-${field.key}`;
+  if (field.kind === "choice") {
+    const select = el("select", { id, "data-key": field.key }, field.options.map((o) => el("option", { value: o }, o)));
+    select.value = field.value || field.fallback;
+    return select;
+  }
+  // Numbers are typed as text, so a typo reaches the check below instead of reading as empty.
+  const props = { id, "data-key": field.key, type: "text", placeholder: field.placeholder };
+  if (field.kind === "number") Object.assign(props, { inputmode: "numeric", className: "number" });
+  const input = el("input", props);
+  input.value = field.value;
+  return input;
+}
+
+function renderSettings(report) {
+  settingsShown = report;
+  const rows = [];
+  let group = null;
+  for (const field of V.settingFields(report)) {
+    if (field.group !== group) {
+      group = field.group;
+      rows.push(el("h3", {}, group));
+    }
+    rows.push(
+      el("div", { className: "setting" }, [
+        el("label", { for: `setting-${field.key}` }, field.label),
+        el("span", { className: "field" }, [
+          settingInput(field),
+          el("span", { className: "muted" }, [field.unit, field.unset].filter(Boolean).join(" ")),
+        ]),
+        el("span", { className: "about muted" }, field.about),
+      ]),
+    );
+  }
+  byId("settings-fields").replaceChildren(...rows);
+}
+
+function settingsResult(text, isError) {
+  const out = byId("settings-result");
+  out.hidden = !text;
+  out.className = isError ? "error" : "muted";
+  out.textContent = text;
+}
+
+async function openSettings() {
+  settingsResult("", false);
+  const report = await invoke("settings").catch((err) => ({ error: String(err) }));
+  if (report.error) {
+    byId("settings-fields").replaceChildren();
+    settingsResult(`error: ${report.error}`, true);
+  } else renderSettings(report);
+  if (!byId("settings").open) byId("settings").showModal();
+}
+
+byId("show-settings").addEventListener("click", () => openSettings().catch(showError));
+byId("settings-cancel").addEventListener("click", () => byId("settings").close());
+byId("settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const entered = {};
+  for (const input of byId("settings-fields").querySelectorAll("[data-key]")) entered[input.dataset.key] = input.value;
+  const bad = V.badNumbers(settingsShown, entered);
+  if (bad.length) {
+    const names = V.settingFields(settingsShown).filter((f) => bad.includes(f.key)).map((f) => `${f.label} (${f.min} to ${f.max})`);
+    settingsResult(`Not saved: ${names.join(", ")} takes a whole number. Leave it empty for its default.`, true);
+    return;
+  }
+  const changes = V.settingsChanges(settingsShown, entered);
+  if (!changes.length) {
+    settingsResult("Nothing changed.", false);
+    return;
+  }
+  // One at a time: a value Paja refuses stops there, with its reason, and the rest stay as typed.
+  for (const change of changes) {
+    const report = await invoke("settings_set", change).catch((err) => ({ error: String(err) }));
+    if (report.error) {
+      settingsResult(`error: ${report.error}`, true);
+      return;
+    }
+    settingsShown = report;
+  }
+  renderSettings(settingsShown);
+  settingsResult(
+    "Saved. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
+    false,
+  );
+});
+
 // Closing while Desk's runs are going asks what happens to them.
 listen("paja://close-asked", (event) => {
   byId("closing-repos").textContent = (event.payload || []).join(", ");
@@ -977,7 +1070,7 @@ byId("close-cancel").addEventListener("click", () => byId("closing").close());
 
 // ---- Keyboard ---------------------------------------------------------------------------------
 
-// n: new work, +: add a lane, y: the items that need you, Escape: close the run view (a dialog closes itself). None
+// n: new work, s: settings, +: add a lane, y: the items that need you, Escape: close the run view (a dialog closes itself). None
 // of them does anything while a text box has focus.
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -987,6 +1080,9 @@ document.addEventListener("keydown", (event) => {
   else if (event.key === "n") {
     event.preventDefault();
     openNewWork();
+  } else if (event.key === "s") {
+    event.preventDefault();
+    openSettings().catch(showError);
   } else if (event.key === "+") changeLanes(1);
   else if (event.key === "y") showHeld();
 });

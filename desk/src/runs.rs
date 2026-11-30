@@ -1,5 +1,5 @@
 //! Runs Paja Desk starts: the installed `paja` binary as a child process (`paja run --once
-//! --yes` or `paja run --every 5`) in the repository's checkout, so a run is exactly the CLI's,
+//! --yes` or `paja run --every <check-every>`) in the repository's checkout, so a run is exactly the CLI's,
 //! with its own lock and hook. Desk stops one with `--stop-on-stdin`'s `stop` and `stop now`
 //! lines, the same as the first and second Ctrl-C. The run's stdout and stderr go to a file in
 //! the home (`desk/<owner>@<name>.log`), so a run that is left going when Desk closes has
@@ -17,8 +17,6 @@ use paja::home::Home;
 use paja::jono::{self, Status};
 use serde_json::{json, Value};
 
-/// How often `paja run --every` checks for work when the queue is empty, in minutes.
-pub const EVERY_MINUTES: u32 = 5;
 /// How long "Stop now" waits for `paja` to end its agents before Desk itself ends `paja` and
 /// everything it started.
 pub const STOP_NOW_GRACE: Duration = Duration::from_secs(15);
@@ -103,7 +101,10 @@ impl Runner {
             .stdout(out.try_clone()?)
             .stderr(out);
         if every {
-            cmd.args(["--every", &EVERY_MINUTES.to_string()]);
+            // How often it checks for work while the queue is empty: the `check-every`
+            // setting, 5 minutes by default.
+            let minutes = paja::settings::Settings::read(home)?.check_every();
+            cmd.args(["--every", &minutes.to_string()]);
             if let Some(n) = workers {
                 cmd.args(["--workers", &n.to_string()]);
             }
@@ -544,6 +545,8 @@ mod tests {
         assert!(runner
             .start(&home, "acme/app", &checkout, false, Some(2))
             .is_err());
+        // The `check-every` setting is how often it checks for work.
+        paja::settings::set(&home, "check-every", Some("15")).unwrap();
         let started = runner
             .start(&home, "acme/app", &checkout, true, Some(3))
             .unwrap();
@@ -554,7 +557,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        assert!(output.contains("--every 5 --workers 3"), "{output}");
+        assert!(output.contains("--every 15 --workers 3"), "{output}");
         // A pool a terminal started holds the pool lock and recorded its start.
         {
             let lock = home.lock().unwrap();

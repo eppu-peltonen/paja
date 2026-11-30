@@ -305,10 +305,84 @@ function talkLines(item) {
   }));
 }
 
+// How the Settings dialog names each of Paja's settings, the group it sits in and its unit.
+const SETTING_LOOK = {
+  "session-limit": { group: "Usage limits", label: "Session limit", unit: "% of the five-hour window", unset: "the repository's .paja/models, else" },
+  "weekly-limit": { group: "Usage limits", label: "Weekly limit", unit: "% of the seven-day window", unset: "the repository's .paja/models, else" },
+  "check-every": { group: "Running", label: "Check for work every", unit: "minutes" },
+  notifications: { group: "Notifications", label: "Desktop notifications", unit: "" },
+  "push-url": { group: "Notifications", label: "Push URL", unit: "" },
+};
+
+function settingText(value) {
+  return value == null ? "" : String(value);
+}
+
+// The Settings dialog's fields, from `paja --json settings`: one per setting, in its order, each
+// `{ key, group, label, unit, kind, min, max, options, value, fallback, placeholder, unset,
+// about }`. `kind` is `number`, `choice` or `text`; `value` is what is set ("" at the default),
+// `fallback` the default as text, `placeholder` how an empty field shows it (the default, or
+// `none`) and `unset` what decides while it is empty (`(default 90)`, or for the limits the
+// repository's own line first). A setting this Desk has no look for still shows, under its key.
+function settingFields(report) {
+  return (report?.settings || []).map((s) => {
+    const look = SETTING_LOOK[s.key] || { group: "Other", label: s.key, unit: "", unset: "" };
+    const takes = s.takes;
+    const kind = Array.isArray(takes) ? "choice" : takes && typeof takes === "object" ? "number" : "text";
+    return {
+      key: s.key,
+      group: look.group,
+      label: look.label,
+      unit: look.unit,
+      kind,
+      min: kind === "number" ? takes.min : null,
+      max: kind === "number" ? takes.max : null,
+      options: kind === "choice" ? takes : [],
+      value: settingText(s.value),
+      fallback: settingText(s.default),
+      placeholder: s.default == null ? "none" : String(s.default),
+      unset: s.default == null ? "" : look.unset ? `(empty: ${look.unset} ${s.default})` : `(default ${s.default})`,
+      about: s.about || "",
+    };
+  });
+}
+
+// The fields whose entered text a number setting can't take (not a whole number in its range),
+// so Save refuses rather than send something the person didn't mean. Empty is fine: the default.
+function badNumbers(report, entered) {
+  return (report?.settings || [])
+    .filter((s) => s.key in entered && s.takes && typeof s.takes === "object" && !Array.isArray(s.takes))
+    .filter((s) => {
+      const typed = String(entered[s.key] ?? "").trim().replace(/%$/, "").trim();
+      if (typed === "") return false;
+      const n = Number(typed);
+      return !/^\d+$/.test(typed) || n < s.takes.min || n > s.takes.max;
+    })
+    .map((s) => s.key);
+}
+
+// What Save sends: `{ key, value }` for each field whose entered text differs from what is set,
+// `value: null` (back to the default) for one emptied, or for a choice set back to its default.
+// `entered` maps keys to the text in each field.
+function settingsChanges(report, entered) {
+  const changes = [];
+  for (const s of report?.settings || []) {
+    if (!(s.key in entered)) continue;
+    const now = settingText(s.value);
+    let typed = String(entered[s.key] ?? "").trim();
+    // A number may be typed as `85%`, which Paja takes as 85: compare it as Paja will store it.
+    if (s.takes && typeof s.takes === "object" && !Array.isArray(s.takes)) typed = typed.replace(/%$/, "").trim();
+    if (Array.isArray(s.takes) && s.value == null && typed === settingText(s.default)) typed = "";
+    if (typed === now) continue;
+    changes.push({ key: s.key, value: typed === "" ? null : typed });
+  }
+  return changes;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines,
+  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

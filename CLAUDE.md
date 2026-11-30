@@ -49,8 +49,9 @@ the real repository, to the smoke tests.
   its sandbox and its checkout of the default branch, and the files an item will touch and whether it is high risk,
   which the pool admits it by). `usage.rs` (what a step spent), `progress.rs` (stderr text), `follow_ups.rs`,
   `builder.rs` (the builder's question and answers), `pool.rs` (`paja run --workers`: lanes, each a `paja run --item` of
-  its own) and `live.rs` (where a run is, read from the log) are normal risk. Outside `mestari/`, `init/generate.rs`
-  (the programs a generated skeleton's agent may run) is high risk too.
+  its own), `live.rs` (where a run is, read from the log) and `ready.rs` (`paja run --check`: whether each part is ready
+  for a run) are normal risk. Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent may
+  run) is high risk too.
 - `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/labels`: Vasara's check commands, the
   high-risk path prefixes, the model per agent role, the programs agents may run besides local git (`review <program>`
   for reviewers too; `cargo` when missing) and the repository's `work`, `follow-up` and `needs-answer` issue labels
@@ -62,6 +63,8 @@ the real repository, to the smoke tests.
   git and the programs Mestari passes from `.paja/commands`, and it fails closed.
 - `crates/paja/src/posti.rs`: Posti, the notices that tell the person a run needs them (desktop, `PAJA_NOTIFIER`,
   a push URL), each recorded as `notify.sent` or `notify.failed`.
+- `crates/paja/src/settings.rs`: Paja's settings (`paja settings`, Desk's Settings), the person's choices for the
+  machine (usage limits, how often a kept-running Paja checks for work, notifications), kept as `settings.set` events.
 - `crates/paja/src/mcp.rs`: `paja mcp`, the same core functions as MCP tools over stdio.
 - `crates/paja/src/platform.rs`: what differs between Windows and Unix. Paja runs natively on both; keep
   `std::os::unix`, `/`-only paths and `sh` assumptions out of the other modules' non-test code.

@@ -41,7 +41,7 @@ fn paja(home: &Path, cwd: &Path, args: &[&str]) -> (bool, Value) {
 }
 
 /// What `PAJA_CLAUDE_LATEST` names in every test that doesn't set its own: a file that isn't there,
-/// so `paja doctor` never asks the npm registry for the latest Claude Code release.
+/// so `paja run --check` never asks the npm registry for the latest Claude Code release.
 const NO_LATEST: &str = "no-latest-claude-release";
 
 /// A GitHub-token-shaped string for redaction tests, built at run time so the source holds no
@@ -714,7 +714,7 @@ fn plugin_skills_name_only_tools_the_mcp_server_provides() {
             );
         }
     }
-    for want in ["init", "doctor"] {
+    for want in ["init", "check"] {
         assert!(seen.iter().any(|s| s == want), "skill {want} missing");
     }
 }
@@ -756,6 +756,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_answer",
         "work_discuss",
         "work_file",
+        "run_check",
         "doctor",
         "tamper_checked",
     ] {
@@ -3275,8 +3276,8 @@ fn make_private(dir: &Path) {
     #[cfg(windows)]
     {
         let user = std::env::var("USERNAME").unwrap();
-        // An elevated account's new folders belong to Administrators; take ownership as the
-        // doctor's fix says. It may be refused, in which case the test tolerates the check.
+        // An elevated account's new folders belong to Administrators; take ownership as
+        // the check's fix says. It may be refused, in which case the test tolerates the check.
         let _ = Command::new("icacls")
             .arg(dir)
             .args(["/setowner", &user])
@@ -3321,7 +3322,7 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
     git(&repo, &["push", "-q", "origin", "paja/app-1"]);
     git(&repo, &["checkout", "-q", "trunk"]);
     git(&repo, &["remote", "set-head", "origin", "paja/app-1"]);
-    let doctor = |view: &str| {
+    let run_check = |view: &str| {
         let gh = program(
             tmp.path(),
             "gh",
@@ -3337,7 +3338,7 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
             .env("PAJA_HOME", &home)
             .env("PAJA_GH", &gh)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-            .args(["--json", "doctor"])
+            .args(["--json", "run", "--check"])
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -3354,7 +3355,8 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
             .cloned()
     };
     // GitHub names trunk: the labels come from origin/trunk, not the review branch.
-    let report = doctor(r#"{"viewerPermission": "ADMIN", "defaultBranchRef": {"name": "trunk"}}"#);
+    let report =
+        run_check(r#"{"viewerPermission": "ADMIN", "defaultBranchRef": {"name": "trunk"}}"#);
     assert!(named(&report, "default branch").is_none(), "{report}");
     let label = named(&report, "work label").unwrap();
     assert_eq!(label["status"], "ok", "{report}");
@@ -3362,7 +3364,7 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
         label["detail"].as_str().unwrap().contains("`game`"),
         "{report}"
     );
-    // Doctor still says origin/HEAD was moved, and what it read instead.
+    // The check still says origin/HEAD was moved, and what it read instead.
     let head = named(&report, "origin/HEAD").unwrap();
     assert_eq!(head["status"], "warning", "{report}");
     assert!(
@@ -3373,7 +3375,7 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
         "{report}"
     );
     // GitHub can't say: origin/HEAD pointing at one of Paja's own branches is refused.
-    let report = doctor(r#"{"viewerPermission": "ADMIN"}"#);
+    let report = run_check(r#"{"viewerPermission": "ADMIN"}"#);
     let branch = named(&report, "default branch").unwrap();
     assert_eq!(branch["status"], "failed", "{report}");
     assert!(
@@ -3397,7 +3399,7 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
             "paja/app-1",
         ],
     );
-    let report = doctor(r#"{"viewerPermission": "ADMIN"}"#);
+    let report = run_check(r#"{"viewerPermission": "ADMIN"}"#);
     let branch = named(&report, "default branch").unwrap();
     assert!(
         branch["detail"]
@@ -3410,7 +3412,8 @@ fn the_default_branch_github_names_wins_over_an_origin_head_moved_to_a_review_br
     // GitHub names a branch that isn't fetched: neither origin/HEAD nor a local main, which
     // code in a worktree can make, stands in for it.
     git(&repo, &["branch", "main", "trunk"]);
-    let report = doctor(r#"{"viewerPermission": "ADMIN", "defaultBranchRef": {"name": "gone"}}"#);
+    let report =
+        run_check(r#"{"viewerPermission": "ADMIN", "defaultBranchRef": {"name": "gone"}}"#);
     let branch = named(&report, "default branch").unwrap();
     assert_eq!(branch["status"], "failed", "{report}");
     assert!(
@@ -3484,7 +3487,7 @@ fn the_default_branch_github_names_is_read_without_origin_head_or_main() {
 }
 
 #[test]
-fn doctor_reads_a_default_branch_that_is_not_main() {
+fn run_check_reads_a_default_branch_that_is_not_main() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
     let origin = tmp.path().join("origin.git");
@@ -3522,7 +3525,7 @@ fn doctor_reads_a_default_branch_that_is_not_main() {
         .env("PAJA_HOME", &home)
         .env("PAJA_GH", &gh)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-        .args(["--json", "doctor"])
+        .args(["--json", "run", "--check"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -3533,11 +3536,11 @@ fn doctor_reads_a_default_branch_that_is_not_main() {
         !checks.iter().any(|c| c["name"] == "default branch"),
         "{report}"
     );
-    // Doctor names the skipped role, once, as a warning with the fix.
+    // The check names the skipped role, once, as a warning with the fix.
     let models = checks.iter().find(|c| c["name"] == "models").unwrap();
     assert_eq!(models["status"], "warning", "{report}");
     let detail = models["detail"].as_str().unwrap();
-    // The branch is named by its short name, the ref doctor read it from.
+    // The branch is named by its short name, the ref the check read it from.
     assert!(detail.contains("on origin/HEAD"), "{report}");
     assert!(
         detail.contains(": \"reveiw\"") && detail.matches("reveiw").count() == 1,
@@ -3556,7 +3559,7 @@ fn doctor_reads_a_default_branch_that_is_not_main() {
 }
 
 #[test]
-fn doctor_points_to_the_troubleshooting_guide_in_both_outputs() {
+fn run_check_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let run = |json: bool| {
@@ -3567,7 +3570,7 @@ fn doctor_points_to_the_troubleshooting_guide_in_both_outputs() {
         if json {
             cmd.arg("--json");
         }
-        String::from_utf8_lossy(&cmd.arg("doctor").output().unwrap().stdout).into_owned()
+        String::from_utf8_lossy(&cmd.args(["run", "--check"]).output().unwrap().stdout).into_owned()
     };
     let report: Value = serde_json::from_str(run(true).trim()).unwrap();
     let help = report["help"].as_str().unwrap();
@@ -3582,7 +3585,7 @@ fn doctor_points_to_the_troubleshooting_guide_in_both_outputs() {
 }
 
 #[test]
-fn doctor_checks_that_the_sandbox_program_works() {
+fn run_check_checks_that_the_sandbox_program_works() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let working = program(tmp.path(), "sbx", "#!/bin/sh\necho 'sbx 0.9'\n");
@@ -3597,7 +3600,7 @@ fn doctor_checks_that_the_sandbox_program_works() {
             .env("PAJA_HOME", &home)
             .env("PAJA_SBX", sbx)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-            .args(["--json", "doctor"])
+            .args(["--json", "run", "--check"])
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -3629,7 +3632,7 @@ fn doctor_checks_that_the_sandbox_program_works() {
 }
 
 #[test]
-fn doctor_says_which_backend_agents_run_in_and_why() {
+fn run_check_says_which_backend_agents_run_in_and_why() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let (good, bad) = (tmp.path().join("good"), tmp.path().join("bad"));
@@ -3654,7 +3657,7 @@ fn doctor_says_which_backend_agents_run_in_and_why() {
             .env("PAJA_HOME", &home)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
             .env("PATH", path_without_sbx(bin))
-            .args(["--json", "doctor"])
+            .args(["--json", "run", "--check"])
             .output()
             .unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -3726,7 +3729,7 @@ fn doctor_says_which_backend_agents_run_in_and_why() {
 }
 
 #[test]
-fn doctor_warns_of_an_environment_left_by_a_closed_item() {
+fn run_check_warns_of_an_environment_left_by_a_closed_item() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -3751,7 +3754,7 @@ fn doctor_warns_of_an_environment_left_by_a_closed_item() {
         .current_dir(tmp.path())
         .env("PAJA_HOME", &home)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-        .args(["--json", "doctor"])
+        .args(["--json", "run", "--check"])
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -4163,14 +4166,14 @@ fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
             &format!("refs/heads/paja/{WORK_5}"),
         ],
     );
-    // The kept ones are what doctor names.
-    let (_, doctor) = paja(&home, &repo, &["doctor"]);
-    let check = doctor["checks"]
+    // The kept ones are what the check names.
+    let (_, run_check) = paja(&home, &repo, &["run", "--check"]);
+    let check = run_check["checks"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| c["name"] == "environments")
-        .unwrap_or_else(|| panic!("no environments check in {doctor}"))
+        .unwrap_or_else(|| panic!("no environments check in {run_check}"))
         .clone();
     let detail = check["detail"].as_str().unwrap();
     for n in [6, 7, 8, 9, 10, 13, 14, 15] {
@@ -4246,10 +4249,10 @@ fn a_run_says_which_environments_of_closed_items_its_sync_kept() {
 }
 
 #[test]
-fn doctor_names_the_environments_of_old_logs_and_of_a_closed_item_no_run_holds() {
+fn run_check_names_the_environments_of_old_logs_and_of_a_closed_item_no_run_holds() {
     let tmp = tempfile::tempdir().unwrap();
-    let doctor = |home: &Path| -> Value {
-        let (_, report) = paja(home, tmp.path(), &["doctor"]);
+    let run_check = |home: &Path| -> Value {
+        let (_, report) = paja(home, tmp.path(), &["run", "--check"]);
         report["checks"]
             .as_array()
             .unwrap()
@@ -4284,7 +4287,7 @@ fn doctor_names_the_environments_of_old_logs_and_of_a_closed_item_no_run_holds()
         Path::new("/elsewhere/app"),
         Path::new("/elsewhere/tree-6"),
     );
-    let check = doctor(&old);
+    let check = run_check(&old);
     assert_eq!(check["status"], "warning", "{check}");
     let detail = check["detail"].as_str().unwrap();
     assert!(
@@ -4309,7 +4312,7 @@ fn doctor_names_the_environments_of_old_logs_and_of_a_closed_item_no_run_holds()
     record_started(&pinned, "acme/app", 7, "work-7");
     record_started(&pinned, "acme/fork", 7, "work-7");
     record_started(&pinned, "acme/fork", 8, "work-8");
-    let check = doctor(&pinned);
+    let check = run_check(&pinned);
     let detail = check["detail"].as_str().unwrap();
     assert!(
         detail.contains("work-8") && !detail.contains("work-7"),
@@ -4332,7 +4335,7 @@ fn doctor_names_the_environments_of_old_logs_and_of_a_closed_item_no_run_holds()
         Path::new("/nowhere/app"),
         Path::new("/nowhere/tree-5"),
     );
-    let check = doctor(&crashed);
+    let check = run_check(&crashed);
     assert_eq!(check["status"], "warning", "{check}");
     assert!(
         check["detail"].as_str().unwrap().contains(WORK_5),
@@ -4341,13 +4344,13 @@ fn doctor_names_the_environments_of_old_logs_and_of_a_closed_item_no_run_holds()
     // While a run holds it, its environment is still in use.
     let held = paja::home::Home::at(&crashed).unwrap();
     let lock = held.try_run_lock("acme/app", 5).unwrap().expect("run lock");
-    let check = doctor(&crashed);
+    let check = run_check(&crashed);
     drop(lock);
     assert_eq!(check["status"], "ok", "{check}");
 }
 
 #[test]
-fn doctor_warns_when_claude_code_is_out_of_date() {
+fn run_check_warns_when_claude_code_is_out_of_date() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let claude = program(
@@ -4368,7 +4371,7 @@ fn doctor_warns_when_claude_code_is_out_of_date() {
             .env("PAJA_HOME", &home)
             .env("PAJA_CLAUDE", &claude)
             .env("PAJA_CLAUDE_LATEST", source)
-            .args(["--json", "doctor"])
+            .args(["--json", "run", "--check"])
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -4386,7 +4389,7 @@ fn doctor_warns_when_claude_code_is_out_of_date() {
     assert_eq!(old["status"], "warning", "{old}");
     assert!(old["detail"].as_str().unwrap().contains("2.1.4"), "{old}");
     assert!(old["fix"].as_str().unwrap().contains("update"), "{old}");
-    // A lookup that fails never fails doctor.
+    // A lookup that fails never fails the check.
     let unknown = claude_check(&missing);
     assert_eq!(unknown["status"], "ok", "{unknown}");
     assert!(
@@ -4401,7 +4404,7 @@ fn doctor_warns_when_claude_code_is_out_of_date() {
 }
 
 #[test]
-fn doctor_reports_each_check_and_the_fix_for_a_failure() {
+fn run_check_reports_each_check_and_the_fix_for_a_failure() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home, d) = (
         tmp.path().join("app"),
@@ -4451,7 +4454,7 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
     );
     let latest = tmp.path().join("latest.txt");
     std::fs::write(&latest, "2.0.0\n").unwrap();
-    let doctor = || {
+    let run_with = |args: &[&str]| {
         let output = paja_command()
             .current_dir(&repo)
             .env("PAJA_HOME", &home)
@@ -4459,7 +4462,8 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
             .env("PAJA_CLAUDE", &claude)
             // Not the network: a file that says the installed version is the latest.
             .env("PAJA_CLAUDE_LATEST", &latest)
-            .args(["--json", "doctor"])
+            .arg("--json")
+            .args(args)
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -4467,6 +4471,7 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
             .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {stdout}"));
         (output.status.success(), report)
     };
+    let run_check = || run_with(&["run", "--check"]);
     let check = |report: &Value, name: &str| -> Value {
         report["checks"]
             .as_array()
@@ -4478,7 +4483,7 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
     };
 
     // Everything is in place; only the missing sandbox is a warning, and it doesn't fail.
-    let (success, report) = doctor();
+    let (success, report) = run_check();
     // On a Windows account that runs elevated (CI runners do), a folder this user creates is
     // owned by the Administrators group, so no ACL change makes the home folder pass. Whatever
     // the machine's temp-folder permissions are, the check must say which, and only it may fail.
@@ -4513,6 +4518,62 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
         assert_eq!(c["status"], "ok", "{c}");
         assert!(c["fix"].is_null(), "{c}");
     }
+    // Each check names the part it is about, and the report lists them part by part.
+    for (part, names) in [
+        ("Paja", &["home folder"][..]),
+        ("Jono", &["gh", "gh sign-in", "work label"]),
+        ("Ahjo", &["git", "origin", "environments", "sandbox"]),
+        (
+            "Mestari",
+            &[
+                "claude",
+                "claude sign-in",
+                "deny-list hook",
+                "usage window",
+                "gh access",
+                "models",
+            ],
+        ),
+        ("Vasara", &["checks", "ci"]),
+    ] {
+        for name in names {
+            assert_eq!(check(&report, name)["part"], part, "{name}: {report}");
+        }
+    }
+    let order = ["Paja", "Jono", "Ahjo", "Mestari", "Vasara"];
+    let parts: Vec<usize> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            order
+                .iter()
+                .position(|p| c["part"] == *p)
+                .expect("a known part")
+        })
+        .collect();
+    assert!(parts.is_sorted(), "{report}");
+    // `paja doctor`, the old name, is the same check.
+    let (old_success, old) = run_with(&["doctor"]);
+    assert_eq!(old_success, success, "{old}");
+    let names = |report: &Value| -> Vec<(String, String)> {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].to_string(), c["status"].to_string()))
+            .collect()
+    };
+    assert_eq!(names(&old), names(&report), "{old}");
+    // --check starts nothing, so it takes none of the run's other flags.
+    let (success, refused) = run_with(&["run", "--check", "--every", "5"]);
+    assert!(!success, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("--check")),
+        "{refused}"
+    );
     let sandbox = check(&report, "sandbox");
     assert_eq!(sandbox["status"], "warning", "{sandbox}");
     assert!(
@@ -4525,7 +4586,7 @@ fn doctor_reports_each_check_and_the_fix_for_a_failure() {
     git(&repo, &["rm", "-q", ".paja/checks"]);
     git(&repo, &["commit", "-q", "-m", "no checks"]);
     git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let (success, report) = doctor();
+    let (success, report) = run_check();
     assert!(!success && report["ok"] == false, "{report}");
     let signed_in = check(&report, "gh sign-in");
     assert_eq!(signed_in["status"], "failed", "{signed_in}");
@@ -10291,9 +10352,312 @@ fn a_weekly_share_from_main_holds_the_next_build_back() {
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert_eq!(report["resets_at"], seven * 1000, "{report}");
     assert!(
-        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; `window weekly"),
+        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; changing the"),
         "{stderr}"
     );
+}
+
+#[test]
+fn a_weekly_limit_setting_wins_over_main_s_window_line() {
+    // Main says 99%, but the person set the weekly limit to 80% in Paja's settings: the same 84%
+    // weekly window holds the next build back, and the hold says where the limit is changed.
+    let f = Factory::new("true\n", "changes");
+    f.on_main(".paja/models", "window weekly 99\n");
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "80"]);
+    assert!(ok, "{set}");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    assert!(
+        stderr.contains(
+            "the weekly usage window is 84% used (Paja stops at 80%; changing the weekly limit in \
+             Paja Desk's Settings, or `paja settings set weekly-limit <percent>`, releases this \
+             hold)"
+        ),
+        "{stderr}"
+    );
+    // Held, the next run starts nothing until the weekly reset...
+    let (paused, stderr) = f.run_with_stderr();
+    assert_eq!(paused["outcome"], "paused", "{paused}\n{stderr}");
+    // ...until the person raises the limit, which releases the hold: the item builds again.
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "90"]);
+    assert!(ok, "{set}");
+    let builds = f.claude_calls().len();
+    let (resumed, stderr) = f.run_with_stderr();
+    assert_ne!(resumed["outcome"], "paused", "{resumed}\n{stderr}");
+    assert!(f.claude_calls().len() > builds, "{resumed}\n{stderr}");
+}
+
+#[test]
+fn a_changed_limit_wakes_a_run_every_waiting_on_a_hold() {
+    // `paja run --every` holds on an 84% weekly window against an 80% limit and waits for the
+    // reset, days away. Raising the limit in the settings wakes it within seconds.
+    let f = Factory::new("true\n", "changes");
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "80"]);
+    assert!(ok, "{set}");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    use std::io::{BufRead, BufReader};
+    let mut every = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .args(["--json", "run", "--every", "1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = every.stderr.take().unwrap();
+    // A run that never prints a line the test waits for would block it forever: a watchdog ends
+    // the run after two minutes, which closes stderr, so the test fails instead of hanging.
+    let every = std::sync::Arc::new(std::sync::Mutex::new(every));
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchdog = {
+        let (every, done) = (every.clone(), done.clone());
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                if start.elapsed() > std::time::Duration::from_secs(120) {
+                    let _ = every.lock().unwrap().kill();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        })
+    };
+    let mut lines = BufReader::new(stderr).lines().map(|line| line.unwrap());
+    let held = lines.find(|line| line.contains("waiting until it resets"));
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "90"]);
+    assert!(ok, "{set}");
+    let builds = f.claude_calls().len();
+    let woke = lines.find(|line| line.contains("a usage limit changed in the settings"));
+    // The next pass builds again: 84% is under the new 90% limit.
+    let built = lines.find(|line| line.contains("running Vasara's checks"));
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    watchdog.join().unwrap();
+    let mut every = every.lock().unwrap();
+    let _ = every.kill();
+    every.wait().unwrap();
+    assert!(held.is_some(), "the run never held");
+    assert!(woke.is_some(), "the changed limit didn't wake the run");
+    assert!(built.is_some(), "no build after the wake");
+    assert!(f.claude_calls().len() > builds);
+}
+
+#[test]
+fn settings_show_their_defaults_and_are_set_checked_and_reset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let value_of = |report: &Value, key: &str| {
+        report["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == key)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {key} in {report}"))
+    };
+    let (ok, shown) = paja(&home, tmp.path(), &["settings"]);
+    assert!(ok, "{shown}");
+    let keys: Vec<&str> = shown["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "session-limit",
+            "weekly-limit",
+            "check-every",
+            "notifications",
+            "push-url"
+        ]
+    );
+    let session = value_of(&shown, "session-limit");
+    assert_eq!(session["value"], Value::Null, "{session}");
+    assert_eq!(session["default"], 90, "{session}");
+    assert_eq!(session["takes"], json!({"min": 1, "max": 100}), "{session}");
+    assert_eq!(value_of(&shown, "weekly-limit")["default"], 95);
+    assert_eq!(value_of(&shown, "check-every")["default"], 5);
+    assert_eq!(value_of(&shown, "notifications")["default"], "auto");
+
+    let (ok, set) = paja(
+        &home,
+        tmp.path(),
+        &["settings", "set", "session-limit", "80"],
+    );
+    assert!(ok, "{set}");
+    assert_eq!(value_of(&set, "session-limit")["value"], 80, "{set}");
+    let (ok, set) = paja(&home, tmp.path(), &["settings", "set", "check-every", "15"]);
+    assert!(ok, "{set}");
+    let (ok, set) = paja(
+        &home,
+        tmp.path(),
+        &["settings", "set", "push-url", "https://ntfy.example/paja"],
+    );
+    assert!(ok, "{set}");
+    assert_eq!(
+        value_of(&set, "push-url")["value"],
+        "https://ntfy.example/paja"
+    );
+
+    // A value the setting doesn't take, or a setting Paja doesn't have, changes nothing and
+    // says what to do.
+    for (args, said) in [
+        (["settings", "set", "weekly-limit", "120"], "from 1 to 100"),
+        (
+            ["settings", "set", "notifications", "loud"],
+            "auto, desktop, off",
+        ),
+        (
+            ["settings", "set", "push-url", "http://ntfy.example/paja"],
+            "https://",
+        ),
+        (
+            ["settings", "set", "session", "80"],
+            "the settings are session-limit",
+        ),
+    ] {
+        let (ok, err) = paja(&home, tmp.path(), &args);
+        assert!(!ok, "{args:?}: {err}");
+        assert!(
+            err["error"].as_str().unwrap().contains(said),
+            "{args:?}: {err}"
+        );
+    }
+    let (_, shown) = paja(&home, tmp.path(), &["settings"]);
+    assert_eq!(
+        value_of(&shown, "weekly-limit")["value"],
+        Value::Null,
+        "{shown}"
+    );
+    assert_eq!(value_of(&shown, "session-limit")["value"], 80, "{shown}");
+
+    let (ok, reset) = paja(&home, tmp.path(), &["settings", "reset", "session-limit"]);
+    assert!(ok, "{reset}");
+    assert_eq!(
+        value_of(&reset, "session-limit")["value"],
+        Value::Null,
+        "{reset}"
+    );
+    assert_eq!(value_of(&reset, "check-every")["value"], 15, "{reset}");
+
+    // The text form lists each setting with its value, or its default.
+    let output = paja_command()
+        .env("PAJA_HOME", &home)
+        .arg("settings")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("session-limit  90 (default)"), "{text}");
+    assert!(text.contains("check-every    15\n"), "{text}");
+    assert!(
+        text.contains("push-url       https://ntfy.example/paja"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_push_url_setting_is_where_notices_go() {
+    // No PAJA_NOTIFY and no .paja/notify: the setting's URL gets the notice. Nothing listens
+    // there, so the attempt is recorded as failed on the push channel, and the run carries on.
+    let f = Factory::new("true\n", "escalate");
+    let (ok, set) = paja(
+        &f.home,
+        &f.repo,
+        &["settings", "set", "push-url", "http://127.0.0.1:9/paja"],
+    );
+    assert!(ok, "{set}");
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_NOTIFIER", "none")
+        .env_remove("PAJA_NOTIFY")
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let failed = events_of(&f, "notify.failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0]["data"]["channel"], "push");
+    assert!(events_of(&f, "notify.sent").is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_notifications_setting_shows_desktop_notices_without_a_terminal() {
+    // Run without a terminal, as Desk starts it, Paja shows no desktop notification unless the
+    // `notifications` setting says `desktop`. Linux's notify-send is a fake that logs.
+    let f = Factory::new("true\n", "escalate");
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = f.tmp.path().join("notify-send.log");
+    program(
+        &bin,
+        "notify-send",
+        &format!("#!/bin/sh\necho \"$@\" >> {}\n", slash(&log)),
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let (ok, set) = paja(
+        &f.home,
+        &f.repo,
+        &["settings", "set", "notifications", "desktop"],
+    );
+    assert!(ok, "{set}");
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PATH", path)
+        .env_remove("PAJA_NOTIFIER")
+        .env_remove("PAJA_NOTIFY")
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let shown = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(shown.contains("acme/app#5 needs a decision"), "{shown}");
+    let sent = events_of(&f, "notify.sent");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["data"]["channel"], "desktop");
 }
 
 #[test]
@@ -10378,18 +10742,18 @@ fn a_nearly_used_seven_day_window_holds_back_the_next_build_until_it_resets() {
 }
 
 #[test]
-fn doctor_warns_while_no_step_reports_a_usage_window() {
+fn run_check_warns_while_no_step_reports_a_usage_window() {
     let f = Factory::new("true\n", "land");
-    // Doctor's own `claude`: the factory's fake would take `--version` for a build.
+    // The check's own `claude`: the factory's fake would take `--version` for a build.
     let auth = f.tmp.path().join("auth.json");
     let signed_in = |method: &str| {
         let status = format!(r#"{{"loggedIn": true, "authMethod": "{method}"}}"#);
         std::fs::write(&auth, status).unwrap();
     };
     signed_in("oauth_token");
-    let doctor_claude = program(
+    let check_claude = program(
         f.tmp.path(),
-        "doctor-claude",
+        "check-claude",
         &format!(
             "#!/bin/sh\ncase \"$1 $2\" in\n\"auth status\") cat '{}' ;;\n*) echo '2.0.0 (Claude Code)' ;;\nesac\n",
             auth.display()
@@ -10400,9 +10764,9 @@ fn doctor_warns_while_no_step_reports_a_usage_window() {
             .current_dir(&f.repo)
             .env("PAJA_HOME", &f.home)
             .env("PAJA_GH", &f.gh)
-            .env("PAJA_CLAUDE", &doctor_claude)
+            .env("PAJA_CLAUDE", &check_claude)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-            .args(["--json", "doctor"])
+            .args(["--json", "run", "--check"])
             .output()
             .unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -14013,10 +14377,10 @@ fn stop_now_in_the_ci_wait(flag: &str) {
     assert!(events_of(&f, "run.follow_up").is_empty(), "{flag}");
 }
 
-/// `paja doctor` reads `.paja/ci` as `paja run` does: a `wait` with `required` is fine, a
+/// `paja run --check` reads `.paja/ci` as `paja run` does: a `wait` with `required` is fine, a
 /// `wait` with `none` names the file, the branch and what is wrong.
 #[test]
-fn doctor_reads_a_ci_wait_as_run_does() {
+fn run_check_reads_a_ci_wait_as_run_does() {
     let f = Factory::new("test -f feature.txt\n", "land");
     let ci = |text: &str| {
         f.on_main(".paja/ci", text);
@@ -14026,7 +14390,7 @@ fn doctor_reads_a_ci_wait_as_run_does() {
             .env("PAJA_GH", &f.gh)
             .env("PAJA_CLAUDE", &f.claude)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-            .args(["--json", "doctor"])
+            .args(["--json", "run", "--check"])
             .output()
             .unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
@@ -14302,7 +14666,7 @@ fn landed(f: &Factory) -> usize {
 }
 
 /// A long-lived `paja mcp` that ran agents in an `sbx` it found never runs them on the host once
-/// that `sbx` is gone from PATH: the next step stops with what to do, and so does the doctor.
+/// that `sbx` is gone from PATH: the next step stops with what to do, and so does the check.
 #[cfg(unix)]
 #[test]
 fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
@@ -14342,7 +14706,7 @@ fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
         "{second}"
     );
     assert_eq!(f.claude_calls().len(), calls, "an agent ran on the host");
-    let (_, report) = mcp.call("doctor", serde_json::json!({}));
+    let (_, report) = mcp.call("run_check", serde_json::json!({}));
     let check = report["checks"]
         .as_array()
         .unwrap()
@@ -14358,6 +14722,20 @@ fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
             .contains("was on PATH earlier"),
         "{check}"
     );
+    // `doctor`, the tool's old name, answers with the same checks.
+    let (_, old) = mcp.call("doctor", serde_json::json!({}));
+    let names = |report: &Value| -> Vec<(String, String, String)> {
+        report["checks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{report}"))
+            .iter()
+            .map(|c| {
+                let field = |k: &str| c[k].to_string();
+                (field("part"), field("name"), field("status"))
+            })
+            .collect()
+    };
+    assert_eq!(names(&old), names(&report), "{old}");
     mcp.finish();
 }
 
