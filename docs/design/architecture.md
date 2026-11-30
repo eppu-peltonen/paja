@@ -425,11 +425,17 @@ Then, for at most five rounds:
    dropped. Every escalation question, the builder's and a reviewer's alike, is redacted, has its mentions, code
    fences and comment markers made inert, and has its middle cut (marked "(cut short)") if it runs past 20,000
    characters (`QUOTED_CHARS`), before it goes on the issue.
-2. Vasara runs each command in `.paja/checks`, read from the default
-   branch. A failure goes back to the builder, and so does a
-   check run that changed the worktree, its index or its commits, which are put back first. The checks start from a
-   fresh index, so the only assume-unchanged or skip-worktree flags left are the ones sparse checkout gives; a check
-   run that changes those flags changed the index.
+2. Vasara runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, and so
+   does a check run that changed the worktree, its index or its commits, which are put back first. The checks start from
+   a fresh index, so the only assume-unchanged or skip-worktree flags left are the ones git itself puts back (sparse
+   checkout's, or the owner's `core.ignoreStat`); a check run that changes those flags changed the index. When the
+   branch itself left files hidden behind such flags (flags the rebuilt index doesn't put back), the rebuild drops any
+   uncommitted edits behind them, so the round goes back to the builder at once, with verdict `index_flags` and feedback
+   naming the files, before any check runs. In a sparse checkout, putting the worktree back also writes a file a check
+   left at a tracked path outside the cone back as committed and lets sparse checkout remove it again (as discarding a
+   round's work does), and a change that touches files outside the cone, which the checks never build or run, gets a
+   warning on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside
+   the cone isn't in the rebuilt index, so it isn't named.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is
    on the default branch, and
    answers `land`, `changes` (blockers) or `escalate`, plus other findings that Mestari sends back to the builder as the
@@ -538,58 +544,61 @@ On `land`, Mestari pushes the exact commit the checks and reviewers judged as th
 for CI with `gh pr checks --watch`, merges it and marks the item landed. The wait has a limit, 120 minutes unless
 `.paja/ci` names a `wait <minutes>` and counting the wait for checks to appear, since the run holds the repository's
 turn to land through it: CI still going at the limit always escalates, with the checks as `gh` last showed them, and
-`stop now` ends the wait like any other step. A red CI goes back to the builder as another
-round, like a failed check, with the failing checks and the end of the first failed job's log (`gh run view --job <id>
---log-failed`); the pull request stays open and the next round pushes to it. So do checks that never start because the
-default branch moved on meanwhile (GitHub runs none on a conflicting pull request): the next round merges it in. Any other
-CI error (a `gh` or network failure, workflows that never report) escalates, since another round can't fix it. The merge is a squash when the repository allows it, otherwise a rebase,
-otherwise a merge commit; a repository that allows none escalates with the setting to change. When `gh pr merge`
-fails, Mestari asks `gh repo view` why rather than reading the error's wording: an account below write access, or the
-chosen method now off (an answer is enough when another is still on), escalates naming the fix. A refusal those
-settings don't explain, such as a token without write scope or a branch rule, is an error the item is parked on with
-gh's message. Once answered, the next run lands through the pull request already open. On `escalate`, five failed rounds or
-an error it can't fix, it comments on the issue with the question (redacted like a follow-up: the factory home, repository and home folder named, tokens hidden, mentions made inert, code fences made plain text so the frame after a quote never renders as code) and marks the item escalated; the branch
-keeps the work. Agents run with a throwaway `PAJA_HOME`, so they never touch the factory's own state. Each step is
-recorded as `run.started`, `run.step_started` (a builder session's id, before it runs), `run.round`, `run.landed` or
-`run.escalated`, plus a `run.follow_up` (`error` `not filed: ...`, never an issue) for each review finding the change landed without. Before an escalation Mestari's arbiter
-agent looks at it: `run.arbitrated` (`number`, `verdict` `answer` or `escalate`, the `answer` or the `question`,
-`model`, `overruled`, `steps`) follows, and for an answer a `work.answered` with `by: arbiter` and a status event that
-queues the item again, with no `run.escalated`. An escalation's `work.status` carries the item's `brief` (see
-`landing.md`), which replays as the item's `brief` until its next status change. `run.step` (`round`, `role`, `model`,
-`reviewer`, `pr`) records that a step starts, so the run can be followed from outside its terminal: an agent step under
-its `.paja/models` role, `checks` for Vasara's checks, and `ci` (or `land` with no CI) once the pull request `pr` is
-open; logs from before `run.step` replay with no steps. `run.pushed` (`commit`) records each push of the item's
-branch to land it. A later landing pushes over that branch only when origin has none, a commit the change builds on, or
-the latest `run.pushed` commit; anything else is someone else's work, so Paja stops and says how to look at it. It asks
-origin, never the local remote-tracking ref, which a merged pull request's deleted branch or any `git fetch` leaves
-wrong. Logs from before `run.pushed` give no pushed commit, so only the other two cases push. `run.checked` (`round`,
-`commit`, `base`)
-records that Vasara's checks passed on a commit. A round can be recorded twice in one run: a later `run.round` for the
-same `round` is how that round ended, such as a round approved for landing that then fails at the turn to land (a
-conflict or failed checks on the latest default branch, or failed CI) or errors. Readers take the later record: the
-`run` of `paja work show` (and Paja Desk's run view) shows the round once, with the later verdict and detail in place
-of the earlier ones and the steps of both. A `run.round` of a round after which the loop goes on carries
-`next`: the `feedback` for the next build and the `prior` review (`reviewed` commit, `blockers`, `follow_ups`, clipped
-like `detail`) or null, and with no `prior` the `noted` findings outside the change the latest review named, for the
-next review. A round whose review approved or escalated has no `next` and carries them as `noted`, an empty list when
-there are none, which a resumed run of that round takes over the earlier ones. A round every reviewer approved also
-carries `approved`: the `reviewed` commit, the `commit` it lands as, how many `reviewers` approved it and all the
-`findings` it lands with, in the change and outside it, so a resumed run lands it without reviewing again. A
-`run.checked` with `landing` true is of Paja's own merge of the default branch into the approved change, which moves the
-approval's `commit` to it; checks on any other commit in that round, or a later review in it that didn't approve, take
-the approval back. A round stopped or ended on an error has no `noted`, and older events without these fields stay
-readable. Each `run.round` event also lists the round's agent steps under `steps`: which step (`build`, or `review` with
-its `reviewer` number), the models used (Claude Code's `modelUsage`), the input, output, cache-read and cache-creation
-tokens, the estimated `cost_usd`, `num_turns`, `duration_ms` and `session_id` from the `claude -p` result. A round that
-stops on an error still records the steps that already ran, as a `run.round` with verdict `error` and the error as its
-detail, before the item is parked. A field the result lacks is `null`, never zero, and rounds recorded before steps were
-kept have none. Replaying those events gives each work item a `usage` total (null until a step is recorded) in `paja
-work` JSON and the matching MCP tools; a step with missing fields counts in its `unknown_steps` and adds only the fields
-it has, so each sum is a lower bound; a recorded step Jono can't read counts as unknown and adds nothing, so a bad usage
-record never stops the queue, and the sequence number of its event is listed in `unreadable_events`. While it works,
-`paja run` prints one progress line per step on stderr (the issue it picked, each build round, the checks, each review
-and its verdict, waiting for CI, landed or asked, and with `--every` each wait), so stdout keeps its JSON. `paja run
---every 5` keeps going, checking an empty queue every five minutes.
+`stop now` ends the wait like any other step. A red CI goes back to the builder as another round, like a failed check,
+with the failing checks and the end of the first failed job's log (`gh run view --job <id> --log-failed`); the pull
+request stays open and the next round pushes to it. So do checks that never start because the default branch moved on
+meanwhile (GitHub runs none on a conflicting pull request): the next round merges it in. Any other CI error (a `gh` or
+network failure, workflows that never report) escalates, since another round can't fix it. The merge is a squash when
+the repository allows it, otherwise a rebase, otherwise a merge commit; a repository that allows none escalates with the
+setting to change. When `gh pr merge` fails, Mestari asks `gh repo view` why rather than reading the error's wording: an
+account below write access, or the chosen method now off (an answer is enough when another is still on), escalates
+naming the fix. A refusal those settings don't explain, such as a token without write scope or a branch rule, is an
+error the item is parked on with gh's message. Once answered, the next run lands through the pull request already open.
+On `escalate`, five failed rounds or an error it can't fix, it comments on the issue with the question (redacted like a
+follow-up: the factory home, repository and home folder named, tokens hidden, mentions made inert, code fences made
+plain text so the frame after a quote never renders as code) and marks the item escalated; the branch keeps the work.
+Agents run with a throwaway `PAJA_HOME`, so they never touch the factory's own state. Each step is recorded as
+`run.started`, `run.step_started` (a builder session's id, before it runs), `run.round`, `run.landed` or
+`run.escalated`, plus a `run.follow_up` (`error` `not filed: ...`, never an issue) for each review finding the change
+landed without. Before an escalation Mestari's arbiter agent looks at it: `run.arbitrated` (`number`, `verdict` `answer`
+or `escalate`, the `answer` or the `question`, `model`, `overruled`, `steps`) follows, and for an answer a
+`work.answered` with `by: arbiter` and a status event that queues the item again, with no `run.escalated`. An
+escalation's `work.status` carries the item's `brief` (see `landing.md`), which replays as the item's `brief` until its
+next status change. `run.step` (`round`, `role`, `model`, `reviewer`, `pr`, and on a `checks` step in a sparse checkout
+`outside_cone` with at most 20 of the changed files outside the cone and `outside_cone_more` counting the rest) records
+that a step starts, so the run can be followed from outside its terminal: an agent step under its `.paja/models` role,
+`checks` for Vasara's checks, and `ci` (or `land` with no CI) once the pull request `pr` is open; logs from before
+`run.step` replay with no steps. `run.pushed` (`commit`) records each push of the item's branch to land it. A later
+landing pushes over that branch only when origin has none, a commit the change builds on, or the latest `run.pushed`
+commit; anything else is someone else's work, so Paja stops and says how to look at it. It asks origin, never the local
+remote-tracking ref, which a merged pull request's deleted branch or any `git fetch` leaves wrong. Logs from before
+`run.pushed` give no pushed commit, so only the other two cases push. `run.checked` (`round`, `commit`, `base`) records
+that Vasara's checks passed on a commit. A round can be recorded twice in one run: a later `run.round` for the same
+`round` is how that round ended, such as a round approved for landing that then fails at the turn to land (a conflict or
+failed checks on the latest default branch, or failed CI) or errors. Readers take the later record: the `run` of `paja
+work show` (and Paja Desk's run view) shows the round once, with the later verdict and detail in place of the earlier
+ones and the steps of both. A `run.round` of a round after which the loop goes on carries `next`: the `feedback` for the
+next build and the `prior` review (`reviewed` commit, `blockers`, `follow_ups`, clipped like `detail`) or null, and with
+no `prior` the `noted` findings outside the change the latest review named, for the next review. A round whose review
+approved or escalated has no `next` and carries them as `noted`, an empty list when there are none, which a resumed run
+of that round takes over the earlier ones. A round every reviewer approved also carries `approved`: the `reviewed`
+commit, the `commit` it lands as, how many `reviewers` approved it and all the `findings` it lands with, in the change
+and outside it, so a resumed run lands it without reviewing again. A `run.checked` with `landing` true is of Paja's own
+merge of the default branch into the approved change, which moves the approval's `commit` to it; checks on any other
+commit in that round, or a later review in it that didn't approve, take the approval back. A round stopped or ended on
+an error has no `noted`, and older events without these fields stay readable. Each `run.round` event also lists the
+round's agent steps under `steps`: which step (`build`, or `review` with its `reviewer` number), the models used (Claude
+Code's `modelUsage`), the input, output, cache-read and cache-creation tokens, the estimated `cost_usd`, `num_turns`,
+`duration_ms` and `session_id` from the `claude -p` result. A round that stops on an error still records the steps that
+already ran, as a `run.round` with verdict `error` and the error as its detail, before the item is parked. A field the
+result lacks is `null`, never zero, and rounds recorded before steps were kept have none. Replaying those events gives
+each work item a `usage` total (null until a step is recorded) in `paja work` JSON and the matching MCP tools; a step
+with missing fields counts in its `unknown_steps` and adds only the fields it has, so each sum is a lower bound; a
+recorded step Jono can't read counts as unknown and adds nothing, so a bad usage record never stops the queue, and the
+sequence number of its event is listed in `unreadable_events`. While it works, `paja run` prints one progress line per
+step on stderr (the issue it picked, each build round, the checks, each review and its verdict, waiting for CI, landed
+or asked, and with `--every` each wait), so stdout keeps its JSON. `paja run --every 5` keeps going, checking an empty
+queue every five minutes.
 
 ### Posti
 
@@ -647,13 +656,16 @@ Every agent Mestari starts runs with `--setting-sources ""`, `--strict-mcp-confi
 tools its role uses (`Read,Edit,Write,Glob,Grep,Bash` for builders, `Read,Glob,Grep,Bash` for reviewers, so no subagent
 or web tool is defined at all), `--exclude-dynamic-system-prompt-sections` (the worktree's path and git status go in the
 first message, so sessions in different environments share a cached prompt prefix) and settings that send each tool call
-to `paja hook --root <environment> --home <factory home> --programs <list>` as a Claude Code `PreToolUse` hook. No settings file and no
-MCP server is loaded, so neither the owner's settings nor a file on the branch can loosen the hook or switch it off.
-Because that also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so
-the branch under review can't rewrite the rules its builder and reviewers follow. The `paja init` agent is the
-exception: the repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and
-judges, never system-prompt instructions. The bounds are passed in rather than read from the tool call, because the
-reported `cwd` moves when the agent runs `cd`.
+to `paja hook --root <environment> --home <factory home> --programs <list>` as a Claude Code `PreToolUse` hook. No
+settings file and no MCP server is loaded, so neither the owner's settings nor a file on the branch can loosen the hook
+or switch it off. Checked on Linux and on Windows (Claude Code 2.1.332): with these flags an agent lists exactly its
+role's tools, `Glob` and `Grep` included. `--strict-mcp-config` is what keeps the owner's claude.ai connectors out too;
+without it they would be listed beside `--tools`'s list, and the hook would still block every call to them. Because that
+also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so the branch
+under review can't rewrite the rules its builder and reviewers follow. The `paja init` agent is the exception: the
+repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never
+system-prompt instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd`
+moves when the agent runs `cd`.
 
 The hook adds to Claude Code's auto mode (always on, see Permissions below); it never replaces it. Auto mode is the
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only
@@ -725,8 +737,9 @@ recommended; Paja uses it whenever `sbx` is installed.
   that starts inside `target`, or a symlink into it. `Glob`, `LS` and a `Grep` with a `glob` always walk the whole
   worktree. These conditions follow how ripgrep reads ignore files, so a ripgrep change means checking them again. They
   also assume that Claude Code's `Grep` runs ripgrep with its default ignore handling (no `--no-ignore`, `-u` or
-  `--ignore-file`) and in the hook's environment, which is where `RIPGREP_CONFIG_PATH` is read. A file tool path may not
-  start with `~`, a search pattern may not hold `..` or a path inside braces, and no tool may name a credential path
+  `--ignore-file`) and in the hook's environment, which is where `RIPGREP_CONFIG_PATH` is read. The eval
+  `evals/grep-ignores.py` pins both with real Claude Code; run it again after a Claude Code update. A file tool path may
+  not start with `~`, a search pattern may not hold `..` or a path inside braces, and no tool may name a credential path
   (`.ssh`, `.config/gh` and the like).
 - **Network tools** (`WebFetch`, `WebSearch`) are blocked.
 - **On Windows** the same rules apply to Windows spellings, and paths the file system reads differently from how they
@@ -771,26 +784,44 @@ silenced, so it doesn't bury a check's output), and Mestari snapshots those file
 configuration, before each agent and check run. Those files include every file git reads configuration from and the
 worktree's links to the repository. If they changed, it parks the item, records `run.tampered` and stops with an error
 naming the changed files, and for a configuration file the entries added, removed or changed with their old and new
-values (shown only in sections such as `core.` and `extensions.`, and never when they look like a URL with a user or a
-header; a name holding a URL shows only its section and key), so a person can tell what wrote them (a `--every` loop
-included), without running git or gh there again, not even to clean up or comment on the issue. The guard also notices
-another environment's links and configuration changing; an environment another run (a pool's other lane) is adding while
-the snapshot is taken, whose `gitdir` and `commondir` aren't both written yet, is left to the next snapshot, and one
-removed meanwhile doesn't count. Until a person has checked that repository (found by its shared git directory, however
-its path is spelled) and runs `paja run --tamper-checked`, every command and MCP tool that runs git or gh there refuses:
-later runs, `work sync`, `env create` and `env remove`. The check lives in Ahjo: `ahjo::untampered` returns a proof
-(`Untampered`) that Ahjo's git helper and Jono's gh helper require, so a new command there can't run either without the
-check. Ahjo checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen.
-Mestari runs git and gh through its own helpers after `ahjo::ensure_untampered`. Configuration files are compared by the
-entries git reads, leaving out `branch.*`, which ordinary git work writes; every other file byte for byte. The hook's
-copy is checked again after each agent run, and a copy that changed counts as a run the hook never saw. Each phase takes
-its own snapshot, so a change made between phases (by a process the code left running, say) is not caught, nor is a
-relative include resolved against a file other than the repository's or the owner's main configuration. The guardrail's
-limit stays: code that runs as the owner can still change things none of these checks look at, and only the sandbox
-closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo fmt` without `--check` and no git
-command that changes the branch; after the review, the branch and worktree are put back where it started, whatever the
-code its builds ran did. Because no settings file loads, agents authenticate the way `claude` does without one (a
-signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider settings.
+values (a value shows only for settings known to hold plain flags and numbers, such as `core.bare` or `extensions.*`,
+never for a command line, a path or anything that looks like a URL with a user or a header, and with a backtick shown as
+`'`; a subsection shows only in `extensions`, `gc`, `index` and `feature`, so `remote.(hidden).url` and
+`includeIf.(hidden).path` keep a URL, a local path or a token out; past 20 entries the rest are counted as "and N
+more"), so a person can tell what wrote them (a `--every` loop included), without running git or gh there again, not
+even to clean up or comment on the issue. The guard also notices another environment's links and configuration changing;
+an environment another run (a pool's other lane) is adding while the snapshot is taken, whose `gitdir` and `commondir`
+aren't both written yet, is left to the next snapshot, and one removed meanwhile doesn't count. Until a person has
+checked that repository (found by its shared git directory, however its path is spelled) and runs `paja tamper-checked`
+(MCP `tamper_checked`; `paja run --tamper-checked` does the same and goes on to run), every command and MCP tool that
+runs git or gh there refuses: later runs, `work sync`, `work answer`, `work file`, `env create` and `env remove`. The
+check lives in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and Jono's gh helper
+require, so a new command there can't run either without the check; in debug builds (the tests) Ahjo's helper also
+panics when the directory it is given is in another repository than the proof's, so one proof can't stand in for another
+repository. The proof is a check at one moment, not a lease: `work sync` and `work answer` check outside the home lock
+and run gh afterwards, so a stop recorded meanwhile by another process is seen by their next call, not this one. Ahjo
+checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen. Mestari runs
+git and gh through its own helpers after `ahjo::ensure_untampered`, and keeps them (Ahjo's `git_command` and Jono's
+`gh_program` are crate-private, so nothing outside the core reaches git or gh around the proof): between its steps the
+guard below snapshots and compares the very files a tamper changes, which is the stronger, continuous check, and a
+tamper it finds stops the run before Mestari's next git call. Configuration files are compared by the entries git reads,
+leaving out `branch.*`, which ordinary git work writes; every other file byte for byte. The hook's copy is checked again
+after each agent run, and a copy that changed counts as a run the hook never saw. Each phase takes its own snapshot, so
+a change made between phases (by a process the code left running, say) is not caught. The files git reads configuration
+from, and the includes they name, are listed from the worktree, where Mestari's git runs, and from the main checkout,
+where gh runs git, since a conditional include (`includeIf.onbranch:`, `gitdir:`) can be active in only one of them, and
+so are the owner's `core.hooksPath` and `core.attributesFile`, which such an include can set; each include is watched
+against the directory of the file that names it, as git reads it, and so are the includes inside an included file, ten
+deep as git follows them, whether or not their condition holds now, since a branch checked out later can make it hold.
+An include entry git can't expand (`~nosuchuser/x`) stops the run rather than going unwatched. An attributes file
+(`core.attributesFile`) that is a configuration file the guard watches is refused, since ordinary git work writes
+`branch.*` entries there. A file reached by two spellings is watched under both, since a symlink between them could be
+swapped for a file later. The guardrail's limit stays: code that runs as the owner can still change things none of these
+checks look at, and only the sandbox closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo
+fmt` without `--check` and no git command that changes the branch; after the review, the branch and worktree are put
+back where it started, whatever the code its builds ran did. Because no settings file loads, agents authenticate the way
+`claude` does without one (a signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider
+settings.
 
 The limits above (credential files in `HOME`, the shared git configuration, the hook's copy, the stamp) are what the
 sandbox below closes when it is on.

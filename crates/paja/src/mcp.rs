@@ -536,6 +536,23 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "After Paja stopped because git's configuration changed during a run (a tamper stop): record that a person has checked and restored the files it named, so Paja runs git and gh in this repository again. The same as `paja run --tamper-checked`, without starting a run; call it only when the person says they checked. Returns {repo, was_locked}; was_locked false means no tamper stop held the repository and nothing was recorded."
+    )]
+    async fn tamper_checked(
+        &self,
+        Parameters(args): Parameters<RepoArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(crate::ahjo::tamper_checked(
+                &home,
+                &checkout(args.repo)?,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model}], the roles Paja knows that .paja/models names, in file order, the first line of each}."
     )]
     async fn kaava(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {

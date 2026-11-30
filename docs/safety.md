@@ -82,8 +82,10 @@ the default branch, a token cannot get around that. Don't write the token in a f
   that changed. Look at them, restore them (`.git/config`, hooks and the like), then clear the stop:
 
   ```sh
-  paja run --tamper-checked
+  paja tamper-checked
   ```
+
+  (`paja run --tamper-checked` clears it and starts a run.)
 
   See [`troubleshooting.md`](./troubleshooting.md).
 - **Undo a landed change.** Each change lands as one squashed pull request. Open the merged pull request on GitHub and

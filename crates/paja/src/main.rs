@@ -161,6 +161,14 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// After Paja stopped because git's configuration changed during a run: you have checked
+    /// and restored the files it named, and Paja may run git and gh in this repository again.
+    /// The same as `paja run --tamper-checked`, without starting a run.
+    TamperChecked {
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// Kaava: what every agent works from, read from the default branch (its commit,
     /// `CLAUDE.md` and the `.paja` files with how many entries each has, and the model roles).
     Kaava {
@@ -547,6 +555,16 @@ fn run(cli: &Cli) -> Result<()> {
             if !report.ok {
                 std::process::exit(1);
             }
+        }
+        Command::TamperChecked { repo } => {
+            let done = ahjo::tamper_checked(&home, &std::path::absolute(repo)?)?;
+            emit(cli, serde_json::to_value(&done)?, || {
+                if done.was_locked {
+                    format!("{}: Paja runs git and gh here again", done.repo)
+                } else {
+                    format!("{}: no tamper stop held it; nothing changed", done.repo)
+                }
+            });
         }
         Command::Kaava { repo } => {
             let kaava = paja::kaava::summary(&home, &std::path::absolute(repo)?)?;
