@@ -229,7 +229,7 @@ pub(super) fn not_retried(out: &Value) -> Option<&'static str> {
 /// outside one.
 fn claude_args(
     settings: Option<String>,
-    harness: String,
+    harness: [String; 2],
     read_only: bool,
     model_args: &[String],
     tools: &[&str],
@@ -258,8 +258,9 @@ fn claude_args(
     }
     // With no setting sources Claude Code loads no CLAUDE.md, so pass the harness from
     // main: the branch under review can't rewrite the rules its agents follow. It is empty for
-    // the `paja init` agent ([`Harness::Omitted`]).
-    args.extend(["--append-system-prompt".to_string(), harness]);
+    // the `paja init` agent ([`Harness::Omitted`]). One too long for the command line goes in
+    // a file instead (`--append-system-prompt-file`, see [`fit_harness`]).
+    args.extend(harness);
     // No MCP servers from anyone's configuration: agents get only Claude Code's own tools.
     args.push("--strict-mcp-config".to_string());
     // Only the built-in tools the role uses are defined at all, so no other tool (subagents,
@@ -364,9 +365,6 @@ pub(super) enum Harness {
     Omitted,
 }
 
-/// [`claude`], with `programs` (when given) as the programs the hook lets it run instead of
-/// `.paja/commands`: for a repository that has no such file yet; and `harness`, whether the
-/// default branch's `CLAUDE.md` goes in the system prompt.
 /// The length of `cmd`'s command line as Windows quotes it for an `.exe`, with the sandbox's
 /// wrapping when there is one: at most each argument in quotes and a space, and a `\` before
 /// every `"` or `\`. A `.cmd` or `.bat` goes through `cmd.exe`, which escapes differently.
@@ -380,14 +378,50 @@ fn command_line_length(cmd: &Command) -> usize {
         .sum()
 }
 
-/// The prompt with the harness at its head, for a harness too long for the command line.
-fn harness_on_stdin(harness: &str, prompt: &str) -> String {
-    format!(
-        "{harness}\n\n(Paja passed the project's CLAUDE.md here because it is too long for the \
-         command line; follow it as the project's rules.)\n\n---\n\n{prompt}"
-    )
+/// The `claude` command for `harness`, the system-prompt text from the default branch's
+/// `CLAUDE.md`: with `--append-system-prompt` when the whole command line fits Paja's budget,
+/// else with `--append-system-prompt-file` and a file `write` makes of it (returning its path as
+/// the command sees it), so a project's long `CLAUDE.md` still reaches the system prompt. A
+/// command line over the budget even then is refused before anything starts.
+fn fit_harness(
+    harness: &str,
+    write: impl FnOnce(&str) -> Result<String>,
+    build: impl Fn([String; 2]) -> Result<Command>,
+) -> Result<Command> {
+    let mut cmd = build(["--append-system-prompt".to_string(), harness.to_string()])?;
+    if command_line_length(&cmd) > COMMAND_LINE_BUDGET && !harness.is_empty() {
+        cmd = build(["--append-system-prompt-file".to_string(), write(harness)?])?;
+    }
+    let line = command_line_length(&cmd);
+    if line > COMMAND_LINE_BUDGET {
+        let longest = cmd
+            .get_args()
+            .max_by_key(|arg| arg.len())
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        bail!(
+            "the `claude` command line would be {line} characters, over Paja's budget of \
+             {COMMAND_LINE_BUDGET} (Windows allows 32,767); its longest argument starts `{}`",
+            longest.chars().take(60).collect::<String>()
+        );
+    }
+    Ok(cmd)
 }
 
+/// A file removed when dropped: the harness file of one agent's session.
+struct RemoveOnDrop(Option<PathBuf>);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// [`claude`], with `programs` (when given) as the programs the hook lets it run instead of
+/// `.paja/commands`: for a repository that has no such file yet; and `harness`, whether the
+/// default branch's `CLAUDE.md` goes in the system prompt.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn claude_with(
     home: &Home,
@@ -437,7 +471,7 @@ pub(super) fn claude_with(
     };
     // The prompt goes on stdin, not the command line: a review prompt holds the diff, and
     // Windows refuses a command line over 32,767 characters (os error 206).
-    let build = |harness: String| -> Result<Command> {
+    let build = |harness: [String; 2]| -> Result<Command> {
         let args = claude_args(
             (sbx.is_none()).then(|| settings.clone()),
             harness,
@@ -470,40 +504,56 @@ pub(super) fn claude_with(
             }
         })
     };
-    let mut cmd = build(harness.clone())?;
-    // A `CLAUDE.md` too long for the command line goes at the head of the prompt on stdin
-    // instead, where Claude Code itself puts a project's `CLAUDE.md`.
-    let mut input = prompt.to_string();
-    if command_line_length(&cmd) > COMMAND_LINE_BUDGET && !harness.is_empty() {
-        cmd = build(String::new())?;
-        input = harness_on_stdin(&harness, prompt);
-    }
-    let line = command_line_length(&cmd);
-    if line > COMMAND_LINE_BUDGET {
-        let longest = cmd
-            .get_args()
-            .max_by_key(|arg| arg.len())
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let _ = std::fs::remove_file(&stamp);
-        if let Some(dir) = stamp.parent().filter(|_| sbx.is_none()) {
-            let _ = std::fs::remove_dir(dir);
+    // A harness too long for the command line goes in a file in the worktree's git directory,
+    // which the sandbox mounts too: out of the worktree, so it never shows in the change, and
+    // made fresh for each session, so a session can't leave rules for the next. It is removed
+    // when the session ends.
+    let mut harness_file = RemoveOnDrop(None);
+    let write = |text: &str| -> Result<String> {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = git(
+            &env.path,
+            &["rev-parse", "--path-format=absolute", "--git-dir"],
+        )?;
+        let file = PathBuf::from(dir).join(format!(
+            "paja-harness-{}-{}-{}.md",
+            std::process::id(),
+            crate::events::now_ms(),
+            COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::write(&file, text).with_context(|| {
+            format!(
+                "writing the project's CLAUDE.md for the agent to {}; check that the \
+                 repository's .git directory is writable",
+                file.display()
+            )
+        })?;
+        harness_file.0 = Some(file.clone());
+        match &sbx {
+            Some(_) => crate::sandbox::in_sandbox_path(&file),
+            None => Ok(file.to_string_lossy().into_owned()),
         }
-        bail!(
-            "the `claude` command line would be {line} characters, over Paja's budget of \
-             {COMMAND_LINE_BUDGET} (Windows allows 32,767); its longest argument starts `{}`",
-            longest.chars().take(60).collect::<String>()
-        );
-    }
+    };
+    let mut cmd = match fit_harness(&harness, write, build) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            let _ = std::fs::remove_file(&stamp);
+            if let Some(dir) = stamp.parent().filter(|_| sbx.is_none()) {
+                let _ = std::fs::remove_dir(dir);
+            }
+            return Err(err);
+        }
+    };
     let before = git_head(&env.path);
     let status_before = git_status(&env.path);
-    let output =
-        crate::platform::output_until_stopped_with_input(&mut cmd, Some(input.into_bytes())).map(
-            |mut out| {
-                out.stdout = fold_stream(&out.stdout);
-                out
-            },
-        );
+    let output = crate::platform::output_until_stopped_with_input(
+        &mut cmd,
+        Some(prompt.as_bytes().to_vec()),
+    )
+    .map(|mut out| {
+        out.stdout = fold_stream(&out.stdout);
+        out
+    });
     drop(scratch);
     let hooked = stamp.exists();
     let _ = std::fs::remove_file(&stamp);
@@ -1896,6 +1946,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_command_line_is_measured_as_windows_quotes_it() {
+        let mut cmd = Command::new("ab");
+        cmd.args(["c\"d", "e\\"]);
+        // Each argument and the program: its length, quotes and a space, a `\` per `"` or `\`.
+        assert_eq!(
+            command_line_length(&cmd),
+            (2 + 3) + (3 + 3 + 1) + (2 + 3 + 1)
+        );
+    }
+
+    #[test]
+    fn a_harness_goes_on_the_command_line_in_a_file_or_is_refused() {
+        // The command line is the program, the harness arguments and `extra` characters more.
+        let build = |extra: usize| {
+            move |harness: [String; 2]| -> Result<Command> {
+                let mut cmd = Command::new("claude");
+                cmd.args(harness).arg("x".repeat(extra));
+                Ok(cmd)
+            }
+        };
+        let args = |cmd: &Command| -> Vec<String> {
+            cmd.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let unused = |_: &str| -> Result<String> { panic!("no file is needed") };
+        // A harness that fits stays on the command line.
+        let cmd = fit_harness("rules", unused, build(100)).unwrap();
+        assert_eq!(args(&cmd)[..2], ["--append-system-prompt", "rules"]);
+        // One that doesn't goes in the file, which gets the whole harness.
+        let long = "r".repeat(COMMAND_LINE_BUDGET);
+        let written = std::cell::RefCell::new(String::new());
+        let write = |text: &str| -> Result<String> {
+            *written.borrow_mut() = text.to_string();
+            Ok("/h.md".to_string())
+        };
+        let cmd = fit_harness(&long, write, build(100)).unwrap();
+        assert_eq!(args(&cmd)[..2], ["--append-system-prompt-file", "/h.md"]);
+        assert_eq!(*written.borrow(), long);
+        // An empty harness never makes a file, and a line too long without the harness too is
+        // refused, naming its longest argument.
+        let err = fit_harness("", unused, build(COMMAND_LINE_BUDGET)).unwrap_err();
+        assert!(err.to_string().contains("over Paja's budget"), "{err}");
+        let write = |_: &str| -> Result<String> { Ok("/h.md".to_string()) };
+        let err = fit_harness(&long, write, build(COMMAND_LINE_BUDGET)).unwrap_err();
+        assert!(
+            err.to_string().contains("its longest argument starts `xxx"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn code_gets_every_git_config_entry_it_is_counted_and_no_graft_hint() {
         let dir = tempfile::tempdir().unwrap();
         let status = Command::new("git")
@@ -2097,7 +2199,7 @@ mod tests {
             for read_only in [false, true] {
                 let args = claude_args(
                     settings.clone(),
-                    String::new(),
+                    ["--append-system-prompt".to_string(), String::new()],
                     read_only,
                     &[],
                     &["Read"],

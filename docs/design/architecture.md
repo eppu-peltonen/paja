@@ -690,8 +690,10 @@ role's tools, `Glob` and `Grep` included. `--strict-mcp-config` is what keeps th
 without it they would be listed beside `--tools`'s list, and the hook would still block every call to them. Because that
 also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so the branch
 under review can't rewrite the rules its builder and reviewers follow. One too long for the command line (Paja keeps
-the whole line, with the sandbox's wrapping, under 30,000 characters, as Windows refuses one over 32,767) goes at the
-head of the prompt on stdin instead, with the same heading. The `paja init` agent is the exception: the
+the whole line, with the sandbox's wrapping, under 30,000 characters, as Windows refuses one over 32,767) goes with
+`--append-system-prompt-file` instead, so it is still system prompt: a file made fresh for each session in the
+worktree's git directory, which the sandbox mounts too and the change never holds, and removed when the session ends.
+The `paja init` agent is the exception: the
 repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never
 system-prompt instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd`
 moves when the agent runs `cd`.

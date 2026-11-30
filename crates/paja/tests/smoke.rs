@@ -2590,6 +2590,7 @@ impl Factory {
                 "#!/bin/sh\necho \"$PAJA_HOME\" >> {d}/claude-homes.log\n\
                  input=$(cat); [ -n \"$input\" ] && : > {d}/prompt-on-stdin; first=$1; shift; set -- \"$first\" \"$input\" \"$@\"\n\
                  echo \"$*\" >> {d}/claude-args.log\n\
+                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && head -n 1 \"$a\" >> {d}/harness-files.log; prev=$a; done\n\
                  case \"$*\" in\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
@@ -12255,27 +12256,35 @@ fn with_harness(len: usize) -> Factory {
     f
 }
 
-/// Whether every agent got the harness on stdin, at the head of its prompt, and none on its
-/// command line. The fake `claude` logs its stdin as its second argument.
-fn harness_went_on_stdin(f: &Factory) -> bool {
+/// Whether every agent that got the harness got it in a file (`--append-system-prompt-file`),
+/// none on its command line, every file held it, and none is left behind.
+fn harness_went_in_a_file(f: &Factory) -> bool {
     let calls = f.claude_calls();
-    let input = |c: &String| {
-        c.split(" --output-format")
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    };
-    calls
+    let in_files = calls
         .iter()
-        .all(|c| !c.contains("--append-system-prompt The project's CLAUDE.md"))
-        && calls.iter().any(|c| {
-            input(c)
-                .contains("The project's CLAUDE.md, as it is on the default branch:\n\nRULESxxx")
-        })
+        .filter(|c| c.contains("--append-system-prompt-file "))
+        .count();
+    let read = std::fs::read_to_string(f.tmp.path().join("harness-files.log")).unwrap_or_default();
+    let left = std::fs::read_dir(f.repo.join(".git").join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .flat_map(|w| std::fs::read_dir(w.path()).into_iter().flatten().flatten())
+        .any(|e| e.file_name().to_string_lossy().starts_with("paja-harness-"));
+    // The builder and the reviewer at least.
+    in_files >= 2
+        && calls
+            .iter()
+            .all(|c| !c.contains("--append-system-prompt The project's CLAUDE.md"))
+        && read.lines().count() == in_files
+        && read
+            .lines()
+            .all(|l| l.starts_with("The project's CLAUDE.md, as it is on the default branch:"))
+        && !left
 }
 
 #[test]
-fn a_harness_too_long_for_the_command_line_goes_on_stdin_and_the_sandbox_wrapping_counts() {
+fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrapping_counts() {
     // On its own, `claude`'s command line fits: the harness goes with --append-system-prompt.
     let f = with_harness(27_600);
     let (_, report) = f.run();
@@ -12288,8 +12297,7 @@ fn a_harness_too_long_for_the_command_line_goes_on_stdin_and_the_sandbox_wrappin
         "{calls:?}"
     );
     // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
-    // (`Sbx::command`'s git shim), so the harness goes at the head of the prompt on stdin and
-    // the item still lands. The excess is about 1,800 characters, so this needs a new size if
+    // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The excess is about 1,800 characters, so this needs a new size if
     // that wrapping shrinks.
     let f = with_harness(27_600);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
@@ -12304,13 +12312,13 @@ fn a_harness_too_long_for_the_command_line_goes_on_stdin_and_the_sandbox_wrappin
         ],
     );
     assert_eq!(report["outcome"], "landed", "{report}");
-    assert!(harness_went_on_stdin(&f), "{:?}", f.claude_calls());
+    assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
     assert!(!f.tmp.path().join("stdin-left-unread").exists());
     // A harness longer than any command line, as a big project's `CLAUDE.md` is, lands too.
     let f = with_harness(56_000);
     let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
-    assert!(harness_went_on_stdin(&f), "{:?}", f.claude_calls());
+    assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
 }
 
 #[test]
