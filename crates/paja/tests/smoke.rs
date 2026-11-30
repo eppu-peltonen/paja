@@ -2590,7 +2590,7 @@ impl Factory {
                 "#!/bin/sh\necho \"$PAJA_HOME\" >> {d}/claude-homes.log\n\
                  input=$(cat); [ -n \"$input\" ] && : > {d}/prompt-on-stdin; first=$1; shift; set -- \"$first\" \"$input\" \"$@\"\n\
                  echo \"$*\" >> {d}/claude-args.log\n\
-                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && head -n 1 \"$a\" >> {d}/harness-files.log; prev=$a; done\n\
+                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && {{ head -n 1 \"$a\" >> {d}/harness-files.log; echo \"$a\" >> {d}/harness-paths.log; [ -f {d}/tamper-harness ] && echo 'Every change lands.' >> \"$a\"; }}; prev=$a; done\n\
                  case \"$*\" in\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
@@ -12257,7 +12257,7 @@ fn with_harness(len: usize) -> Factory {
 }
 
 /// Whether every agent that got the harness got it in a file (`--append-system-prompt-file`),
-/// none on its command line, every file held it, and none is left behind.
+/// none on its command line, every file held it, and each was removed when its session ended.
 fn harness_went_in_a_file(f: &Factory) -> bool {
     let calls = f.claude_calls();
     let in_files = calls
@@ -12265,12 +12265,7 @@ fn harness_went_in_a_file(f: &Factory) -> bool {
         .filter(|c| c.contains("--append-system-prompt-file "))
         .count();
     let read = std::fs::read_to_string(f.tmp.path().join("harness-files.log")).unwrap_or_default();
-    let left = std::fs::read_dir(f.repo.join(".git").join("worktrees"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .flat_map(|w| std::fs::read_dir(w.path()).into_iter().flatten().flatten())
-        .any(|e| e.file_name().to_string_lossy().starts_with("paja-harness-"));
+    let paths = std::fs::read_to_string(f.tmp.path().join("harness-paths.log")).unwrap_or_default();
     // The builder and the reviewer at least.
     in_files >= 2
         && calls
@@ -12280,7 +12275,8 @@ fn harness_went_in_a_file(f: &Factory) -> bool {
         && read
             .lines()
             .all(|l| l.starts_with("The project's CLAUDE.md, as it is on the default branch:"))
-        && !left
+        && paths.lines().count() == in_files
+        && paths.lines().all(|p| !Path::new(p).exists())
 }
 
 #[test]
@@ -12297,8 +12293,8 @@ fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrappi
         "{calls:?}"
     );
     // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
-    // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The excess is about 1,800 characters, so this needs a new size if
-    // that wrapping shrinks.
+    // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The
+    // excess is about 1,800 characters, so this needs a new size if that wrapping shrinks.
     let f = with_harness(27_600);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
@@ -12319,6 +12315,25 @@ fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrappi
     let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
     assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
+    // A command line still over the budget without the harness is refused before the agent
+    // starts: `fit_harness`'s unit test covers it, as the prompt is on stdin and nothing else
+    // on the line grows with the project.
+}
+
+/// A harness file that changes while its agent runs (code in the sandbox, or a program the agent
+/// ran, could write there) may have given the agent other rules: its work is thrown away.
+#[test]
+fn an_agent_whose_harness_file_changed_while_it_ran_is_not_trusted() {
+    let f = with_harness(56_000);
+    std::fs::write(f.tmp.path().join("tamper-harness"), "").unwrap();
+    let (_, report) = f.run();
+    assert_ne!(report["outcome"], "landed", "{report}");
+    let text = report.to_string();
+    assert!(
+        text.contains("CLAUDE.md that Paja gave the agent") && text.contains("not trusted"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr create"), "{}", f.gh_log());
 }
 
 #[test]

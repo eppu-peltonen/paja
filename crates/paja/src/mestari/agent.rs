@@ -521,14 +521,21 @@ pub(super) fn claude_with(
             crate::events::now_ms(),
             COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
-        std::fs::write(&file, text).with_context(|| {
-            format!(
-                "writing the project's CLAUDE.md for the agent to {}; check that the \
-                 repository's .git directory is writable",
-                file.display()
-            )
-        })?;
+        // Removed however the session ends, a failed write included; and made new, so a file
+        // or link something planted at the name is refused rather than written through.
         harness_file.0 = Some(file.clone());
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&file)
+            .and_then(|mut out| std::io::Write::write_all(&mut out, text.as_bytes()))
+            .with_context(|| {
+                format!(
+                    "writing the project's CLAUDE.md for the agent to {}; check that the \
+                     repository's .git directory is writable",
+                    file.display()
+                )
+            })?;
         match &sbx {
             Some(_) => crate::sandbox::in_sandbox_path(&file),
             None => Ok(file.to_string_lossy().into_owned()),
@@ -582,10 +589,18 @@ pub(super) fn claude_with(
         .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
         .and_then(|value| value["num_turns"].as_u64())
         .unwrap_or(0);
-    if !hooked
-        && output.is_ok()
-        && (turns > 1 || changed_since(&env.path, before.as_deref(), status_before.as_deref()))
-    {
+    // The harness file is mounted where code in the sandbox, or a program an agent ran on the
+    // host, could write: one that changed during the session may have given the agent other
+    // rules, so nothing it said or did is trusted, a reviewer's verdict included.
+    let harness_intact = harness_file.0.as_ref().is_none_or(|file| {
+        std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file())
+            && std::fs::read(file).is_ok_and(|bytes| bytes == harness.as_bytes())
+    });
+    let untrusted = !harness_intact
+        || !hooked
+            && output.is_ok()
+            && (turns > 1 || changed_since(&env.path, before.as_deref(), status_before.as_deref()));
+    if untrusted {
         let fate = match before.as_deref() {
             Some(before) => match discard(env, before) {
                 Ok(()) => "was discarded".to_string(),
@@ -600,6 +615,17 @@ pub(super) fn claude_with(
                 env.branch
             ),
         };
+        if !harness_intact {
+            return Err(HookNeverRan(format!(
+                "the project's CLAUDE.md that Paja gave the agent in {} changed or was replaced \
+                 during its run in {}, so its work is not trusted and {fate}; check what writes \
+                 to the repository's .git directory while agents run (the item's build or \
+                 tests, a process left running), then run again",
+                harness_file.0.as_deref().unwrap_or(Path::new("")).display(),
+                env.path.display()
+            ))
+            .into());
+        }
         return Err(HookNeverRan(format!(
             "Claude Code never called Paja's deny-list hook during the agent's run in {}, or the \
              hook's copy {} changed during it, so its work is not trusted and {fate}; check for \
