@@ -46,8 +46,8 @@ the real repository, to the smoke tests.
   and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs` (landing, waiting
   for CI, escalation), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs`
   (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools,
-  its sandbox and its checkout of the default branch, and the files an item will touch and whether it is high risk,
-  which the pool admits it by) and `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words
+  its sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by,
+  and whether it is high risk) and `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words
   into a spec issue before filing, its tools and its checkout). `usage.rs` (what a step spent), `progress.rs` (stderr
   text), `follow_ups.rs`, `builder.rs` (the builder's question and answers), `pool.rs` (`paja run --workers`: lanes,
   each a `paja run --item` of its own), `live.rs` (where a run is, read from the log) and `ready.rs` (`paja run

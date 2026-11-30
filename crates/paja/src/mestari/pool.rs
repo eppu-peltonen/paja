@@ -415,16 +415,21 @@ impl Pool<'_> {
         for number in &retry {
             plans.remove(number);
         }
+        // A waiting item an earlier run left on its branch holds that branch's files too, as it
+        // will once it runs. Only compared by: what is recorded and stored is its own plan.
+        let held = waiting_now(&events, self.name, &plans);
         let queue: Vec<u64> = next
             .iter()
             .map(|item| item.number)
             .filter(|n| !busy.contains(n) && !self.held_back.contains(n))
             .collect();
-        // A running lane is judged by the list as it is now too, so a lane whose files became
-        // high risk still keeps another high-risk item out.
-        let lane_plans = judged_lanes(
-            self.lanes.values().map(|lane| &lane.plan),
-            self.high_risk.as_deref(),
+        // A running lane also holds the files its checked rounds have touched, not only its plan's.
+        let lane_plans = lanes_now(
+            &events,
+            self.name,
+            self.lanes
+                .values()
+                .map(|lane| (lane.started_seq, &lane.plan)),
         );
         let running: Vec<&Plan> = lane_plans.values().collect();
         let planning: BTreeSet<u64> = self
@@ -436,11 +441,16 @@ impl Pool<'_> {
         let in_flight = self.planners.len() + self.elsewhere.len();
         // At most as many plans at once as there are free lanes to use them.
         let room = free.saturating_sub(in_flight);
-        let (chosen, mut to_plan) = choose(&queue, &plans, &running, &planning, free, room);
+        let (chosen, mut to_plan) = choose(&queue, &held, &running, &planning, free, room);
         if free == 0 {
-            to_plan = plan_ahead(&queue, &plans, &running, &planning, in_flight, target);
+            to_plan = plan_ahead(&queue, &held, &running, &planning, in_flight, target);
         }
-        let chosen: Vec<Plan> = chosen.into_iter().cloned().collect();
+        // Recorded and kept as the item's own plan, so `pool.admitted` and `pool.drift` say what
+        // the planner named; the lane holds its earlier branch's files through `lanes_now`.
+        let chosen: Vec<Plan> = chosen
+            .into_iter()
+            .map(|plan| plans.get(&plan.number).unwrap_or(plan).clone())
+            .collect();
         for number in to_plan {
             if retry.contains(&number) {
                 self.retried.insert(number);
@@ -961,8 +971,8 @@ fn follow_lane(home: &Home, repo: &str, n: u32, lane: &mut Lane, events: &[Event
 
 /// With every lane busy, the items of the runnable `queue` to start planning, so that the first
 /// `target` items a lane that frees could take, in queue order, have a plan ready or on its way.
-/// One that would still wait whichever one lane ends (two `running` lanes block it: an overlap,
-/// both high risk, or a failed plan) isn't counted among them; one that a single lane blocks
+/// One that would still wait whichever one lane ends (two `running` lanes block it: an overlap
+/// or a failed plan) isn't counted among them; one that a single lane blocks
 /// counts, though another lane may end first and plan its next item then. A look scans at most
 /// twice `target` items, so items that wait on each other never get the whole queue planned, and at
 /// most `target` plans run at once, counting the `in_flight` ones.
@@ -1145,18 +1155,56 @@ fn current_plans(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan
         .collect()
 }
 
-/// The running lanes' plans, by item, each judged again by main's `.paja/high-risk` as last
-/// read (`None`: as they were admitted), so a lane whose files became high risk keeps another
-/// high-risk item out.
-fn judged_lanes<'p>(
-    lanes: impl Iterator<Item = &'p Plan>,
-    high_risk: Option<&[String]>,
+/// The running lanes' plans, by item, each widened by the files its change has touched: every
+/// path the plan doesn't already cover that a `run.changed` of its item since `begun` (the
+/// lane's start) names, or the latest one from before it, since a resumed item keeps its branch
+/// and its earlier rounds' files. A round records `run.changed` once its checks pass, so a lane
+/// holds the files of its latest checked round; landing's merge and checks stay the backstop.
+/// So a plan that guessed too few files still keeps out an item that would edit one its lane
+/// edits. A failed plan is left as it is: it overlaps everything anyway.
+fn lanes_now<'p>(
+    events: &[Event],
+    repo: &str,
+    lanes: impl Iterator<Item = (u64, &'p Plan)>,
 ) -> BTreeMap<u64, Plan> {
-    let mut plans: BTreeMap<u64, Plan> = lanes.map(|plan| (plan.number, plan.clone())).collect();
-    if let Some(high_risk) = high_risk {
-        judge_again(&mut plans, high_risk);
+    // One pass over the log: each item's `run.changed` events, in order.
+    let mut changed: BTreeMap<u64, Vec<&Event>> = BTreeMap::new();
+    for e in events
+        .iter()
+        .filter(|e| e.kind == EV_CHANGED && e.data["repo"] == repo)
+    {
+        if let Some(number) = e.data["number"].as_u64() {
+            changed.entry(number).or_default().push(e);
+        }
     }
-    plans
+    lanes
+        .map(|(begun, plan)| {
+            let mut plan = plan.clone();
+            if plan.source != "failed" {
+                let of_item = changed.get(&plan.number).map_or(&[][..], Vec::as_slice);
+                let before = of_item.iter().rev().find(|e| e.seq <= begun);
+                let since = of_item.iter().filter(|e| e.seq > begun);
+                for path in before
+                    .into_iter()
+                    .chain(since)
+                    .flat_map(|e| e.data["paths"].as_array().cloned().unwrap_or_default())
+                    .filter_map(|path| path.as_str().map(str::to_string))
+                {
+                    if !plan.paths.iter().any(|p| overlap(p, &path)) {
+                        plan.paths.push(path);
+                    }
+                }
+            }
+            (plan.number, plan)
+        })
+        .collect()
+}
+
+/// The waiting items' plans, each widened as [`lanes_now`] widens a lane's by its item's latest
+/// `run.changed`: an item an earlier run left active resumes on its branch, whose files it then
+/// edits beside whatever its plan names.
+fn waiting_now(events: &[Event], repo: &str, plans: &BTreeMap<u64, Plan>) -> BTreeMap<u64, Plan> {
+    lanes_now(events, repo, plans.values().map(|plan| (u64::MAX, plan)))
 }
 
 /// Judge each plan's `high_risk` again by main's `.paja/high-risk` now, since one made before
@@ -1620,9 +1668,10 @@ pub struct LaneStatus {
     /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
     /// or resumed ones, whose cost is known once their round is recorded.
     pub uncosted_tokens: u64,
-    /// The files the lane was admitted for, from its `pool.admitted`.
+    /// The files the lane holds: the ones it was admitted for, from its `pool.admitted`, and any
+    /// other its checked rounds have touched (`run.changed`), sorted.
     pub paths: Vec<String>,
-    /// The item's main folder: the longest directory its paths share, else the first path's top
+    /// The item's main folder: the longest directory its `paths` share, else the first path's top
     /// folder; empty without paths.
     pub area: String,
     /// The review round the item is in, 1 up to the most rounds a change gets.
@@ -1644,7 +1693,8 @@ pub struct WaitingItem {
     pub outside: bool,
     /// Whether nothing holds it back but a busy pool (`why` is `no free lane`).
     pub ready: bool,
-    /// The files its plan names, once it has one.
+    /// The files it holds once it has a plan: the ones its plan names, and those of its latest
+    /// `run.changed` from an earlier run whose branch it will resume on, sorted.
     pub paths: Vec<String>,
     /// The item's main folder, as [`LaneStatus::area`].
     pub area: String,
@@ -2065,19 +2115,35 @@ pub fn from_events(
             sum.uncosted_tokens += live.uncosted_tokens;
             sum
         });
-    let (lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes
+    let (mut lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes
         .into_iter()
         .map(|(lane, plan, _)| (lane, plan))
         .unzip();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
-    // As a pool admits them: judged by main's `.paja/high-risk` as the pool last read it.
-    let high_risk = high_risk_read(events, repo);
-    let lane_plans = judged_lanes(lane_plans.iter().flatten(), high_risk.as_deref());
+    // As a pool admits them: each lane with the files its checked rounds have touched.
+    let lane_plans = lanes_now(
+        events,
+        repo,
+        begun
+            .iter()
+            .zip(&lane_plans)
+            .filter_map(|(begun, plan)| plan.as_ref().map(|plan| (*begun, plan))),
+    );
+    // A lane shows those files too, so an item it keeps off one can be seen to overlap it.
+    for lane in &mut lanes {
+        if let Some(plan) = lane_plans.get(&lane.number) {
+            lane.paths.clone_from(&plan.paths);
+            lane.paths.sort();
+            lane.area = area(&lane.paths);
+        }
+    }
     let lane_plans: Vec<&Plan> = lane_plans.values().collect();
     let mut plans = current_plans(events, repo, since);
-    if let Some(high_risk) = &high_risk {
+    // Judged by main's `.paja/high-risk` as the pool last read it.
+    if let Some(high_risk) = &high_risk_read(events, repo) {
         judge_again(&mut plans, high_risk);
     }
+    let plans = waiting_now(events, repo, &plans);
     let planning = |number: u64| {
         events
             .iter()
@@ -2143,10 +2209,11 @@ pub fn from_events(
     let waiting: Vec<WaitingItem> = queued
         .into_iter()
         .map(|(item, why)| {
-            let paths = plans
+            let mut paths = plans
                 .get(&item.number)
                 .map(|plan| plan.paths.clone())
                 .unwrap_or_default();
+            paths.sort();
             WaitingItem {
                 number: item.number,
                 title: item.title.clone(),
@@ -2715,29 +2782,63 @@ mod tests {
     }
 
     #[test]
-    fn a_running_lane_is_judged_by_the_high_risk_list_main_has_now() {
-        let plan = |number: u64, path: &str| Plan {
+    fn a_running_lane_holds_the_files_its_change_touched_beyond_its_plan() {
+        let plan = |number: u64, paths: &[&str], source: &str| Plan {
             repo: "acme/app".into(),
             number,
-            paths: vec![path.to_string()],
-            source: "plan".into(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            source: source.into(),
             high_risk: false,
             basis: None,
             error: None,
         };
-        let lanes = [plan(5, "a.rs"), plan(6, "b.rs")];
-        let list = ["a.rs".to_string()];
-        let judged = judged_lanes(lanes.iter(), Some(&list));
-        assert!(judged[&5].high_risk && !judged[&6].high_risk);
-        // Before any list was read, a lane keeps the judgement it was admitted with.
-        assert!(!judged_lanes(lanes.iter(), None)[&5].high_risk);
-        // So a high-risk item waits for the lane whose file became high risk.
-        let item = Plan {
-            high_risk: true,
-            ..plan(7, "c.rs")
+        let changed = |seq: u64, repo: &str, number: u64, paths: &[&str]| {
+            event(
+                seq,
+                EV_CHANGED,
+                json!({"repo": repo, "number": number, "round": 1, "paths": paths}),
+            )
         };
-        let running: Vec<&Plan> = judged.values().collect();
-        assert!(blocked_by(&item, &running).is_some());
+        let events = [
+            // Before the lane started: an earlier run of the item, whose branch a resumed run
+            // keeps, so its latest is held too.
+            changed(2, "acme/app", 5, &["older.rs"]),
+            changed(3, "acme/app", 5, &["old.rs"]),
+            changed(11, "acme/app", 5, &["src/a.rs", "src/b.rs"]),
+            changed(12, "acme/app", 5, &["src/c.rs"]),
+            // Another repository's #5, and another item.
+            changed(13, "acme/other", 5, &["x.rs"]),
+            changed(14, "acme/app", 6, &["y.rs"]),
+        ];
+        let lane = plan(5, &["src/a.rs"], "plan");
+        let failed = plan(7, &[], "failed");
+        let now = lanes_now(
+            &events,
+            "acme/app",
+            [(10, &lane), (10, &failed)].into_iter(),
+        );
+        assert_eq!(
+            now[&5].paths,
+            ["src/a.rs", "old.rs", "src/b.rs", "src/c.rs"]
+        );
+        assert!(now[&7].paths.is_empty());
+        // So an item whose plan names a file the lane went on to edit waits for it, and one
+        // that touches none of them doesn't.
+        let running: Vec<&Plan> = now.values().collect();
+        assert!(blocked_by(&plan(8, &["src/c.rs"], "plan"), &[&now[&5]]).is_some());
+        assert!(blocked_by(&plan(8, &["y.rs", "older.rs"], "plan"), &[&now[&5]]).is_none());
+        assert!(blocked_by(&plan(8, &["old.rs"], "plan"), &[&now[&5]]).is_some());
+        assert!(blocked_by(&plan(8, &["y.rs"], "plan"), &running).is_some());
+        // A waiting item holds its latest earlier change's files too, so it waits for a lane
+        // editing one of them, as that lane would have kept it out had it run first.
+        let waiting = BTreeMap::from([(5, plan(5, &["z.rs"], "plan"))]);
+        let waiting = waiting_now(&events, "acme/app", &waiting);
+        assert_eq!(waiting[&5].paths, ["z.rs", "src/c.rs"]);
+        let lane = plan(9, &["src/c.rs"], "plan");
+        assert_eq!(
+            blocked_by(&waiting[&5], &[&lane]),
+            Some((9, "src/c.rs".into()))
+        );
     }
 
     #[test]
@@ -3376,6 +3477,41 @@ mod tests {
         let status = from_events(&many, r, true, &items, 0);
         assert_eq!(status.out.len(), 5);
         assert_eq!(status.out[0].number, 17);
+    }
+
+    #[test]
+    fn a_waiting_item_holds_its_earlier_branch_s_files_in_the_status() {
+        let planned = |seq: u64, number: u64, path: &str| {
+            event(
+                seq,
+                EV_POOL_PLANNED,
+                json!({"repo": "acme/app", "number": number, "paths": [path],
+                       "source": "plan", "high_risk": false}),
+            )
+        };
+        let events = vec![
+            // An earlier run of #6 left its branch editing src/c.rs.
+            event(
+                1,
+                EV_CHANGED,
+                json!({"repo": "acme/app", "number": 6, "round": 1, "paths": ["src/c.rs"]}),
+            ),
+            event(2, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 2})),
+            planned(3, 9, "src/c.rs"),
+            planned(4, 6, "z.rs"),
+            lane(5, 1, 9, "starting", None),
+            event(
+                6,
+                EV_POOL_ADMITTED,
+                json!({"repo": "acme/app", "number": 9, "lane": 1, "paths": ["src/c.rs"],
+                       "source": "plan", "high_risk": false}),
+            ),
+            lane(7, 1, 9, "build", Some("build")),
+        ];
+        let status = from_events(&events, "acme/app", true, &[item(6, &[])], 0);
+        let waiting = &status.waiting[0];
+        assert_eq!(waiting.why, "overlaps #9: src/c.rs", "{waiting:?}");
+        assert_eq!(waiting.paths, ["src/c.rs", "z.rs"]);
     }
 
     #[test]

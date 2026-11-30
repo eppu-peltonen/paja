@@ -207,8 +207,8 @@ lands and how hard it is judged: `mod.rs` (the round loop, main's configuration,
 verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
 escalation), `triage.rs` (`paja triage`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
-planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch
-and whether it is high risk, which the pool admits it by). Outside the module, `init/generate.rs` (the programs a
+planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
+which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) is high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test walks every source file and fails on one that is
@@ -302,69 +302,78 @@ so the last to move it is the newest; a fetch that waited a minute for the lock 
 moves it back onto a commit it holds. A fetch ref a killed run left behind is deleted by the first fetch in that
 checkout once it is over an hour old.
 
-Changes land one at a time per repository, each on the latest default branch, whether from a pool's lanes or from
-runs started apart. A run whose reviewers say `land` first takes the repository's turn to land,
+Changes land one at a time per repository, each on the latest default branch, whether from a pool's lanes or from runs
+started apart. A run whose reviewers say `land` first takes the repository's turn to land,
 `runs/<owner>@<name>@land.lock`, under the home lock (`land::land_turn`), recording `run.merging` (`repo`, `number`,
 `round`) while another run holds it and `run.landing` once it has it (logs written before these were renamed call them
-`pool.merging` and `pool.landing`, and are read the same); it holds the turn through the push, the pull
-request, CI and the merge, and lets go when the change lands or goes back to its builder. Turns go in the order runs
-began to wait, a pool's lanes and single runs alike (`paja pool status` lists a pool's lanes in that order): a run
-takes a free turn only when no other run of the repository still waiting has a `run.merging` older than its own, as
-its item's latest `run.started`, `run.merging`, `run.landing`, `run.round` or `run.landed` shows. A run still
-waits while it holds its item's merging lock, `runs/<owner>@<name>@<number>@merging.lock`, taken with its
-`run.merging` and let go when it takes the turn or stops waiting, so a `run.merging` left by a run that stopped or
-died holds no one up. A run back from its builder after a conflict or failed checks at the turn waits again from the
-back. With the turn it merges the
-latest default branch in again: when that branch moved on while it waited, Vasara's checks run again on the merge
-commit, and only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for
-another round (`conflict` or `checks_failed`) within the five rounds, and the next review reads the whole change.
-A pool admits an item to a lane only when the files it will touch don't overlap a running item's
-(`crates/paja/src/mestari/plan.rs`). Before a lane starts it, the pool plans the item in a `paja pool plan <number>` of
-its own, so its ticks go on meanwhile, recorded as `pool.planning`. With a lane free, it runs at most as many plans at
-once as there are free lanes. With every lane busy, it looks every 5 seconds and plans ahead, in queue order, until the
-first items a freed lane could take, as many as the pool has lanes, have a plan ready or on its way, so the next lane to
-free has its plan waiting. An item that would still wait whichever one lane ends (two running lanes block it: an
-overlap, both high risk, or a failed plan) isn't one of them. An item that one lane blocks counts, though another lane
-may end first, and that lane then plans its next item itself. A look scans at most twice as many items as the pool has
-lanes, no more plans run at once than the pool has lanes, and none are planned ahead while `pool lanes` shrinks the
-pool. Planning ahead reads the queue as last synced, since a busy pool doesn't sync, and a failed plan is retried only
-after a timed sync, which waits for a free lane. In a plan, the item's `Touches:` line names the paths when it has one
-(`source: spec`; the words `and`, `or`, `none` and `nothing` and a sentence's punctuation are skipped, though a bracket
-pair inside a path such as `src/app/(auth)/` stays, and `.` or a path with a `..` part is the whole repository, `./`),
-else a short read-only agent on the `plan` role, in an environment of the default branch under the deny-list hook, lists
-them (`source: plan`). That environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan
-in one checkout; one of that name made from another repository stops the plan with the `paja env remove <name>` fix, and
-an older release's `plan-<issue>` of this repository, left by a killed plan, is removed with its branch. A plan holds an
-OS lock for its item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja pool plan` of the item while one runs
-is refused within a second and records nothing. A pool that finds the lock held (a plan started by hand) starts no
-planner of its own, records `pool.planning`, says so, counts the item as being planned (it takes one of the pool's
-planning slots), and admits it on the plan that one records, if that is a plan of the item's text as it is now; after 10
-minutes it stops waiting and the plan fails. A planner of the pool's refused because a plan started by hand took the
-lock just after the pool looked waits the same way. An item that leaves the queue meanwhile is no longer waited for. The
-pool looks only when it is about to plan an item: one that already has a plan can be admitted on it while a plan started
-by hand re-plans it. The plan, `pool.planned` (`repo`, `number`, `paths`, `source`, `high_risk`, and `basis`, a
-fingerprint of the item's title and text as the plan read them, which a plan that failed after reading the item has
-too), holds while the item's title and text are what it read: once a sync records them changed (say an edited `Touches:`
-line, even one recorded while the plan ran), the item is planned again when it is next about to be admitted, and a
-change of only its link or priority keeps the plan. A later pool run reuses it, as it does a plan made by hand before
-the pool started, and so does a reopened item whose text is unchanged; a failed plan, or an older release's plan with no
-`basis`, holds only for the pool run that made it, and until its item's text changes. The pool judges each plan's
-`high_risk`, a running lane's too, again by main's `.paja/high-risk` as it reads it at its start and after each sync,
-from the commit of main's tip that sync fetched (the commit, not a ref that could have moved since), keeping the list
-read last, or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list
-changed admits by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk`
-(`repo`, `base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool
-does. Two plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`); two high-risk ones
-(a path under `.paja/high-risk`, or a directory holding one) always do, so high-risk changes share one lane; a plan that
-failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an otherwise idle pool, unless
-it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and admits one
-only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
-that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
-`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's `error`). Each round
-records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as
-`pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it.
-`paja pool status` shows each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`,
-`planning which files it touches`).
+`pool.merging` and `pool.landing`, and are read the same); it holds the turn through the push, the pull request, CI and
+the merge, and lets go when the change lands or goes back to its builder. Turns go in the order runs began to wait, a
+pool's lanes and single runs alike (`paja pool status` lists a pool's lanes in that order): a run takes a free turn only
+when no other run of the repository still waiting has a `run.merging` older than its own, as its item's latest
+`run.started`, `run.merging`, `run.landing`, `run.round` or `run.landed` shows. A run still waits while it holds its
+item's merging lock, `runs/<owner>@<name>@<number>@merging.lock`, taken with its `run.merging` and let go when it takes
+the turn or stops waiting, so a `run.merging` left by a run that stopped or died holds no one up. A run back from its
+builder after a conflict or failed checks at the turn waits again from the back. With the turn it merges the latest
+default branch in again: when that branch moved on while it waited, Vasara's checks run again on the merge commit, and
+only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for another round
+(`conflict` or `checks_failed`) within the five rounds, and the next review reads the whole change. A pool admits an
+item to a lane only when the files it will touch don't overlap a running item's (`crates/paja/src/mestari/plan.rs`).
+Before a lane starts it, the pool plans the item in a `paja pool plan <number>` of its own, so its ticks go on
+meanwhile, recorded as `pool.planning`. With a lane free, it runs at most as many plans at once as there are free lanes.
+With every lane busy, it looks every 5 seconds and plans ahead, in queue order, until the first items a freed lane could
+take, as many as the pool has lanes, have a plan ready or on its way, so the next lane to free has its plan waiting. An
+item that would still wait whichever one lane ends (two running lanes block it: an overlap or a failed plan) isn't one
+of them. An item that one lane blocks counts, though another lane may end first, and that lane then plans its next item
+itself. A look scans at most twice as many items as the pool has lanes, no more plans run at once than the pool has
+lanes, and none are planned ahead while `pool lanes` shrinks the pool. Planning ahead reads the queue as last synced,
+since a busy pool doesn't sync, and a failed plan is retried only after a timed sync, which waits for a free lane. In a
+plan, the item's `Touches:` line names the paths when it has one (`source: spec`; the words `and`, `or`, `none` and
+`nothing` and a sentence's punctuation are skipped, though a bracket pair inside a path such as `src/app/(auth)/` stays,
+and `.` or a path with a `..` part is the whole repository, `./`), else a short read-only agent on the `plan` role, in
+an environment of the default branch under the deny-list hook, lists them (`source: plan`). It is told to list the files
+the change must edit or create (an entry point it must add to, and what the repository's instructions require,
+included), not ones it only reads or that only might change, since every extra path holds other work back. That
+environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan in one checkout; one of that
+name made from another repository stops the plan with the `paja env remove <name>` fix, and an older release's
+`plan-<issue>` of this repository, left by a killed plan, is removed with its branch. A plan holds an OS lock for its
+item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja pool plan` of the item while one runs is refused
+within a second and records nothing. A pool that finds the lock held (a plan started by hand) starts no planner of its
+own, records `pool.planning`, says so, counts the item as being planned (it takes one of the pool's planning slots), and
+admits it on the plan that one records, if that is a plan of the item's text as it is now; after 10 minutes it stops
+waiting and the plan fails. A planner of the pool's refused because a plan started by hand took the lock just after the
+pool looked waits the same way. An item that leaves the queue meanwhile is no longer waited for. The pool looks only
+when it is about to plan an item: one that already has a plan can be admitted on it while a plan started by hand
+re-plans it. The plan, `pool.planned` (`repo`, `number`, `paths`, `source`, `high_risk`, and `basis`, a fingerprint of
+the item's title and text as the plan read them, which a plan that failed after reading the item has too), holds while
+the item's title and text are what it read: once a sync records them changed (say an edited `Touches:` line, even one
+recorded while the plan ran), the item is planned again when it is next about to be admitted, and a change of only its
+link or priority keeps the plan. A later pool run reuses it, as it does a plan made by hand before the pool started, and
+so does a reopened item whose text is unchanged; a failed plan, or an older release's plan with no `basis`, holds only
+for the pool run that made it, and until its item's text changes. The pool judges each waiting plan's `high_risk` (which
+`pool.admitted` records) again by main's `.paja/high-risk` as it reads it at its start and after each sync, from the
+commit of main's tip that sync fetched (the commit, not a ref that could have moved since), keeping the list read last,
+or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list changed is
+recorded by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk` (`repo`,
+`base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool does. Two
+plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`). Being high risk (a path under
+`.paja/high-risk`, or a directory holding one) doesn't make two plans overlap: two high-risk items that touch different
+files run side by side, since each is reviewed on its own and the land turn re-runs Vasara's checks on each on the
+latest main; no reviewer reads the two together, which is the price of running them at once. A running lane also holds
+the files its change has touched: every path a `run.changed` of its item since the lane started names, and the latest
+one from before it, since a resumed item keeps its branch; a waiting item likewise holds its latest `run.changed`'s
+files, so it waits for a lane editing one of them. A round records `run.changed` once its checks pass, so a file the
+change edits beyond its plan is held from then on, not before. So an item whose plan names a file a lane went on to edit
+waits for that lane (`overlaps #5: src/b.rs`), in the pool and in `paja pool status`, whose lane `paths` include those
+files. A plan that failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an
+otherwise idle pool, unless it is planned again: after the next timed sync, once per pool run. The pool takes items in
+queue order and admits one only once every item before it has a plan, so a plan that finishes first never puts a later
+item ahead; it skips one that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that
+doesn't, recording `pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's
+`error`). Each round records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan
+are recorded as `pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured. The lane is never
+stopped for it; the paths it touched only keep other items off them while it runs, and while its item waits to resume on
+its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja pool status` shows each lane's `paths`
+and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
@@ -1101,15 +1110,15 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
   `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
-  item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
-  admitted for under it, or, for a failed plan, `files unknown, runs alone`), part (the factory part holding it), doing
-  (what it goes through, in plain words: `builder writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`),
-  round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in review, one mark each), step and active
-  (clocks for the step and the lane), tokens and cost (with a `+` while a running agent's cost isn't known yet), and a
-  `−` that removes a lane. The lane holding the turn to land
-  and those waiting for it say `merging`. An idle lane, and every lane while the pool is stopped, says `idle`. Under the
-  rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a running pool reads it on its next tick, a
-  stopped one starts with it); busy lanes beyond the count finish their item first, and the box says the pool is
+  item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane
+  holds under it: its plan's, and any its checked rounds edited, or, for a failed plan, `files unknown, runs alone`),
+  part (the factory part holding it), doing (what it goes through, in plain words: `builder writes the change`,
+  `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the reviewers' verdicts
+  while in review, one mark each), step and active (clocks for the step and the lane), tokens and cost (with a `+`
+  while a running agent's cost isn't known yet), and a `−` that removes a lane. The lane holding the turn to land and
+  those waiting for it say `merging`. An idle lane, and every lane while the pool is stopped, says `idle`. Under the
+  rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a running pool reads it on its next tick,
+  a stopped one starts with it); busy lanes beyond the count finish their item first, and the box says the pool is
   shrinking by that many (the core closes whichever lane frees first, so no row is named). The core's refusal (0 to 32
   lanes) shows under the bar. Clicking a row opens the item's run view in the panel.
 - **Next**, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with their files, then,
