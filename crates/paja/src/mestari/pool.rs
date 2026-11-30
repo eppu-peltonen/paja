@@ -300,7 +300,7 @@ impl Pool<'_> {
                 let target = target_lanes(&events, self.name).unwrap_or(self.opts.lanes);
                 let free = (target as usize).saturating_sub(self.lanes.len());
                 // The usage window is the account's: until it resets, no lane or planner starts.
-                let pause = super::usage_pause_why(&events, crate::events::now_ms());
+                let pause = pause_why(&events, self.name, crate::events::now_ms());
                 let paused = pause.as_ref().map(|(ms, _)| *ms);
                 if let (Some((ms, why)), true) = (&pause, said_paused != paused) {
                     progress(&format!(
@@ -444,7 +444,7 @@ impl Pool<'_> {
                 EV_POOL_ADMITTED,
                 json!({
                     "repo": self.name, "number": item.number, "lane": lane, "paths": plan.paths,
-                    "source": plan.source, "high_risk": plan.high_risk,
+                    "source": plan.source, "high_risk": plan.high_risk, "error": plan.error,
                 }),
             )?;
             match spawn(self.repo, self.backend, lane, item.number) {
@@ -469,6 +469,7 @@ impl Pool<'_> {
                 Err(err) => {
                     let mut done = record_lane_data(self.name, lane, item.number, "done", None);
                     done["outcome"] = json!("error");
+                    done["error"] = json!(format!("{err:#}"));
                     record(self.home, EV_POOL_LANE, done)?;
                     self.held_back.insert(item.number);
                     self.say_error(&err);
@@ -634,6 +635,16 @@ impl Pool<'_> {
         }
         let mut done = record_lane_data(self.name, n, lane.number, "done", None);
         done["outcome"] = json!(outcome);
+        // Why it failed, so `paja pool status` and Paja Desk can say it, not only stderr.
+        if outcome == "error" {
+            done["error"] = report["error"].clone();
+        }
+        // A run that found a usage window used up to its share started nothing and recorded
+        // nothing: the pool keeps its hold, so it doesn't admit the item again every tick.
+        if outcome == "paused" {
+            done["resets_at"] = report["resets_at"].clone();
+            done["why"] = report["why"].clone();
+        }
         record(self.home, EV_POOL_LANE, done)?;
         if let Some(fields) = report.as_object_mut() {
             fields.insert("lane".to_string(), json!(n));
@@ -1378,15 +1389,69 @@ pub struct PoolStatus {
     pub merging: Vec<u64>,
     /// Ahjo: the repository's environments Paja made (work, plan and triage), oldest first.
     pub envs: Vec<PoolEnv>,
+    /// Why a pool starts nothing now and until when: a usage window is used up to its share, or
+    /// Claude Code's own limit was hit. None while nothing holds the queue back.
+    pub paused: Option<PoolPause>,
+}
+
+/// A usage window holds a pool back: no lane or planner starts until `until_ms`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PoolPause {
+    /// When the window resets, in milliseconds since the Unix epoch.
+    pub until_ms: u64,
+    /// What holds it, for the person: `the weekly usage window is 97% used (...)`.
+    pub why: String,
+}
+
+/// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
+/// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
+/// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
+/// repository ended otherwise or the person changed the session or weekly limit since that lane
+/// started. Like a recorded hold, it holds back an item left active too.
+pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
+    if let Some(pause) = super::usage_pause_why(events, now_ms) {
+        return Some(pause);
+    }
+    let changed = crate::settings::limits_changed_at(events);
+    let last = events
+        .iter()
+        .rev()
+        .find(|e| e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["stage"] == "done")?;
+    if last.data["outcome"] != "paused" {
+        return None;
+    }
+    // The lane's run read the settings once it started, so a change since its `starting` event
+    // may not be the one it judged by: that change releases the hold too.
+    let started = events
+        .iter()
+        .rev()
+        .filter(|e| e.seq < last.seq)
+        .find(|e| {
+            e.kind == EV_POOL_LANE
+                && e.data["repo"] == repo
+                && e.data["lane"] == last.data["lane"]
+                && e.data["number"] == last.data["number"]
+                && e.data["stage"] == "starting"
+        })
+        .map_or(last.seq, |e| e.seq);
+    if changed.is_some_and(|seq| seq > started) {
+        return None;
+    }
+    let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
+    let why = last.data["why"]
+        .as_str()
+        .unwrap_or("a usage window is used up to the share Paja stops at");
+    Some((until, why.to_string()))
 }
 
 /// One of the repository's Ahjo environments, as Paja Desk's factory strip shows it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PoolEnv {
     pub name: String,
-    /// `work`, `plan`, `talk` (Mestari replying to the person about an item) or `triage`.
+    /// `work`, `plan`, `talk` (Mestari replying to the person about an item), `triage` or
+    /// `draft` (a spec being drafted for the person).
     pub kind: String,
-    /// The item it is for; None for triage.
+    /// The item it is for; None for triage and a draft.
     pub number: Option<u64>,
     pub port_base: u16,
     pub port_count: u16,
@@ -1394,13 +1459,15 @@ pub struct PoolEnv {
 }
 
 /// The environments of `repo` among `envs`: those whose name is the one Paja gives `repo`'s
-/// work, plan, talk or triage environment, oldest first.
+/// work, plan, talk, triage or draft environment, oldest first.
 fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Vec<PoolEnv> {
     let mut mine: Vec<PoolEnv> = envs
         .into_iter()
         .filter_map(|env| {
             let (kind, number) = if env.name.ends_with("-triage") {
                 ("triage", None)
+            } else if env.name.ends_with("-draft") {
+                ("draft", None)
             } else {
                 let (head, n) = env.name.rsplit_once('-')?;
                 let n: u64 = n.parse().ok()?;
@@ -1604,10 +1671,13 @@ enum Why {
     /// Its files overlap this lane's item's, for this reason.
     Overlaps(u64, String),
     Planning,
-    /// Its last lane ended on an error; it waits for the next timed sync.
-    LaneErrored,
+    /// Its last lane ended on this error (none in logs of older releases); it waits for the next
+    /// timed sync or a new pool run.
+    LaneErrored(Option<String>),
     /// Nothing but a busy pool: it is ready.
     NoFreeLane,
+    /// The pool starts nothing until a usage window resets at this time.
+    Paused(u64),
 }
 
 impl std::fmt::Display for Why {
@@ -1618,17 +1688,36 @@ impl std::fmt::Display for Why {
                 write!(f, "waits on {}", on.join(", "))
             }
             Why::HeldBy(runner) if runner == jono::WAITING_HOLDER => {
-                write!(f, "set waiting from another machine (its issue has the waiting label)")
+                write!(
+                    f,
+                    "set waiting from another machine (its issue has the waiting label)"
+                )
             }
             Why::HeldBy(runner) => write!(f, "claimed by runner {runner} on GitHub"),
             Why::NoPool => f.write_str(NO_POOL),
             Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
             Why::Planning => f.write_str("planning which files it touches"),
-            Why::LaneErrored => f.write_str(
-                "its last run ended on an error; it is held back until a timed sync (see --every), \
-                 and may have waited for a free lane since",
-            ),
+            Why::LaneErrored(error) => {
+                match error {
+                    Some(error) => {
+                        write!(f, "its last run failed: {}. ", error.trim_end_matches('.'))?
+                    }
+                    None => f.write_str(
+                        "its last run failed (the pool's output says why: Paja Desk keeps it in \
+                         the `desk` folder of Paja's home). ",
+                    )?,
+                }
+                f.write_str(
+                    "Fix that (`paja run --check` checks the setup), then stop and start the pool \
+                     to try it again now; otherwise it is tried again at the next timed sync",
+                )
+            }
             Why::NoFreeLane => f.write_str("no free lane"),
+            Why::Paused(until) => write!(
+                f,
+                "paused until a usage window resets at {}",
+                super::format_utc(*until)
+            ),
         }
     }
 }
@@ -1863,6 +1952,7 @@ pub fn from_events(
     };
     // The item's latest lane since the pool started ended on an error: it waits for the next
     // timed sync, as `--every` waits after a failed pass.
+    // `Some(error)` when it did, the error `None` in logs of older releases.
     let errored = |number: u64| {
         events
             .iter()
@@ -1871,9 +1961,11 @@ pub fn from_events(
             .find(|e| {
                 e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["number"] == number
             })
-            .is_some_and(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
+            .filter(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
+            .map(|e| e.data["error"].as_str().map(str::to_string))
     };
     let admitted: Vec<u64> = lanes.iter().map(|lane| lane.number).collect();
+    let paused = pause_why(events, repo, now_ms).map(|(until_ms, why)| PoolPause { until_ms, why });
     let (landing, merging) = land_turns(events, repo, &lanes, &begun);
     let why_waiting = |item: &WorkItem| {
         if !item.waiting_on.is_empty() {
@@ -1882,6 +1974,8 @@ pub fn from_events(
             Why::HeldBy(runner.to_string())
         } else if !running {
             Why::NoPool
+        } else if let Some(pause) = &paused {
+            Why::Paused(pause.until_ms)
         } else if let Some((other, why)) = plans
             .get(&item.number)
             .and_then(|plan| blocked_by(plan, &lane_plans))
@@ -1889,8 +1983,8 @@ pub fn from_events(
             Why::Overlaps(other, why)
         } else if planning(item.number) {
             Why::Planning
-        } else if errored(item.number) {
-            Why::LaneErrored
+        } else if let Some(error) = errored(item.number) {
+            Why::LaneErrored(error)
         } else {
             Why::NoFreeLane
         }
@@ -2022,6 +2116,7 @@ pub fn from_events(
         landing,
         merging,
         envs: Vec::new(),
+        paused,
     }
 }
 
@@ -2043,6 +2138,13 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
             status.landed_since_start,
             status.ready,
             status.held
+        ));
+    }
+    if let Some(pause) = status.paused.as_ref().filter(|_| status.state == "running") {
+        out.push(format!(
+            "paused until {}: {}",
+            super::format_utc(pause.until_ms),
+            pause.why
         ));
     }
     if !status.lanes.is_empty() {
@@ -2796,6 +2898,64 @@ mod tests {
     }
 
     #[test]
+    fn a_lane_paused_by_a_used_up_window_holds_the_pool_until_it_resets() {
+        let why = "the weekly usage window is 97% used (Paja stops at 95%)";
+        let paused = |seq: u64, repo: &str| {
+            let mut done = record_lane_data(repo, 1, 5, "done", None);
+            done["outcome"] = json!("paused");
+            done["resets_at"] = json!(90_000);
+            done["why"] = json!(why);
+            event(seq, EV_POOL_LANE, done)
+        };
+        let mut events = vec![
+            event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 1})),
+            lane(2, 1, 5, "starting", None),
+            paused(3, "acme/app"),
+        ];
+        let held = pause_why(&events, "acme/app", 50_000);
+        assert_eq!(held, Some((90_000, why.to_string())));
+        // Another repository's pool, and the time after the reset, aren't held.
+        assert_eq!(pause_why(&events, "acme/other", 50_000), None);
+        assert_eq!(pause_why(&events, "acme/app", 90_000), None);
+        // The status says so, and its queued items wait for the reset, not for a lane.
+        let status = from_events(&events, "acme/app", true, &[item(5, &[])], 50_000);
+        let pause = status.paused.clone().expect("paused");
+        assert_eq!((pause.until_ms, pause.why.as_str()), (90_000, why));
+        assert!(
+            status.waiting[0]
+                .why
+                .starts_with("paused until a usage window resets at "),
+            "{}",
+            status.waiting[0].why
+        );
+        assert_eq!(status.ready, 0);
+        assert!(describe(&status, 50_000).contains("paused until "));
+        // Changing the weekly limit releases the hold: the next run judges the new share.
+        events.push(event(
+            4,
+            crate::settings::EV_SET,
+            json!({"key": "weekly-limit", "value": 99}),
+        ));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // So does a change made while the lane's run was starting, before it ended paused.
+        events.truncate(2);
+        events.push(event(
+            3,
+            crate::settings::EV_SET,
+            json!({"key": "weekly-limit", "value": 99}),
+        ));
+        events.push(paused(4, "acme/app"));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // A lane that ends otherwise later releases it too.
+        events.truncate(2);
+        events.push(paused(3, "acme/app"));
+        let mut landed = record_lane_data("acme/app", 1, 6, "done", None);
+        landed["outcome"] = json!("landed");
+        events.push(event(5, EV_POOL_LANE, landed));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+    }
+
+    #[test]
     fn landed_last_day_counts_every_landing_of_the_day_not_only_the_latest_five() {
         let now = 10 * DAY_MS;
         let landing = |seq: u64, number: u64, ts_ms: u64| Event {
@@ -2976,22 +3136,43 @@ mod tests {
     }
 
     #[test]
-    fn an_item_whose_lane_errored_says_it_waits_for_the_next_timed_sync() {
+    fn an_item_whose_lane_errored_says_why_and_what_to_do() {
         let mut done = lane(4, 1, 5, "done", None);
         done.data["outcome"] = json!("error");
-        let events = vec![
+        done.data["error"] = json!("no `claude` on PATH");
+        let mut events = vec![
             event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 1})),
             lane(2, 1, 5, "starting", None),
             lane(3, 1, 5, "build", Some("build")),
             done,
         ];
         let status = from_events(&events, "acme/app", true, &[item(5, &[]), item(6, &[])], 0);
+        let why = &status.waiting[0].why;
         assert!(
-            status.waiting[0].why.contains("timed sync"),
+            why.starts_with("its last run failed: no `claude` on PATH. Fix that")
+                && why.contains("stop and start the pool")
+                && why.contains("timed sync"),
+            "{why}"
+        );
+        assert_eq!(status.waiting[1].why, "no free lane");
+        // An error that ends in a full stop gets no second one.
+        events[3].data["error"] = json!("no `claude` on PATH.");
+        let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
+        let why = &status.waiting[0].why;
+        assert!(
+            why.starts_with("its last run failed: no `claude` on PATH. Fix"),
+            "{why}"
+        );
+        // An older release's lane recorded no error: the pool's output has it.
+        events[3].data.as_object_mut().unwrap().remove("error");
+        let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
+        assert!(
+            status.waiting[0]
+                .why
+                .starts_with("its last run failed (the pool's output says why"),
             "{:?}",
             status.waiting
         );
-        assert_eq!(status.waiting[1].why, "no free lane");
     }
 
     #[test]
@@ -3136,7 +3317,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_envs_are_its_work_plan_talk_and_triage_ones_only() {
+    fn a_repositorys_envs_are_its_work_plan_talk_triage_and_draft_ones_only() {
         let env = |name: String, created_ms: u64| crate::ahjo::Env {
             name,
             repo: std::path::PathBuf::from("/r"),
@@ -3152,6 +3333,7 @@ mod tests {
             env(jono::env_name_for("acme/app", "triage"), 3),
             env(jono::env_name_for("acme/app", "plan-9"), 1),
             env(jono::env_name_for("acme/app", "talk-5"), 4),
+            env(jono::env_name_for("acme/app", "draft"), 5),
             env(jono::env_name_for("acme/site", "work-7"), 0),
             env("demo".into(), 0),
         ];
@@ -3165,7 +3347,8 @@ mod tests {
                 ("plan".to_string(), Some(9)),
                 ("work".to_string(), Some(7)),
                 ("triage".to_string(), None),
-                ("talk".to_string(), Some(5))
+                ("talk".to_string(), Some(5)),
+                ("draft".to_string(), None)
             ]
         );
     }

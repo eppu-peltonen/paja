@@ -125,6 +125,21 @@ pub fn work_discuss_in(home: &Home, repo: &str, number: u64, text: &str, cwd: &P
     talked.unwrap_or_else(error)
 }
 
+/// Draft a spec issue for `repo` from the person's few words, as `paja --json work draft`
+/// does. Returns `{repo, said, title, body, cost_usd}`; nothing is filed.
+#[tauri::command]
+async fn work_draft(repo: String, text: String) -> Value {
+    off_main(move |home| work_draft_in(home, &repo, &text, &checkout())).await
+}
+
+/// [`work_draft`] for `home`.
+pub fn work_draft_in(home: &Home, repo: &str, text: &str, cwd: &Path) -> Value {
+    let drafted = checkout_of(home, repo, cwd)
+        .and_then(|path| paja::mestari::draft(home, &path, text))
+        .and_then(|draft| Ok(serde_json::to_value(draft)?));
+    drafted.unwrap_or_else(error)
+}
+
 /// File a new issue with `repo`'s work label, as `paja --json work file` does. Returns
 /// `{"url": ...}`.
 #[tauri::command]
@@ -731,6 +746,7 @@ pub fn run() {
             work_run,
             work_answer,
             work_discuss,
+            work_draft,
             work_file,
             about,
             repos,
@@ -1078,6 +1094,18 @@ mod tests {
             log.contains("issue create --label factory --title Add search"),
             "{log}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drafting_nothing_is_the_cores_error_and_records_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, checkout) = escalated_with_checkout(dir.path());
+        let before = home.events().read_all().unwrap().len();
+        let drafted = work_draft_in(&home, "acme/app", "  ", dir.path());
+        let core = paja::mestari::draft(&home, &checkout, "  ").unwrap_err();
+        assert_eq!(drafted, json!({ "error": format!("{core:#}") }));
+        assert_eq!(home.events().read_all().unwrap().len(), before);
     }
 
     #[cfg(unix)]

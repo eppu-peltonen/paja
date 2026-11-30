@@ -237,8 +237,17 @@ function activityLine(event) {
   const d = event.data || {};
   const line = (what, detail) => ({ ts_ms: event.ts_ms, what, number: d.number ?? null, detail, part: eventPart(event) });
   switch (event.kind) {
-    case "pool.admitted":
-      return line("admitted", `lane ${d.lane ?? "?"}: ${files(d.paths).text || "no files named"}`);
+    case "pool.admitted": {
+      // A plan that failed names no files: the item runs alone, and the line says why.
+      const named = files(d.paths).text;
+      if (named) return line("admitted", `lane ${d.lane ?? "?"}: ${named}`);
+      const why = d.source === "failed" ? `its files are unknown, so it runs alone${d.error ? ` (planning failed: ${d.error})` : ""}` : "no files named";
+      return line("admitted", `lane ${d.lane ?? "?"}: ${why}`);
+    }
+    case "pool.lane":
+      // Only a lane whose run failed: its error, which the queue's line repeats with what to do.
+      if (d.stage !== "done" || d.outcome !== "error") return null;
+      return line("failed", `lane ${d.lane ?? "?"}: ${d.error || "the run failed; the pool's output says why"}`);
     case "run.step":
       return line("step", [d.role, d.model].filter(Boolean).join(" on "));
     case "run.round":
@@ -535,10 +544,34 @@ function runnerText(runner) {
   return runner.up ? "idle" : "down";
 }
 
+// The person's words a drafted spec quotes after its "Asked for as:" line (`paja work draft`
+// writes them as `> ` lines), as they stand in the form; null when the body holds no such line.
+function askedFor(body) {
+  const marker = "\nAsked for as:\n";
+  const at = String(body ?? "").lastIndexOf(marker);
+  if (at < 0) return null;
+  const words = body
+    .slice(at + marker.length)
+    .split("\n")
+    .map((line) => line.replace(/^>\s?/, ""))
+    .join("\n")
+    .trim();
+  return words || null;
+}
+
+// The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
+// reset time as the person's clock shows it. Empty while nothing holds the pool back.
+function pauseLine(paused, now, at) {
+  if (!paused) return "";
+  const left = duration(Math.max(0, paused.until_ms - now));
+  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}.`;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
+  briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
+  askedFor,
   boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, statusWord, feedChange, runnerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

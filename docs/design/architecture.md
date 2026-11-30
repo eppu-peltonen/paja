@@ -173,6 +173,14 @@ way an escalated item is queued again with its answer. Setting it `active` or `w
 works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work draft <text>` (and `work_draft`) is the "agent drafts spec" step before filing: one fresh read-only agent
+session on the `spec` role (`mestari::draft`) reads the default branch in its own Ahjo checkout (`<repo>-<hash>-draft`,
+one draft per repository at a time, removed after) and turns the person's few words into a spec issue: a title and a
+body with Goal, What to do, Out of scope, a Done when checklist, Assumptions where the words can be read more than one
+way, and a `Touches:` line the pool plans by. The person's words are quoted at the end, so the builder and reviewers can
+check the spec against what was asked. Nothing is filed: the person edits the draft and files it with `paja work file`,
+which is their approval of the spec. Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or
+`failed` with what a draft that gave no spec spent); no state is derived from it.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
@@ -225,8 +233,9 @@ run that stops on an error removes the environment it used, but a `work-<issue>`
 changes, since an older release's park may have kept the builder's edits there; one that belongs to another repository
 is never taken, and a hashed name found to belong to another repository stops the run with the `paja env remove <name>`
 fix. `paja env create` and the MCP tool refuse names of that shape (and the triage pass's `<repo>-<hash>-triage`, a
-plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, and the old `work-<issue>`
-and `plan-<issue>`), so Paja never reuses, resets or removes an environment a person made.
+plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, a spec draft's
+`<repo>-<hash>-draft`, and the old `work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or removes an
+environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
@@ -272,21 +281,22 @@ count, the latest `pool.lanes` event (`repo`, `lanes`), and hands each free lane
 (`jono::runnable`: items a stopped run left active first, then ready ones, never one a live run holds). `paja pool
 lanes <N>` records a new count, which the running pool reads on its next tick: a higher one starts lanes then, and a
 lower one lets running items finish and starts none until the busy lanes are under it. An item whose lane ended on an
-error waits for the next timed sync, as `--every` waits after a failed pass; `paja pool status` gives that as the
-item's reason for waiting, and keeps giving it after the sync, since the log doesn't record the sync, so the item may
+error waits for the next timed sync or a new pool run, as `--every` waits after a failed pass; `paja pool status`
+gives that as the item's reason for waiting, with the run's error and what to do (fix it, `paja run --check`, then
+stop and start the pool), and keeps giving it after the sync, since the log doesn't record the sync, so the item may
 then be waiting only for a free lane. The pool records `pool.started` (`repo`, `lanes`, `pid`), `pool.lane` (`repo`,
 `lane`, `number`, `stage`, `step`) for every step a lane's run starts (`stage` is `starting`, `build`, `checks`,
-`review`, `land`, then `done` with the run's `outcome`) and `pool.stopped`; `paja pool status` and its MCP tool
-`pool_status` rebuild the pool from them and the lock alone: its `state` is `running` only while a live pool holds
-`runs/<repo>@pool.lock` and no `pool.stopped` follows the latest `pool.started`, so a pool that was killed, which
-records no `pool.stopped`, reads as stopped and shows no busy lanes. Ctrl-C or a `stop` line stops admitting and is
-passed on to every lane's run, which finishes its step as one run does; the pool stops when the lanes have. A tamper
-stop any lane's run records (`run.tampered` for the checkout) is seen on the next tick: every lane is told `stop
-now`, none starts, and the pool ends with the tamper error, as `--every` would. A pool that ends on any other error
-stops its lanes the same way first, and ends a lane's run still going 30 seconds after `stop now`, so a stuck run
-can't hang the pool. Lanes fetch in the same checkout at once, so a run reads the default branch's tip
-from a ref of its own fetch (`refs/paja/fetch/...`, deleted right after), never from `FETCH_HEAD` or
-`origin/<branch>`, which every fetch there writes; `origin/<branch>` is then moved to that tip, as a plain fetch
+`review`, `land`, then `done` with the run's `outcome`, and its `error` when the outcome is `error`) and
+`pool.stopped`; `paja pool status` and its MCP tool `pool_status` rebuild the pool from them and the lock alone: its
+`state` is `running` only while a live pool holds `runs/<repo>@pool.lock` and no `pool.stopped` follows the latest
+`pool.started`, so a pool that was killed, which records no `pool.stopped`, reads as stopped and shows no busy lanes.
+Ctrl-C or a `stop` line stops admitting and is passed on to every lane's run, which finishes its step as one run does;
+the pool stops when the lanes have. A tamper stop any lane's run records (`run.tampered` for the checkout) is seen on
+the next tick: every lane is told `stop now`, none starts, and the pool ends with the tamper error, as `--every` would.
+A pool that ends on any other error stops its lanes the same way first, and ends a lane's run still going 30 seconds
+after `stop now`, so a stuck run can't hang the pool. Lanes fetch in the same checkout at once, so a run reads the
+default branch's tip from a ref of its own fetch (`refs/paja/fetch/...`, deleted right after), never from `FETCH_HEAD`
+or `origin/<branch>`, which every fetch there writes; `origin/<branch>` is then moved to that tip, as a plain fetch
 would, also back after a force-push. The fetches in a checkout take turns (`paja-fetch.lock` in its git directory),
 so the last to move it is the newest; a fetch that waited a minute for the lock goes ahead without it, and then never
 moves it back onto a commit it holds. A fetch ref a killed run left behind is deleted by the first fetch in that
@@ -350,11 +360,11 @@ failed (`source: failed`, with its `error`) overlaps everything, so its item run
 it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and admits one
 only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
 that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
-`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`). Each round records the paths its change
-touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as `pool.drift` (`outside`,
-`admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it. `paja pool status` shows
-each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it
-touches`).
+`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's `error`). Each round
+records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as
+`pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it.
+`paja pool status` shows each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`,
+`planning which files it touches`).
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
@@ -533,6 +543,17 @@ which releases it (see [Settings](#settings)); a hold with `window_rejected` (or
 hours of the step is judged on the session share even when it is a weekly window near its reset; such a hold lasts at
 most those five hours.
 
+A pass that finds a window used up to its share before it claims anything records nothing (no round), so a pool's lane
+that ends `paused` can't be told apart from a free queue by the log alone. The pool therefore copies the pass's
+`resets_at` and `why` onto that lane's `pool.lane` done event (`outcome: "paused"`), and starts no lane or planner while
+the repository's latest finished lane is such a pause and its reset is ahead, just as for a recorded hold; an item left
+active waits too, since its next build would be held by the same window. A change of the `session-limit` or
+`weekly-limit` setting made after that lane started releases it (a changed `window` line in `.paja/models` doesn't, as
+for a recorded hold), and so does a later lane of the repository that ended otherwise. `paja pool status` (and MCP's
+`pool_status`) carries the pause as `paused: {until_ms, why}`, null while nothing holds the pool back, and its queued
+items wait with "paused until a usage window resets at …"; Paja Desk shows the pool as paused and the line under its bar
+says until when and why.
+
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
 the failed result and the round with the verdict `usage_limit`, adding `resets_at` (milliseconds since the epoch) when
@@ -554,8 +575,9 @@ local paths and session id are replaced. Mestari keeps the environment, so the b
 leaves the item active: the run reports `usage_limit` and the next `paja run` resumes the item in the round that was cut
 off, like after Ctrl-C. A limit hit by the arbiter, triage or the planner is not recorded this way. Before a recorded
 `resets_at` (the window is the account's, so any item's counts) `paja run` claims and resumes nothing: it reports
-`paused` with `resets_at` and says on stderr when it can run again, and `paja run --every` waits until then instead of
-polling the queue; `paja run --workers` likewise starts no lane and no planner until then. When no reset time is known
+`paused` with `resets_at` and `why` (the window that holds it, or Claude Code's own limit) and says on stderr when it
+can run again, and `paja run --every` waits until then instead of polling the queue; `paja run --workers` likewise
+starts no lane and no planner until then. When no reset time is known
 the next run may try again, but a second stop in a row without one parks the item with a question to wait until the
 window resets, so a broken sign-in or account can't loop. The parked item keeps its environment, so the builder's
 uncommitted edits survive the question; nothing removes it when the issue is closed instead of answered, so `paja run
@@ -691,10 +713,16 @@ or switch it off. Checked on Linux and on Windows (Claude Code 2.1.332): with th
 role's tools, `Glob` and `Grep` included. `--strict-mcp-config` is what keeps the owner's claude.ai connectors out too;
 without it they would be listed beside `--tools`'s list, and the hook would still block every call to them. Because that
 also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so the branch
-under review can't rewrite the rules its builder and reviewers follow. The `paja init` agent is the exception: the
-repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never
-system-prompt instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd`
-moves when the agent runs `cd`.
+under review can't rewrite the rules its builder and reviewers follow. One too long for the command line (Paja keeps the
+whole line, with the sandbox's wrapping, under 30,000 characters, as Windows refuses one over 32,767) goes with
+`--append-system-prompt-file` (a print-mode flag, which every agent's `-p` session is) instead, so it is still system
+prompt: a file Paja creates new for each session in the worktree's git directory, which the sandbox mounts too and the
+change never holds, and removes when the session ends. Code in the sandbox, or a program an agent ran on the host, could
+write there, so a file that differs from what Paja wrote when the session ends makes its work untrusted, a reviewer's
+verdict included: it is discarded as when the hook never ran. The `paja init` agent is the exception: the repository it
+sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never system-prompt
+instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd` moves when the
+agent runs `cd`.
 
 The hook adds to Claude Code's auto mode (always on, see Permissions below); it never replaces it. Auto mode is the
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only
@@ -892,10 +920,10 @@ in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) st
 runs before Paja knows the repository by name, can be chosen, and the model must be a plain name (letters, digits, `.`,
 `-`, `_`, `[`, `]`) and the effort a known one, as in the file. The choices live in the home's log, which agents can't
 reach, so like the file they are out of reach of the change under review. `paja run`, the pool's planner, `paja
-triage` and `paja work discuss` read them with the file (`mestari::models_on`), and Kaava's roles say where each model
-comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository run on a stronger
-model while its design is young, say Fable for build and review, and come back to the file's lineup later without a
-pull request.
+triage`, `paja work discuss` and `paja work draft` read them with the file (`mestari::models_on`), and Kaava's roles
+say where each model comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository
+run on a stronger model while its design is young, say Fable for build and review, and come back to the file's lineup
+later without a pull request.
 
 ### The sandbox
 
@@ -1079,11 +1107,13 @@ next boxes), **Runs / history** and **Events**; **Repositories** and **Settings*
   branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
   the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A lane's part
   comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
-  `land` are Vasara. An event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round`
-  are Vasara, `run.escalated` is Posti, the rest Mestari.
+  `land` are Vasara. The events strip has a line for each `pool.admitted` (the lane and its files, or, for a failed
+  plan, that its files are unknown and why) and each lane that ended on an error (`failed`, with the error). An
+  event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
+  `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
-  admitted for under it), part (the factory part holding it), doing (what it goes through, in plain words: `builder
+  admitted for under it, or, for a failed plan, `files unknown, runs alone`), part (the factory part holding it), doing (what it goes through, in plain words: `builder
   writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the
   reviewers' verdicts while in review, one mark each), step and active (clocks for the step and the lane), tokens and
   cost, and a `−` that removes a lane. The lane holding the turn to land and those waiting for it say `merging`. An idle
@@ -1134,10 +1164,12 @@ for an active item.
 The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has a
 talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
 answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
-answer on the issue), and "New work" takes a repository, a title and a body, shows them for approval, then calls
-`jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds the repository: the
-newest checkout Paja synced in or made an environment from for it that `gh` still names as that repository
-(`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
+answer on the issue), and "New work" takes a repository, a title and a body, offers Write spec (`mestari::draft`, as
+`paja work draft`, which replaces the words in the form with the drafted spec to edit; Write spec on a drafted spec
+writes it again from the words quoted under its "Asked for as:", and the form is held while Claude writes), shows them
+for approval, then calls `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds
+the repository: the newest checkout Paja synced in or made an environment from for it that `gh` still names as that
+repository (`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
 events, each folder once in its newest spelling; each sync records `work.checkout` with its checkout's top level, the nearest folder holding `.git` (its path's `..` parts folded first), when it
 is another folder than the last one, and skips a path that isn't UTF-8; Desk asks `gh` about the newest three at most), else the directory Desk
 started in when it is a checkout of that repository, else an error that says where to start. The repository list

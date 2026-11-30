@@ -91,7 +91,7 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
         bail!(
             "environment name {:?} has the shape Paja gives its own environments \
              (`<repo>-<hash>-work-<n>`, `<repo>-<hash>-plan-<n>`, `<repo>-<hash>-talk-<n>`, \
-             `<repo>-<hash>-triage`, `work-<n>`, `plan-<n>`, where \
+             `<repo>-<hash>-triage`, `<repo>-<hash>-draft`, `work-<n>`, `plan-<n>`, where \
              `<hash>` is any six hex digits), and Paja would reuse, reset and remove it; pick \
              another name",
             opts.name
@@ -102,8 +102,9 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
 
 /// Whether `name` has the shape of a name Paja gives its own environments: what
 /// [`crate::jono::env_name_for`] makes (an optional `<repo>-`, six hex digits, then `-triage`,
-/// `-work-<n>`, a plan's `-plan-<n>` or a talk with Mestari's `-talk-<n>`), or the `work-<n>`
-/// and `plan-<n>` of releases before names carried the repository.
+/// a spec draft's `-draft`, `-work-<n>`, a plan's `-plan-<n>` or a talk with Mestari's
+/// `-talk-<n>`), or the `work-<n>` and `plan-<n>` of releases before names carried the
+/// repository.
 pub fn is_paja_name(name: &str) -> bool {
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     if ["work-", "plan-"]
@@ -118,7 +119,9 @@ pub fn is_paja_name(name: &str) -> bool {
         let hash = head.rsplit('-').next().unwrap_or(head);
         hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit())
     };
-    name.strip_suffix("-triage").is_some_and(hashed)
+    ["-triage", "-draft"]
+        .iter()
+        .any(|what| name.strip_suffix(what).is_some_and(hashed))
         || ["-work-", "-plan-", "-talk-"].iter().any(|what| {
             name.rsplit_once(what)
                 .is_some_and(|(head, n)| number(n) && hashed(head))
@@ -1830,7 +1833,14 @@ mod tests {
             "acme/home-work-app",
             "acme/x-plan-y",
         ] {
-            for what in ["triage", "work-7", "work-12345", "plan-7", "talk-7"] {
+            for what in [
+                "triage",
+                "draft",
+                "work-7",
+                "work-12345",
+                "plan-7",
+                "talk-7",
+            ] {
                 let name = crate::jono::env_name_for(repo, what);
                 assert!(is_paja_name(&name), "{name}");
             }
@@ -1844,7 +1854,10 @@ mod tests {
             "plan-a",
             "work-7-fix",
             "fix-triage",
+            "draft",
+            "fix-draft",
             "app-12345-triage",
+            "app-abcdeg-draft",
             "app-abcdeg-triage",
             "app-abcdef-work-",
             "app-abcdef-work-7a",

@@ -126,6 +126,15 @@ test("activity lines say what happened, oldest first", () => {
   assert.equal(lines[2].detail, "abcdef1, 3 checks");
   assert.equal(lines[2].number, 7);
   assert.equal(v.activityLine({ kind: "pool.lanes", ts_ms: 1, data: { lanes: 4 } }).detail, "4 lanes");
+  // A failed plan and a failed run say why, not just that no files were named.
+  const admitted = v.activityLine({ kind: "pool.admitted", ts_ms: 1, data: { number: 35, lane: 1, paths: [], source: "failed", error: "no claude on PATH" } });
+  assert.equal(admitted.detail, "lane 1: its files are unknown, so it runs alone (planning failed: no claude on PATH)");
+  const failed = v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "error", error: "no claude on PATH" } });
+  assert.deepEqual([failed.what, failed.detail, failed.number], ["failed", "lane 1: no claude on PATH", 35]);
+  const old = v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "error" } });
+  assert.equal(old.detail, "lane 1: the run failed; the pool's output says why");
+  assert.equal(v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "build" } }), null);
+  assert.equal(v.activityLine({ kind: "pool.lane", ts_ms: 1, data: { number: 35, lane: 1, stage: "done", outcome: "landed" } }), null);
   assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).what, "needs you");
   assert.equal(v.activityLine({ kind: "run.round", ts_ms: 1, data: { round: 2, verdict: "changes" } }).detail, "round 2 changes");
 });
@@ -430,4 +439,20 @@ test("the feed and the runners name things by what they mean to the person", () 
   assert.equal(v.runnerText({ up: true, number: 12, stage: "review" }), "#12 review");
   assert.equal(v.runnerText({ up: true }), "idle");
   assert.equal(v.runnerText({ up: false }), "down");
+});
+
+test("a drafted spec is written again from the words it quotes, as edited", () => {
+  const body = "## Goal\n\nX.\n\n---\n\nAsked for as:\n\n> make buttons\n>\n> change when clicked, and blue\n";
+  assert.equal(v.askedFor(body), "make buttons\n\nchange when clicked, and blue");
+  assert.equal(v.askedFor("just words"), null);
+  assert.equal(v.askedFor("X\nAsked for as:\n\n>  \n"), null);
+});
+
+test("a paused pool says until when and why", () => {
+  assert.equal(v.pauseLine(null, 0, "x"), "");
+  const paused = { until_ms: 3900000, why: "the weekly usage window is 97% used (Paja stops at 95%)" };
+  assert.equal(
+    v.pauseLine(paused, 0, "Wed 23:00"),
+    "Paused until Wed 23:00 (in 1h 5m), nothing new starts: the weekly usage window is 97% used (Paja stops at 95%).",
+  );
 });

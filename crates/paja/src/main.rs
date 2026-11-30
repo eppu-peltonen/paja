@@ -387,6 +387,15 @@ enum WorkCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Draft a spec issue from a few words: an agent on the `spec` role reads the default
+    /// branch and writes the title and body, for you to edit and file with `work file`.
+    Draft {
+        /// What you want built, in your own words.
+        text: String,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// File a new GitHub issue with the work label (uses `gh`); the next sync queues it.
     File {
         #[arg(long)]
@@ -754,7 +763,7 @@ fn run(cli: &Cli) -> Result<()> {
                         let report = pass.report;
                         idle = matches!(report, mestari::RunReport::Idle);
                         reset = match &report {
-                            mestari::RunReport::Paused { resets_at } => Some(*resets_at),
+                            mestari::RunReport::Paused { resets_at, .. } => Some(*resets_at),
                             mestari::RunReport::UsageLimit { resets_at, .. } => *resets_at,
                             _ => None,
                         };
@@ -959,6 +968,15 @@ fn run(cli: &Cli) -> Result<()> {
             WorkCommand::Discuss { number, text, repo } => {
                 let talk = mestari::discuss(&home, &std::path::absolute(repo)?, *number, text)?;
                 emit(cli, serde_json::to_value(&talk)?, || describe_talk(&talk));
+            }
+            WorkCommand::Draft { text, repo } => {
+                let draft = mestari::draft(&home, &std::path::absolute(repo)?, text)?;
+                emit(cli, serde_json::to_value(&draft)?, || {
+                    format!(
+                        "{}\n\n{}\nfile it: paja work file --title \"<title>\" --body \"<body>\"",
+                        draft.title, draft.body
+                    )
+                });
             }
             WorkCommand::File { title, body, repo } => {
                 let filed = jono::file(&home, &std::path::absolute(repo)?, title, body)?;
@@ -1228,7 +1246,7 @@ fn describe_run(report: &mestari::RunReport) -> String {
             ),
             None => format!("usage limit; #{number} resumes on the next `paja run`"),
         },
-        mestari::RunReport::Paused { resets_at } => format!(
+        mestari::RunReport::Paused { resets_at, .. } => format!(
             "a usage window hasn't reset; `paja run` can run again at {}",
             mestari::format_utc(*resets_at)
         ),

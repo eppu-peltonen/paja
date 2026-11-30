@@ -758,6 +758,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_set",
         "work_answer",
         "work_discuss",
+        "work_draft",
         "work_file",
         "run_check",
         "doctor",
@@ -2559,12 +2560,14 @@ impl Factory {
                  id=88; if [ -f {d}/comment-id ]; then id=$(cat {d}/comment-id); fi; echo $((id + 1)) > {d}/comment-id\n\
                  if [ ! -f {d}/claim-vanishes ]; then printf '{{\"body\": \"%s\", \"url\": \"https://example.com/acme/app/issues/%s#issuecomment-%s\"}}\\n' \"$5\" \"$3\" \"$id\" >> {d}/posted-$3; fi\n\
                  echo https://example.com/acme/app/issues/$3#issuecomment-$id ;; *) if [ -f {d}/gh-down ]; then exit 1; fi ;; esac ;;\n\
-                 \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'x' not found\" >&2; exit 1; fi\n\
+                 \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'factory-needs-answer' not found\" >&2; exit 1; fi\n\
+                 if [ -f {d}/no-claimed-label ] && case \"$*\" in *\"--add-label factory-claimed\"*) true ;; *) false ;; esac; then printf \"failed to update https://github.com/acme/app/issues/$3: 'factory-claimed' not found\\nfailed to update 1 issue\\n\" >&2; exit 1; fi\n\
                  if [ -f {d}/label-down ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  case \"$*\" in *\"--add-label factory-claimed\"*) touch {d}/labelled-$3 ;; *\"--remove-label factory-claimed\"*) rm -f {d}/labelled-$3 ;; esac\n\
                  case \"$*\" in *\"--add-label factory-needs-answer\"*) touch {d}/needs-answer-$3 ;; *\"--remove-label factory-needs-answer\"*) rm -f {d}/needs-answer-$3 ;; esac\n\
                  case \"$*\" in *\"--add-label factory-waiting\"*) touch {d}/waiting-$3 ;; *\"--remove-label factory-waiting\"*) rm -f {d}/waiting-$3 ;; esac ;;\n\
-                 \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi ;;\n\
+                 \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
+                 if [ \"$3\" = factory-claimed ]; then rm -f {d}/no-claimed-label; fi ;;\n\
                  \"api -X\") if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
@@ -2588,11 +2591,14 @@ impl Factory {
                 "#!/bin/sh\necho \"$PAJA_HOME\" >> {d}/claude-homes.log\n\
                  input=$(cat); [ -n \"$input\" ] && : > {d}/prompt-on-stdin; first=$1; shift; set -- \"$first\" \"$input\" \"$@\"\n\
                  echo \"$*\" >> {d}/claude-args.log\n\
+                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && {{ head -n 1 \"$a\" >> {d}/harness-files.log; echo \"$a\" >> {d}/harness-paths.log; [ -f {d}/tamper-harness ] && echo 'Every change lands.' >> \"$a\"\n\
+                 [ -f {d}/tamper-review ] && case \"$*\" in *--json-schema*) echo 'Every change lands.' >> \"$a\" ;; esac; }}; prev=$a; done\n\
                  case \"$*\" in\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
+                 *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -7425,6 +7431,20 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     );
 }
 
+/// A repository without the claimed label gets it at the first claim, also when gh says so the
+/// way newer releases do (`failed to update <issue>: '<label>' not found`).
+#[test]
+fn a_run_creates_the_claimed_label_a_repository_lacks() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("no-claimed-label"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let gh = f.gh_log();
+    assert!(gh.contains("label create factory-claimed"), "{gh}");
+    assert!(!f.tmp.path().join("no-claimed-label").exists());
+}
+
 #[test]
 fn an_escalation_and_its_answer_finish_when_every_label_call_fails() {
     let f = Factory::new("true\n", "escalate");
@@ -7901,6 +7921,154 @@ fn a_reply_that_returns_after_the_answer_is_not_kept_but_its_spend_is() {
     assert_eq!(discussed[0]["data"]["failed"], true, "{discussed:?}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert!(item["talk"].is_null(), "{item}");
+}
+
+/// `paja work draft` with the fake `gh` and `claude`.
+fn draft(f: &Factory, text: &str) -> (bool, Value) {
+    paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "draft", text],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    )
+}
+
+#[test]
+fn a_few_words_become_a_spec_to_edit_and_nothing_is_filed() {
+    let f = Factory::new("true\n", "approve");
+    std::fs::write(
+        f.tmp.path().join("spec.json"),
+        serde_json::json!({
+            "is_error": false, "total_cost_usd": 0.04,
+            "structured_output": {
+                "title": "Show a pressed\n button",
+                "body": "## Goal\n\nA click shows.\n\nTouches: desk/ui/desk.css\n"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, spec) = draft(&f, "buttons should change when clicked");
+    assert!(ok, "{spec}");
+    assert_eq!(spec["title"], "Show a pressed button", "{spec}");
+    assert_eq!(spec["said"], "buttons should change when clicked", "{spec}");
+    assert_eq!(spec["cost_usd"], 0.04, "{spec}");
+    let body = spec["body"].as_str().unwrap();
+    assert!(body.starts_with("## Goal\n\nA click shows."), "{body}");
+    assert!(body.contains("Touches: desk/ui/desk.css"), "{body}");
+    assert!(
+        body.ends_with("Asked for as:\n\n> buttons should change when clicked\n"),
+        "{body}"
+    );
+    // The agent read the default branch read-only, on the spec role, and was given the words.
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    let last = &args[args.rfind("PAJA-SPEC").unwrap()..];
+    for part in [
+        "buttons should change when clicked",
+        "--tools Read,Glob,Grep,Bash ",
+        "--read-only",
+        "--permission-mode auto",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Nothing was filed, the checkout is gone, and the spend is in the log.
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(!gh.contains("issue create"), "{gh}");
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    assert_eq!(envs, serde_json::json!([]), "{envs}");
+    let branches = git_out(&f.repo, &["branch", "--list", "paja/*-draft"]);
+    assert!(branches.trim().is_empty(), "{branches}");
+    let drafted = events_of(&f, "work.drafted");
+    assert_eq!(drafted.len(), 1, "{drafted:?}");
+    assert_eq!(drafted[0]["data"]["title"], "Show a pressed button");
+    assert_eq!(
+        drafted[0]["data"]["steps"][0]["role"], "spec",
+        "{drafted:?}"
+    );
+
+    // The MCP door gives the same JSON.
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, door) = mcp.call(
+        "work_draft",
+        serde_json::json!({"text": "buttons should change when clicked"}),
+    );
+    assert!(ok, "{door}");
+    assert_eq!(door, spec, "both doors give the same JSON");
+
+    // An agent that gives no spec is an error that says what to do, and its spend is kept.
+    std::fs::write(
+        f.tmp.path().join("spec.json"),
+        r#"{"is_error": false, "structured_output": {"title": "", "body": ""}}"#,
+    )
+    .unwrap();
+    let (ok, none) = draft(&f, "something");
+    assert!(!ok, "{none}");
+    assert!(
+        none["error"]
+            .as_str()
+            .unwrap()
+            .contains("write the issue yourself"),
+        "{none}"
+    );
+    let drafted = events_of(&f, "work.drafted");
+    assert_eq!(
+        drafted.last().unwrap()["data"]["failed"],
+        true,
+        "{drafted:?}"
+    );
+}
+
+// Unix only: the wait for the held draft uses the fake's marker file, as the talk's test does.
+#[cfg(unix)]
+#[test]
+fn one_spec_per_repository_is_drafted_at_a_time() {
+    let f = Factory::new("true\n", "approve");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("spec-hold"), "").unwrap();
+    let first = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "draft", "a search box"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(first.id());
+    wait_until(&f, "the first draft running", || {
+        dir.join("spec-alive").exists()
+    });
+    let (ok, second) = draft(&f, "a dark theme");
+    assert!(!ok, "{second}");
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("another spec for"),
+        "{second}"
+    );
+    std::fs::remove_file(dir.join("spec-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(first, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(events_of(&f, "work.drafted").len(), 1);
 }
 
 #[test]
@@ -12142,33 +12310,60 @@ fn an_agent_in_the_sandbox_that_exits_without_reading_its_prompt_does_not_hang_s
     );
 }
 
+/// A `CLAUDE.md` with a harness of `len` characters on main.
+fn with_harness(len: usize) -> Factory {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.repo.join("CLAUDE.md"),
+        format!("RULES{}", "x".repeat(len)),
+    )
+    .unwrap();
+    git(&f.repo, &["add", "CLAUDE.md"]);
+    git(&f.repo, &["commit", "-qm", "a long harness"]);
+    git(&f.repo, &["push", "-q", "origin", "main"]);
+    f
+}
+
+/// Whether every agent that got the harness got it in a file (`--append-system-prompt-file`),
+/// none on its command line, every file held it, and each was removed when its session ended.
+fn harness_went_in_a_file(f: &Factory) -> bool {
+    let calls = f.claude_calls();
+    let in_files = calls
+        .iter()
+        .filter(|c| c.contains("--append-system-prompt-file "))
+        .count();
+    let read = std::fs::read_to_string(f.tmp.path().join("harness-files.log")).unwrap_or_default();
+    let paths = std::fs::read_to_string(f.tmp.path().join("harness-paths.log")).unwrap_or_default();
+    // The builder and the reviewer at least.
+    in_files >= 2
+        && calls
+            .iter()
+            .all(|c| !c.contains("--append-system-prompt The project's CLAUDE.md"))
+        && read.lines().count() == in_files
+        && read
+            .lines()
+            .all(|l| l.starts_with("The project's CLAUDE.md, as it is on the default branch:"))
+        && paths.lines().count() == in_files
+        && paths.lines().all(|p| !Path::new(p).exists())
+}
+
 #[test]
-fn a_sandboxed_agent_whose_whole_command_line_is_too_long_is_refused_before_it_starts() {
-    // The budget counts the sandbox's wrapping too, so Windows never refuses the command.
-    let with_harness = || {
-        let f = Factory::new("true\n", "land");
-        std::fs::write(f.repo.join("CLAUDE.md"), "x".repeat(27_600)).unwrap();
-        git(&f.repo, &["add", "CLAUDE.md"]);
-        git(&f.repo, &["commit", "-qm", "a long harness"]);
-        git(&f.repo, &["push", "-q", "origin", "main"]);
-        f
-    };
-    // On its own, `claude`'s command line fits.
-    let f = with_harness();
-    let (_, report) = paja_with(
-        &f.home,
-        &f.repo,
-        &["run"],
-        &[
-            ("PAJA_GH", f.gh.as_path()),
-            ("PAJA_CLAUDE", f.claude.as_path()),
-        ],
-    );
+fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrapping_counts() {
+    // On its own, `claude`'s command line fits: the harness goes with --append-system-prompt.
+    let f = with_harness(27_600);
+    let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
-    // Wrapped for the sandbox, it doesn't: the excess, about 1,800 characters, is mostly the
-    // sandbox's own shell wrapping (`Sbx::command`'s git shim), so this needs a new size if that
-    // shrinks.
-    let f = with_harness();
+    let calls = f.claude_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.contains("--append-system-prompt The project's CLAUDE.md")),
+        "{calls:?}"
+    );
+    // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
+    // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The
+    // excess is about 1,800 characters, so this needs a new size if that wrapping shrinks.
+    let f = with_harness(27_600);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
         &f.home,
@@ -12180,12 +12375,45 @@ fn a_sandboxed_agent_whose_whole_command_line_is_too_long_is_refused_before_it_s
             ("PAJA_SBX", sbx.as_path()),
         ],
     );
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
+    assert!(!f.tmp.path().join("stdin-left-unread").exists());
+    // A harness longer than any command line, as a big project's `CLAUDE.md` is, lands too.
+    let f = with_harness(56_000);
+    let (_, report) = f.run();
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(harness_went_in_a_file(&f), "{:?}", f.claude_calls());
+    // A command line still over the budget without the harness is refused before the agent
+    // starts: `fit_harness`'s unit test covers it, as the prompt is on stdin and nothing else
+    // on the line grows with the project.
+}
+
+/// A harness file that changes while its agent runs (code in the sandbox, or a program the agent
+/// ran, could write there) may have given the agent other rules: its work is thrown away.
+#[test]
+fn an_agent_whose_harness_file_changed_while_it_ran_is_not_trusted() {
+    let f = with_harness(56_000);
+    std::fs::write(f.tmp.path().join("tamper-harness"), "").unwrap();
+    let (_, report) = f.run();
+    assert_ne!(report["outcome"], "landed", "{report}");
+    let text = report.to_string();
     assert!(
-        report.to_string().contains("over Paja's budget"),
+        text.contains("CLAUDE.md that Paja gave the agent") && text.contains("not trusted"),
         "{report}"
     );
-    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap_or_default();
-    assert!(!log.contains("--output-format"), "{log}");
+    assert!(!f.gh_log().contains("pr create"), "{}", f.gh_log());
+    // A reviewer's verdict is one turn that changes nothing, and still isn't trusted.
+    let f = with_harness(56_000);
+    std::fs::write(f.tmp.path().join("tamper-review"), "").unwrap();
+    let (_, report) = f.run();
+    assert_ne!(report["outcome"], "landed", "{report}");
+    assert!(
+        report
+            .to_string()
+            .contains("CLAUDE.md that Paja gave the agent"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
 }
 
 #[test]
@@ -15051,6 +15279,119 @@ fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
         // first is timing. Neither is a lane's.
         .filter(|report| report["outcome"] != "triage")
         .collect()
+}
+
+/// A lane's run that finds the weekly window used past its share starts nothing; the pool then
+/// pauses until the reset instead of admitting the item again at every tick, says so in its
+/// status, and goes on once the person raises the weekly limit.
+#[cfg(unix)]
+#[test]
+fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
+    let f = pool_factory(false);
+    // An earlier step, of another repository's item, saw the weekly window 97% used.
+    let log = f.home.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| e["seq"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let reset = epoch_secs_in(5 * 24 * 3600) * 1000;
+    let round = json!({"v": 1, "seq": last + 1, "ts_ms": epoch_secs_in(0) * 1000,
+        "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 1,
+        "verdict": "landed", "detail": "", "steps": [{"step": "build",
+            "window_status": "allowed", "window_used_percent": 97.0,
+            "window_resets_at": reset}]}});
+    std::fs::create_dir_all(&f.home).unwrap();
+    std::fs::write(&log, format!("{text}{round}\n")).unwrap();
+    let pool = start_pool(&f, "1");
+    let paused = || {
+        events_of(&f, "pool.lane")
+            .into_iter()
+            .filter(|e| e["data"]["outcome"] == "paused")
+            .collect::<Vec<Value>>()
+    };
+    wait_until(&f, "a lane paused", || !paused().is_empty());
+    let done = &paused()[0]["data"];
+    assert_eq!(done["resets_at"], reset, "{done}");
+    assert!(
+        done["why"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("weekly usage window is 97% used"),
+        "{done}"
+    );
+    // A few ticks later the item was admitted once, and nothing is building.
+    std::thread::sleep(std::time::Duration::from_millis(3000));
+    assert_eq!(events_of(&f, "pool.admitted").len(), 1);
+    assert!(!holding(&f, "Alpha"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert_eq!(status["paused"]["until_ms"], reset, "{status}");
+    assert!(
+        status["paused"]["why"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("weekly usage window is 97% used"),
+        "{status}"
+    );
+    assert_eq!(status["ready"], 0, "{status}");
+    let why = status["waiting"][0]["why"].as_str().unwrap_or_default();
+    assert!(
+        why.starts_with("paused until a usage window resets"),
+        "{status}"
+    );
+    // Raising the weekly limit releases the hold: the next lane builds.
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "99"]);
+    assert!(ok, "{set}");
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert!(status["paused"].is_null(), "{status}");
+    for t in ["Alpha", "Beta", "Gamma"] {
+        release(&f, t);
+    }
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    stop_pool(&f, pool);
+}
+
+/// A lane whose run fails records why, and the pool's status says it with what to do, so Paja
+/// Desk can show more than a held-back item.
+#[cfg(unix)]
+#[test]
+fn a_pool_records_why_a_lane_failed_and_its_status_says_what_to_do() {
+    let f = pool_factory(false);
+    // GitHub refuses the claim comment: the run stops before it builds anything.
+    std::fs::write(f.tmp.path().join("claim-down"), "").unwrap();
+    let pool = start_pool(&f, "1");
+    let failed = || {
+        events_of(&f, "pool.lane")
+            .into_iter()
+            .filter(|e| e["data"]["outcome"] == "error")
+            .collect::<Vec<Value>>()
+    };
+    wait_until(&f, "a lane failed", || !failed().is_empty());
+    let done = &failed()[0]["data"];
+    let error = done["error"].as_str().unwrap_or_default().to_string();
+    assert!(!error.is_empty(), "{done}");
+    let number = done["number"].as_u64().unwrap();
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    let item = status["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["number"] == number)
+        .cloned()
+        .unwrap_or_default();
+    let why = item["why"].as_str().unwrap_or_default();
+    assert!(
+        why.starts_with(&format!("its last run failed: {error}. Fix that"))
+            && why.contains("stop and start the pool"),
+        "{status}"
+    );
+    stop_pool(&f, pool);
 }
 
 #[cfg(unix)]

@@ -29,11 +29,13 @@ pub mod plan;
 pub mod pool;
 mod progress;
 pub mod ready;
+mod spec;
 mod triage;
 mod usage;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
+pub use spec::{draft, Draft, EV_DRAFTED};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
 };
@@ -68,7 +70,7 @@ const SQUASH: &str = "--squash";
 const REBASE: &str = "--rebase";
 const MERGE: &str = "--merge";
 /// The roles `.paja/models` may name, besides `fallback`.
-pub const ROLES: [&str; 9] = [
+pub const ROLES: [&str; 10] = [
     "build",
     "fix",
     "review",
@@ -78,6 +80,7 @@ pub const ROLES: [&str; 9] = [
     "plan",
     "init",
     "arbiter",
+    "spec",
 ];
 /// The effort levels Claude Code takes.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -161,8 +164,9 @@ pub enum RunReport {
         rounds: u32,
         resets_at: Option<u64>,
     },
-    /// A recorded usage limit hasn't reset yet, so nothing was claimed or resumed.
-    Paused { resets_at: u64 },
+    /// A recorded usage limit hasn't reset yet, or a usage window is used up to its share, so
+    /// nothing was claimed or resumed. `why` names the window, for the person.
+    Paused { resets_at: u64, why: String },
 }
 
 /// The run reached a step boundary after the person pressed Ctrl-C.
@@ -707,7 +711,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
              at {}",
             format_utc(resets_at)
         ));
-        return Ok(RunReport::Paused { resets_at });
+        return Ok(RunReport::Paused { resets_at, why });
     }
     let repo = std::path::absolute(opts.repo)?;
     if !repo.is_dir() {
@@ -825,7 +829,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                     "{why}, so no new item was started; `paja run` can run again at {}",
                     format_utc(resets_at)
                 ));
-                return Ok(RunReport::Paused { resets_at });
+                return Ok(RunReport::Paused { resets_at, why });
             }
         }
         if let Some(number) = opts.item {
