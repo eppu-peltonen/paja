@@ -5,10 +5,26 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.4.0
+
 - Models per repository: Paja Desk's Settings has **Models for** the chosen repository, and `paja settings model
   <role> <model> [--effort <effort>]` (`--reset`; `paja settings models` lists them; MCP tools `models` and
-  `models_set`) chooses the model an agent role runs on there, over its line in `.paja/models`. The choices are kept in
-  Paja's home, out of reach of the change under review, and the Kaava line marks a role chosen this way `(settings)`.
+  `models_set`) chooses the model an agent role (every role but `init`) runs on there, over its line in
+  `.paja/models`. The choices are kept in Paja's home, out of reach of the change under review, and the Kaava line
+  marks a role chosen this way `(settings)`.
+  In Desk each role's model is picked from a dropdown: the `.paja/models` line (shown with what it gives the role) or
+  one of the models Paja offers.
+- Paja's own `.paja/models` runs the roles that decide on strong models: build, review, review-2 and the arbiter on
+  opus, plan, triage, fix and the re-review on sonnet, and init on haiku. It also states the usage-window
+  shares (`window 90`, `window weekly 95`). `docs/usage.md` and `docs/usage-models.example` describe the lineup.
+- Usage limits: Paja reads the reset time from the rejected usage window Claude Code reports, since current Claude
+  Code's limit message ("resets 3pm") no longer carries it, so a run stopped at a limit waits until the window resets
+  instead of recording no reset time. A reset time Claude Code gives that has already passed counts as none, so a
+  second such stop parks the item; before, every following run retried at once without end.
+- Windows: Paja Desk no longer opens a console window for programs Paja starts (git, `sbx` and the rest), for example
+  when you ask Mestari from the talk box.
+- Mestari starts fewer git processes per step and waits less between steps, so each round spends less time on its own
+  bookkeeping, most noticeably on Windows.
 - `paja doctor` is now `paja run --check`: Mestari asks each part whether a run can start, starting nothing. Every check
   names its part (`Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, the JSON's new `part`) and the report lists them part
   by part. `paja doctor` still works as the old name. The MCP tool is `run_check` (`doctor` still answers, for older
@@ -40,7 +56,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   repository.
 - GitGuard also lists git's configuration files and includes from the main checkout, so an include that is active only
   there (`includeIf.onbranch:main`), the files it includes, and the hooks directory and attributes file it sets are
-  watched too, as are the includes inside an included file whose condition holds nowhere yet.
+  watched too, as are the includes inside an included file whose condition holds nowhere yet. A `core.hooksPath` or
+  `core.attributesFile` that git can't expand (`~nosuchuser/x`) now stops the run, as such an include already did.
 - `evals/grep-ignores.py` checks, with real Claude Code, that its `Grep` skips what git ignores and reads
   `RIPGREP_CONFIG_PATH`, which the deny-list hook's Grep skip relies on.
 
