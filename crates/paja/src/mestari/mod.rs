@@ -163,8 +163,9 @@ pub enum RunReport {
         rounds: u32,
         resets_at: Option<u64>,
     },
-    /// A recorded usage limit hasn't reset yet, so nothing was claimed or resumed.
-    Paused { resets_at: u64 },
+    /// A recorded usage limit hasn't reset yet, or a usage window is used up to its share, so
+    /// nothing was claimed or resumed. `why` names the window, for the person.
+    Paused { resets_at: u64, why: String },
 }
 
 /// The run reached a step boundary after the person pressed Ctrl-C.
@@ -709,7 +710,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
              at {}",
             format_utc(resets_at)
         ));
-        return Ok(RunReport::Paused { resets_at });
+        return Ok(RunReport::Paused { resets_at, why });
     }
     let repo = std::path::absolute(opts.repo)?;
     if !repo.is_dir() {
@@ -827,7 +828,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                     "{why}, so no new item was started; `paja run` can run again at {}",
                     format_utc(resets_at)
                 ));
-                return Ok(RunReport::Paused { resets_at });
+                return Ok(RunReport::Paused { resets_at, why });
             }
         }
         if let Some(number) = opts.item {

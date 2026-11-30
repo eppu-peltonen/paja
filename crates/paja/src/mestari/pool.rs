@@ -300,7 +300,7 @@ impl Pool<'_> {
                 let target = target_lanes(&events, self.name).unwrap_or(self.opts.lanes);
                 let free = (target as usize).saturating_sub(self.lanes.len());
                 // The usage window is the account's: until it resets, no lane or planner starts.
-                let pause = super::usage_pause_why(&events, crate::events::now_ms());
+                let pause = pause_why(&events, self.name, crate::events::now_ms());
                 let paused = pause.as_ref().map(|(ms, _)| *ms);
                 if let (Some((ms, why)), true) = (&pause, said_paused != paused) {
                     progress(&format!(
@@ -634,6 +634,12 @@ impl Pool<'_> {
         }
         let mut done = record_lane_data(self.name, n, lane.number, "done", None);
         done["outcome"] = json!(outcome);
+        // A run that found a usage window used up to its share started nothing and recorded
+        // nothing: the pool keeps its hold, so it doesn't admit the item again every tick.
+        if outcome == "paused" {
+            done["resets_at"] = report["resets_at"].clone();
+            done["why"] = report["why"].clone();
+        }
         record(self.home, EV_POOL_LANE, done)?;
         if let Some(fields) = report.as_object_mut() {
             fields.insert("lane".to_string(), json!(n));
@@ -1378,6 +1384,59 @@ pub struct PoolStatus {
     pub merging: Vec<u64>,
     /// Ahjo: the repository's environments Paja made (work, plan and triage), oldest first.
     pub envs: Vec<PoolEnv>,
+    /// Why a pool starts nothing now and until when: a usage window is used up to its share, or
+    /// Claude Code's own limit was hit. None while nothing holds the queue back.
+    pub paused: Option<PoolPause>,
+}
+
+/// A usage window holds a pool back: no lane or planner starts until `until_ms`.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct PoolPause {
+    /// When the window resets, in milliseconds since the Unix epoch.
+    pub until_ms: u64,
+    /// What holds it, for the person: `the weekly usage window is 97% used (...)`.
+    pub why: String,
+}
+
+/// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
+/// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
+/// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
+/// repository ended otherwise or the person changed the session or weekly limit since that lane
+/// started. Like a recorded hold, it holds back an item left active too.
+pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
+    if let Some(pause) = super::usage_pause_why(events, now_ms) {
+        return Some(pause);
+    }
+    let changed = crate::settings::limits_changed_at(events);
+    let last = events
+        .iter()
+        .rev()
+        .find(|e| e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["stage"] == "done")?;
+    if last.data["outcome"] != "paused" {
+        return None;
+    }
+    // The lane's run read the settings once it started, so a change since its `starting` event
+    // may not be the one it judged by: that change releases the hold too.
+    let started = events
+        .iter()
+        .rev()
+        .filter(|e| e.seq < last.seq)
+        .find(|e| {
+            e.kind == EV_POOL_LANE
+                && e.data["repo"] == repo
+                && e.data["lane"] == last.data["lane"]
+                && e.data["number"] == last.data["number"]
+                && e.data["stage"] == "starting"
+        })
+        .map_or(last.seq, |e| e.seq);
+    if changed.is_some_and(|seq| seq > started) {
+        return None;
+    }
+    let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
+    let why = last.data["why"]
+        .as_str()
+        .unwrap_or("a usage window is used up to the share Paja stops at");
+    Some((until, why.to_string()))
 }
 
 /// One of the repository's Ahjo environments, as Paja Desk's factory strip shows it.
@@ -1607,6 +1666,8 @@ enum Why {
     LaneErrored,
     /// Nothing but a busy pool: it is ready.
     NoFreeLane,
+    /// The pool starts nothing until a usage window resets at this time.
+    Paused(u64),
 }
 
 impl std::fmt::Display for Why {
@@ -1628,6 +1689,11 @@ impl std::fmt::Display for Why {
                  and may have waited for a free lane since",
             ),
             Why::NoFreeLane => f.write_str("no free lane"),
+            Why::Paused(until) => write!(
+                f,
+                "paused until a usage window resets at {}",
+                super::format_utc(*until)
+            ),
         }
     }
 }
@@ -1873,6 +1939,7 @@ pub fn from_events(
             .is_some_and(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
     };
     let admitted: Vec<u64> = lanes.iter().map(|lane| lane.number).collect();
+    let paused = pause_why(events, repo, now_ms).map(|(until_ms, why)| PoolPause { until_ms, why });
     let (landing, merging) = land_turns(events, repo, &lanes, &begun);
     let why_waiting = |item: &WorkItem| {
         if !item.waiting_on.is_empty() {
@@ -1881,6 +1948,8 @@ pub fn from_events(
             Why::HeldBy(runner.to_string())
         } else if !running {
             Why::NoPool
+        } else if let Some(pause) = &paused {
+            Why::Paused(pause.until_ms)
         } else if let Some((other, why)) = plans
             .get(&item.number)
             .and_then(|plan| blocked_by(plan, &lane_plans))
@@ -2021,6 +2090,7 @@ pub fn from_events(
         landing,
         merging,
         envs: Vec::new(),
+        paused,
     }
 }
 
@@ -2042,6 +2112,13 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
             status.landed_since_start,
             status.ready,
             status.held
+        ));
+    }
+    if let Some(pause) = status.paused.as_ref().filter(|_| status.state == "running") {
+        out.push(format!(
+            "paused until {}: {}",
+            super::format_utc(pause.until_ms),
+            pause.why
         ));
     }
     if !status.lanes.is_empty() {
@@ -2792,6 +2869,64 @@ mod tests {
         let text = describe(&status, 67_000);
         assert!(text.contains("running, 1 busy of 3 lanes"), "{text}");
         assert!(text.contains("1m00s"), "{text}");
+    }
+
+    #[test]
+    fn a_lane_paused_by_a_used_up_window_holds_the_pool_until_it_resets() {
+        let why = "the weekly usage window is 97% used (Paja stops at 95%)";
+        let paused = |seq: u64, repo: &str| {
+            let mut done = record_lane_data(repo, 1, 5, "done", None);
+            done["outcome"] = json!("paused");
+            done["resets_at"] = json!(90_000);
+            done["why"] = json!(why);
+            event(seq, EV_POOL_LANE, done)
+        };
+        let mut events = vec![
+            event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 1})),
+            lane(2, 1, 5, "starting", None),
+            paused(3, "acme/app"),
+        ];
+        let held = pause_why(&events, "acme/app", 50_000);
+        assert_eq!(held, Some((90_000, why.to_string())));
+        // Another repository's pool, and the time after the reset, aren't held.
+        assert_eq!(pause_why(&events, "acme/other", 50_000), None);
+        assert_eq!(pause_why(&events, "acme/app", 90_000), None);
+        // The status says so, and its queued items wait for the reset, not for a lane.
+        let status = from_events(&events, "acme/app", true, &[item(5, &[])], 50_000);
+        let pause = status.paused.clone().expect("paused");
+        assert_eq!((pause.until_ms, pause.why.as_str()), (90_000, why));
+        assert!(
+            status.waiting[0]
+                .why
+                .starts_with("paused until a usage window resets at "),
+            "{}",
+            status.waiting[0].why
+        );
+        assert_eq!(status.ready, 0);
+        assert!(describe(&status, 50_000).contains("paused until "));
+        // Changing the weekly limit releases the hold: the next run judges the new share.
+        events.push(event(
+            4,
+            crate::settings::EV_SET,
+            json!({"key": "weekly-limit", "value": 99}),
+        ));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // So does a change made while the lane's run was starting, before it ended paused.
+        events.truncate(2);
+        events.push(event(
+            3,
+            crate::settings::EV_SET,
+            json!({"key": "weekly-limit", "value": 99}),
+        ));
+        events.push(paused(4, "acme/app"));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // A lane that ends otherwise later releases it too.
+        events.truncate(2);
+        events.push(paused(3, "acme/app"));
+        let mut landed = record_lane_data("acme/app", 1, 6, "done", None);
+        landed["outcome"] = json!("landed");
+        events.push(event(5, EV_POOL_LANE, landed));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
     }
 
     #[test]

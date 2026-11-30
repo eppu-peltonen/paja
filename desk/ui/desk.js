@@ -187,8 +187,15 @@ function renderBar() {
   if (ui.repo && pick.value !== ui.repo) pick.value = ui.repo;
 
   const running = status?.state === "running";
-  byId("state-dot").className = running ? "dot running" : "dot";
-  byId("state-word").textContent = running ? "running" : "stopped";
+  // A usage window that is used up holds the pool back until it resets: said in the bar and on
+  // a line under it, so a pool that starts nothing doesn't look stuck.
+  const paused = running && status?.paused ? status.paused : null;
+  byId("state-dot").className = paused ? "dot paused" : running ? "dot running" : "dot";
+  byId("state-word").textContent = paused ? "paused" : running ? "running" : "stopped";
+  const pauseNote = byId("paused");
+  const pauseText = V.pauseLine(paused, Date.now(), paused ? new Date(paused.until_ms).toLocaleString() : "");
+  pauseNote.textContent = pauseText;
+  pauseNote.hidden = !pauseText;
   const up = byId("fig-up");
   if (running && status.started_ms != null) {
     up.dataset.since = String(status.started_ms);
@@ -891,7 +898,7 @@ byId("file-draft").addEventListener("click", async () => {
   }));
   for (const id of locked) byId(id).disabled = false;
   drafting = false;
-  if (!drafted.error && byId("file-repo").value !== repo) {
+  if (drafted && !drafted.error && byId("file-repo").value !== repo) {
     drafted.error = `the spec was written for ${repo}, and the form now names ${byId("file-repo").value}; pick ${repo} and press Write spec again`;
   }
   if (drafted && drafted.error) {

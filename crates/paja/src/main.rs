@@ -755,7 +755,7 @@ fn run(cli: &Cli) -> Result<()> {
                         let report = pass.report;
                         idle = matches!(report, mestari::RunReport::Idle);
                         reset = match &report {
-                            mestari::RunReport::Paused { resets_at } => Some(*resets_at),
+                            mestari::RunReport::Paused { resets_at, .. } => Some(*resets_at),
                             mestari::RunReport::UsageLimit { resets_at, .. } => *resets_at,
                             _ => None,
                         };
@@ -1231,7 +1231,7 @@ fn describe_run(report: &mestari::RunReport) -> String {
             ),
             None => format!("usage limit; #{number} resumes on the next `paja run`"),
         },
-        mestari::RunReport::Paused { resets_at } => format!(
+        mestari::RunReport::Paused { resets_at, .. } => format!(
             "a usage window hasn't reset; `paja run` can run again at {}",
             mestari::format_utc(*resets_at)
         ),

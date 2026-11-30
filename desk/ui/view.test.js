@@ -376,3 +376,12 @@ test("a drafted spec is written again from the words it quotes, as edited", () =
   assert.equal(v.askedFor("just words"), null);
   assert.equal(v.askedFor("X\nAsked for as:\n\n>  \n"), null);
 });
+
+test("a paused pool says until when and why", () => {
+  assert.equal(v.pauseLine(null, 0, "x"), "");
+  const paused = { until_ms: 3900000, why: "the weekly usage window is 97% used (Paja stops at 95%)" };
+  assert.equal(
+    v.pauseLine(paused, 0, "Wed 23:00"),
+    "Paused until Wed 23:00 (in 1h 5m), nothing new starts: the weekly usage window is 97% used (Paja stops at 95%).",
+  );
+});

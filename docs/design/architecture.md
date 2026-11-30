@@ -518,6 +518,17 @@ which releases it (see [Settings](#settings)); a hold with `window_rejected` (or
 hours of the step is judged on the session share even when it is a weekly window near its reset; such a hold lasts at
 most those five hours.
 
+A pass that finds a window used up to its share before it claims anything records nothing (no round), so a pool's lane
+that ends `paused` can't be told apart from a free queue by the log alone. The pool therefore copies the pass's
+`resets_at` and `why` onto that lane's `pool.lane` done event (`outcome: "paused"`), and starts no lane or planner while
+the repository's latest finished lane is such a pause and its reset is ahead, just as for a recorded hold; an item left
+active waits too, since its next build would be held by the same window. A change of the `session-limit` or
+`weekly-limit` setting made after that lane started releases it (a changed `window` line in `.paja/models` doesn't, as
+for a recorded hold), and so does a later lane of the repository that ended otherwise. `paja pool status` (and MCP's
+`pool_status`) carries the pause as `paused: {until_ms, why}`, null while nothing holds the pool back, and its queued
+items wait with "paused until a usage window resets at …"; Paja Desk shows the pool as paused and the line under its bar
+says until when and why.
+
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
 the failed result and the round with the verdict `usage_limit`, adding `resets_at` (milliseconds since the epoch) when
@@ -539,8 +550,9 @@ local paths and session id are replaced. Mestari keeps the environment, so the b
 leaves the item active: the run reports `usage_limit` and the next `paja run` resumes the item in the round that was cut
 off, like after Ctrl-C. A limit hit by the arbiter, triage or the planner is not recorded this way. Before a recorded
 `resets_at` (the window is the account's, so any item's counts) `paja run` claims and resumes nothing: it reports
-`paused` with `resets_at` and says on stderr when it can run again, and `paja run --every` waits until then instead of
-polling the queue; `paja run --workers` likewise starts no lane and no planner until then. When no reset time is known
+`paused` with `resets_at` and `why` (the window that holds it, or Claude Code's own limit) and says on stderr when it
+can run again, and `paja run --every` waits until then instead of polling the queue; `paja run --workers` likewise
+starts no lane and no planner until then. When no reset time is known
 the next run may try again, but a second stop in a row without one parks the item with a question to wait until the
 window resets, so a broken sign-in or account can't loop. The parked item keeps its environment, so the builder's
 uncommitted edits survive the question; nothing removes it when the issue is closed instead of answered, so `paja run
@@ -1106,8 +1118,7 @@ answer on the issue), and "New work" takes a repository, a title and a body, off
 writes it again from the words quoted under its "Asked for as:", and the form is held while Claude writes), shows them
 for approval, then calls `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds
 the repository: the newest checkout Paja synced in or made an environment from for it that `gh` still names as that
-repository
-(`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
+repository (`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
 events, each folder once in its newest spelling; each sync records `work.checkout` with its checkout's top level, the nearest folder holding `.git` (its path's `..` parts folded first), when it
 is another folder than the last one, and skips a path that isn't UTF-8; Desk asks `gh` about the newest three at most), else the directory Desk
 started in when it is a checkout of that repository, else an error that says where to start. The repository list
