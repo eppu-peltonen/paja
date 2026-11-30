@@ -329,10 +329,15 @@ test("model rows show the choice and what the repository's file gives each role"
   assert.deepEqual(rows.map((r) => [r.role, r.model, r.effort, r.file]), [
     ["build", "", "", "opus"],
     ["review", "fable", "high", "opus"],
-    ["arbiter", "", "", "opus (as review)"],
+    // The arbiter with no line of its own runs on review's model, as chosen here.
+    ["arbiter", "", "", "fable (as review)"],
     ["plan", "", "", "the account's default"],
   ]);
   assert.deepEqual(v.modelRows(null, null), []);
+  // Without Kaava, Desk doesn't guess what the file says.
+  assert.equal(v.modelRows(MODELS, null)[0].file, "unknown (Kaava couldn't be read)");
+  const noReviewChoice = { ...MODELS, roles: MODELS.roles.map((r) => (r.role === "review" ? { ...r, model: null } : r)) };
+  assert.equal(v.modelRows(noReviewChoice, KAAVA)[2].file, "opus (as review)");
 });
 
 test("Save sends only the model rows that changed, and an emptied one goes back to the file", () => {
@@ -344,4 +349,5 @@ test("Save sends only the model rows that changed, and an emptied one goes back 
     { role: "review", model: null, effort: null },
     { role: "plan", model: "sonnet", effort: "max" },
   ]);
+  assert.deepEqual(v.effortsWithoutModel({ build: { model: "", effort: "high" }, plan: { model: "opus", effort: "high" } }), ["build"]);
 });

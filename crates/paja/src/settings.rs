@@ -508,7 +508,12 @@ pub fn set_model(
     effort: Option<&str>,
 ) -> Result<ModelsReport> {
     let repo = repo.trim();
-    if repo.split('/').filter(|part| !part.is_empty()).count() != 2 {
+    let parts: Vec<&str> = repo.split('/').collect();
+    if parts.len() != 2
+        || parts
+            .iter()
+            .any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
+    {
         bail!("`{repo}` is not a repository name; name it as owner/name, as `paja work list` shows it");
     }
     let Some(role) = MODEL_ROLES.iter().find(|r| **r == role.trim()) else {
@@ -621,6 +626,15 @@ mod tests {
     }
 
     #[test]
+    fn every_models_role_but_init_can_be_chosen() {
+        let roles: Vec<&str> = crate::mestari::ROLES
+            .into_iter()
+            .filter(|r| *r != "init")
+            .collect();
+        assert_eq!(roles, MODEL_ROLES);
+    }
+
+    #[test]
     fn a_model_choice_is_checked_before_it_is_recorded() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
@@ -661,6 +675,12 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(err.contains(says), "{role} {model:?} {effort:?}: {err}");
+        }
+        for repo in ["a//b", "acme/my app", "/acme"] {
+            assert!(
+                set_model(&home, repo, "build", Some("opus"), None).is_err(),
+                "{repo}"
+            );
         }
         assert!(home.events().read_all().unwrap().is_empty());
         let set = set_model(&home, "acme/app", " plan ", Some(" fable "), Some("max")).unwrap();

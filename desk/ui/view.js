@@ -380,23 +380,33 @@ function settingsChanges(report, entered) {
 }
 
 // The Settings dialog's model rows for one repository, from `paja --json settings models` and
-// that repository's Kaava (`kaava`, for what `.paja/models` says): one per role, each `{ role,
-// about, model, effort, file }`. `model` and `effort` are what is chosen ("" when the role
-// follows the file); `file` says what the file gives it: its model, or for an arbiter with no
-// line the review's, else the account's default.
+// that repository's Kaava (`kaava`, for what `.paja/models` says; null when it couldn't be
+// read): one per role, each `{ role, about, model, effort, file }`. `model` and `effort` are what
+// is chosen ("" when the role follows the file); `file` says what the role runs on with nothing
+// chosen: the file's model, or for an arbiter with no line the review's (as chosen here, else
+// the file's), else the account's default.
 function modelRows(models, kaava) {
   const fileModel = (role) => (kaava?.roles || []).find((r) => r.role === role)?.file_model || null;
+  const chosen = (role) => (models?.roles || []).find((r) => r.role === role)?.model || null;
   return (models?.roles || []).map((r) => {
-    let file = fileModel(r.role);
-    if (!file && r.role === "arbiter" && fileModel("review")) file = `${fileModel("review")} (as review)`;
+    let file = kaava ? fileModel(r.role) || "the account's default" : "unknown (Kaava couldn't be read)";
+    const review = chosen("review") || fileModel("review");
+    if (kaava && !fileModel(r.role) && r.role === "arbiter" && review) file = `${review} (as review)`;
     return {
       role: r.role,
       about: r.about || "",
       model: settingText(r.model),
       effort: settingText(r.effort),
-      file: file || "the account's default",
+      file,
     };
   });
+}
+
+// The roles whose row names an effort but no model, which Paja refuses: an effort needs a model.
+function effortsWithoutModel(entered) {
+  return Object.entries(entered || {})
+    .filter(([, e]) => !String(e.model ?? "").trim() && String(e.effort ?? "").trim())
+    .map(([role]) => role);
 }
 
 // What Save sends for the model rows: `{ role, model, effort }` for each row whose entered
@@ -417,7 +427,7 @@ function modelChanges(models, entered) {
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelChanges,
+  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelChanges, effortsWithoutModel,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

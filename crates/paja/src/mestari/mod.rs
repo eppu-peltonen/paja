@@ -758,6 +758,18 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         jono::repo_name(home, &repo)?
     };
     let config = read_config(home, &name, &repo, &base, target)?;
+    if !config.models.chosen_in_settings.is_empty() {
+        progress(&format!(
+            "models chosen in Paja's settings for {name}, over {MODELS_FILE}: {}",
+            config
+                .models
+                .chosen_in_settings
+                .iter()
+                .filter_map(|role| Some(format!("{role} {}", config.models.chosen(role)?.model)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     // A skipped `.paja/models` line is only a warning on stderr, which nobody reads at an
     // unattended runner, so Posti tells of each skipped role once.
     crate::posti::skipped_roles(

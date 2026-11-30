@@ -573,7 +573,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model}], the roles Paja knows that .paja/models names, in file order, the first line of each}."
+        description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model, set_in, file_model}], the roles Paja knows that .paja/models names, in file order (the first line of each), then those only Paja's settings choose a model for; model is what the role runs on, set_in says where it comes from (models: the file, settings: chosen in Paja's settings for this repository) and file_model is the file's model for it, null when the file has no line}."
     )]
     async fn kaava(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();

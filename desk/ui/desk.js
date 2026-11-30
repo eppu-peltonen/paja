@@ -266,7 +266,9 @@ function showHeld() {
 // after a landing, and at most every five minutes otherwise.
 const KAAVA_EVERY_MS = 5 * 60 * 1000;
 const KAAVA_RETRY_MS = 30 * 1000;
-const kaava = { repo: null, landed: null, at: 0, value: null, busy: false };
+// `staleAt`: when something Desk changed (a model chosen in Settings) made the last read stale; a
+// read asked before it doesn't count as fresh.
+const kaava = { repo: null, landed: null, at: 0, value: null, busy: false, staleAt: 0 };
 
 async function refreshKaava() {
   const repo = ui.repo;
@@ -274,11 +276,13 @@ async function refreshKaava() {
   const fresh = kaava.repo === repo && kaava.landed === landed && Date.now() - kaava.at < KAAVA_EVERY_MS;
   if (!repo || fresh || kaava.busy) return;
   kaava.busy = true;
+  const asked = Date.now();
   const value = await invoke("kaava", { repo }).catch((err) => ({ error: String(err) }));
   kaava.busy = false;
   // An error is kept for half a minute, not the full five, so it is asked again soon but not on
-  // every two-second refresh.
-  const at = value?.error ? Date.now() - KAAVA_EVERY_MS + KAAVA_RETRY_MS : Date.now();
+  // every two-second refresh. A read asked before Desk made it stale is shown but read again.
+  let at = value?.error ? Date.now() - KAAVA_EVERY_MS + KAAVA_RETRY_MS : Date.now();
+  if (asked < kaava.staleAt) at = 0;
   Object.assign(kaava, { repo, landed, at, value });
   if (repo === ui.repo) renderKaava();
 }
@@ -1083,6 +1087,11 @@ byId("settings-form").addEventListener("submit", async (event) => {
   for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
     typed[input.dataset.role] = { ...typed[input.dataset.role], [input.dataset.part]: input.value };
   }
+  const noModel = V.effortsWithoutModel(typed);
+  if (noModel.length) {
+    settingsResult(`Not saved: ${noModel.join(", ")} names an effort but no model. Choose the model too, or set the effort back to default.`, true);
+    return;
+  }
   const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, typed) : [];
   if (!changes.length && !modelChanges.length) {
     settingsResult("Nothing changed.", false);
@@ -1109,6 +1118,7 @@ byId("settings-form").addEventListener("submit", async (event) => {
   if (modelChanges.length) {
     // The factory strip's Kaava line names each role's model: read it again.
     kaava.at = 0;
+    kaava.staleAt = Date.now();
     refreshKaava();
     await loadModels();
   }
