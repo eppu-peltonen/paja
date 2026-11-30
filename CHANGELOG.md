@@ -12,7 +12,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   `.paja/models`' `window` lines when set; `check-every`, how often a run Desk keeps going checks for work (default 5
   minutes); `notifications` (`auto`, `desktop` or `off`), so runs Desk starts can show desktop notifications; and
   `push-url`, where notices go for your phone. `PAJA_NOTIFIER` and `PAJA_NOTIFY` still win when set.
-
+- The arbiter can settle up to three escalations on one item, one per new question, instead of only the first. The
+  same question twice, a fourth question, and anything about weakening a check still reach the person.
 - Sandbox: a check whose tests run `git clone` or `git init` from inside the worktree, or run git in a repository they
   made there, works in the Docker sandbox (on Windows, where the git shim is used); the shim used to aim them at the
   worktree's own repository. Checks no longer print git's graft-file hint on every git command, so a failing check's
