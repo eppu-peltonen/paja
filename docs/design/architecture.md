@@ -1099,9 +1099,9 @@ pipe, so a run left going when Desk closes still has somewhere to write; Desk sh
 while `paja run --check` has a failing check, while its own run of the repository is going, while the repository's run
 marker is held (a `paja run` started from a terminal, even one sleeping between items of `--every` or still starting,
 which holds no item's run lock), or while any active item's run lock is held, probing the item locks under the home lock
-as the run view does. Closing the window while Desk's runs are going asks whether to stop them or leave them running; stopping sends each `stop now` and
-waits for them to end before Desk exits, ending a `paja` still going after the same 15 seconds the same way, so none is
-left stuck. The log file holds output only, never state.
+as the run view does. Closing the window while Desk's runs are going asks whether to stop them or leave them running;
+stopping sends each `stop now` and waits for them to end before Desk exits, ending a `paja` still going after the same
+15 seconds the same way, so none is left stuck. The log file holds output only, never state.
 
 The lanes, panel and activity are the repository's pool, read from `pool::status` (lanes with their item, stage, step,
 round, reviewers' verdicts, time in step and on the lane, spend and admitted files; the lane landing and the merging
