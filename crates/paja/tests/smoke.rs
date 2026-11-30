@@ -15331,6 +15331,7 @@ fn a_pool_records_why_a_lane_failed_and_its_status_says_what_to_do() {
 
 /// A log line: a `run.round` of another repository's item whose build saw the weekly window
 /// `used` percent used, resetting at `reset` (ms), recorded `ago_ms` before now.
+#[cfg(unix)]
 fn weekly_round(seq: u64, used: f64, reset: u64, ago_ms: u64) -> Value {
     json!({"v": 1, "seq": seq, "ts_ms": epoch_secs_in(0) * 1000 - ago_ms,
         "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 1,
