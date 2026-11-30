@@ -26,6 +26,15 @@ fleet. Claude Code is also the worker that writes the code, so Paja never reimpl
   it reaches `main`. A separate, skeptical evaluator grades the running app against the spec, and some scenarios stay
   hidden from the builder so tests can't be gamed. Checks stay out of reach of the change they judge: Vasara loads its
   rules and scenarios from `main`, never from the branch, and a fix can't edit the test that proves it.
+- **Open intent, open process.** Open means more than open code: for every change, the intent (the spec issue and
+  its acceptance criteria) and the process (the plan, each agent session, Vasara's checks, the review rounds and their
+  findings, escalations and their answers, failures and reverts) are published next to the code and linked from it, so
+  anyone can see why a change exists and how it was judged, not only what it is. The record is rendered from the event
+  log, redacted of paths and secrets, and goes wherever the code goes, so a private repository keeps it private. This
+  holds for the projects Paja builds and for Paja itself, whose harness (`CLAUDE.md`, `.paja/`, hooks, evals) lives in
+  its repository like any other code. Contributions follow the same line: Paja builds a change more cheaply than a
+  person can review someone else's, so an outside contribution is most useful as an idea, a spec or a harness
+  improvement, and a maintainer's work label turns it into work.
 - **Every failure teaches the harness.** Each revert, escalation or human fix becomes a proposed harness rule or
   check, adopted when the eval suite shows it helps. The harness is tested like code: a suite of real chunks reruns
   whenever a prompt, skill, hook or the model changes, and a change that lowers the pass rate is rejected. On each
