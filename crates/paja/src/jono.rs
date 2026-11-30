@@ -3467,6 +3467,9 @@ mod tests {
         assert!(label_missing(&newer, "factory-claimed"));
         // Another label missing isn't this one.
         assert!(!label_missing(&newer, "factory-needs-answer"));
+        // GitHub's label names ignore case, and so does the match.
+        let cased = anyhow::anyhow!("`gh issue edit` failed: 'Factory-Claimed' not found");
+        assert!(label_missing(&cased, "factory-claimed"));
         let down = anyhow::anyhow!("`gh issue edit` failed: HTTP 502: Bad Gateway");
         assert!(!label_missing(&down, "x"));
         let elsewhere =
