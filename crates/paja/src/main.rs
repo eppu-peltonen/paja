@@ -752,7 +752,11 @@ fn run(cli: &Cli) -> Result<()> {
                 }
                 if let Some(why) = wait {
                     // A wait for a usage window's reset ends early when the person changes a
-                    // usage limit in the settings, which releases a hold Paja made.
+                    // usage limit in the settings, which releases a hold Paja made. The log only
+                    // grows, so it is read again only once its size changed; the size is taken
+                    // first, so a change landing during the read below is still seen.
+                    let log_size = || home.events().size();
+                    let mut size_seen = log_size();
                     let limits_seen = reset.map(|_| {
                         home.events()
                             .read_all()
@@ -760,13 +764,6 @@ fn run(cli: &Cli) -> Result<()> {
                             .unwrap_or_default()
                     });
                     let mut ticks = 0u32;
-                    // The log only grows, so it is read again only once its size changed.
-                    let log_size = || {
-                        std::fs::metadata(home.root().join("events.jsonl"))
-                            .map(|m| m.len())
-                            .unwrap_or_default()
-                    };
-                    let mut size_seen = log_size();
                     let until = match reset {
                         Some(ms) => {
                             let ahead = ms.saturating_sub(paja::events::now_ms());
