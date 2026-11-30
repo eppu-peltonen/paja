@@ -413,8 +413,9 @@ fn contains_words(text: &str, needle: &str) -> bool {
 pub(crate) const MAX_ARBITER_ANSWERS: usize = 3;
 
 /// Why the arbiter's earlier answers on this item rule out another: it answers each question at
-/// most once, so the same escalation can't loop through it, and at most
-/// [`MAX_ARBITER_ANSWERS`] times in all.
+/// most once, word for word, which stops a repeat of Paja's own fixed-text escalations (a second
+/// turn limit, CI that never reports); a question an agent rewords gets a new answer, so
+/// [`MAX_ARBITER_ANSWERS`] in all is what bounds that.
 fn past_answers_rule(answers: &[jono::Answer], question: &str) -> Option<String> {
     let mine: Vec<_> = answers.iter().filter(|a| a.by_arbiter()).collect();
     if mine

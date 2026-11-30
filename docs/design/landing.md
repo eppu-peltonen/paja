@@ -105,12 +105,13 @@ returns `answer` or `escalate`.
   status changes; Paja Desk shows the four parts with a Choose button per option, which sends that option as the
   answer, and the raw question one click away.
 - **Always escalated, enforced in code:** an answer is overruled to `escalate` when the arbiter already answered the
-  same question on this item (word for word, ignoring surrounding white space, so the same escalation can't loop), when
-  it already gave the item three answers (so an item that keeps escalating with new questions reaches the person; a
-  person's answers count toward neither limit), when the change touches `.paja/checks`, `.paja/high-risk`,
-  `.paja/models`, `.paja/commands`, the deny-list hook or anything under `.github/workflows/`, or when the escalation or
-  the answer may weaken a check. The arbiter's own `weakens_a_check` flag is the main defence against that, and an
-  answer stands only when it gives it as `false`. Word and path rules back it up:
+  same question on this item (word for word, ignoring surrounding white space: this stops a repeat of Paja's own
+  escalations, such as a second turn limit or CI that never reports; a reviewer or builder that rewords its question
+  gets a new answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an
+  item that keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when
+  the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or anything
+  under `.github/workflows/`, or when the escalation or the answer may weaken a check. The arbiter's own
+  `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`. Word and path rules back it up:
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
     and the summaries are written by reviewers, who are asked whether a change weakens a check, so one kind of

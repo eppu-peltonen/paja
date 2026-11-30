@@ -7767,7 +7767,7 @@ fn the_arbiter_is_overruled_when_its_answer_names_weakening_even_to_deny_it() {
 }
 
 #[test]
-fn the_arbiter_answers_an_item_only_once() {
+fn the_arbiter_answers_the_same_question_only_once() {
     let f = Factory::new("true\n", "escalate");
     arbiter_says(
         &f,
