@@ -1,5 +1,8 @@
 //! Paja core. See the repository README for what each part is.
 
+// Tests start programs directly; the core makes them with `platform::command` (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 pub mod ahjo;
 pub mod events;
 pub mod home;

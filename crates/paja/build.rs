@@ -1,6 +1,9 @@
 //! Records the commit `paja` is built from, for `paja --version`: `PAJA_COMMIT` when the
 //! release workflow sets it, else what git says about this checkout, else `unknown`.
 
+// Runs at build time, never in Desk's process (clippy.toml).
+#![allow(clippy::disallowed_methods)]
+
 use std::path::Path;
 use std::process::Command;
 

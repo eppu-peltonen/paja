@@ -744,7 +744,7 @@ pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
     let gh = jono::gh_program();
     let args = ["pr", "checks", pr, "--watch", "--fail-fast"];
     loop {
-        let mut cmd = Command::new(&gh);
+        let mut cmd = crate::platform::command(&gh);
         cmd.env("GH_PROMPT_DISABLED", "1")
             .current_dir(repo)
             .args(args)

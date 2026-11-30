@@ -203,13 +203,13 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     }
     // gh
     let gh = jono::gh_program();
-    match run(Command::new(&gh).arg("--version")) {
+    match run(crate::platform::command(&gh).arg("--version")) {
         Ok(out) if out.status.success() => {
             checks.push(ok(
                 GH,
                 text(&out).lines().next().unwrap_or("gh").to_string(),
             ));
-            match run(Command::new(&gh).args(["auth", "status"])) {
+            match run(crate::platform::command(&gh).args(["auth", "status"])) {
                 Ok(out) if out.status.success() => checks.push(ok(GH_SIGN_IN, "signed in")),
                 Ok(out) => checks.push(failed(
                     GH_SIGN_IN,
@@ -233,10 +233,10 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     let claude = std::env::var("PAJA_CLAUDE").unwrap_or_else(|_| "claude".to_string());
     // Whether the account has a usage window, from `claude auth status`; assumed until it says.
     let mut windowed = true;
-    match run(Command::new(&claude).arg("--version")) {
+    match run(crate::platform::command(&claude).arg("--version")) {
         Ok(out) if out.status.success() => {
             checks.push(claude_version(&claude, text(&out)));
-            match run(Command::new(&claude).args(["auth", "status"])) {
+            match run(crate::platform::command(&claude).args(["auth", "status"])) {
                 Ok(out) if out.status.success() => {
                     windowed = has_window(&String::from_utf8_lossy(&out.stdout));
                     checks.push(ok(CLAUDE_SIGN_IN, "signed in"));
@@ -525,7 +525,7 @@ fn older(a: &[u64], b: &[u64]) -> bool {
 fn latest_version() -> std::result::Result<Vec<u64>, String> {
     let source = std::env::var(LATEST_VAR).unwrap_or_else(|_| LATEST_URL.to_string());
     let body = if source.starts_with("http://") || source.starts_with("https://") {
-        let out = run(Command::new("curl").args([
+        let out = run(crate::platform::command("curl").args([
             "-fsS",
             "--connect-timeout",
             "3",
@@ -620,15 +620,17 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     // gh's view of the repository.
     let gh = jono::gh_program();
     let gh_in_repo = |args: &[&str]| {
-        run(Command::new(&gh).current_dir(proof.path()).args(args))
-            .and_then(|out| {
-                if out.status.success() {
-                    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-                } else {
-                    Err(text(&out))
-                }
-            })
-            .map_err(|err| format!("`{gh} {}` failed: {err}", args.join(" ")))
+        run(crate::platform::command(&gh)
+            .current_dir(proof.path())
+            .args(args))
+        .and_then(|out| {
+            if out.status.success() {
+                Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+            } else {
+                Err(text(&out))
+            }
+        })
+        .map_err(|err| format!("`{gh} {}` failed: {err}", args.join(" ")))
     };
     let access = GH_ACCESS;
     match gh_in_repo(&["repo", "view", "--json", "viewerPermission"]) {
@@ -855,7 +857,7 @@ fn sandbox(checks: &mut Vec<Check>) {
                 )),
             }
         }
-        (Some(program), _) => match run(Command::new(program).arg("version")) {
+        (Some(program), _) => match run(crate::platform::command(program).arg("version")) {
             Ok(out) if out.status.success() => checks.push(ok(SANDBOX, said)),
             // It started but failed: a broken or wrong `sbx` must not look set up.
             Ok(out) => checks.push(failed(

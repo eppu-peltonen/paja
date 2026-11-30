@@ -609,7 +609,7 @@ pub fn probe_within(program: &str, limit: std::time::Duration) -> std::result::R
                 limit.as_secs()
             ));
         }
-        let mut cmd = Command::new(program);
+        let mut cmd = crate::platform::command(program);
         cmd.arg(step);
         let out =
             crate::platform::output_within(crate::platform::own_process_group(&mut cmd), left);
@@ -666,7 +666,7 @@ pub fn start(choice: &Choice, mounts: &[PathBuf], setup: Option<&str>) -> Result
         name: sandbox_name(),
     };
     if sbx.exec_ok("true").is_err() {
-        let mut create = Command::new(&sbx.program);
+        let mut create = crate::platform::command(&sbx.program);
         create
             .args(["create", "--name", &sbx.name, "claude"])
             .args(mounts);
@@ -813,7 +813,7 @@ pub fn keep_stdin(cmd: &mut Command) {
     if args.first().map(|a| a == "exec") != Some(true) {
         return;
     }
-    let mut kept = Command::new(cmd.get_program());
+    let mut kept = crate::platform::command(cmd.get_program());
     kept.arg("exec").arg("-i").args(&args[1..]);
     for (key, value) in cmd.get_envs() {
         match value {
@@ -869,7 +869,7 @@ impl Sbx {
         env: &[(String, String)],
         argv: &[String],
     ) -> Result<Command> {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::platform::command(&self.program);
         let root = in_sandbox_path(dir)?;
         cmd.arg("exec").arg("-w").arg(&root);
         for (key, value) in env {
@@ -987,7 +987,7 @@ impl Sbx {
         user: Option<&str>,
         script: &str,
     ) -> Result<std::process::Output> {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::platform::command(&self.program);
         cmd.arg("exec")
             .arg("-w")
             .arg(in_sandbox_path(dir.unwrap_or(Path::new("/")))?);
