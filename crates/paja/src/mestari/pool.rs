@@ -400,6 +400,9 @@ impl Pool<'_> {
         for number in &retry {
             plans.remove(number);
         }
+        // A waiting item an earlier run left on its branch holds that branch's files too, as it
+        // will once it runs.
+        let plans = waiting_now(&events, self.name, &plans);
         let queue: Vec<u64> = next
             .iter()
             .map(|item| item.number)
@@ -1121,6 +1124,13 @@ fn lanes_now<'p>(
             (plan.number, plan)
         })
         .collect()
+}
+
+/// The waiting items' plans, each widened as [`lanes_now`] widens a lane's by its item's latest
+/// `run.changed`: an item an earlier run left active resumes on its branch, whose files it then
+/// edits beside whatever its plan names.
+fn waiting_now(events: &[Event], repo: &str, plans: &BTreeMap<u64, Plan>) -> BTreeMap<u64, Plan> {
+    lanes_now(events, repo, plans.values().map(|plan| (u64::MAX, plan)))
 }
 
 /// Judge each plan's `high_risk` again by main's `.paja/high-risk` now, since one made before
@@ -1977,6 +1987,7 @@ pub fn from_events(
     if let Some(high_risk) = &high_risk_read(events, repo) {
         judge_again(&mut plans, high_risk);
     }
+    let plans = waiting_now(events, repo, &plans);
     let planning = |number: u64| {
         events
             .iter()
@@ -2632,6 +2643,16 @@ mod tests {
         assert!(blocked_by(&plan(8, &["y.rs", "older.rs"], "plan"), &[&now[&5]]).is_none());
         assert!(blocked_by(&plan(8, &["old.rs"], "plan"), &[&now[&5]]).is_some());
         assert!(blocked_by(&plan(8, &["y.rs"], "plan"), &running).is_some());
+        // A waiting item holds its latest earlier change's files too, so it waits for a lane
+        // editing one of them, as that lane would have kept it out had it run first.
+        let waiting = BTreeMap::from([(5, plan(5, &["z.rs"], "plan"))]);
+        let waiting = waiting_now(&events, "acme/app", &waiting);
+        assert_eq!(waiting[&5].paths, ["z.rs", "src/c.rs"]);
+        let lane = plan(9, &["src/c.rs"], "plan");
+        assert_eq!(
+            blocked_by(&waiting[&5], &[&lane]),
+            Some((9, "src/c.rs".into()))
+        );
     }
 
     #[test]

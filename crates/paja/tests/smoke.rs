@@ -15608,6 +15608,12 @@ fn a_pool_reads_the_high_risk_list_again_after_a_sync() {
     wait_until(&f, "Alpha and Beta building", || {
         holding(&f, "Alpha") && holding(&f, "Beta")
     });
+    // Gamma is planned ahead before the list changes, so its plan says low risk.
+    wait_until(&f, "Gamma planned ahead", || {
+        events_of(&f, "pool.planned")
+            .iter()
+            .any(|e| e["data"]["number"] == 7 && e["data"]["high_risk"] == false)
+    });
     f.on_main(".paja/high-risk", "Gamma.txt\n");
     release(&f, "Beta");
     wait_until(&f, "Gamma taking Beta's lane", || holding(&f, "Gamma"));

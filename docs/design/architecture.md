@@ -207,8 +207,8 @@ lands and how hard it is judged: `mod.rs` (the round loop, main's configuration,
 verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
 escalation), `triage.rs` (`paja triage`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
-planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch
-and whether it is high risk, which the pool admits it by). Outside the module, `init/generate.rs` (the programs a
+planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
+which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) is high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test walks every source file and fails on one that is
@@ -352,18 +352,19 @@ so does a reopened item whose text is unchanged; a failed plan, or an older rele
 for the pool run that made it, and until its item's text changes. The pool judges each waiting plan's `high_risk` (which
 `pool.admitted` records) again by main's `.paja/high-risk` as it reads it at its start and after each sync, from the
 commit of main's tip that sync fetched (the commit, not a ref that could have moved since), keeping the list read last,
-or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list changed
-admits by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk` (`repo`,
+or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list changed is
+recorded by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk` (`repo`,
 `base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool does. Two
 plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`). Being high risk (a path under
 `.paja/high-risk`, or a directory holding one) doesn't make two plans overlap: two high-risk items that touch different
 files run side by side, since each is reviewed on its own and the land turn re-runs Vasara's checks on each on the
 latest main; no reviewer reads the two together, which is the price of running them at once. A running lane also holds
 the files its change has touched: every path a `run.changed` of its item since the lane started names, and the latest
-one from before it, since a resumed item keeps its branch. A round records `run.changed` once its checks pass, so a file
-the change edits beyond its plan is held from then on, not before. So an item whose plan names a file a lane went on to
-edit waits for that lane (`overlaps #5: src/b.rs`), in the pool and in `paja pool status`, whose lane `paths` include
-those files. A plan that failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an
+one from before it, since a resumed item keeps its branch; a waiting item likewise holds its latest `run.changed`'s
+files, so it waits for a lane editing one of them. A round records `run.changed` once its checks pass, so a file the
+change edits beyond its plan is held from then on, not before. So an item whose plan names a file a lane went on to edit
+waits for that lane (`overlaps #5: src/b.rs`), in the pool and in `paja pool status`, whose lane `paths` include those
+files. A plan that failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an
 otherwise idle pool, unless it is planned again: after the next timed sync, once per pool run. The pool takes items in
 queue order and admits one only once every item before it has a plan, so a plan that finishes first never puts a later
 item ahead; it skips one that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that
