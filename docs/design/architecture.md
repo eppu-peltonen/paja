@@ -233,8 +233,9 @@ run that stops on an error removes the environment it used, but a `work-<issue>`
 changes, since an older release's park may have kept the builder's edits there; one that belongs to another repository
 is never taken, and a hashed name found to belong to another repository stops the run with the `paja env remove <name>`
 fix. `paja env create` and the MCP tool refuse names of that shape (and the triage pass's `<repo>-<hash>-triage`, a
-plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, a spec draft's `<repo>-<hash>-draft`, and the old
-`work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or removes an environment a person made.
+plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, a spec draft's
+`<repo>-<hash>-draft`, and the old `work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or removes an
+environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
@@ -876,10 +877,10 @@ in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) st
 runs before Paja knows the repository by name, can be chosen, and the model must be a plain name (letters, digits, `.`,
 `-`, `_`, `[`, `]`) and the effort a known one, as in the file. The choices live in the home's log, which agents can't
 reach, so like the file they are out of reach of the change under review. `paja run`, the pool's planner, `paja
-triage`, `paja work discuss` and `paja work draft` read them with the file (`mestari::models_on`), and Kaava's roles say where each model
-comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository run on a stronger
-model while its design is young, say Fable for build and review, and come back to the file's lineup later without a
-pull request.
+triage`, `paja work discuss` and `paja work draft` read them with the file (`mestari::models_on`), and Kaava's roles
+say where each model comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository
+run on a stronger model while its design is young, say Fable for build and review, and come back to the file's lineup
+later without a pull request.
 
 ### The sandbox
 
@@ -1101,9 +1102,11 @@ The person's two jobs are answering and writing work, and Desk does both through
 talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
 answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
 answer on the issue), and "New work" takes a repository, a title and a body, offers Write spec (`mestari::draft`, as
-`paja work draft`, which replaces the words in the form with the drafted spec to edit), shows them for approval, then calls
-`jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds the repository: the
-newest checkout Paja synced in or made an environment from for it that `gh` still names as that repository
+`paja work draft`, which replaces the words in the form with the drafted spec to edit; Write spec on a drafted spec
+writes it again from the words quoted under its "Asked for as:", and the form is held while Claude writes), shows them
+for approval, then calls `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds
+the repository: the newest checkout Paja synced in or made an environment from for it that `gh` still names as that
+repository
 (`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
 events, each folder once in its newest spelling; each sync records `work.checkout` with its checkout's top level, the nearest folder holding `.git` (its path's `..` parts folded first), when it
 is another folder than the last one, and skips a path that isn't UTF-8; Desk asks `gh` about the newest three at most), else the directory Desk

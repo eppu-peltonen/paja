@@ -437,10 +437,26 @@ function modelChanges(models, entered) {
   return changes;
 }
 
+// The person's words a drafted spec quotes after its "Asked for as:" line (`paja work draft`
+// writes them as `> ` lines), as they stand in the form; null when the body holds no such line.
+function askedFor(body) {
+  const marker = "\nAsked for as:\n";
+  const at = String(body ?? "").lastIndexOf(marker);
+  if (at < 0) return null;
+  const words = body
+    .slice(at + marker.length)
+    .split("\n")
+    .map((line) => line.replace(/^>\s?/, ""))
+    .join("\n")
+    .trim();
+  return words || null;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
+  askedFor,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

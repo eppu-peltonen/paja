@@ -2593,7 +2593,7 @@ impl Factory {
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
-                 *PAJA-SPEC*) cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
+                 *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -7894,6 +7894,8 @@ fn a_few_words_become_a_spec_to_edit_and_nothing_is_filed() {
     assert!(!gh.contains("issue create"), "{gh}");
     let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
     assert_eq!(envs, serde_json::json!([]), "{envs}");
+    let branches = git_out(&f.repo, &["branch", "--list", "paja/*-draft"]);
+    assert!(branches.trim().is_empty(), "{branches}");
     let drafted = events_of(&f, "work.drafted");
     assert_eq!(drafted.len(), 1, "{drafted:?}");
     assert_eq!(drafted[0]["data"]["title"], "Show a pressed button");
@@ -7940,6 +7942,48 @@ fn a_few_words_become_a_spec_to_edit_and_nothing_is_filed() {
         true,
         "{drafted:?}"
     );
+}
+
+// Unix only: the wait for the held draft uses the fake's marker file, as the talk's test does.
+#[cfg(unix)]
+#[test]
+fn one_spec_per_repository_is_drafted_at_a_time() {
+    let f = Factory::new("true\n", "approve");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("spec-hold"), "").unwrap();
+    let first = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "draft", "a search box"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(first.id());
+    wait_until(&f, "the first draft running", || {
+        dir.join("spec-alive").exists()
+    });
+    let (ok, second) = draft(&f, "a dark theme");
+    assert!(!ok, "{second}");
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("another spec for"),
+        "{second}"
+    );
+    std::fs::remove_file(dir.join("spec-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(first, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(events_of(&f, "work.drafted").len(), 1);
 }
 
 #[test]

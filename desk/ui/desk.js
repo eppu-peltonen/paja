@@ -805,18 +805,15 @@ function dialogOpen() {
   return !!document.querySelector("dialog[open]");
 }
 
-// Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
-// Escape or its Cancel.
 // Set while Claude writes a spec: New work stays open until the spec comes back.
 let drafting = false;
-// The last spec Claude wrote and the words it was written from, so Write spec again starts
-// from those words, not from the spec.
-let lastDraft = null;
 
 byId("filing").addEventListener("cancel", (event) => {
   if (drafting) event.preventDefault();
 });
 
+// Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
+// Escape or its Cancel.
 for (const id of ["repos", "filing", "settings"]) {
   const dialog = byId(id);
   dialog.addEventListener("click", (event) => {
@@ -867,11 +864,12 @@ byId("file-back").addEventListener("click", () => showFiling("edit"));
 // "Write spec": Claude turns the words in the form into a spec issue, which replaces them for
 // the person to edit. Nothing is filed until they review it and press "File issue".
 byId("file-draft").addEventListener("click", async () => {
-  const draft = byId("file-draft");
   const result = byId("file-result");
-  const typed = [byId("file-title").value.trim(), byId("file-body").value.trim()].filter(Boolean).join("\n\n");
-  // A spec still in the form is redrafted from the words it was written from.
-  const text = lastDraft && byId("file-body").value.includes("\nAsked for as:\n") ? lastDraft.said : typed;
+  // A spec still in the form is written again from the person's words quoted at its end, as
+  // they stand now, so an edit to those words counts and the spec isn't quoted inside itself.
+  const asked = V.askedFor(byId("file-body").value);
+  const again = asked !== null;
+  const text = again ? asked : [byId("file-title").value.trim(), byId("file-body").value.trim()].filter(Boolean).join("\n\n");
   if (!byId("file-repo").value || !text) {
     result.className = "error";
     result.textContent = "Pick a repository and say what you want, in the title or the body.";
@@ -884,7 +882,9 @@ byId("file-draft").addEventListener("click", async () => {
   drafting = true;
   const repo = byId("file-repo").value;
   result.className = "muted";
-  result.textContent = "Writing the spec: Claude is reading the repository, which takes a minute or two.";
+  result.textContent = again
+    ? "Writing the spec again from your words under \"Asked for as\"; edits to the spec above them are replaced. This takes a minute or two."
+    : "Writing the spec: Claude is reading the repository, which takes a minute or two.";
   result.hidden = false;
   const drafted = await invoke("work_draft", { repo, text }).catch((err) => ({
     error: String(err),
@@ -900,7 +900,6 @@ byId("file-draft").addEventListener("click", async () => {
     result.textContent = `error: ${drafted.error}`;
     return;
   }
-  lastDraft = { said: drafted.said };
   byId("file-title").value = drafted.title;
   byId("file-body").value = drafted.body;
   result.className = "muted";
@@ -934,7 +933,6 @@ byId("file-send").addEventListener("click", async () => {
   result.replaceChildren("Filed ", link);
   byId("file-title").value = "";
   byId("file-body").value = "";
-  lastDraft = null;
   showFiling("edit");
 });
 
