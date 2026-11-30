@@ -959,10 +959,7 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
              repository"
         )
     })?;
-    let models = Models::parse_on(
-        &read_from_base(&repo, &base, MODELS_FILE)?.unwrap_or_default(),
-        branch,
-    )?;
+    let models = models_on(home, &item.repo, &repo, &base, branch)?;
     let rounds = rounds_of(&events, &item);
     // The escalation the talk is about: a reply that returns after it changed isn't kept.
     let about = jono::status_seq(&events, &name, number);

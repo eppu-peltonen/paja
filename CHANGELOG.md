@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Models per repository: Paja Desk's Settings has **Models for** the chosen repository, and `paja settings model
+  <role> <model> [--effort <effort>]` (`--reset`; `paja settings models` lists them; MCP tools `models` and
+  `models_set`) chooses the model an agent role runs on there, over its line in `.paja/models`. The choices are kept in
+  Paja's home, out of reach of the change under review, and the Kaava line marks a role chosen this way `(settings)`.
 - `paja doctor` is now `paja run --check`: Mestari asks each part whether a run can start, starting nothing. Every check
   names its part (`Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, the JSON's new `part`) and the report lists them part
   by part. `paja doctor` still works as the old name. The MCP tool is `run_check` (`doctor` still answers, for older

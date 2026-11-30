@@ -209,7 +209,7 @@ function kaavaLine(kaava) {
     if (!f.present) return `${name} (default)`;
     return f.path === "CLAUDE.md" ? name : `${name} ${f.entries}`;
   });
-  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}`);
+  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}${r.set_in === "settings" ? " (settings)" : ""}`);
   const line = `every agent works from ${at}: ${files.join(" · ")}`;
   return roles.length ? `${line} · roles: ${roles.join(", ")}` : line;
 }
@@ -379,10 +379,58 @@ function settingsChanges(report, entered) {
   return changes;
 }
 
+// The Settings dialog's model rows for one repository, from `paja --json settings models` and
+// that repository's Kaava (`kaava`, for what `.paja/models` says; null when it couldn't be
+// read): one per role, each `{ role, about, model, effort, file }`. `model` and `effort` are what
+// is chosen ("" when the role follows the file); `file` says what the role runs on with nothing
+// chosen: the file's model, or for an arbiter with no line the review's (as chosen here, else
+// the file's), else the account's default.
+function modelRows(models, kaava) {
+  const fileModel = (role) => (kaava?.roles || []).find((r) => r.role === role)?.file_model || null;
+  const chosen = (role) => (models?.roles || []).find((r) => r.role === role)?.model || null;
+  return (models?.roles || []).map((r) => {
+    let file = kaava ? fileModel(r.role) || "the account's default" : "unknown (Kaava couldn't be read)";
+    const review = chosen("review") || fileModel("review");
+    if (kaava && !fileModel(r.role) && r.role === "arbiter" && review) file = `${review} (as review)`;
+    return {
+      role: r.role,
+      about: r.about || "",
+      model: settingText(r.model),
+      effort: settingText(r.effort),
+      file,
+    };
+  });
+}
+
+// The roles whose row adds an effort with no model, which Paja refuses: an effort needs a model.
+// A row whose chosen model was cleared is a hand-back to the file (see `modelChanges`), whatever
+// its effort still says.
+function effortsWithoutModel(models, entered) {
+  const chosen = (role) => (models?.roles || []).find((r) => r.role === role)?.model;
+  return Object.entries(entered || {})
+    .filter(([role, e]) => !String(e.model ?? "").trim() && String(e.effort ?? "").trim() && !chosen(role))
+    .map(([role]) => role);
+}
+
+// What Save sends for the model rows: `{ role, model, effort }` for each row whose entered
+// model or effort differs from what is chosen, with `model: null` (and `effort: null`) for a
+// row emptied back to `.paja/models`. `entered` maps roles to `{ model, effort }`.
+function modelChanges(models, entered) {
+  const changes = [];
+  for (const r of models?.roles || []) {
+    if (!(r.role in entered)) continue;
+    const model = String(entered[r.role].model ?? "").trim();
+    const effort = model ? String(entered[r.role].effort ?? "").trim() : "";
+    if (model === settingText(r.model) && effort === settingText(r.effort)) continue;
+    changes.push({ role: r.role, model: model || null, effort: effort || null });
+  }
+  return changes;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers,
+  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelChanges, effortsWithoutModel,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

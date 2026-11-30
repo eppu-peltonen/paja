@@ -266,7 +266,9 @@ function showHeld() {
 // after a landing, and at most every five minutes otherwise.
 const KAAVA_EVERY_MS = 5 * 60 * 1000;
 const KAAVA_RETRY_MS = 30 * 1000;
-const kaava = { repo: null, landed: null, at: 0, value: null, busy: false };
+// `staleAt`: when something Desk changed (a model chosen in Settings) made the last read stale; a
+// read asked before it doesn't count as fresh.
+const kaava = { repo: null, landed: null, at: 0, value: null, busy: false, staleAt: 0 };
 
 async function refreshKaava() {
   const repo = ui.repo;
@@ -274,11 +276,13 @@ async function refreshKaava() {
   const fresh = kaava.repo === repo && kaava.landed === landed && Date.now() - kaava.at < KAAVA_EVERY_MS;
   if (!repo || fresh || kaava.busy) return;
   kaava.busy = true;
+  const asked = Date.now();
   const value = await invoke("kaava", { repo }).catch((err) => ({ error: String(err) }));
   kaava.busy = false;
   // An error is kept for half a minute, not the full five, so it is asked again soon but not on
-  // every two-second refresh.
-  const at = value?.error ? Date.now() - KAAVA_EVERY_MS + KAAVA_RETRY_MS : Date.now();
+  // every two-second refresh. A read asked before Desk made it stale is shown but read again.
+  let at = value?.error ? Date.now() - KAAVA_EVERY_MS + KAAVA_RETRY_MS : Date.now();
+  if (asked < kaava.staleAt) at = 0;
   Object.assign(kaava, { repo, landed, at, value });
   if (repo === ui.repo) renderKaava();
 }
@@ -1005,6 +1009,56 @@ function settingsResult(text, isError) {
   out.textContent = text;
 }
 
+// The chosen repository's models (`models`) and the Kaava they are shown against: what the
+// dialog shows, and what Save compares the model rows with.
+let modelsShown = null;
+let modelsKaava = null;
+
+function renderModels(models) {
+  modelsShown = models;
+  const box = byId("settings-models");
+  if (!models || models.error) {
+    box.replaceChildren(...(models?.error ? [el("p", { className: "error" }, `Models: ${models.error}`)] : []));
+    return;
+  }
+  byId("model-names").replaceChildren(...(models.suggested || []).map((m) => el("option", { value: m })));
+  const efforts = ["", ...(models.efforts || [])];
+  const rows = [el("h3", {}, `Models for ${models.repo}`)];
+  for (const row of V.modelRows(models, modelsKaava)) {
+    const model = el("input", {
+      id: `model-${row.role}`, type: "text", "data-role": row.role, "data-part": "model",
+      list: "model-names", placeholder: `.paja/models: ${row.file}`,
+    });
+    model.value = row.model;
+    const effort = el("select", { "data-role": row.role, "data-part": "effort", title: "Effort" },
+      efforts.map((e) => el("option", { value: e }, e || "default effort")));
+    effort.value = row.effort;
+    rows.push(
+      el("div", { className: "setting" }, [
+        el("label", { for: `model-${row.role}` }, row.role),
+        el("span", { className: "field" }, [model, effort]),
+        el("span", { className: "about muted" }, row.about),
+      ]),
+    );
+  }
+  box.replaceChildren(...rows);
+}
+
+async function loadModels() {
+  const repo = ui.repo;
+  if (!repo) {
+    modelsKaava = null;
+    renderModels(null);
+    return;
+  }
+  const [models, read] = await Promise.all([
+    invoke("models", { repo }).catch((err) => ({ error: String(err) })),
+    invoke("kaava", { repo }).catch((err) => ({ error: String(err) })),
+  ]);
+  modelsKaava = read && !read.error ? read : null;
+  renderModels(models);
+}
+
 async function openSettings() {
   settingsResult("", false);
   const report = await invoke("settings").catch((err) => ({ error: String(err) }));
@@ -1012,6 +1066,7 @@ async function openSettings() {
     byId("settings-fields").replaceChildren();
     settingsResult(`error: ${report.error}`, true);
   } else renderSettings(report);
+  await loadModels();
   if (!byId("settings").open) byId("settings").showModal();
 }
 
@@ -1028,7 +1083,17 @@ byId("settings-form").addEventListener("submit", async (event) => {
     return;
   }
   const changes = V.settingsChanges(settingsShown, entered);
-  if (!changes.length) {
+  const typed = {};
+  for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
+    typed[input.dataset.role] = { ...typed[input.dataset.role], [input.dataset.part]: input.value };
+  }
+  const noModel = V.effortsWithoutModel(modelsShown, typed);
+  if (noModel.length) {
+    settingsResult(`Not saved: ${noModel.join(", ")} names an effort but no model. Choose the model too, or set the effort back to default.`, true);
+    return;
+  }
+  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, typed) : [];
+  if (!changes.length && !modelChanges.length) {
     settingsResult("Nothing changed.", false);
     return;
   }
@@ -1041,9 +1106,24 @@ byId("settings-form").addEventListener("submit", async (event) => {
     }
     settingsShown = report;
   }
+  for (const change of modelChanges) {
+    const report = await invoke("models_set", { repo: modelsShown.repo, ...change }).catch((err) => ({ error: String(err) }));
+    if (report.error) {
+      settingsResult(`error: ${report.error}`, true);
+      return;
+    }
+    modelsShown = report;
+  }
   renderSettings(settingsShown);
+  if (modelChanges.length) {
+    // The factory strip's Kaava line names each role's model: read it again.
+    kaava.at = 0;
+    kaava.staleAt = Date.now();
+    refreshKaava();
+    await loadModels();
+  }
   settingsResult(
-    "Saved. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
+    "Saved. A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
     false,
   );
 });

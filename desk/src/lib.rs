@@ -319,7 +319,7 @@ async fn repo_check(repo: String) -> Value {
 async fn kaava(repo: String) -> Value {
     off_main(move |home| {
         checkout_of(home, &repo, &checkout())
-            .and_then(|path| paja::kaava::summary(home, &path))
+            .and_then(|path| paja::kaava::summary_for(home, &path, Some(&repo)))
             .and_then(|kaava| Ok(serde_json::to_value(kaava)?))
             .unwrap_or_else(error)
     })
@@ -398,6 +398,47 @@ async fn pool_lanes(repo: String, lanes: Option<u32>) -> Value {
 pub fn pool_lanes_in(home: &Home, repo: &str, lanes: Option<u32>) -> Value {
     paja::mestari::pool::lanes(home, repo, lanes)
         .and_then(|lanes| Ok(serde_json::to_value(lanes)?))
+        .unwrap_or_else(error)
+}
+
+/// The models chosen for `repo`'s roles (`owner/name`), as `paja --json settings models` prints
+/// them.
+#[tauri::command]
+async fn models(repo: String) -> Value {
+    off_main(move |home| models_in(home, &repo)).await
+}
+
+/// [`models`] for `home`.
+pub fn models_in(home: &Home, repo: &str) -> Value {
+    paja::settings::show_models(home, repo)
+        .and_then(|report| Ok(serde_json::to_value(report)?))
+        .unwrap_or_else(error)
+}
+
+/// Choose the model (and effort) `role` runs on in `repo`, or with no model put it back to the
+/// repository's `.paja/models`, as `paja --json settings model` does; returns the repository's
+/// choices.
+#[tauri::command]
+async fn models_set(
+    repo: String,
+    role: String,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Value {
+    off_main(move |home| models_set_in(home, &repo, &role, model.as_deref(), effort.as_deref()))
+        .await
+}
+
+/// [`models_set`] for `home`.
+pub fn models_set_in(
+    home: &Home,
+    repo: &str,
+    role: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Value {
+    paja::settings::set_model(home, repo, role, model, effort)
+        .and_then(|report| Ok(serde_json::to_value(report)?))
         .unwrap_or_else(error)
 }
 
@@ -690,6 +731,8 @@ pub fn run() {
             pool_events,
             settings,
             settings_set,
+            models,
+            models_set,
             close_desk
         ])
         .setup(|app| {
@@ -1335,6 +1378,50 @@ mod tests {
         );
         let reset = settings_set_in(&home, "session-limit", None);
         assert_eq!(reset["settings"][0]["value"], Value::Null, "{reset}");
+    }
+
+    #[test]
+    fn the_models_desk_chooses_are_the_ones_paja_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home")).unwrap();
+        let shown = models_in(&home, "acme/app");
+        assert_eq!(shown["roles"][0]["role"], "build", "{shown}");
+        assert_eq!(shown["roles"][0]["model"], Value::Null, "{shown}");
+        let set = models_set_in(&home, "acme/app", "plan", Some("fable"), Some("high"));
+        let plan = set["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["role"] == "plan")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            (plan["model"].clone(), plan["effort"].clone()),
+            (json!("fable"), json!("high")),
+            "{set}"
+        );
+        let events = home.events().read_all().unwrap();
+        let chosen = paja::settings::model_choices(&events, "acme/app");
+        assert_eq!(chosen["plan"].model, "fable");
+        // Another repository's roles are its own.
+        assert!(paja::settings::model_choices(&events, "acme/lib").is_empty());
+        let refused = models_set_in(&home, "acme/app", "plan", Some("--dangerously"), None);
+        assert!(
+            refused["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("plain model name"),
+            "{refused}"
+        );
+        let reset = models_set_in(&home, "acme/app", "plan", None, None);
+        let plan = reset["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["role"] == "plan")
+            .unwrap()
+            .clone();
+        assert_eq!(plan["model"], Value::Null, "{reset}");
     }
 
     #[test]

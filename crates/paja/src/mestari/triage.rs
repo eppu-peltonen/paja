@@ -841,10 +841,7 @@ fn triage_holding(
     })?;
     let labels =
         jono::Labels::parse(&read_from_base(&repo, &base, jono::LABELS_FILE)?.unwrap_or_default())?;
-    let models = Models::parse_on(
-        &read_from_base(&repo, &base, MODELS_FILE)?.unwrap_or_default(),
-        branch,
-    )?;
+    let models = super::models_on(home, &name, &repo, &base, branch)?;
 
     let listed = run_gh(
         &repo,

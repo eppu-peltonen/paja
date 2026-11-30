@@ -33,14 +33,21 @@ pub struct Kaava {
     /// The default branch as Paja names it (`origin/main`).
     pub branch: Option<String>,
     pub files: Vec<KaavaFile>,
-    /// The agent roles `.paja/models` names, in its order, with the model each runs on.
+    /// The agent roles `.paja/models` names, in its order, then those only Paja's settings
+    /// choose a model for, each with the model it runs on.
     pub roles: Vec<Role>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Role {
     pub role: String,
+    /// The model the role runs on: the person's choice in Paja's settings when there is one,
+    /// else the file's.
     pub model: String,
+    /// Where the model comes from: `models` (the file) or `settings`.
+    pub set_in: &'static str,
+    /// The file's model for the role, when it names one.
+    pub file_model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -53,8 +60,47 @@ pub struct KaavaFile {
     pub entries: usize,
 }
 
-/// What every agent of the checkout at `repo` works from, read from its default branch.
+/// What every agent of the checkout at `repo` works from, read from its default branch, with
+/// the models chosen in Paja's settings for the repository the checkout belongs to.
+///
+/// The name is the one Paja last recorded for this checkout (`paja work sync` and `paja run`
+/// record it), read from the log so Kaava asks GitHub nothing. A checkout no sync has recorded
+/// (a second clone, or one moved since) has no name here, so its Kaava shows the file's models
+/// only; `paja work sync` in it records it. Paja Desk passes the name it shows instead.
 pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
+    let events = home.events().read_all()?;
+    let name = checkout_name(&events, repo);
+    summary_with(&events, home, repo, name.as_deref())
+}
+
+/// The repository (`owner/name`) of the latest checkout recorded in `events` that is the same
+/// repository as `repo`, if any. Recorded paths that are gone or no longer a checkout are
+/// skipped.
+fn checkout_name(events: &[crate::events::Event], repo: &Path) -> Option<String> {
+    let key = ahjo::repo_key(repo).ok()?;
+    events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == crate::jono::EV_CHECKOUT)
+        .find_map(|e| {
+            let (name, path) = (e.data["repo"].as_str()?, e.data["path"].as_str()?);
+            let path = Path::new(path);
+            (path.is_dir() && ahjo::repo_key(path).is_ok_and(|k| k == key))
+                .then(|| name.to_string())
+        })
+}
+
+/// [`summary`] with the models chosen for the repository `name` (`owner/name`), or none.
+pub fn summary_for(home: &Home, repo: &Path, name: Option<&str>) -> Result<Kaava> {
+    summary_with(&home.events().read_all()?, home, repo, name)
+}
+
+fn summary_with(
+    events: &[crate::events::Event],
+    home: &Home,
+    repo: &Path,
+    name: Option<&str>,
+) -> Result<Kaava> {
     let ok = ahjo::untampered(home, repo)?;
     // One commit for every file, so a fetch in between can't mix two.
     let tip = ahjo::default_branch(&ok)?;
@@ -82,6 +128,23 @@ pub fn summary(home: &Home, repo: &Path) -> Result<Kaava> {
             present: text.is_some(),
             entries: count,
         });
+    }
+    if let Some(name) = name {
+        let chosen = crate::settings::model_choices(events, name);
+        for (role, choice) in chosen {
+            match roles.iter_mut().find(|r| r.role == role) {
+                Some(shown) => {
+                    shown.model = choice.model;
+                    shown.set_in = "settings";
+                }
+                None => roles.push(Role {
+                    role,
+                    model: choice.model,
+                    set_in: "settings",
+                    file_model: None,
+                }),
+            }
+        }
     }
     let (commit, branch) = tip.unzip();
     Ok(Kaava {
@@ -116,6 +179,8 @@ fn models_roles(text: &str) -> Vec<Role> {
             roles.push(Role {
                 role: role.to_string(),
                 model: model.to_string(),
+                set_in: "models",
+                file_model: Some(model.to_string()),
             });
         }
     }
@@ -145,7 +210,10 @@ pub fn describe(kaava: &Kaava) -> String {
         let roles: Vec<String> = kaava
             .roles
             .iter()
-            .map(|r| format!("{} {}", r.role, r.model))
+            .map(|r| match r.set_in {
+                "settings" => format!("{} {} (settings)", r.role, r.model),
+                _ => format!("{} {}", r.role, r.model),
+            })
             .collect();
         line.push_str(&format!("\n  roles: {}", roles.join(", ")));
     }
@@ -155,6 +223,49 @@ pub fn describe(kaava: &Kaava) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn checkout(seq: u64, repo: &str, path: &Path) -> crate::events::Event {
+        crate::events::Event {
+            v: crate::events::EVENT_VERSION,
+            seq,
+            ts_ms: seq,
+            kind: crate::jono::EV_CHECKOUT.to_string(),
+            data: serde_json::json!({ "repo": repo, "path": path.to_str().unwrap() }),
+        }
+    }
+
+    #[test]
+    fn a_checkouts_name_is_the_latest_one_recorded_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, other, gone) = (
+            dir.path().join("app"),
+            dir.path().join("other"),
+            dir.path().join("gone"),
+        );
+        for repo in [&app, &other] {
+            std::fs::create_dir_all(repo).unwrap();
+            let out = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(repo)
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+        }
+        // Renamed on GitHub: the newer name wins, whatever the alphabet says.
+        let events = [
+            checkout(1, "acme/zebra", &app),
+            checkout(2, "acme/lib", &other),
+            checkout(3, "acme/app", &app),
+            checkout(4, "acme/old", &gone),
+        ];
+        assert_eq!(checkout_name(&events, &app).as_deref(), Some("acme/app"));
+        assert_eq!(checkout_name(&events, &other).as_deref(), Some("acme/lib"));
+        // A path that is gone, or one never recorded, has no name.
+        let fresh = dir.path().join("fresh");
+        std::fs::create_dir_all(&fresh).unwrap();
+        assert_eq!(checkout_name(&events, &fresh), None);
+        assert_eq!(checkout_name(&events[3..], &app), None);
+    }
 
     #[test]
     fn entries_skip_blank_lines_and_comments_but_not_in_claude_md() {

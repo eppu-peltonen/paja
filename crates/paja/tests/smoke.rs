@@ -6343,6 +6343,109 @@ fn the_second_high_risk_reviewer_runs_as_review_2() {
 }
 
 #[test]
+fn models_chosen_in_the_settings_win_over_mains_file_for_that_repository_only() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(
+        ".paja/models",
+        "build sonnet\nreview opus\nfallback sonnet\n",
+    );
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    // Choose fable for build, at high effort; review keeps main's line.
+    let (ok, set) = paja_with(
+        &f.home,
+        &f.repo,
+        &["settings", "model", "build", "fable", "--effort", "high"],
+        &vars,
+    );
+    assert!(ok, "{set}");
+    assert_eq!(set["repo"], "acme/app", "{set}");
+    let build = set["roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["role"] == "build")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (build["model"].clone(), build["effort"].clone()),
+        (json!("fable"), json!("high")),
+        "{set}"
+    );
+    // A choice Paja can't pass to Claude Code is refused and changes nothing.
+    for bad in [
+        &[
+            "settings",
+            "model",
+            "build",
+            "--",
+            "--dangerously-skip-permissions",
+        ][..],
+        &["settings", "model", "init", "opus"],
+        &["settings", "model", "build", "opus", "--effort", "huge"],
+    ] {
+        let (ok, refused) = paja_with(&f.home, &f.repo, bad, &vars);
+        assert!(!ok, "{bad:?}: {refused}");
+        assert!(refused["error"].is_string(), "{refused}");
+    }
+    let (_, shown) = paja_with(&f.home, &f.repo, &["settings", "models"], &vars);
+    assert_eq!(shown, set);
+
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let calls = f.claude_calls();
+    let builds: Vec<&String> = calls
+        .iter()
+        .filter(|c| !c.contains("--json-schema"))
+        .collect();
+    let reviews: Vec<&String> = calls
+        .iter()
+        .filter(|c| c.contains("--json-schema"))
+        .collect();
+    assert!(
+        builds[0].contains("--model fable --effort high --fallback-model sonnet"),
+        "{}",
+        builds[0]
+    );
+    assert!(
+        reviews[0].contains("--model opus --fallback-model sonnet"),
+        "{}",
+        reviews[0]
+    );
+
+    // Kaava shows where each role's model comes from.
+    let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    assert_eq!(
+        kaava["roles"],
+        json!([
+            {"role": "build", "model": "fable", "set_in": "settings", "file_model": "sonnet"},
+            {"role": "review", "model": "opus", "set_in": "models", "file_model": "opus"},
+        ]),
+        "{kaava}"
+    );
+
+    // The MCP tools are the same door: put build back to main's line.
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, tool) = mcp.call("models_set", json!({"role": "build"}));
+    assert!(ok, "{tool}");
+    let (ok, listed) = mcp.call("models", json!({}));
+    assert!(ok, "{listed}");
+    assert_eq!(listed, tool);
+    assert!(
+        listed["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["model"].is_null()),
+        "{listed}"
+    );
+    let (_, again) = paja_with(&f.home, &f.repo, &["settings", "models"], &vars);
+    assert_eq!(again, listed);
+}
+
+#[test]
 fn both_high_risk_reviewers_get_the_same_diff_first() {
     let f = Factory::new("true\n", "land");
     f.on_main(".paja/high-risk", "feature.txt\n");
@@ -6845,7 +6948,10 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
     );
     assert_eq!(
         kaava["roles"],
-        serde_json::json!([{"role": "build", "model": "opus"}, {"role": "review", "model": "sonnet"}])
+        serde_json::json!([
+            {"role": "build", "model": "opus", "set_in": "models", "file_model": "opus"},
+            {"role": "review", "model": "sonnet", "set_in": "models", "file_model": "sonnet"},
+        ])
     );
     // A file that isn't on the default branch is Paja's default.
     let notify = kaava["files"]
