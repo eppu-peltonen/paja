@@ -451,7 +451,7 @@ Then, for at most five rounds:
 Each agent runs on the model `.paja/models` names for its role, read from the default branch like the checks, so a
 change can't pick the models that judge it. One line per role, `role model [effort]`, with `#` comment lines: `build`
 (the first build round), `fix` (later build rounds), `review` (the first full review), `re-review` (a normal-risk review
-of only the fix), `review-2` (the second high-risk reviewer), `triage` (`paja triage`, the cheapest model), `plan` (the
+of only the fix), `review-2` (the second high-risk reviewer), `triage` (`paja triage`), `plan` (the
 pool's planner), `arbiter` (the read-only agent that settles an escalation before it reaches the person, on the `review`
 model when it has no line; see `landing.md`) and `init` (`paja init`'s detection agent: it reads the default branch
 under the read-only deny-list hook and proposes the stacks, checks, commands and environment, and `paja init` keeps only

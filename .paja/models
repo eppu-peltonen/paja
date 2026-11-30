@@ -14,8 +14,8 @@ build opus
 fix sonnet
 review opus
 re-review sonnet medium
-# review-2 is the second gate on high-risk changes, so it is as strong as the first.
-review-2 opus medium
+# review-2 is the second gate on high-risk changes, so it runs as the first does.
+review-2 opus
 # triage (the follow-up sorting pass of `paja triage`) closes issues on its own judgment.
 triage sonnet
 # plan (the pool's planner, listing the files an item will touch) reads code to predict where
