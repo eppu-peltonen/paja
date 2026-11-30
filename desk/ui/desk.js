@@ -1222,7 +1222,8 @@ byId("settings-form").addEventListener("submit", async (event) => {
   }
   const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, picked) : [];
   if (!changes.length && !modelChanges.length) {
-    settingsResult("Nothing changed.", false);
+    // Nothing to save: the person is done with the dialog.
+    byId("settings").close();
     return;
   }
   // One at a time: a value Paja refuses stops there, with its reason, and the rest stay as typed.
@@ -1251,9 +1252,10 @@ byId("settings-form").addEventListener("submit", async (event) => {
       refreshKaava();
       await loadModels();
     }
-    settingsResult(
+    // Everything saved: close the dialog, and say when the change applies in a notice.
+    byId("settings").close();
+    notice(
       "Saved. A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
-      false,
     );
   });
 });
