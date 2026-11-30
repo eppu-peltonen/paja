@@ -664,10 +664,52 @@ pub(super) fn has_index_flags(listing: &str) -> bool {
         .any(|line| line.starts_with(|c: char| c.is_ascii_lowercase() || c == 'S'))
 }
 
+/// The paths a `git ls-files -v` listing taken `before` the index was rebuilt shows hidden that
+/// the rebuilt index (`after`) no longer hides: marked assume-unchanged (a lowercase tag), or
+/// skip-worktree (`S`) where sparse checkout doesn't put that flag. Edits behind those flags
+/// were dropped by the rebuild.
+pub(super) fn hidden_by_flags(before: &str, after: &str) -> Vec<String> {
+    let tags = |listing: &str| -> std::collections::HashMap<String, char> {
+        listing
+            .lines()
+            .filter_map(|line| {
+                let mut chars = line.chars();
+                let tag = chars.next()?;
+                Some((chars.as_str().strip_prefix(' ')?.to_string(), tag))
+            })
+            .collect()
+    };
+    let now = tags(after);
+    let mut hidden: Vec<String> = tags(before)
+        .into_iter()
+        .filter(|(path, tag)| {
+            tag.is_ascii_lowercase() || *tag == 'S' && now.get(path) != Some(&'S')
+        })
+        .map(|(path, _)| path)
+        .collect();
+    hidden.sort();
+    hidden
+}
+
+/// The paths among `changed` that a `git ls-files -v` listing marks skip-worktree: in a sparse
+/// checkout, the files outside its cone, which Vasara's checks never build or run.
+pub(super) fn outside_the_cone(listing: &str, changed: &str) -> Vec<String> {
+    let skipped: std::collections::HashSet<&str> = listing
+        .lines()
+        .filter_map(|line| line.strip_prefix("S "))
+        .collect();
+    changed
+        .lines()
+        .filter(|path| skipped.contains(path))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Put the environment's branch, index and files back at `to` after code ran there. The
 /// index is rebuilt from scratch, so no file stays hidden behind an assume-unchanged flag,
-/// and only sparse checkout's own skip-worktree flags come back. Ignored files such as
-/// `target/` stay.
+/// and only sparse checkout's own skip-worktree flags come back. In a sparse checkout, a file
+/// written at a tracked path outside the cone is put back and then removed again, as sparse
+/// checkout has it. Ignored files such as `target/` stay.
 pub(super) fn put_back(env: &Env, to: &str) -> Result<()> {
     let index = git(&env.path, &["rev-parse", "--git-path", "index"])?;
     let index = env.path.join(index);
@@ -682,7 +724,19 @@ pub(super) fn put_back(env: &Env, to: &str) -> Result<()> {
         &env.path,
         &["checkout", "-q", "-f", "-B", env.branch.as_str(), to],
     )?;
+    restore_sparse(env, to)?;
     git(&env.path, &["clean", "-q", "-f", "-d"])?;
+    Ok(())
+}
+
+/// In a sparse checkout, a file present at a path outside the cone loses its skip-worktree
+/// flag, and a forced checkout leaves its content as it is: write it back as committed at `to`,
+/// then let sparse checkout remove it. Nothing in any other checkout.
+fn restore_sparse(env: &Env, to: &str) -> Result<()> {
+    if git(&env.path, &["config", "--bool", "core.sparseCheckout"]).is_ok_and(|v| v == "true") {
+        git(&env.path, &["reset", "-q", "--hard", to])?;
+        git(&env.path, &["sparse-checkout", "reapply"])?;
+    }
     Ok(())
 }
 
@@ -695,6 +749,7 @@ pub(super) fn discard(env: &Env, to: &str) -> Result<()> {
         &env.path,
         &["checkout", "-q", "-f", "-B", env.branch.as_str(), to],
     )?;
+    restore_sparse(env, to)?;
     git(&env.path, &["clean", "-q", "-f", "-d", "-x"])?;
     Ok(())
 }
@@ -945,18 +1000,52 @@ pub(super) fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
     // a URL with a user, or a header, stays hidden even there.
     fn shown(name: &str, value: &str) -> String {
         let lower = name.to_ascii_lowercase();
-        let plain = [
-            "core.",
-            "extensions.",
-            "safe.",
-            "init.",
-            "gc.",
-            "index.",
-            "feature.",
-        ]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-            && !["password", "token", "secret", "key", "credential", "header"]
+        // Shown only for settings known to hold plain flags and numbers: a command line can
+        // carry a secret with no marker at all (`sshpass -p x ssh`), and a path a local user
+        // name (`core.hooksPath`, `safe.directory`, `init.templateDir`).
+        const SHOWN: &[&str] = &[
+            "core.repositoryformatversion",
+            "core.bare",
+            "core.filemode",
+            "core.logallrefupdates",
+            "core.ignorecase",
+            "core.precomposeunicode",
+            "core.symlinks",
+            "core.autocrlf",
+            "core.eol",
+            "core.safecrlf",
+            "core.abbrev",
+            "core.quotepath",
+            "core.sparsecheckout",
+            "core.sparsecheckoutcone",
+            "core.untrackedcache",
+            "core.splitindex",
+            "core.compression",
+            "core.checkstat",
+            "core.trustctime",
+            "core.preloadindex",
+            "core.fscache",
+            "core.longpaths",
+            "core.commitgraph",
+            "core.multipackindex",
+            "init.defaultbranch",
+        ];
+        let plain = SHOWN.contains(&lower.as_str())
+            || ["extensions.", "gc.", "index.", "feature."]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+                && !lower[..lower.rfind('.').unwrap_or(0)].contains('.')
+                && ![
+                    "password",
+                    "token",
+                    "secret",
+                    "key",
+                    "credential",
+                    "header",
+                    "command",
+                    "path",
+                    "dir",
+                ]
                 .iter()
                 .any(|word| lower.contains(word));
         let value_lower = value.to_ascii_lowercase();
@@ -978,17 +1067,34 @@ pub(super) fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
             .chars()
             .take(80)
             .collect::<String>()
-            .replace('\n', "\\n");
+            .replace('\n', "\\n")
+            // A backtick would end the code span the value is shown in, and a backslash
+            // doesn't escape one there.
+            .replace('`', "'");
         if value.chars().count() > 80 {
             cut.push('…');
         }
         format!("`{cut}`")
     }
-    // A subsection can hold a URL with a user and password (`url.<url>.insteadof`).
+    // A subsection can hold a URL with a user and password (`url.<url>.insteadof`), a local
+    // path (`includeIf.gitdir:/home/<user>/...`) or a token with no marker at all, so it shows
+    // only in the sections whose values show.
     fn shown_name(name: &str) -> String {
-        if name.contains('@') || name.contains("://") {
-            let first = name.split('.').next().unwrap_or("");
-            let last = name.rsplit('.').next().unwrap_or("");
+        let first = name.split('.').next().unwrap_or("");
+        let last = name.rsplit('.').next().unwrap_or("");
+        let has_subsection = name.len() > first.len() + last.len() + 1;
+        let plain = [
+            "core",
+            "extensions",
+            "safe",
+            "init",
+            "gc",
+            "index",
+            "feature",
+        ]
+        .iter()
+        .any(|section| first.eq_ignore_ascii_case(section));
+        if has_subsection && (!plain || name.contains('@') || name.contains("://")) {
             format!("{first}.(hidden).{last}")
         } else {
             name.to_string()
@@ -1030,8 +1136,17 @@ pub(super) fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
             _ => format!("{name}: {} -> {}", list(&old), list(&new)),
         });
     }
+    // A rewritten config would make a very long error and event.
+    if changes.len() > MAX_CHANGES_SHOWN {
+        let more = changes.len() - MAX_CHANGES_SHOWN;
+        changes.truncate(MAX_CHANGES_SHOWN);
+        changes.push(format!("and {more} more"));
+    }
     changes
 }
+
+/// How many changed config entries a tamper stop names before it says "and N more".
+const MAX_CHANGES_SHOWN: usize = 20;
 
 /// A file's contents, read only when it is a plain file: opening a FIFO someone planted
 /// would hang. Anything else reads as a marker that differs from every real content.
@@ -1130,7 +1245,7 @@ pub(super) fn hook_binary(home: &Home) -> Result<PathBuf> {
 }
 
 pub(super) fn run_hook_once(command: &str, input: &str) -> Result<(Option<i32>, String)> {
-    let mut child = crate::platform::shell(command)?
+    let mut child = crate::platform::hook_shell(command)?
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -1371,10 +1486,34 @@ impl GitGuard {
             .unwrap_or_default();
         if !attributes.is_empty() {
             // Mestari's own git reads a relative one here, gh's in the main checkout.
+            // The directory resolved, the name as written: a symlink a branch committed at the
+            // name doesn't make the owner's setting name the configuration.
+            let canonical = |p: &Path| match (p.parent(), p.file_name()) {
+                (Some(dir), Some(name)) => std::fs::canonicalize(dir)
+                    .map(|d| d.join(name))
+                    .unwrap_or_else(|_| p.to_path_buf()),
+                _ => p.to_path_buf(),
+            };
             for base in [worktree, main_checkout.as_path()] {
                 let path = base.join(&attributes);
-                // Attributes are compared byte for byte, even in a file also watched as
-                // configuration: their lines aren't config entries.
+                // Ordinary git work writes `branch.*` entries to a configuration file, which a
+                // byte-for-byte comparison would take for tampering, and comparing it only as
+                // entries would miss attribute lines in a `branch` section: refused.
+                if guard
+                    .files
+                    .iter()
+                    .filter(|f| !guard.raw.contains(f))
+                    .any(|f| canonical(f) == canonical(&path))
+                {
+                    bail!(
+                        "core.attributesFile names {}, which is a git configuration file; Paja \
+                         can't tell attribute changes there from ordinary git work. Point \
+                         core.attributesFile at a file of its own (`git config \
+                         core.attributesFile <path>`) and run again",
+                        path.display()
+                    );
+                }
+                // Attributes are compared byte for byte.
                 if !guard.raw.contains(&path) {
                     guard.raw.push(path.clone());
                 }
@@ -1406,36 +1545,51 @@ impl GitGuard {
                 }
             }
         }
-        let includes = git(
-            worktree,
-            &[
+        // Each include with the file that names it: git reads a relative include against that
+        // file's directory, whichever directory git runs in, so Mestari's git in the worktree
+        // and gh's in the main checkout read the same files. A relative origin is relative to
+        // where this git runs, the worktree.
+        // Exit 1 with nothing on stderr is no include at all; any other failure (an include
+        // `--path` can't expand) fails closed rather than watching none of them.
+        let listed = git_command()
+            .arg("-C")
+            .arg(worktree)
+            .args([
                 "config",
                 "--path",
                 "--null",
+                "--show-origin",
                 "--get-regexp",
                 r"^include(if\..*)?\.path$",
-            ],
-        )
-        .unwrap_or_default();
-        for entry in includes.split('\0') {
-            if let Some((_, file)) = entry.split_once('\n') {
-                let path = PathBuf::from(file);
-                // A relative include is relative to the file that names it: the repository's
-                // config or the owner's global one, so watch it against both.
-                let candidates: Vec<PathBuf> = if path.is_absolute() {
-                    vec![path]
-                } else {
-                    [Some(common.clone()), home.clone()]
-                        .into_iter()
-                        .flatten()
-                        .map(|base| base.join(&path))
-                        .collect()
-                };
-                for path in candidates {
-                    if !guard.files.contains(&path) {
-                        guard.files.push(path);
-                    }
-                }
+            ])
+            .output()
+            .context("running git config to list includes (is git installed?)")?;
+        let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
+        if !listed.status.success() && !none {
+            bail!(
+                "listing git's includes in {} failed: {}; fix the include.path or \
+                 includeIf.*.path entry it names, then run again",
+                worktree.display(),
+                String::from_utf8_lossy(&listed.stderr).trim()
+            );
+        }
+        let includes = String::from_utf8_lossy(&listed.stdout).into_owned();
+        let mut fields = includes.split('\0');
+        while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
+            let (Some(origin), Some((_, file))) =
+                (origin.strip_prefix("file:"), entry.split_once('\n'))
+            else {
+                continue;
+            };
+            let path = PathBuf::from(file);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                let origin = worktree.join(origin);
+                origin.parent().unwrap_or(worktree).join(path)
+            };
+            if !guard.files.contains(&path) {
+                guard.files.push(path);
             }
         }
         if let Ok(entries) = std::fs::read_dir(common.join("worktrees")) {
@@ -1461,6 +1615,9 @@ impl GitGuard {
                 }
             }
         }
+        // A file reached by two spellings stays watched under both: a symlink between them
+        // could be swapped for a file later, and only the spelling it no longer reaches would
+        // show it.
         guard.others.retain(|path| !guard.files.contains(path));
         guard.others_snapshot = guard.others.iter().map(|p| read_regular(p)).collect();
         guard.snapshot = guard.read();
@@ -1721,6 +1878,46 @@ mod tests {
         assert!(why.contains(&command), "{why}");
     }
 
+    /// A working hook command, built by `hook_command` and run through the shell by
+    /// `self_test_hook`, passes: a quoting regression shows up here without a smoke run. The
+    /// stand-in hook blocks only a push and checks that it got every word, through paths with
+    /// a space and a quote.
+    #[cfg(unix)]
+    #[test]
+    fn a_working_hook_command_passes_the_self_test_through_the_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let odd = tmp.path().join("it's a dir");
+        std::fs::create_dir(&odd).unwrap();
+        let exe = odd.join("paja");
+        let (root, home, stamp) = (odd.join("work tree"), odd.join("home"), odd.join("stamp"));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh
+                 [ \"$1 $2 $4 $6 $8\" = 'hook --root --home --stamp --programs' ] || exit 1
+                 [ \"$3|$5|$7\" = '{}|{}|{}' ] || exit 1
+                 input=$(cat)
+                 case \"$input\" in *'git push'*) echo \"Blocked by Paja's deny-list\" >&2; exit 2 ;; esac
+                 exit 0
+",
+                root.display().to_string().replace('\'', "'\\''"),
+                home.display().to_string().replace('\'', "'\\''"),
+                stamp.display().to_string().replace('\'', "'\\''"),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let command =
+            hook_command(&exe, &root, &home, &stamp, false, &["cargo".to_string()]).unwrap();
+        self_test_hook(&command, &root, false).unwrap();
+        // A command whose words the stand-in doesn't get as expected (here `--read-only` where
+        // it wants `--programs`) fails, so the pass above came from the words arriving intact.
+        let read_only = hook_command(&exe, &root, &home, &stamp, true, &[]).unwrap();
+        assert!(self_test_hook(&read_only, &root, true).is_err());
+    }
+
     #[test]
     fn config_changes_name_each_entry_and_hide_credentials() {
         let listing = |entries: &[(&str, &str)]| -> Vec<u8> {
@@ -1746,7 +1943,7 @@ mod tests {
                 "core.repositoryformatversion: `0` -> `1`",
                 "extensions.relativeworktrees added (`true`)",
                 "http.extraheader: (value hidden) -> (value hidden)",
-                "remote.origin.url removed",
+                "remote.(hidden).url removed",
             ]
         );
         // No credential reaches the message, in a value or in a name.
@@ -1776,9 +1973,47 @@ mod tests {
         assert!(config_changes(&before, &unparsed).is_empty());
         assert!(config_changes(&unparsed, &before).is_empty());
         assert!(config_changes(&before, &before).is_empty());
-        let long = listing(&[("core.editor", &"x".repeat(200))]);
+        let long = listing(&[("init.defaultbranch", &"x".repeat(200))]);
         let cut = config_changes(&[], &long);
         assert!(cut[0].ends_with("…`)"), "{cut:?}");
+        // Only settings known to hold plain values show them: command lines can hide a secret
+        // with no marker, paths a local user name. A backtick can't end the code span.
+        let commands = listing(&[
+            ("core.sshcommand", "sshpass -p hunter2 ssh"),
+            ("core.pager", "FOO_TOKEN=abc less"),
+            ("core.abbrev", "1`2"),
+            ("core.alternaterefscommand", "evil"),
+            ("core.hookspath", "/home/someone/hooks"),
+            ("safe.directory", "/home/someone/r"),
+        ]);
+        assert_eq!(
+            config_changes(&[], &commands),
+            [
+                "core.abbrev added (`1'2`)",
+                "core.alternaterefscommand added ((value hidden))",
+                "core.hookspath added ((value hidden))",
+                "core.pager added ((value hidden))",
+                "core.sshcommand added ((value hidden))",
+                "safe.directory added ((value hidden))",
+            ]
+        );
+        // A subsection outside the plain sections can hold a local path or a bare token.
+        let named = listing(&[
+            ("includeif.gitdir:/home/someone/work/.path", "/x"),
+            ("credential.abc123token.helper", ""),
+        ]);
+        let shown = config_changes(&[], &named).join("; ");
+        assert!(!shown.contains("/home/someone"), "{shown}");
+        assert!(!shown.contains("abc123token"), "{shown}");
+        assert!(shown.contains("includeif.(hidden).path added"), "{shown}");
+        // A rewritten config names the first entries and counts the rest.
+        let many: Vec<(String, String)> = (0..30)
+            .map(|i| (format!("core.k{i:02}"), i.to_string()))
+            .collect();
+        let many: Vec<(&str, &str)> = many.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        let capped = config_changes(&[], &listing(&many));
+        assert_eq!(capped.len(), MAX_CHANGES_SHOWN + 1, "{capped:?}");
+        assert_eq!(capped.last().unwrap(), "and 10 more");
     }
 
     #[test]
@@ -1882,6 +2117,69 @@ mod tests {
     }
 
     #[test]
+    fn guard_watches_a_relative_include_against_the_file_that_names_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = tmp.path().join("main");
+        std::fs::create_dir_all(&main).unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&main)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", tail(&out));
+        };
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.name=paja",
+            "-c",
+            "user.email=paja@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "seed",
+        ]);
+        let worktree = tmp.path().join("work");
+        run(&["worktree", "add", "-q", worktree.to_str().unwrap()]);
+        // The repository's config includes `extra/one.inc`, which includes `two.inc` beside it
+        // (not yet there: it could be created), and `three.inc` is named only conditionally.
+        std::fs::create_dir_all(main.join(".git/extra")).unwrap();
+        std::fs::write(
+            main.join(".git/extra/one.inc"),
+            "[include]\n\tpath = two.inc\n",
+        )
+        .unwrap();
+        run(&["config", "include.path", "extra/one.inc"]);
+        run(&["config", "includeIf.onbranch:nope.path", "three.inc"]);
+        let guard = GitGuard::new(&worktree).unwrap();
+        let canonical = |p: &Path| {
+            let parent = std::fs::canonicalize(p.parent().unwrap()).unwrap();
+            parent.join(p.file_name().unwrap())
+        };
+        let watched: Vec<PathBuf> = guard
+            .files
+            .iter()
+            .filter(|p| p.parent().is_some_and(|d| d.exists()))
+            .map(|p| canonical(p))
+            .collect();
+        for expected in [
+            main.join(".git/extra/one.inc"),
+            main.join(".git/extra/two.inc"),
+            main.join(".git/three.inc"),
+        ] {
+            let expected = canonical(&expected);
+            assert!(
+                watched.contains(&expected),
+                "{} not in {watched:?}",
+                expected.display()
+            );
+        }
+    }
+
+    #[test]
     fn guard_watches_a_relative_attributes_file_in_the_main_checkout() {
         // Removed when the test ends, passing or not.
         let tmp = tempfile::tempdir().unwrap();
@@ -1911,23 +2209,56 @@ mod tests {
         ]);
         let worktree = dir.join("work");
         run(&["worktree", "add", "-q", worktree.to_str().unwrap()]);
-        run(&["config", "core.attributesFile", "attrs"]);
         std::fs::write(main.join("attrs"), "").unwrap();
         std::fs::write(worktree.join("attrs"), "").unwrap();
-        let guard = GitGuard::new(&worktree).unwrap();
         let canonical = |p: &Path| std::fs::canonicalize(p).ok();
-        let watched: Vec<_> = guard.raw.iter().filter_map(|p| canonical(p)).collect();
-        for expected in [main.join("attrs"), worktree.join("attrs")] {
+        let expected = [main.join("attrs"), worktree.join("attrs")].map(|p| canonical(&p).unwrap());
+        let watched = |guard: &GitGuard, list: &str| -> Vec<PathBuf> {
+            let paths = if list == "raw" {
+                &guard.raw
+            } else {
+                &guard.files
+            };
+            paths.iter().filter_map(|p| canonical(p)).collect()
+        };
+        // Before the setting, neither file is watched; after it, both are, byte for byte.
+        let guard = GitGuard::new(&worktree).unwrap();
+        for path in &expected {
             assert!(
-                watched.contains(&canonical(&expected).unwrap()),
-                "{} not in {watched:?}",
-                expected.display()
+                !watched(&guard, "files").contains(path),
+                "{}",
+                path.display()
             );
         }
-        // An attributes file that is also watched as configuration is still compared byte
-        // for byte.
-        // Spelled as git spells the common directory, so it is the very path the guard
-        // already watches as configuration.
+        run(&["config", "core.attributesFile", "attrs"]);
+        let guard = GitGuard::new(&worktree).unwrap();
+        for path in &expected {
+            assert!(
+                watched(&guard, "files").contains(path),
+                "{}",
+                path.display()
+            );
+            assert!(watched(&guard, "raw").contains(path), "{}", path.display());
+        }
+        // A branch that commits the worktree's spelling as a symlink to the main checkout's
+        // can't fold the two into one: both stay watched byte for byte, so swapping the link
+        // for a file later shows, and the owner's setting isn't refused for it.
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(worktree.join("attrs")).unwrap();
+            std::os::unix::fs::symlink(main.join("attrs"), worktree.join("attrs")).unwrap();
+            let guard = GitGuard::new(&worktree).unwrap();
+            for spelling in [main.join("attrs"), worktree.join("attrs")] {
+                assert!(
+                    guard.raw.contains(&spelling),
+                    "{} not raw",
+                    spelling.display()
+                );
+            }
+        }
+        // An attributes file that is git's own configuration is refused: ordinary git work
+        // writes `branch.*` there. Spelled as git spells the common directory, so it is the
+        // very path the guard watches as configuration.
         let common = git(
             &worktree,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -1935,12 +2266,16 @@ mod tests {
         .unwrap();
         let config = format!("{common}/config");
         run(&["config", "core.attributesFile", &config]);
-        let guard = GitGuard::new(&worktree).unwrap();
-        assert!(guard.files.contains(&PathBuf::from(&common).join("config")));
-        let watched: Vec<_> = guard.raw.iter().filter_map(|p| canonical(p)).collect();
+        let err = GitGuard::new(&worktree).err().unwrap().to_string();
         assert!(
-            watched.contains(&canonical(Path::new(&config)).unwrap()),
-            "{watched:?}"
+            err.contains("git configuration file") && err.contains("core.attributesFile"),
+            "{err}"
         );
+        // Another spelling of it too.
+        run(&["config", "core.attributesFile", ".git/../.git/config"]);
+        let main_config = main.join(".git/config");
+        assert!(canonical(&main_config).is_some());
+        let err = GitGuard::new(&worktree).err().unwrap().to_string();
+        assert!(err.contains("git configuration file"), "{err}");
     }
 }

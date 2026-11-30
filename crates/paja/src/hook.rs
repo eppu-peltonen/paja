@@ -2648,6 +2648,25 @@ mod windows_tests {
     }
 
     #[test]
+    fn a_listed_program_gets_its_windows_paths_checked() {
+        // Quoted, so the shell hands the backslashes through and the path check sees them.
+        let mut e = env();
+        e.bounds.programs = vec!["npm".to_string()];
+        assert_eq!(e.bash("npm test"), None);
+        assert_eq!(e.bash("npm test 'src\\lib.rs'"), None);
+        for bad in [
+            // A drive-letter path, alone or as a flag's value.
+            "npm test 'C:\\x'",
+            "npm test '--out=D:\\x'",
+            // A backslash path that leaves the worktree.
+            "npm test '..\\..\\x'",
+            "npm test '--prefix=..\\..\\x'",
+        ] {
+            assert!(e.bash(bad).is_some(), "{bad} was allowed");
+        }
+    }
+
+    #[test]
     fn only_a_quoted_name_stops_an_assignment() {
         let e = env();
         assert_eq!(e.bash("RUST_LOG=debug cargo test"), None);

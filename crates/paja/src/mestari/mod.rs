@@ -1567,7 +1567,31 @@ fn run_item(
             progress("Vasara's checks already passed on this commit; skipping them");
         }
         if !skip_checks {
-            let failed = vasara(home, &env, item, round, &checks, &checked)?;
+            if let Some(hidden) = hidden_index_flags(&env, &checked)? {
+                feedback = hidden;
+                if let Some(prior) = &prior {
+                    feedback.push_str(&format!(
+                        "\n\nThe review's blockers still need fixing too:\n\n{}",
+                        prior.blockers
+                    ));
+                }
+                let next = Next {
+                    feedback: &feedback,
+                    prior: prior.as_ref(),
+                    noted: &outside(&follow_ups),
+                };
+                record_round_next(
+                    home,
+                    item,
+                    round,
+                    "index_flags",
+                    &feedback,
+                    steps,
+                    Some(next),
+                )?;
+                continue;
+            }
+            let failed = vasara(home, &env, item, round, &checks, &base, &checked)?;
             if let Some(failure) = failed {
                 feedback = if approval.is_some() {
                     format!(
@@ -1904,7 +1928,8 @@ fn run_item(
                     ));
                     base = tip;
                     judged = git(&env.path, &["rev-parse", "HEAD"])?;
-                    if let Some(failure) = vasara(home, &env, item, round, &checks, &judged)? {
+                    if let Some(failure) = vasara(home, &env, item, round, &checks, &base, &judged)?
+                    {
                         drop(landing);
                         feedback = format!(
                             "{} moved on after the review, and with it merged in Vasara's checks \
@@ -3229,6 +3254,33 @@ fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
     })
 }
 
+/// Before the checks: rebuild the index when the branch left files hidden behind
+/// assume-unchanged or skip-worktree flags that sparse checkout doesn't set. The feedback for
+/// the builder when it did (the rebuild dropped any uncommitted edits behind them), or None.
+fn hidden_index_flags(env: &Env, checked: &str) -> Result<Option<String>> {
+    let flags = git(&env.path, &["ls-files", "-v"])?;
+    if !has_index_flags(&flags) {
+        return Ok(None);
+    }
+    put_back(env, checked)?;
+    let hidden = hidden_by_flags(&flags, &git(&env.path, &["ls-files", "-v"])?);
+    if hidden.is_empty() {
+        return Ok(None);
+    }
+    let hidden = hidden.join(", ");
+    progress(&format!(
+        "the branch hid {hidden} behind index flags; rebuilt the index, which dropped any \
+         uncommitted edits to them"
+    ));
+    Ok(Some(format!(
+        "The branch left {hidden} marked assume-unchanged or skip-worktree, which hides files \
+         from `git status`, so they were never committed. Before Vasara's checks the index was \
+         rebuilt from the last commit, which dropped any uncommitted edits behind those flags. \
+         Make those edits again, commit every change, and don't set index flags (`git \
+         update-index --assume-unchanged` or `--skip-worktree`)."
+    )))
+}
+
 /// Run Vasara's checks on `checked` in the environment, under a `GitGuard`. The failure to send
 /// the builder, or None when they pass. The checks run the branch's code, which could change the
 /// tree or even commit: that is put back and fails them, so nothing lands that they didn't judge.
@@ -3238,6 +3290,7 @@ fn vasara(
     item: &WorkItem,
     round: u32,
     checks: &[String],
+    base: &str,
     checked: &str,
 ) -> Result<Option<String>> {
     // Files marked assume-unchanged or skip-worktree hide from `git status`. Sparse checkout
@@ -3249,6 +3302,16 @@ fn vasara(
         put_back(env, checked)?;
         flags = git(&env.path, &["ls-files", "-v"])?;
     }
+    // In a sparse checkout, the checks never build or run a file outside the cone.
+    let changed = git(&env.path, &["diff", "--name-only", base, checked])?;
+    let outside = outside_the_cone(&flags, &changed);
+    if !outside.is_empty() {
+        progress(&format!(
+            "warning: the change touches {} outside the sparse checkout's cone, which \
+             Vasara's checks don't build or run",
+            outside.join(", ")
+        ));
+    }
     stop_point()?;
     let guard = GitGuard::new(&env.path)?;
     progress(&format!(
@@ -3256,7 +3319,15 @@ fn vasara(
         checks.len(),
         if checks.len() == 1 { "" } else { "s" }
     ));
-    record_step(home, item, round, "checks", None, None, None)?;
+    let mut step = json!({
+        "repo": item.repo, "number": item.number, "round": round, "role": "checks",
+        "model": null, "reviewer": null, "reviewers": null,
+    });
+    // Kept with the step, so a pool lane's or Paja Desk's reader sees it too.
+    if !outside.is_empty() {
+        step["outside_cone"] = json!(outside);
+    }
+    record(home, EV_STEP, step)?;
     let result = run_checks(&env.path, checks);
     guard.check("Vasara's checks")?;
     let mut failed = result;

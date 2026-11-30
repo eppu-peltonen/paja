@@ -209,6 +209,29 @@ pub fn shell(script: &str) -> Result<Command> {
     Ok(cmd)
 }
 
+/// A command that runs `script` with the shell Claude Code runs hooks with: on Windows, Git
+/// Bash's `bash.exe` that `CLAUDE_CODE_GIT_BASH_PATH` names when it is set, so the hook's
+/// self-test reads the command exactly as Claude Code will; otherwise [`posix_shell`].
+pub fn hook_shell(script: &str) -> Result<Command> {
+    let program = hook_shell_from(std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH"))?;
+    let mut cmd = Command::new(program);
+    for_caller(&mut cmd).args(["-c", script]);
+    Ok(cmd)
+}
+
+/// [`hook_shell`]'s program, for the value of `CLAUDE_CODE_GIT_BASH_PATH`. Only an absolute
+/// path to a file counts, as for [`posix_shell`].
+fn hook_shell_from(git_bash: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    if cfg!(windows) {
+        if let Some(bash) = git_bash.map(PathBuf::from) {
+            if bash.is_absolute() && bash.is_file() {
+                return Ok(bash);
+            }
+        }
+    }
+    posix_shell()
+}
+
 /// The POSIX shell: `sh` on Unix, Git for Windows' `sh.exe` on Windows.
 pub fn posix_shell() -> Result<PathBuf> {
     if !cfg!(windows) {
@@ -1134,6 +1157,29 @@ impl Pause {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hook_shell_is_claude_codes_git_bash_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let bash = dir.path().join("bash.exe");
+        std::fs::write(&bash, "").unwrap();
+        let chosen = hook_shell_from(Some(bash.clone().into_os_string())).unwrap();
+        if cfg!(windows) {
+            assert_eq!(chosen, bash);
+            // A relative path or one that isn't there falls back to the checks' shell.
+            assert_ne!(
+                hook_shell_from(Some("bash.exe".into())).unwrap(),
+                PathBuf::from("bash.exe")
+            );
+            assert_ne!(
+                hook_shell_from(Some(dir.path().join("none.exe").into_os_string())).unwrap(),
+                dir.path().join("none.exe")
+            );
+        } else {
+            // Claude Code runs hooks with `sh` here, whatever the variable says.
+            assert_eq!(chosen, PathBuf::from("sh"));
+        }
+    }
 
     #[cfg(windows)]
     #[test]

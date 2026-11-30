@@ -429,7 +429,14 @@ Then, for at most five rounds:
    branch. A failure goes back to the builder, and so does a
    check run that changed the worktree, its index or its commits, which are put back first. The checks start from a
    fresh index, so the only assume-unchanged or skip-worktree flags left are the ones sparse checkout gives; a check
-   run that changes those flags changed the index.
+   run that changes those flags changed the index. When the branch itself left files hidden behind such flags
+   (assume-unchanged, or skip-worktree where sparse checkout doesn't put it), the rebuild drops any uncommitted edits
+   behind them, so the round goes back to the builder at once, with verdict `index_flags` and feedback naming the
+   files, before any check runs. In a sparse checkout, putting the worktree back also writes a file a check left at a
+   tracked path outside the cone back as committed and lets sparse checkout remove it again (as discarding a round's
+   work does), and a change that touches files outside the cone, which the checks never build or run, gets a warning
+   on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside the
+   cone isn't in the rebuilt index, so it isn't named.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is
    on the default branch, and
    answers `land`, `changes` (blockers) or `escalate`, plus other findings that Mestari sends back to the builder as the
@@ -643,13 +650,16 @@ Every agent Mestari starts runs with `--setting-sources ""`, `--strict-mcp-confi
 tools its role uses (`Read,Edit,Write,Glob,Grep,Bash` for builders, `Read,Glob,Grep,Bash` for reviewers, so no subagent
 or web tool is defined at all), `--exclude-dynamic-system-prompt-sections` (the worktree's path and git status go in the
 first message, so sessions in different environments share a cached prompt prefix) and settings that send each tool call
-to `paja hook --root <environment> --home <factory home> --programs <list>` as a Claude Code `PreToolUse` hook. No settings file and no
-MCP server is loaded, so neither the owner's settings nor a file on the branch can loosen the hook or switch it off.
-Because that also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so
-the branch under review can't rewrite the rules its builder and reviewers follow. The `paja init` agent is the
-exception: the repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and
-judges, never system-prompt instructions. The bounds are passed in rather than read from the tool call, because the
-reported `cwd` moves when the agent runs `cd`.
+to `paja hook --root <environment> --home <factory home> --programs <list>` as a Claude Code `PreToolUse` hook. No
+settings file and no MCP server is loaded, so neither the owner's settings nor a file on the branch can loosen the hook
+or switch it off. Checked on Linux and on Windows (Claude Code 2.1.332): with these flags an agent lists exactly its
+role's tools, `Glob` and `Grep` included. `--strict-mcp-config` is what keeps the owner's claude.ai connectors out too;
+without it they would be listed beside `--tools`'s list, and the hook would still block every call to them. Because that
+also skips `CLAUDE.md`, Mestari passes the default branch's `CLAUDE.md` with `--append-system-prompt`, so the branch
+under review can't rewrite the rules its builder and reviewers follow. The `paja init` agent is the exception: the
+repository it sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never
+system-prompt instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd`
+moves when the agent runs `cd`.
 
 The hook adds to Claude Code's auto mode (always on, see Permissions below); it never replaces it. Auto mode is the
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only
@@ -767,26 +777,37 @@ silenced, so it doesn't bury a check's output), and Mestari snapshots those file
 configuration, before each agent and check run. Those files include every file git reads configuration from and the
 worktree's links to the repository. If they changed, it parks the item, records `run.tampered` and stops with an error
 naming the changed files, and for a configuration file the entries added, removed or changed with their old and new
-values (shown only in sections such as `core.` and `extensions.`, and never when they look like a URL with a user or a
-header; a name holding a URL shows only its section and key), so a person can tell what wrote them (a `--every` loop
-included), without running git or gh there again, not even to clean up or comment on the issue. The guard also notices
-another environment's links and configuration changing; an environment another run (a pool's other lane) is adding while
-the snapshot is taken, whose `gitdir` and `commondir` aren't both written yet, is left to the next snapshot, and one
-removed meanwhile doesn't count. Until a person has checked that repository (found by its shared git directory, however
-its path is spelled) and runs `paja run --tamper-checked`, every command and MCP tool that runs git or gh there refuses:
-later runs, `work sync`, `env create` and `env remove`. The check lives in Ahjo: `ahjo::untampered` returns a proof
-(`Untampered`) that Ahjo's git helper and Jono's gh helper require, so a new command there can't run either without the
-check. Ahjo checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen.
-Mestari runs git and gh through its own helpers after `ahjo::ensure_untampered`. Configuration files are compared by the
-entries git reads, leaving out `branch.*`, which ordinary git work writes; every other file byte for byte. The hook's
-copy is checked again after each agent run, and a copy that changed counts as a run the hook never saw. Each phase takes
-its own snapshot, so a change made between phases (by a process the code left running, say) is not caught, nor is a
-relative include resolved against a file other than the repository's or the owner's main configuration. The guardrail's
-limit stays: code that runs as the owner can still change things none of these checks look at, and only the sandbox
-closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo fmt` without `--check` and no git
-command that changes the branch; after the review, the branch and worktree are put back where it started, whatever the
-code its builds ran did. Because no settings file loads, agents authenticate the way `claude` does without one (a
-signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider settings.
+values (a value shows only for settings known to hold plain flags and numbers, such as `core.bare` or `extensions.*`,
+never for a command line, a path or anything that looks like a URL with a user or a header, and with a backtick shown as
+`'`; a subsection shows only in those plain sections, so `remote.(hidden).url` and `includeIf.(hidden).path` keep a URL,
+a local path or a token out; past 20 entries the rest are counted as "and N more"), so a person can tell what wrote them
+(a `--every` loop included), without running git or gh there again, not even to clean up or comment on the issue. The
+guard also notices another environment's links and configuration changing; an environment another run (a pool's other
+lane) is adding while the snapshot is taken, whose `gitdir` and `commondir` aren't both written yet, is left to the next
+snapshot, and one removed meanwhile doesn't count. Until a person has checked that repository (found by its shared git
+directory, however its path is spelled) and runs `paja run --tamper-checked`, every command and MCP tool that runs git
+or gh there refuses: later runs, `work sync`, `work answer`, `work file`, `env create` and `env remove`. The check lives
+in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and Jono's gh helper require, so a new
+command there can't run either without the check; in debug builds (the tests) Ahjo's helper also panics when the
+directory it is given is in another repository than the proof's, so one proof can't stand in for another repository. The
+proof is a check at one moment, not a lease: `work sync` and `work answer` check outside the home lock and run gh
+afterwards, so a stop recorded meanwhile by another process is seen by their next call, not this one. Ahjo checks under
+the home lock with the events it read under it, since a stop recorded meanwhile must be seen. Mestari runs git and gh
+through its own helpers after `ahjo::ensure_untampered`, and keeps them: between its steps the guard below snapshots and
+compares the very files a tamper changes, which is the stronger, continuous check, and a tamper it finds stops the run
+before Mestari's next git call. Configuration files are compared by the entries git reads, leaving out `branch.*`, which
+ordinary git work writes; every other file byte for byte. The hook's copy is checked again after each agent run, and a
+copy that changed counts as a run the hook never saw. Each phase takes its own snapshot, so a change made between phases
+(by a process the code left running, say) is not caught. Each include is watched against the directory of the file that
+names it, as git reads it whichever directory git runs in, so Mestari's git in the worktree and gh's in the main
+checkout read the same files. An attributes file (`core.attributesFile`) that is a configuration file the guard watches
+is refused, since ordinary git work writes `branch.*` entries there. A file reached by two spellings is watched under
+both, since a symlink between them could be swapped for a file later. The guardrail's limit stays: code that runs as the
+owner can still change things none of these checks look at, and only the sandbox closes that. Reviewers run the hook
+with `--read-only`: no file edits, no `cargo fmt` without `--check` and no git command that changes the branch; after
+the review, the branch and worktree are put back where it started, whatever the code its builds ran did. Because no
+settings file loads, agents authenticate the way `claude` does without one (a signed-in subscription or
+`ANTHROPIC_API_KEY`), not through `apiKeyHelper` or provider settings.
 
 The limits above (credential files in `HOME`, the shared git configuration, the hook's copy, the stamp) are what the
 sandbox below closes when it is on.

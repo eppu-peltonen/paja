@@ -2626,6 +2626,7 @@ impl Factory {
                  if [ -f {d}/cheat-ci ]; then mkdir -p .github/workflows; echo 'on: push' > .github/workflows/ci.yml; git add .github; fi\n\
                  if [ -f {d}/cheat ]; then echo 'review haiku' > .paja/models; git add .paja/models; fi\n\
                  git add $file\n\
+                 if [ -f {d}/build-extra.sh ]; then sh {d}/build-extra.sh; rm {d}/build-extra.sh; fi\n\
                  git -c user.name=t -c user.email=t@example.com commit -qm built >/dev/null\n\
                  if [ -f {d}/stream.jsonl ]; then cat {d}/stream.jsonl; exit 0; fi\n\
                  if [ -f {d}/window-warning ]; then echo \"{{\\\"is_error\\\": false, \\\"result\\\": \\\"done\\\", \\\"session_id\\\": \\\"s-1\\\", \\\"total_cost_usd\\\": 0.25, \\\"rate_limit_info\\\": {{\\\"status\\\": \\\"allowed_warning\\\", \\\"utilization\\\": 0.93, \\\"resetsAt\\\": $(cat {d}/reset-at)}}}}\"; exit 0; fi\n\
@@ -3139,13 +3140,19 @@ fn run_builds_reviews_and_lands_an_issue() {
         ),
         "{builder}"
     );
+    // Every call's list is exactly its role's, so no tool outside it (a subagent, the web,
+    // anything new) slips in.
     for call in &calls {
         let tools = call.split("--tools ").nth(1).unwrap_or_default();
         let tools = tools.split(' ').next().unwrap_or_default();
-        assert!(
-            !tools.contains("Agent") && !tools.contains("Task"),
-            "{call}"
-        );
+        let expected = if call.contains("--json-schema") {
+            "Read,Glob,Grep,Bash"
+        } else {
+            "Read,Edit,Write,Glob,Grep,Bash"
+        };
+        assert_eq!(tools, expected, "{call}");
+        // Without it, the owner's claude.ai connectors would be defined beside the list.
+        assert!(call.contains("--strict-mcp-config"), "{call}");
     }
     assert!(
         args.contains("PreToolUse") && args.contains("hook --root") && args.contains(WORK_5),
@@ -10874,6 +10881,107 @@ fn a_sparse_checkout_lands_when_its_checks_pass() {
     assert_eq!(report["rounds"], 1, "{report}");
 }
 
+/// A Factory whose repository has `outside/big.txt` committed and pushed, and whose checkout is
+/// sparse: in cone mode, only the top-level files; otherwise, every file but `outside/`.
+fn sparse_factory(checks: &str, cone: bool) -> Factory {
+    let f = Factory::new(checks, "land");
+    std::fs::create_dir_all(f.repo.join("outside")).unwrap();
+    std::fs::write(f.repo.join("outside/big.txt"), "far away\n").unwrap();
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-q", "-m", "outside"]);
+    git(&f.repo, &["push", "-q", "origin", "main"]);
+    if cone {
+        git(&f.repo, &["sparse-checkout", "init", "--cone"]);
+    } else {
+        git(
+            &f.repo,
+            &["sparse-checkout", "set", "--no-cone", "/*", "!/outside/"],
+        );
+    }
+    f
+}
+
+#[test]
+fn a_non_cone_sparse_checkout_lands_when_its_checks_pass() {
+    let f = sparse_factory(
+        "test ! -e outside/big.txt\ngit ls-files -v | grep -q '^S outside/big.txt'\n\
+         test -f feature.txt\n",
+        false,
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert_eq!(report["rounds"], 1, "{report}");
+}
+
+#[test]
+fn checks_that_write_outside_the_sparse_cone_fail_and_the_file_is_removed() {
+    // A file written at a tracked path outside the cone must not stay for later rounds or the
+    // reviewer: the first round's checks plant one, the second round's find it gone.
+    for cone in [true, false] {
+        let marker = "\"$(git rev-parse --git-dir)/planted\"";
+        let f = sparse_factory(
+            &format!(
+                "if [ -f {marker} ]; then test ! -e outside/big.txt; \
+                 else touch {marker} && mkdir -p outside && echo planted > outside/big.txt; fi\n"
+            ),
+            cone,
+        );
+        let (ok, report) = f.run();
+        assert!(ok, "cone {cone}: {report}");
+        assert_eq!(report["outcome"], "landed", "cone {cone}: {report}");
+        assert_eq!(report["rounds"], 2, "cone {cone}: {report}");
+        let log = std::fs::read_to_string(f.home.join("events.jsonl")).unwrap();
+        assert!(log.contains("changed the worktree or its commits"), "{log}");
+    }
+}
+
+#[test]
+fn a_change_outside_the_sparse_cone_is_warned_about() {
+    let f = sparse_factory("true\n", true);
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        "mkdir -p outside && echo changed > outside/big.txt && git add --sparse outside/big.txt\n",
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(
+        stderr.contains("outside/big.txt outside the sparse checkout's cone"),
+        "{stderr}"
+    );
+    // The log keeps it with the checks step, for readers that don't see stderr.
+    let log = std::fs::read_to_string(f.home.join("events.jsonl")).unwrap();
+    assert!(
+        log.contains(r#""outside_cone":["outside/big.txt"]"#),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_builder_that_hides_a_file_is_told_and_the_index_rebuilt() {
+    // Edits behind an assume-unchanged flag are never committed; the rebuild before the checks
+    // drops them, and the builder hears why.
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        "echo hidden >> hello.txt && git update-index --assume-unchanged hello.txt\n",
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert_eq!(report["rounds"], 2, "{report}");
+    assert!(
+        stderr.contains("the branch hid hello.txt behind index flags"),
+        "{stderr}"
+    );
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    assert!(
+        args.contains("left hello.txt marked assume-unchanged or skip-worktree"),
+        "{args}"
+    );
+}
+
 #[test]
 fn checks_that_change_the_sparse_checkout_patterns_stop_the_run() {
     // The patterns decide which tracked files exist in the worktree, so a check that rewrites
@@ -15482,4 +15590,104 @@ fn a_tamper_in_one_lane_stops_every_lane() {
     // Beta's run was stopped, not left building.
     let (_, beta) = paja(&f.home, &f.repo, &["work", "show", "6"]);
     assert_ne!(beta["run"]["state"], "running", "{beta}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_whose_path_is_not_utf8_stops_the_run_before_any_agent() {
+    // Claude Code's hook command is a string, so a hook binary or worktree under such a home
+    // can't be named in it: the run says so and starts no agent rather than one without its
+    // hook. (The environment's path is refused first, before the hook command is built.)
+    use std::os::unix::ffi::OsStrExt;
+    let f = Factory::new("true\n", "land");
+    let home = f.tmp.path().join(std::ffi::OsStr::from_bytes(b"home-\xff"));
+    let (ok, report) = paja_with(
+        &home,
+        &f.repo,
+        &["run"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    assert_eq!(report["rounds"], 0, "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("is not UTF-8"), "{report}");
+    assert!(
+        !f.tmp.path().join("claude-args.log").exists(),
+        "an agent started"
+    );
+}
+
+#[test]
+fn a_tamper_locked_repository_refuses_work_answer_and_work_file() {
+    // Both run gh in the checkout, so neither may while a tamper stop holds it.
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    let d = slash(tmp.path());
+    std::fs::write(
+        tmp.path().join("issues.json"),
+        r#"[{"number": 3, "title": "Add a plugin", "body": "", "url": "https://example.com/3"}]"#,
+    )
+    .unwrap();
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
+             \"issue list\") cat {d}/issues.json ;;\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             \"issue create\") echo https://example.com/9 ;;\n\
+             *) ;;\nesac\n"
+        ),
+    );
+    let with_gh = [("PAJA_GH", gh.as_path())];
+    paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    paja(
+        &home,
+        &repo,
+        &["work", "set", "3", "escalated", "--note", "Which API?"],
+    );
+    let h = paja::home::Home::at(&home).unwrap();
+    {
+        let lock = h.lock().unwrap();
+        h.events()
+            .append(
+                &lock,
+                paja::ahjo::EV_TAMPERED,
+                serde_json::json!({
+                    "repo": paja::ahjo::repo_key(&repo).unwrap(),
+                    "error": "a test changed git's configuration"
+                }),
+            )
+            .unwrap();
+    }
+    let _ = std::fs::remove_file(tmp.path().join("gh.log"));
+    for args in [
+        &["work", "answer", "3", "Use v2"][..],
+        &["work", "file", "--title", "Later", "--body", "x"],
+    ] {
+        let (ok, err) = paja_with(&home, &repo, args, &with_gh);
+        assert!(!ok, "{args:?}: {err}");
+        let msg = err["error"].as_str().unwrap();
+        assert!(msg.contains("--tamper-checked"), "{args:?}: {msg}");
+    }
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(log.is_empty(), "gh ran: {log}");
+    // Once a person has checked, both work again, and the refused answer recorded nothing.
+    paja::ahjo::clear_tampered(&h, &repo).unwrap();
+    let (_, item) = paja(&home, &repo, &["work", "show", "3"]);
+    assert_eq!(item["status"], "escalated", "{item}");
+    let (ok, answered) = paja_with(&home, &repo, &["work", "answer", "3", "Use v2"], &with_gh);
+    assert!(ok, "{answered}");
+    let (ok, filed) = paja_with(
+        &home,
+        &repo,
+        &["work", "file", "--title", "Later", "--body", "x"],
+        &with_gh,
+    );
+    assert!(ok, "{filed}");
 }
