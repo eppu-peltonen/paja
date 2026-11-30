@@ -186,7 +186,7 @@ impl StepUsage {
 }
 
 /// Why the next build is held back: the window that is (nearly) used up and when it resets.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WindowHold {
     /// When the hold ends, in milliseconds since the epoch.
     pub resets_at: u64,
@@ -217,18 +217,9 @@ pub fn window_nearly_used(
     now_ms: u64,
     shares: WindowShares,
 ) -> Option<WindowHold> {
-    let (recorded_at, latest) = events
-        .iter()
-        .filter(|e| e.kind == EV_ROUND)
-        .flat_map(|e| {
-            e.data["steps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
-                .map(move |s| (e.ts_ms, s))
-        })
-        .rfind(|(_, s)| s.reports_window())?;
+    let (recorded_at, latest) = window_steps(events)
+        .filter(|(_, s)| s.reports_window())
+        .last()?;
     if latest.window_status.as_deref() == Some("rejected") {
         if let Some(resets_at) = latest.window_resets_at.filter(|&r| r > now_ms) {
             return Some(WindowHold {
@@ -283,6 +274,151 @@ pub fn window_nearly_used(
             })
         })
         .max_by_key(|hold| hold.resets_at)
+}
+
+/// The steps that may report the window, oldest first, each with when it was recorded: the
+/// agent steps of `run.round` events and the usage checks of `usage.checked` events.
+fn window_steps(events: &[crate::events::Event]) -> impl Iterator<Item = (u64, StepUsage)> + '_ {
+    events.iter().flat_map(|e| {
+        let steps: Vec<&Value> = match e.kind.as_str() {
+            EV_ROUND => e.data["steps"].as_array().into_iter().flatten().collect(),
+            EV_USAGE_CHECKED => vec![&e.data["step"]],
+            _ => Vec::new(),
+        };
+        steps
+            .into_iter()
+            .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
+            .map(move |s| (e.ts_ms, s))
+            .collect::<Vec<_>>()
+    })
+}
+
+/// A usage check was made: `{step, held, resets_at, why}` when Claude Code reported the window
+/// (`step` is the check's [`StepUsage`], `held` whether the window holds builds back by the
+/// shares of the moment, and `resets_at` and `why` the hold), or `{error}` when it couldn't
+/// be read.
+pub const EV_USAGE_CHECKED: &str = "usage.checked";
+
+/// How often a pool that a usage window holds back checks the window again: a window can be
+/// reset early, and only a session tells Paja so.
+pub const USAGE_CHECK_EVERY_MS: u64 = 30 * 60 * 1000;
+
+/// What a usage check found, as `paja usage check` prints it.
+#[derive(Debug, Clone, Serialize)]
+pub struct UsageCheck {
+    /// When it was made, in milliseconds since the epoch.
+    pub checked_ms: u64,
+    /// Claude Code's status for the limit that binds now (`allowed`, `allowed_warning`,
+    /// `rejected`).
+    pub status: Option<String>,
+    /// Each window it named, with its used percent and reset time.
+    pub windows: std::collections::BTreeMap<String, WindowUse>,
+    /// What still holds new builds back, if anything; None releases a hold the log has.
+    pub hold: Option<WindowHold>,
+    /// What it spent, in US dollars (Claude Code's estimate).
+    pub cost_usd: Option<f64>,
+}
+
+/// Check the account's usage window now with one tiny Claude Code session (see
+/// [`agent::usage_check_result`]), judged by `shares`, and record it as `usage.checked`. A
+/// check that finds no window over its share releases the holds recorded before it, so a
+/// window reset early (or a share raised) lets work go on before the recorded reset time. A
+/// check that fails is recorded with its error, and releases nothing.
+pub fn check_usage(home: &Home, shares: WindowShares) -> Result<UsageCheck> {
+    let result = match agent::usage_check_result() {
+        Ok(result) => result,
+        Err(err) => {
+            record_check(home, json!({ "error": format!("{err:#}") }))?;
+            return Err(err);
+        }
+    };
+    let step = StepUsage::from_result(
+        "usage-check",
+        None,
+        &Models::default(),
+        "usage-check",
+        &result,
+    );
+    if !step.reports_window() {
+        let err = anyhow!(
+            "Claude Code's result reported no usage window, so Paja can't tell how much is \
+             used; run `{} update`",
+            agent::claude_program()
+        );
+        record_check(
+            home,
+            json!({ "error": format!("{err:#}"), "step": step.clone() }),
+        )?;
+        return Err(err);
+    }
+    let now = crate::events::now_ms();
+    let probe = crate::events::Event {
+        v: 1,
+        seq: 0,
+        ts_ms: now,
+        kind: EV_USAGE_CHECKED.to_string(),
+        data: json!({ "step": step }),
+    };
+    let hold = window_nearly_used(std::slice::from_ref(&probe), now, shares);
+    let mut data = json!({ "step": step, "held": hold.is_some() });
+    if let Some(hold) = &hold {
+        data["resets_at"] = json!(hold.resets_at);
+        data["why"] = json!(hold.why);
+        data["rejected"] = json!(hold.rejected);
+    }
+    record_check(home, data)?;
+    Ok(UsageCheck {
+        checked_ms: now,
+        status: step.window_status.clone(),
+        windows: step.windows.clone(),
+        hold,
+        cost_usd: step.cost_usd,
+    })
+}
+
+fn record_check(home: &Home, data: Value) -> Result<()> {
+    let lock = home.lock()?;
+    home.events().append(&lock, EV_USAGE_CHECKED, data)?;
+    Ok(())
+}
+
+/// The seq of the latest usage check that found nothing holding builds back, if any: holds
+/// recorded before it are released.
+pub fn cleared_at(events: &[crate::events::Event]) -> Option<u64> {
+    events
+        .iter()
+        .rev()
+        .find(|e| e.kind == EV_USAGE_CHECKED && e.data["held"] == false)
+        .map(|e| e.seq)
+}
+
+/// Whether a paused pool should check the window again: no usage check or step that reported
+/// the window (a failed check included) was recorded in the last [`USAGE_CHECK_EVERY_MS`].
+pub fn usage_check_due(events: &[crate::events::Event], now_ms: u64) -> bool {
+    let latest = events
+        .iter()
+        .rev()
+        .find(|e| {
+            e.kind == EV_USAGE_CHECKED
+                || e.kind == EV_ROUND
+                    && e.data["steps"].as_array().is_some_and(|steps| {
+                        steps.iter().any(|s| {
+                            serde_json::from_value::<StepUsage>(s.clone())
+                                .is_ok_and(|s| s.reports_window())
+                        })
+                    })
+        })
+        .map(|e| e.ts_ms);
+    latest.is_none_or(|at| now_ms.saturating_sub(at) >= USAGE_CHECK_EVERY_MS)
+}
+
+/// The window shares a run of `repo` (named `name`) would judge by now: the settings, else
+/// `.paja/models` on the default branch's tip `base`, else 90% and 95%.
+pub fn shares_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<WindowShares> {
+    let branch = RepoSettings::read(repo)?.branch;
+    let models = models_on(home, name, repo, base, &branch)?;
+    let events = home.events().read_all()?;
+    Ok(models.window_shares(&crate::settings::Settings::from_events(&events)))
 }
 
 /// Whether `fallback` spent anything in a step's `models`. Claude Code names models by their
@@ -465,6 +601,75 @@ pub(super) fn recorded_totals(
 
 #[cfg(test)]
 mod tests {
+    use super::{EV_ROUND, EV_USAGE_CHECKED};
+    use crate::events::Event;
+    use serde_json::json;
+
+    fn at(seq: u64, ts_ms: u64, kind: &str, data: serde_json::Value) -> Event {
+        Event {
+            v: 1,
+            seq,
+            ts_ms,
+            kind: kind.to_string(),
+            data,
+        }
+    }
+
+    fn weekly(used: f64) -> serde_json::Value {
+        json!({"step": "build", "window_status": "allowed",
+            "windows": {"seven_day": {"used_percent": used, "resets_at": 900_000_000}}})
+    }
+
+    #[test]
+    fn a_usage_check_is_the_latest_reading_of_the_window_and_clears_older_holds() {
+        let shares = super::WindowShares {
+            session: 90,
+            weekly: 95,
+        };
+        let round = at(1, 1_000, EV_ROUND, json!({"steps": [weekly(97.0)]}));
+        let held = super::window_nearly_used(std::slice::from_ref(&round), 2_000, shares);
+        assert!(held.is_some_and(|h| h.why.contains("97% used")));
+        // A later check read 1%: the window is judged on it.
+        let check = at(
+            2,
+            3_000,
+            EV_USAGE_CHECKED,
+            json!({"step": weekly(1.0), "held": false}),
+        );
+        let events = [round.clone(), check];
+        assert_eq!(super::window_nearly_used(&events, 4_000, shares), None);
+        assert_eq!(super::cleared_at(&events), Some(2));
+        // A failed check reads nothing and clears nothing.
+        let failed = at(2, 3_000, EV_USAGE_CHECKED, json!({"error": "no result"}));
+        let events = [round, failed];
+        assert!(super::window_nearly_used(&events, 4_000, shares).is_some());
+        assert_eq!(super::cleared_at(&events), None);
+    }
+
+    #[test]
+    fn a_usage_check_is_due_once_the_latest_reading_is_half_an_hour_old() {
+        let every = super::USAGE_CHECK_EVERY_MS;
+        assert!(super::usage_check_due(&[], 0));
+        let round = at(1, 1_000, EV_ROUND, json!({"steps": [weekly(97.0)]}));
+        assert!(!super::usage_check_due(
+            std::slice::from_ref(&round),
+            1_000 + every - 1
+        ));
+        assert!(super::usage_check_due(
+            std::slice::from_ref(&round),
+            1_000 + every
+        ));
+        // A round whose steps reported no window isn't a reading; a failed check counts, so
+        // the next waits its turn.
+        let blind = at(2, 5_000, EV_ROUND, json!({"steps": [{"step": "build"}]}));
+        assert!(super::usage_check_due(
+            &[round.clone(), blind],
+            1_000 + every
+        ));
+        let failed = at(3, 5_000, EV_USAGE_CHECKED, json!({"error": "no result"}));
+        assert!(!super::usage_check_due(&[round, failed], 1_000 + every));
+    }
+
     #[test]
     fn the_example_models_file_for_a_smaller_plan_parses() {
         let text = include_str!("../../../../docs/usage-models.example");

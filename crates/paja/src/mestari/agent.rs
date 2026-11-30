@@ -77,6 +77,59 @@ pub(super) fn in_sandbox(
     }
 }
 
+/// What a usage check asks: the smallest session that makes Claude Code report the window.
+const USAGE_CHECK_PROMPT: &str = "Reply with the single word OK.";
+
+/// How long a usage check may take before it counts as failed.
+const USAGE_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// One tiny headless Claude Code session, only to read the account's usage window from its
+/// stream (`rate_limit_event`): no tools at all (`--tools ""`), one turn, the cheapest model,
+/// in auto mode with no settings files and no MCP servers, in an empty scratch folder with a
+/// throwaway `PAJA_HOME`, on the host. It can't run a command or touch a file, so it needs no
+/// hook and no sandbox. Returns the folded result, a failed one (a usage limit) included, since
+/// that still reports the window; an error when Claude Code printed no result.
+pub(super) fn usage_check_result() -> Result<Value> {
+    let program = claude_program();
+    let scratch = Scratch(Some(tempfile_dir(&std::env::temp_dir())?));
+    let dir = scratch.0.clone().unwrap_or_default();
+    let mut cmd = crate::platform::command(&program);
+    cmd.current_dir(&dir);
+    without_credentials(&mut cmd, &dir, Vec::new());
+    cmd.args([
+        "-p",
+        USAGE_CHECK_PROMPT,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        // Auto mode, as every agent; with no tools there is nothing for it to allow.
+        "--permission-mode",
+        "auto",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--max-turns",
+        "1",
+        "--model",
+        "haiku",
+    ]);
+    let out = crate::platform::output_within(&mut cmd, USAGE_CHECK_LIMIT)
+        .with_context(|| format!("running `{program}` to check the usage window"))?;
+    drop(scratch);
+    let folded = fold_stream(&out.stdout);
+    serde_json::from_slice::<Value>(&folded).map_err(|_| {
+        let said = String::from_utf8_lossy(&out.stderr);
+        anyhow!(
+            "`{program} -p` printed no result while checking the usage window ({}); run \
+             `{program}` once and sign in, then check again: {}",
+            out.status,
+            clip(said.trim())
+        )
+    })
+}
+
 /// The built-in tools an agent gets: reviewers read and run commands, builders also edit.
 /// `--allowedTools` and the deny-list hook still decide what each call may do.
 pub(super) fn agent_tools(read_only: bool) -> &'static str {

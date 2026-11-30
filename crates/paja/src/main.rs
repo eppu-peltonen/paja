@@ -321,6 +321,15 @@ enum PoolCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Check the usage window now with one tiny Claude Code session (no tools, the cheapest
+    /// model) and record what it found. A window under its limit releases a usage pause, so a
+    /// window reset early lets a paused pool go on; a paused pool also checks on its own every
+    /// 30 minutes.
+    CheckUsage {
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1021,6 +1030,12 @@ fn run(cli: &Cli) -> Result<()> {
                         if plan.high_risk { ", high risk" } else { "" },
                         plan.paths.join(", ")
                     )
+                });
+            }
+            PoolCommand::CheckUsage { repo } => {
+                let check = mestari::pool::check_usage_now(&home, repo)?;
+                emit(cli, serde_json::to_value(&check)?, || {
+                    mestari::pool::describe_check(&check)
                 });
             }
             PoolCommand::Status { repo } => {

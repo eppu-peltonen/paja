@@ -466,7 +466,7 @@ function askedFor(body) {
 function pauseLine(paused, now, at) {
   if (!paused) return "";
   const left = duration(Math.max(0, paused.until_ms - now));
-  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}.`;
+  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
 }
 
 const exported = {

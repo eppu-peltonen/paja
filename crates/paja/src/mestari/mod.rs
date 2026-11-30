@@ -49,7 +49,10 @@ use usage::*;
 pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
 pub use progress::progress;
 use progress::*;
-pub use usage::{ModelUsage, StepUsage};
+pub use usage::{
+    check_usage, shares_on, ModelUsage, StepUsage, UsageCheck, WindowHold, WindowShares,
+    EV_USAGE_CHECKED,
+};
 
 /// Most build rounds before a run escalates instead of trying again.
 pub const MAX_ROUNDS: u32 = 5;
@@ -2245,13 +2248,26 @@ pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> 
 /// [`usage_pause`], with what holds the runs back, for the person: the window and share of a
 /// hold Mestari made, or Claude Code's own limit. A hold Mestari made is released by a later
 /// change of the `session-limit` or `weekly-limit` setting, whose new share the next build is
-/// judged by; Claude Code's own limit isn't.
+/// judged by; Claude Code's own limit isn't. A usage check (`usage.checked`) that found a window
+/// over its share holds too, and one that found none releases every hold recorded before it.
 pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(u64, String)> {
     let limits_changed = crate::settings::limits_changed_at(events);
+    // A later usage check that found nothing over its share releases every hold before it:
+    // the window was reset early, or Claude Code's own limit is lifted.
+    let cleared = usage::cleared_at(events);
     events
         .iter()
-        .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
+        .filter(|e| cleared.is_none_or(|seq| seq < e.seq))
         .filter(|e| {
+            e.kind == EV_ROUND && e.data["verdict"] == "usage_limit"
+                || e.kind == EV_USAGE_CHECKED && e.data["held"] == true
+        })
+        .filter(|e| {
+            if e.kind == EV_USAGE_CHECKED {
+                // As a hold Mestari made: a changed share releases it, Claude Code's own limit
+                // doesn't.
+                return e.data["rejected"] == true || limits_changed.is_none_or(|seq| seq < e.seq);
+            }
             if e.data["window_hold"] == true {
                 // Claude Code's own limit isn't a share the person set, so a change doesn't
                 // release it.
@@ -2269,6 +2285,7 @@ pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(
         .map(|(resets, e)| {
             let why = e.data["window_why"]
                 .as_str()
+                .or(e.data["why"].as_str())
                 .unwrap_or("Claude Code's usage limit was hit");
             (resets, why.to_string())
         })
@@ -5469,6 +5486,56 @@ mod tests {
         );
         let bare = super::review_prompt(&item, "base1", "abc123", None, &[], "D", &[], &[]);
         assert!(!bare.contains("noted these findings"), "{bare}");
+    }
+
+    #[test]
+    fn a_usage_check_holds_or_releases_the_pause() {
+        let now = 1_000_000;
+        let event = |seq: u64, kind: &str, data: serde_json::Value| crate::events::Event {
+            v: 1,
+            seq,
+            ts_ms: now,
+            kind: kind.to_string(),
+            data,
+        };
+        let hit = event(
+            1,
+            super::EV_ROUND,
+            serde_json::json!({"verdict": "usage_limit", "detail": "hit", "resets_at": now + 5}),
+        );
+        let held = event(
+            2,
+            super::EV_USAGE_CHECKED,
+            serde_json::json!({"held": true, "resets_at": now + 9,
+                "why": "the weekly usage window is 97% used"}),
+        );
+        // A check that found the window over its share pauses, saying why.
+        assert_eq!(
+            super::usage_pause_why(&[hit.clone(), held.clone()], now),
+            Some((now + 9, "the weekly usage window is 97% used".to_string()))
+        );
+        // A changed limit releases a check's hold as it does a hold Mestari made...
+        let changed = event(
+            3,
+            crate::settings::EV_SET,
+            serde_json::json!({"key": "weekly-limit", "value": 99}),
+        );
+        assert_eq!(
+            super::usage_pause_why(&[held.clone(), changed.clone()], now),
+            None
+        );
+        // ...but not Claude Code's own limit.
+        let mut rejected = held.clone();
+        rejected.data["rejected"] = serde_json::json!(true);
+        assert!(super::usage_pause_why(&[rejected, changed], now).is_some());
+        // A later check that found nothing over its share releases every hold before it,
+        // Claude Code's own stop included.
+        let clear = event(
+            4,
+            super::EV_USAGE_CHECKED,
+            serde_json::json!({"held": false}),
+        );
+        assert_eq!(super::usage_pause_why(&[hit, held, clear], now), None);
     }
 
     #[test]
