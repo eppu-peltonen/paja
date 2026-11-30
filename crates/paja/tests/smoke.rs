@@ -2596,10 +2596,10 @@ impl Factory {
                  if [ $n = 2 ]; then stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\"); [ -n \"$stamp\" ] && : > \"$stamp\"; echo '{{\"is_error\": true, \"subtype\": \"error_max_turns\", \"num_turns\": 30}}'; exit 1; fi; fi\n\
                  if [ -f {d}/review-broken ]; then echo '{{\"is_error\": false, \"num_turns\": 2}}'; exit 0; fi\n\
                  if [ -f {d}/review-moves-main.sh ]; then sh {d}/review-moves-main.sh; rm {d}/review-moves-main.sh; fi\n\
-                 v=$(cat {d}/verdict.txt); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review')\n\
+                 v=$(cat {d}/verdict.txt); q=$(cat {d}/review-question 2>/dev/null || echo 'Which API?'); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review')\n\
                  if [ -f {d}/verdict-second.txt ]; then r=$(cat {d}/review-count 2>/dev/null || echo 0); r=$((r+1)); echo $r > {d}/review-count; [ $((r % 2)) = 0 ] && v=$(cat {d}/verdict-second.txt); fi\n\
                  if [ -f {d}/findings.json ]; then f=$(cat {d}/findings.json); [ -f {d}/findings-once ] && rm {d}/findings.json; fi\n\
-                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"add more\\\", \\\"question\\\": \\\"Which API?\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
+                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"add more\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
                  *) case \"$*\" in *--resume*) if [ -f {d}/resume-fails ]; then echo '{{\"is_error\": true, \"result\": \"No conversation found\", \"session_id\": \"s-2\", \"total_cost_usd\": 0.05}}'; exit 0; fi\n\
                  if [ -f {d}/resume-limited ]; then echo '{{\"is_error\": true, \"api_error_status\": 429, \"result\": \"usage limit reached\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.4}}'; exit 1; fi ;; esac\n\
                  if [ -f {d}/mode-rejected ]; then echo \"error: option '--permission-mode <mode>' argument 'auto' is invalid.\" >&2; exit 1; fi\n\
@@ -7767,7 +7767,7 @@ fn the_arbiter_is_overruled_when_its_answer_names_weakening_even_to_deny_it() {
 }
 
 #[test]
-fn the_arbiter_answers_an_item_only_once() {
+fn the_arbiter_answers_the_same_question_only_once() {
     let f = Factory::new("true\n", "escalate");
     arbiter_says(
         &f,
@@ -7795,6 +7795,43 @@ fn the_arbiter_answers_an_item_only_once() {
         .as_str()
         .unwrap()
         .contains("at most once"));
+}
+
+#[test]
+fn the_arbiter_answers_each_new_question_up_to_three_times_an_item() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_says(
+        &f,
+        serde_json::json!({
+            "verdict": "answer",
+            "weakens_a_check": false,
+            "answer": "Use v2.",
+            "reason": "The issue says so."
+        }),
+    );
+    for (n, question) in ["Which API?", "Which DB?", "Which cache?"]
+        .iter()
+        .enumerate()
+    {
+        std::fs::write(f.tmp.path().join("review-question"), question).unwrap();
+        let (ok, report) = f.run();
+        assert!(ok, "{report}");
+        assert_eq!(report["outcome"], "arbitrated", "run {n}: {report}");
+    }
+    // A fourth new question reaches the person: the arbiter has used its three answers.
+    std::fs::write(f.tmp.path().join("review-question"), "Which queue?").unwrap();
+    let (ok, fourth) = f.run();
+    assert!(ok, "{fourth}");
+    assert_eq!(fourth["outcome"], "escalated", "{fourth}");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "escalated", "{item}");
+    assert_eq!(item["answers"].as_array().unwrap().len(), 3, "{item}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbitrated.len(), 4, "{arbitrated:?}");
+    assert!(arbitrated[3]["data"]["overruled"]
+        .as_str()
+        .unwrap()
+        .contains("at most 3 times"));
 }
 
 /// The arbiter's plain answer, which leaves every check as it is.
