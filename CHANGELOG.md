@@ -5,6 +5,21 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.4.1
+
+- Usage limits: a pool whose usage window is used up now pauses until the window resets, instead of admitting the
+  same item again every few seconds while nothing ran. `paja pool status` (MCP `pool_status`) has `paused` with until
+  when and why, queued items say they wait for the reset, and Paja Desk shows **Pool: paused** with a line naming the
+  window and when it resets. Raising `session-limit` or `weekly-limit` in Settings releases it.
+- Failed runs say why: when a worker's run ends on an error, the error is kept in the event log. `paja pool status`
+  gives a held-back item's reason as the error and what to do (`paja run --check`, then stop and start the pool), and
+  Paja Desk's events show a `failed` line with the error. An item whose planning failed reads "its files are unknown,
+  so it runs alone" instead of "no files named".
+- Labels: Paja creates a missing label (such as `factory-claimed`) with newer `gh` too, which words the error
+  differently. Before, every run on a repository without the label failed at the claim.
+- A long `CLAUDE.md` (over about 30,000 characters with the rest of the command line) no longer stops every agent:
+  Mestari hands it to Claude Code in a file (`--append-system-prompt-file`) that it removes when the session ends. A
+  session whose file changed while it ran is not trusted and its work is discarded.
 - Specs before filing: Paja Desk's **New work** has **Write spec**. Say in a few words what you want, and an agent on
   the new `spec` role reads the default branch and drafts the issue (goal, what to do, out of scope, a done-when
   checklist, assumptions, a `Touches:` line, your words quoted last) for you to edit before you file it. From a
