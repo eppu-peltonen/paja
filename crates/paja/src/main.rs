@@ -760,6 +760,13 @@ fn run(cli: &Cli) -> Result<()> {
                             .unwrap_or_default()
                     });
                     let mut ticks = 0u32;
+                    // The log only grows, so it is read again only once its size changed.
+                    let log_size = || {
+                        std::fs::metadata(home.root().join("events.jsonl"))
+                            .map(|m| m.len())
+                            .unwrap_or_default()
+                    };
+                    let mut size_seen = log_size();
                     let until = match reset {
                         Some(ms) => {
                             let ahead = ms.saturating_sub(paja::events::now_ms());
@@ -783,6 +790,11 @@ fn run(cli: &Cli) -> Result<()> {
                         ticks += 1;
                         // Every two seconds, without the home lock: a read sees whole events.
                         if let Some(seen) = limits_seen.filter(|_| ticks.is_multiple_of(10)) {
+                            let size = log_size();
+                            if size == size_seen {
+                                continue;
+                            }
+                            size_seen = size;
                             let now = home
                                 .events()
                                 .read_all()

@@ -2149,6 +2149,10 @@ fn run_item(
     settle(&scene, &question, &feedback, "", MAX_ROUNDS)
 }
 
+/// The `window_why` of a hold on Claude Code's own `rejected` status, which a Paja before
+/// `window_rejected` recorded without that mark.
+const REJECTED_WHY: &str = "Claude Code's usage limit is reached";
+
 /// The note an older Paja gave a round its "nearly used up" check stopped. Such a round was
 /// judged by a rule that held builds back on Claude Code's first warning, for days on a weekly
 /// window, so it no longer pauses anything: the check is made again, by today's rule, before
@@ -2175,6 +2179,7 @@ pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(
                 // Claude Code's own limit isn't a share the person set, so a change doesn't
                 // release it.
                 return e.data["window_rejected"] == true
+                    || e.data["window_why"] == REJECTED_WHY
                     || limits_changed.is_none_or(|seq| seq < e.seq);
             }
             !e.data["detail"]
@@ -5349,6 +5354,13 @@ mod tests {
         rejected.data["window_rejected"] = serde_json::json!(true);
         assert_eq!(
             super::usage_pause(&[rejected, setting(6, "weekly-limit")], now),
+            Some(now + 5)
+        );
+        // Nor is one an older Paja made on it, which has only its reason.
+        let mut older = hold.clone();
+        older.data["window_why"] = serde_json::json!(super::REJECTED_WHY);
+        assert_eq!(
+            super::usage_pause(&[older, setting(6, "weekly-limit")], now),
             Some(now + 5)
         );
         let other = [hold.clone(), setting(6, "check-every")];

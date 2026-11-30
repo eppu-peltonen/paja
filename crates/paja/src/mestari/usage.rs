@@ -233,7 +233,7 @@ pub fn window_nearly_used(
         if let Some(resets_at) = latest.window_resets_at.filter(|&r| r > now_ms) {
             return Some(WindowHold {
                 resets_at,
-                why: "Claude Code's usage limit is reached".to_string(),
+                why: super::REJECTED_WHY.to_string(),
                 rejected: true,
             });
         }

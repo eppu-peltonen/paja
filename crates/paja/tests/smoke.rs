@@ -10332,9 +10332,25 @@ fn a_changed_limit_wakes_a_run_every_waiting_on_a_hold() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut lines = BufReader::new(every.stderr.take().unwrap())
-        .lines()
-        .map(|line| line.unwrap());
+    let stderr = every.stderr.take().unwrap();
+    // A run that never prints a line the test waits for would block it forever: a watchdog ends
+    // the run after two minutes, which closes stderr, so the test fails instead of hanging.
+    let every = std::sync::Arc::new(std::sync::Mutex::new(every));
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let watchdog = {
+        let (every, done) = (every.clone(), done.clone());
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                if start.elapsed() > std::time::Duration::from_secs(120) {
+                    let _ = every.lock().unwrap().kill();
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        })
+    };
+    let mut lines = BufReader::new(stderr).lines().map(|line| line.unwrap());
     let held = lines.find(|line| line.contains("waiting until it resets"));
     let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "90"]);
     assert!(ok, "{set}");
@@ -10342,7 +10358,10 @@ fn a_changed_limit_wakes_a_run_every_waiting_on_a_hold() {
     let woke = lines.find(|line| line.contains("a usage limit changed in the settings"));
     // The next pass builds again: 84% is under the new 90% limit.
     let built = lines.find(|line| line.contains("running Vasara's checks"));
-    every.kill().unwrap();
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    watchdog.join().unwrap();
+    let mut every = every.lock().unwrap();
+    let _ = every.kill();
     every.wait().unwrap();
     assert!(held.is_some(), "the run never held");
     assert!(woke.is_some(), "the changed limit didn't wake the run");

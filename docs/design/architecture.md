@@ -490,16 +490,18 @@ recorded before `windows` was kept is judged on its one window the same way. Wit
 hold lasts until the latest of them resets. A warning status alone holds nothing back: Claude Code warns well before a
 weekly window is full. When a step is held, the round is recorded as `usage_limit` with `window_hold: true`,
 `window_why` (which window, its share and the setting whose change releases it, repeated on each pause line until the
-reset) and a detail that names the window and its share (as when Claude Code stops at the limit), so the item stays
-active with its worktree and `paja run` resumes it after the reset, and stderr says when. A new item isn't claimed at
-all (no status event) and the pass reports `paused`; an item to resume is let through. Reviews still start, so a built
-change isn't left unreviewed. An older Paja held builds back on the first warning; its held rounds (no `window_hold`, a
-detail starting "the usage window is nearly used up") pause nothing now, and the next build is judged again by the rule
-above. A hold with `window_hold` is not judged again: it pauses every run (and the pool) until its reset even when
-`.paja/models` later raises the share, so lanes don't start only to hold again, unless the person changes the
-`session-limit` or `weekly-limit` setting after it, which releases it (see [Settings](#settings)). A window with no
-known name that resets within about five hours of the step is judged on the session share even when it is a weekly
-window near its reset; such a hold lasts at most those five hours.
+reset), `window_rejected: true` when the hold is on Claude Code's own `rejected` status, and a detail that names the
+window and its share (as when Claude Code stops at the limit), so the item stays active with its worktree and `paja run`
+resumes it after the reset, and stderr says when. A new item isn't claimed at all (no status event) and the pass reports
+`paused`; an item to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja
+held builds back on the first warning; its held rounds (no `window_hold`, a detail starting "the usage window is nearly
+used up") pause nothing now, and the next build is judged again by the rule above. A hold with `window_hold` is not
+judged again: it pauses every run (and the pool) until its reset even when `.paja/models` later raises the share, so
+lanes don't start only to hold again, unless the person changes the `session-limit` or `weekly-limit` setting after it,
+which releases it (see [Settings](#settings)); a hold with `window_rejected` (or, from an older Paja, the `window_why`
+"Claude Code's usage limit is reached") is never released. A window with no known name that resets within about five
+hours of the step is judged on the session share even when it is a weekly window near its reset; such a hold lasts at
+most those five hours.
 
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
@@ -813,11 +815,11 @@ and agents run with a throwaway home, so they can't change them.
 
 The limits are read again before each build, so a running `paja run` uses a change from its next build, and a change of
 either releases a usage-window hold recorded before it (`usage_pause_why` skips a `window_hold` round older than the
-latest `session-limit` or `weekly-limit` event, and a `paja run --every` waiting for the reset checks again within
-two seconds); Claude Code's own `rejected` stop still holds until its reset. The
-notification settings are read for each notice. The push URL is kept in the log, which `paja log` prints, so one with a
-name or password in it is refused. What a repository decides for itself (its checks, high-risk paths, models and turn
-caps) stays in its `.paja` files, read from the default branch, out of reach of the change under review.
+latest `session-limit` or `weekly-limit` event, and a `paja run --every` waiting for the reset checks again within two
+seconds); Claude Code's own `rejected` stop still holds until its reset. The notification settings are read for each
+notice. The push URL is kept in the log, which `paja log` prints, so one with a name or password in it is refused. What
+a repository decides for itself (its checks, high-risk paths, models and turn caps) stays in its `.paja` files, read
+from the default branch, out of reach of the change under review.
 
 ### The sandbox
 
