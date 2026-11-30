@@ -357,6 +357,23 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "Mestari: check the account's usage window now with one tiny Claude Code session (no tools, the cheapest model), judged by the repository's usage limits, and record it. Returns the status, each window's used percent and reset time, and `hold` (what still holds new work back, or null). A window under its limit releases a usage pause, so a paused pool goes on."
+    )]
+    async fn pool_check_usage(
+        &self,
+        Parameters(args): Parameters<RepoArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let repo = checkout(args.repo)?;
+            Ok(serde_json::to_value(
+                crate::mestari::pool::check_usage_now(&home, &repo)?,
+            )?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Mestari: the repository's worker pool: running or stopped, its lanes (item, stage, step, since when, spend, files), the items waiting and why, and the latest landings."
     )]
     async fn pool_status(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {

@@ -77,6 +77,98 @@ pub(super) fn in_sandbox(
     }
 }
 
+/// What a usage check asks: the smallest session that makes Claude Code report the window.
+const USAGE_CHECK_PROMPT: &str = "Reply with the single word OK.";
+
+/// How long a usage check may take before it counts as failed.
+const USAGE_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// One tiny headless Claude Code session, only to read the account's usage window from its
+/// stream (`rate_limit_event`): no tools at all (`--tools ""`), one turn, the cheapest model,
+/// in auto mode with no settings files and no MCP servers, with a throwaway `PAJA_HOME`. It
+/// can't run a command or touch a file, so it needs no hook. It runs where the agents run: in
+/// the sandbox this thread uses ([`crate::sandbox::active`]), which has its own sign-in and may
+/// be signed in to another account than the host, in `envs` (mounted there); else on the host,
+/// in an empty scratch folder. Returns the folded result, a failed one (a usage limit)
+/// included, since that still reports the window; an error when Claude Code printed no result.
+pub(super) fn usage_check_result(envs: &Path) -> Result<Value> {
+    let program = claude_program();
+    let argv: Vec<String> = [
+        program.as_str(),
+        "-p",
+        USAGE_CHECK_PROMPT,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        // Auto mode, as every agent; with no tools there is nothing for it to allow.
+        "--permission-mode",
+        "auto",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--max-turns",
+        "1",
+        "--model",
+        "haiku",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let sbx = crate::sandbox::active();
+    let scratch = Scratch(match &sbx {
+        Some(_) => None,
+        None => Some(tempfile_dir(&std::env::temp_dir())?),
+    });
+    let mut cmd = match &sbx {
+        Some(sbx) => in_sandbox(sbx, envs, Vec::new(), Err(&argv))?,
+        None => {
+            let dir = scratch.0.clone().unwrap_or_default();
+            let mut cmd = crate::platform::command(&program);
+            cmd.current_dir(&dir).args(&argv[1..]);
+            without_credentials(&mut cmd, &dir, Vec::new());
+            cmd
+        }
+    };
+    // Stopped with everything it started, if it runs past its time.
+    crate::platform::own_process_group(&mut cmd);
+    let out = crate::platform::output_within(&mut cmd, USAGE_CHECK_LIMIT)
+        .with_context(|| format!("running `{program}` to check the usage window"))?;
+    drop(scratch);
+    if let Some(sbx) = &sbx {
+        if crate::sandbox::signed_out(
+            &String::from_utf8_lossy(&out.stdout),
+            &String::from_utf8_lossy(&out.stderr),
+        ) {
+            bail!("{}", usage_sign_in_hint(sbx));
+        }
+    }
+    let folded = fold_stream(&out.stdout);
+    serde_json::from_slice::<Value>(&folded).map_err(|_| {
+        let said = String::from_utf8_lossy(&out.stderr);
+        let fix = match &sbx {
+            Some(sbx) => usage_sign_in_hint(sbx),
+            None => format!(
+                "check that `{program} -p hi --model haiku` works on this computer (signed in, \
+                 and the haiku model served)"
+            ),
+        };
+        anyhow!(
+            "`{program} -p` printed no result while checking the usage window ({}); {fix}: {}",
+            out.status,
+            clip(said.trim())
+        )
+    })
+}
+
+/// How to sign in Claude Code in the sandbox, for a usage check: it has no item to answer.
+fn usage_sign_in_hint(sbx: &crate::sandbox::Sbx) -> String {
+    let hint = sbx.sign_in_hint();
+    let head = hint.split(", then answer").next().unwrap_or(&hint);
+    format!("{head}, then check again with `paja pool check-usage` (or Desk's Check usage now)")
+}
+
 /// The built-in tools an agent gets: reviewers read and run commands, builders also edit.
 /// `--allowedTools` and the deny-list hook still decide what each call may do.
 pub(super) fn agent_tools(read_only: bool) -> &'static str {

@@ -62,6 +62,11 @@ Paja Desk shows **Pool: paused** with a line under the bar saying until when and
 `paja pool status` says so too. Raising the limit in **Settings** starts it again within a few seconds; a changed
 `window` line in `.paja/models` waits for the reset.
 
+A window can be reset early, and Paja only learns how much is used when a Claude Code session reports it. So a paused
+pool checks every 30 minutes with one tiny session (no tools, the cheapest model, a fraction of a cent) and goes on as
+soon as the window is under its limit. **Check usage now** on Desk's pause line, or `paja pool check-usage`, checks at
+once. The check runs where the agents run (in the sandbox, when Paja uses one), so it reads the account they use.
+
 ## Watching spend
 
 ```sh

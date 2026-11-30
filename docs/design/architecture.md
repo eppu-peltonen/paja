@@ -530,6 +530,25 @@ for a recorded hold), and so does a later lane of the repository that ended othe
 items wait with "paused until a usage window resets at …"; Paja Desk shows the pool as paused and the line under its bar
 says until when and why.
 
+**Usage checks.** Paja learns how much of a window is used only from what a session reports, so a window reset early
+would hold the pool until the reset recorded from an old reading. A paused pool therefore checks the window itself: once
+the latest reading (a step that reported a window, or an earlier check, a failed one included) is 30 minutes old, it
+runs one tiny headless Claude Code session (`claude -p` with no tools at all, one turn, `--model haiku`, auto mode, no
+settings files or MCP servers, a throwaway `PAJA_HOME`) and reads the window from its `rate_limit_event`. It runs where
+the agents run, in the sandbox when there is one (which has its own sign-in, and may be signed in to another account
+than the host), else on the host in an empty scratch folder; it can't run a command or touch a file, so it needs no
+hook. The check runs on a thread of its own, so the pool's ticks go on meanwhile, and a pool starts at most one a minute
+whatever the log says. `paja pool check-usage` (MCP `pool_check_usage`, Desk's **Check usage now** on the pause line)
+runs the same check by hand. Each is recorded as `usage.checked`: `{step, held, resets_at, why, rejected}`, judged by
+the shares of the repository that ran it (the settings, else its `.paja/models` on the default branch's tip), or
+`{error}` (with the step, when there was one). A check's step is the latest reading of the window that later runs judge
+by; a failed check's is not. One with `held: false` releases every usage hold recorded before it (a held round, Claude
+Code's own stop, a paused lane, an earlier held check), so the pool goes on at its next tick and a `paja run --every`
+waiting for a reset wakes; another repository with a lower share then judges the same reading again and pauses again.
+One with `held: true` pauses like a hold Mestari made (a changed limit releases it, Claude Code's own `rejected`
+doesn't). A check Claude Code refused at its own limit (`rejected`, or a 429) without a reset time ahead is never `held:
+false`: it is recorded as failed. A check that fails (no `claude`, signed out) releases nothing and waits its turn.
+
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
 the failed result and the round with the verdict `usage_limit`, adding `resets_at` (milliseconds since the epoch) when

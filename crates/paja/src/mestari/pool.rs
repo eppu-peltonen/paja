@@ -180,6 +180,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         held_back: BTreeSet::new(),
         retry_failed_to: 0,
         retried: BTreeSet::new(),
+        checking: None,
+        check_started: None,
     };
     pool.read_high_risk();
     let outcome = pool.run();
@@ -233,6 +235,10 @@ struct Pool<'a> {
     /// The items planned again that way: once each per pool run, so a plan that keeps failing
     /// doesn't start a planner every sync.
     retried: BTreeSet<u64>,
+    /// The usage check running on its own thread, if one is.
+    checking: Option<std::thread::JoinHandle<Result<super::UsageCheck>>>,
+    /// When the latest usage check started.
+    check_started: Option<Instant>,
 }
 
 impl Pool<'_> {
@@ -309,6 +315,15 @@ impl Pool<'_> {
                     ));
                 }
                 said_paused = paused;
+                // Only a session tells Paja how much of the window is used, and a window can be
+                // reset early: while paused, check it now and then, so the pool goes on as soon as
+                // the window allows.
+                self.reap_usage_check();
+                if paused.is_some()
+                    && super::usage::usage_check_due(&events, crate::events::now_ms())
+                {
+                    self.start_usage_check();
+                }
                 if free > 0 && paused.is_none() {
                     let timed = last_sync.elapsed() >= every;
                     if need_sync || timed {
@@ -658,6 +673,54 @@ impl Pool<'_> {
             crate::platform::print_line(describe_report(n, lane.number, &report));
         }
         Ok(())
+    }
+
+    /// Start a usage check ([`check_usage_on`]) on a thread of its own, so the pool's ticks
+    /// (lanes, stops, Ctrl-C) go on while it runs, unless one is running or started in the last
+    /// minute (a backstop for a check that couldn't even be recorded).
+    fn start_usage_check(&mut self) {
+        let recent = self
+            .check_started
+            .is_some_and(|at| at.elapsed() < USAGE_CHECK_RETRY);
+        if self.checking.is_some() || recent {
+            return;
+        }
+        progress("checking the usage window, which may have been reset early");
+        self.check_started = Some(Instant::now());
+        let (home, repo) = (self.home.clone(), self.repo.to_path_buf());
+        let (name, base) = (self.name.to_string(), self.base.clone());
+        self.checking = Some(std::thread::spawn(move || {
+            check_usage_on(&home, &name, &repo, &base)
+        }));
+    }
+
+    /// Say what a usage check that ended found.
+    fn reap_usage_check(&mut self) {
+        if !self.checking.as_ref().is_some_and(|c| c.is_finished()) {
+            return;
+        }
+        let Some(checking) = self.checking.take() else {
+            return;
+        };
+        // The log this tick read may predate the check's record: no new check for a while.
+        self.check_started = Some(Instant::now());
+        let found = checking
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the usage check's thread panicked")));
+        match found {
+            Ok(check) => match check.hold {
+                Some(hold) => progress(&format!(
+                    "the usage window still holds new work: {}",
+                    hold.why
+                )),
+                None => progress("the usage window allows work again; starting the queue"),
+            },
+            // Recorded in the log with its error; not the pool's error, which would stop
+            // nothing: the pause holds and the next check waits its turn.
+            Err(err) => progress(&format!(
+                "checking the usage window failed, so the pause holds: {err:#}"
+            )),
+        }
     }
 
     /// Nothing to start and no lane busy: the time for the daily triage, as for `--every`.
@@ -1403,11 +1466,50 @@ pub struct PoolPause {
     pub why: String,
 }
 
+/// Check the account's usage window now for the repository whose checkout `repo` is in, by
+/// the shares its runs judge by (the settings, else `.paja/models` on the default branch's tip,
+/// fetched now), and record it ([`super::check_usage`]). A window that allows work again
+/// releases the holds recorded before, so a paused pool goes on at its next tick.
+pub fn check_usage_now(home: &Home, repo: &Path) -> Result<super::UsageCheck> {
+    let repo = std::path::absolute(repo)?;
+    let name = jono::repo_name(home, &repo)?;
+    let branch = super::RepoSettings::read(&repo)?.branch;
+    let base = super::fetch_tip(&repo, &branch).with_context(|| {
+        format!("fetching origin/{branch}; check the network and that `origin` is the GitHub repository")
+    })?;
+    check_usage_on(home, &name, &repo, &base)
+}
+
+/// The shortest time between two usage checks a pool starts, whatever the log says.
+const USAGE_CHECK_RETRY: Duration = Duration::from_secs(60);
+
+/// [`super::check_usage`] for `repo` (named `name`, its default branch's tip at `base`): by the
+/// shares its runs judge by, and where its agents run, in the sandbox they use when there is
+/// one (which has its own sign-in). A failure before the check (the limits, the sandbox) is
+/// recorded too, so a paused pool's next check waits its turn.
+fn check_usage_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<super::UsageCheck> {
+    let ready = super::shares_on(home, name, repo, base)
+        .and_then(|shares| Ok((shares, super::agent::start_sandbox(home, repo, base)?)));
+    let (shares, sandbox) = match ready {
+        Ok(ready) => ready,
+        Err(err) => {
+            record(
+                home,
+                super::EV_USAGE_CHECKED,
+                json!({ "error": format!("{err:#}") }),
+            )?;
+            return Err(err);
+        }
+    };
+    let _sandbox = crate::sandbox::enter(sandbox);
+    super::check_usage(home, shares)
+}
+
 /// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
 /// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
 /// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
-/// repository ended otherwise or the person changed the session or weekly limit since that lane
-/// started. Like a recorded hold, it holds back an item left active too.
+/// repository ended otherwise, or the person changed the session or weekly limit, or a usage
+/// check found no window over its share, since that lane started. Like a recorded hold, it holds back an item left active too.
 pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
     if let Some(pause) = super::usage_pause_why(events, now_ms) {
         return Some(pause);
@@ -1434,7 +1536,9 @@ pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, Stri
                 && e.data["stage"] == "starting"
         })
         .map_or(last.seq, |e| e.seq);
-    if changed.is_some_and(|seq| seq > started) {
+    // So does a usage check since then that found nothing over its share.
+    let cleared = super::usage::cleared_at(events);
+    if changed.is_some_and(|seq| seq > started) || cleared.is_some_and(|seq| seq > started) {
         return None;
     }
     let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
@@ -2114,6 +2218,30 @@ pub fn from_events(
         envs: Vec::new(),
         paused,
     }
+}
+
+/// `paja pool check-usage` as text: each window's use, then whether it still holds work back.
+pub fn describe_check(check: &super::UsageCheck) -> String {
+    let mut out: Vec<String> = check
+        .windows
+        .iter()
+        .map(|(name, w)| {
+            format!(
+                "{name}: {:.0}% used, resets at {}",
+                w.used_percent,
+                super::format_utc(w.resets_at)
+            )
+        })
+        .collect();
+    out.push(match &check.hold {
+        Some(hold) => format!(
+            "still paused until {}: {}",
+            super::format_utc(hold.resets_at),
+            hold.why
+        ),
+        None => "the usage window allows work: a usage pause is released".to_string(),
+    });
+    out.join("\n")
 }
 
 /// `paja pool status` as text: a line for the pool, a table of its lanes, then what waits and
@@ -2941,6 +3069,14 @@ mod tests {
             json!({"key": "weekly-limit", "value": 99}),
         ));
         events.push(paused(4, "acme/app"));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // So does a usage check since the lane started that found the window allows work.
+        events.truncate(3);
+        events.push(event(
+            4,
+            super::super::EV_USAGE_CHECKED,
+            json!({"held": false, "step": {"step": "usage-check"}}),
+        ));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
         // A lane that ends otherwise later releases it too.
         events.truncate(2);
