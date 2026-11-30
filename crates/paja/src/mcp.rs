@@ -119,8 +119,14 @@ pub struct DiscussArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct DraftArgs {
-    /// What the person wants built, in their own words.
-    text: String,
+    /// What the person wants built, in their own words. Optional when `from` is given, where it
+    /// steers the draft.
+    #[serde(default)]
+    text: Option<String>,
+    /// Draft from this open issue of the repository (an outside idea): its title and body
+    /// reach the agent as data, and the draft links it and credits its author.
+    #[serde(default)]
+    from: Option<u64>,
     /// Any path inside the repository. Defaults to the directory the server runs in.
     repo: Option<String>,
 }
@@ -504,14 +510,17 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Draft a spec issue from the person's few words (text): an agent on the spec role reads the default branch read-only and writes a title and a body (goal, what to do, out of scope, done-when checklist, assumptions, a Touches: line, the person's words quoted last). Files nothing: show it to the person to edit, then work_file. Returns {repo, said, title, body, cost_usd}."
+        description = "Draft a spec issue from the person's few words (text): an agent on the spec role reads the default branch read-only and writes a title and a body (goal, what to do, out of scope, done-when checklist, assumptions, a Touches: line, the person's words quoted last). With from (an open issue number) it drafts from that issue, an outside idea whose title and body reach the agent only as data, and the body ends with `Drafted from #<n>, opened by <login>.`; text is then optional and steers the draft. Files nothing: show it to the person to edit, then work_file. Returns {repo, said, title, body, cost_usd, from}."
     )]
     async fn work_draft(&self, Parameters(args): Parameters<DraftArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
             let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
-            Ok(serde_json::to_value(crate::mestari::draft(
-                &home, &repo, &args.text,
+            Ok(serde_json::to_value(crate::mestari::draft_from(
+                &home,
+                &repo,
+                args.text.as_deref(),
+                args.from,
             )?)?)
         })
         .await

@@ -187,8 +187,9 @@ const MAX_OTHERS: usize = 200;
 /// one of the prompt's own tags or seem to. Characters that render as nothing are dropped (see
 /// [`is_invisible`]). `one_line` text also turns line breaks (`\n`, U+2028, U+2029, U+0085), tabs
 /// and other control characters into spaces; other text keeps newlines and tabs, turns those
-/// line breaks into `\n` and drops other control characters.
-fn as_data(text: &str, one_line: bool) -> String {
+/// line breaks into `\n` and drops other control characters. `paja work draft --from` fences
+/// its outside issue with it too.
+pub(super) fn as_data(text: &str, one_line: bool) -> String {
     text.chars()
         .filter_map(|c| match c {
             c if OPENING.contains(&c) => Some('‹'),

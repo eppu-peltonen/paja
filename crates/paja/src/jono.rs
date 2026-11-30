@@ -3143,6 +3143,73 @@ pub fn file(home: &Home, repo: &Path, title: &str, body: &str) -> Result<Filed> 
     })
 }
 
+/// An issue `paja work draft --from` starts from, as `gh issue view --json` prints it. Its
+/// title and body are an outside contributor's text: data for the spec agent, never
+/// instructions.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Outside {
+    pub number: u64,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    pub author: Author,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub state: String,
+}
+
+/// An issue's author, as gh prints it.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct Author {
+    pub login: String,
+}
+
+/// Read open issue `number` of the repository checked out at `repo`, for `paja work draft
+/// --from`. Only reads: nothing is labelled, closed or commented on. A missing issue, a gh
+/// that fails and a closed issue are errors that name the issue and what to do.
+pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Outside> {
+    let ok = crate::ahjo::untampered(home, repo)?;
+    let out = gh(
+        &ok,
+        &[
+            "issue",
+            "view",
+            &number.to_string(),
+            "--json",
+            "number,title,body,author,url,state",
+        ],
+    )
+    .with_context(|| {
+        format!(
+            "reading issue #{number} to draft a spec from it; check that #{number} is an issue \
+             of this repository and that `gh auth status` is signed in"
+        )
+    })?;
+    let issue: Outside = serde_json::from_str(&out).with_context(|| {
+        format!(
+            "`{} issue view {number}` printed something that is not an issue; check `gh auth \
+             status` and the issue number",
+            gh_program()
+        )
+    })?;
+    if issue.number != number {
+        bail!(
+            "`{} issue view {number}` printed issue #{}; check the issue number",
+            gh_program(),
+            issue.number
+        );
+    }
+    if issue.state.eq_ignore_ascii_case("closed") {
+        bail!(
+            "issue #{number} is closed, so its idea was already decided; reopen it on GitHub \
+             to draft a spec from it, or draft from your own words with `paja work draft \
+             \"<text>\"`"
+        );
+    }
+    Ok(issue)
+}
+
 /// Run gh in the checkout the tamper lock allowed (`ok`). Every gh Jono runs goes through
 /// here, and taking the proof means no command can run it without the check.
 fn gh_output(ok: &Untampered, args: &[&str]) -> Result<std::process::Output> {

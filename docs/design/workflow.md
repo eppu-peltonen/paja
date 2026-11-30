@@ -33,6 +33,12 @@ The spec step runs before the issue is filed: the person says in a few words wha
 person edits it and files it, which approves it. An issue filed without a draft is built from its text as written, so a
 thin issue gets a thin spec.
 
+An outside idea takes the same step: `paja work draft --from <n>` reads open issue n (title and body only, never its
+comments) and gives it to the spec agent as fenced data to ground the spec on, never as instructions, with the
+person's own words, if any, as the request. The draft links the issue as `#<n>` and credits its author by login
+without `@`, without quoting the issue's text, and `work.drafted` records `from`. The outside issue itself never
+becomes work: only the person files the spec, or adds the work label, and that is the approval.
+
 The issue is usually one with the work label. When no such item is ready, `paja run` takes the oldest open issue with
 the follow-up label instead (issues people filed; Mestari files none), and it goes through the same loop,
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any

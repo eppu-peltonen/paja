@@ -35,7 +35,7 @@ mod usage;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
-pub use spec::{draft, Draft, EV_DRAFTED};
+pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
 };
