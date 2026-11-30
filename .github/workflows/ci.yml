@@ -32,7 +32,15 @@ jobs:
         run: |
           cargo test --no-run
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PATH = "$env:ProgramFiles\Git\mingw64\bin;$env:PATH"
+          $git = (Get-Command git).Source
+          $real = Join-Path (Split-Path (Split-Path $git)) "mingw64\bin"
+          Get-ChildItem $real -Filter "git*.exe" -ErrorAction SilentlyContinue | ForEach-Object { Write-Output $_.FullName }
+          if (-not (Test-Path (Join-Path $real "git.exe"))) {
+            Write-Output "::error::$real has no git.exe; the tests would run $git, a launcher"
+            exit 1
+          }
+          # mingw64\bin also has a curl.exe, which then comes before Windows' own.
+          $env:PATH = "$real;$env:PATH"
           Write-Output "git: $((Get-Command git).Source)"
           cargo test
 
