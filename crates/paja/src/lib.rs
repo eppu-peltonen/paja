@@ -4,7 +4,6 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod ahjo;
-pub mod doctor;
 pub mod events;
 pub mod home;
 pub mod hook;

@@ -522,17 +522,24 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Check that this machine and the repository are ready for paja run: git, gh, claude, the deny-list hook, the repository's labels and .paja files, and the sandbox. Returns {checks: [{name, status (ok, warning or failed), detail, fix}], ok}."
+        description = "Check that a paja run of the repository can start, starting nothing (`paja run --check`). Each check belongs to the part it is about: Jono (gh, its sign-in, the work label), Ahjo (git, the checkout, left-over environments, the sandbox), Mestari (claude, the deny-list hook, the usage window, write access, .paja/models), Vasara (.paja/checks, CI) and Paja (the home folder). Returns {checks: [{part, name, status (ok, warning or failed), detail, fix}], ok, help}."
     )]
-    async fn doctor(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+    async fn run_check(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
-            Ok(serde_json::to_value(crate::doctor::run_checks(
+            Ok(serde_json::to_value(crate::mestari::ready::check(
                 &home,
                 &checkout(args.repo)?,
             )?)?)
         })
         .await
+    }
+
+    #[tool(
+        description = "The old name of run_check, kept for plugin skills written before it; use run_check. Returns the same JSON."
+    )]
+    async fn doctor(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        self.run_check(Parameters(args)).await
     }
 
     #[tool(

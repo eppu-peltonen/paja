@@ -461,7 +461,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    /// What the run's progress line and `paja doctor` say about it.
+    /// What the run's progress line and `paja run --check` say about it.
     pub fn describe(&self) -> String {
         let var = PROGRAM_VAR;
         match (&self.program, self.why) {

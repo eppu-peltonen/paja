@@ -49,6 +49,15 @@ enum Command {
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+        /// Start nothing: check that a run can start. Each part says whether it is ready (Jono's
+        /// `gh` sign-in and work label, Ahjo's git, checkout and sandbox, Mestari's `claude`,
+        /// deny-list hook and models, Vasara's checks and CI, the home folder). Each check is ok,
+        /// a warning or failed, with its fix; the exit code is non-zero when any failed.
+        #[arg(
+            long,
+            conflicts_with_all = ["every", "once", "item", "yes", "tamper_checked", "stop_on_stdin", "lane"]
+        )]
+        check: bool,
         /// Keep going: after each item take the next, and when the queue is empty or a run
         /// fails, check again every this many minutes. Prints one JSON value per line, one
         /// per item.
@@ -156,9 +165,8 @@ enum Command {
         #[arg(long, requires = "new")]
         dir: Option<PathBuf>,
     },
-    /// Check that this machine and repository are ready for `paja run`: git, `gh`, `claude`,
-    /// the deny-list hook, the repository's labels and `.paja` files, and the sandbox. Each
-    /// check is ok, a warning or failed, with its fix; the exit code is non-zero when any failed.
+    /// The old name of `paja run --check`, kept so scripts that call it keep working.
+    #[command(hide = true)]
     Doctor {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
@@ -550,15 +558,7 @@ fn run(cli: &Cli) -> Result<()> {
                 describe_triage(&report)
             });
         }
-        Command::Doctor { repo } => {
-            let report = paja::doctor::run_checks(&home, repo)?;
-            emit(cli, serde_json::to_value(&report)?, || {
-                describe_doctor(&report)
-            });
-            if !report.ok {
-                std::process::exit(1);
-            }
-        }
+        Command::Doctor { repo } => check_run(cli, &home, repo)?,
         Command::TamperChecked { repo } => {
             let done = ahjo::tamper_checked(&home, &std::path::absolute(repo)?)?;
             emit(cli, serde_json::to_value(&done)?, || {
@@ -623,7 +623,11 @@ fn run(cli: &Cli) -> Result<()> {
             }
         },
         Command::Run {
+            repo, check: true, ..
+        } => check_run(cli, &home, repo)?,
+        Command::Run {
             repo,
+            check: _,
             every,
             once,
             item,
@@ -1036,23 +1040,36 @@ fn run_json(pass: &mestari::Pass) -> Result<serde_json::Value> {
     Ok(value)
 }
 
-fn describe_doctor(report: &paja::doctor::Report) -> String {
+/// `paja run --check` (and its old name, `paja doctor`): exits non-zero when a check failed.
+fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
+    let report = mestari::ready::check(home, repo)?;
+    emit(cli, serde_json::to_value(&report)?, || {
+        describe_check(&report)
+    });
+    if !report.ok {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn describe_check(report: &mestari::ready::Report) -> String {
     let mut out = Vec::new();
     for check in &report.checks {
         out.push(format!(
-            "{:<8}{}: {}",
+            "{:<8}{:<8}{}: {}",
             check.status.as_str(),
+            check.part.as_str(),
             check.name,
             check.detail
         ));
         if let Some(fix) = &check.fix {
-            out.push(format!("        fix: {fix}"));
+            out.push(format!("                fix: {fix}"));
         }
     }
     out.push(if report.ok {
         "ready: no check failed".to_string()
     } else {
-        "not ready: fix the failed checks above, then run `paja doctor` again".to_string()
+        "not ready: fix the failed checks above, then run `paja run --check` again".to_string()
     });
     out.push(format!("more on errors and fixes: {}", report.help));
     out.join("\n")

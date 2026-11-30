@@ -2299,8 +2299,8 @@ pub fn sync_with(
 /// - git refuses to remove it: uncommitted changes or untracked files. Ignored files (build
 ///   output, a local `.env`) go with the worktree.
 ///
-/// Both lists are what the sync reports; `paja doctor` names a kept one until it is removed. A
-/// log that can't be read frees nothing and says so on stderr.
+/// Both lists are what the sync reports; `paja run --check` names a kept one until it is removed.
+/// A log that can't be read frees nothing and says so on stderr.
 fn free_closed(home: &Home, ok: &Untampered, repo: &str, top: &Path) -> (Vec<String>, Vec<Kept>) {
     let (mut freed, mut kept) = (Vec::new(), Vec::new());
     let found = (|| -> Result<Vec<(u64, String)>> {
