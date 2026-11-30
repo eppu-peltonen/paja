@@ -173,6 +173,14 @@ way an escalated item is queued again with its answer. Setting it `active` or `w
 works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work draft <text>` (and `work_draft`) is the "agent drafts spec" step before filing: one fresh read-only agent
+session on the `spec` role (`mestari::draft`) reads the default branch in its own Ahjo checkout (`<repo>-<hash>-draft`,
+one draft per repository at a time, removed after) and turns the person's few words into a spec issue: a title and a
+body with Goal, What to do, Out of scope, a Done when checklist, Assumptions where the words can be read more than one
+way, and a `Touches:` line the pool plans by. The person's words are quoted at the end, so the builder and reviewers can
+check the spec against what was asked. Nothing is filed: the person edits the draft and files it with `paja work file`,
+which is their approval of the spec. Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or
+`failed` with what a draft that gave no spec spent); no state is derived from it.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
@@ -868,7 +876,7 @@ in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) st
 runs before Paja knows the repository by name, can be chosen, and the model must be a plain name (letters, digits, `.`,
 `-`, `_`, `[`, `]`) and the effort a known one, as in the file. The choices live in the home's log, which agents can't
 reach, so like the file they are out of reach of the change under review. `paja run`, the pool's planner, `paja
-triage` and `paja work discuss` read them with the file (`mestari::models_on`), and Kaava's roles say where each model
+triage`, `paja work discuss` and `paja work draft` read them with the file (`mestari::models_on`), and Kaava's roles say where each model
 comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository run on a stronger
 model while its design is young, say Fable for build and review, and come back to the file's lineup later without a
 pull request.
@@ -1092,7 +1100,8 @@ for an active item.
 The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has a
 talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
 answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
-answer on the issue), and "New work" takes a repository, a title and a body, shows them for approval, then calls
+answer on the issue), and "New work" takes a repository, a title and a body, offers Write spec (`mestari::draft`, as
+`paja work draft`, which replaces the words in the form with the drafted spec to edit), shows them for approval, then calls
 `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds the repository: the
 newest checkout Paja synced in or made an environment from for it that `gh` still names as that repository
 (`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`

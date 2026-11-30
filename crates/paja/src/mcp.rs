@@ -118,6 +118,14 @@ pub struct DiscussArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct DraftArgs {
+    /// What the person wants built, in their own words.
+    text: String,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct FileArgs {
     /// The issue's title.
     title: String,
@@ -454,6 +462,20 @@ impl PajaMcp {
                 &repo,
                 args.number,
                 &args.text,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Draft a spec issue from the person's few words (text): an agent on the spec role reads the default branch read-only and writes a title and a body (goal, what to do, out of scope, done-when checklist, assumptions, a Touches: line, the person's words quoted last). Files nothing: show it to the person to edit, then work_file. Returns {repo, said, title, body, cost_usd}."
+    )]
+    async fn work_draft(&self, Parameters(args): Parameters<DraftArgs>) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
+            Ok(serde_json::to_value(crate::mestari::draft(
+                &home, &repo, &args.text,
             )?)?)
         })
         .await

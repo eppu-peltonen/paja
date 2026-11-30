@@ -1384,9 +1384,10 @@ pub struct PoolStatus {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PoolEnv {
     pub name: String,
-    /// `work`, `plan`, `talk` (Mestari replying to the person about an item) or `triage`.
+    /// `work`, `plan`, `talk` (Mestari replying to the person about an item), `triage` or
+    /// `draft` (a spec being drafted for the person).
     pub kind: String,
-    /// The item it is for; None for triage.
+    /// The item it is for; None for triage and a draft.
     pub number: Option<u64>,
     pub port_base: u16,
     pub port_count: u16,
@@ -1394,13 +1395,15 @@ pub struct PoolEnv {
 }
 
 /// The environments of `repo` among `envs`: those whose name is the one Paja gives `repo`'s
-/// work, plan, talk or triage environment, oldest first.
+/// work, plan, talk, triage or draft environment, oldest first.
 fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Vec<PoolEnv> {
     let mut mine: Vec<PoolEnv> = envs
         .into_iter()
         .filter_map(|env| {
             let (kind, number) = if env.name.ends_with("-triage") {
                 ("triage", None)
+            } else if env.name.ends_with("-draft") {
+                ("draft", None)
             } else {
                 let (head, n) = env.name.rsplit_once('-')?;
                 let n: u64 = n.parse().ok()?;
@@ -3132,7 +3135,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repositorys_envs_are_its_work_plan_talk_and_triage_ones_only() {
+    fn a_repositorys_envs_are_its_work_plan_talk_triage_and_draft_ones_only() {
         let env = |name: String, created_ms: u64| crate::ahjo::Env {
             name,
             repo: std::path::PathBuf::from("/r"),
@@ -3148,6 +3151,7 @@ mod tests {
             env(jono::env_name_for("acme/app", "triage"), 3),
             env(jono::env_name_for("acme/app", "plan-9"), 1),
             env(jono::env_name_for("acme/app", "talk-5"), 4),
+            env(jono::env_name_for("acme/app", "draft"), 5),
             env(jono::env_name_for("acme/site", "work-7"), 0),
             env("demo".into(), 0),
         ];
@@ -3161,7 +3165,8 @@ mod tests {
                 ("plan".to_string(), Some(9)),
                 ("work".to_string(), Some(7)),
                 ("triage".to_string(), None),
-                ("talk".to_string(), Some(5))
+                ("talk".to_string(), Some(5)),
+                ("draft".to_string(), None)
             ]
         );
     }

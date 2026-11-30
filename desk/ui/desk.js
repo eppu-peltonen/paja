@@ -853,6 +853,40 @@ byId("file-review").addEventListener("click", () => {
 
 byId("file-back").addEventListener("click", () => showFiling("edit"));
 
+// "Write spec": Claude turns the words in the form into a spec issue, which replaces them for
+// the person to edit. Nothing is filed until they review it and press "File issue".
+byId("file-draft").addEventListener("click", async () => {
+  const draft = byId("file-draft");
+  const result = byId("file-result");
+  const text = [byId("file-title").value.trim(), byId("file-body").value.trim()].filter(Boolean).join("\n\n");
+  if (!byId("file-repo").value || !text) {
+    result.className = "error";
+    result.textContent = "Pick a repository and say what you want, in the title or the body.";
+    result.hidden = false;
+    return;
+  }
+  draft.disabled = true;
+  byId("file-review").disabled = true;
+  result.className = "muted";
+  result.textContent = "Writing the spec: Claude is reading the repository, which takes a minute or two.";
+  result.hidden = false;
+  const drafted = await invoke("work_draft", { repo: byId("file-repo").value, text }).catch((err) => ({
+    error: String(err),
+  }));
+  draft.disabled = false;
+  byId("file-review").disabled = false;
+  if (drafted && drafted.error) {
+    // The person's words stay in the form.
+    result.className = "error";
+    result.textContent = `error: ${drafted.error}`;
+    return;
+  }
+  byId("file-title").value = drafted.title;
+  byId("file-body").value = drafted.body;
+  result.className = "muted";
+  result.textContent = "Spec written. Check it, edit what is off, then Review.";
+});
+
 byId("file-send").addEventListener("click", async () => {
   const send = byId("file-send");
   const result = byId("file-result");

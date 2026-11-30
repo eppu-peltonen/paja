@@ -28,11 +28,13 @@ pub mod plan;
 pub mod pool;
 mod progress;
 pub mod ready;
+mod spec;
 mod triage;
 mod usage;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
+pub use spec::{draft, Draft, EV_DRAFTED};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
 };
@@ -67,7 +69,7 @@ const SQUASH: &str = "--squash";
 const REBASE: &str = "--rebase";
 const MERGE: &str = "--merge";
 /// The roles `.paja/models` may name, besides `fallback`.
-pub const ROLES: [&str; 9] = [
+pub const ROLES: [&str; 10] = [
     "build",
     "fix",
     "review",
@@ -77,6 +79,7 @@ pub const ROLES: [&str; 9] = [
     "plan",
     "init",
     "arbiter",
+    "spec",
 ];
 /// The effort levels Claude Code takes.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

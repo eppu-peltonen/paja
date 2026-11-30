@@ -28,6 +28,11 @@ flowchart TB
     class approve,posti human
 ```
 
+The spec step runs before the issue is filed: the person says in a few words what they want (Paja Desk's New work, or
+`paja work draft`), a read-only agent on the `spec` role reads the default branch and drafts the spec issue, and the
+person edits it and files it, which approves it. An issue filed without a draft is built from its text as written, so a
+thin issue gets a thin spec.
+
 The issue is usually one with the work label. When no such item is ready, `paja run` takes the oldest open issue with
 the follow-up label instead (issues people filed; Mestari files none), and it goes through the same loop,
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any

@@ -142,6 +142,12 @@ impl Home {
         self.try_runs_lock(repo, &format!("plan-{number}"))
     }
 
+    /// Take the lock a spec draft for `repo` holds while its agent runs, without waiting. None
+    /// when another draft holds it, so two never share the draft's checkout.
+    pub fn try_draft_lock(&self, repo: &str) -> Result<Option<RunLock>> {
+        self.try_runs_lock(repo, "draft")
+    }
+
     /// Take the lock a talk with Mestari about item `number` of `repo` holds while Mestari
     /// replies, without waiting. None when another reply about the item is on its way, so two
     /// never share the talk's checkout or answer the same talk so far.
