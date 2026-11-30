@@ -668,6 +668,35 @@ step on stderr (the issue it picked, each build round, the checks, each review a
 or asked, and with `--every` each wait), so stdout keeps its JSON. `paja run --every 5` keeps going, checking an empty
 queue every five minutes.
 
+### The run record
+
+`paja work record <n>` (MCP `work_record`, the same JSON) tells how one item was built, rebuilt by
+`mestari::record` from the event log alone: it starts no process and keeps no second store. The record holds:
+
+- the spec: the issue's text as Jono last imported or changed it, and whether a `work.drafted` of its title shows `paja
+  work draft` drafted it;
+- the plan: the latest `pool.planned`, each `pool.admitted` and `pool.drift`, or "no plan" for an item that ran without
+  a pool;
+- every run (`run.started`) with its rounds. A round lists its `run.step` roles and models, its `run.checked` commits
+  and checks passed, the files `run.changed` names and each `run.reviewed` verdict. From `run.round` it takes the
+  verdict, the detail, the findings (`next.feedback`, `next.prior.blockers` and `follow_ups`, `noted`, `approved`) and
+  each step's spend;
+- whether the next round settled a round's blockers: `settled` when the next round's review approved or no longer lists
+  them, `open` when it lists one again, and `not recorded` when no round after it ran a review;
+- the arbiter's `run.arbitrated` decisions;
+- the escalations (`work.status` escalated, with `run.escalated`'s round), each with its brief, the person's
+  `work.discussed` talk and `work.answered` answer;
+- the discarded steps (`run.step_discarded`) and the failures: rounds ending `error` or `stopped`, and pool lanes done
+  with `error`;
+- the reverts (`work.reopened` after `run.landed`) and the landing (the pull request, `run.pushed`, `run.landed`);
+- what was spent, per role and model and in total, over the rounds, the arbiter and the talk. As in `usage.rs`, a step
+  missing a token figure counts as not recorded and adds nothing; one with tokens but no cost adds no cost.
+
+The same fields are rendered as `markdown`, which is what the command prints without `--json`. Nothing in the record
+comes from the clock, so the same log always renders the same Markdown. A part an older log lacks, or holds in a shape
+Paja can't read, is left out and doesn't fail the record. An unknown item fails as `paja work show` does, naming `paja
+work sync`.
+
 ### Posti
 
 The comment on the issue is posted with the person's own token, so GitHub doesn't notify them about it. Posti
@@ -1065,7 +1094,8 @@ locks, which a new sandbox holds while it starts.
 `paja mcp` serves the core as MCP tools over stdio (`env_*`, `work_*` and `log`), built on
 the official Rust MCP SDK. Claude Code starts it from the project directory, so a tool's `repo` defaults to there. Each
 tool returns the JSON the matching `paja --json` command prints, and a failure is a tool error whose text is
-`{"error": "..."}`.
+`{"error": "..."}`. `work_record` takes the same `number` and `repo` as `work_show` and returns an item's run record
+(see [The run record](#the-run-record)), the JSON `paja --json work record` prints.
 
 ## CLI output
 
