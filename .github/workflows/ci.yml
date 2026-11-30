@@ -25,23 +25,26 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - if: runner.os != 'Windows'
         run: cargo test
-      # The tests start tens of thousands of gits, and Git for Windows' `cmd\git.exe` is a
-      # launcher that starts `mingw64\bin\git.exe` in turn: two process starts for each. Only
+      # The tests start tens of thousands of gits, and the git.exe Git for Windows puts on PATH
+      # (`bin\` or `cmd\`) is a launcher that starts the real one: two process starts each. Only
       # the tests get the real one first, after the build, which still finds the tools it did.
       - if: runner.os == 'Windows'
         run: |
           cargo test --no-run
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # git's own directory (`git --exec-path`) holds the real git.exe; its DLLs are in
+          # mingw64\bin, two levels up, which also has a curl.exe that then comes first.
+          $launcher = (Get-Command git).Source
+          $real = (git --exec-path) -replace '/', '\'
+          $dlls = Split-Path (Split-Path $real)
+          $env:PATH = "$real;$dlls\bin;$env:PATH"
           $git = (Get-Command git).Source
-          $real = Join-Path (Split-Path (Split-Path $git)) "mingw64\bin"
-          Get-ChildItem $real -Filter "git*.exe" -ErrorAction SilentlyContinue | ForEach-Object { Write-Output $_.FullName }
-          if (-not (Test-Path (Join-Path $real "git.exe"))) {
-            Write-Output "::error::$real has no git.exe; the tests would run $git, a launcher"
+          git --version
+          if ($LASTEXITCODE -ne 0 -or $git -ne (Join-Path $real "git.exe")) {
+            Write-Output "::error::the tests would run $git, not the git.exe in $real ($launcher is a launcher)"
             exit 1
           }
-          # mingw64\bin also has a curl.exe, which then comes before Windows' own.
-          $env:PATH = "$real;$env:PATH"
-          Write-Output "git: $((Get-Command git).Source)"
+          Write-Output "git: $git"
           cargo test
 
   desk:
