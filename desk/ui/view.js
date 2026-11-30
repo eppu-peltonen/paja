@@ -469,8 +469,29 @@ function pauseLine(paused, now, at) {
   return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
 }
 
+// The buttons whose call is running, so a second click (or a key) while it runs does nothing.
+const busyButtons = new WeakSet();
+
+// Run `call` with `button` disabled and saying `label` (`Filing…`), then give the button its
+// idle label back and enable it, whether the call resolved or rejected (a rejection is passed
+// on). A button already busy is left alone: the call isn't made and the result is undefined.
+async function busy(button, label, call) {
+  if (busyButtons.has(button)) return undefined;
+  const idle = button.textContent;
+  busyButtons.add(button);
+  button.disabled = true;
+  button.textContent = label;
+  try {
+    return await call();
+  } finally {
+    busyButtons.delete(button);
+    button.disabled = false;
+    button.textContent = idle;
+  }
+}
+
 const exported = {
-  MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
+  MAX_LANES, busy, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor,

@@ -395,3 +395,24 @@ test("a paused pool says until when and why", () => {
       "Paja checks the window again every 30 minutes, in case it resets early.",
   );
 });
+
+test("a busy button is disabled and says so until its call comes back, then is as it was", async () => {
+  const button = { textContent: "File issue", disabled: false };
+  let finish;
+  const pending = v.busy(button, "Filing…", () => new Promise((resolve) => { finish = resolve; }));
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, "Filing…");
+  let again = 0;
+  assert.equal(await v.busy(button, "Filing…", async () => { again += 1; }), undefined);
+  assert.equal(again, 0, "a second click while the call runs does nothing");
+  assert.equal(button.textContent, "Filing…");
+  finish({ url: "u" });
+  assert.deepEqual(await pending, { url: "u" });
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "File issue");
+
+  await assert.rejects(v.busy(button, "Filing…", async () => { throw new Error("gh failed"); }), /gh failed/);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "File issue");
+  assert.equal(await v.busy(button, "Filing…", async () => 7), 7, "a failed call leaves the button usable");
+});
