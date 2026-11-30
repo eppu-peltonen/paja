@@ -324,7 +324,7 @@ its own, so its ticks go on meanwhile, recorded as `pool.planning`. With a lane 
 once as there are free lanes. With every lane busy, it looks every 5 seconds and plans ahead, in queue order, until the
 first items a freed lane could take, as many as the pool has lanes, have a plan ready or on its way, so the next lane to
 free has its plan waiting. An item that would still wait whichever one lane ends (two running lanes block it: an
-overlap, both high risk, or a failed plan) isn't one of them. An item that one lane blocks counts, though another lane
+overlap or a failed plan) isn't one of them. An item that one lane blocks counts, though another lane
 may end first, and that lane then plans its next item itself. A look scans at most twice as many items as the pool has
 lanes, no more plans run at once than the pool has lanes, and none are planned ahead while `pool lanes` shrinks the
 pool. Planning ahead reads the queue as last synced, since a busy pool doesn't sync, and a failed plan is retried only
@@ -332,7 +332,9 @@ after a timed sync, which waits for a free lane. In a plan, the item's `Touches:
 (`source: spec`; the words `and`, `or`, `none` and `nothing` and a sentence's punctuation are skipped, though a bracket
 pair inside a path such as `src/app/(auth)/` stays, and `.` or a path with a `..` part is the whole repository, `./`),
 else a short read-only agent on the `plan` role, in an environment of the default branch under the deny-list hook, lists
-them (`source: plan`). That environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan
+them (`source: plan`). It is told to list only the files the change must edit or create, not ones it reads or that
+only might change, since every extra path holds other work back while a file the change edits beyond the list is still
+kept off other items (below). That environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan
 in one checkout; one of that name made from another repository stops the plan with the `paja env remove <name>` fix, and
 an older release's `plan-<issue>` of this repository, left by a killed plan, is removed with its branch. A plan holds an
 OS lock for its item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja pool plan` of the item while one runs
@@ -348,21 +350,26 @@ too), holds while the item's title and text are what it read: once a sync record
 line, even one recorded while the plan ran), the item is planned again when it is next about to be admitted, and a
 change of only its link or priority keeps the plan. A later pool run reuses it, as it does a plan made by hand before
 the pool started, and so does a reopened item whose text is unchanged; a failed plan, or an older release's plan with no
-`basis`, holds only for the pool run that made it, and until its item's text changes. The pool judges each plan's
-`high_risk`, a running lane's too, again by main's `.paja/high-risk` as it reads it at its start and after each sync,
+`basis`, holds only for the pool run that made it, and until its item's text changes. The pool judges each waiting plan's
+`high_risk` (which `pool.admitted` records) again by main's `.paja/high-risk` as it reads it at its start and after each sync,
 from the commit of main's tip that sync fetched (the commit, not a ref that could have moved since), keeping the list
 read last, or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list
 changed admits by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk`
 (`repo`, `base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool
-does. Two plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`); two high-risk ones
-(a path under `.paja/high-risk`, or a directory holding one) always do, so high-risk changes share one lane; a plan that
+does. Two plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`). Being high risk (a
+path under `.paja/high-risk`, or a directory holding one) doesn't make two plans overlap: two high-risk items that touch
+different files run side by side, since each is reviewed on its own and the land turn checks each again on the latest
+main. A running lane holds the files its change has touched so far as well as its plan's: every path a `run.changed` of
+its item since the lane started names, so an item whose plan names a file a lane went on to edit waits for that lane
+(`overlaps #5: src/b.rs`), in the pool and in `paja pool status`. A plan that
 failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an otherwise idle pool, unless
 it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and admits one
 only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
 that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
 `pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's `error`). Each round
 records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as
-`pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it.
+`pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured. The lane is never stopped for it; the
+paths it touched only keep later items off them while it runs.
 `paja pool status` shows each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`,
 `planning which files it touches`).
 
