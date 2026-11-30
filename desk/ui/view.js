@@ -305,10 +305,65 @@ function talkLines(item) {
   }));
 }
 
+// How the Settings dialog names each of Paja's settings, the group it sits in and its unit.
+const SETTING_LOOK = {
+  "session-limit": { group: "Usage limits", label: "Session limit", unit: "% of the five-hour window" },
+  "weekly-limit": { group: "Usage limits", label: "Weekly limit", unit: "% of the seven-day window" },
+  "check-every": { group: "Running", label: "Check for work every", unit: "minutes" },
+  notifications: { group: "Notifications", label: "Desktop notifications", unit: "" },
+  "push-url": { group: "Notifications", label: "Push URL", unit: "" },
+};
+
+function settingText(value) {
+  return value == null ? "" : String(value);
+}
+
+// The Settings dialog's fields, from `paja --json settings`: one per setting, in its order, each
+// `{ key, group, label, unit, kind, min, max, options, value, fallback, placeholder, about }`.
+// `kind` is `number`, `choice` or `text`; `value` is what is set ("" at the default), `fallback`
+// the default as text and `placeholder` how an empty field shows it (the default, or `none`). A setting this Desk has no look for still shows, under its key.
+function settingFields(report) {
+  return (report?.settings || []).map((s) => {
+    const look = SETTING_LOOK[s.key] || { group: "Other", label: s.key, unit: "" };
+    const takes = s.takes;
+    const kind = Array.isArray(takes) ? "choice" : takes && typeof takes === "object" ? "number" : "text";
+    return {
+      key: s.key,
+      group: look.group,
+      label: look.label,
+      unit: look.unit,
+      kind,
+      min: kind === "number" ? takes.min : null,
+      max: kind === "number" ? takes.max : null,
+      options: kind === "choice" ? takes : [],
+      value: settingText(s.value),
+      fallback: settingText(s.default),
+      placeholder: s.default == null ? "none" : String(s.default),
+      about: s.about || "",
+    };
+  });
+}
+
+// What Save sends: `{ key, value }` for each field whose entered text differs from what is set,
+// `value: null` (back to the default) for one emptied, or for a choice set back to its default.
+// `entered` maps keys to the text in each field.
+function settingsChanges(report, entered) {
+  const changes = [];
+  for (const s of report?.settings || []) {
+    if (!(s.key in entered)) continue;
+    const now = settingText(s.value);
+    let typed = String(entered[s.key] ?? "").trim();
+    if (Array.isArray(s.takes) && s.value == null && typed === settingText(s.default)) typed = "";
+    if (typed === now) continue;
+    changes.push({ key: s.key, value: typed === "" ? null : typed });
+  }
+  return changes;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines,
+  briefSections, heldPreview, talkLines, settingFields, settingsChanges,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

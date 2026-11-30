@@ -483,13 +483,14 @@ and `resets_at` (a top-level `utilization` counts as one window named by `rateLi
 Code that reports nothing, and `paja doctor` warns when none of the latest five steps has them. Before a `build` or
 `fix` session, and before a new item is claimed, Mestari reads the latest recorded state. It holds the step back when
 the status is `rejected` (the limit is hit) and its reset is still ahead, or when a window that hasn't reset is used
-at least its share: the session share (`window <percent>` in `.paja/models`, default 90) for `five_hour`, the weekly
-share (`window weekly <percent>`, default 95) for a `seven_day` window, and for any other name the session share when
+at least its share: the session share (the `session-limit` setting, else `window <percent>` in `.paja/models`,
+default 90) for `five_hour`, the weekly share (`weekly-limit`, else `window weekly <percent>`, default 95) for a
+`seven_day` window, and for any other name the session share when
 it resets within about five hours of the step, else the weekly one. A step recorded before `windows` was kept is judged
 on its one window the same way. With several windows over their share, the hold lasts until the latest of them resets.
 A warning status alone holds nothing back: Claude Code warns well before a weekly window is full. When a step is held,
-the round is recorded as `usage_limit` with `window_hold: true`, `window_why` (which window, its share and the line
-that changes it, repeated on each pause line until the reset) and a detail that names the window and its share (as
+the round is recorded as `usage_limit` with `window_hold: true`, `window_why` (which window, its share and the
+setting that changes it, repeated on each pause line until the reset) and a detail that names the window and its share (as
 when Claude Code stops at the limit), so the item stays active with its worktree and `paja run` resumes it after the
 reset, and stderr says when. A new item isn't claimed at all (no status event) and the pass reports `paused`; an item
 to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja held builds back
@@ -606,10 +607,10 @@ A notice goes to two channels:
 
 - **Local.** `PAJA_NOTIFIER` names a program, run with the title and the text as its two arguments; `desktop` asks for
   a desktop notification (a Windows toast through Windows PowerShell, `osascript` on macOS, `notify-send` elsewhere,
-  through `platform.rs`); `none` turns it off. Unset, it is a desktop notification only when stderr is a terminal, so
-  scripts and tests never show one.
-- **Push.** `PAJA_NOTIFY`, else the first line of `.paja/notify` on the default branch that isn't empty or a `#`
-  comment, names an `https://` URL, such as an ntfy topic. Plain `http://` is only for this machine (`localhost`,
+  through `platform.rs`); `none` turns it off. Unset, the `notifications` setting decides: `desktop` always, `off`
+  never, and `auto` (the default) only when stderr is a terminal, so scripts and tests never show one.
+- **Push.** `PAJA_NOTIFY`, else the `push-url` setting, else the first line of `.paja/notify` on the default branch
+  that isn't empty or a `#` comment, names an `https://` URL, such as an ntfy topic. Plain `http://` is only for this machine (`localhost`,
   `127.x.x.x` or `[::1]`), since a notice crosses the network, and then goes past any configured proxy. Paja POSTs
   the title and text there with `curl`. The texts hold no question, error or local path, since a push leaves the
   machine; the question stays on the issue and the error in the terminal. The issue's title is included, so pick a
@@ -791,6 +792,28 @@ signed-in subscription or `ANTHROPIC_API_KEY`), not through `apiKeyHelper` or pr
 The limits above (credential files in `HOME`, the shared git configuration, the hook's copy, the stamp) are what the
 sandbox below closes when it is on.
 
+
+### Settings
+
+The person's own choices for this machine are Paja's settings (`settings.rs`), so setting Paja up is filling in Paja
+Desk's **Settings** or running `paja settings set <key> <value>` (`paja settings reset <key>` for the default; MCP
+tools `settings` and `settings_set`), not editing files or variables. Each change is a `settings.set` event,
+`{key, value}`, with a null value for back to the default; the latest one for a key decides, and a value that no
+longer fits its setting (written by another Paja) or a key this Paja doesn't know counts as unset, so the log stays the
+only store. Every value is checked before it is recorded. The settings are the home's, for every repository it runs,
+and agents run with a throwaway home, so they can't change them.
+
+| Key | Takes | Default | What it does |
+| --- | --- | --- | --- |
+| `session-limit` | 1 to 100 (percent) | 90 | The session (five-hour) window's share from which Mestari starts no build or claim. Set, it wins over `window` in `.paja/models` |
+| `weekly-limit` | 1 to 100 (percent) | 95 | The same for a weekly (seven-day) window. Set, it wins over `window weekly` |
+| `check-every` | 1 to 1440 (minutes) | 5 | How often a run Desk keeps going (**Keep running**, **Start**) checks an empty queue: Desk passes it as `--every` |
+| `notifications` | `auto`, `desktop`, `off` | `auto` | Posti's local channel when `PAJA_NOTIFIER` is unset |
+| `push-url` | an `https://` URL (`http://` only for this machine) | none | Posti's push channel when `PAJA_NOTIFY` is unset; it wins over `.paja/notify` |
+
+The limits are read again before each build, so a running `paja run` uses a change from its next build; the
+notification settings are read for each notice. What a repository decides for itself (its checks, high-risk paths,
+models and turn caps) stays in its `.paja` files, read from the default branch, out of reach of the change under review.
 ### The sandbox
 
 The sandbox is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) backend, on by default whenever
@@ -1027,7 +1050,8 @@ person's text stays in the window across refreshes and errors. Desk's Tauri perm
 
 Desk also starts and stops runs (`desk/src/runs.rs`). It lists every repository with a work item or a `work.checkout`,
 adds one by syncing in a checkout folder the person names, and shows `doctor::run_checks` for it. A run is the installed
-`paja` as a child process (`paja run --once --yes` or `paja run --every 5`, with `--stop-on-stdin`) in the repository's
+`paja` as a child process (`paja run --once --yes` or `paja run --every <check-every>`, the setting's minutes, 5 by
+default, with `--stop-on-stdin`) in the repository's
 checkout, so it is the CLI's run with its own lock and hook. "Stop after this step" and "Stop now" write `stop` and
 `stop now` to its stdin; after "Stop now" Desk ends a `paja` still going 15 seconds later, with every process it started
 (`platform::kill_with_descendants`: `taskkill /T` on Windows; on Unix it freezes the tree top down with `SIGSTOP`, found
@@ -1045,7 +1069,7 @@ The lanes, panel and activity are the repository's pool, read from `pool::status
 round, reviewers' verdicts, time in step and on the lane, spend and admitted files; the lane landing and the merging
 queue; what waits and why; what left a lane; since the pool started, its spend, landings, ready items and items held
 for an answer) and the repository's newest `pool.*` and `run.*` events. Its lane count calls `pool::lanes` (as `paja
-pool lanes`). `Start` runs `paja run --every 5 --workers N` with the lane count the pool keeps, the same way as a run,
+pool lanes`). `Start` runs `paja run --every <check-every> --workers N` with the lane count the pool keeps, the same way as a run,
 and Desk refuses it while a pool already runs for the repository. The view keeps nothing of its own: everything it
 shows is the event log's.
 

@@ -194,7 +194,7 @@ pub struct WindowHold {
     pub why: String,
 }
 
-/// The shares `.paja/models` sets: from these, a window counts as nearly used up.
+/// The shares the settings or `.paja/models` set: from these, a window counts as nearly used up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowShares {
     /// The session (five-hour) window's share, in percent.
@@ -263,16 +263,17 @@ pub fn window_nearly_used(
             } else {
                 w.resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
             };
-            let (share, kind, line) = if session {
-                (shares.session, "session", "window")
+            let (share, kind) = if session {
+                (shares.session, "session")
             } else {
-                (shares.weekly, "weekly", "window weekly")
+                (shares.weekly, "weekly")
             };
             (w.used_percent >= f64::from(share)).then(|| WindowHold {
                 resets_at: w.resets_at,
                 why: format!(
-                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; `{line} \
-                     <percent>` in `.paja/models` on the default branch changes it)",
+                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; the \
+                     {kind} limit in Paja Desk's Settings, or `paja settings set {kind}-limit \
+                     <percent>`, changes it)",
                     w.used_percent
                 ),
             })
@@ -468,7 +469,8 @@ mod tests {
         assert_eq!(models.roles["fix"].model, "haiku");
         assert_eq!(models.max_turns["build"], 50);
         assert_eq!(models.window_percent(), 80);
-        assert_eq!(models.window_shares().weekly, 90);
+        let none = crate::settings::Settings::default();
+        assert_eq!(models.window_shares(&none).weekly, 90);
     }
 
     #[test]
@@ -610,8 +612,8 @@ mod tests {
             .why;
         assert_eq!(
             why,
-            "the weekly usage window is 96% used (Paja stops at 95%; `window weekly <percent>` in \
-             `.paja/models` on the default branch changes it)"
+            "the weekly usage window is 96% used (Paja stops at 95%; the weekly limit in Paja \
+             Desk's Settings, or `paja settings set weekly-limit <percent>`, changes it)"
         );
         // Without a reset time, or with nothing reported, nothing is held back.
         let unknown = step(serde_json::json!({"status": "allowed", "utilization": 0.99}));
@@ -626,10 +628,24 @@ mod tests {
     #[test]
     fn the_window_lines_set_the_session_and_weekly_shares() {
         let models = super::Models::parse("window 85\nwindow weekly 97\n").unwrap();
-        let shares = models.window_shares();
+        let none = crate::settings::Settings::default();
+        let shares = models.window_shares(&none);
         assert_eq!((shares.session, shares.weekly), (85, 97));
-        let shares = super::Models::default().window_shares();
+        let shares = super::Models::default().window_shares(&none);
         assert_eq!((shares.session, shares.weekly), (90, 95));
+        // The person's settings win over the file's lines, each on its own.
+        let set = crate::settings::Settings {
+            weekly_limit: Some(99),
+            ..crate::settings::Settings::default()
+        };
+        let shares = models.window_shares(&set);
+        assert_eq!((shares.session, shares.weekly), (85, 99));
+        let set = crate::settings::Settings {
+            session_limit: Some(70),
+            ..set
+        };
+        let shares = super::Models::default().window_shares(&set);
+        assert_eq!((shares.session, shares.weekly), (70, 99));
         for bad in [
             "window\n",
             "window weekly\n",

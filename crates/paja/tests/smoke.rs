@@ -10246,9 +10246,229 @@ fn a_weekly_share_from_main_holds_the_next_build_back() {
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert_eq!(report["resets_at"], seven * 1000, "{report}");
     assert!(
-        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; `window weekly"),
+        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; the weekly limit"),
         "{stderr}"
     );
+}
+
+#[test]
+fn a_weekly_limit_setting_wins_over_main_s_window_line() {
+    // Main says 99%, but the person set the weekly limit to 80% in Paja's settings: the same 84%
+    // weekly window holds the next build back, and the hold says where the limit is changed.
+    let f = Factory::new("true\n", "changes");
+    f.on_main(".paja/models", "window weekly 99\n");
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "80"]);
+    assert!(ok, "{set}");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
+    assert!(
+        stderr.contains(
+            "the weekly usage window is 84% used (Paja stops at 80%; the weekly limit in Paja \
+             Desk's Settings, or `paja settings set weekly-limit <percent>`, changes it)"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn settings_show_their_defaults_and_are_set_checked_and_reset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let value_of = |report: &Value, key: &str| {
+        report["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["key"] == key)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {key} in {report}"))
+    };
+    let (ok, shown) = paja(&home, tmp.path(), &["settings"]);
+    assert!(ok, "{shown}");
+    let keys: Vec<&str> = shown["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "session-limit",
+            "weekly-limit",
+            "check-every",
+            "notifications",
+            "push-url"
+        ]
+    );
+    let session = value_of(&shown, "session-limit");
+    assert_eq!(session["value"], Value::Null, "{session}");
+    assert_eq!(session["default"], 90, "{session}");
+    assert_eq!(session["takes"], json!({"min": 1, "max": 100}), "{session}");
+    assert_eq!(value_of(&shown, "weekly-limit")["default"], 95);
+    assert_eq!(value_of(&shown, "check-every")["default"], 5);
+    assert_eq!(value_of(&shown, "notifications")["default"], "auto");
+
+    let (ok, set) = paja(
+        &home,
+        tmp.path(),
+        &["settings", "set", "session-limit", "80"],
+    );
+    assert!(ok, "{set}");
+    assert_eq!(value_of(&set, "session-limit")["value"], 80, "{set}");
+    let (ok, set) = paja(&home, tmp.path(), &["settings", "set", "check-every", "15"]);
+    assert!(ok, "{set}");
+    let (ok, set) = paja(
+        &home,
+        tmp.path(),
+        &["settings", "set", "push-url", "https://ntfy.example/paja"],
+    );
+    assert!(ok, "{set}");
+    assert_eq!(
+        value_of(&set, "push-url")["value"],
+        "https://ntfy.example/paja"
+    );
+
+    // A value the setting doesn't take, or a setting Paja doesn't have, changes nothing and
+    // says what to do.
+    for (args, said) in [
+        (["settings", "set", "weekly-limit", "120"], "from 1 to 100"),
+        (
+            ["settings", "set", "notifications", "loud"],
+            "auto, desktop, off",
+        ),
+        (
+            ["settings", "set", "push-url", "http://ntfy.example/paja"],
+            "https://",
+        ),
+        (
+            ["settings", "set", "session", "80"],
+            "the settings are session-limit",
+        ),
+    ] {
+        let (ok, err) = paja(&home, tmp.path(), &args);
+        assert!(!ok, "{args:?}: {err}");
+        assert!(
+            err["error"].as_str().unwrap().contains(said),
+            "{args:?}: {err}"
+        );
+    }
+    let (_, shown) = paja(&home, tmp.path(), &["settings"]);
+    assert_eq!(
+        value_of(&shown, "weekly-limit")["value"],
+        Value::Null,
+        "{shown}"
+    );
+    assert_eq!(value_of(&shown, "session-limit")["value"], 80, "{shown}");
+
+    let (ok, reset) = paja(&home, tmp.path(), &["settings", "reset", "session-limit"]);
+    assert!(ok, "{reset}");
+    assert_eq!(
+        value_of(&reset, "session-limit")["value"],
+        Value::Null,
+        "{reset}"
+    );
+    assert_eq!(value_of(&reset, "check-every")["value"], 15, "{reset}");
+
+    // The text form lists each setting with its value, or its default.
+    let output = paja_command()
+        .env("PAJA_HOME", &home)
+        .arg("settings")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("session-limit  90 (default)"), "{text}");
+    assert!(text.contains("check-every    15\n"), "{text}");
+    assert!(
+        text.contains("push-url       https://ntfy.example/paja"),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_push_url_setting_is_where_notices_go() {
+    // No PAJA_NOTIFY and no .paja/notify: the setting's URL gets the notice. Nothing listens
+    // there, so the attempt is recorded as failed on the push channel, and the run carries on.
+    let f = Factory::new("true\n", "escalate");
+    let (ok, set) = paja(
+        &f.home,
+        &f.repo,
+        &["settings", "set", "push-url", "http://127.0.0.1:9/paja"],
+    );
+    assert!(ok, "{set}");
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_NOTIFIER", "none")
+        .env_remove("PAJA_NOTIFY")
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let failed = events_of(&f, "notify.failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0]["data"]["channel"], "push");
+    assert!(events_of(&f, "notify.sent").is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_notifications_setting_shows_desktop_notices_without_a_terminal() {
+    // Run without a terminal, as Desk starts it, Paja shows no desktop notification unless the
+    // `notifications` setting says `desktop`. Linux's notify-send is a fake that logs.
+    let f = Factory::new("true\n", "escalate");
+    let bin = f.tmp.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = f.tmp.path().join("notify-send.log");
+    program(
+        &bin,
+        "notify-send",
+        &format!("#!/bin/sh\necho \"$@\" >> {}\n", slash(&log)),
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let (ok, set) = paja(
+        &f.home,
+        &f.repo,
+        &["settings", "set", "notifications", "desktop"],
+    );
+    assert!(ok, "{set}");
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PATH", path)
+        .env_remove("PAJA_NOTIFIER")
+        .env_remove("PAJA_NOTIFY")
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let shown = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(shown.contains("acme/app#5 needs a decision"), "{shown}");
+    let sent = events_of(&f, "notify.sent");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["data"]["channel"], "desktop");
 }
 
 #[test]

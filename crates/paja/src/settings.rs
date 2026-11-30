@@ -1,0 +1,433 @@
+//! Paja's settings: the person's own choices for this machine, so setting Paja up is filling in
+//! Paja Desk's Settings (or `paja settings set`) rather than editing files and variables. They
+//! are kept in the event log, as `settings.set` events: the latest one for a key is its value,
+//! and a `null` value puts the key back to its default.
+//!
+//! - `session-limit` and `weekly-limit`: how much of the Claude plan's session (five-hour) and
+//!   weekly (seven-day) usage windows may be used before Mestari starts no new build or claim.
+//!   Set, they win over `window` and `window weekly` in a repository's `.paja/models`; unset,
+//!   that file decides, else 90% and 95%.
+//! - `check-every`: how often, in minutes, a Paja that Desk keeps running checks for new work
+//!   while the queue is empty (`paja run --every`). 5 by default.
+//! - `notifications`: whether Posti shows desktop notifications: `auto` (only when `paja` runs
+//!   in a terminal), `desktop` (always, so runs Desk starts show them too) or `off`.
+//!   `PAJA_NOTIFIER`, when set, wins.
+//! - `push-url`: an `https://` URL, such as an ntfy topic, that Posti POSTs each notice to.
+//!   `PAJA_NOTIFY`, when set, wins; unset, `.paja/notify` on the default branch is used.
+//!
+//! The settings are the home's, not a repository's: they apply to every repository this home
+//! runs. Agents Mestari starts run with a throwaway home, so they can't change them.
+
+use anyhow::{bail, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::events::Event;
+use crate::home::Home;
+
+/// A setting changed: `{key, value}`, with `value` null for back to the default.
+pub const EV_SET: &str = "settings.set";
+
+/// The used share of the session usage window from which Mestari starts no build, in percent,
+/// when neither the settings nor `.paja/models` say otherwise.
+pub const DEFAULT_SESSION_LIMIT: u32 = 90;
+/// The same for a weekly usage window.
+pub const DEFAULT_WEEKLY_LIMIT: u32 = 95;
+/// How often a kept-running Paja checks for new work while the queue is empty, in minutes.
+pub const DEFAULT_CHECK_EVERY: u32 = 5;
+/// The longest `check-every`: a day.
+const MAX_CHECK_EVERY: u32 = 24 * 60;
+
+/// What kind of value a setting takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// A whole number from `min` to `max`.
+    Number { min: u32, max: u32 },
+    /// One of these words.
+    Choice(&'static [&'static str]),
+    /// A push URL ([`crate::posti::check_push_url`]).
+    Url,
+}
+
+/// One setting: its key, what it does, its kind and its default (null: none).
+struct Spec {
+    key: &'static str,
+    about: &'static str,
+    kind: Kind,
+    default: fn() -> Value,
+}
+
+const NOTIFICATIONS: &[&str] = &["auto", "desktop", "off"];
+
+const SPECS: &[Spec] = &[
+    Spec {
+        key: "session-limit",
+        about: "Start no new build once the session (five-hour) usage window is this much used, \
+                in percent. Set, it wins over `window` in a repository's .paja/models.",
+        kind: Kind::Number { min: 1, max: 100 },
+        default: || json!(DEFAULT_SESSION_LIMIT),
+    },
+    Spec {
+        key: "weekly-limit",
+        about: "Start no new build once a weekly (seven-day) usage window is this much used, in \
+                percent. Set, it wins over `window weekly` in a repository's .paja/models.",
+        kind: Kind::Number { min: 1, max: 100 },
+        default: || json!(DEFAULT_WEEKLY_LIMIT),
+    },
+    Spec {
+        key: "check-every",
+        about: "How often, in minutes, a Paja that Desk keeps running (Keep running, Start) \
+                checks for new work while the queue is empty.",
+        kind: Kind::Number {
+            min: 1,
+            max: MAX_CHECK_EVERY,
+        },
+        default: || json!(DEFAULT_CHECK_EVERY),
+    },
+    Spec {
+        key: "notifications",
+        about: "Desktop notifications when a run needs you: auto (only when paja runs in a \
+                terminal), desktop (always, so runs Desk starts show them too) or off. \
+                PAJA_NOTIFIER, when set, wins.",
+        kind: Kind::Choice(NOTIFICATIONS),
+        default: || json!("auto"),
+    },
+    Spec {
+        key: "push-url",
+        about: "An https:// URL, such as an ntfy topic, that each notice is POSTed to, for your \
+                phone. PAJA_NOTIFY, when set, wins; unset, .paja/notify on the default branch \
+                is used.",
+        kind: Kind::Url,
+        default: || Value::Null,
+    },
+];
+
+fn spec(key: &str) -> Result<&'static Spec> {
+    match SPECS.iter().find(|s| s.key == key) {
+        Some(spec) => Ok(spec),
+        None => bail!(
+            "Paja has no setting `{key}`; the settings are {}",
+            SPECS.iter().map(|s| s.key).collect::<Vec<_>>().join(", ")
+        ),
+    }
+}
+
+/// `value` as the setting's stored value, or an error naming the key, what it takes and how
+/// to put it back to its default.
+fn parse(spec: &Spec, value: &str) -> Result<Value> {
+    let value = value.trim();
+    match spec.kind {
+        Kind::Number { min, max } => match value.trim_end_matches('%').trim().parse::<u32>() {
+            Ok(n) if (min..=max).contains(&n) => Ok(json!(n)),
+            _ => bail!(
+                "`{}` takes a whole number from {min} to {max}, not `{value}`; `paja settings \
+                 reset {}` puts it back to its default",
+                spec.key,
+                spec.key
+            ),
+        },
+        Kind::Choice(words) => match words.iter().find(|w| w.eq_ignore_ascii_case(value)) {
+            Some(word) => Ok(json!(word)),
+            None => bail!(
+                "`{}` takes one of {}, not `{value}`",
+                spec.key,
+                words.join(", ")
+            ),
+        },
+        Kind::Url => {
+            if value.is_empty() {
+                bail!(
+                    "`{}` takes a URL; to have none, use `paja settings reset {}`",
+                    spec.key,
+                    spec.key
+                );
+            }
+            crate::posti::check_push_url(value)
+                .map_err(|e| anyhow::anyhow!("`{}`: {e}", spec.key))?;
+            Ok(json!(value))
+        }
+    }
+}
+
+/// Whether a value read back from the log still fits its setting (a newer or older Paja may
+/// have written another shape); one that doesn't counts as unset.
+fn fits(spec: &Spec, value: &Value) -> bool {
+    match (spec.kind, value) {
+        (Kind::Number { min, max }, Value::Number(n)) => n
+            .as_u64()
+            .is_some_and(|n| (u64::from(min)..=u64::from(max)).contains(&n)),
+        (Kind::Choice(words), Value::String(s)) => words.contains(&s.as_str()),
+        (Kind::Url, Value::String(s)) => crate::posti::check_push_url(s).is_ok(),
+        _ => false,
+    }
+}
+
+/// The value each known setting has in `events`: its latest `settings.set`, when that still
+/// fits it. A key reset to its default, or never set, is missing.
+fn latest(events: &[Event]) -> std::collections::BTreeMap<&'static str, Value> {
+    let mut values = std::collections::BTreeMap::new();
+    for event in events.iter().filter(|e| e.kind == EV_SET) {
+        let Some(spec) = event.data["key"].as_str().and_then(|k| spec(k).ok()) else {
+            continue;
+        };
+        values.insert(spec.key, event.data["value"].clone());
+    }
+    values.retain(|key, value| spec(key).is_ok_and(|spec| fits(spec, value)));
+    values
+}
+
+/// Whether desktop notifications show ([`Settings::notifications`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Notifications {
+    /// Only when `paja` runs in a terminal.
+    #[default]
+    Auto,
+    /// Always.
+    Desktop,
+    /// Never.
+    Off,
+}
+
+/// The settings as the log has them; None is a setting left at its default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub session_limit: Option<u32>,
+    pub weekly_limit: Option<u32>,
+    pub check_every: Option<u32>,
+    pub notifications: Option<Notifications>,
+    pub push_url: Option<String>,
+}
+
+impl Settings {
+    /// The settings `events` leave: the latest `settings.set` for each key that still fits it.
+    pub fn from_events(events: &[Event]) -> Self {
+        let values = latest(events);
+        let get = |key: &str| values.get(key).cloned();
+        let number = |key: &str| get(key).and_then(|v| v.as_u64()).map(|n| n as u32);
+        Self {
+            session_limit: number("session-limit"),
+            weekly_limit: number("weekly-limit"),
+            check_every: number("check-every"),
+            notifications: get("notifications").map(|v| match v.as_str() {
+                Some("desktop") => Notifications::Desktop,
+                Some("off") => Notifications::Off,
+                _ => Notifications::Auto,
+            }),
+            push_url: get("push-url").and_then(|v| v.as_str().map(str::to_string)),
+        }
+    }
+
+    /// The home's settings.
+    pub fn read(home: &Home) -> Result<Self> {
+        Ok(Self::from_events(&home.events().read_all()?))
+    }
+
+    /// The session window's share: this setting, else `file` (`window` in `.paja/models`), else
+    /// [`DEFAULT_SESSION_LIMIT`].
+    pub fn session_limit_or(&self, file: Option<u32>) -> u32 {
+        self.session_limit.or(file).unwrap_or(DEFAULT_SESSION_LIMIT)
+    }
+
+    /// A weekly window's share: this setting, else `file` (`window weekly` in `.paja/models`),
+    /// else [`DEFAULT_WEEKLY_LIMIT`].
+    pub fn weekly_limit_or(&self, file: Option<u32>) -> u32 {
+        self.weekly_limit.or(file).unwrap_or(DEFAULT_WEEKLY_LIMIT)
+    }
+
+    /// How often a kept-running Paja checks for new work, in minutes.
+    pub fn check_every(&self) -> u32 {
+        self.check_every.unwrap_or(DEFAULT_CHECK_EVERY)
+    }
+}
+
+/// One setting as `paja settings` shows it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Shown {
+    pub key: &'static str,
+    /// The value set, or null when it is at its default.
+    pub value: Value,
+    /// The default (null: none).
+    pub default: Value,
+    /// The values it takes: `{"min", "max"}` for a number, the words for a choice, `"url"`.
+    pub takes: Value,
+    pub about: &'static str,
+}
+
+/// `paja settings`: every setting, with its value, default and what it takes.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Report {
+    pub settings: Vec<Shown>,
+}
+
+/// Every setting as the log has it.
+pub fn show(home: &Home) -> Result<Report> {
+    Ok(report(&home.events().read_all()?))
+}
+
+fn report(events: &[Event]) -> Report {
+    let values = latest(events);
+    Report {
+        settings: SPECS
+            .iter()
+            .map(|spec| Shown {
+                key: spec.key,
+                value: values.get(spec.key).cloned().unwrap_or(Value::Null),
+                default: (spec.default)(),
+                takes: match spec.kind {
+                    Kind::Number { min, max } => json!({ "min": min, "max": max }),
+                    Kind::Choice(words) => json!(words),
+                    Kind::Url => json!("url"),
+                },
+                about: spec.about,
+            })
+            .collect(),
+    }
+}
+
+/// Set `key` to `value`, or with None put it back to its default, and return every setting.
+/// The value is checked first, so a bad one changes nothing.
+pub fn set(home: &Home, key: &str, value: Option<&str>) -> Result<Report> {
+    let spec = spec(key)?;
+    let value = match value {
+        Some(value) => parse(spec, value)?,
+        None => Value::Null,
+    };
+    {
+        let lock = home.lock()?;
+        home.events()
+            .append(&lock, EV_SET, json!({ "key": spec.key, "value": value }))?;
+    }
+    show(home)
+}
+
+/// The text `paja settings` prints: one line per setting.
+pub fn describe(report: &Report) -> String {
+    let width = report
+        .settings
+        .iter()
+        .map(|s| s.key.len())
+        .max()
+        .unwrap_or(0);
+    let shown = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "none".to_string(),
+        other => other.to_string(),
+    };
+    report
+        .settings
+        .iter()
+        .map(|s| {
+            let value = if s.value.is_null() {
+                format!("{} (default)", shown(&s.default))
+            } else {
+                shown(&s.value)
+            };
+            format!("{:width$}  {value}", s.key)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set_event(seq: u64, key: &str, value: Value) -> Event {
+        Event {
+            v: crate::events::EVENT_VERSION,
+            seq,
+            ts_ms: seq,
+            kind: EV_SET.to_string(),
+            data: json!({ "key": key, "value": value }),
+        }
+    }
+
+    #[test]
+    fn unset_settings_fall_back_to_the_file_and_then_the_defaults() {
+        let none = Settings::default();
+        assert_eq!(none.session_limit_or(None), 90);
+        assert_eq!(none.weekly_limit_or(None), 95);
+        assert_eq!(none.session_limit_or(Some(80)), 80);
+        assert_eq!(none.weekly_limit_or(Some(85)), 85);
+        assert_eq!(none.check_every(), 5);
+        let set = Settings {
+            session_limit: Some(70),
+            weekly_limit: Some(99),
+            check_every: Some(15),
+            ..Settings::default()
+        };
+        // Set, the person's setting wins over the repository's file.
+        assert_eq!(set.session_limit_or(Some(80)), 70);
+        assert_eq!(set.weekly_limit_or(Some(85)), 99);
+        assert_eq!(set.check_every(), 15);
+    }
+
+    #[test]
+    fn the_latest_event_for_a_key_decides_and_null_resets_it() {
+        let events = [
+            set_event(1, "session-limit", json!(80)),
+            set_event(2, "session-limit", json!(85)),
+            set_event(3, "weekly-limit", json!(97)),
+            set_event(4, "weekly-limit", Value::Null),
+            set_event(5, "notifications", json!("desktop")),
+            set_event(6, "push-url", json!("https://ntfy.sh/topic")),
+        ];
+        let settings = Settings::from_events(&events);
+        assert_eq!(settings.session_limit, Some(85));
+        assert_eq!(settings.weekly_limit, None);
+        assert_eq!(settings.notifications, Some(Notifications::Desktop));
+        assert_eq!(settings.push_url.as_deref(), Some("https://ntfy.sh/topic"));
+        let shown = report(&events);
+        let weekly = shown
+            .settings
+            .iter()
+            .find(|s| s.key == "weekly-limit")
+            .unwrap();
+        assert_eq!(
+            (weekly.value.clone(), weekly.default.clone()),
+            (Value::Null, json!(95))
+        );
+    }
+
+    #[test]
+    fn a_value_that_no_longer_fits_and_an_unknown_key_count_as_unset() {
+        let events = [
+            set_event(1, "session-limit", json!(250)),
+            set_event(2, "check-every", json!("soon")),
+            set_event(3, "push-url", json!("http://example.com/x")),
+            set_event(4, "from-a-newer-paja", json!(1)),
+        ];
+        assert_eq!(Settings::from_events(&events), Settings::default());
+        assert_eq!(report(&events).settings.len(), SPECS.len());
+    }
+
+    #[test]
+    fn values_are_checked_before_they_are_recorded() {
+        let number = spec("session-limit").unwrap();
+        assert_eq!(parse(number, "85").unwrap(), json!(85));
+        assert_eq!(parse(number, " 85% ").unwrap(), json!(85));
+        for bad in ["0", "101", "-5", "ninety", ""] {
+            let err = parse(number, bad).unwrap_err().to_string();
+            assert!(err.contains("from 1 to 100"), "{bad}: {err}");
+        }
+        let every = spec("check-every").unwrap();
+        assert!(parse(every, "1440").is_ok());
+        assert!(parse(every, "1441").is_err());
+        let choice = spec("notifications").unwrap();
+        assert_eq!(parse(choice, "Desktop").unwrap(), json!("desktop"));
+        assert!(parse(choice, "loud")
+            .unwrap_err()
+            .to_string()
+            .contains("auto, desktop, off"));
+        let url = spec("push-url").unwrap();
+        assert!(parse(url, "https://ntfy.sh/topic").is_ok());
+        assert!(parse(url, "http://localhost:8080/x").is_ok());
+        assert!(parse(url, "http://example.com/x").is_err());
+        assert!(parse(url, "")
+            .unwrap_err()
+            .to_string()
+            .contains("reset push-url"));
+        let err = spec("session").err().unwrap().to_string();
+        assert!(err.contains("session-limit, weekly-limit"), "{err}");
+    }
+}

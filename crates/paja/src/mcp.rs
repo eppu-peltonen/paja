@@ -174,6 +174,16 @@ pub struct LanesArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct SettingsSetArgs {
+    /// The setting's name: session-limit, weekly-limit, check-every, notifications or push-url.
+    key: String,
+    /// Its new value as text (a number for the limits and check-every; auto, desktop or off for
+    /// notifications; an https:// URL for push-url). Leave it out to put the setting back to
+    /// its default.
+    value: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct LogArgs {
     /// Only the last N events.
     limit: Option<usize>,
@@ -548,6 +558,32 @@ impl PajaMcp {
             Ok(serde_json::to_value(crate::mestari::triage(
                 &home,
                 &checkout(args.repo)?,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Paja's settings for this machine, as `paja --json settings` prints them: {settings: [{key, value, default, takes, about}]}, value null when the setting is at its default. session-limit and weekly-limit are the used shares (percent) of the session and weekly usage windows from which Mestari starts no build (set, they win over .paja/models); check-every the minutes between checks for work when Paja Desk keeps a run going; notifications (auto, desktop, off) and push-url how notices reach the person."
+    )]
+    async fn settings(&self) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || Ok(serde_json::to_value(crate::settings::show(&home)?)?)).await
+    }
+
+    #[tool(
+        description = "Change one of Paja's settings (see the settings tool), or with no value put it back to its default, as `paja settings set` and `paja settings reset` do. Returns every setting, as the settings tool does. A value the setting doesn't take changes nothing and is an error saying what it takes."
+    )]
+    async fn settings_set(
+        &self,
+        Parameters(args): Parameters<SettingsSetArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(crate::settings::set(
+                &home,
+                &args.key,
+                args.value.as_deref(),
             )?)?)
         })
         .await

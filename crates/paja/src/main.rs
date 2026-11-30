@@ -209,11 +209,35 @@ enum Command {
         #[arg(long, value_name = "DATE")]
         since: Option<String>,
     },
+    /// Paja's settings for this machine: the usage limits Mestari stops at, how often a
+    /// kept-running Paja checks for work and how notices reach you. Without a subcommand, shows
+    /// each with its value or default. Paja Desk's Settings change the same ones.
+    Settings {
+        #[command(subcommand)]
+        command: Option<SettingsCommand>,
+    },
     /// Show the event log, newest last.
     Log {
         /// Only the last N events.
         #[arg(long)]
         limit: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Set a setting: `session-limit` and `weekly-limit` (percent, 1 to 100), `check-every`
+    /// (minutes), `notifications` (auto, desktop or off) or `push-url` (an https:// URL).
+    Set {
+        /// The setting's name, as `paja settings` lists it.
+        key: String,
+        /// Its new value.
+        value: String,
+    },
+    /// Put a setting back to its default.
+    Reset {
+        /// The setting's name, as `paja settings` lists it.
+        key: String,
     },
 }
 
@@ -910,6 +934,18 @@ fn run(cli: &Cli) -> Result<()> {
             let report = paja::usage::report(&home, &name, *item, since.as_deref())?;
             emit(cli, paja::usage::to_json(&report)?, || {
                 paja::usage::describe(&report)
+            });
+        }
+        Command::Settings { command } => {
+            let report = match command {
+                None => paja::settings::show(&home)?,
+                Some(SettingsCommand::Set { key, value }) => {
+                    paja::settings::set(&home, key, Some(value))?
+                }
+                Some(SettingsCommand::Reset { key }) => paja::settings::set(&home, key, None)?,
+            };
+            emit(cli, serde_json::to_value(&report)?, || {
+                paja::settings::describe(&report)
             });
         }
         Command::Log { limit } => {

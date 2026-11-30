@@ -250,15 +250,17 @@ impl Models {
     /// The used share of the session usage window, in percent, from which Mestari starts no
     /// build.
     pub fn window_percent(&self) -> u32 {
-        self.window.unwrap_or(90)
+        self.window
+            .unwrap_or(crate::settings::DEFAULT_SESSION_LIMIT)
     }
 
     /// The used shares of the session and weekly usage windows from which Mestari starts no
-    /// build: 90% and 95% unless `.paja/models` says otherwise.
-    pub fn window_shares(&self) -> WindowShares {
+    /// build: the person's `session-limit` and `weekly-limit` settings, else this file's
+    /// `window` lines, else 90% and 95%.
+    pub fn window_shares(&self, settings: &crate::settings::Settings) -> WindowShares {
         WindowShares {
-            session: self.window_percent(),
-            weekly: self.window_weekly.unwrap_or(95),
+            session: settings.session_limit_or(self.window),
+            weekly: settings.weekly_limit_or(self.window_weekly),
         }
     }
 
@@ -745,10 +747,13 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // A new item starts with a build, which a nearly used window would cut off, so it isn't
     // claimed at all (no status events) and the pass waits. A resumed item goes on to its round,
     // which makes the same check for each build.
+    let events = home.events().read_all()?;
     let nearly = window_nearly_used(
-        &home.events().read_all()?,
+        &events,
         crate::events::now_ms(),
-        config.models.window_shares(),
+        config
+            .models
+            .window_shares(&crate::settings::Settings::from_events(&events)),
     );
     // Before the claim, so a repository without a workflow never has an item claimed and given
     // back on GitHub at every pass; only when something could be taken, so an idle pass never
@@ -1329,10 +1334,11 @@ fn run_item(
         // A build the window can't finish buys nothing: keep the work and wait for the reset.
         // Reviews still start, so a built change isn't left unreviewed for a whole window.
         if !skip_build {
+            let events = home.events().read_all()?;
             if let Some(hold) = window_nearly_used(
-                &home.events().read_all()?,
+                &events,
                 crate::events::now_ms(),
-                models.window_shares(),
+                models.window_shares(&crate::settings::Settings::from_events(&events)),
             ) {
                 let limit = UsageLimit {
                     result: None,
@@ -4987,6 +4993,7 @@ mod tests {
             "mestari/progress.rs",
             "mestari/usage.rs",
             "posti.rs",
+            "settings.rs",
             "usage.rs",
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

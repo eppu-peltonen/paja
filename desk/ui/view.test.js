@@ -257,3 +257,46 @@ test("short cuts long text at a word", () => {
   assert.equal(v.short("one two three four", 10), "one two…");
   assert.equal(v.short("x".repeat(12), 10), "xxxxxxxxxx…");
 });
+
+const SETTINGS = {
+  settings: [
+    { key: "session-limit", value: null, default: 90, takes: { min: 1, max: 100 }, about: "session" },
+    { key: "weekly-limit", value: 80, default: 95, takes: { min: 1, max: 100 }, about: "weekly" },
+    { key: "notifications", value: null, default: "auto", takes: ["auto", "desktop", "off"], about: "" },
+    { key: "push-url", value: null, default: null, takes: "url", about: "" },
+    { key: "from-a-newer-paja", value: null, default: 1, takes: { min: 0, max: 9 }, about: "" },
+  ],
+};
+
+test("settings show what is set, their defaults and what they take", () => {
+  const fields = v.settingFields(SETTINGS);
+  assert.deepEqual(fields.map((f) => f.key), ["session-limit", "weekly-limit", "notifications", "push-url", "from-a-newer-paja"]);
+  const [session, weekly, notifications, push, other] = fields;
+  assert.equal(session.label, "Session limit");
+  assert.equal(session.group, "Usage limits");
+  assert.equal(session.kind, "number");
+  assert.equal(session.value, "");
+  assert.equal(session.placeholder, "90");
+  assert.deepEqual([session.min, session.max], [1, 100]);
+  assert.equal(weekly.value, "80");
+  assert.equal(notifications.kind, "choice");
+  assert.deepEqual(notifications.options, ["auto", "desktop", "off"]);
+  assert.equal(notifications.fallback, "auto");
+  assert.equal(push.kind, "text");
+  assert.equal(push.placeholder, "none");
+  assert.equal(other.label, "from-a-newer-paja");
+  assert.equal(other.group, "Other");
+  assert.deepEqual(v.settingFields(null), []);
+});
+
+test("saving settings sends only what changed, and an emptied field goes back to its default", () => {
+  const unchanged = { "session-limit": "", "weekly-limit": "80", notifications: "auto", "push-url": " " };
+  assert.deepEqual(v.settingsChanges(SETTINGS, unchanged), []);
+  const changed = { "session-limit": "85", "weekly-limit": "", notifications: "desktop", "push-url": "https://ntfy.sh/t" };
+  assert.deepEqual(v.settingsChanges(SETTINGS, changed), [
+    { key: "session-limit", value: "85" },
+    { key: "weekly-limit", value: null },
+    { key: "notifications", value: "desktop" },
+    { key: "push-url", value: "https://ntfy.sh/t" },
+  ]);
+});
