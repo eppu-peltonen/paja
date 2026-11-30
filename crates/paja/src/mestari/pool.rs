@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -1150,7 +1150,7 @@ fn tell_planner(child: &mut Child) {
 /// lines go to the pool's stderr.
 fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> Result<Child> {
     let exe = std::env::current_exe().context("finding the paja program to plan with")?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::platform::command(exe);
     crate::sandbox::pass_to(backend, &mut cmd);
     // Only the pool stops a planner: a terminal's Ctrl-C would end it at once and leave its
     // agent, which runs in a process group of its own, going. A planner whose pool is gone
@@ -1190,7 +1190,7 @@ fn spawn(
     number: u64,
 ) -> Result<(Child, Option<ChildStdin>, mpsc::Receiver<String>)> {
     let exe = std::env::current_exe().context("finding the paja program to start a lane with")?;
-    let mut cmd = Command::new(exe);
+    let mut cmd = crate::platform::command(exe);
     crate::sandbox::pass_to(backend, &mut cmd);
     let mut child = cmd
         .args(["--json", "run", "--yes", "--stop-on-stdin", "--lane"])
@@ -2093,6 +2093,7 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn a_busy_pool_plans_ahead_the_items_a_freed_lane_would_take_next() {

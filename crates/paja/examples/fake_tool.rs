@@ -3,6 +3,9 @@
 //! arguments, input and output through. The smoke tests use it for their fake `gh` and
 //! `claude`.
 
+// A test helper, not the core: it starts the script directly (clippy.toml).
+#![allow(clippy::disallowed_methods)]
+
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {

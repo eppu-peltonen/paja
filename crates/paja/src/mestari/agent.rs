@@ -68,7 +68,7 @@ pub(super) fn in_sandbox(
     identity: Vec<(&str, String)>,
     script_or_argv: Result<&str, &[String]>,
 ) -> Result<Command> {
-    let mut vars = Command::new("env");
+    let mut vars = crate::platform::command("env");
     without_credentials(&mut vars, Path::new(crate::sandbox::SCRATCH), identity);
     let env = crate::sandbox::env_of(&vars);
     match script_or_argv {
@@ -426,7 +426,7 @@ pub(super) fn claude_with(
             cmd
         }
         None => {
-            let mut cmd = Command::new(&program);
+            let mut cmd = crate::platform::command(&program);
             cmd.current_dir(&env.path);
             without_credentials(
                 &mut cmd,
@@ -950,7 +950,7 @@ pub(super) fn hook_copy_intact(exe: &Path) -> bool {
 /// what it parses is exactly these bytes and not whatever the file holds a moment later.
 pub(super) fn config_entries(bytes: &[u8]) -> Option<Vec<u8>> {
     use std::io::Write as _;
-    let mut child = Command::new("git")
+    let mut child = crate::platform::command("git")
         .args(["config", "--file", "-", "--no-includes", "--list", "--null"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -1477,7 +1477,7 @@ fn owner_config(base: &Path) -> Result<OwnerConfig> {
     // Not `git_command()`, whose `-c` overrides would show up here, but run the same way:
     // in its own process group, so Ctrl-C stops the run between steps rather than failing
     // this git, and never prompting.
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::command("git");
     crate::platform::own_process_group(&mut cmd);
     let listed = cmd
         .env("GIT_TERMINAL_PROMPT", "0")

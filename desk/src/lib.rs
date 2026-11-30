@@ -3,6 +3,9 @@
 //! and return the JSON `paja --json` prints. It keeps no state of its own; everything comes from
 //! replaying `$PAJA_HOME`'s event log.
 
+// Tests start programs directly; Desk makes them with `platform::command` (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -542,7 +545,7 @@ fn paja_candidates() -> Vec<PathBuf> {
 pub fn about_with(candidates: &[PathBuf]) -> Value {
     let desk = env!("CARGO_PKG_VERSION");
     for program in candidates {
-        let mut cmd = std::process::Command::new(program);
+        let mut cmd = paja::platform::command(program);
         let Ok(out) = paja::platform::no_console(&mut cmd)
             .args(["--json", "--version"])
             .stdin(std::process::Stdio::null())

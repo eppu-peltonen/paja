@@ -1,5 +1,8 @@
 //! End-to-end: drive the real `paja` binary against a throwaway git repo.
 
+// A test runs programs directly; only the core must use `platform::command` (clippy.toml).
+#![allow(clippy::disallowed_methods)]
+
 use std::path::Path;
 use std::process::{Command, Stdio};
 

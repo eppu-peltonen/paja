@@ -92,7 +92,7 @@ impl Runner {
         }
         let out =
             std::fs::File::create(&log).with_context(|| format!("creating {}", log.display()))?;
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = paja::platform::command(&self.program);
         paja::platform::no_console(&mut cmd)
             .current_dir(checkout)
             .env("PAJA_HOME", home.root())

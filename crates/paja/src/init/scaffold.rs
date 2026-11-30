@@ -8,7 +8,6 @@
 //! the repository is empty and new, the one place Paja pushes there.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -189,14 +188,13 @@ fn render(template: &str, name: &str) -> String {
 /// `gh` in `dir`, trimmed stdout, or an error carrying its stderr.
 fn gh(dir: &Path, args: &[&str]) -> Result<String> {
     let gh = jono::gh_program();
-    let output =
-        crate::platform::own_process_group(Command::new(&gh).env("GH_PROMPT_DISABLED", "1"))
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .with_context(|| {
-                format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)")
-            })?;
+    let output = crate::platform::own_process_group(
+        crate::platform::command(&gh).env("GH_PROMPT_DISABLED", "1"),
+    )
+    .current_dir(dir)
+    .args(args)
+    .output()
+    .with_context(|| format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)"))?;
     if !output.status.success() {
         bail!(
             "`{gh} {} {}` failed: {}; check `gh auth status`",

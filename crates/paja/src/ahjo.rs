@@ -650,7 +650,7 @@ fn validate_name(name: &str) -> Result<()> {
 /// Git as Paja runs it, with the owner's credentials. Code run in a worktree could plant hooks
 /// or a file-system monitor for it to run, so those are always off.
 pub(crate) fn git_command() -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::platform::command("git");
     // Ctrl-C on `paja run` stops it between steps; git must not die mid-command meanwhile.
     // Outside the terminal's process group git can't prompt (it would stop, waiting on the
     // terminal), so it fails instead of asking.
