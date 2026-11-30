@@ -624,10 +624,11 @@ mod tests {
     }
 
     #[test]
-    fn pajas_own_models_file_holds_builds_at_90_session_and_95_weekly() {
+    fn pajas_own_models_file_states_90_session_and_95_weekly() {
+        // The lines themselves, not the defaults they equal.
         let text = include_str!("../../../../.paja/models");
-        let shares = super::Models::parse(text).unwrap().window_shares();
-        assert_eq!((shares.session, shares.weekly), (90, 95));
+        let models = super::Models::parse(text).unwrap();
+        assert_eq!((models.window, models.window_weekly), (Some(90), Some(95)));
     }
 
     #[test]

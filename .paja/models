@@ -30,7 +30,7 @@ max-turns review 30
 max-turns re-review 30
 max-turns review-2 30
 max-turns plan 15
-# Usage windows: start no build once the session (five-hour) window is this share used, or a
+# Usage windows: start no build or claim once the session (five-hour) window is this share used, or a
 # weekly (seven-day) window this share. A warning from Claude Code alone holds nothing back.
 window 90
 window weekly 95
