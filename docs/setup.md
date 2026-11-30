@@ -282,7 +282,7 @@ The files on the default branch are read as your checkout has it (`origin/main`,
 With `--json` it prints `{"checks": [{"part", "name", "status", "detail", "fix"}], "ok": bool, "help": url}`; `part`
 is `Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, `fix` is null for a passing check, and `ok` is false when any check
 failed (a warning doesn't count). The exit code is non-zero when any check failed. The MCP tool `run_check` returns
-the same JSON. `paja doctor` is the old name of the same check and still works.
+the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check and still works.
 
 ### How the safety layers fit
 
@@ -298,11 +298,11 @@ the same JSON. `paja doctor` is the old name of the same check and still works.
 ## Using Paja from Claude Code
 
 The Claude Code plugin in `plugin/` starts `paja mcp`, so Paja's core shows up as MCP tools, and adds five skills:
-`/paja:init` (set up the repository, or start a new project, without the terminal: it runs `run_check`, then `init`, shows
-what was detected and the files, and links the pull request), `/paja:check` (check that a run can start, part by part,
-and explain each failure with its fix), `/paja:status` (what is queued, active or waiting on you), `/paja:answer` (answer a question Paja asked
-on an issue and queue the item again) and `/paja:spec` (turn the conversation into an issue with the work label, shown
-to you to approve first). With `paja` installed on `PATH` as above, install the plugin with one command, the same on
+`/paja:init` (set up the repository, or start a new project, without the terminal: it runs `run_check`, then `init`,
+shows what was detected and the files, and links the pull request), `/paja:check` (check that a run can start, part by
+part, and explain each failure with its fix), `/paja:status` (what is queued, active or waiting on you), `/paja:answer`
+(answer a question Paja asked on an issue and queue the item again) and `/paja:spec` (turn the conversation into an
+issue with the work label, shown to you to approve first). With `paja` installed on `PATH` as above, install the plugin with one command, the same on
 Windows, Linux and macOS:
 
 ```sh
@@ -354,7 +354,8 @@ version and the `paja` it found, and a line under the bar warns when the two dif
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:
 
-- **Check** shows `paja run --check`'s result, part by part, with the fix for each problem. Desk won't start a run while a check fails.
+- **Check** shows `paja run --check`'s result, part by part, with the fix for each problem. Desk won't start a run
+  while a check fails.
 - **Run one item** starts `paja run --once --yes` in the checkout, and **Keep running** starts `paja run --every 5`
   (the minutes are **Check for work every** in **Settings**).
   It is the installed `paja`, so the run is exactly the CLI's, with its own lock and hook. Its output shows under the

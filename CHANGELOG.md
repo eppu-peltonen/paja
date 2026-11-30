@@ -7,7 +7,7 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 - `paja doctor` is now `paja run --check`: Mestari asks each part whether a run can start, starting nothing. Every
   check names its part (`Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, the JSON's new `part`) and the report lists
-  them part by part. `paja doctor` still works as the old name. The MCP tool is `run_check` (was `doctor`), the
+  them part by part. `paja doctor` still works as the old name. The MCP tool is `run_check` (`doctor` still answers, for older plugin skills), the
   plugin's skill is `/paja:check` (was `/paja:doctor`), and Paja Desk's **Check** shows each check's part.
 - Settings: Paja Desk has a **Settings** dialog (`s`), and `paja settings` (`set <key> <value>`, `reset <key>`; MCP
   tools `settings` and `settings_set`) shows and changes the same settings, so setting Paja up no longer takes

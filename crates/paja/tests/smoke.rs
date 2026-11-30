@@ -757,6 +757,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_discuss",
         "work_file",
         "run_check",
+        "doctor",
         "tamper_checked",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
@@ -3275,7 +3276,7 @@ fn make_private(dir: &Path) {
     #[cfg(windows)]
     {
         let user = std::env::var("USERNAME").unwrap();
-        // An elevated account's new folders belong to Administrators; take ownership as the
+        // An elevated account's new folders belong to Administrators; take ownership as
         // the check's fix says. It may be refused, in which case the test tolerates the check.
         let _ = Command::new("icacls")
             .arg(dir)
@@ -4567,6 +4568,12 @@ fn run_check_reports_each_check_and_the_fix_for_a_failure() {
     // --check starts nothing, so it takes none of the run's other flags.
     let (success, refused) = run_with(&["run", "--check", "--every", "5"]);
     assert!(!success, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("--check")),
+        "{refused}"
+    );
     let sandbox = check(&report, "sandbox");
     assert_eq!(sandbox["status"], "warning", "{sandbox}");
     assert!(

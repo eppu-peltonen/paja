@@ -536,6 +536,13 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "The old name of run_check, kept for plugin skills written before it; use run_check. Returns the same JSON."
+    )]
+    async fn doctor(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        self.run_check(Parameters(args)).await
+    }
+
+    #[tool(
         description = "After Paja stopped because git's configuration changed during a run (a tamper stop): record that a person has checked and restored the files it named, so Paja runs git and gh in this repository again. The same as `paja run --tamper-checked`, without starting a run; call it only when the person says they checked. Returns {repo, was_locked}; was_locked false means no tamper stop held the repository and nothing was recorded."
     )]
     async fn tamper_checked(
