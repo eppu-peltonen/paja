@@ -694,8 +694,10 @@ pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<Strin
     if rev.starts_with('-') || rev.contains(':') {
         bail!("reading {spec}: {rev:?} is not a revision; pass a branch name or a commit id");
     }
-    // A full object id names the same commit forever, so it is resolved once per process: a
-    // run reads main's `.paja` files at the same commit before every step.
+    // A full commit id names the same commit forever, so it is resolved once per process: a
+    // run reads main's `.paja` files at the same commit before every step. Kept only when git
+    // resolved it to itself: a tag's id, or a ref whose name merely looks like an id (a 64-hex
+    // name in a SHA-1 repository, a 40-hex one in a SHA-256 repository), is asked every time.
     static RESOLVED: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
         std::sync::Mutex::new(None);
     let resolved_ids = || {
@@ -726,7 +728,7 @@ pub(crate) fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<Strin
                 ));
             }
             let commit = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
-            if full_id {
+            if full_id && commit == rev {
                 let mut ids = resolved_ids();
                 let ids = ids.get_or_insert_with(Default::default);
                 if ids.len() >= 512 {
@@ -1354,8 +1356,9 @@ mod tests {
             show_at(repo, &head, "kept.txt").unwrap().as_deref(),
             Some("kept\n")
         );
-        // A full id is resolved once per process: asked again, an annotated tag's id still
-        // reads its commit, and a tree's id or one git doesn't have is still refused.
+        // A commit's full id is resolved once per process: asked again, it and an annotated
+        // tag's id still read their commit, and a tree's id or one git doesn't have is still
+        // refused.
         git_unchecked(
             repo,
             &[
@@ -1376,6 +1379,11 @@ mod tests {
         let tree = git_unchecked(repo, &["rev-parse", "HEAD^{tree}"]).unwrap();
         let unknown = "0123456789abcdef0123456789abcdef01234567";
         for _ in 0..2 {
+            let latest = git_unchecked(repo, &["rev-parse", "HEAD"]).unwrap();
+            assert_eq!(
+                show_at(repo, &latest, ".paja/checks").unwrap().as_deref(),
+                Some("cargo test\n")
+            );
             assert_eq!(
                 show_at(repo, &tag, ".paja/checks").unwrap().as_deref(),
                 Some("cargo test\n")

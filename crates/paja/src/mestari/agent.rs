@@ -1493,7 +1493,7 @@ fn owner_config(base: &Path) -> Result<OwnerConfig> {
             r"^(include(if\..*)?\.path|core\.hookspath|core\.attributesfile)$",
         ])
         .output()
-        .context("running git config to list includes (is git installed?)")?;
+        .context("running git config to read the owner's configuration (is git installed?)")?;
     let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
     if !listed.status.success() && !none {
         bail!(
@@ -2449,6 +2449,25 @@ mod tests {
             format!("{err:#}").contains("fix the include.path"),
             "{err:#}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guard_fails_closed_on_a_repository_path_with_a_line_break() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("two\nlines");
+        std::fs::create_dir_all(&repo).unwrap();
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["init", "-q"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git init: {}", tail(&out));
+        let err = GitGuard::new(&repo)
+            .err()
+            .expect("a path git prints on two lines");
+        assert!(format!("{err:#}").contains("not 2"), "{err:#}");
     }
 
     #[cfg(unix)]
