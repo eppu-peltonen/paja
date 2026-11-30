@@ -402,6 +402,16 @@ function modelRows(models, kaava) {
   });
 }
 
+// The choices of a model row's dropdown: first the repository's file (value "", labelled with
+// what it gives the role), then the models Paja offers (`suggested`). A model chosen some other
+// way (`paja settings model` takes any plain name) is kept as a choice too, so the dropdown
+// shows it rather than losing it.
+function modelOptions(models, row) {
+  const offered = models?.suggested || [];
+  const names = row.model && !offered.includes(row.model) ? [...offered, row.model] : offered;
+  return [{ value: "", label: `.paja/models (${row.file})` }, ...names.map((m) => ({ value: m, label: m }))];
+}
+
 // The roles whose row adds an effort with no model, which Paja refuses: an effort needs a model.
 // A row whose chosen model was cleared is a hand-back to the file (see `modelChanges`), whatever
 // its effort still says.
@@ -430,7 +440,7 @@ function modelChanges(models, entered) {
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelChanges, effortsWithoutModel,
+  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

@@ -1021,14 +1021,11 @@ function renderModels(models) {
     box.replaceChildren(...(models?.error ? [el("p", { className: "error" }, `Models: ${models.error}`)] : []));
     return;
   }
-  byId("model-names").replaceChildren(...(models.suggested || []).map((m) => el("option", { value: m })));
   const efforts = ["", ...(models.efforts || [])];
   const rows = [el("h3", {}, `Models for ${models.repo}`)];
   for (const row of V.modelRows(models, modelsKaava)) {
-    const model = el("input", {
-      id: `model-${row.role}`, type: "text", "data-role": row.role, "data-part": "model",
-      list: "model-names", placeholder: `.paja/models: ${row.file}`,
-    });
+    const model = el("select", { id: `model-${row.role}`, "data-role": row.role, "data-part": "model" },
+      V.modelOptions(models, row).map((o) => el("option", { value: o.value }, o.label)));
     model.value = row.model;
     const effort = el("select", { "data-role": row.role, "data-part": "effort", title: "Effort" },
       efforts.map((e) => el("option", { value: e }, e || "default effort")));
