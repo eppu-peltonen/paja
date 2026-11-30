@@ -33,7 +33,7 @@ fleet. Claude Code is also the worker that writes the code, so Paja never reimpl
   goes, so a private repository keeps it private, and it is redacted the same way as pull request descriptions and
   issue comments (see [landing.md](./landing.md)). Today the pull request description carries the findings a change
   landed with and the issue carries escalations and their answers; the full record, rendered from the event log, is
-  not built yet (see [build-order.md](./build-order.md)). This holds for the projects Paja builds and for Paja itself,
+  not built yet (see [build-order.md](./build-order.md)). The principle holds for the projects Paja builds and for Paja itself,
   whose harness (`CLAUDE.md`, `.paja/`, hooks, evals) lives in its repository like any other code. Contributions
   follow from this: since nobody reviews pull requests and Paja builds a change from a spec, an outside contribution
   is most useful as an idea, a spec or a harness improvement, and it becomes work when the person gives it the work
