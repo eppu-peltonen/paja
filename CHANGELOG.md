@@ -5,10 +5,25 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.4.0
+
 - Models per repository: Paja Desk's Settings has **Models for** the chosen repository, and `paja settings model
   <role> <model> [--effort <effort>]` (`--reset`; `paja settings models` lists them; MCP tools `models` and
   `models_set`) chooses the model an agent role runs on there, over its line in `.paja/models`. The choices are kept in
   Paja's home, out of reach of the change under review, and the Kaava line marks a role chosen this way `(settings)`.
+  In Desk each role's model is picked from a dropdown: the `.paja/models` line (shown with what it gives the role) or
+  one of the models Paja offers.
+- Paja's own `.paja/models` runs the roles that decide on strong models: build, review, review-2 and the arbiter on
+  opus, plan, triage, fix and the re-review on sonnet, and init on haiku. It also states the usage-window
+  shares (`window 90`, `window weekly 95`). `docs/usage.md` and `docs/usage-models.example` describe the lineup.
+- Usage limits: Paja reads the reset time from the rejected usage window Claude Code reports, since current Claude
+  Code's limit message ("resets 3pm") no longer carries it, so a run stopped at a limit waits until the window resets
+  instead of recording no reset time. A reset time Claude Code gives that has already passed counts as none, so a
+  second stop parks the item instead of retrying at once.
+- Windows: Paja Desk no longer opens a console window for programs Paja starts (git, `sbx` and the rest), for example
+  when you ask Mestari from the talk box.
+- Mestari starts fewer git processes per step and waits less between steps, so each round spends less time on its own
+  bookkeeping, most noticeably on Windows.
 - `paja doctor` is now `paja run --check`: Mestari asks each part whether a run can start, starting nothing. Every check
   names its part (`Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, the JSON's new `part`) and the report lists them part
   by part. `paja doctor` still works as the old name. The MCP tool is `run_check` (`doctor` still answers, for older
