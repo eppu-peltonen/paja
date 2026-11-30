@@ -15593,7 +15593,8 @@ fn a_tamper_in_one_lane_stops_every_lane() {
     assert_ne!(beta["run"]["state"], "running", "{beta}");
 }
 
-#[cfg(unix)]
+// macOS file systems refuse a name that isn't UTF-8, so the home can't be made there.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_home_whose_path_is_not_utf8_stops_the_run_before_any_agent() {
     // Claude Code's hook command is a string, so a hook binary or worktree under such a home

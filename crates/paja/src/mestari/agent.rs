@@ -2125,7 +2125,8 @@ mod tests {
         assert!(err.contains("other"), "{err}");
     }
 
-    #[cfg(unix)]
+    // macOS file systems refuse a name that isn't UTF-8, so the path can't be made there.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn hook_settings_refuses_a_worktree_whose_path_is_not_utf8() {
         // Claude Code's hook command is a string: a worktree it can't name gets no agent, not

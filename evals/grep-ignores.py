@@ -20,8 +20,10 @@ Code's stream-json output, in two cases, each in a fresh git repository of its o
 It also reports the version of the ripgrep bundled with Claude Code, when it can find it, so a
 change shows up next to the result. Needs a signed-in `claude` and `git`, so it runs on the
 owner's machine, not in CI. Works on Windows and Unix. The agent gets `--tools Grep` and
-`--strict-mcp-config` only, under Claude Code's own permission mode. Prints one JSON value, and a
-pass or fail line per case on stderr; exits 0 only when every case passes.
+`--strict-mcp-config` only, under Claude Code's own permission mode, and no user, project or
+local settings (`--setting-sources ""`), so the person's own hooks and rules can't decide it.
+Prints one JSON value, and a pass or fail line per case on stderr; exits 0 only when every case
+passes.
 """
 
 import glob
@@ -93,7 +95,7 @@ def case(name, claude, rg_config):
             env["RIPGREP_CONFIG_PATH"] = config
         proc = subprocess.run(
             [claude, "-p", PROMPT, "--output-format", "stream-json", "--verbose",
-             "--tools", "Grep", "--strict-mcp-config"],
+             "--tools", "Grep", "--strict-mcp-config", "--setting-sources", ""],
             cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
             errors="replace", stdin=subprocess.DEVNULL, timeout=TIMEOUT,
         )

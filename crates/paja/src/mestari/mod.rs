@@ -2638,11 +2638,23 @@ fn record_step(
     record(
         home,
         EV_STEP,
-        json!({
-            "repo": item.repo, "number": item.number, "round": round, "role": role,
-            "model": model, "reviewer": reviewer, "reviewers": reviewers,
-        }),
+        step_data(item, round, role, model, reviewer, reviewers),
     )
+}
+
+/// A `run.step` event's data, for [`record_step`] and for a step that adds fields of its own.
+fn step_data(
+    item: &WorkItem,
+    round: u32,
+    role: &str,
+    model: Option<String>,
+    reviewer: Option<u32>,
+    reviewers: Option<u32>,
+) -> Value {
+    json!({
+        "repo": item.repo, "number": item.number, "round": round, "role": role,
+        "model": model, "reviewer": reviewer, "reviewers": reviewers,
+    })
 }
 
 /// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
@@ -3356,10 +3368,7 @@ fn vasara(
         checks.len(),
         if checks.len() == 1 { "" } else { "s" }
     ));
-    let mut step = json!({
-        "repo": item.repo, "number": item.number, "round": round, "role": "checks",
-        "model": null, "reviewer": null, "reviewers": null,
-    });
+    let mut step = step_data(item, round, "checks", None, None, None);
     // Kept with the step, so a pool lane's or Paja Desk's reader sees it too.
     // At most MAX_PATHS_SHOWN of them, and how many more.
     if !outside.is_empty() {
