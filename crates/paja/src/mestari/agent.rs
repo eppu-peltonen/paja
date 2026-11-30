@@ -405,6 +405,54 @@ pub(super) fn fold_stream(stdout: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&result).unwrap_or_else(|_| stdout.to_vec())
 }
 
+thread_local! {
+    // The step of an item's run this thread is in, for what its agents spend while they run.
+    // `None` outside a run's scope; `Some(None)` in a scope before its first agent step.
+    static LIVE: std::cell::RefCell<Option<Option<LiveStep>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// While the returned guard lives, the agents this thread starts record what they spend as
+/// they run ([`EV_USAGE_LIVE`]), for the step [`live_step`] last named. Outside such a scope
+/// (a planner, a spec draft, a usage check) nothing is recorded, so an agent that belongs to
+/// no item's step is never counted as one's.
+#[must_use = "agents record their spend only while the guard lives"]
+pub(super) fn live_scope() -> LiveScope {
+    LiveScope {
+        before: LIVE.with(|slot| slot.replace(Some(None))),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+/// What [`live_scope`] returns; dropping it puts back the scope this thread was in before.
+pub(super) struct LiveScope {
+    before: Option<Option<LiveStep>>,
+    // Not `Send`: dropped on another thread, it would set that thread's slot instead.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for LiveScope {
+    fn drop(&mut self) {
+        LIVE.with(|slot| *slot.borrow_mut() = self.before.take());
+    }
+}
+
+/// Name the step the next agents of this thread's scope belong to, or none for an agent whose
+/// spend no `run.round` records (the arbiter's goes in `run.arbitrated`): counted live, it would
+/// drop out of the lane's figures once the next round is recorded. Outside a scope, nothing.
+pub(super) fn live_step(step: Option<LiveStep>) {
+    LIVE.with(|slot| {
+        if let Some(current) = slot.borrow_mut().as_mut() {
+            *current = step;
+        }
+    });
+}
+
+/// The step this thread's scope last named, if it is in one.
+fn current_live_step() -> Option<LiveStep> {
+    LIVE.with(|slot| slot.borrow().clone().flatten())
+}
+
 /// A host scratch directory (if any) that is removed when this is dropped.
 struct Scratch(Option<PathBuf>);
 
@@ -645,14 +693,70 @@ pub(super) fn claude_with(
     };
     let before = git_head(&env.path);
     let status_before = git_status(&env.path);
-    let output = crate::platform::output_until_stopped_with_input(
+    // Inside an item's step, what the session spends is recorded as it runs, so the person
+    // sees it grow rather than only once the round ends.
+    let live = current_live_step().map(|step| {
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let call = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            crate::events::now_ms(),
+            CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        (step, call)
+    });
+    let mut tally = LiveTally::default();
+    let mut shown = [0; 4];
+    let mut watch = |bytes: &[u8], ended: bool| {
+        let Some((step, call)) = &live else {
+            return;
+        };
+        tally.feed(bytes);
+        let counts = tally.counts();
+        // Once the session ended, its final figures follow below.
+        if counts != shown && !ended {
+            // Only a figure to show: a write that fails doesn't stop the agent.
+            let _ = record_live(home, step, call, counts, None, false);
+            shown = counts;
+        }
+    };
+    let output = crate::platform::output_until_stopped_watched(
         &mut cmd,
         Some(prompt.as_bytes().to_vec()),
+        crate::platform::Watch {
+            every: LIVE_EVERY,
+            watch: &mut watch,
+        },
     )
     .map(|mut out| {
         out.stdout = fold_stream(&out.stdout);
         out
     });
+    if let Some((step, call)) = &live {
+        // The session's own totals once it ended, and its cost, unless it resumed one whose
+        // result counts the earlier rounds too.
+        let result = output
+            .as_ref()
+            .ok()
+            .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok());
+        let usage = result.as_ref().map(|r| &r["usage"]);
+        let counts = match usage.filter(|u| u.is_object()) {
+            Some(usage) => [
+                "input_tokens",
+                "output_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ]
+            .map(|key| usage[key].as_u64().unwrap_or(0)),
+            None => tally.counts(),
+        };
+        let resumed = model_args.iter().any(|arg| arg == "--resume");
+        let cost = result
+            .as_ref()
+            .and_then(|r| r["total_cost_usd"].as_f64())
+            .filter(|_| !resumed);
+        let _ = record_live(home, step, call, counts, cost, true);
+    }
     drop(scratch);
     let hooked = stamp.exists();
     let _ = std::fs::remove_file(&stamp);
@@ -2064,6 +2168,42 @@ impl GitGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_items_run_names_the_step_its_agents_spend_for() {
+        let step = |round| LiveStep {
+            repo: "acme/app".to_string(),
+            number: 5,
+            round,
+            role: "build".to_string(),
+            reviewer: None,
+        };
+        // Outside a run (a planner, a spec draft), naming a step does nothing.
+        live_step(Some(step(1)));
+        assert_eq!(current_live_step(), None);
+        {
+            let _run = live_scope();
+            assert_eq!(current_live_step(), None);
+            live_step(Some(step(1)));
+            assert_eq!(current_live_step(), Some(step(1)));
+            {
+                // A scope inside it starts with no step and gives the outer one back.
+                let _inner = live_scope();
+                assert_eq!(current_live_step(), None);
+            }
+            assert_eq!(current_live_step(), Some(step(1)));
+            // The arbiter's spend goes in no round, so it names none.
+            live_step(None);
+            assert_eq!(current_live_step(), None);
+        }
+        assert_eq!(current_live_step(), None);
+        // Another thread has a scope of its own.
+        let _run = live_scope();
+        live_step(Some(step(2)));
+        std::thread::spawn(|| assert_eq!(current_live_step(), None))
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn a_command_line_is_measured_as_windows_quotes_it() {

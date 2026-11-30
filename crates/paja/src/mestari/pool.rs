@@ -1432,7 +1432,12 @@ pub struct PoolStatus {
     /// dollars (Claude Code's estimate).
     pub spent_usd: f64,
     /// What those rounds used in tokens: input, output and cache, as `paja usage` counts them.
+    /// Both figures also count what the busy lanes' agents spent so far in rounds not recorded
+    /// yet.
     pub tokens: u64,
+    /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
+    /// or resumed ones, whose cost is known once their round is recorded.
+    pub uncosted_tokens: u64,
     /// The latest items that left a lane, newest first.
     pub out: Vec<LaneExit>,
     /// How many items landed since the running pool started.
@@ -1609,8 +1614,12 @@ pub struct LaneStatus {
     /// What the item's finished rounds on this lane spent, in US dollars (Claude Code's
     /// estimate).
     pub spent_usd: f64,
-    /// What those rounds used in tokens (input, output and cache).
+    /// What those rounds used in tokens (input, output and cache). Both figures also count what
+    /// the item's agents spent so far in the round under way, as they recorded it while running.
     pub tokens: u64,
+    /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
+    /// or resumed ones, whose cost is known once their round is recorded.
+    pub uncosted_tokens: u64,
     /// The files the lane was admitted for, from its `pool.admitted`.
     pub paths: Vec<String>,
     /// The item's main folder: the longest directory its paths share, else the first path's top
@@ -1679,6 +1688,15 @@ fn area(paths: &[String]) -> String {
         first[..common].join("/")
     } else {
         first.first().cloned().unwrap_or_default()
+    }
+}
+
+/// The mark after a cost that still grows: a running agent's cost is known only once it ends.
+fn open_cost(uncosted_tokens: u64) -> &'static str {
+    if uncosted_tokens > 0 {
+        "+"
+    } else {
+        ""
     }
 }
 
@@ -1966,7 +1984,8 @@ pub fn from_events(
             .map(|item| item.title.clone())
             .unwrap_or_default()
     };
-    let (lanes, begun): (Vec<(LaneStatus, Option<Plan>)>, Vec<u64>) = lanes
+    type Lane = (LaneStatus, Option<Plan>, super::LiveSpend);
+    let (lanes, begun): (Vec<Lane>, Vec<u64>) = lanes
         .into_iter()
         .filter(|(_, (event, _))| event.data["stage"] != "done")
         .filter_map(|(lane, (event, begun))| {
@@ -1979,11 +1998,19 @@ pub fn from_events(
                         && e.data["number"] == number
                 })
             };
-            let tokens = rounds().map(round_tokens).sum::<u64>();
+            // The round under way: what its agents spent so far, recorded as they ran.
+            let live = super::live_spend(
+                events,
+                repo,
+                number,
+                rounds().map(|e| e.seq).max().unwrap_or(begun),
+            );
+            let tokens = rounds().map(round_tokens).sum::<u64>() + live.tokens;
             let spent_usd = rounds()
                 .flat_map(|e| e.data["steps"].as_array().cloned().unwrap_or_default())
                 .filter_map(|step| step["cost_usd"].as_f64())
                 .sum::<f64>()
+                + live.cost_usd
                 // An empty sum is -0.0, which JSON shows as such.
                 + 0.0;
             let admitted = events
@@ -2008,6 +2035,7 @@ pub fn from_events(
             let paths = plan.as_ref().map(|p| p.paths.clone()).unwrap_or_default();
             let lane = LaneStatus {
                 tokens,
+                uncosted_tokens: live.uncosted_tokens,
                 area: area(&paths),
                 round: lane_round(&mine),
                 admitted_ms,
@@ -2025,10 +2053,22 @@ pub fn from_events(
                 spent_usd,
                 paths,
             };
-            Some(((lane, plan), begun))
+            Some(((lane, plan, live), begun))
         })
         .unzip();
-    let (lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes.into_iter().unzip();
+    // The busy lanes' rounds under way, which the pool's figures count too.
+    let live = lanes
+        .iter()
+        .fold(super::LiveSpend::default(), |mut sum, (_, _, live)| {
+            sum.tokens += live.tokens;
+            sum.cost_usd += live.cost_usd;
+            sum.uncosted_tokens += live.uncosted_tokens;
+            sum
+        });
+    let (lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes
+        .into_iter()
+        .map(|(lane, plan, _)| (lane, plan))
+        .unzip();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
     // As a pool admits them: judged by main's `.paja/high-risk` as the pool last read it.
     let high_risk = high_risk_read(events, repo);
@@ -2166,7 +2206,9 @@ pub fn from_events(
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["repo"] == repo)
         .map(round_tokens)
-        .sum();
+        .sum::<u64>();
+    let tokens = tokens + live.tokens;
+    let spent_usd = spent_usd + live.cost_usd;
     let landed_since_start = since
         .unwrap_or_default()
         .iter()
@@ -2207,6 +2249,7 @@ pub fn from_events(
         started_ms: since.map(|events| events[0].ts_ms),
         spent_usd,
         tokens,
+        uncosted_tokens: live.uncosted_tokens,
         out,
         landed_since_start,
         landed_last_day,
@@ -2255,10 +2298,11 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
     if let Some(started) = status.started_ms {
         let minutes = now_ms.saturating_sub(started) / 60_000;
         out.push(format!(
-            "running {}h{:02}m: spent ${:.2}, landed {}, {} ready, {} held for an answer",
+            "running {}h{:02}m: spent ${:.2}{}, landed {}, {} ready, {} held for an answer",
             minutes / 60,
             minutes % 60,
             status.spent_usd,
+            open_cost(status.uncosted_tokens),
             status.landed_since_start,
             status.ready,
             status.held
@@ -2276,13 +2320,14 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
         for lane in &status.lanes {
             let secs = now_ms.saturating_sub(lane.since_ms) / 1000;
             out.push(format!(
-                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}",
+                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}{}",
                 lane.lane,
                 format!("#{}", lane.number),
                 lane.stage,
                 lane.step.as_deref().unwrap_or("-"),
                 format!("{}m{:02}s", secs / 60, secs % 60),
-                lane.spent_usd
+                lane.spent_usd,
+                open_cost(lane.uncosted_tokens)
             ));
         }
     }
@@ -3123,6 +3168,72 @@ mod tests {
         );
         assert_eq!(area(&paths(&["docs/a.md", "crates/b.rs"])), "docs");
         assert_eq!(area(&paths(&["Cargo.toml"])), "");
+    }
+
+    #[test]
+    fn a_lane_counts_what_its_running_round_spent_so_far_until_the_round_is_recorded() {
+        let r = "acme/app";
+        let live = |seq, number, call: &str, n: u64, cost: Option<f64>| {
+            event(
+                seq,
+                super::super::EV_USAGE_LIVE,
+                json!({"repo": r, "number": number, "round": 2, "role": "fix", "call": call,
+                       "input_tokens": n, "output_tokens": n, "cache_read_input_tokens": n,
+                       "cache_creation_input_tokens": n, "cost_usd": cost,
+                       "done": cost.is_some()}),
+            )
+        };
+        let round = |seq| {
+            event(
+                seq,
+                EV_ROUND,
+                json!({"repo": r, "number": 6, "round": 1, "next": {"feedback": "fix"},
+                       "steps": [{"input_tokens": 10, "output_tokens": 10,
+                                  "cache_read_input_tokens": 10,
+                                  "cache_creation_input_tokens": 10, "cost_usd": 1.0}]}),
+            )
+        };
+        let mut events = vec![
+            event(1, EV_POOL_STARTED, json!({"repo": r, "lanes": 2})),
+            lane(2, 1, 6, "starting", None),
+            // Round 1's own figures replace what its sessions recorded while they ran.
+            live(3, 6, "a", 9, Some(0.9)),
+            round(4),
+            // Round 2: one session still running, its latest figures counted once, and one
+            // that ended with its cost.
+            live(5, 6, "b", 1, None),
+            live(6, 6, "b", 2, None),
+            live(7, 6, "c", 3, Some(0.5)),
+            // Another item's sessions, not on a lane, count nowhere.
+            live(8, 9, "d", 100, None),
+            lane(9, 1, 6, "build", Some("fix")),
+        ];
+        let status = from_events(&events, r, true, &[], 0);
+        let six = &status.lanes[0];
+        assert_eq!(six.tokens, 40 + 8 + 12);
+        assert!((six.spent_usd - 1.5).abs() < 1e-9, "{}", six.spent_usd);
+        assert_eq!(six.uncosted_tokens, 8);
+        assert_eq!(status.tokens, 60);
+        assert!(
+            (status.spent_usd - 1.5).abs() < 1e-9,
+            "{}",
+            status.spent_usd
+        );
+        assert_eq!(status.uncosted_tokens, 8);
+        // Once round 2 is recorded, its own figures are the lane's, and nothing is open.
+        events.push(event(
+            10,
+            EV_ROUND,
+            json!({"repo": r, "number": 6, "round": 2, "steps": [{"input_tokens": 5,
+                   "output_tokens": 5, "cache_read_input_tokens": 5,
+                   "cache_creation_input_tokens": 5, "cost_usd": 0.75}]}),
+        ));
+        let status = from_events(&events, r, true, &[], 0);
+        let six = &status.lanes[0];
+        assert_eq!(six.tokens, 60);
+        assert!((six.spent_usd - 1.75).abs() < 1e-9, "{}", six.spent_usd);
+        assert_eq!((six.uncosted_tokens, status.uncosted_tokens), (0, 0));
+        assert_eq!(status.tokens, 60);
     }
 
     #[test]

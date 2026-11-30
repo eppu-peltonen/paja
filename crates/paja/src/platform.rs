@@ -740,7 +740,26 @@ pub fn output_until_stopped_with_input(
     cmd: &mut Command,
     input: Option<Vec<u8>>,
 ) -> std::io::Result<std::process::Output> {
-    output_until(cmd, input, None).map(|ended| ended.output)
+    output_until(cmd, input, None, None).map(|ended| ended.output)
+}
+
+/// What a running step printed so far, handed on while it runs: every `every`, `watch` is
+/// called with the bytes of stdout that came since its last call (none, when nothing came) and
+/// `false`, and once more with the rest and `true` when the step ended. It runs on the waiting
+/// thread, so a slow one delays only the next look at the child.
+pub struct Watch<'a> {
+    pub every: std::time::Duration,
+    pub watch: &'a mut dyn FnMut(&[u8], bool),
+}
+
+/// [`output_until_stopped_with_input`], handing stdout to `watch` as it comes: for a figure a
+/// person follows while a long step runs, such as what an agent spent so far.
+pub fn output_until_stopped_watched(
+    cmd: &mut Command,
+    input: Option<Vec<u8>>,
+    watch: Watch<'_>,
+) -> std::io::Result<std::process::Output> {
+    output_until(cmd, input, None, Some(watch)).map(|ended| ended.output)
 }
 
 /// How a step [`output_until_stopped_or`] ran ended.
@@ -758,7 +777,7 @@ pub fn output_until_stopped_or(
     cmd: &mut Command,
     deadline: std::time::Instant,
 ) -> std::io::Result<Bounded> {
-    output_until(cmd, None, Some(deadline))
+    output_until(cmd, None, Some(deadline), None)
 }
 
 /// The error a step ended by `stop now` (or a second Ctrl-C) returns, of kind
@@ -776,6 +795,7 @@ fn output_until(
     cmd: &mut Command,
     input: Option<Vec<u8>>,
     deadline: Option<std::time::Instant>,
+    mut watch: Option<Watch<'_>>,
 ) -> std::io::Result<Bounded> {
     use std::io::{Read, Write};
     use std::process::Stdio;
@@ -852,10 +872,29 @@ fn output_until(
             .take()
             .map(|p| Box::new(p) as Box<dyn Read + Send>),
     );
+    // How far `watch` has been handed stdout, and when it last was.
+    let mut watched = 0;
+    let mut looked = std::time::Instant::now();
+    let mut hand_on = |watch: &mut Option<Watch<'_>>| {
+        let Some(watch) = watch else {
+            return;
+        };
+        let new = stdout
+            .0
+            .lock()
+            .map(|b| b.get(watched..).unwrap_or_default().to_vec())
+            .unwrap_or_default();
+        watched += new.len();
+        (watch.watch)(&new, false);
+    };
     let mut pause = Pause::default();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
+        }
+        if watch.as_ref().is_some_and(|w| looked.elapsed() >= w.every) {
+            hand_on(&mut watch);
+            looked = std::time::Instant::now();
         }
         if interrupts() >= 2 {
             kill_tree(&mut child);
@@ -883,10 +922,14 @@ fn output_until(
     if let Some(writer) = writer {
         let _ = writer.join();
     }
+    let stdout = read(stdout, None);
+    if let Some(watch) = &mut watch {
+        (watch.watch)(stdout.get(watched..).unwrap_or_default(), true);
+    }
     Ok(Bounded {
         output: std::process::Output {
             status,
-            stdout: read(stdout, None),
+            stdout,
             stderr: read(stderr, None),
         },
         timed_out: false,
@@ -1269,6 +1312,42 @@ mod tests {
             output_until_stopped_or(Command::new("sh").args(["-c", "echo done"]), later).unwrap();
         assert!(!done.timed_out);
         assert_eq!(String::from_utf8_lossy(&done.output.stdout), "done\n");
+    }
+
+    /// A watched step hands on what it printed while it still runs, then the rest once it ends,
+    /// each byte once.
+    #[cfg(unix)]
+    #[test]
+    fn a_watched_step_hands_on_its_output_while_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let go = dir.path().join("go");
+        let script = format!(
+            "echo first; while [ ! -f '{}' ]; do sleep 0.05; done; echo second",
+            go.display()
+        );
+        let mut seen: Vec<(String, bool)> = Vec::new();
+        let mut watch = |bytes: &[u8], ended: bool| {
+            if !bytes.is_empty() || ended {
+                seen.push((String::from_utf8_lossy(bytes).into_owned(), ended));
+                // The step goes on only once its first line was handed on.
+                let _ = std::fs::write(&go, "");
+            }
+        };
+        let out = output_until_stopped_watched(
+            Command::new("sh").args(["-c", &script]),
+            None,
+            Watch {
+                every: std::time::Duration::from_millis(50),
+                watch: &mut watch,
+            },
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "first\nsecond\n");
+        // The second line comes while it runs or with the end, whichever is first.
+        let text: String = seen.iter().map(|(bytes, _)| bytes.as_str()).collect();
+        assert_eq!(text, "first\nsecond\n");
+        assert_eq!(seen[0], ("first\n".to_string(), false));
+        assert!(seen.last().unwrap().1, "{seen:?}");
     }
 
     #[cfg(unix)]

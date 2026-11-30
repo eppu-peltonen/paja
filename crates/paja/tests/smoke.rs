@@ -2618,7 +2618,7 @@ impl Factory {
                  if [ -f {d}/hang ]; then : > {d}/hanging; while [ -f {d}/hang ]; do sleep 0.1; done; exit 1; fi\n\
                  case \"$*\" in *\"another round\"*) if [ -f {d}/hang-fix ]; then : > {d}/hanging; while [ -f {d}/hang-fix ]; do sleep 0.1; done; exit 1; fi ;; esac\n\
                  if [ -f {d}/slow ]; then : > {d}/slowing; while [ -f {d}/slow ]; do sleep 0.1; done; fi\n\
-                 for w in $(ls {d}/holds 2>/dev/null); do case \"$*\" in *\"$w feature\"*) : > {d}/holding-$w; while [ -f {d}/holds/$w ]; do sleep 0.1; done ;; esac; done\n\
+                 for w in $(ls {d}/holds 2>/dev/null); do case \"$*\" in *\"$w feature\"*) : > {d}/holding-$w; if [ -f {d}/live.jsonl ]; then cat {d}/live.jsonl; fi; while [ -f {d}/holds/$w ]; do sleep 0.1; done ;; esac; done\n\
                  if [ -f {d}/main-moves.sh ]; then sh {d}/main-moves.sh; rm {d}/main-moves.sh; fi\n\
                  if [ -f {d}/fix-moves-main.sh ] && case \"$*\" in *\"another round\"*) true ;; *) false ;; esac; then sh {d}/fix-moves-main.sh; rm {d}/fix-moves-main.sh; fi\n\
                  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then case \"$*\" in *\"another round\"*) if [ -f {d}/leave-merge ]; then rm {d}/leave-merge; echo '{{\"is_error\": false, \"result\": \"done\"}}'; exit 0; fi\n\
@@ -10574,6 +10574,66 @@ fn a_window_in_a_real_stream_reaches_the_recorded_step() {
 }
 
 #[test]
+fn each_agent_step_records_what_it_spent_for_the_lane_to_show_before_its_round_ends() {
+    // Every agent session of an item's run records its spend as `usage.live` while it runs and
+    // once more when it ends: the session's own totals and, for a fresh session, its cost. The
+    // build's stream counts each model reply once, at its latest figures.
+    let f = Factory::new("true\n", "land");
+    let usage = |input: u64, output: u64| {
+        json!({"input_tokens": input, "output_tokens": output,
+            "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5})
+    };
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "assistant", "message": {"id": "m-1", "usage": usage(7, 1),
+            "content": [{"type": "text", "text": "looking"}]}}),
+        json!({"type": "assistant", "message": {"id": "m-1", "usage": usage(7, 30),
+            "content": [{"type": "tool_use", "name": "Bash"}]}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25,
+            "usage": usage(100, 20)}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    let live = events_of(&f, "usage.live");
+    let build: Vec<&Value> = live
+        .iter()
+        .filter(|e| e["data"]["role"] == "build")
+        .collect();
+    // The fake prints its whole stream at once, so only the final figures are recorded: the
+    // result's own, which count what the stream may have left out.
+    let last = build.last().expect("the build recorded its spend");
+    let data = &last["data"];
+    assert_eq!(data["number"], 5, "{data}");
+    assert_eq!(data["round"], 1, "{data}");
+    assert_eq!(data["done"], true, "{data}");
+    assert_eq!(data["input_tokens"], 100, "{data}");
+    assert_eq!(data["output_tokens"], 20, "{data}");
+    assert_eq!(data["cache_read_input_tokens"], 10, "{data}");
+    assert_eq!(data["cost_usd"], 0.25, "{data}");
+    assert!(
+        build.iter().all(|e| e["data"]["call"] == data["call"]),
+        "{build:?}"
+    );
+    // The reviewer's session is a call of its own, with its reviewer number.
+    let review = live
+        .iter()
+        .find(|e| e["data"]["role"] != "build")
+        .expect("the review recorded its spend");
+    assert_eq!(review["data"]["reviewer"], 1, "{review}");
+    assert_eq!(review["data"]["done"], true, "{review}");
+    assert_ne!(review["data"]["call"], data["call"], "{review}");
+    // Not part of the activity Desk streams from `run.` and `pool.` events.
+    assert!(live
+        .iter()
+        .all(|e| !e["kind"].as_str().unwrap().starts_with("run.")));
+}
+
+#[test]
 fn a_weekly_warning_short_of_its_share_holds_no_build_back() {
     // Claude Code warns of the seven-day window long before it is full. At 84% used, with a
     // fresh session window, the next round's build still starts.
@@ -15214,6 +15274,42 @@ fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
         // first is timing. Neither is a lane's.
         .filter(|report| report["outcome"] != "triage")
         .collect()
+}
+
+/// While a lane's agent runs, what it spent so far shows in the pool's status before its round
+/// is recorded: its tokens, and a cost marked as still growing.
+#[cfg(unix)]
+#[test]
+fn a_running_lanes_tokens_show_before_its_round_ends() {
+    let f = pool_factory(false);
+    let reply = json!({"type": "assistant", "message": {"id": "m-1", "usage": {
+        "input_tokens": 40, "output_tokens": 2, "cache_read_input_tokens": 500,
+        "cache_creation_input_tokens": 8}}});
+    std::fs::write(f.tmp.path().join("live.jsonl"), format!("{reply}\n")).unwrap();
+    let pool = start_pool(&f, "1");
+    // Recorded at the session's next 30-second look at its output.
+    let mut status = Value::Null;
+    wait_until(&f, "the lane's live tokens", || {
+        status = paja(&f.home, &f.repo, &["pool", "status"]).1;
+        status["uncosted_tokens"] == 550
+    });
+    let lane = &status["lanes"][0];
+    assert_eq!(lane["tokens"], 550, "{status}");
+    assert_eq!(lane["uncosted_tokens"], 550, "{status}");
+    assert_eq!(status["tokens"], 550, "{status}");
+    let shown = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .args(["pool", "status"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("spent $0.00+"), "{text}");
+    for title in ["Alpha", "Beta", "Gamma"] {
+        let _ = std::fs::remove_file(f.tmp.path().join("holds").join(title));
+    }
+    stop_pool(&f, pool);
 }
 
 /// A lane's run that finds the weekly window used past its share starts nothing; the pool then
