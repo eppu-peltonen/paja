@@ -1021,14 +1021,11 @@ function renderModels(models) {
     box.replaceChildren(...(models?.error ? [el("p", { className: "error" }, `Models: ${models.error}`)] : []));
     return;
   }
-  byId("model-names").replaceChildren(...(models.suggested || []).map((m) => el("option", { value: m })));
   const efforts = ["", ...(models.efforts || [])];
   const rows = [el("h3", {}, `Models for ${models.repo}`)];
   for (const row of V.modelRows(models, modelsKaava)) {
-    const model = el("input", {
-      id: `model-${row.role}`, type: "text", "data-role": row.role, "data-part": "model",
-      list: "model-names", placeholder: `.paja/models: ${row.file}`,
-    });
+    const model = el("select", { id: `model-${row.role}`, "data-role": row.role, "data-part": "model" },
+      V.modelOptions(models, row).map((o) => el("option", { value: o.value }, o.label)));
     model.value = row.model;
     const effort = el("select", { "data-role": row.role, "data-part": "effort", title: "Effort" },
       efforts.map((e) => el("option", { value: e }, e || "default effort")));
@@ -1083,16 +1080,16 @@ byId("settings-form").addEventListener("submit", async (event) => {
     return;
   }
   const changes = V.settingsChanges(settingsShown, entered);
-  const typed = {};
+  const picked = {};
   for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
-    typed[input.dataset.role] = { ...typed[input.dataset.role], [input.dataset.part]: input.value };
+    picked[input.dataset.role] = { ...picked[input.dataset.role], [input.dataset.part]: input.value };
   }
-  const noModel = V.effortsWithoutModel(modelsShown, typed);
+  const noModel = V.effortsWithoutModel(modelsShown, picked);
   if (noModel.length) {
     settingsResult(`Not saved: ${noModel.join(", ")} names an effort but no model. Choose the model too, or set the effort back to default.`, true);
     return;
   }
-  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, typed) : [];
+  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, picked) : [];
   if (!changes.length && !modelChanges.length) {
     settingsResult("Nothing changed.", false);
     return;

@@ -89,14 +89,13 @@
       <p class="muted">
         Paja's settings for this computer. They apply to every repository and to runs started here, from Desk or a
         terminal. Leave a field empty to use its default; for the usage limits that is a repository's own line in
-        <code>.paja/models</code>, when it has one. The models are the chosen repository's own: a model chosen here wins
-        over that file's line for the role, and an empty one follows the file. They are kept on this computer, so a
-        change under review can't pick its own reviewers.
+        <code>.paja/models</code>, when it has one. The models are the chosen repository's own: a model picked here wins
+        over that file's line for the role, and the <code>.paja/models</code> choice follows the file. They are kept on
+        this computer, so a change under review can't pick its own reviewers.
       </p>
       <form id="settings-form" method="dialog">
         <div id="settings-fields"></div>
         <div id="settings-models"></div>
-        <datalist id="model-names"></datalist>
         <div class="actions">
           <button id="settings-save" type="submit">Save</button>
           <button id="settings-cancel" type="button" class="quiet">Close</button>

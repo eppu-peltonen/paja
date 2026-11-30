@@ -358,3 +358,14 @@ test("Save sends only the model rows that changed, and an emptied one goes back 
   assert.deepEqual(v.effortsWithoutModel(MODELS, cleared), []);
   assert.deepEqual(v.modelChanges(MODELS, cleared), [{ role: "review", model: null, effort: null }]);
 });
+
+test("a model row's dropdown offers the file, then Paja's models, and keeps a model chosen elsewhere", () => {
+  const models = { suggested: ["fable", "opus", "sonnet", "haiku"] };
+  assert.deepEqual(
+    v.modelOptions(models, { model: "", file: "opus" }).map((o) => [o.value, o.label]),
+    [["", ".paja/models (opus)"], ["fable", "fable"], ["opus", "opus"], ["sonnet", "sonnet"], ["haiku", "haiku"]],
+  );
+  const full = v.modelOptions(models, { model: "claude-opus-5-5", file: "sonnet" });
+  assert.equal(full.at(-1).value, "claude-opus-5-5");
+  assert.equal(v.modelOptions(models, { model: "opus", file: "sonnet" }).length, 5);
+});
