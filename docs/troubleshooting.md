@@ -96,12 +96,15 @@ branch. See "CI" in [`setup.md`](./setup.md).
 
 ```text
 Paja stopped on <repository> because git's configuration changed during a run (<what changed>); it runs no git or gh
-there until a person has checked and restored those files and runs `paja run --tamper-checked`
+there until a person has checked and restored those files and runs `paja tamper-checked` (or `paja run
+--tamper-checked`)
 ```
 
 Something an agent or a check ran changed git's configuration in the repository, which could make later git commands run
 code. Paja stops and runs no git or gh in that repository, not even to clean up. Look at the files the message names
-(`.git/config`, hooks and the like), restore them, and then run `paja run --tamper-checked`.
+(`.git/config`, hooks and the like), restore them, and then run `paja tamper-checked`, which clears the stop without
+starting a run (`paja run --tamper-checked` clears it and runs). It prints `was_locked: false` when no stop held the
+repository.
 
 ### An item was escalated
 

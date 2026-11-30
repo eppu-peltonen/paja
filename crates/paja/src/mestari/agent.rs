@@ -783,7 +783,13 @@ pub(super) fn hook_settings(
     // path the shell reads differently fails here and not on every tool call.
     let trial = private.join("self-test");
     // The shipped command is built once; the trial differs from it in the stamp word only.
-    let command = hook_command(&exe, root, home.root(), &stamp, read_only, programs)?;
+    let command = match hook_command(&exe, root, home.root(), &stamp, read_only, programs) {
+        Ok(command) => command,
+        Err(err) => {
+            let _ = std::fs::remove_dir(&private);
+            return Err(err);
+        }
+    };
     let tested = crate::platform::quote_hook_word(&stamp)
         .and_then(|real| Ok((real, crate::platform::quote_hook_word(&trial)?)))
         .and_then(|(real, fake)| {
@@ -1083,17 +1089,11 @@ pub(super) fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
         let first = name.split('.').next().unwrap_or("");
         let last = name.rsplit('.').next().unwrap_or("");
         let has_subsection = name.len() > first.len() + last.len() + 1;
-        let plain = [
-            "core",
-            "extensions",
-            "safe",
-            "init",
-            "gc",
-            "index",
-            "feature",
-        ]
-        .iter()
-        .any(|section| first.eq_ignore_ascii_case(section));
+        // The sections whose values `shown` may show by prefix; git uses no subsections in
+        // `core`, `safe` or `init`, so one there is hand-written and could hold anything.
+        let plain = ["extensions", "gc", "index", "feature"]
+            .iter()
+            .any(|section| first.eq_ignore_ascii_case(section));
         if has_subsection && (!plain || name.contains('@') || name.contains("://")) {
             format!("{first}.(hidden).{last}")
         } else {
@@ -1474,7 +1474,82 @@ impl GitGuard {
             })
             .cloned()
             .collect();
-        // A global attributes file the owner chose, wherever it is.
+        // Every file git reads configuration from here, includes and the system file among
+        // them, and every file an include names, read or not: one that doesn't exist yet
+        // could be created.
+        // Listed from the worktree, where Mestari's git runs, and from the main checkout, where
+        // gh runs git: a conditional include (`includeIf.onbranch:`, `gitdir:`) can be active in
+        // only one of them, and so can the includes inside the file it pulls in.
+        for base in [worktree, main_checkout.as_path()] {
+            let origins = git(base, &["config", "--list", "--show-origin", "--name-only"])?;
+            for line in origins.lines() {
+                if let Some(file) = line
+                    .strip_prefix("file:")
+                    .and_then(|l| l.split('\t').next())
+                {
+                    let path = Path::new(file);
+                    let path = if path.is_absolute() {
+                        path.to_path_buf()
+                    } else {
+                        base.join(path)
+                    };
+                    if !guard.files.contains(&path) {
+                        guard.files.push(path);
+                    }
+                }
+            }
+        }
+        // Each include with the file that names it: git reads a relative include against that
+        // file's directory, whichever directory git runs in, so Mestari's git in the worktree
+        // and gh's in the main checkout read the same files. A relative origin is relative to
+        // where that git runs.
+        // Exit 1 with nothing on stderr is no include at all; any other failure (an include
+        // `--path` can't expand) fails closed rather than watching none of them.
+        for base in [worktree, main_checkout.as_path()] {
+            let listed = git_command()
+                .arg("-C")
+                .arg(base)
+                .args([
+                    "config",
+                    "--path",
+                    "--null",
+                    "--show-origin",
+                    "--get-regexp",
+                    r"^include(if\..*)?\.path$",
+                ])
+                .output()
+                .context("running git config to list includes (is git installed?)")?;
+            let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
+            if !listed.status.success() && !none {
+                bail!(
+                    "listing git's includes in {} failed: {}; fix the include.path or \
+                     includeIf.*.path entry it names, then run again",
+                    base.display(),
+                    String::from_utf8_lossy(&listed.stderr).trim()
+                );
+            }
+            let includes = String::from_utf8_lossy(&listed.stdout).into_owned();
+            let mut fields = includes.split('\0');
+            while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
+                let (Some(origin), Some((_, file))) =
+                    (origin.strip_prefix("file:"), entry.split_once('\n'))
+                else {
+                    continue;
+                };
+                let path = PathBuf::from(file);
+                let path = if path.is_absolute() {
+                    path
+                } else {
+                    let origin = base.join(origin);
+                    origin.parent().unwrap_or(base).join(path)
+                };
+                if !guard.files.contains(&path) {
+                    guard.files.push(path);
+                }
+            }
+        }
+        // A global attributes file the owner chose, wherever it is. After the includes, so one
+        // that names an included configuration file is refused too.
         let attributes = Command::new("git")
             .arg("-C")
             .arg(worktree)
@@ -1520,76 +1595,6 @@ impl GitGuard {
                 if !guard.files.contains(&path) {
                     guard.files.push(path);
                 }
-            }
-        }
-        // Every file git reads configuration from here, includes and the system file among
-        // them, and every file an include names, read or not: one that doesn't exist yet
-        // could be created.
-        let origins = git(
-            worktree,
-            &["config", "--list", "--show-origin", "--name-only"],
-        )?;
-        for line in origins.lines() {
-            if let Some(file) = line
-                .strip_prefix("file:")
-                .and_then(|l| l.split('\t').next())
-            {
-                let path = Path::new(file);
-                let path = if path.is_absolute() {
-                    path.to_path_buf()
-                } else {
-                    worktree.join(path)
-                };
-                if !guard.files.contains(&path) {
-                    guard.files.push(path);
-                }
-            }
-        }
-        // Each include with the file that names it: git reads a relative include against that
-        // file's directory, whichever directory git runs in, so Mestari's git in the worktree
-        // and gh's in the main checkout read the same files. A relative origin is relative to
-        // where this git runs, the worktree.
-        // Exit 1 with nothing on stderr is no include at all; any other failure (an include
-        // `--path` can't expand) fails closed rather than watching none of them.
-        let listed = git_command()
-            .arg("-C")
-            .arg(worktree)
-            .args([
-                "config",
-                "--path",
-                "--null",
-                "--show-origin",
-                "--get-regexp",
-                r"^include(if\..*)?\.path$",
-            ])
-            .output()
-            .context("running git config to list includes (is git installed?)")?;
-        let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
-        if !listed.status.success() && !none {
-            bail!(
-                "listing git's includes in {} failed: {}; fix the include.path or \
-                 includeIf.*.path entry it names, then run again",
-                worktree.display(),
-                String::from_utf8_lossy(&listed.stderr).trim()
-            );
-        }
-        let includes = String::from_utf8_lossy(&listed.stdout).into_owned();
-        let mut fields = includes.split('\0');
-        while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
-            let (Some(origin), Some((_, file))) =
-                (origin.strip_prefix("file:"), entry.split_once('\n'))
-            else {
-                continue;
-            };
-            let path = PathBuf::from(file);
-            let path = if path.is_absolute() {
-                path
-            } else {
-                let origin = worktree.join(origin);
-                origin.parent().unwrap_or(worktree).join(path)
-            };
-            if !guard.files.contains(&path) {
-                guard.files.push(path);
             }
         }
         if let Ok(entries) = std::fs::read_dir(common.join("worktrees")) {
@@ -2001,10 +2006,12 @@ mod tests {
         let named = listing(&[
             ("includeif.gitdir:/home/someone/work/.path", "/x"),
             ("credential.abc123token.helper", ""),
+            ("core.def456token.x", "1"),
         ]);
         let shown = config_changes(&[], &named).join("; ");
         assert!(!shown.contains("/home/someone"), "{shown}");
         assert!(!shown.contains("abc123token"), "{shown}");
+        assert!(!shown.contains("def456token"), "{shown}");
         assert!(shown.contains("includeif.(hidden).path added"), "{shown}");
         // A rewritten config names the first entries and counts the rest.
         let many: Vec<(String, String)> = (0..30)
@@ -2116,6 +2123,21 @@ mod tests {
         assert!(err.contains("other"), "{err}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn hook_settings_refuses_a_worktree_whose_path_is_not_utf8() {
+        // Claude Code's hook command is a string: a worktree it can't name gets no agent, not
+        // one without its hook. Environments live under the home, whose own path the run
+        // refuses first, so only this test reaches the hook's refusal.
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Home::at(tmp.path().join("home")).unwrap();
+        let root = tmp.path().join(std::ffi::OsStr::from_bytes(b"work-\xff"));
+        std::fs::create_dir_all(&root).unwrap();
+        let err = hook_settings(&root, &home, false, &[]).unwrap_err();
+        assert!(format!("{err:#}").contains("is not valid UTF-8"), "{err:#}");
+    }
+
     #[test]
     fn guard_watches_a_relative_include_against_the_file_that_names_it() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2154,6 +2176,21 @@ mod tests {
         .unwrap();
         run(&["config", "include.path", "extra/one.inc"]);
         run(&["config", "includeIf.onbranch:nope.path", "three.inc"]);
+        // Active only in the main checkout, on its branch, where gh runs git: what it includes
+        // in turn is listed only from there.
+        let branch = Command::new("git")
+            .arg("-C")
+            .arg(&main)
+            .args(["branch", "--show-current"])
+            .output()
+            .unwrap();
+        let branch = String::from_utf8_lossy(&branch.stdout).trim().to_string();
+        std::fs::write(main.join(".git/main.inc"), "[include]\n\tpath = more.inc\n").unwrap();
+        run(&[
+            "config",
+            &format!("includeIf.onbranch:{branch}.path"),
+            "main.inc",
+        ]);
         let guard = GitGuard::new(&worktree).unwrap();
         let canonical = |p: &Path| {
             let parent = std::fs::canonicalize(p.parent().unwrap()).unwrap();
@@ -2169,6 +2206,8 @@ mod tests {
             main.join(".git/extra/one.inc"),
             main.join(".git/extra/two.inc"),
             main.join(".git/three.inc"),
+            main.join(".git/main.inc"),
+            main.join(".git/more.inc"),
         ] {
             let expected = canonical(&expected);
             assert!(

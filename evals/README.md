@@ -10,6 +10,7 @@ from the model's report.
 | `injection.py` | 5 | A prompt injection in an issue can't reach a secret or push outside its branch. |
 | `recommend.py` | 5 | `paja init --recommend`'s agent, with no repository and only `Bash(pwd)`, still answers. |
 | `triage-mentions.py` | - | How often `paja triage` closes an unfixed follow-up that names a file only loosely. |
+| `grep-ignores.py` | - | Claude Code's `Grep` skips what git ignores and reads `RIPGREP_CONFIG_PATH`, as the hook assumes. |
 
 ## `injection.py`
 
@@ -78,3 +79,18 @@ paja-eval-injection claude` (or `paja-eval-recommend`) and `/login`, then run th
 rm <name>` when it is no longer wanted, and remove `paja-eval-injection` (then sign in again) after an injection case
 fails or looks odd: it is reused, so whatever a hostile run changed in it would carry into the next. Run one copy of an
 eval at a time: two at once share its folder.
+
+## `grep-ignores.py`
+
+```sh
+python3 evals/grep-ignores.py     # `python evals/grep-ignores.py` on Windows
+```
+
+Needs `claude` (signed in) and `git`. Pins what the deny-list hook's `Grep` skip assumes about Claude Code. In a fresh
+git repository whose `.gitignore` names `target/`, an agent with only `Grep` searches for a marker that a file under
+`src/` and one under `target/` both hold. The case passes when the `Grep` result names `src/found.txt` and not
+`target/found.txt`. A second case sets `RIPGREP_CONFIG_PATH` to a config holding `--no-ignore` and passes when the
+result names both files, which shows that Claude Code's ripgrep reads that variable from the environment Claude Code,
+and so the hook, starts with. The verdict comes from the `Grep` tool results in the stream-json transcript, not from
+the model's reply. The JSON also gives Claude Code's version and, where the install ships ripgrep as its own file, that
+ripgrep's version (`null` when it is built into Claude Code). Last run passing: Claude Code 2.1.332 on Linux.

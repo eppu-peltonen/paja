@@ -15,7 +15,15 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   warned about on stderr and in the round's `checks` step (`outside_cone`).
 - A `core.attributesFile` that names one of git's configuration files stops the run with a message saying to point it
   at a file of its own. Tamper stops show fewer values: only settings known to hold plain flags and numbers, and
-  subsections only in those sections (`remote.(hidden).url`); a long list ends with "and N more".
+  subsections only in `extensions`, `gc`, `index` and `feature` (`remote.(hidden).url`); a long list ends with "and N
+  more".
+- `paja tamper-checked` (MCP `tamper_checked`) clears a tamper stop without starting a run, as `paja run
+  --tamper-checked` does before it runs. It says `was_locked: false`, and records nothing, when no stop held the
+  repository.
+- GitGuard also lists git's configuration files and includes from the main checkout, so an include that is active only
+  there (`includeIf.onbranch:main`) and the files it includes are watched too.
+- `evals/grep-ignores.py` checks, with real Claude Code, that its `Grep` skips what git ignores and reads
+  `RIPGREP_CONFIG_PATH`, which the deny-list hook's Grep skip relies on.
 
 ## 0.3.0
 

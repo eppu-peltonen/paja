@@ -467,7 +467,7 @@ fn untampered_in(events: &[Event], path: &Path) -> Result<Untampered> {
         return Err(Tampered(format!(
             "Paja stopped on {key} because git's configuration changed during a run ({}); it \
              runs no git or gh there until a person has checked and restored those files and \
-             runs `paja run --tamper-checked`",
+             runs `paja tamper-checked` (or `paja run --tamper-checked`)",
             event.data["error"].as_str().unwrap_or("see the event log")
         ))
         .into());
@@ -486,6 +486,34 @@ pub fn clear_tampered(home: &Home, path: &Path) -> Result<String> {
     home.events()
         .append(&lock, EV_TAMPER_CHECKED, serde_json::json!({ "repo": key }))?;
     Ok(key)
+}
+
+/// What [`tamper_checked`] found and did.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TamperChecked {
+    /// The repository's key, as tamper events name it.
+    pub repo: String,
+    /// Whether a tamper stop held the repository, so the check was recorded. `false` changes
+    /// nothing: the repository wasn't locked.
+    pub was_locked: bool,
+}
+
+/// `paja tamper-checked`: a person has checked and restored the repository at `path` after a
+/// tamper stop. Records [`EV_TAMPER_CHECKED`] when a stop holds it, under the home lock, without
+/// starting a run, and leaves the log alone when none does.
+pub fn tamper_checked(home: &Home, path: &Path) -> Result<TamperChecked> {
+    let key = repo_key(path)?;
+    let lock = home.lock()?;
+    let events = home.events().read_all()?;
+    let was_locked = untampered_in(&events, path).is_err();
+    if was_locked {
+        home.events()
+            .append(&lock, EV_TAMPER_CHECKED, serde_json::json!({ "repo": key }))?;
+    }
+    Ok(TamperChecked {
+        repo: key,
+        was_locked,
+    })
 }
 
 /// The top of the checkout `ok` proved safe (it may have been named by a folder inside it).

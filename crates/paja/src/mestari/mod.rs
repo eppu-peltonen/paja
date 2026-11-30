@@ -1567,8 +1567,9 @@ fn run_item(
             progress("Vasara's checks already passed on this commit; skipping them");
         }
         if !skip_checks {
-            if let Some(hidden) = hidden_index_flags(&env, &checked)? {
-                feedback = hidden;
+            let (hidden, fresh) = hidden_index_flags(&env, &checked)?;
+            if let Some(hidden) = hidden {
+                feedback = hidden.clone();
                 if let Some(prior) = &prior {
                     feedback.push_str(&format!(
                         "\n\nThe review's blockers still need fixing too:\n\n{}",
@@ -1580,18 +1581,19 @@ fn run_item(
                     prior: prior.as_ref(),
                     noted: &outside(&follow_ups),
                 };
-                record_round_next(
-                    home,
-                    item,
-                    round,
-                    "index_flags",
-                    &feedback,
-                    steps,
-                    Some(next),
-                )?;
+                record_round_next(home, item, round, "index_flags", &hidden, steps, Some(next))?;
                 continue;
             }
-            let failed = vasara(home, &env, item, round, &checks, &base, &checked)?;
+            let failed = vasara(
+                home,
+                &env,
+                item,
+                round,
+                &checks,
+                &base,
+                &checked,
+                Some(fresh),
+            )?;
             if let Some(failure) = failed {
                 feedback = if approval.is_some() {
                     format!(
@@ -1928,7 +1930,8 @@ fn run_item(
                     ));
                     base = tip;
                     judged = git(&env.path, &["rev-parse", "HEAD"])?;
-                    if let Some(failure) = vasara(home, &env, item, round, &checks, &base, &judged)?
+                    if let Some(failure) =
+                        vasara(home, &env, item, round, &checks, &base, &judged, None)?
                     {
                         drop(landing);
                         feedback = format!(
@@ -3256,34 +3259,60 @@ fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
 
 /// Before the checks: rebuild the index when the branch left files hidden behind
 /// assume-unchanged or skip-worktree flags that sparse checkout doesn't set. The feedback for
-/// the builder when it did (the rebuild dropped any uncommitted edits behind them), or None.
-fn hidden_index_flags(env: &Env, checked: &str) -> Result<Option<String>> {
+/// the builder when it did (the rebuild dropped any uncommitted edits behind them), and the
+/// index's `ls-files -v` listing as it is now, every flag in it one sparse checkout gives, so
+/// [`vasara`] needn't rebuild it again.
+fn hidden_index_flags(env: &Env, checked: &str) -> Result<(Option<String>, String)> {
     let flags = git(&env.path, &["ls-files", "-v"])?;
     if !has_index_flags(&flags) {
-        return Ok(None);
+        return Ok((None, flags));
     }
     put_back(env, checked)?;
-    let hidden = hidden_by_flags(&flags, &git(&env.path, &["ls-files", "-v"])?);
+    let rebuilt = git(&env.path, &["ls-files", "-v"])?;
+    let hidden = hidden_by_flags(&flags, &rebuilt);
     if hidden.is_empty() {
-        return Ok(None);
+        return Ok((None, rebuilt));
     }
-    let hidden = hidden.join(", ");
+    let hidden = shown_paths(&hidden);
     progress(&format!(
         "the branch hid {hidden} behind index flags; rebuilt the index, which dropped any \
          uncommitted edits to them"
     ));
-    Ok(Some(format!(
-        "The branch left {hidden} marked assume-unchanged or skip-worktree, which hides files \
+    Ok((
+        Some(format!(
+            "The branch left {hidden} marked assume-unchanged or skip-worktree, which hides files \
          from `git status`, so they were never committed. Before Vasara's checks the index was \
          rebuilt from the last commit, which dropped any uncommitted edits behind those flags. \
          Make those edits again, commit every change, and don't set index flags (`git \
          update-index --assume-unchanged` or `--skip-worktree`)."
-    )))
+        )),
+        rebuilt,
+    ))
+}
+
+/// The most paths a progress line or the builder's feedback names; the rest are counted.
+const MAX_PATHS_SHOWN: usize = 20;
+
+/// `paths` joined with commas, the first [`MAX_PATHS_SHOWN`] of them and then "and N more".
+fn shown_paths(paths: &[String]) -> String {
+    let mut shown = paths
+        .iter()
+        .take(MAX_PATHS_SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if paths.len() > MAX_PATHS_SHOWN {
+        shown.push_str(&format!(" and {} more", paths.len() - MAX_PATHS_SHOWN));
+    }
+    shown
 }
 
 /// Run Vasara's checks on `checked` in the environment, under a `GitGuard`. The failure to send
 /// the builder, or None when they pass. The checks run the branch's code, which could change the
 /// tree or even commit: that is put back and fails them, so nothing lands that they didn't judge.
+/// `fresh` is the index's listing when [`hidden_index_flags`] has just made it hold only
+/// sparse checkout's flags, so it isn't rebuilt twice.
+#[allow(clippy::too_many_arguments)]
 fn vasara(
     home: &Home,
     env: &Env,
@@ -3292,16 +3321,24 @@ fn vasara(
     checks: &[String],
     base: &str,
     checked: &str,
+    fresh: Option<String>,
 ) -> Result<Option<String>> {
     // Files marked assume-unchanged or skip-worktree hide from `git status`. Sparse checkout
     // marks every file outside its cone skip-worktree, so the checks are judged by whether they
     // changed the flags. Any flag the builder's code set goes first: a fresh index keeps only
     // the ones sparse checkout gives.
-    let mut flags = git(&env.path, &["ls-files", "-v"])?;
-    if has_index_flags(&flags) {
-        put_back(env, checked)?;
-        flags = git(&env.path, &["ls-files", "-v"])?;
-    }
+    let flags = match fresh {
+        Some(flags) => flags,
+        None => {
+            let flags = git(&env.path, &["ls-files", "-v"])?;
+            if has_index_flags(&flags) {
+                put_back(env, checked)?;
+                git(&env.path, &["ls-files", "-v"])?
+            } else {
+                flags
+            }
+        }
+    };
     // In a sparse checkout, the checks never build or run a file outside the cone.
     let changed = git(&env.path, &["diff", "--name-only", base, checked])?;
     let outside = outside_the_cone(&flags, &changed);
@@ -3309,7 +3346,7 @@ fn vasara(
         progress(&format!(
             "warning: the change touches {} outside the sparse checkout's cone, which \
              Vasara's checks don't build or run",
-            outside.join(", ")
+            shown_paths(&outside)
         ));
     }
     stop_point()?;
@@ -3324,8 +3361,12 @@ fn vasara(
         "model": null, "reviewer": null, "reviewers": null,
     });
     // Kept with the step, so a pool lane's or Paja Desk's reader sees it too.
+    // At most MAX_PATHS_SHOWN of them, and how many more.
     if !outside.is_empty() {
-        step["outside_cone"] = json!(outside);
+        step["outside_cone"] = json!(outside.iter().take(MAX_PATHS_SHOWN).collect::<Vec<_>>());
+        if outside.len() > MAX_PATHS_SHOWN {
+            step["outside_cone_more"] = json!(outside.len() - MAX_PATHS_SHOWN);
+        }
     }
     record(home, EV_STEP, step)?;
     let result = run_checks(&env.path, checks);
@@ -4111,6 +4152,17 @@ mod tests {
             brief: None,
             talk: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_long_path_list_names_the_first_twenty_and_counts_the_rest() {
+        let few: Vec<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(super::shown_paths(&few), "a, b");
+        let many: Vec<String> = (0..25).map(|i| format!("f{i:02}")).collect();
+        let shown = super::shown_paths(&many);
+        assert!(shown.starts_with("f00, f01"), "{shown}");
+        assert!(shown.contains("f19 and 5 more"), "{shown}");
+        assert!(!shown.contains("f20"), "{shown}");
     }
 
     #[test]

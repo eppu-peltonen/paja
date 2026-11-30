@@ -757,6 +757,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_discuss",
         "work_file",
         "doctor",
+        "tamper_checked",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
@@ -15678,7 +15679,26 @@ fn a_tamper_locked_repository_refuses_work_answer_and_work_file() {
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
     assert!(log.is_empty(), "gh ran: {log}");
     // Once a person has checked, both work again, and the refused answer recorded nothing.
-    paja::ahjo::clear_tampered(&h, &repo).unwrap();
+    // `paja tamper-checked` clears the stop without starting a run.
+    let (ok, cleared) = paja(&home, &repo, &["tamper-checked"]);
+    assert!(ok, "{cleared}");
+    assert_eq!(cleared["was_locked"], true, "{cleared}");
+    let key = paja::ahjo::repo_key(&repo).unwrap();
+    assert_eq!(cleared["repo"], key.as_str(), "{cleared}");
+    // Checked again, with no stop holding it: nothing is recorded.
+    let checked = |h: &paja::home::Home| {
+        h.events()
+            .read_all()
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == paja::ahjo::EV_TAMPER_CHECKED)
+            .count()
+    };
+    assert_eq!(checked(&h), 1);
+    let (ok, again) = paja(&home, &repo, &["tamper-checked"]);
+    assert!(ok, "{again}");
+    assert_eq!(again["was_locked"], false, "{again}");
+    assert_eq!(checked(&h), 1);
     let (_, item) = paja(&home, &repo, &["work", "show", "3"]);
     assert_eq!(item["status"], "escalated", "{item}");
     let (ok, answered) = paja_with(&home, &repo, &["work", "answer", "3", "Use v2"], &with_gh);
@@ -15687,6 +15707,30 @@ fn a_tamper_locked_repository_refuses_work_answer_and_work_file() {
         &home,
         &repo,
         &["work", "file", "--title", "Later", "--body", "x"],
+        &with_gh,
+    );
+    assert!(ok, "{filed}");
+    // The MCP tool is the same door: a new stop, cleared through it, gives the same JSON.
+    {
+        let lock = h.lock().unwrap();
+        h.events()
+            .append(
+                &lock,
+                paja::ahjo::EV_TAMPERED,
+                serde_json::json!({ "repo": key, "error": "changed again" }),
+            )
+            .unwrap();
+    }
+    let mut mcp = Mcp::start(&home, &repo, &with_gh);
+    mcp.initialize();
+    let (ok, tool) = mcp.call("tamper_checked", serde_json::json!({}));
+    assert!(ok, "{tool}");
+    assert_eq!(tool, cleared);
+    mcp.finish();
+    let (ok, filed) = paja_with(
+        &home,
+        &repo,
+        &["work", "file", "--title", "Again", "--body", "y"],
         &with_gh,
     );
     assert!(ok, "{filed}");

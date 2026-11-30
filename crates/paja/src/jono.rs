@@ -3210,7 +3210,7 @@ pub(crate) fn gh_within(
 }
 
 /// `gh`, or the program named by `PAJA_GH` (tests point it at a fake).
-pub fn gh_program() -> String {
+pub(crate) fn gh_program() -> String {
     std::env::var("PAJA_GH").unwrap_or_else(|_| "gh".to_string())
 }
 
