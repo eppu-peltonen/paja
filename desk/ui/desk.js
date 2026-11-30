@@ -241,8 +241,10 @@ function renderViews() {
   // With every repository picked, the views of one repository's pool wait for a repository.
   if (ui.all && POOL_VIEWS.includes(ui.view)) ui.view = "board";
   for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
+    // The tab's own hint (its key) is kept while the tab says why it is disabled.
+    if (tab.dataset.hint === undefined) tab.dataset.hint = tab.title;
     tab.disabled = ui.all && POOL_VIEWS.includes(tab.dataset.view);
-    tab.title = tab.disabled ? "Pick one repository to see its pool" : tab.title;
+    tab.title = tab.disabled ? "Pick one repository to see its pool" : tab.dataset.hint;
   }
   for (const view of ["board", "factory", "runs", "events"]) byId(`view-${view}`).hidden = view !== ui.view;
   if (ui.view === "board") renderBoard();
