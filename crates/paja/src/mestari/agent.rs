@@ -2330,6 +2330,38 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn guard_fails_closed_on_an_include_git_cannot_expand_inside_an_included_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", tail(&out));
+        };
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q"]);
+        // The repository's own listing is fine; only reading the inactive included file meets
+        // the entry git can't expand.
+        git(&["config", "includeIf.onbranch:nope.path", "inner.inc"]);
+        std::fs::write(
+            repo.join(".git/inner.inc"),
+            "[include]\n\tpath = ~no-such-user-for-paja/x.inc\n",
+        )
+        .unwrap();
+        let err = GitGuard::new(&repo)
+            .err()
+            .expect("an include git can't expand");
+        assert!(
+            format!("{err:#}").contains("listing the includes in"),
+            "{err:#}"
+        );
+    }
     #[test]
     fn guard_watches_hooks_and_attributes_an_include_sets_only_in_the_main_checkout() {
         let tmp = tempfile::tempdir().unwrap();
