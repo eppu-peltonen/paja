@@ -11071,7 +11071,7 @@ fn a_usage_limit_in_a_review_keeps_the_work_and_waits_for_the_reset() {
 fn a_run_after_the_reset_resumes_the_kept_round_without_building_again() {
     let f = Factory::new("true\n", "land");
     // A reset a moment ahead; the review of the finished build hits the limit.
-    let resets = epoch_secs_in(5);
+    let resets = epoch_secs_in(15);
     std::fs::write(f.tmp.path().join("review-429"), "").unwrap();
     std::fs::write(f.tmp.path().join("reset-at"), resets.to_string()).unwrap();
     let (report, stderr) = f.run_with_stderr();
