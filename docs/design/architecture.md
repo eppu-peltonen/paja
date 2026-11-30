@@ -512,8 +512,11 @@ most those five hours.
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
 the failed result and the round with the verdict `usage_limit`, adding `resets_at` (milliseconds since the epoch) when
-Claude Code says when the window resets (a `resets_at` field, or the epoch seconds after the `|` in its "usage limit
-reached" text). When Claude Code stopped the step, the round also keeps its failed result as Paja read it (the stream
+Claude Code says when the window resets (a `resets_at` field; else the `resetsAt` of a `rejected` window in the result's
+`rate_limit_info`, which is where current Claude Code says it, since its text reads "You've hit your 5-hour limit ·
+resets 3pm (UTC)"; else the epoch seconds after the `|` in an older Claude Code's "usage limit reached" text). A real
+stream at the limit is kept as `crates/paja/tests/fixtures/usage-limit-stream.jsonl`, so a change in that format fails a
+test. When Claude Code stopped the step, the round also keeps its failed result as Paja read it (the stream
 folded into its final result, `claude_result`) and Paja's error text (`claude_error`: Paja's prefix, then Claude Code's
 output or the result's text), both bounded (strings clipped to their end, which holds the reset time, so a long output
 loses Paja's prefix first; lists cut to their last 20 items, and a result still over 32 KiB cut to its plain fields,
