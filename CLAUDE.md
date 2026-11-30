@@ -57,6 +57,8 @@ the real repository, to the smoke tests.
   for reviewers too; `cargo` when missing) and the repository's `work`, `follow-up` and `needs-answer` issue labels
   (`factory`, `factory-follow-up` and `factory-needs-answer` when missing). `paja run` reads them from `main`, never
   from the branch under review.
+- `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
+  Windows, no automatic `git maintenance`).
 - `crates/paja/src/hook.rs`: the deny-list hook (`paja hook`) every agent Mestari starts runs under. It allows local
   git and the programs Mestari passes from `.paja/commands`, and it fails closed.
 - `crates/paja/src/posti.rs`: Posti, the notices that tell the person a run needs them (desktop, `PAJA_NOTIFIER`,

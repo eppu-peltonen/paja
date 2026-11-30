@@ -1,0 +1,15 @@
+# Git settings for every process `cargo test` and `cargo run` start here, the tests' git and
+# Paja's own git among them, given the way `git -c` hands them to the programs git starts.
+# Agents' own git doesn't see them: Mestari drops every inherited `GIT_CONFIG_*` before it
+# starts one, though a `cargo test` an agent or Vasara runs in a worktree of this repository
+# reads this file and sets them again. A `GIT_CONFIG_PARAMETERS` the shell already sets wins,
+# and these don't apply.
+#
+# - `core.safecrlf=false`: on Windows, where Git for Windows turns `core.autocrlf` on, every
+#   `git add` of a test file written with LF line ends prints "LF will be replaced by CRLF",
+#   over a thousand lines per run. The conversion itself still happens, so the tests keep
+#   meeting the line ends a Windows checkout has.
+# - `maintenance.auto=false`: every commit, fetch and merge would start `git maintenance run
+#   --auto`, one more process each, which the tests' throwaway repositories never need.
+[env]
+GIT_CONFIG_PARAMETERS = "'core.safecrlf=false' 'maintenance.auto=false'"
