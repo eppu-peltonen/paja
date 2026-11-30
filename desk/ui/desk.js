@@ -29,9 +29,14 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
-// What Desk holds: the picked repository, the open view, the card whose detail is open, whether
-// the done column is open, and the last read of the core.
-const ui = { repo: null, view: "board", card: null, doneOpen: true, closedOpen: false };
+// What Desk holds: the picked repository, whether the filter is on all of them (`all`: the board,
+// the top bar and the side panel add the repositories up; the views and buttons that belong to one
+// repository wait until one is picked), the open view, the card whose detail is open (and its
+// repository), whether the done column is open, and the last read of the core.
+const ui = { repo: null, all: false, view: "board", card: null, cardRepo: null, doneOpen: true, closedOpen: false };
+const ALL = "*";
+// The views that show one repository's pool.
+const POOL_VIEWS = ["factory", "runs", "events"];
 let data = { repos: [], items: [], status: null, board: null, events: [] };
 
 // ---- Busy buttons -----------------------------------------------------------------------------
@@ -183,10 +188,22 @@ async function refresh() {
   }
   const names = [...new Set([...repos.map((r) => r.repo), ...items.map((i) => i.repo)])].filter(Boolean).sort();
   if (!names.includes(ui.repo)) ui.repo = names[0] ?? null;
+  if (names.length < 2) ui.all = false;
   let status = null;
   let board = null;
   let events = [];
-  if (ui.repo) {
+  if (ui.all) {
+    const asked = ui.repo;
+    const boards = await Promise.all(names.map((repo) => invoke("pool_board", { repo })));
+    if (mine !== latest || !ui.all || asked !== ui.repo) return;
+    const bad = boards.map(failed).find(Boolean);
+    if (bad) {
+      refreshError = `error: ${bad}`;
+      paintError();
+      return;
+    }
+    board = V.mergeBoards(Object.fromEntries(names.map((repo, i) => [repo, boards[i]])));
+  } else if (ui.repo) {
     const repo = ui.repo;
     [status, board, events] = await Promise.all([
       invoke("pool_status", { repo }),
@@ -221,6 +238,12 @@ function renderViews() {
   for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
     tab.classList.toggle("active", tab.dataset.view === ui.view);
   }
+  // With every repository picked, the views of one repository's pool wait for a repository.
+  if (ui.all && POOL_VIEWS.includes(ui.view)) ui.view = "board";
+  for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
+    tab.disabled = ui.all && POOL_VIEWS.includes(tab.dataset.view);
+    tab.title = tab.disabled ? "Pick one repository to see its pool" : tab.title;
+  }
   for (const view of ["board", "factory", "runs", "events"]) byId(`view-${view}`).hidden = view !== ui.view;
   if (ui.view === "board") renderBoard();
   else if (ui.view === "factory") {
@@ -232,6 +255,7 @@ function renderViews() {
 }
 
 function showView(view) {
+  if (ui.all && POOL_VIEWS.includes(view)) return;
   ui.view = view;
   renderViews();
 }
@@ -255,9 +279,13 @@ function renderBar() {
   const listed = names.join("\n");
   if (pick.dataset.names !== listed) {
     pick.dataset.names = listed;
-    pick.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+    pick.replaceChildren(
+      el("option", { value: ALL }, "all repositories"),
+      ...names.map((n) => el("option", { value: n }, n)),
+    );
   }
-  if (ui.repo && pick.value !== ui.repo) pick.value = ui.repo;
+  const shown = ui.all ? ALL : ui.repo;
+  if (shown && pick.value !== shown) pick.value = shown;
 
   const running = status?.state === "running";
   // A usage window that is used up holds the pool back until it resets: said in the bar and on
@@ -291,12 +319,14 @@ function renderBar() {
   const runs = (entry && entry.runs) || {};
   byId("start").hidden = !status || running || !!runs.desk || !!runs.terminal || !(entry && entry.checkout);
   // Stop is there for any run Desk started, a single item's included.
-  byId("stop").hidden = !runs.desk;
-  byId("stop-now").hidden = !runs.desk;
+  byId("stop").hidden = ui.all || !runs.desk;
+  byId("stop-now").hidden = ui.all || !runs.desk;
 }
 
 byId("repo-pick").addEventListener("change", () => {
-  ui.repo = byId("repo-pick").value;
+  const picked = byId("repo-pick").value;
+  ui.all = picked === ALL;
+  if (!ui.all) ui.repo = picked;
   if (byId("card").open) byId("card").close();
   ui.card = null;
   refresh().catch(showError);
@@ -343,7 +373,7 @@ byId("fig-needs-box").addEventListener("click", showHeld);
 function showHeld() {
   showView("board");
   const first = data.board?.needs_you?.[0];
-  if (first) openCard(first.number);
+  if (first) openCard(first.number, first.repo);
 }
 
 // ---- Factory ----------------------------------------------------------------------------------
@@ -358,6 +388,8 @@ const kaava = { repo: null, landed: null, at: 0, value: null, busy: false, stale
 
 async function refreshKaava() {
   const repo = ui.repo;
+  // Every repository at once has no one Kaava.
+  if (ui.all) return;
   const landed = data.status?.landed?.[0]?.ts_ms ?? null;
   const fresh = kaava.repo === repo && kaava.landed === landed && Date.now() - kaava.at < KAAVA_EVERY_MS;
   if (!repo || fresh || kaava.busy) return;
@@ -370,7 +402,11 @@ async function refreshKaava() {
   let at = value?.error ? Date.now() - KAAVA_EVERY_MS + KAAVA_RETRY_MS : Date.now();
   if (asked < kaava.staleAt) at = 0;
   Object.assign(kaava, { repo, landed, at, value });
-  if (repo === ui.repo) renderKaava();
+  if (repo === ui.repo) {
+    renderKaava();
+    // The spend box names the limits Kaava reads.
+    renderSide();
+  }
 }
 
 function renderKaava() {
@@ -516,13 +552,14 @@ function boardCard(card, column) {
       tagLink(card.number, card.url),
       el("span", { className: "grow card-title", title: card.title }, card.title),
     ]),
+    ui.all && card.repo ? el("div", { className: "sub" }, card.repo) : "",
     card.blocked ? el("div", { className: "sub blocked" }, card.blocked) : "",
     stageBar(card),
     el("div", { className: "sub" }, V.cardFacts(card, column)),
   ]);
   box.addEventListener("click", (event) => {
     if (event.target.closest("a")) return;
-    openCard(card.number);
+    openCard(card.number, card.repo);
   });
   return box;
 }
@@ -562,8 +599,9 @@ function renderBoard() {
 
 // ---- Side panel: spend, runners and the activity feed -------------------------------------
 
-// Paja's settings, for the usage limits the spend box shows the windows against; read at the
-// start, after Settings saves, and every minute.
+// Paja's settings, for the usage limits the spend box shows the windows against when every
+// repository is shown; read at the start, after Settings saves, and every minute. One repository's
+// limits are the ones its Kaava names: the setting, else its `.paja/models` line, else the default.
 let limits = null;
 async function readLimits() {
   const report = await invoke("settings").catch(() => null);
@@ -586,14 +624,18 @@ function renderSide() {
     el("span", { className: "label" }, label),
     el("span", { className: "grow num" }, V.spendLine(d)),
   ]);
-  const windows = V.windowRows(board.windows, limits, now).map((w) => {
+  // The limit a run stops at. With every repository shown, a repository's own `.paja/models` line
+  // may differ, so only the limits set in Settings are shown.
+  const stops = ui.all ? V.settingLimits(limits) : kaava.repo === ui.repo ? kaava.value?.limits ?? null : null;
+  refreshKaava();
+  const windows = V.windowRows(board.windows, stops, now).map((w) => {
     // Set through the style object: the window's content security policy refuses style attributes.
     const fill = el("span");
     fill.style.width = `${Math.min(100, Math.max(0, w.used))}%`;
     return el("div", { className: w.near ? "window near" : "window" }, [
       el("div", { className: "line" }, [
         el("span", { className: "grow" }, w.label),
-        el("span", { className: "num", title: "Paja stops at the limit in Settings; unset, a repository's .paja/models line, else the default" },
+        el("span", { className: "num", title: "Paja starts no new build once the window is used up to this limit (Settings, else the repository's .paja/models, else the default)" },
           `${w.used}%${w.limit != null ? ` of ${w.limit}%` : ""}`),
       ]),
       el("div", { className: "meter" }, fill),
@@ -611,7 +653,7 @@ function renderSide() {
   byId("runners-title").textContent = `runners[${up}/${board.runners.length}]`;
   runners.replaceChildren(...(board.runners.length ? board.runners.map((r) => el("div", { className: r.up ? "runner" : "runner down" }, [
     el("span", { className: r.up ? "dot running" : "dot" }),
-    el("span", { className: "lane-name" }, `lane ${r.lane}`),
+    el("span", { className: "lane-name" }, ui.all ? `${r.repo} lane ${r.lane}` : `lane ${r.lane}`),
     el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : V.runnerText(r)),
     el("span", { className: "activity", title: "the last hour, five minutes a mark" },
       r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
@@ -620,7 +662,7 @@ function renderSide() {
   feed.replaceChildren(...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
     el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
     tagText(line.number),
-    el("span", {}, V.feedChange(line)),
+    el("span", {}, ui.all ? `${V.feedChange(line)} · ${line.repo}` : V.feedChange(line)),
   ])) : [el("p", { className: "muted" }, "Nothing yet.")]));
 }
 
@@ -869,8 +911,11 @@ function answerForm(item) {
 // What the open card's run view last read, so a refresh shows it until the new read arrives.
 let lastRun = null;
 
-function openCard(number) {
+// The repository a card belongs to: the one the card was opened from (every repository's cards
+// are on the board when the filter is on all of them), else the picked one.
+function openCard(number, repo) {
   ui.card = number;
+  ui.cardRepo = repo ?? ui.repo;
   lastRun = null;
   renderDetail(true);
   if (!byId("card").open) byId("card").showModal();
@@ -878,6 +923,7 @@ function openCard(number) {
 
 byId("card").addEventListener("close", () => {
   ui.card = null;
+  ui.cardRepo = null;
 });
 
 function renderDetail(force) {
@@ -886,16 +932,19 @@ function renderDetail(force) {
   // A refresh leaves the card alone while an answer is being typed in it.
   if (!force && document.activeElement?.tagName === "TEXTAREA" && body.contains(document.activeElement)) return;
   const number = ui.card;
-  const item = data.items.find((i) => i.repo === ui.repo && i.number === number);
+  const repo = ui.cardRepo ?? ui.repo;
+  const item = data.items.find((i) => i.repo === repo && i.number === number);
   const close = el("button", { type: "button", className: "quiet" }, "Close");
   close.addEventListener("click", () => byId("card").close());
   const parts = [
-    el("div", { className: "line" }, [close, tagLink(number, item?.url), el("strong", { className: "grow" }, item ? item.title : "")]),
+    el("div", { className: "line" }, [close, tagLink(number, item?.url ?? `https://github.com/${repo}/issues/${number}`), el("strong", { className: "grow" }, item ? item.title : "")]),
   ];
-  const card = V.boardColumns(data.board).flatMap((c) => [...c.cards, ...c.closed]).find((c) => c.number === number);
+  const card = V.boardColumns(data.board)
+    .flatMap((c) => [...c.cards, ...c.closed])
+    .find((c) => c.number === number && (c.repo ?? repo) === repo);
   if (card) parts.push(stageBar(card));
   if (item?.status === "escalated") parts.push(...heldParts(item));
-  parts.push(el("h3", {}, "Run"), ...runPanel(number));
+  parts.push(el("h3", {}, "Run"), ...runPanel(number, repo));
   body.replaceChildren(...parts);
 }
 
@@ -916,15 +965,14 @@ function spent(step) {
   return parts.length ? parts.join(", ") : "spend unknown";
 }
 
-function runPanel(number) {
+function runPanel(number, repo) {
   const box = el("div", { className: "run" });
   if (lastRun) box.replaceChildren(...runParts(lastRun));
   else box.append(el("p", { className: "muted" }, "Reading the run..."));
-  const repo = ui.repo;
   invoke("work_run", { repo, number })
     .then((run) => {
       if (run && run.error) throw new Error(run.error);
-      if (ui.card !== number || ui.repo !== repo) return;
+      if (ui.card !== number || (ui.cardRepo ?? ui.repo) !== repo) return;
       lastRun = run;
       box.replaceChildren(...runParts(run));
     })
@@ -1367,6 +1415,8 @@ byId("settings-form").addEventListener("submit", async (event) => {
     renderSettings(settingsShown);
     // The spend box shows the usage windows against these limits.
     limits = settingsShown;
+    kaava.at = 0;
+    kaava.staleAt = Date.now();
     renderSide();
     if (modelChanges.length) {
       // The factory strip's Kaava line names each role's model: read it again.

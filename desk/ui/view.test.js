@@ -420,20 +420,60 @@ test("a card says where it runs, how long it took and what it spent", () => {
   assert.equal(v.stageTitle({ name: "plan", round: null, state: "now" }), "plan: in progress");
 });
 
-test("usage windows read against the limits in Settings", () => {
-  const report = { settings: [
-    { key: "session-limit", value: null, default: 90 },
-    { key: "weekly-limit", value: 80, default: 95 },
-  ] };
+test("usage windows read against the limit Paja stops at", () => {
   const windows = [
     { name: "five_hour", kind: "session", used_percent: 40.4, resets_at: 3600000 },
     { name: "seven_day", kind: "weekly", used_percent: 85, resets_at: 7200000 },
   ];
-  assert.deepEqual(v.windowRows(windows, report, 0), [
+  // The limits a run judges by (a `.paja/models` line may set the weekly one to 80).
+  assert.deepEqual(v.windowRows(windows, { session: 90, weekly: 80 }, 0), [
     { label: "session (five_hour)", used: 40, limit: 90, near: false, resets: "resets in 1h 0m" },
     { label: "weekly (seven_day)", used: 85, limit: 80, near: true, resets: "resets in 2h 0m" },
   ]);
-  assert.equal(v.windowRows(windows, null, 0)[0].limit, null);
+  // No limit known: none is shown and nothing is marked near.
+  const unknown = v.windowRows(windows, null, 0);
+  assert.deepEqual(unknown.map((w) => [w.limit, w.near]), [[null, false], [null, false]]);
+  // Across repositories only what Settings sets applies to all.
+  const report = { settings: [
+    { key: "session-limit", value: null, default: 90 },
+    { key: "weekly-limit", value: 80, default: 95 },
+  ] };
+  assert.deepEqual(v.settingLimits(report), { session: null, weekly: 80 });
+  assert.deepEqual(v.settingLimits(null), { session: null, weekly: null });
+});
+
+test("the boards of several repositories merge into one with every card keeping its repository", () => {
+  const a = {
+    backlog: [], ready: [{ number: 1 }], needs_you: [{ number: 2 }], needs_you_closed: [], running: [],
+    done: [{ number: 3, landed_ms: 10 }], done_total: 5,
+    runners: [{ lane: 1, up: true }],
+    spend: { today: { date: "d", cost_usd: 1, input_tokens: 10, output_tokens: 1, steps: 1 }, yesterday: {} },
+    windows: [{ name: "five_hour" }], feed: [{ ts_ms: 5, number: 3 }],
+  };
+  const b = {
+    backlog: [{ number: 1 }], ready: [], needs_you: [], needs_you_closed: [{ number: 9 }], running: [{ number: 4 }],
+    done: [{ number: 3, landed_ms: 20 }], done_total: 2,
+    runners: [{ lane: 1, up: false }],
+    spend: { today: { date: "d", cost_usd: 0.5, input_tokens: 5, output_tokens: 2, steps: 2 }, yesterday: {} },
+    windows: [{ name: "five_hour" }], feed: [{ ts_ms: 9, number: 4 }],
+  };
+  const m = v.mergeBoards({ "z/b": b, "a/a": a });
+  assert.deepEqual(m.ready, [{ number: 1, repo: "a/a" }]);
+  assert.deepEqual(m.backlog, [{ number: 1, repo: "z/b" }]);
+  assert.deepEqual(m.needs_you_closed, [{ number: 9, repo: "z/b" }]);
+  // The same number in two repositories stays two cards, newest landing first.
+  assert.deepEqual(m.done.map((c) => [c.repo, c.landed_ms]), [["z/b", 20], ["a/a", 10]]);
+  assert.equal(m.done_total, 7);
+  assert.deepEqual(m.spend.today, { date: "d", cost_usd: 1.5, input_tokens: 15, output_tokens: 3, steps: 3 });
+  assert.deepEqual(m.runners.map((r) => [r.repo, r.up]), [["a/a", true], ["z/b", false]]);
+  assert.deepEqual(m.feed.map((l) => [l.repo, l.ts_ms]), [["z/b", 9], ["a/a", 5]]);
+  assert.equal(m.windows.length, 1);
+  // The counts of the top bar and the columns read the merged board like any other.
+  assert.deepEqual(v.barCounts(m), {
+    needs: 1, running: 1, ready: 1, done: 7, runners: "1/2", today: "$1.50", yesterday: "$0.00",
+  });
+  assert.deepEqual(v.boardColumns(m).map((c) => c.count), [1, 1, 1, 1, 7]);
+  assert.deepEqual(v.mergeBoards({}).ready, []);
 });
 
 test("the feed and the runners name things by what they mean to the person", () => {

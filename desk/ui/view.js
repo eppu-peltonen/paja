@@ -519,17 +519,13 @@ function spendLine(day) {
   return `${usd(day?.cost_usd)} · ${tokens(day?.input_tokens)} in · ${tokens(day?.output_tokens)} out`;
 }
 
-// The usage windows against the limits in Settings (`settings`'s report; null while unread):
-// each `{ label, used, limit, near, resets }`, `used` and `limit` whole percents (`limit` null
-// when unknown). An unset limit shows its default, which a repository's `.paja/models` line can
-// replace.
-function windowRows(windows, report, now) {
-  const limit = (key) => {
-    const s = (report?.settings || []).find((x) => x.key === key);
-    return s ? s.value ?? s.default ?? null : null;
-  };
+// The usage windows against the limits Paja stops at: `limits` is `{ session, weekly }` in
+// percent (null for one not known), each `{ label, used, limit, near, resets }` with `used` and
+// `limit` whole percents. The limit is the one a run judges by (`kaava`'s `limits`: the setting,
+// else the repository's `.paja/models` line, else the default), so `near` is where Paja stops.
+function windowRows(windows, limits, now) {
   return (windows || []).map((w) => {
-    const lim = limit(w.kind === "session" ? "session-limit" : "weekly-limit");
+    const lim = limits?.[w.kind] ?? null;
     return {
       label: `${w.kind} (${w.name})`,
       used: Math.round(w.used_percent),
@@ -538,6 +534,49 @@ function windowRows(windows, report, now) {
       resets: `resets in ${duration(w.resets_at - now)}`,
     };
   });
+}
+
+// The limits Paja's settings set (`settings`'s report), `{ session, weekly }`, a limit left unset
+// null: with several repositories a repository's own `.paja/models` line may differ, so only
+// what is set applies to all of them.
+function settingLimits(report) {
+  const set = (key) => (report?.settings || []).find((x) => x.key === key)?.value ?? null;
+  return { session: set("session-limit"), weekly: set("weekly-limit") };
+}
+
+// The boards of several repositories (`{ repo: board }`, from `pool_board`) as one board: every
+// card carries its `repo`, the columns, the counts and the spend add up, done is the newest 30 of
+// all, and runners and feed lines carry their repository. The usage windows are the account's,
+// the same in every board.
+const DONE_SHOWN = 30;
+const FEED_SHOWN = 40;
+function mergeBoards(boards) {
+  const entries = Object.entries(boards || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const tag = (repo, list) => (list || []).map((x) => ({ ...x, repo }));
+  const all = (key) => entries.flatMap(([repo, b]) => tag(repo, b[key]));
+  const day = (key) => {
+    const sum = { date: "", cost_usd: 0, input_tokens: 0, output_tokens: 0, steps: 0 };
+    for (const [, b] of entries) {
+      const d = b.spend?.[key] || {};
+      sum.date = sum.date || d.date || "";
+      for (const f of ["cost_usd", "input_tokens", "output_tokens", "steps"]) sum[f] += d[f] || 0;
+    }
+    return sum;
+  };
+  const byNewest = (a, b) => (b.landed_ms ?? 0) - (a.landed_ms ?? 0) || b.number - a.number;
+  return {
+    backlog: all("backlog"),
+    ready: all("ready"),
+    needs_you: all("needs_you"),
+    needs_you_closed: all("needs_you_closed"),
+    running: all("running"),
+    done: all("done").sort(byNewest).slice(0, DONE_SHOWN),
+    done_total: entries.reduce((n, [, b]) => n + (b.done_total ?? (b.done || []).length), 0),
+    runners: all("runners"),
+    spend: { today: day("today"), yesterday: day("yesterday") },
+    windows: entries[0]?.[1].windows || [],
+    feed: all("feed").sort((a, b) => b.ts_ms - a.ts_ms).slice(0, FEED_SHOWN),
+  };
 }
 
 // A status as the person reads it: the core's `escalated` needs them, `active` is running.
@@ -613,7 +652,7 @@ const exported = {
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor, filedNotice,
-  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, statusWord, feedChange, runnerText,
+  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, runnerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

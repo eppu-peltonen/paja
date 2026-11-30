@@ -339,7 +339,8 @@ The top bar counts what **Needs you** (amber when something waits on your answer
 **Running**, **Ready** and **Done**, the **Runners up**, and what was spent **Today** and **Yesterday**, and has
 **Start**, **Stop after this step**, **Stop now** and **New work**. Under it, nav buttons open the views: **Board**,
 **Factory**, **Runs / history**, **Events**, **Repositories** and **Settings**, with a repository filter on the right
-when Desk knows more than one.
+when Desk knows more than one: one repository, or **all repositories**, which adds their boards, counts and spend up
+(the Factory, Runs / history and Events views and Start wait until you pick one).
 
 The **board** has five columns, **backlog**, **ready**, **needs you**, **running** and **done**, with a card per work
 item: its number and title, what holds it back, a stage bar (plan, then build or fix, checks, review and land per round:
@@ -347,8 +348,8 @@ green done, cyan in progress, red failed, grey not started), where it runs, how 
 Escalated items whose issue is closed sit folded under **needs you**. Click a card for its detail: an item that needs
 you shows its question, the options to choose, a talk box with Mestari and an answer box, and every card shows its run.
 `paja pool board` prints the same board. Beside every view the side panel shows the **spend** today and yesterday with
-the usage windows against the limits in Settings, the **runners** with what each is on and its last hour, and the
-**activity** feed of status changes.
+the usage windows against the limit Paja stops at (Settings, else the repository's `.paja/models`, else the default),
+the **runners** with what each is on and its last hour, and the **activity** feed of status changes.
 
 The **factory** view shows each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and
 their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you)

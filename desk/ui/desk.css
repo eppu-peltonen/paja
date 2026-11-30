@@ -192,7 +192,7 @@ textarea { resize: vertical; }
 .window.near .meter span { background: var(--label); }
 .runner { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
 .runner.down { color: var(--muted); }
-.runner .lane-name { width: 7ch; flex: none; }
+.runner .lane-name { min-width: 7ch; flex: none; overflow-wrap: anywhere; }
 .runner .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .activity { display: inline-flex; gap: 1px; flex: none; }
 .tick { width: 4px; height: 10px; background: var(--line); }

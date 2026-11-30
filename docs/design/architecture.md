@@ -441,14 +441,16 @@ twelve five-minute slots of the last hour, oldest first, true where a `pool.lane
 changes, newest first, with `from`, the status before, null for an import, and `to`).
 
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
-reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item).
-It gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/models`,
+reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
+gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/models`,
 `.paja/commands`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
-`max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out). It only reads, and checks
-nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the checkout has
-an origin remote, which is an error that says what to fetch.
+`max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out) and `limits` (`session` and
+`weekly`, the usage limits in percent a run of the repository stops at: Paja's `session-limit` and `weekly-limit`
+settings, else the `window` lines of `.paja/models`, else 90 and 95, as `Models::window_shares` judges). It only reads,
+and checks nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the
+checkout has an origin remote, which is an error that says what to fetch.
 
 Then, for at most five rounds:
 
@@ -1150,9 +1152,12 @@ phone, comes after v0.1.
 
 The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
 resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
-inside itself. It shows one repository at a time, on purpose for now (the repository filter on the right of the nav,
-when Desk knows more than one, picks which; an "all" choice that merges the repositories' boards and counts is left for
-later). The look is one dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in
+inside itself. It shows one repository at a time, or all of them: the repository filter on the right of the nav (when
+Desk knows more than one) picks one or `all repositories`. With all, the board, the top bar and the side panel add the
+repositories up (`pool_board` of each, merged in `view.js`: every card names its repository, the columns, counts and
+spend are sums, done is the newest 30 of all, and runners and feed lines name their repository); the Factory, Runs /
+history and Events views, which show one repository's pool, are unavailable, and so are Start and Stop, until one is
+picked. The look is one dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in
 the top border, column heads are dim cyan capitals, and the bar's labels are amber. Under the bar a line of nav buttons
 opens one view at a time beside the side panel: **Board** (the default), **Factory** (the factory, lanes and next
 boxes), **Runs / history** and **Events**; **Repositories** and **Settings** open their dialogs.
@@ -1173,11 +1178,13 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
   Clicking a card opens its detail in a dialog: the whole title, the stage bar, for an escalated item what it asks of
   the person (below), and the item's run view.
 - **Side panel**, beside every view: **spend** (today and yesterday in dollars, tokens in and out, then each usage
-  window the latest step reported with how much is used, a bar, the limit Paja stops at from Settings (its value, else
-  its default; a repository's `.paja/models` line can replace the default), amber at or over it, and when it resets),
-  **runners**, titled `runners[up/all]` (each lane: up or down, the item and stage it is on, else `idle` or `down`,
-  and twelve marks of the last hour, green where it worked) and **activity** (the feed, one line each: time, the
-  item's tag and the change, `queued → running`, `running → needs you`, `new → queued`).
+  window the latest step reported with how much is used, a bar, the limit Paja stops at (the repository's Kaava
+  `limits`: the setting, else its `.paja/models` line, else the default; with all repositories shown, only a limit set
+  in Settings, since the repositories' files may differ), amber at or over it, and when it resets), **runners**, titled
+  `runners[up/all]` (each lane: up or down, the item and stage it is on, else `idle` or `down`, and twelve marks of the
+  last hour, green where it worked) and **activity** (the feed, one line each: time, the item's tag and the change,
+  `queued → running`, `running → needs you`, `new → queued`).
+
 - **Runs / history**: the latest items that left a lane with their outcome (`landed`, `needs your answer` for the
   core's `held`, `failed`, `retired`) and time, then the landed cards with their stage bars, how long each took and
   what it spent, and how long ago it landed.

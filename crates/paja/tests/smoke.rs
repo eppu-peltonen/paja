@@ -7087,6 +7087,12 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
             {"role": "review", "model": "sonnet", "set_in": "models", "file_model": "sonnet"},
         ])
     );
+    // The limit a run stops at: the file's `window 50`, and the default for the weekly window.
+    assert_eq!(
+        kaava["limits"],
+        serde_json::json!({"session": 50, "weekly": 95}),
+        "{kaava}"
+    );
     // A file that isn't on the default branch is Paja's default.
     let notify = kaava["files"]
         .as_array()
