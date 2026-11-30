@@ -141,14 +141,14 @@ pub(super) fn usage_check_result(envs: &Path) -> Result<Value> {
             &String::from_utf8_lossy(&out.stdout),
             &String::from_utf8_lossy(&out.stderr),
         ) {
-            bail!("{}", sbx.sign_in_hint());
+            bail!("{}", usage_sign_in_hint(sbx));
         }
     }
     let folded = fold_stream(&out.stdout);
     serde_json::from_slice::<Value>(&folded).map_err(|_| {
         let said = String::from_utf8_lossy(&out.stderr);
         let fix = match &sbx {
-            Some(sbx) => sbx.sign_in_hint(),
+            Some(sbx) => usage_sign_in_hint(sbx),
             None => format!(
                 "check that `{program} -p hi --model haiku` works on this computer (signed in, \
                  and the haiku model served)"
@@ -160,6 +160,13 @@ pub(super) fn usage_check_result(envs: &Path) -> Result<Value> {
             clip(said.trim())
         )
     })
+}
+
+/// How to sign in Claude Code in the sandbox, for a usage check: it has no item to answer.
+fn usage_sign_in_hint(sbx: &crate::sandbox::Sbx) -> String {
+    let hint = sbx.sign_in_hint();
+    let head = hint.split(", then answer").next().unwrap_or(&hint);
+    format!("{head}, then check again with `paja pool check-usage` (or Desk's Check usage now)")
 }
 
 /// The built-in tools an agent gets: reviewers read and run commands, builders also edit.

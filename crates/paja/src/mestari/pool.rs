@@ -702,6 +702,8 @@ impl Pool<'_> {
         let Some(checking) = self.checking.take() else {
             return;
         };
+        // The log this tick read may predate the check's record: no new check for a while.
+        self.check_started = Some(Instant::now());
         let found = checking
             .join()
             .unwrap_or_else(|_| Err(anyhow::anyhow!("the usage check's thread panicked")));

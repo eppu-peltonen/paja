@@ -381,7 +381,8 @@ pub fn check_usage(home: &Home, shares: WindowShares) -> Result<UsageCheck> {
     if let Some(hold) = &hold {
         data["resets_at"] = json!(hold.resets_at);
         data["why"] = json!(hold.why);
-        data["rejected"] = json!(hold.rejected);
+        // Refused by Claude Code itself, a changed share doesn't release it either.
+        data["rejected"] = json!(hold.rejected || refused);
     }
     record_check(home, data)?;
     Ok(UsageCheck {
