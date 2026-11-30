@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Sandbox: a check whose tests run `git clone` or `git init` from inside the worktree works in the Docker sandbox
+  (on Windows, where the git shim is used); the shim used to aim them at the worktree's own repository. Checks no
+  longer print git's graft-file hint on every git command, so a failing check's output shows the failing test.
+
 ## 0.3.0
 
 - Breaking: a `.paja/labels` whose `follow-up` or `needs-answer` label is the work label plus `-claimed` or `-waiting`
