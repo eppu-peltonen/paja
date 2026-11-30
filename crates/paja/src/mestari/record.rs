@@ -224,8 +224,9 @@ pub struct Landed {
     pub merge_commit: Option<String>,
 }
 
-/// What a set of steps spent. A step missing a token figure or its cost is counted in
-/// `unknown_steps` and adds nothing, so a total is never a guess that looks exact.
+/// What a set of steps spent. A step missing a token figure is counted in
+/// `unknown_steps` and adds nothing, as in `usage.rs`; a step with tokens but no cost adds
+/// its tokens and time and no cost.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Spend {
     pub steps: u64,
@@ -239,18 +240,19 @@ pub struct Spend {
 impl Spend {
     fn add(&mut self, step: &StepUsage) {
         self.steps += 1;
-        let (Some(i), Some(o), Some(r), Some(c), Some(cost)) = (
+        // Unknown is decided by the token figures alone, as `usage.rs` does; a missing cost
+        // adds nothing.
+        let (Some(i), Some(o), Some(r), Some(c)) = (
             step.input_tokens,
             step.output_tokens,
             step.cache_read_input_tokens,
             step.cache_creation_input_tokens,
-            step.cost_usd,
         ) else {
             self.unknown_steps += 1;
             return;
         };
         self.tokens += i + o + r + c;
-        self.cost_usd += cost;
+        self.cost_usd += step.cost_usd.unwrap_or(0.0);
         self.duration_ms += step.duration_ms.unwrap_or(0);
     }
 }
@@ -732,12 +734,10 @@ fn step_spent(step: &StepUsage) -> String {
     let figure = if one.unknown_steps > 0 {
         "spend not recorded".to_string()
     } else {
-        format!(
-            "${:.2}, {} tokens, {}",
-            one.cost_usd,
-            one.tokens,
-            duration(one.duration_ms)
-        )
+        let cost = step
+            .cost_usd
+            .map_or(String::new(), |c| format!("${c:.2}, "));
+        format!("{cost}{} tokens, {}", one.tokens, duration(one.duration_ms))
     };
     format!("{role}{reviewer} on {}: {figure}", model_of(&step.model))
 }
@@ -1436,6 +1436,23 @@ mod tests {
         assert_eq!(record.escalations[0].question, None);
         assert_eq!(record.reverts, [Revert { pr: None }]);
         assert!(record.markdown.contains("The issue has no text."));
+    }
+
+    #[test]
+    fn a_step_with_tokens_but_no_cost_still_adds_its_tokens() {
+        let mut no_cost = step("build", 0.0);
+        no_cost.as_object_mut().unwrap().remove("cost_usd");
+        let events = vec![event(
+            1,
+            EV_ROUND,
+            json!({"round": 1, "verdict": "approved", "steps": [no_cost, step("review", 1.5)]}),
+        )];
+        let record = from_events(&events, &item(Status::Queued));
+        let total = &record.spent.total;
+        assert_eq!(total.steps, 2);
+        assert_eq!(total.unknown_steps, 0);
+        assert_eq!(total.tokens, 24);
+        assert_eq!(total.cost_usd, 1.5);
     }
 
     #[test]

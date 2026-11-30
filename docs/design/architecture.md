@@ -680,8 +680,8 @@ queue every five minutes.
 - the discarded steps (`run.step_discarded`) and the failures: rounds ending `error` or `stopped`, and pool lanes done
   with `error`;
 - the reverts (`work.reopened` after `run.landed`) and the landing (the pull request, `run.pushed`, `run.landed`);
-- what was spent, per role and model and in total, over the rounds, the arbiter and the talk. A step missing a token
-  figure or its cost counts as not recorded and adds nothing.
+- what was spent, per role and model and in total, over the rounds, the arbiter and the talk. As in `usage.rs`, a step
+  missing a token figure counts as not recorded and adds nothing; one with tokens but no cost adds no cost.
 
 The same fields are rendered as `markdown`, which is what the command prints without `--json`. Nothing in the record
 comes from the clock, so the same log always renders the same Markdown. A part an older log lacks, or holds in a shape

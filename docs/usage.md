@@ -88,8 +88,8 @@ paja --json work record 177   # the same parts as JSON, with the Markdown as `ma
 
 The record comes from the event log alone. Per round it lists each step's role and model, Vasara's checks, the files
 changed, each reviewer's verdict, the findings and whether the next round settled them, and each step's cost, tokens and
-time. It ends with the totals per role and model. Here a step whose cost or tokens are missing counts as not recorded
-and adds nothing.
+time. It ends with the totals per role and model. As in `paja usage`, a step with a token figure missing counts as
+not recorded and adds nothing; a step with tokens but no cost adds its tokens and time.
 
 `paja usage` counts finished rounds. While a round runs, `paja pool status` and Paja Desk's lanes and `Spend:` also
 count what its agents spent so far, updated every 30 seconds: the tokens as they come, and each agent's cost once it
