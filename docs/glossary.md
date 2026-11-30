@@ -4,7 +4,9 @@ Paja's parts have Finnish names from the smithy. Use them in code, docs and comm
 
 | Name | Finnish meaning | What it is |
 | --- | --- | --- |
-| Paja | workshop, forge | The whole factory and its headless core |
+| Paja | workshop, forge | The whole software factory and its headless core |
+| Factory | | One running Paja home (one machine's `~/.paja`) that works a queue and claims items on GitHub under one id. Not Paja the product: many factories can share one queue |
+| Worker | | One slot of a factory's pool (`paja run --workers N`) that builds one item at a time, each in its own environment. A factory has one or more |
 | Jono | queue | Work queue and scheduler, fed by GitHub issues |
 | Kaava | pattern, formula | Specs, held-out scenarios, harness evals and the harness agents work from |
 | Posti | mail | Inbox for agent questions and escalations |

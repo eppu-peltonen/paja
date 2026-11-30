@@ -5,6 +5,18 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Lanes are now **workers** and runners are now **factories**, everywhere you read them. One factory (one Paja home)
+  works the queue, and it has one or more workers. Renamed: `paja pool lanes [N]` is `paja pool workers [N]`; the MCP
+  tool `pool_lanes` (argument `lanes`) is `pool_workers` (argument `workers`); JSON keys `lanes`, `lane` and `runner`
+  are `workers`, `worker` and `factory` (`paja pool status`, `workers`, `board`, `run --every` lines, `work show`'s
+  `claim`); the board's `runners` is `workers`; events `pool.lanes`, `pool.lane` and `runner.created` are
+  `pool.workers`, `pool.worker` and `factory.created`, with `lanes`, `lane` and `runner` keys now `workers`, `worker`
+  and `factory`. Kept for this release only, so scripts, agents and older Desk builds keep working: the `pool lanes`
+  command (hidden), the `pool_lanes` tool (deprecated), and every old JSON key printed beside the new one with the same
+  value. Older logs replay unchanged: old event names and keys are read as the new ones, and never rewritten.
+  Claim comments on GitHub still read `Claimed by runner <id> ...` so homes on older releases keep seeing them; both
+  words are read. The next release switches to `Claimed by factory <id> ...` by flipping `CLAIM_WORD` in
+  `crates/paja/src/jono.rs`, and drops the old keys, command and tool.
 - Outside ideas become specs: `paja work draft --from <n>` (MCP `work_draft` with `from`) drafts a spec from open
   issue n. Its title and body reach the spec agent only as data, the draft links `#<n>` and credits its author, and
   your own words, if you give any, steer it. Nothing is filed until you file it. A missing or closed issue is refused

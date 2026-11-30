@@ -29,7 +29,7 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
   follow the file.
 - **`max-turns`.** Caps the turns of one session of a role (80 for build and fix, 30 for reviews when no line says
   otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round.
-- **Lanes.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.
+- **Workers.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.
 
 Paja's own `.paja/models` is the default to compare with. The roles that decide something run on strong models:
 build (which decides how a change is made), the first review, the second high-risk review and the arbiter, which stands
@@ -91,6 +91,6 @@ changed, each reviewer's verdict, the findings and whether the next round settle
 time. It ends with the totals per role and model. As in `paja usage`, a step with a token figure missing counts as
 not recorded and adds nothing; a step with tokens but no cost adds its tokens and time.
 
-`paja usage` counts finished rounds. While a round runs, `paja pool status` and Paja Desk's lanes and `Spend:` also
+`paja usage` counts finished rounds. While a round runs, `paja pool status` and Paja Desk's workers and `Spend:` also
 count what its agents spent so far, updated every 30 seconds: the tokens as they come, and each agent's cost once it
 finishes, so the cost shows a `+` until then.

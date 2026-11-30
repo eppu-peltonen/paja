@@ -1,7 +1,7 @@
 //! The board: a repository's work items as cards, each in the column of its state (backlog,
 //! ready, needs you, running, done), with the stages of its latest run, what it spent and how
 //! long it took; and beside them what the factory spent today and yesterday, the usage windows
-//! the latest step reported, each lane's recent activity and the newest status changes.
+//! the latest step reported, each worker's recent activity and the newest status changes.
 //! Everything is read back from the event log: `paja pool board`, its MCP tool and Paja Desk's
 //! board show the same JSON.
 
@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use super::plan::EV_POOL_PLANNED;
 use super::pool::{
-    self, PoolStatus, EV_POOL_LANE, EV_POOL_PLANNING, EV_POOL_STARTED, EV_POOL_STOPPED,
+    self, PoolStatus, EV_POOL_PLANNING, EV_POOL_STARTED, EV_POOL_STOPPED, EV_POOL_WORKER,
 };
 use super::usage::{window_is_session, window_steps};
 use super::{StepUsage, EV_ARBITRATED, EV_LANDED, EV_ROUND, EV_STARTED, EV_STEP};
@@ -24,7 +24,7 @@ use crate::jono::{self, Status, WorkItem};
 pub const DONE_SHOWN: usize = 30;
 /// How many status changes the feed shows, newest first.
 pub const FEED_SHOWN: usize = 40;
-/// How many slots a runner's recent activity has, oldest first, and how long each one is.
+/// How many slots a worker's recent activity has, oldest first, and how long each one is.
 pub const ACTIVITY_SLOTS: usize = 12;
 pub const SLOT_MS: u64 = 5 * 60 * 1000;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -33,10 +33,10 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Board {
     pub repo: String,
-    /// Open items not ready to start: waiting on another item, planning, overlapping a lane's
+    /// Open items not ready to start: waiting on another item, planning, overlapping a worker's
     /// files, claimed elsewhere, or set waiting. Queue order.
     pub backlog: Vec<Card>,
-    /// Open queued items nothing holds back but a free lane, or a pool to run them. Queue order.
+    /// Open queued items nothing holds back but a free worker, or a pool to run them. Queue order.
     pub ready: Vec<Card>,
     /// Open items Mestari escalated: they wait on the person's answer.
     pub needs_you: Vec<Card>,
@@ -49,8 +49,12 @@ pub struct Board {
     pub done: Vec<Card>,
     /// How many items have landed in all.
     pub done_total: usize,
-    /// The pool's lanes: whether each is up, what it is on and its recent activity.
-    pub runners: Vec<Runner>,
+    /// The pool's workers: whether each is up, what it is on and its recent activity.
+    pub workers: Vec<Worker>,
+    /// `workers` again under the board's old name for it, `runners`, kept for one release so
+    /// what reads that keeps working; a later release drops it (see the CHANGELOG).
+    #[serde(rename = "runners")]
+    pub old_workers: Vec<Worker>,
     /// What the repository's agent steps spent today and yesterday (UTC dates, as `paja usage`).
     pub spend: BoardSpend,
     /// The usage windows the latest step to report them named, those not yet reset. They are
@@ -73,8 +77,8 @@ pub struct Card {
     /// For a running item, the stage it is in now (`starting`, `plan`, `build`, `fix`, `checks`,
     /// `review` or `land`), once one is known.
     pub stage: Option<String>,
-    /// For a running item, the pool lane it is on; None for a run of its own (`paja run`).
-    pub lane: Option<u32>,
+    /// For a running item, the pool worker it is on; None for a run of its own (`paja run`).
+    pub worker: Option<u32>,
     /// What every step of the item spent so far, in US dollars (Claude Code's estimate).
     pub cost_usd: f64,
     /// The tokens those steps used: input, output and cache.
@@ -99,11 +103,11 @@ pub struct Stage {
     pub state: String,
 }
 
-/// One lane of the pool.
+/// One worker of the pool.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Runner {
-    pub lane: u32,
-    /// Whether a running pool keeps this lane.
+pub struct Worker {
+    pub worker: u32,
+    /// Whether a running pool keeps this worker.
     pub up: bool,
     /// The item it is on.
     pub number: Option<u64>,
@@ -188,20 +192,20 @@ pub fn from_events(
         let mine = by_item.get(&item.number).unwrap_or(&none);
         card_of(item, mine)
     };
-    let on_lane: BTreeMap<u64, &pool::LaneStatus> =
-        status.lanes.iter().map(|l| (l.number, l)).collect();
+    let on_worker: BTreeMap<u64, &pool::WorkerStatus> =
+        status.workers.iter().map(|l| (l.number, l)).collect();
 
     let mut running: Vec<Card> = items
         .iter()
-        .filter(|i| i.status == Status::Active || on_lane.contains_key(&i.number))
+        .filter(|i| i.status == Status::Active || on_worker.contains_key(&i.number))
         .map(|item| {
             let mut card = card(item);
-            match on_lane.get(&item.number) {
-                Some(lane) => {
-                    card.lane = Some(lane.lane);
-                    card.stage = Some(match lane.step.as_deref() {
+            match on_worker.get(&item.number) {
+                Some(worker) => {
+                    card.worker = Some(worker.worker);
+                    card.stage = Some(match worker.step.as_deref() {
                         Some("fix") => "fix".to_string(),
-                        _ => lane.stage.clone(),
+                        _ => worker.stage.clone(),
                     });
                 }
                 None => {
@@ -215,7 +219,7 @@ pub fn from_events(
             card
         })
         .collect();
-    running.sort_by_key(|c| (c.lane.unwrap_or(u32::MAX), c.number));
+    running.sort_by_key(|c| (c.worker.unwrap_or(u32::MAX), c.number));
 
     let needs_you = items
         .iter()
@@ -251,6 +255,7 @@ pub fn from_events(
     done.sort_by(|a, b| b.landed_ms.cmp(&a.landed_ms).then(b.number.cmp(&a.number)));
     let done_total = done.len();
     done.truncate(DONE_SHOWN);
+    let workers = workers(events, repo, status, now_ms);
 
     Board {
         repo: repo.to_string(),
@@ -261,7 +266,8 @@ pub fn from_events(
         running,
         done,
         done_total,
-        runners: runners(events, repo, status, now_ms),
+        old_workers: workers.clone(),
+        workers,
         spend: BoardSpend {
             today: day_spend(events, repo, legacy, now_ms),
             yesterday: day_spend(events, repo, legacy, now_ms.saturating_sub(DAY_MS)),
@@ -298,7 +304,7 @@ fn card_of(item: &WorkItem, mine: &[&Event]) -> Card {
         blocked: None,
         stages: stages(mine, item.status),
         stage: None,
-        lane: None,
+        worker: None,
         cost_usd,
         tokens,
         started_ms,
@@ -515,21 +521,22 @@ fn windows(events: &[Event], now_ms: u64) -> Vec<Window> {
         .collect()
 }
 
-/// The pool's lanes, each with whether it worked in the recent slots.
-fn runners(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Vec<Runner> {
+/// The pool's workers, each with whether it worked in the recent slots.
+fn workers(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Vec<Worker> {
     let up = status.state == "running";
-    // Each lane's busy spans: from a `pool.lane` that puts an item on it to the one that frees
+    // Each worker's busy spans: from a `pool.worker` that puts an item on it to the one that frees
     // it, or the pool's stop or next start.
     let mut spans: BTreeMap<u32, Vec<(u64, Option<u64>)>> = BTreeMap::new();
-    let close = |spans: &mut BTreeMap<u32, Vec<(u64, Option<u64>)>>, lane: Option<u32>, at: u64| {
-        for (l, list) in spans.iter_mut() {
-            if lane.is_none_or(|n| n == *l) {
-                if let Some(last) = list.last_mut().filter(|s| s.1.is_none()) {
-                    last.1 = Some(at);
+    let close =
+        |spans: &mut BTreeMap<u32, Vec<(u64, Option<u64>)>>, worker: Option<u32>, at: u64| {
+            for (l, list) in spans.iter_mut() {
+                if worker.is_none_or(|n| n == *l) {
+                    if let Some(last) = list.last_mut().filter(|s| s.1.is_none()) {
+                        last.1 = Some(at);
+                    }
                 }
             }
-        }
-    };
+        };
     let legacy = jono::legacy_repo(events, repo);
     for event in events
         .iter()
@@ -537,14 +544,14 @@ fn runners(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Ve
     {
         match event.kind.as_str() {
             EV_POOL_STARTED | EV_POOL_STOPPED => close(&mut spans, None, event.ts_ms),
-            EV_POOL_LANE => {
-                let Some(lane) = event.data["lane"].as_u64().map(|n| n as u32) else {
+            EV_POOL_WORKER => {
+                let Some(worker) = event.data["worker"].as_u64().map(|n| n as u32) else {
                     continue;
                 };
                 if event.data["stage"] == "done" {
-                    close(&mut spans, Some(lane), event.ts_ms);
+                    close(&mut spans, Some(worker), event.ts_ms);
                 } else {
-                    let list = spans.entry(lane).or_default();
+                    let list = spans.entry(worker).or_default();
                     if list.last().is_none_or(|s| s.1.is_some()) {
                         list.push((event.ts_ms, None));
                     }
@@ -553,14 +560,14 @@ fn runners(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Ve
             _ => {}
         }
     }
-    let busy_lanes: BTreeMap<u32, &pool::LaneStatus> =
-        status.lanes.iter().map(|l| (l.lane, l)).collect();
-    let highest = busy_lanes.keys().max().copied().unwrap_or(0);
+    let busy_workers: BTreeMap<u32, &pool::WorkerStatus> =
+        status.workers.iter().map(|l| (l.worker, l)).collect();
+    let highest = busy_workers.keys().max().copied().unwrap_or(0);
     let count = status.target.max(highest);
     let from = now_ms.saturating_sub(ACTIVITY_SLOTS as u64 * SLOT_MS);
     (1..=count)
-        .map(|lane| {
-            let mine = spans.get(&lane).map_or(&[][..], |s| &s[..]);
+        .map(|worker| {
+            let mine = spans.get(&worker).map_or(&[][..], |s| &s[..]);
             let activity = (0..ACTIVITY_SLOTS as u64)
                 .map(|i| {
                     let (a, b) = (from + i * SLOT_MS, from + (i + 1) * SLOT_MS);
@@ -571,10 +578,10 @@ fn runners(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Ve
                     })
                 })
                 .collect();
-            let on = busy_lanes.get(&lane).filter(|_| up);
-            Runner {
-                lane,
-                up: up && (lane <= status.target || on.is_some()),
+            let on = busy_workers.get(&worker).filter(|_| up);
+            Worker {
+                worker,
+                up: up && (worker <= status.target || on.is_some()),
                 number: on.map(|l| l.number),
                 stage: on.map(|l| l.stage.clone()),
                 activity,
@@ -861,7 +868,7 @@ mod tests {
     }
 
     #[test]
-    fn spend_is_split_by_day_and_runners_show_recent_work() {
+    fn spend_is_split_by_day_and_workers_show_recent_work() {
         let day = DAY_MS;
         let steps = json!([{"step": "build", "input_tokens": 10, "output_tokens": 2,
             "cache_read_input_tokens": 5, "cache_creation_input_tokens": 1, "cost_usd": 0.5}]);
@@ -880,17 +887,17 @@ mod tests {
         let now = 2 * day + 50 * 60 * 1000;
         let mut start = event(4, EV_POOL_STARTED, json!({}));
         start.ts_ms = now - 30 * 60 * 1000;
-        let mut lane = event(
+        let mut worker = event(
             5,
-            EV_POOL_LANE,
-            json!({"lane": 1, "number": 7, "stage": "build"}),
+            EV_POOL_WORKER,
+            json!({"worker": 1, "number": 7, "stage": "build"}),
         );
-        lane.ts_ms = now - 12 * 60 * 1000;
+        worker.ts_ms = now - 12 * 60 * 1000;
         // A step event that names no item isn't counted, as `paja usage` doesn't.
         let mut loose = b.clone();
         loose.seq = 6;
         loose.data["number"] = Value::Null;
-        let events = [a, b, c, start, lane, loose];
+        let events = [a, b, c, start, worker, loose];
         let items = [item(7, "active", true)];
         let status = pool::from_events(&events, "acme/app", true, &items, now);
         let board = from_events(&events, "acme/app", &items, &status, now);
@@ -904,18 +911,18 @@ mod tests {
             (1, 16, 2)
         );
         assert_eq!(board.spend.yesterday.cost_usd, 0.5);
-        assert_eq!(board.runners.len(), 1);
-        let runner = &board.runners[0];
-        assert!(runner.up);
+        assert_eq!(board.workers.len(), 1);
+        let worker = &board.workers[0];
+        assert!(worker.up);
         assert_eq!(
-            (runner.number, runner.stage.as_deref()),
+            (worker.number, worker.stage.as_deref()),
             (Some(7), Some("build"))
         );
-        let busy: Vec<bool> = runner.activity.clone();
+        let busy: Vec<bool> = worker.activity.clone();
         assert_eq!(busy.len(), ACTIVITY_SLOTS);
         assert_eq!(busy.iter().filter(|b| **b).count(), 3, "{busy:?}");
         assert!(busy[ACTIVITY_SLOTS - 1]);
-        assert_eq!(board.running[0].lane, Some(1));
+        assert_eq!(board.running[0].worker, Some(1));
     }
 
     #[test]

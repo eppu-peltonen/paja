@@ -439,7 +439,7 @@ impl Drop for LiveScope {
 
 /// Name the step the next agents of this thread's scope belong to, or none for an agent whose
 /// spend no `run.round` records (the arbiter's goes in `run.arbitrated`): counted live, it would
-/// drop out of the lane's figures once the next round is recorded. Outside a scope, nothing.
+/// drop out of the worker's figures once the next round is recorded. Outside a scope, nothing.
 pub(super) fn live_step(step: Option<LiveStep>) {
     LIVE.with(|slot| {
         if let Some(current) = slot.borrow_mut().as_mut() {
@@ -1673,7 +1673,7 @@ pub(super) fn without_credentials(
         // Replacement refs would let code show the reviewer a different history.
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null")
-        // A pool's choice for its lane's backend is the lane's alone (`main` already took it).
+        // A pool's choice for its worker's backend is the worker's alone (`main` already took it).
         .env_remove(crate::sandbox::PASSED_VAR)
         .env_remove("GH_TOKEN")
         .env_remove("GITHUB_TOKEN")
@@ -2043,7 +2043,7 @@ impl GitGuard {
         if let Ok(entries) = std::fs::read_dir(common.join("worktrees")) {
             for entry in entries.flatten() {
                 let dir = entry.path();
-                // A worktree another run (a pool's other lane) is adding right now has no
+                // A worktree another run (a pool's other worker) is adding right now has no
                 // `gitdir` or `commondir` with content yet, and gets them in a moment: that is
                 // not a change to an existing worktree. Watching starts with its next snapshot.
                 let written =
@@ -2721,7 +2721,7 @@ mod tests {
         run(&["worktree", "add", "-q", worktree.to_str().unwrap()]);
         run(&["worktree", "add", "-q", dir.join("other").to_str().unwrap()]);
         let admin = main.join(".git/worktrees");
-        // Another lane's `git worktree add` caught halfway: `gitdir` written, `commondir` not.
+        // Another worker's `git worktree add` caught halfway: `gitdir` written, `commondir` not.
         let adding = admin.join("adding");
         std::fs::create_dir_all(&adding).unwrap();
         std::fs::write(

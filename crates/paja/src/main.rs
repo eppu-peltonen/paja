@@ -55,7 +55,7 @@ enum Command {
         /// a warning or failed, with its fix; the exit code is non-zero when any failed.
         #[arg(
             long,
-            conflicts_with_all = ["every", "once", "item", "yes", "tamper_checked", "stop_on_stdin", "lane"]
+            conflicts_with_all = ["every", "once", "item", "yes", "tamper_checked", "stop_on_stdin", "worker"]
         )]
         check: bool,
         /// Keep going: after each item take the next, and when the queue is empty or a run
@@ -83,16 +83,16 @@ enum Command {
         /// Desk; never asks for confirmation.
         #[arg(long)]
         stop_on_stdin: bool,
-        /// With --every: keep up to this many items going at once, each in a lane of its own
-        /// (its own `paja run` and environment). `paja pool lanes <N>` changes the number while
-        /// it runs, and `paja pool status` shows the lanes.
-        #[arg(long, value_name = "N", requires = "every", value_parser = clap::value_parser!(u32).range(1..=paja::mestari::pool::MAX_LANES as i64))]
+        /// With --every: keep up to this many items going at once, each on a worker of its own
+        /// (its own `paja run` and environment). `paja pool workers <N>` changes the number
+        /// while it runs, and `paja pool status` shows the workers.
+        #[arg(long, value_name = "N", requires = "every", value_parser = clap::value_parser!(u32).range(1..=paja::mestari::pool::MAX_WORKERS as i64))]
         workers: Option<u32>,
-        /// A pool's lane: its pool synced Jono already, so the run doesn't.
+        /// A pool's worker: its pool synced Jono already, so the run doesn't.
         #[arg(long, hide = true, requires = "item")]
-        lane: bool,
+        worker: bool,
     },
-    /// The worker pool of `paja run --workers`: its lane count and its lanes.
+    /// The worker pool of `paja run --workers`: its worker count and its workers.
     Pool {
         #[command(subcommand)]
         command: PoolCommand,
@@ -288,13 +288,16 @@ enum SettingsCommand {
 
 #[derive(Subcommand)]
 enum PoolCommand {
-    /// Set the number of lanes the repository's pool keeps busy, or show it. A running pool
-    /// reads it on its next tick: more lanes start then; fewer let running items finish and
-    /// start no new ones until the busy lanes are under the number.
-    Lanes {
-        /// 0 to 32; 0 lets the busy lanes finish and starts none. Leave it out to show it.
-        #[arg(value_parser = clap::value_parser!(u32).range(0..=paja::mestari::pool::MAX_LANES as i64))]
-        lanes: Option<u32>,
+    /// Set the number of workers the repository's pool keeps busy, or show it. A running pool
+    /// reads it on its next tick: more workers start then; fewer let running items finish and
+    /// start no new ones until the busy workers are under the number.
+    // `lanes` is the command's name from before workers were called workers, kept hidden for
+    // one release so scripts and agents written for it keep working.
+    #[command(alias = "lanes")]
+    Workers {
+        /// 0 to 32; 0 lets the busy workers finish and starts none. Leave it out to show it.
+        #[arg(value_parser = clap::value_parser!(u32).range(0..=paja::mestari::pool::MAX_WORKERS as i64))]
+        workers: Option<u32>,
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -314,7 +317,7 @@ enum PoolCommand {
         #[arg(long)]
         stop_on_stdin: bool,
     },
-    /// The pool: running or stopped, its lanes (item, stage, step, time in step, spend, files),
+    /// The pool: running or stopped, its workers (item, stage, step, time in step, spend, files),
     /// the items waiting and why, and the latest landings.
     Status {
         /// Any path inside the repository (default: current directory).
@@ -323,7 +326,7 @@ enum PoolCommand {
     },
     /// The board: every work item as a card in the column of its state (backlog, ready, needs
     /// you, running, done) with its stages, spend and time, plus what was spent today and
-    /// yesterday, the usage windows, each lane's recent activity and the newest status changes.
+    /// yesterday, the usage windows, each worker's recent activity and the newest status changes.
     Board {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
@@ -471,7 +474,7 @@ enum EnvCommand {
 }
 
 fn main() -> ExitCode {
-    // Before any thread: a pool's choice for its lane's backend, never passed on further.
+    // Before any thread: a pool's choice for its worker's backend, never passed on further.
     paja::sandbox::take_passed();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -703,7 +706,7 @@ fn run(cli: &Cli) -> Result<()> {
             tamper_checked,
             stop_on_stdin,
             workers,
-            lane,
+            worker,
         } => {
             // Only a single run on a terminal asks; a loop and a script never wait for a person.
             // `--once` is also what a run without `--every` does; the flag names it.
@@ -727,18 +730,18 @@ fn run(cli: &Cli) -> Result<()> {
             // Ctrl-C finishes the step in flight and stops; a second one stops at once.
             paja::platform::catch_interrupts()?;
             if *stop_on_stdin {
-                paja::platform::stop_on_stdin(if *lane {
+                paja::platform::stop_on_stdin(if *worker {
                     paja::platform::StopFrom::Pool
                 } else {
                     paja::platform::StopFrom::Program
                 });
             }
-            if let (Some(lanes), Some(minutes)) = (workers, every) {
+            if let (Some(workers), Some(minutes)) = (workers, every) {
                 let pool = mestari::pool::run(
                     &home,
                     mestari::pool::PoolOptions {
                         repo,
-                        lanes: *lanes,
+                        workers: *workers,
                         every: *minutes,
                         json: cli.json,
                     },
@@ -758,7 +761,7 @@ fn run(cli: &Cli) -> Result<()> {
                         tamper_checked: std::mem::take(&mut checked),
                         item: *item,
                         confirm,
-                        sync: !*lane,
+                        sync: !*worker,
                     },
                 );
                 let Some(minutes) = every else {
@@ -1039,13 +1042,15 @@ fn run(cli: &Cli) -> Result<()> {
             }
         },
         Command::Pool { command } => match command {
-            PoolCommand::Lanes { lanes, repo } => {
+            PoolCommand::Workers { workers, repo } => {
                 let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
-                let report = mestari::pool::lanes(&home, &name, *lanes)?;
+                let report = mestari::pool::workers(&home, &name, *workers)?;
                 emit(cli, serde_json::to_value(&report)?, || {
                     let count = report
-                        .lanes
-                        .map_or("no lane count set".to_string(), |n| format!("{n} lanes"));
+                        .workers
+                        .map_or("no worker count set".to_string(), |n| {
+                            format!("{n} workers")
+                        });
                     let state = if report.running {
                         "running"
                     } else {
@@ -1149,7 +1154,7 @@ fn run(cli: &Cli) -> Result<()> {
         }
         Command::Log { limit } => {
             let events = home.events().tail(*limit)?;
-            emit(cli, serde_json::to_value(&events)?, || {
+            emit_as_is(cli, serde_json::to_value(&events)?, || {
                 events
                     .iter()
                     .map(|e| format!("{}\t{}\t{}\t{}", e.seq, e.ts_ms, e.kind, e.data))
@@ -1161,7 +1166,14 @@ fn run(cli: &Cli) -> Result<()> {
     Ok(())
 }
 
+/// Print `value` with `--json`, with the old keys of renamed fields beside the new ones
+/// ([`paja::compat::with_old_keys`]), else `text`.
 fn emit(cli: &Cli, value: Value, text: impl FnOnce() -> String) {
+    emit_as_is(cli, paja::compat::with_old_keys(value), text);
+}
+
+/// [`emit`] without the old keys: for `paja log`, which prints events as written.
+fn emit_as_is(cli: &Cli, value: Value, text: impl FnOnce() -> String) {
     if cli.json {
         paja::platform::print_line(format_args!("{value}"));
     } else {
@@ -1477,10 +1489,10 @@ fn describe_item(item: &jono::WorkItem) -> String {
         ));
     }
     if let (Some(claim), true) = (&item.claim, item.status != jono::Status::Landed) {
-        if claim.runner == jono::WAITING_HOLDER {
+        if claim.factory == jono::WAITING_HOLDER {
             line.push_str("\n  set waiting from another machine (its issue has the waiting label)");
         } else {
-            line.push_str(&format!("\n  claimed by runner {}", claim.runner));
+            line.push_str(&format!("\n  claimed by factory {}", claim.factory));
         }
         if let Some(until) = &claim.stale_after {
             line.push_str(&format!(", stale after {until}"));

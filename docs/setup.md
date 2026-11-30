@@ -336,7 +336,7 @@ wait at once, and the next run resumes the item.
 
 Paja Desk opens big (1440×900, or the screen's size) on one repository's board, and follows the event log as it changes.
 The top bar counts what **Needs you** (amber when something waits on your answer; click it to open the first), what is
-**Running**, **Ready** and **Done**, the **Runners up**, and what was spent **Today** and **Yesterday**, and has
+**Running**, **Ready** and **Done**, the **Workers up**, and what was spent **Today** and **Yesterday**, and has
 **Start**, **Stop after this step**, **Stop now** and **New work**. Under it, nav buttons open the views: **Board**,
 **Factory**, **Runs / history**, **Events**, **Repositories** and **Settings**, with a repository filter on the right
 when Desk knows more than one: one repository, or **all repositories**, which adds their boards, counts and spend up
@@ -349,19 +349,19 @@ Escalated items whose issue is closed sit folded under **needs you**. Click a ca
 you shows its question, the options to choose, a talk box with Mestari and an answer box, and every card shows its run.
 `paja pool board` prints the same board. Beside every view the side panel shows the **spend** today and yesterday with
 the usage windows against the limit Paja stops at (Settings, else the repository's `.paja/models`, else the default),
-the **runners** with what each is on and its last hour, and the **activity** feed of status changes.
+the **workers** with what each is on and its last hour, and the **activity** feed of status changes.
 
 The **factory** view shows each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and
 their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you)
 and what landed in the last 24 hours, with a Kaava line under them naming the commit, rules and models every agent works
-from. Each lane is a row in the **lanes** box with its item, the part holding it and what it is doing, round, reviewers'
+from. Each worker is a row in the **workers** box with its item, the part holding it and what it is doing, round, reviewers'
 verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click a row for the
-item's card. **+ add lane** adds a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool
+item's card. **+ add worker** adds a worker and each row's **−** removes one (as `paja pool workers <N>` does: a running pool
 reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready items, then those waiting
 and why, including items set `waiting` with what they wait for (they never show under needs you). **Runs / history**
-shows what left a lane, and how, and what landed; **Events** shows the latest events. You can file new work with **New
+shows what left a worker, and how, and what landed; **Events** shows the latest events. You can file new work with **New
 work** (it shows the issue for approval before filing it). Keys: `b`, `f`, `e` the board, factory and events, `n` new
-work, `s` settings, `+` add a lane, `y` the first item that needs you, Escape closes a card. The events view's border
+work, `s` settings, `+` add a worker, `y` the first item that needs you, Escape closes a card. The events view's border
 shows Desk's version and the `paja` it found, and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
@@ -376,8 +376,8 @@ syncs its issues there, as `paja work sync` does, and remembers the folder). For
 - **Stop after this step** and **Stop now** do what the first and second Ctrl-C do in a terminal.
 - A run started in a terminal shows as running too, and Desk won't start a second one in the same repository; stop it
   where it was started.
-- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the pool's lane count (and the same minutes).
-  A pool started in a terminal shows in the lanes too, and its lanes can be changed the same way.
+- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the pool's worker count (and the same minutes).
+  A pool started in a terminal shows in the workers too, and its workers can be changed the same way.
 
 Closing Desk while its runs are going asks whether to stop them or leave them running on their own. Stopping
 ends the agent or check each run is on, and ends a run still going after 15 seconds with everything it started.
@@ -458,14 +458,14 @@ a terminal never ask. With `--json`, the report gains a `sandbox` field.
 reviewed and lands it, or asks a question on the issue when it can't decide. Then it takes the next issue. When the
 queue is empty it checks again every five minutes.
 
-To work several issues at once, give the loop lanes: `paja run --every 5 --workers 2` keeps up to two items going,
-each in its own environment, and starts the next one as soon as a lane is free. Change the number while it runs with
-`paja pool lanes 3` (lowering it lets the running items finish first), and see the lanes, the stage and step each is
-in, what it has spent and what is waiting with `paja pool status`. Every lane uses your Claude subscription at the
-same time, so more lanes reach its limits sooner.
+To work several issues at once, give the loop workers: `paja run --every 5 --workers 2` keeps up to two items going,
+each in its own environment, and starts the next one as soon as a worker is free. Change the number while it runs with
+`paja pool workers 3` (lowering it lets the running items finish first), and see the workers, the stage and step each is
+in, what it has spent and what is waiting with `paja pool status`. Every worker uses your Claude subscription at the
+same time, so more workers reach its limits sooner.
 
-Paja keeps lanes off each other's files as far as the plans and the changes so far show them. Before an item gets a
-lane, Paja plans which files it will touch: a `Touches: src/a.rs, docs/` line in the issue names them, and otherwise a
+Paja keeps workers off each other's files as far as the plans and the changes so far show them. Before an item gets a
+worker, Paja plans which files it will touch: a `Touches: src/a.rs, docs/` line in the issue names them, and otherwise a
 short, cheap agent (the `plan` role in `.paja/models`) reads the code and lists them. An item that overlaps a running
 one waits, and `paja pool status` says which one. Two items run side by side whenever their files don't overlap, high
 risk or not, and a running item also keeps others off the files its change has edited beyond its plan. `paja pool plan

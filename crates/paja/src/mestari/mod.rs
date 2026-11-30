@@ -215,7 +215,7 @@ pub struct Review {
 
 /// Say on stderr that a `.paja/models` line names a role this Paja doesn't know, and that the
 /// line is skipped. A warning, not an error: main may name a role a newer Paja added, and a
-/// runner whose binary is older should keep working rather than fail every pass.
+/// factory whose binary is older should keep working rather than fail every pass.
 fn unknown_role(at: &str, role: &str) {
     progress(&format!(
         "{at}: unknown role {role:?}, so this line is skipped; this Paja knows {}. If the \
@@ -245,7 +245,7 @@ pub struct Models {
     /// `window weekly <percent>`: the same for a weekly (seven-day) window.
     pub window_weekly: Option<u32>,
     /// The roles of the lines skipped because this Paja doesn't know them, each once, in file
-    /// order, so `paja run --check` can show them where an unattended runner's stderr would not.
+    /// order, so `paja run --check` can show them where an unattended factory's stderr would not.
     pub skipped: Vec<String>,
     /// The roles whose model the person chose in Paja's settings for this repository
     /// ([`Models::with_choices`]), which win over the file's line.
@@ -503,7 +503,7 @@ pub struct RunOptions<'a> {
     pub item: Option<u64>,
     /// Ask the person, after the summary, before the first agent starts.
     pub confirm: bool,
-    /// Sync Jono with GitHub before claiming. A pool's lane doesn't: its pool synced already.
+    /// Sync Jono with GitHub before claiming. A pool's worker doesn't: its pool synced already.
     pub sync: bool,
 }
 
@@ -521,7 +521,7 @@ impl std::error::Error for Declined {}
 
 /// A mistake in how `paja run` was started (a `--repo` that isn't a directory, an `--item`
 /// that isn't queued): the error goes to whoever started it (the person's terminal, or the pool
-/// that started a lane), so no notice goes out for it.
+/// that started a worker), so no notice goes out for it.
 #[derive(Debug)]
 pub struct Mistake(String);
 
@@ -541,9 +541,9 @@ pub fn is_mistake(err: &anyhow::Error) -> bool {
 
 /// Set an item's status by hand (`paja work set`, the `work_set` tool) in the checkout at
 /// `checkout`, and do what that means outside the log: queued frees its claim on GitHub, so any
-/// runner may take it; escalated, from another status, labels the issue as waiting for an
+/// factory may take it; escalated, from another status, labels the issue as waiting for an
 /// answer and sends a Posti notice, as a run's escalation does (set again, it only labels);
-/// waiting asks nobody, labels the issue as waiting, so no runner takes it, and takes a
+/// waiting asks nobody, labels the issue as waiting, so no factory takes it, and takes a
 /// needs-answer label off; leaving waiting takes the waiting label off. None of them can
 /// fail the set: what fails is said on stderr.
 pub fn set_status(
@@ -558,7 +558,7 @@ pub fn set_status(
     let item = jono::set_status(home, &name, number, status, note)?;
     // First, so freeing a claim below no longer reads the item as parked.
     // Queued from any home: another home may have set it waiting, and its label would keep
-    // every runner off it.
+    // every factory off it.
     let leaves_waiting = was == Some(jono::Status::Waiting) || item.status == jono::Status::Queued;
     if leaves_waiting && item.status != jono::Status::Waiting {
         if let Err(err) = jono::clear_waiting(home, checkout, item.number) {
@@ -589,11 +589,11 @@ pub fn set_status(
             }
         }
         // It waits on something outside the factory now, not on the person. The waiting label
-        // keeps its claim from going stale, so another home's runner leaves it alone.
+        // keeps its claim from going stale, so another home's factory leaves it alone.
         jono::Status::Waiting => {
             if let Err(err) = jono::mark_waiting(home, checkout, item.number) {
                 progress(&format!(
-                    "couldn't label #{} as waiting: {err:#}; another runner may take it once its \
+                    "couldn't label #{} as waiting: {err:#}; another factory may take it once its \
                      claim goes stale",
                     item.number
                 ));
@@ -667,8 +667,8 @@ fn confirmed() -> Result<bool> {
 fn unclaim(home: &Home, repo: &Path, item: &WorkItem, resumed: bool) -> Result<()> {
     if !resumed {
         jono::set_status(home, &item.repo, item.number, Status::Queued, None)?;
-        // And off GitHub too, where other runners look: this runner's claim only, so another
-        // runner's live claim on the item stands.
+        // And off GitHub too, where other factories look: this factory's claim only, so another
+        // factory's live claim on the item stands.
         jono::release_own_claim(home, repo, item.number);
     }
     Ok(())
@@ -780,7 +780,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         ));
     }
     // A skipped `.paja/models` line is only a warning on stderr, which nobody reads at an
-    // unattended runner, so Posti tells of each skipped role once.
+    // unattended factory, so Posti tells of each skipped role once.
     crate::posti::skipped_roles(
         home,
         &repo,
@@ -1975,7 +1975,7 @@ fn run_item(
         }
         if verdicts.iter().all(|v| *v == "land") {
             // One change lands at a time per repository, each on the latest default branch: a
-            // lane that waited while another landed merges that landing in and is checked again.
+            // worker that waited while another landed merges that landing in and is checked again.
             let landing = land_turn(home, item, round)?;
             let mut judged = checked.clone();
             match catch_up(repo, &env, &target.branch)? {
@@ -3470,7 +3470,7 @@ fn vasara(
         if checks.len() == 1 { "" } else { "s" }
     ));
     let mut step = step_data(item, round, "checks", None, None, None);
-    // Kept with the step, so a pool lane's or Paja Desk's reader sees it too.
+    // Kept with the step, so a pool worker's or Paja Desk's reader sees it too.
     // At most MAX_PATHS_SHOWN of them, and how many more.
     if !outside.is_empty() {
         step["outside_cone"] = json!(outside.iter().take(MAX_PATHS_SHOWN).collect::<Vec<_>>());
@@ -4060,13 +4060,13 @@ fn git_command() -> Command {
 
 /// Fetch `branch` from origin and return its tip. The tip goes through a ref of this call's
 /// own, never `FETCH_HEAD` or `origin/<branch>`, which every fetch in the checkout writes: runs
-/// of a pool's lanes fetch in one checkout at once, and one fetch must not read another's
+/// of a pool's workers fetch in one checkout at once, and one fetch must not read another's
 /// result or fail on its ref lock.
 pub(super) fn fetch_tip(repo: &Path, branch: &str) -> Result<String> {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // One fetch at a time in this checkout, through to `origin/<branch>`, so the last fetch to
-    // move it is the latest one, whatever order the lanes' fetches would have ended in. (A
+    // move it is the latest one, whatever order the workers' fetches would have ended in. (A
     // remote that served an older tip than it had, as a lagging replica can, is followed back
     // until the next fetch.)
     let held = fetch_lock(repo);
@@ -4120,7 +4120,7 @@ pub(super) fn fetch_tip(repo: &Path, branch: &str) -> Result<String> {
 }
 
 /// How long a [`fetch_tip`] waits for another one in the checkout before it goes ahead
-/// without the lock, so one fetch stalled on the network doesn't hold up every lane.
+/// without the lock, so one fetch stalled on the network doesn't hold up every worker.
 const FETCH_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The lock that makes [`fetch_tip`]s in the checkout `repo` take turns: `paja-fetch.lock` in
@@ -4834,7 +4834,7 @@ mod tests {
         assert_eq!(capped.max_turns("re-review"), 30);
         assert_eq!(Models::parse("").unwrap(), Models::default());
         // A role this Paja doesn't know (one a newer Paja added, or a typo) is skipped, so a
-        // runner whose binary is behind main keeps going; the other lines still count.
+        // factory whose binary is behind main keeps going; the other lines still count.
         let ahead =
             Models::parse("reviewer opus\nbuild sonnet\nmax-turns builder 3\nmax-turns fix 9\n")
                 .unwrap();
@@ -5200,6 +5200,8 @@ mod tests {
         // at standard risk by being forgotten.
         // Paths are relative to `crates/paja/src`, and every directory under it is read.
         const STANDARD: &[&str] = &[
+            // Old names read as new ones, and old JSON keys printed beside new ones; no state.
+            "compat.rs",
             "home.rs",
             "init.rs",
             // Checks the init agent proposes for another repository, kept only when files back

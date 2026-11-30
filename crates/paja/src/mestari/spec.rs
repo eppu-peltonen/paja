@@ -418,10 +418,10 @@ mod tests {
 
     #[test]
     fn the_prompt_asks_for_a_touches_line_the_pool_reads() {
-        let text = prompt("rename lanes to runners", None);
+        let text = prompt("show the queue on the board", None);
         assert!(text.starts_with("PAJA-SPEC."), "{text}");
         assert!(text.contains("`Touches: <paths>`"), "{text}");
-        assert!(text.ends_with("rename lanes to runners\n"), "{text}");
+        assert!(text.ends_with("show the queue on the board\n"), "{text}");
     }
 
     #[test]

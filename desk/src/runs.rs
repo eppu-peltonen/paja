@@ -33,15 +33,15 @@ struct DeskRun {
 
 /// The runs this Desk started, by repository (`owner/name`). Clones share them.
 #[derive(Clone)]
-pub struct Runner {
+pub struct Launcher {
     program: PathBuf,
     runs: Arc<Mutex<HashMap<String, DeskRun>>>,
     /// [`STOP_NOW_GRACE`], shorter in tests.
     grace: Duration,
 }
 
-impl Runner {
-    /// A runner that starts `program` (the installed `paja`).
+impl Launcher {
+    /// A launcher that starts `program` (the installed `paja`).
     pub fn new(program: PathBuf) -> Self {
         Self {
             program,
@@ -51,7 +51,7 @@ impl Runner {
     }
 
     /// Start `paja run` for `repo` in `checkout`: one item, or `every` to keep going, with
-    /// `workers` as a pool of that many lanes. Refused while a run or pool of `repo` is going,
+    /// `workers` as a pool of that many workers. Refused while a run or pool of `repo` is going,
     /// from Desk or a terminal.
     pub fn start(
         &self,
@@ -71,7 +71,7 @@ impl Runner {
         if paja::mestari::pool::status(home, repo)?.state == "running" {
             bail!(
                 "a pool is already running for {repo} (started from a terminal or another \
-                 Desk); change its lanes with the lane count, or stop it there first"
+                 Desk); change its workers with the worker count, or stop it there first"
             );
         }
         if home.repo_run_held(repo)? {
@@ -347,16 +347,16 @@ mod tests {
         let home = Home::at(dir.path().join("home")).unwrap();
         let checkout = dir.path().join("app");
         std::fs::create_dir_all(&checkout).unwrap();
-        let runner = Runner::new(fake_paja(dir.path()));
+        let launcher = Launcher::new(fake_paja(dir.path()));
 
-        let started = runner
+        let started = launcher
             .start(&home, "acme/app", &checkout, false, None)
             .unwrap();
         assert_eq!(started["desk"], true, "{started}");
         assert_eq!(started["every"], false, "{started}");
-        assert_eq!(runner.running(), ["acme/app"]);
+        assert_eq!(launcher.running(), ["acme/app"]);
         // A second run of the same repository is refused while the first is going.
-        let again = runner
+        let again = launcher
             .start(&home, "acme/app", &checkout, true, None)
             .unwrap_err();
         assert!(
@@ -364,9 +364,9 @@ mod tests {
             "{again:#}"
         );
 
-        runner.stop("acme/app", false).unwrap();
-        wait_until("the run ending", || !runner.is_running("acme/app"));
-        let status = runner.status(&home, "acme/app");
+        launcher.stop("acme/app", false).unwrap();
+        wait_until("the run ending", || !launcher.is_running("acme/app"));
+        let status = launcher.status(&home, "acme/app");
         assert_eq!(status["desk"], false, "{status}");
         let output = status["output"].as_str().unwrap();
         assert!(
@@ -379,19 +379,19 @@ mod tests {
         );
         assert!(output.contains("got: stop"), "{output}");
         // Once it ended, Desk can start the repository again, this time to keep running.
-        let looping = runner
+        let looping = launcher
             .start(&home, "acme/app", &checkout, true, None)
             .unwrap();
         assert_eq!(looping["every"], true, "{looping}");
-        runner.stop("acme/app", true).unwrap();
-        wait_until("the loop ending", || !runner.is_running("acme/app"));
-        let output = runner.status(&home, "acme/app")["output"]
+        launcher.stop("acme/app", true).unwrap();
+        wait_until("the loop ending", || !launcher.is_running("acme/app"));
+        let output = launcher.status(&home, "acme/app")["output"]
             .as_str()
             .unwrap()
             .to_string();
         assert!(output.contains("--every 5"), "{output}");
         assert!(output.contains("got: stop now"), "{output}");
-        assert!(runner.stop("acme/app", false).is_err());
+        assert!(launcher.stop("acme/app", false).is_err());
     }
 
     /// A `paja` that starts an agent in a process group of its own (bash's `set -m` makes one
@@ -440,10 +440,10 @@ mod tests {
 
     /// Wait until the [`stuck_paja`] in `dir` is reading, and check that its agent is in a
     /// process group of its own, so the test can't quietly lose that case.
-    fn wait_until_up(dir: &Path, runner: &Runner, repo: &str) {
+    fn wait_until_up(dir: &Path, launcher: &Launcher, repo: &str) {
         wait_until("the stuck run starting", || dir.join("stuck.up").exists());
         let agent = std::fs::read_to_string(dir.join("stuck.agent")).unwrap();
-        let pid = runner.runs.lock().unwrap()[repo].child.id().to_string();
+        let pid = launcher.runs.lock().unwrap()[repo].child.id().to_string();
         assert_ne!(
             ps("pgid", agent.trim()),
             ps("pgid", &pid),
@@ -458,14 +458,14 @@ mod tests {
         let checkout = dir.path().join("app");
         std::fs::create_dir_all(&checkout).unwrap();
         let stuck = stuck_paja(dir.path());
-        let mut runner = Runner::new(stuck);
-        runner.grace = Duration::from_millis(500);
-        runner
+        let mut launcher = Launcher::new(stuck);
+        launcher.grace = Duration::from_millis(500);
+        launcher
             .start(&home, "acme/lib", &checkout, false, None)
             .unwrap();
-        wait_until_up(dir.path(), &runner, "acme/lib");
-        runner.stop("acme/lib", true).unwrap();
-        wait_until("the stuck run ending", || !runner.is_running("acme/lib"));
+        wait_until_up(dir.path(), &launcher, "acme/lib");
+        launcher.stop("acme/lib", true).unwrap();
+        wait_until("the stuck run ending", || !launcher.is_running("acme/lib"));
         wait_for_end_of_agent(dir.path());
     }
 
@@ -509,7 +509,7 @@ mod tests {
         let checkout = dir.path().join("app");
         std::fs::create_dir_all(&checkout).unwrap();
         let stuck = stuck_paja(dir.path());
-        let fine = Runner::new(fake_paja(dir.path()));
+        let fine = Launcher::new(fake_paja(dir.path()));
         fine.start(&home, "acme/app", &checkout, false, None)
             .unwrap();
         let started = std::time::Instant::now();
@@ -518,7 +518,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(fine.running().is_empty());
 
-        let stuck = Runner::new(stuck);
+        let stuck = Launcher::new(stuck);
         stuck
             .start(&home, "acme/lib", &checkout, false, None)
             .unwrap();
@@ -536,24 +536,24 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_starts_with_its_lanes_and_one_elsewhere_blocks_it() {
+    fn a_pool_starts_with_its_workers_and_one_elsewhere_blocks_it() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         let checkout = dir.path().join("app");
         std::fs::create_dir_all(&checkout).unwrap();
-        let runner = Runner::new(fake_paja(dir.path()));
-        assert!(runner
+        let launcher = Launcher::new(fake_paja(dir.path()));
+        assert!(launcher
             .start(&home, "acme/app", &checkout, false, Some(2))
             .is_err());
         // The `check-every` setting is how often it checks for work.
         paja::settings::set(&home, "check-every", Some("15")).unwrap();
-        let started = runner
+        let started = launcher
             .start(&home, "acme/app", &checkout, true, Some(3))
             .unwrap();
         assert_eq!(started["workers"], 3, "{started}");
-        runner.stop("acme/app", false).unwrap();
-        wait_until("the pool ending", || !runner.is_running("acme/app"));
-        let output = runner.status(&home, "acme/app")["output"]
+        launcher.stop("acme/app", false).unwrap();
+        wait_until("the pool ending", || !launcher.is_running("acme/app"));
+        let output = launcher.status(&home, "acme/app")["output"]
             .as_str()
             .unwrap()
             .to_string();
@@ -565,12 +565,12 @@ mod tests {
                 .append(
                     &lock,
                     paja::mestari::pool::EV_POOL_STARTED,
-                    json!({"repo": "acme/app", "lanes": 2}),
+                    json!({"repo": "acme/app", "workers": 2}),
                 )
                 .unwrap();
         }
         let held = home.try_pool_lock("acme/app").unwrap().unwrap();
-        let refused = runner
+        let refused = launcher
             .start(&home, "acme/app", &checkout, true, Some(2))
             .unwrap_err();
         assert!(
@@ -588,8 +588,8 @@ mod tests {
         std::fs::create_dir_all(&checkout).unwrap();
         // No item is active and no item's run lock is held: only the repository's marker.
         let marker = home.hold_repo_run("acme/app").unwrap();
-        let runner = Runner::new(fake_paja(dir.path()));
-        let refused = runner
+        let launcher = Launcher::new(fake_paja(dir.path()));
+        let refused = launcher
             .start(&home, "acme/app", &checkout, false, None)
             .unwrap_err();
         assert!(format!("{refused:#}").contains("acme/app"), "{refused:#}");
@@ -597,12 +597,12 @@ mod tests {
         // Another test's child forked in the instant before the drop (or while a probe held the
         // lock) shares it until it execs, so a start may be refused for a moment longer.
         wait_until("a start after the marker was let go", || {
-            runner
+            launcher
                 .start(&home, "acme/app", &checkout, false, None)
                 .is_ok()
         });
-        runner.stop("acme/app", false).unwrap();
-        wait_until("the run ending", || !runner.is_running("acme/app"));
+        launcher.stop("acme/app", false).unwrap();
+        wait_until("the run ending", || !launcher.is_running("acme/app"));
     }
 
     #[test]
@@ -629,9 +629,9 @@ mod tests {
         }
         // A terminal's `paja run` holds the item's run lock.
         let held = home.try_run_lock("acme/app", 4).unwrap().unwrap();
-        let runner = Runner::new(fake_paja(dir.path()));
-        assert_eq!(runner.status(&home, "acme/app")["terminal"], 4);
-        let refused = runner
+        let launcher = Launcher::new(fake_paja(dir.path()));
+        assert_eq!(launcher.status(&home, "acme/app")["terminal"], 4);
+        let refused = launcher
             .start(&home, "acme/app", &checkout, false, None)
             .unwrap_err();
         assert!(format!("{refused:#}").contains("acme/app#4"), "{refused:#}");
@@ -639,12 +639,12 @@ mod tests {
         // Another test's child forked in the instant before the drop shares the lock until it
         // execs, so the lock may be let go a moment later.
         wait_until("the terminal run's lock being let go", || {
-            runner.status(&home, "acme/app")["terminal"] == Value::Null
+            launcher.status(&home, "acme/app")["terminal"] == Value::Null
         });
-        runner
+        launcher
             .start(&home, "acme/app", &checkout, false, None)
             .unwrap();
-        runner.stop("acme/app", false).unwrap();
-        wait_until("the run ending", || !runner.is_running("acme/app"));
+        launcher.stop("acme/app", false).unwrap();
+        wait_until("the run ending", || !launcher.is_running("acme/app"));
     }
 }

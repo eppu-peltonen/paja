@@ -12,6 +12,14 @@ use serde_json::{json, Value};
 /// fake `gh` names: its repository name, a hash of `acme/app`, then `work-5`.
 const WORK_5: &str = "app-a9afab-work-5";
 
+/// How the claim comment this release posts begins. It still names the factory with `runner`,
+/// the word releases from before the rename read (`CLAIM_WORD` in jono.rs), so their homes see
+/// the claim; the next release posts `factory`, which this one already reads.
+const CLAIM_POSTED: &str = "Claimed by runner ";
+
+/// [`CLAIM_POSTED`] on issue 5, as the fake `gh` logs it.
+const CLAIM_POST: &str = "issue comment 5 --body Claimed by runner ";
+
 fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .arg("-C")
@@ -2574,7 +2582,7 @@ impl Factory {
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
                  if [ -f {d}/claim-goes-stale ] && [ -f {d}/race-read ]; then p=$(echo \"$p\" | sed 's/stale after [^\"]*/stale after 2020-01-02T00:00:00Z/')\n\
-                 if [ -f {d}/then-claimed ]; then if [ -n \"$p\" ]; then p=\"$p,\"; fi; p=\"$p{{\\\"body\\\": \\\"Claimed by runner abc123 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z\\\", \\\"url\\\": \\\"https://example.com/acme/app/issues/5#issuecomment-77\\\"}}\"; fi; fi\n\
+                 if [ -f {d}/then-claimed ]; then if [ -n \"$p\" ]; then p=\"$p,\"; fi; p=\"$p{{\\\"body\\\": \\\"Claimed by factory abc123 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z\\\", \\\"url\\\": \\\"https://example.com/acme/app/issues/5#issuecomment-77\\\"}}\"; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-before ]; then b=$(cat {d}/after-race-before); if [ -n \"$p\" ]; then p=\"$b,$p\"; else p=$b; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-after ]; then a=$(cat {d}/after-race-after); if [ -n \"$p\" ]; then p=\"$p,$a\"; else p=$a; fi; fi\n\
                  if [ -n \"$p\" ]; then touch {d}/race-read; fi\n\
@@ -2829,10 +2837,14 @@ fn pool_board_shows_a_landed_item_done_with_every_stage_and_the_mcp_tool_agrees(
     mcp.initialize();
     let (ok, via_mcp) = mcp.call("pool_board", serde_json::json!({}));
     assert!(ok, "{via_mcp}");
-    // The runners' recent activity moves with the clock; the rest is the same JSON.
+    // The workers' recent activity moves with the clock; the rest is the same JSON. The board
+    // still carries them under their old name too, for one release.
+    assert_eq!(board["runners"], board["workers"], "{board}");
     let (mut a, mut b) = (board.clone(), via_mcp.clone());
-    a["runners"] = Value::Null;
-    b["runners"] = Value::Null;
+    for key in ["workers", "runners", "lanes"] {
+        a[key] = Value::Null;
+        b[key] = Value::Null;
+    }
     assert_eq!(a, b, "both doors give the same board");
 }
 
@@ -3264,7 +3276,7 @@ fn a_repository_without_workflows_stops_before_claiming() {
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["status"], "queued", "{item}");
     let log = f.gh_log();
-    assert!(!log.contains("Claimed by runner"), "{log}");
+    assert!(!log.contains("Claimed by "), "{log}");
     assert!(!log.contains("paja-claimed"), "{log}");
     assert!(!f.tmp.path().join("claude-args.log").exists());
 }
@@ -3285,7 +3297,7 @@ fn a_failed_workflow_listing_names_the_sign_in_and_the_way_round() {
     );
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert_eq!(item["status"], "queued", "{item}");
-    assert!(!f.gh_log().contains("Claimed by runner"), "{}", f.gh_log());
+    assert!(!f.gh_log().contains("Claimed by "), "{}", f.gh_log());
 }
 
 #[test]
@@ -4920,7 +4932,7 @@ fn interrupt_run(f: &Factory, marker: &str) {
         .spawn()
         .unwrap();
     let started = std::time::Instant::now();
-    // Generous: on a loaded Windows runner the whole suite runs for minutes, and a run can take
+    // Generous: on a loaded Windows CI runner the whole suite runs for minutes, and a run can take
     // a minute to reach its step. A run that already exited fails at once instead of waiting.
     while !dir.join(marker).exists() {
         if let Some(status) = run.try_wait().unwrap() {
@@ -5572,7 +5584,7 @@ fn a_bad_config_on_main_fails_a_pass_with_nothing_to_do() {
 
 #[test]
 fn a_role_main_names_that_this_paja_doesnt_know_is_only_a_warning() {
-    // Main's `.paja/models` may name a role a newer Paja added. An older runner skips that
+    // Main's `.paja/models` may name a role a newer Paja added. An older factory skips that
     // line, says so, and keeps working instead of failing every pass.
     let f = Factory::new("true\n", "land");
     std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
@@ -6919,7 +6931,7 @@ fn an_escalation_reaches_the_notifier() {
 
 #[test]
 fn a_skipped_models_role_reaches_the_notifier_once() {
-    // An unattended runner's stderr goes unread, so Posti tells of a role main's `.paja/models`
+    // An unattended factory's stderr goes unread, so Posti tells of a role main's `.paja/models`
     // names that this Paja doesn't know: once per role, not at every pass.
     let f = Factory::new("true\n", "land");
     std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
@@ -6990,7 +7002,7 @@ fn a_skipped_role_notice_that_fails_is_not_tried_again() {
 
 #[test]
 fn runs_starting_together_send_a_skipped_role_notice_once() {
-    // A pool's lanes start together; each reads the log before the other's notice is recorded
+    // A pool's workers start together; each reads the log before the other's notice is recorded
     // unless Posti's lock orders them.
     let f = Factory::new("true\n", "land");
     std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
@@ -7297,7 +7309,7 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
     assert_eq!(item["status"], "waiting", "{item}");
     assert_eq!(item["note"], "a real usage-limit hit", "{item}");
     // It no longer needs the person: the label comes off and no second notice goes out. The
-    // waiting label keeps its claim from going stale for other runners.
+    // waiting label keeps its claim from going stale for other factories.
     let gh = f.gh_log();
     assert!(
         gh.contains("issue edit 5 --remove-label factory-needs-answer"),
@@ -7402,7 +7414,7 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
 }
 
 #[test]
-fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
+fn another_homes_factory_leaves_an_item_labelled_waiting_alone() {
     let f = Factory::new("true\n", "land");
     let vars = [
         ("PAJA_GH", f.gh.as_path()),
@@ -7424,7 +7436,10 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
         f.gh_log()
     );
     let (_, item) = paja_with(&f.home, &f.repo, &["work", "show", "5"], &vars);
-    assert_eq!(item["claim"]["runner"], "none (labelled waiting)", "{item}");
+    assert_eq!(
+        item["claim"]["factory"], "none (labelled waiting)",
+        "{item}"
+    );
     let (_, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
     assert_eq!(
         pool["waiting"][0]["why"],
@@ -7433,10 +7448,10 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     );
     assert_eq!(pool["waiting"][0]["outside"], true, "{pool}");
     assert_eq!(pool["waiting"][0]["ready"], false, "{pool}");
-    // Labelled waiting and claimed by another runner: backing off keeps that runner's label.
+    // Labelled waiting and claimed by another factory: backing off keeps that factory's label.
     std::fs::write(
         f.tmp.path().join("view-5.json"),
-        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by runner other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60"}]}"#,
+        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by factory other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60"}]}"#,
     )
     .unwrap();
     std::fs::write(
@@ -7483,8 +7498,11 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
     );
     // The late home records who holds it, so it doesn't try again before its next sync.
     let (_, item) = paja_with(&late_home, &f.repo, &["work", "show", "5"], &vars);
-    assert_eq!(item["claim"]["runner"], "none (labelled waiting)", "{item}");
-    // Queued from a home that never set it waiting, the label still comes off, so runners can
+    assert_eq!(
+        item["claim"]["factory"], "none (labelled waiting)",
+        "{item}"
+    );
+    // Queued from a home that never set it waiting, the label still comes off, so factories can
     // take it again.
     std::fs::remove_file(f.tmp.path().join("view-5.json")).unwrap();
     std::fs::write(f.tmp.path().join("waiting-5"), "").unwrap();
@@ -10034,15 +10052,15 @@ fn an_error_after_a_round_ended_with_a_verdict_adds_an_error_round() {
 }
 
 /// A claim comment as `gh issue view --json comments` prints it.
-fn claim_comment(runner: &str, stale_after: &str) -> Value {
+fn claim_comment(factory: &str, stale_after: &str) -> Value {
     serde_json::json!({
-        "body": format!("Claimed by runner {runner} at 2020-01-01T00:00:00Z; stale after {stale_after}"),
+        "body": format!("Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after {stale_after}"),
         "url": "https://example.com/acme/app/issues/5#issuecomment-77",
     })
 }
 
 impl Factory {
-    /// Issue 5 as another runner left it on GitHub: the claimed label (when `labelled`) and a
+    /// Issue 5 as another factory left it on GitHub: the claimed label (when `labelled`) and a
     /// claim comment that goes stale at `stale_after`.
     fn claimed_by_other(&self, labelled: bool, stale_after: &str) {
         let labels = serde_json::json!([{"name": "factory-claimed"}]);
@@ -10071,7 +10089,7 @@ impl Factory {
 }
 
 #[test]
-fn an_item_another_runner_claimed_is_skipped_and_says_who_holds_it() {
+fn an_item_another_factory_claimed_is_skipped_and_says_who_holds_it() {
     let f = Factory::new("test -f feature.txt\n", "land");
     f.claimed_by_other(true, "2999-01-01T00:00:00Z");
     let (ok, report) = f.run();
@@ -10088,11 +10106,11 @@ fn an_item_another_runner_claimed_is_skipped_and_says_who_holds_it() {
     );
     let (_, item) = f.with_gh(&["work", "show", "5"]);
     assert_eq!(item["status"], "queued", "{item}");
-    assert_eq!(item["claim"]["runner"], "abc123", "{item}");
+    assert_eq!(item["claim"]["factory"], "abc123", "{item}");
     let (_, status) = f.with_gh(&["pool", "status"]);
     let why = status["waiting"][0]["why"].as_str().unwrap();
-    assert!(why.contains("claimed by runner abc123"), "{status}");
-    // A repository that never recorded a lane count starts with one lane; nothing has left one.
+    assert!(why.contains("claimed by factory abc123"), "{status}");
+    // A repository that never recorded a worker count starts with one worker; nothing has left one.
     assert_eq!(status["target"], 1, "{status}");
     assert_eq!(status["tokens"], 0, "{status}");
     assert_eq!(status["out"], serde_json::json!([]), "{status}");
@@ -10114,11 +10132,11 @@ fn a_stale_claim_is_taken_and_the_run_claims_the_item_on_github() {
     );
     let comment = log
         .lines()
-        .find(|l| l.starts_with("issue comment 5 --body Claimed by runner "))
+        .find(|l| l.starts_with(CLAIM_POST))
         .unwrap_or_else(|| panic!("no claim comment in {log}"));
     // A random id, never a host or user name, and the times a reader can compare.
     let id = comment
-        .trim_start_matches("issue comment 5 --body Claimed by runner ")
+        .trim_start_matches(CLAIM_POST)
         .split(' ')
         .next()
         .unwrap();
@@ -10128,16 +10146,16 @@ fn a_stale_claim_is_taken_and_the_run_claims_the_item_on_github() {
     );
     assert!(comment.contains("; stale after 20"), "{comment}");
     // The id is recorded once, in the event log.
-    let runners = events_of(&f, "runner.created");
-    assert_eq!(runners.len(), 1, "{runners:?}");
-    assert_eq!(runners[0]["data"]["id"], id);
+    let factories = events_of(&f, "factory.created");
+    assert_eq!(factories.len(), 1, "{factories:?}");
+    assert_eq!(factories[0]["data"]["id"], id);
 }
 
 #[test]
 fn two_claims_racing_resolve_to_the_earlier_one() {
     let f = Factory::new("test -f feature.txt\n", "land");
     // Nothing is claimed when the run looks, but by the time it re-reads the issue another
-    // runner's live claim comment is there, ahead of its own.
+    // factory's live claim comment is there, ahead of its own.
     f.claimed_by_other(false, "2999-01-01T00:00:00Z");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
@@ -10162,7 +10180,7 @@ fn two_claims_racing_resolve_to_the_earlier_one() {
     );
     let (_, item) = f.with_gh(&["work", "show", "5"]);
     assert_eq!(item["status"], "queued", "{item}");
-    assert_eq!(item["claim"]["runner"], "abc123", "{item}");
+    assert_eq!(item["claim"]["factory"], "abc123", "{item}");
 }
 
 #[test]
@@ -10199,7 +10217,7 @@ fn a_claim_that_cannot_be_checked_is_taken_back_off() {
     let error = err["error"].as_str().unwrap();
     assert!(error.contains("claiming #5 on GitHub failed"), "{error}");
     let log = f.gh_log();
-    // Its comment goes, or it would win every other runner's race check while nobody builds
+    // Its comment goes, or it would win every other factory's race check while nobody builds
     // the item; with the issue unreadable the label comes off too.
     assert!(
         log.contains("api -X DELETE") && log.contains("/issues/comments/88"),
@@ -10216,10 +10234,10 @@ fn a_claim_that_cannot_be_checked_is_taken_back_off() {
 }
 
 #[test]
-fn a_failed_claim_keeps_another_runners_label() {
+fn a_failed_claim_keeps_another_factories_label() {
     let f = Factory::new("test -f feature.txt\n", "land");
-    // Another runner's live claim lands while this one's comment fails to post: the label is
-    // that runner's now, so it stays.
+    // Another factory's live claim lands while this one's comment fails to post: the label is
+    // that factory's now, so it stays.
     f.claimed_by_other(false, "2999-01-01T00:00:00Z");
     std::fs::write(f.tmp.path().join("claim-down"), "").unwrap();
     let (ok, err) = f.run();
@@ -10235,7 +10253,7 @@ fn a_failed_claim_keeps_another_runners_label() {
 #[test]
 fn a_claim_renewed_after_going_stale_is_posted_again() {
     // The run wins its race, then its claim goes stale before round two renews it (another
-    // runner may have claimed the item meanwhile, after it in comment order).
+    // factory may have claimed the item meanwhile, after it in comment order).
     let f = Factory::new("true\n", "changes");
     std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
     std::fs::write(f.tmp.path().join("claim-goes-stale"), "").unwrap();
@@ -10245,10 +10263,7 @@ fn a_claim_renewed_after_going_stale_is_posted_again() {
     let log = f.gh_log();
     // Edited in place, the stale comment would keep its early place and win that race back.
     assert!(!log.contains("PATCH"), "{log}");
-    let posts: Vec<usize> = log
-        .match_indices("issue comment 5 --body Claimed by runner ")
-        .map(|(i, _)| i)
-        .collect();
+    let posts: Vec<usize> = log.match_indices(CLAIM_POST).map(|(i, _)| i).collect();
     assert_eq!(posts.len(), 2, "{log}");
     let deleted = log
         .find("/issues/comments/88")
@@ -10259,8 +10274,8 @@ fn a_claim_renewed_after_going_stale_is_posted_again() {
 }
 
 #[test]
-fn a_lapsed_claim_another_runner_took_is_not_renewed() {
-    // The run's claim goes stale before round two, and another runner claims the item then.
+fn a_lapsed_claim_another_factory_took_is_not_renewed() {
+    // The run's claim goes stale before round two, and another factory claims the item then.
     let f = Factory::new("true\n", "changes");
     std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
     std::fs::write(f.tmp.path().join("claim-goes-stale"), "").unwrap();
@@ -10268,26 +10283,24 @@ fn a_lapsed_claim_another_runner_took_is_not_renewed() {
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["rounds"], 2, "{report}");
     assert!(
-        stderr.contains("runner abc123 claimed it on GitHub since"),
+        stderr.contains("factory abc123 claimed it on GitHub since"),
         "{stderr}"
     );
     let log = f.gh_log();
-    let posts = log
-        .matches("issue comment 5 --body Claimed by runner ")
-        .count();
-    assert_eq!(posts, 1, "no second claim behind that runner's: {log}");
+    let posts = log.matches(CLAIM_POST).count();
+    assert_eq!(posts, 1, "no second claim behind that factory's: {log}");
     assert!(!log.contains("PATCH"), "{log}");
 }
 
-/// A claim comment by `runner` with comment id `id`, live for centuries, as the fake gh's
+/// A claim comment by `factory` with comment id `id`, live for centuries, as the fake gh's
 /// `issue view` prints it. Written to the fake's `after-race-before` or `after-race-after`
 /// file, it shows up in every `issue view` after the race check's read, ahead of or behind the
 /// comments the run posted, until a DELETE names its id. With no `view-N.json`, the fake's
 /// view also carries the claimed label while `labelled-N` (set and cleared by `issue edit`)
 /// says it is on.
-fn live_claim(runner: &str, id: u64) -> String {
+fn live_claim(factory: &str, id: u64) -> String {
     format!(
-        r#"{{"body": "Claimed by runner {runner} at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-{id}"}}"#
+        r#"{{"body": "Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-{id}"}}"#
     )
 }
 
@@ -10303,7 +10316,7 @@ fn last_claim(f: &Factory) -> Value {
 #[test]
 fn a_give_back_deletes_its_own_claim_and_the_later_losers() {
     let f = Factory::new("true\n", "land");
-    // Another runner claimed after this one won and before it gave the item back.
+    // Another factory claimed after this one won and before it gave the item back.
     std::fs::write(
         f.tmp.path().join("after-race-after"),
         live_claim("cccc", 90),
@@ -10322,11 +10335,11 @@ fn a_give_back_deletes_its_own_claim_and_the_later_losers() {
         log.contains("issue edit 5 --remove-label factory-claimed"),
         "nobody holds it now: {log}"
     );
-    assert_eq!(last_claim(&f)["runner"], Value::Null, "{}", last_claim(&f));
+    assert_eq!(last_claim(&f)["factory"], Value::Null, "{}", last_claim(&f));
 }
 
 #[test]
-fn a_give_back_leaves_an_earlier_runners_claim_and_label() {
+fn a_give_back_leaves_an_earlier_factories_claim_and_label() {
     let f = Factory::new("true\n", "land");
     // A claim ahead of this one's that the race check didn't see.
     std::fs::write(
@@ -10342,10 +10355,10 @@ fn a_give_back_leaves_an_earlier_runners_claim_and_label() {
     assert!(!log.contains("/issues/comments/70"), "{log}");
     assert!(
         !log.contains("issue edit 5 --remove-label factory-claimed"),
-        "that runner's label stays: {log}"
+        "that factory's label stays: {log}"
     );
     let claim = last_claim(&f);
-    assert_eq!(claim["runner"], "bbbb", "{claim}");
+    assert_eq!(claim["factory"], "bbbb", "{claim}");
     assert_eq!(claim["stale_after"], "2999-01-01T00:00:00Z", "{claim}");
 }
 
@@ -10374,14 +10387,14 @@ fn a_give_back_between_an_earlier_claim_and_a_later_one_keeps_only_the_earlier()
     assert!(!log.contains("/issues/comments/70"), "{log}");
     assert!(
         !log.contains("issue edit 5 --remove-label factory-claimed"),
-        "the earlier runner's label stays: {log}"
+        "the earlier factory's label stays: {log}"
     );
-    assert_eq!(last_claim(&f)["runner"], "bbbb", "{}", last_claim(&f));
+    assert_eq!(last_claim(&f)["factory"], "bbbb", "{}", last_claim(&f));
 }
 
 #[test]
 fn a_claim_deleted_before_it_is_read_back_is_lost() {
-    // A runner giving the item back deleted this run's comment as a later claim before the
+    // A factory giving the item back deleted this run's comment as a later claim before the
     // run read the issue back.
     let f = Factory::new("test -f feature.txt\n", "land");
     std::fs::write(f.tmp.path().join("claim-vanishes"), "").unwrap();
@@ -10404,7 +10417,7 @@ fn a_claim_deleted_before_it_is_read_back_is_lost() {
 }
 
 #[test]
-fn a_claim_deleted_before_it_is_read_back_loses_to_the_runner_still_there() {
+fn a_claim_deleted_before_it_is_read_back_loses_to_the_factory_still_there() {
     let f = Factory::new("test -f feature.txt\n", "land");
     std::fs::write(f.tmp.path().join("claim-vanishes"), "").unwrap();
     f.claimed_by_other(false, "2999-01-01T00:00:00Z");
@@ -10414,10 +10427,10 @@ fn a_claim_deleted_before_it_is_read_back_loses_to_the_runner_still_there() {
     let log = f.gh_log();
     assert!(
         !log.contains("issue edit 5 --remove-label factory-claimed"),
-        "that runner's label stays: {log}"
+        "that factory's label stays: {log}"
     );
     let (_, item) = f.with_gh(&["work", "show", "5"]);
-    assert_eq!(item["claim"]["runner"], "abc123", "{item}");
+    assert_eq!(item["claim"]["factory"], "abc123", "{item}");
 }
 
 #[test]
@@ -10470,11 +10483,11 @@ fn freeing_takes_the_label_off_even_when_a_claim_comment_cannot_be_deleted() {
 }
 
 #[test]
-fn a_freed_claim_leaves_no_comment_so_another_runner_takes_the_item_at_once() {
+fn a_freed_claim_leaves_no_comment_so_another_factory_takes_the_item_at_once() {
     let f = Factory::new("test -f feature.txt\n", "land");
     let (ok, synced) = f.with_gh(&["work", "sync"]);
     assert!(ok, "{synced}");
-    // Runner A's live claim (the fake deletes the issue's comments when asked to).
+    // Factory A's live claim (the fake deletes the issue's comments when asked to).
     f.claimed_by_other(true, "2999-01-01T00:00:00Z");
     let (ok, item) = f.with_gh(&["work", "set", "5", "queued"]);
     assert!(ok, "{item}");
@@ -10487,7 +10500,7 @@ fn a_freed_claim_leaves_no_comment_so_another_runner_takes_the_item_at_once() {
         log.contains("issue edit 5 --remove-label factory-claimed"),
         "{log}"
     );
-    // Runner B, whose sync still lists the label (the fake's list doesn't change), finds no
+    // Factory B, whose sync still lists the label (the fake's list doesn't change), finds no
     // live claim on the issue and takes the item.
     let (ok, report) = f.run();
     assert!(ok, "{report}");
@@ -10844,7 +10857,7 @@ fn a_window_in_a_real_stream_reaches_the_recorded_step() {
 }
 
 #[test]
-fn each_agent_step_records_what_it_spent_for_the_lane_to_show_before_its_round_ends() {
+fn each_agent_step_records_what_it_spent_for_the_worker_to_show_before_its_round_ends() {
     // Every agent session of an item's run records its spend as `usage.live` while it runs and
     // once more when it ends: the session's own totals and, for a fresh session, its cost. The
     // build's stream counts each model reply once, at its latest figures.
@@ -12076,7 +12089,7 @@ fn checks_that_change_git_configuration_stop_the_run() {
         f.gh_log()
             .lines()
             .filter(|l| l.starts_with("issue comment"))
-            .all(|l| l.contains("--body Claimed by runner")),
+            .all(|l| l.contains(&format!("--body {CLAIM_POSTED}"))),
         "{}",
         f.gh_log()
     );
@@ -14936,7 +14949,7 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
             Ok(())
         })
     };
-    // Long enough for a loaded runner to push to a local repository during it.
+    // Long enough for a loaded CI runner to push to a local repository during it.
     let (report, stderr) =
         run_with_vars(&f, &[("PAJA_TEST_CI_WAIT_MS", "8000")], &["--json", "run"]);
     let moved = mover.join().unwrap();
@@ -15426,11 +15439,11 @@ fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
     mcp.finish();
 }
 
-/// A pool chooses where agents run once, and its lanes run there and record why: in the `sbx`
+/// A pool chooses where agents run once, and its workers run there and record why: in the `sbx`
 /// it found on PATH, or on the host when there is none.
 #[cfg(unix)]
 #[test]
-fn a_pools_lanes_run_where_the_pool_chose_and_record_why() {
+fn a_pools_workers_run_where_the_pool_chose_and_record_why() {
     for found in [true, false] {
         let f = pool_factory(false);
         let bin = f.tmp.path().join("bin");
@@ -15442,7 +15455,7 @@ fn a_pools_lanes_run_where_the_pool_chose_and_record_why() {
         let pool = start_pool_with(&f, "1", |cmd| {
             cmd.env_remove("PAJA_SBX").env("PATH", &path);
         });
-        wait_until(&f, "a lane building", || holding(&f, "Alpha"));
+        wait_until(&f, "a worker building", || holding(&f, "Alpha"));
         for title in ["Alpha", "Beta", "Gamma"] {
             release(&f, title);
         }
@@ -15471,12 +15484,12 @@ fn a_pools_lanes_run_where_the_pool_chose_and_record_why() {
     }
 }
 
-/// A lane runs where its pool chose, never choosing again: here the `sbx` the pool found leaves
-/// PATH right after the pool's probe, and the lane, which would find none, stops instead of
+/// A worker runs where its pool chose, never choosing again: here the `sbx` the pool found leaves
+/// PATH right after the pool's probe, and the worker, which would find none, stops instead of
 /// running its agents on the host.
 #[cfg(unix)]
 #[test]
-fn a_pools_lane_never_chooses_the_host_for_itself() {
+fn a_pools_worker_never_chooses_the_host_for_itself() {
     let f = pool_factory(false);
     let bin = f.tmp.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -15493,8 +15506,8 @@ fn a_pools_lane_never_chooses_the_host_for_itself() {
     let pool = start_pool_with(&f, "1", |cmd| {
         cmd.env_remove("PAJA_SBX").env("PATH", &path);
     });
-    // The lane stops on the probe it runs again, at the path the pool found.
-    wait_until(&f, "a lane ending", || {
+    // The worker stops on the probe it runs again, at the path the pool found.
+    wait_until(&f, "a worker ending", || {
         let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
         status["out"].as_array().is_some_and(|out| !out.is_empty())
     });
@@ -15519,7 +15532,7 @@ fn a_pools_lane_never_chooses_the_host_for_itself() {
     let started = events_of(&f, "run.started");
     assert!(
         started.iter().all(|e| e["data"]["backend"] != "host"),
-        "a lane ran on the host: {started:?}\n{reports:?}\n{err}"
+        "a worker ran on the host: {started:?}\n{reports:?}\n{err}"
     );
     // No agent ran at all: none could have run in the gone sandbox.
     assert!(!f.tmp.path().join("claude-args.log").exists(), "{err}");
@@ -15541,16 +15554,16 @@ fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         // The idle pool's daily triage prints its report, or an error when the fake `claude`'s
         // answer isn't a triage answer, both tagged `"outcome": "triage"`; whether it gets to run
-        // first is timing. Neither is a lane's.
+        // first is timing. Neither is a worker's.
         .filter(|report| report["outcome"] != "triage")
         .collect()
 }
 
-/// While a lane's agent runs, what it spent so far shows in the pool's status before its round
+/// While a worker's agent runs, what it spent so far shows in the pool's status before its round
 /// is recorded: its tokens, and a cost marked as still growing.
 #[cfg(unix)]
 #[test]
-fn a_running_lanes_tokens_show_before_its_round_ends() {
+fn a_running_workers_tokens_show_before_its_round_ends() {
     let f = pool_factory(false);
     let reply = json!({"type": "assistant", "message": {"id": "m-1", "usage": {
         "input_tokens": 40, "output_tokens": 2, "cache_read_input_tokens": 500,
@@ -15559,13 +15572,13 @@ fn a_running_lanes_tokens_show_before_its_round_ends() {
     let pool = start_pool(&f, "1");
     // Recorded at the session's next 30-second look at its output.
     let mut status = Value::Null;
-    wait_until(&f, "the lane's live tokens", || {
+    wait_until(&f, "the worker's live tokens", || {
         status = paja(&f.home, &f.repo, &["pool", "status"]).1;
         status["uncosted_tokens"] == 550
     });
-    let lane = &status["lanes"][0];
-    assert_eq!(lane["tokens"], 550, "{status}");
-    assert_eq!(lane["uncosted_tokens"], 550, "{status}");
+    let worker = &status["workers"][0];
+    assert_eq!(worker["tokens"], 550, "{status}");
+    assert_eq!(worker["uncosted_tokens"], 550, "{status}");
     assert_eq!(status["tokens"], 550, "{status}");
     let shown = paja_command()
         .current_dir(&f.repo)
@@ -15582,7 +15595,7 @@ fn a_running_lanes_tokens_show_before_its_round_ends() {
     stop_pool(&f, pool);
 }
 
-/// A lane's run that finds the weekly window used past its share starts nothing; the pool then
+/// A worker's run that finds the weekly window used past its share starts nothing; the pool then
 /// pauses until the reset instead of admitting the item again at every tick, says so in its
 /// status, and goes on once the person raises the weekly limit.
 #[cfg(unix)]
@@ -15608,12 +15621,12 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     std::fs::write(&log, format!("{text}{round}\n")).unwrap();
     let pool = start_pool(&f, "1");
     let paused = || {
-        events_of(&f, "pool.lane")
+        events_of(&f, "pool.worker")
             .into_iter()
             .filter(|e| e["data"]["outcome"] == "paused")
             .collect::<Vec<Value>>()
     };
-    wait_until(&f, "a lane paused", || !paused().is_empty());
+    wait_until(&f, "a worker paused", || !paused().is_empty());
     let done = &paused()[0]["data"];
     assert_eq!(done["resets_at"], reset, "{done}");
     assert!(
@@ -15643,7 +15656,7 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
         why.starts_with("paused until a usage window resets"),
         "{status}"
     );
-    // Raising the weekly limit releases the hold: the next lane builds.
+    // Raising the weekly limit releases the hold: the next worker builds.
     let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "99"]);
     assert!(ok, "{set}");
     wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
@@ -15657,22 +15670,22 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     stop_pool(&f, pool);
 }
 
-/// A lane whose run fails records why, and the pool's status says it with what to do, so Paja
+/// A worker whose run fails records why, and the pool's status says it with what to do, so Paja
 /// Desk can show more than a held-back item.
 #[cfg(unix)]
 #[test]
-fn a_pool_records_why_a_lane_failed_and_its_status_says_what_to_do() {
+fn a_pool_records_why_a_worker_failed_and_its_status_says_what_to_do() {
     let f = pool_factory(false);
     // GitHub refuses the claim comment: the run stops before it builds anything.
     std::fs::write(f.tmp.path().join("claim-down"), "").unwrap();
     let pool = start_pool(&f, "1");
     let failed = || {
-        events_of(&f, "pool.lane")
+        events_of(&f, "pool.worker")
             .into_iter()
             .filter(|e| e["data"]["outcome"] == "error")
             .collect::<Vec<Value>>()
     };
-    wait_until(&f, "a lane failed", || !failed().is_empty());
+    wait_until(&f, "a worker failed", || !failed().is_empty());
     let done = &failed()[0]["data"];
     let error = done["error"].as_str().unwrap_or_default().to_string();
     assert!(!error.is_empty(), "{done}");
@@ -15854,33 +15867,33 @@ fn a_paused_pool_checks_the_window_again_and_goes_on_after_an_early_reset() {
 
 #[cfg(unix)]
 #[test]
-fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
+fn a_pool_of_two_workers_works_two_items_at_once_and_lands_all_three() {
     let f = pool_factory(false);
     let pool = start_pool(&f, "2");
-    wait_until(&f, "two lanes building", || {
+    wait_until(&f, "two workers building", || {
         holding(&f, "Alpha") && holding(&f, "Beta")
     });
     std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(!holding(&f, "Gamma"), "a third lane started");
+    assert!(!holding(&f, "Gamma"), "a third worker started");
     let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert!(ok, "{status}");
     assert_eq!(status["state"], "running", "{status}");
     assert_eq!(status["busy"], 2, "{status}");
     assert_eq!(status["target"], 2, "{status}");
     assert_eq!(status["admitted"], serde_json::json!([5, 6]), "{status}");
-    assert_eq!(status["lanes"][0]["stage"], "build", "{status}");
-    assert_eq!(status["lanes"][0]["round"], 1, "{status}");
-    assert!(status["lanes"][0]["admitted_ms"].as_u64().is_some());
-    assert_eq!(status["lanes"][0]["tokens"], 0, "{status}");
-    assert_eq!(status["lanes"][0]["reviews"], serde_json::json!([]));
-    assert!(status["lanes"][0]["area"].is_string(), "{status}");
+    assert_eq!(status["workers"][0]["stage"], "build", "{status}");
+    assert_eq!(status["workers"][0]["round"], 1, "{status}");
+    assert!(status["workers"][0]["admitted_ms"].as_u64().is_some());
+    assert_eq!(status["workers"][0]["tokens"], 0, "{status}");
+    assert_eq!(status["workers"][0]["reviews"], serde_json::json!([]));
+    assert!(status["workers"][0]["area"].is_string(), "{status}");
     assert!(status["tokens"].as_u64().is_some(), "{status}");
     assert_eq!(status["out"], serde_json::json!([]), "{status}");
     assert_eq!(status["waiting"][0]["number"], 7, "{status}");
-    assert_eq!(status["waiting"][0]["why"], "no free lane", "{status}");
+    assert_eq!(status["waiting"][0]["why"], "no free worker", "{status}");
     assert_eq!(status["waiting"][0]["ready"], true, "{status}");
     assert_eq!(status["waiting"][0]["outside"], false, "{status}");
-    // Since the pool started: nothing landed or held yet, one item ready for a lane.
+    // Since the pool started: nothing landed or held yet, one item ready for a worker.
     assert!(status["started_ms"].as_u64().is_some(), "{status}");
     assert!(status["spent_usd"].as_f64().is_some(), "{status}");
     assert_eq!(status["landed_since_start"], 0, "{status}");
@@ -15906,11 +15919,11 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
         assert_eq!(by_mcp[key], status[key], "{key}");
     }
     assert_eq!(
-        by_mcp["lanes"][0]["since_ms"],
-        status["lanes"][0]["since_ms"]
+        by_mcp["workers"][0]["since_ms"],
+        status["workers"][0]["since_ms"]
     );
 
-    // A lane that finishes takes the third item.
+    // A worker that finishes takes the third item.
     release(&f, "Alpha");
     wait_until(&f, "the third item starting", || holding(&f, "Gamma"));
     release(&f, "Beta");
@@ -15924,7 +15937,7 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
         .collect();
     numbers.sort();
     assert_eq!(numbers, [5, 6, 7]);
-    assert!(reports.iter().all(|r| r["lane"].as_u64().is_some()));
+    assert!(reports.iter().all(|r| r["worker"].as_u64().is_some()));
     let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert_eq!(status["state"], "stopped", "{status}");
     assert_eq!(status["busy"], 0, "{status}");
@@ -15932,17 +15945,17 @@ fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
     let out = status["out"].as_array().unwrap();
     assert_eq!(out.len(), 3, "{status}");
     assert!(out.iter().all(|o| o["outcome"] == "landed"), "{status}");
-    let lanes = events_of(&f, "pool.lane");
+    let workers = events_of(&f, "pool.worker");
     for stage in ["starting", "build", "checks", "review", "land", "done"] {
         assert!(
-            lanes.iter().any(|e| e["data"]["stage"] == stage),
-            "no {stage} in {lanes:?}"
+            workers.iter().any(|e| e["data"]["stage"] == stage),
+            "no {stage} in {workers:?}"
         );
     }
     assert_eq!(events_of(&f, "pool.stopped").len(), 1);
 }
 
-/// With its one lane busy, a pool plans the next item ahead, and only that one, so the lane
+/// With its one worker busy, a pool plans the next item ahead, and only that one, so the worker
 /// takes it on that plan once it frees.
 #[cfg(unix)]
 #[test]
@@ -15961,20 +15974,20 @@ fn a_busy_pool_plans_its_next_item_ahead_and_no_more() {
     wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
     wait_until(&f, "Beta planned while Alpha builds", || planned(6) == 1);
     assert!(holding(&f, "Alpha"));
-    // One lane, one plan ahead: Gamma waits unplanned through the next looks.
+    // One worker, one plan ahead: Gamma waits unplanned through the next looks.
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert_eq!(planned(7), 0, "{:?}", events_of(&f, "pool.planned"));
     let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert!(ok, "{status}");
     assert_eq!(status["waiting"][0]["number"], 6, "{status}");
-    assert_eq!(status["waiting"][0]["why"], "no free lane", "{status}");
+    assert_eq!(status["waiting"][0]["why"], "no free worker", "{status}");
     assert_eq!(
         status["waiting"][0]["paths"],
         serde_json::json!(["Beta.txt"]),
         "{status}"
     );
 
-    // The freed lane takes Beta on the plan it has. Gamma, next, is planned at once, and with
+    // The freed worker takes Beta on the plan it has. Gamma, next, is planned at once, and with
     // it one plan is ready again, so Delta waits unplanned while Beta builds.
     release(&f, "Alpha");
     wait_until(&f, "Beta starting", || holding(&f, "Beta"));
@@ -16040,7 +16053,7 @@ fn a_pool_reuses_an_earlier_plan_and_plans_an_edited_item_again() {
     let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert!(ok, "{status}");
     assert_eq!(
-        status["lanes"][0]["paths"],
+        status["workers"][0]["paths"],
         serde_json::json!(["Alpha.txt"]),
         "{status}"
     );
@@ -16099,7 +16112,7 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     );
     release(&f, "Alpha");
     release(&f, "Beta");
-    wait_until(&f, "Gamma starting in a freed lane", || {
+    wait_until(&f, "Gamma starting in a freed worker", || {
         holding(&f, "Gamma")
     });
     release(&f, "Gamma");
@@ -16123,7 +16136,7 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     assert_eq!(planning, [7]);
 }
 
-/// main's `.paja/high-risk` changing while lanes run is read at the pool's next sync, so an item
+/// main's `.paja/high-risk` changing while workers run is read at the pool's next sync, so an item
 /// admitted after it is recorded as high risk by the new list.
 #[cfg(unix)]
 #[test]
@@ -16141,7 +16154,7 @@ fn a_pool_reads_the_high_risk_list_again_after_a_sync() {
     });
     f.on_main(".paja/high-risk", "Gamma.txt\n");
     release(&f, "Beta");
-    wait_until(&f, "Gamma taking Beta's lane", || holding(&f, "Gamma"));
+    wait_until(&f, "Gamma taking Beta's worker", || holding(&f, "Gamma"));
     release(&f, "Alpha");
     release(&f, "Gamma");
     wait_until(&f, "all three landing", || landed(&f) == 3);
@@ -16159,12 +16172,12 @@ fn a_pool_reads_the_high_risk_list_again_after_a_sync() {
     );
 }
 
-/// A running lane holds the files its checked rounds have touched, not only the ones its plan
-/// named: an item whose plan names a file the lane went on to edit waits for that lane, even with
-/// a lane free.
+/// A running worker holds the files its checked rounds have touched, not only the ones its plan
+/// named: an item whose plan names a file the worker went on to edit waits for that worker, even with
+/// a worker free.
 #[cfg(unix)]
 #[test]
-fn a_pool_keeps_an_item_off_a_file_a_running_lane_edited_beyond_its_plan() {
+fn a_pool_keeps_an_item_off_a_file_a_running_worker_edited_beyond_its_plan() {
     let f = pool_factory(false);
     let dir = f.tmp.path();
     // #6 is titled so that its plan names `extra.txt`.
@@ -16233,7 +16246,7 @@ fn a_pool_keeps_an_item_off_a_file_a_running_lane_edited_beyond_its_plan() {
         .clone();
     assert_eq!(waiting["why"], "overlaps #5: extra.txt", "{status}");
     assert_eq!(
-        status["lanes"][0]["paths"],
+        status["workers"][0]["paths"],
         serde_json::json!(["Alpha.txt", "extra.txt"]),
         "{status}"
     );
@@ -16244,7 +16257,7 @@ fn a_pool_keeps_an_item_off_a_file_a_running_lane_edited_beyond_its_plan() {
 
 #[cfg(unix)]
 #[test]
-fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
+fn a_pool_starts_no_worker_or_planner_until_the_usage_window_resets() {
     let f = pool_factory(false);
     let dir = f.tmp.path();
     for t in ["Alpha", "Beta", "Gamma"] {
@@ -16295,26 +16308,26 @@ fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
     );
 }
 
-/// The pool says how to stop it now; its lanes, which read `stop` from the pool, only say they
-/// are stopping, since nobody can write to a lane's stdin.
+/// The pool says how to stop it now; its workers, which read `stop` from the pool, only say they
+/// are stopping, since nobody can write to a worker's stdin.
 #[cfg(unix)]
 #[test]
-fn a_stopping_pools_lanes_leave_the_stop_now_hint_to_the_pool() {
+fn a_stopping_pools_workers_leave_the_stop_now_hint_to_the_pool() {
     use std::io::Write as _;
     let f = pool_factory(false);
     let mut pool = start_pool(&f, "1");
-    wait_until(&f, "a lane building", || holding(&f, "Alpha"));
+    wait_until(&f, "a worker building", || holding(&f, "Alpha"));
     let mut stdin = pool.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
     stdin.flush().unwrap();
     let err_path = f.tmp.path().join("pool.err");
-    let lane_stopping = || {
+    let worker_stopping = || {
         std::fs::read_to_string(&err_path)
             .unwrap_or_default()
             .lines()
-            .any(|l| l.starts_with("lane 1 #5: paja: stopping after this step"))
+            .any(|l| l.starts_with("worker 1 #5: paja: stopping after this step"))
     };
-    wait_until(&f, "the lane saying it stops", lane_stopping);
+    wait_until(&f, "the worker saying it stops", worker_stopping);
     release(&f, "Alpha");
     let output = output_within(pool, std::time::Duration::from_secs(120));
     let err = std::fs::read_to_string(&err_path).unwrap();
@@ -16324,7 +16337,7 @@ fn a_stopping_pools_lanes_leave_the_stop_now_hint_to_the_pool() {
             .any(|l| l.starts_with("paja: stopping after this step; send `stop now`")),
         "{err}"
     );
-    for line in err.lines().filter(|l| l.starts_with("lane ")) {
+    for line in err.lines().filter(|l| l.starts_with("worker ")) {
         assert!(
             !line.contains("stop now") && !line.contains("Ctrl-C"),
             "{line}\n{err}"
@@ -16626,31 +16639,31 @@ fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_nam
 
 #[cfg(unix)]
 #[test]
-fn pool_lanes_changes_a_running_pools_lanes() {
+fn pool_workers_changes_a_running_pools_workers() {
     let f = pool_factory(true);
     let pool = start_pool(&f, "2");
-    wait_until(&f, "two lanes building", || {
+    wait_until(&f, "two workers building", || {
         holding(&f, "Alpha") && holding(&f, "Beta")
     });
-    let (ok, lanes) = paja(&f.home, &f.repo, &["pool", "lanes", "1"]);
-    assert!(ok, "{lanes}");
-    assert_eq!(lanes["lanes"], 1);
-    assert_eq!(lanes["running"], true);
+    let (ok, workers) = paja(&f.home, &f.repo, &["pool", "workers", "1"]);
+    assert!(ok, "{workers}");
+    assert_eq!(workers["workers"], 1);
+    assert_eq!(workers["running"], true);
     // Both running items go on; when one is done, none starts in its place.
     release(&f, "Alpha");
     wait_until(&f, "Alpha landing", || landed(&f) == 1);
     std::thread::sleep(std::time::Duration::from_millis(2000));
     assert!(
         !holding(&f, "Gamma") && !holding(&f, "Delta"),
-        "a lane started over the limit"
+        "a worker started over the limit"
     );
     let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert_eq!(status["busy"], 1, "{status}");
-    // Raised, the next tick starts the new lanes.
-    let (_, shown) = paja(&f.home, &f.repo, &["pool", "lanes"]);
-    assert_eq!(shown["lanes"], 1);
-    paja(&f.home, &f.repo, &["pool", "lanes", "3"]);
-    wait_until(&f, "two more lanes starting", || {
+    // Raised, the next tick starts the new workers.
+    let (_, shown) = paja(&f.home, &f.repo, &["pool", "workers"]);
+    assert_eq!(shown["workers"], 1);
+    paja(&f.home, &f.repo, &["pool", "workers", "3"]);
+    wait_until(&f, "two more workers starting", || {
         holding(&f, "Gamma") && holding(&f, "Delta")
     });
     let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
@@ -16664,20 +16677,20 @@ fn pool_lanes_changes_a_running_pools_lanes() {
 }
 
 /// A pool whose fake `gh` really merges each pull request into origin's main, with CI held until
-/// `ci-hold` is removed, and Alpha and Beta released at once. Returns once one lane holds the
+/// `ci-hold` is removed, and Alpha and Beta released at once. Returns once one worker holds the
 /// turn to land and the other waits for it, as (landing, waiting).
 #[cfg(unix)]
-fn two_lanes_at_the_land_turn(f: &Factory) -> (u64, u64) {
+fn two_workers_at_the_land_turn(f: &Factory) -> (u64, u64) {
     for flag in ["real-merge", "ci-hold"] {
         std::fs::write(f.tmp.path().join(flag), "").unwrap();
     }
-    wait_until(f, "two lanes building", || {
+    wait_until(f, "two workers building", || {
         holding(f, "Alpha") && holding(f, "Beta")
     });
     release(f, "Alpha");
     release(f, "Beta");
     let mut turn = (0, 0);
-    wait_until(f, "one lane landing and one waiting for its turn", || {
+    wait_until(f, "one worker landing and one waiting for its turn", || {
         let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
         match (status["landing"].as_u64(), status["merging"].as_array()) {
             (Some(landing), Some(merging)) if merging.len() == 1 => {
@@ -16690,19 +16703,19 @@ fn two_lanes_at_the_land_turn(f: &Factory) -> (u64, u64) {
     turn
 }
 
-/// Two lanes waiting for the turn to land take it in the order they began to wait, the order
+/// Two workers waiting for the turn to land take it in the order they began to wait, the order
 /// `paja pool status` lists them in, not whichever looks first once it is free. The one that
 /// waited first is paused while the turn comes free, so the other looks first.
 #[cfg(unix)]
 #[test]
-fn lanes_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
+fn workers_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
     let f = pool_factory(false);
     std::fs::write(f.tmp.path().join("own-files"), "").unwrap();
     for flag in ["real-merge", "ci-hold"] {
         std::fs::write(f.tmp.path().join(flag), "").unwrap();
     }
     let pool = start_pool(&f, "3");
-    wait_until(&f, "three lanes building", || {
+    wait_until(&f, "three workers building", || {
         ["Alpha", "Beta", "Gamma"].iter().all(|t| holding(&f, t))
     });
     let status = || paja(&f.home, &f.repo, &["pool", "status"]).1;
@@ -16723,17 +16736,19 @@ fn lanes_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
     };
     // One at a time, so the order they begin to wait is known.
     release(&f, "Alpha");
-    wait_until(&f, "one lane landing", || {
+    wait_until(&f, "one worker landing", || {
         status()["landing"].as_u64().is_some()
     });
     release(&f, "Beta");
-    wait_until(&f, "a second lane waiting", || {
+    wait_until(&f, "a second worker waiting", || {
         merging(&status()).len() == 1
     });
     release(&f, "Gamma");
-    wait_until(&f, "a third lane waiting", || merging(&status()).len() == 2);
+    wait_until(&f, "a third worker waiting", || {
+        merging(&status()).len() == 2
+    });
     let order = merging(&status());
-    // Pause the lane that waited first, a child of the pool; it still holds its item, so it
+    // Pause the worker that waited first, a child of the pool; it still holds its item, so it
     // still counts.
     let first = Command::new("pgrep")
         .args([
@@ -16748,17 +16763,17 @@ fn lanes_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
     let first = String::from_utf8_lossy(&first.stdout).trim().to_string();
     assert!(
         !first.is_empty() && !first.contains('\n'),
-        "lane of #{}: {first:?}",
+        "worker of #{}: {first:?}",
         order[0]
     );
-    // Whether the lane got the signal; only the last resume may ignore it.
+    // Whether the worker got the signal; only the last resume may ignore it.
     let signal = |sig: &str| {
         Command::new("kill")
             .args([sig, first.as_str()])
             .status()
             .is_ok_and(|status| status.success())
     };
-    // However the test ends from here, the paused lane is let go again.
+    // However the test ends from here, the paused worker is let go again.
     struct Resume<'a>(&'a dyn Fn(&str) -> bool);
     impl Drop for Resume<'_> {
         fn drop(&mut self) {
@@ -16773,14 +16788,14 @@ fn lanes_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
         .open(f.home.join("lock"))
         .unwrap();
     loop {
-        assert!(signal("-STOP"), "pausing the lane of #{}", order[0]);
+        assert!(signal("-STOP"), "pausing the worker of #{}", order[0]);
         match home_lock.try_lock() {
             Ok(()) => {
                 home_lock.unlock().unwrap();
                 break;
             }
             Err(_) => {
-                assert!(signal("-CONT"), "resuming the lane of #{}", order[0]);
+                assert!(signal("-CONT"), "resuming the worker of #{}", order[0]);
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
@@ -16822,11 +16837,11 @@ fn on_origin(f: &Factory, rev: &str, path: &str) -> Option<String> {
 
 #[cfg(unix)]
 #[test]
-fn two_lanes_ready_at_once_land_one_after_the_other_each_on_the_latest_main() {
+fn two_workers_ready_at_once_land_one_after_the_other_each_on_the_latest_main() {
     let f = pool_factory(false);
     std::fs::write(f.tmp.path().join("own-files"), "").unwrap();
     let pool = start_pool(&f, "2");
-    let (first, second) = two_lanes_at_the_land_turn(&f);
+    let (first, second) = two_workers_at_the_land_turn(&f);
     assert_ne!(first, second);
     // While the first waits for CI, the second has not pushed or opened anything.
     std::thread::sleep(std::time::Duration::from_millis(1000));
@@ -16875,10 +16890,10 @@ fn two_lanes_ready_at_once_land_one_after_the_other_each_on_the_latest_main() {
 
 #[cfg(unix)]
 #[test]
-fn a_lane_that_conflicts_with_the_landing_before_it_goes_back_for_a_round_then_lands() {
+fn a_worker_that_conflicts_with_the_landing_before_it_goes_back_for_a_round_then_lands() {
     let f = pool_factory(false);
     let pool = start_pool(&f, "2");
-    let (first, second) = two_lanes_at_the_land_turn(&f);
+    let (first, second) = two_workers_at_the_land_turn(&f);
     std::fs::remove_file(f.tmp.path().join("ci-hold")).unwrap();
     wait_until(&f, "both landing", || landed(&f) == 2);
     release(&f, "Gamma");
@@ -16925,7 +16940,7 @@ fn a_lane_that_conflicts_with_the_landing_before_it_goes_back_for_a_round_then_l
 }
 
 /// Alpha and Beta name the same file in their `Touches:` lines; Gamma names none, so the
-/// planning agent lists its files. Two lanes run Alpha and Gamma; Beta waits for Alpha.
+/// planning agent lists its files. Two workers run Alpha and Gamma; Beta waits for Alpha.
 #[cfg(unix)]
 #[test]
 fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
@@ -16945,8 +16960,8 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
     assert!(!holding(&f, "Beta"), "Beta started beside Alpha");
     let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert!(ok, "{status}");
-    let lane_of = |n: u64| {
-        status["lanes"]
+    let worker_of = |n: u64| {
+        status["workers"]
             .as_array()
             .unwrap()
             .iter()
@@ -16955,12 +16970,12 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
             .clone()
     };
     assert_eq!(
-        lane_of(5)["paths"],
+        worker_of(5)["paths"],
         serde_json::json!(["src/shared.rs"]),
         "{status}"
     );
     assert_eq!(
-        lane_of(7)["paths"],
+        worker_of(7)["paths"],
         serde_json::json!(["Gamma.txt"]),
         "{status}"
     );
@@ -16982,7 +16997,7 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
     assert_eq!(source(5), Some("spec".into()), "{planned:?}");
     assert_eq!(source(7), Some("plan".into()), "{planned:?}");
 
-    // Gamma landing frees a lane, but Beta still overlaps Alpha.
+    // Gamma landing frees a worker, but Beta still overlaps Alpha.
     release(&f, "Gamma");
     wait_until(&f, "Gamma landing", || landed(&f) == 1);
     std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -17042,21 +17057,145 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
 }
 
 #[test]
-fn workers_needs_every_and_pool_lanes_has_a_limit() {
+fn workers_needs_every_and_pool_workers_has_a_limit() {
     let tmp = tempfile::tempdir().unwrap();
     let (ok, err) = paja(tmp.path(), tmp.path(), &["run", "--workers", "2"]);
     assert!(!ok);
     assert!(err["error"].as_str().unwrap().contains("--every"), "{err}");
-    let (ok, err) = paja(tmp.path(), tmp.path(), &["pool", "lanes", "33"]);
+    let (ok, err) = paja(tmp.path(), tmp.path(), &["pool", "workers", "33"]);
     assert!(!ok);
     assert!(err["error"].as_str().unwrap().contains("33"), "{err}");
 }
 
-/// A lane whose checks change git's configuration stops the whole pool: the other lanes stop at
+/// `paja pool workers` sets and shows the count, and its MCP tool gives the same JSON. The old
+/// names (`pool lanes`, the `pool_lanes` tool, the `lanes` key) still work for one release,
+/// hidden from `--help`.
+#[test]
+fn pool_workers_sets_and_shows_the_count_and_the_old_names_still_work() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    let (ok, set) = paja(&home, &repo, &["pool", "workers", "3"]);
+    assert!(ok, "{set}");
+    assert_eq!(set["workers"], 3, "{set}");
+    assert_eq!(set["running"], false, "{set}");
+    let (ok, shown) = paja(&home, &repo, &["pool", "workers"]);
+    assert!(ok, "{shown}");
+    assert_eq!(shown, set);
+    // The old key beside the new one, with the same value.
+    assert_eq!(shown["lanes"], 3, "{shown}");
+    // The old command name is an alias.
+    let (ok, old) = paja(&home, &repo, &["pool", "lanes", "2"]);
+    assert!(ok, "{old}");
+    assert_eq!((&old["workers"], &old["lanes"]), (&2.into(), &2.into()));
+    let (_, help) = paja(&home, &repo, &["pool", "--help"]);
+    let help = help["help"].as_str().unwrap();
+    assert!(help.contains("workers"), "{help}");
+    assert!(!help.contains("lanes"), "the old name is hidden: {help}");
+    let (_, status) = paja(&home, &repo, &["pool", "status"]);
+    assert_eq!(status["target"], 2, "{status}");
+    assert!(status["workers"].is_array(), "{status}");
+    assert_eq!(status["lanes"], status["workers"], "{status}");
+
+    let gh = program(
+        tmp.path(),
+        "gh",
+        "#!/bin/sh\necho '{\"nameWithOwner\": \"acme/app\"}'\n",
+    );
+    let mut mcp = Mcp::start(&home, &repo, &[("PAJA_GH", gh.as_path())]);
+    mcp.initialize();
+    let (ok, by_mcp) = mcp.call("pool_workers", serde_json::json!({}));
+    assert!(ok, "{by_mcp}");
+    let (_, by_cli) = paja(&home, &repo, &["pool", "workers"]);
+    assert_eq!(by_mcp, by_cli, "both doors give the same JSON");
+    let (ok, set) = mcp.call("pool_workers", serde_json::json!({"workers": 4}));
+    assert!(ok, "{set}");
+    assert_eq!(set["workers"], 4, "{set}");
+    let (ok, old) = mcp.call("pool_lanes", serde_json::json!({"lanes": 5}));
+    assert!(ok, "{old}");
+    assert_eq!((&old["workers"], &old["lanes"]), (&5.into(), &5.into()));
+    let tools = mcp.request("tools/list", serde_json::json!({}));
+    let old_tool = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "pool_lanes")
+        .unwrap();
+    let about = old_tool["description"].as_str().unwrap();
+    assert!(
+        about.starts_with("Deprecated") && about.contains("pool_workers"),
+        "{about}"
+    );
+}
+
+/// A log the release before the rename wrote, with `runner.created`, `pool.lanes`,
+/// `pool.started`'s `lanes`, `pool.lane` and `work.claim`'s `runner`, replays as it did: the
+/// factory id, the worker count, the workers' exits and the claims all read the same. `paja log`
+/// still shows the events as written.
+#[test]
+fn a_log_written_before_the_rename_replays_the_same() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    std::fs::create_dir_all(&home).unwrap();
+    let events = [
+        r#"{"v":1,"seq":1,"ts_ms":1,"kind":"work.imported","data":{"repo":"acme/app","number":5,"title":"Mine","body":"","url":"https://example.com/5"}}"#,
+        r#"{"v":1,"seq":2,"ts_ms":2,"kind":"work.imported","data":{"repo":"acme/app","number":6,"title":"Theirs","body":"","url":"https://example.com/6"}}"#,
+        r#"{"v":1,"seq":3,"ts_ms":3,"kind":"runner.created","data":{"id":"0a1b2c3d4e5f6071"}}"#,
+        r#"{"v":1,"seq":4,"ts_ms":4,"kind":"work.claim","data":{"repo":"acme/app","number":5,"runner":"0a1b2c3d4e5f6071","stale_after":"2999-01-01T00:00:00Z"}}"#,
+        r#"{"v":1,"seq":5,"ts_ms":5,"kind":"work.claim","data":{"repo":"acme/app","number":6,"runner":"abc123","stale_after":"2999-01-01T00:00:00Z"}}"#,
+        r#"{"v":1,"seq":6,"ts_ms":6,"kind":"pool.lanes","data":{"repo":"acme/app","lanes":2}}"#,
+        r#"{"v":1,"seq":7,"ts_ms":7,"kind":"pool.started","data":{"repo":"acme/app","lanes":2,"pid":1}}"#,
+        r#"{"v":1,"seq":8,"ts_ms":8,"kind":"pool.lane","data":{"repo":"acme/app","lane":1,"number":5,"stage":"starting","step":null}}"#,
+        r#"{"v":1,"seq":9,"ts_ms":9,"kind":"pool.lane","data":{"repo":"acme/app","lane":1,"number":5,"stage":"done","step":null,"outcome":"escalated"}}"#,
+        r#"{"v":1,"seq":10,"ts_ms":10,"kind":"pool.stopped","data":{"repo":"acme/app"}}"#,
+    ];
+    std::fs::write(home.join("events.jsonl"), events.join("\n") + "\n").unwrap();
+
+    let (ok, count) = paja(&home, &repo, &["pool", "workers"]);
+    assert!(ok, "{count}");
+    assert_eq!(count["workers"], 2, "{count}");
+    let (ok, status) = paja(&home, &repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert_eq!(status["target"], 2, "{status}");
+    assert_eq!(status["out"][0]["number"], 5, "{status}");
+    assert_eq!(status["out"][0]["outcome"], "held", "{status}");
+    // Item 5's claim is this home's own, under the id its old `runner.created` recorded, so
+    // nothing holds it back; item 6 is another factory's.
+    let why = |n: u64| {
+        status["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["number"] == n)
+            .map(|w| w["why"].as_str().unwrap().to_string())
+            .unwrap_or_default()
+    };
+    assert!(!why(5).contains("claimed"), "{status}");
+    assert!(why(6).contains("claimed by factory abc123"), "{status}");
+    let (ok, item) = paja(&home, &repo, &["work", "show", "6"]);
+    assert!(ok, "{item}");
+    assert_eq!(item["claim"]["factory"], "abc123", "{item}");
+    assert_eq!(item["claim"]["runner"], "abc123", "the old key too: {item}");
+
+    // The log itself is never rewritten.
+    let (ok, log) = paja(&home, &repo, &["log"]);
+    assert!(ok, "{log}");
+    assert_eq!(log[2]["kind"], "runner.created", "{log}");
+    assert_eq!(log[5]["data"]["lanes"], 2, "{log}");
+    assert!(log[5]["data"].get("workers").is_none(), "{log}");
+    let written = std::fs::read_to_string(home.join("events.jsonl")).unwrap();
+    assert!(
+        written.starts_with(&(events.join("\n") + "\n")),
+        "{written}"
+    );
+}
+
+/// A worker whose checks change git's configuration stops the whole pool: the other workers stop at
 /// once, no new one starts, and the pool ends with the tamper error.
 #[cfg(unix)]
 #[test]
-fn a_tamper_in_one_lane_stops_every_lane() {
+fn a_tamper_in_one_worker_stops_every_worker() {
     let tmp_flag = tempfile::tempdir().unwrap();
     let flag = tmp_flag.path().join("tamper");
     let f = pool_factory_with(
@@ -17067,7 +17206,7 @@ fn a_tamper_in_one_lane_stops_every_lane() {
         ),
     );
     let mut pool = start_pool(&f, "2");
-    wait_until(&f, "two lanes building", || {
+    wait_until(&f, "two workers building", || {
         holding(&f, "Alpha") && holding(&f, "Beta")
     });
     std::fs::write(&flag, "").unwrap();
@@ -17084,7 +17223,7 @@ fn a_tamper_in_one_lane_stops_every_lane() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
     assert!(!status.success());
-    assert!(!holding(&f, "Gamma"), "a lane started after the tamper");
+    assert!(!holding(&f, "Gamma"), "a worker started after the tamper");
     let stopped = events_of(&f, "pool.stopped");
     assert!(
         stopped[0]["data"]["error"]

@@ -1,11 +1,11 @@
-//! A pool of lanes: `paja run --every M --workers N`. One process keeps up to N lanes busy, each
+//! A pool of workers: `paja run --every M --workers N`. One process keeps up to N workers busy, each
 //! a `paja run --item` of its own (today's build, check, review and land loop for one item, in
-//! its own Ahjo environment), so the lanes share nothing but the home and its locks.
+//! its own Ahjo environment), so the workers share nothing but the home and its locks.
 //!
-//! The pool syncs Jono once for all lanes, at the start, after a lane finishes and every M
-//! minutes while a lane is free, and each tick hands every free lane the next item a run could
-//! take ([`jono::runnable`]). The number of lanes is the latest `pool.lanes` event, so
-//! `paja pool lanes <N>` changes it while the pool runs. Every change of a lane is a `pool.lane`
+//! The pool syncs Jono once for all workers, at the start, after a worker finishes and every M
+//! minutes while a worker is free, and each tick hands every free worker the next item a run could
+//! take ([`jono::runnable`]). The number of workers is the latest `pool.workers` event, so
+//! `paja pool workers <N>` changes it while the pool runs. Every change of a worker is a `pool.worker`
 //! event, and [`status`] rebuilds the pool from the log alone.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,36 +27,36 @@ use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 
-/// A pool started: `{repo, lanes, pid}`.
+/// A pool started: `{repo, workers, pid}`.
 pub const EV_POOL_STARTED: &str = "pool.started";
-/// The number of lanes a repository's pool keeps busy: `{repo, lanes}`.
-pub const EV_POOL_LANES: &str = "pool.lanes";
-/// A lane's item or stage changed: `{repo, lane, number, stage, step}`, with `outcome` once
+/// The number of workers a repository's pool keeps busy: `{repo, workers}`.
+pub const EV_POOL_WORKERS: &str = "pool.workers";
+/// A worker's item or stage changed: `{repo, worker, number, stage, step}`, with `outcome` once
 /// `stage` is `done`.
-pub const EV_POOL_LANE: &str = "pool.lane";
+pub const EV_POOL_WORKER: &str = "pool.worker";
 /// A pool stopped: `{repo}`, with `error` when it stopped on one.
 pub const EV_POOL_STOPPED: &str = "pool.stopped";
 /// The pool started planning an item: `{repo, number}`. Its plan follows as `pool.planned`.
 pub const EV_POOL_PLANNING: &str = "pool.planning";
-/// An item was admitted to a lane for the files its plan names:
-/// `{repo, number, lane, paths, source, high_risk}`.
+/// An item was admitted to a worker for the files its plan names:
+/// `{repo, number, worker, paths, source, high_risk}`.
 pub const EV_POOL_ADMITTED: &str = "pool.admitted";
-/// A lane's change touched files outside the ones it was admitted for:
-/// `{repo, number, lane, outside, admitted}`.
+/// A worker's change touched files outside the ones it was admitted for:
+/// `{repo, number, worker, outside, admitted}`.
 pub const EV_POOL_DRIFT: &str = "pool.drift";
 /// The pool read main's `.paja/high-risk` and it differs from the list it recorded last (or it
 /// is the first read): `{repo, base, paths}`, `base` the commit read. The pool judges plans by
 /// it, and `paja pool status` does the same from the log.
 pub const EV_POOL_HIGH_RISK: &str = "pool.high_risk";
 
-/// The most lanes one pool runs.
-pub const MAX_LANES: u32 = 32;
+/// The most workers one pool runs.
+pub const MAX_WORKERS: u32 = 32;
 
-/// How often the pool looks at its lanes and the lane count.
+/// How often the pool looks at its workers and the worker count.
 const TICK: Duration = Duration::from_millis(500);
 
-/// How long [`Pool::stop_all`] waits for its lanes after `stop now` before it ends the ones
-/// still going: longer than a lane's own run takes to stop at once, so only a stuck one is
+/// How long [`Pool::stop_all`] waits for its workers after `stop now` before it ends the ones
+/// still going: longer than a worker's own run takes to stop at once, so only a stuck one is
 /// ended.
 const STOP_GRACE: Duration = Duration::from_secs(30);
 
@@ -67,8 +67,8 @@ const PLANNER_GRACE: Duration = Duration::from_secs(5);
 /// hung planner can't hold up planning and admission.
 const PLAN_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// How often a pool whose every lane is busy looks for items to plan ahead, so the next free
-/// lane has its plan waiting. Less often than a tick: each look reads the queue under the
+/// How often a pool whose every worker is busy looks for items to plan ahead, so the next free
+/// worker has its plan waiting. Less often than a tick: each look reads the queue under the
 /// home lock.
 const AHEAD_EVERY: Duration = Duration::from_secs(5);
 
@@ -85,33 +85,33 @@ fn ahead_every() -> Duration {
 pub struct PoolOptions<'a> {
     /// Any path inside the repository's main checkout.
     pub repo: &'a Path,
-    /// The lanes to start with (`--workers`).
-    pub lanes: u32,
-    /// Sync again this many minutes after the last sync while a lane is free (`--every`).
+    /// The workers to start with (`--workers`).
+    pub workers: u32,
+    /// Sync again this many minutes after the last sync while a worker is free (`--every`).
     pub every: u64,
-    /// Print each lane's report as JSON (`--json`) rather than text.
+    /// Print each worker's report as JSON (`--json`) rather than text.
     pub json: bool,
 }
 
-/// One busy lane: the `paja run` working on its item.
-struct Lane {
+/// One busy worker: the `paja run` working on its item.
+struct Worker {
     number: u64,
-    /// The plan the lane was admitted for.
+    /// The plan the worker was admitted for.
     plan: Plan,
-    /// The `pool.lane` event that started it.
+    /// The `pool.worker` event that started it.
     started_seq: u64,
     child: Child,
     stdin: Option<ChildStdin>,
     report: mpsc::Receiver<String>,
-    /// The last event this lane's stage was read from: at first the `pool.lane` event that
-    /// started it, as the item's steps after it are this lane's.
+    /// The last event this worker's stage was read from: at first the `pool.worker` event that
+    /// started it, as the item's steps after it are this worker's.
     seen_seq: u64,
     stage: String,
     step: Option<String>,
 }
 
-impl Lane {
-    /// Pass a stop on to the lane's run, as Ctrl-C or a `stop` line did to the pool.
+impl Worker {
+    /// Pass a stop on to the worker's run, as Ctrl-C or a `stop` line did to the pool.
     fn tell(&mut self, line: &str) {
         if let Some(stdin) = self.stdin.as_mut() {
             let _ = writeln!(stdin, "{line}").and_then(|()| stdin.flush());
@@ -119,12 +119,12 @@ impl Lane {
     }
 }
 
-/// Run the pool until Ctrl-C (or a `stop` line) and its lanes' current steps are done, or a
+/// Run the pool until Ctrl-C (or a `stop` line) and its workers' current steps are done, or a
 /// repository's git configuration is tampered with. Prints one value per finished item on
-/// stdout, as `paja run --every` does, with its lane.
+/// stdout, as `paja run --every` does, with its worker.
 pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
-    if opts.lanes == 0 || opts.lanes > MAX_LANES {
-        bail!("--workers takes 1 to {MAX_LANES} lanes");
+    if opts.workers == 0 || opts.workers > MAX_WORKERS {
+        bail!("--workers takes 1 to {MAX_WORKERS} workers");
     }
     let repo = std::path::absolute(opts.repo)?;
     let (name, base) = super::sync_queue_on(home, &repo)?;
@@ -139,28 +139,28 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
     };
     let Some(_pool) = pool_lock else {
         bail!(
-            "a pool is already running for {name} (see `paja pool status`); change its lanes \
-             with `paja pool lanes <N>`, or stop it first"
+            "a pool is already running for {name} (see `paja pool status`); change its workers \
+             with `paja pool workers <N>`, or stop it first"
         );
     };
-    // Chosen once, for every lane and planner and the pool's own triage: one that chose for
+    // Chosen once, for every worker and planner and the pool's own triage: one that chose for
     // itself could run on the host after another ran in the sandbox.
     let backend = crate::sandbox::choose()?;
     crate::sandbox::pin(&backend);
     record(
         home,
-        EV_POOL_LANES,
-        json!({ "repo": name, "lanes": opts.lanes }),
+        EV_POOL_WORKERS,
+        json!({ "repo": name, "workers": opts.workers }),
     )?;
     let since = {
         let lock = home.lock()?;
-        let data = json!({ "repo": name, "lanes": opts.lanes, "pid": std::process::id() });
+        let data = json!({ "repo": name, "workers": opts.workers, "pid": std::process::id() });
         home.events().append(&lock, EV_POOL_STARTED, data)?.seq
     };
     progress(&format!(
-        "pool of {name}: up to {} lanes, {} (`paja pool lanes <N>` changes it; Ctrl+C \
+        "pool of {name}: up to {} workers, {} (`paja pool workers <N>` changes it; Ctrl+C \
          stops)",
-        opts.lanes,
+        opts.workers,
         backend.describe()
     ));
     let mut pool = Pool {
@@ -170,7 +170,7 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         name: &name,
         key: &key,
         opts: &opts,
-        lanes: BTreeMap::new(),
+        workers: BTreeMap::new(),
         planners: BTreeMap::new(),
         elsewhere: BTreeMap::new(),
         stopped: Vec::new(),
@@ -185,7 +185,7 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
     };
     pool.read_high_risk();
     let outcome = pool.run();
-    // A pool that ends on an error leaves no lane running unsupervised.
+    // A pool that ends on an error leaves no worker running unsupervised.
     if outcome.is_err() {
         pool.stop_all();
     }
@@ -202,13 +202,13 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
 struct Pool<'a> {
     home: &'a Home,
     repo: &'a Path,
-    /// Where lanes and planners run agents and checks ([`crate::sandbox::pass_to`]).
+    /// Where workers and planners run agents and checks ([`crate::sandbox::pass_to`]).
     backend: &'a crate::sandbox::Choice,
     name: &'a str,
     /// The checkout's key in the tamper lock.
     key: &'a str,
     opts: &'a PoolOptions<'a>,
-    lanes: BTreeMap<u32, Lane>,
+    workers: BTreeMap<u32, Worker>,
     /// The `pool plan` runs going, by item, with the seq they started after and when.
     planners: BTreeMap<u64, (Child, u64, Instant)>,
     /// Items another `paja pool plan` (one started by hand) was planning at the last tick, with
@@ -226,7 +226,7 @@ struct Pool<'a> {
     /// The commit of the default branch's tip the latest sync fetched: `.paja/high-risk` is read
     /// from it, as the sync read the labels and queue rules, never from a ref that can move.
     base: String,
-    /// Items whose lane ended on an error: not handed out again until the next timed sync, as
+    /// Items whose worker ended on an error: not handed out again until the next timed sync, as
     /// `paja run --every` waits after a failed pass.
     held_back: BTreeSet<u64>,
     /// Failed plans recorded at or before this seq are planned again: set at each timed sync,
@@ -257,55 +257,57 @@ impl Pool<'_> {
             let level = crate::platform::interrupts();
             if level > forwarded {
                 let line = if level >= 2 { "stop now" } else { "stop" };
-                for lane in self.lanes.values_mut() {
-                    lane.tell(line);
+                for worker in self.workers.values_mut() {
+                    worker.tell(line);
                 }
                 forwarded = level;
             }
             let done: Vec<u32> = self
-                .lanes
+                .workers
                 .iter_mut()
-                .filter_map(|(&n, lane)| (!matches!(lane.child.try_wait(), Ok(None))).then_some(n))
+                .filter_map(|(&n, worker)| {
+                    (!matches!(worker.child.try_wait(), Ok(None))).then_some(n)
+                })
                 .collect();
             for n in done {
-                if let Some(lane) = self.lanes.remove(&n) {
-                    self.finish(n, lane)?;
+                if let Some(worker) = self.workers.remove(&n) {
+                    self.finish(n, worker)?;
                     need_sync = true;
                 }
             }
             let events = self.home.events().read_all()?;
-            // A lane's run that found the repository's git configuration changed recorded a
-            // tamper stop: no lane may run git or gh there again, so all of them stop now.
+            // A worker's run that found the repository's git configuration changed recorded a
+            // tamper stop: no worker may run git or gh there again, so all of them stop now.
             if fatal.is_none() && tampered(&events, self.key) {
                 let err = crate::ahjo::ensure_untampered(self.home, self.repo)
                     .err()
-                    .unwrap_or_else(|| anyhow::anyhow!("a lane's run stopped on a tamper"));
+                    .unwrap_or_else(|| anyhow::anyhow!("a worker's run stopped on a tamper"));
                 fatal = Some(err);
             }
-            // However the pool learnt of it (this check, or its own sync refusing), every lane
+            // However the pool learnt of it (this check, or its own sync refusing), every worker
             // is told once.
             if fatal.is_some() && !told_fatal {
-                for lane in self.lanes.values_mut() {
-                    lane.tell("stop now");
+                for worker in self.workers.values_mut() {
+                    worker.tell("stop now");
                 }
                 told_fatal = true;
             }
             let stopping = level > 0 || fatal.is_some();
             if stopping {
-                // A plan is only worth having for a lane that may start. Stopped before they
+                // A plan is only worth having for a worker that may start. Stopped before they
                 // are reaped, so one that the same Ctrl-C ended isn't counted as failed.
                 self.stop_planners();
             }
             self.reap_planners()?;
             reap_stopped(&mut self.stopped, PLANNER_GRACE);
-            if stopping && self.lanes.is_empty() {
+            if stopping && self.workers.is_empty() {
                 return fatal.map_or(Ok(()), Err);
             }
             self.follow_stages(&events)?;
             if !stopping {
-                let target = target_lanes(&events, self.name).unwrap_or(self.opts.lanes);
-                let free = (target as usize).saturating_sub(self.lanes.len());
-                // The usage window is the account's: until it resets, no lane or planner starts.
+                let target = target_workers(&events, self.name).unwrap_or(self.opts.workers);
+                let free = (target as usize).saturating_sub(self.workers.len());
+                // The usage window is the account's: until it resets, no worker or planner starts.
                 let pause = pause_why(&events, self.name, crate::events::now_ms());
                 let paused = pause.as_ref().map(|(ms, _)| *ms);
                 if let (Some((ms, why)), true) = (&pause, said_paused != paused) {
@@ -339,18 +341,18 @@ impl Pool<'_> {
                                 self.base = base;
                                 self.read_high_risk();
                             }
-                            // The next tick tells the lanes and stops, after the usual sleep.
+                            // The next tick tells the workers and stops, after the usual sleep.
                             Err(err) if super::is_fatal(&err) => fatal = Some(err),
                             Err(err) => self.say_error(&err),
                         }
                     }
                 }
-                // With every lane busy, the next items are planned ahead now and then: only when
-                // the next lane to end frees one (not while `pool lanes` shrinks the pool), and
-                // not while as many plans are on their way as the pool has lanes.
-                // (`pool lanes 0` leaves no lane busy, and nothing to plan ahead for.)
-                let ahead = !self.lanes.is_empty()
-                    && self.lanes.len() == target as usize
+                // With every worker busy, the next items are planned ahead now and then: only when
+                // the next worker to end frees one (not while `pool workers` shrinks the pool), and
+                // not while as many plans are on their way as the pool has workers.
+                // (`pool workers 0` leaves no worker busy, and nothing to plan ahead for.)
+                let ahead = !self.workers.is_empty()
+                    && self.workers.len() == target as usize
                     && self.planners.len() + self.elsewhere.len() < target as usize
                     && last_ahead.elapsed() >= ahead_every();
                 if (free > 0 || ahead) && paused.is_none() && fatal.is_none() {
@@ -358,7 +360,7 @@ impl Pool<'_> {
                     last_ahead = Instant::now();
                     let admitted = self.admit(free, target as usize)?;
                     if admitted == 0
-                        && self.lanes.is_empty()
+                        && self.workers.is_empty()
                         && self.planners.is_empty()
                         && self.elsewhere.is_empty()
                         && !said_idle
@@ -372,11 +374,11 @@ impl Pool<'_> {
         }
     }
 
-    /// Hand up to `free` lanes the next items a run could take whose files don't overlap a
-    /// running item's, planning each first, and plan ahead for a pool of `target` lanes.
+    /// Hand up to `free` workers the next items a run could take whose files don't overlap a
+    /// running item's, planning each first, and plan ahead for a pool of `target` workers.
     /// Returns how many started.
     fn admit(&mut self, free: usize, target: usize) -> Result<usize> {
-        let busy: BTreeSet<u64> = self.lanes.values().map(|lane| lane.number).collect();
+        let busy: BTreeSet<u64> = self.workers.values().map(|worker| worker.number).collect();
         let next: Vec<WorkItem> = match jono::runnable(self.home, self.name) {
             Ok(items) => items,
             Err(err) => {
@@ -423,15 +425,15 @@ impl Pool<'_> {
             .map(|item| item.number)
             .filter(|n| !busy.contains(n) && !self.held_back.contains(n))
             .collect();
-        // A running lane also holds the files its checked rounds have touched, not only its plan's.
-        let lane_plans = lanes_now(
+        // A running worker also holds the files its checked rounds have touched, not only its plan's.
+        let worker_plans = workers_now(
             &events,
             self.name,
-            self.lanes
+            self.workers
                 .values()
-                .map(|lane| (lane.started_seq, &lane.plan)),
+                .map(|worker| (worker.started_seq, &worker.plan)),
         );
-        let running: Vec<&Plan> = lane_plans.values().collect();
+        let running: Vec<&Plan> = worker_plans.values().collect();
         let planning: BTreeSet<u64> = self
             .planners
             .keys()
@@ -439,14 +441,14 @@ impl Pool<'_> {
             .copied()
             .collect();
         let in_flight = self.planners.len() + self.elsewhere.len();
-        // At most as many plans at once as there are free lanes to use them.
+        // At most as many plans at once as there are free workers to use them.
         let room = free.saturating_sub(in_flight);
         let (chosen, mut to_plan) = choose(&queue, &held, &running, &planning, free, room);
         if free == 0 {
             to_plan = plan_ahead(&queue, &held, &running, &planning, in_flight, target);
         }
         // Recorded and kept as the item's own plan, so `pool.admitted` and `pool.drift` say what
-        // the planner named; the lane holds its earlier branch's files through `lanes_now`.
+        // the planner named; the worker holds its earlier branch's files through `workers_now`.
         let chosen: Vec<Plan> = chosen
             .into_iter()
             .map(|plan| plans.get(&plan.number).unwrap_or(plan).clone())
@@ -462,22 +464,22 @@ impl Pool<'_> {
             let Some(item) = next.iter().find(|item| item.number == plan.number) else {
                 continue;
             };
-            let lane = (1..).find(|n| !self.lanes.contains_key(n)).unwrap_or(1);
-            let start = record_lane(self.home, self.name, lane, item.number, "starting", None)?;
+            let worker = (1..).find(|n| !self.workers.contains_key(n)).unwrap_or(1);
+            let start = record_worker(self.home, self.name, worker, item.number, "starting", None)?;
             record(
                 self.home,
                 EV_POOL_ADMITTED,
                 json!({
-                    "repo": self.name, "number": item.number, "lane": lane, "paths": plan.paths,
+                    "repo": self.name, "number": item.number, "worker": worker, "paths": plan.paths,
                     "source": plan.source, "high_risk": plan.high_risk, "error": plan.error,
                 }),
             )?;
-            match spawn(self.repo, self.backend, lane, item.number) {
+            match spawn(self.repo, self.backend, worker, item.number) {
                 Ok((child, stdin, report)) => {
-                    progress(&format!("lane {lane}: #{} {}", item.number, item.title));
-                    self.lanes.insert(
-                        lane,
-                        Lane {
+                    progress(&format!("worker {worker}: #{} {}", item.number, item.title));
+                    self.workers.insert(
+                        worker,
+                        Worker {
                             number: item.number,
                             plan: plan.clone(),
                             started_seq: start.seq,
@@ -492,10 +494,10 @@ impl Pool<'_> {
                     started += 1;
                 }
                 Err(err) => {
-                    let mut done = record_lane_data(self.name, lane, item.number, "done", None);
+                    let mut done = record_worker_data(self.name, worker, item.number, "done", None);
                     done["outcome"] = json!("error");
                     done["error"] = json!(format!("{err:#}"));
-                    record(self.home, EV_POOL_LANE, done)?;
+                    record(self.home, EV_POOL_WORKER, done)?;
                     self.held_back.insert(item.number);
                     self.say_error(&err);
                 }
@@ -504,7 +506,7 @@ impl Pool<'_> {
         Ok(started)
     }
 
-    /// Read main's `.paja/high-risk` again, as the lanes' runs and planners do, at the start and
+    /// Read main's `.paja/high-risk` again, as the workers' runs and planners do, at the start and
     /// after each sync, from the commit that sync fetched: no more network. One that can't be
     /// read is said, and the list read last holds (the plans' own judgement, before any read has
     /// worked) until a later sync reads it.
@@ -582,7 +584,7 @@ impl Pool<'_> {
     /// Record a failed plan, which the pool admits only to an otherwise idle pool.
     fn plan_failed(&mut self, number: u64, error: &str) -> Result<Plan> {
         progress(&format!(
-            "could not plan #{number} ({error}); it runs only when no other lane is busy"
+            "could not plan #{number} ({error}); it runs only when no other worker is busy"
         ));
         let failed = Plan {
             repo: self.name.to_string(),
@@ -600,7 +602,7 @@ impl Pool<'_> {
     /// End the plans going: they are read-only, and an item left unplanned is planned again. Each
     /// is told `stop now`, which ends its agent and records no plan, and is killed if it still
     /// runs [`PLANNER_GRACE`] later: on a later tick ([`reap_stopped`]), or when the pool
-    /// ends ([`Pool::end_planners`]), so the pool never waits on one while lanes need it.
+    /// ends ([`Pool::end_planners`]), so the pool never waits on one while workers need it.
     fn stop_planners(&mut self) {
         for (_, (mut child, _, _)) in std::mem::take(&mut self.planners) {
             tell_planner(&mut child);
@@ -620,29 +622,29 @@ impl Pool<'_> {
         reap_stopped(&mut self.stopped, Duration::ZERO);
     }
 
-    /// Record each step a busy lane's run started since the last tick.
+    /// Record each step a busy worker's run started since the last tick.
     fn follow_stages(&mut self, events: &[Event]) -> Result<()> {
-        for (&n, lane) in self.lanes.iter_mut() {
-            follow_lane(self.home, self.name, n, lane, events)?;
+        for (&n, worker) in self.workers.iter_mut() {
+            follow_worker(self.home, self.name, n, worker, events)?;
         }
         Ok(())
     }
 
-    /// A lane's run is over: print its report and free the lane.
-    fn finish(&mut self, n: u32, mut lane: Lane) -> Result<()> {
-        let status = lane.child.wait().ok();
+    /// A worker's run is over: print its report and free the worker.
+    fn finish(&mut self, n: u32, mut worker: Worker) -> Result<()> {
+        let status = worker.child.wait().ok();
         // The steps it started since the last tick, landing included, before it is done.
         let events = self.home.events().read_all()?;
-        follow_lane(self.home, self.name, n, &mut lane, &events)?;
-        let out = lane
+        follow_worker(self.home, self.name, n, &mut worker, &events)?;
+        let out = worker
             .report
             .recv_timeout(Duration::from_secs(10))
             .unwrap_or_default();
         let mut report: Value = serde_json::from_str(out.trim()).unwrap_or_else(|_| {
             json!({
                 "error": format!(
-                    "lane {n}'s run of #{} ended ({}) without a report",
-                    lane.number,
+                    "worker {n}'s run of #{} ended ({}) without a report",
+                    worker.number,
                     status.map_or("unknown".to_string(), |s| s.to_string())
                 )
             })
@@ -653,12 +655,12 @@ impl Pool<'_> {
             report["outcome"].as_str().unwrap_or("unknown").to_string()
         };
         if outcome == "error" {
-            self.held_back.insert(lane.number);
+            self.held_back.insert(worker.number);
         }
-        if let Some(drift) = drift(&events, self.name, n, &lane) {
+        if let Some(drift) = drift(&events, self.name, n, &worker) {
             record(self.home, EV_POOL_DRIFT, drift)?;
         }
-        let mut done = record_lane_data(self.name, n, lane.number, "done", None);
+        let mut done = record_worker_data(self.name, n, worker.number, "done", None);
         done["outcome"] = json!(outcome);
         // Why it failed, so `paja pool status` and Paja Desk can say it, not only stderr.
         if outcome == "error" {
@@ -670,23 +672,24 @@ impl Pool<'_> {
             done["resets_at"] = report["resets_at"].clone();
             done["why"] = report["why"].clone();
         }
-        record(self.home, EV_POOL_LANE, done)?;
+        record(self.home, EV_POOL_WORKER, done)?;
         if let Some(fields) = report.as_object_mut() {
-            fields.insert("lane".to_string(), json!(n));
+            fields.insert("worker".to_string(), json!(n));
             fields
                 .entry("number".to_string())
-                .or_insert(json!(lane.number));
+                .or_insert(json!(worker.number));
         }
         if self.opts.json {
+            let report = crate::compat::with_old_keys(report);
             crate::platform::print_line(format_args!("{report}"));
         } else {
-            crate::platform::print_line(describe_report(n, lane.number, &report));
+            crate::platform::print_line(describe_report(n, worker.number, &report));
         }
         Ok(())
     }
 
     /// Start a usage check ([`check_usage_on`]) on a thread of its own, so the pool's ticks
-    /// (lanes, stops, Ctrl-C) go on while it runs, unless one is running or started in the last
+    /// (workers, stops, Ctrl-C) go on while it runs, unless one is running or started in the last
     /// minute (a backstop for a check that couldn't even be recorded).
     fn start_usage_check(&mut self) {
         let recent = self
@@ -733,7 +736,7 @@ impl Pool<'_> {
         }
     }
 
-    /// Nothing to start and no lane busy: the time for the daily triage, as for `--every`.
+    /// Nothing to start and no worker busy: the time for the daily triage, as for `--every`.
     fn idle(&mut self) -> Result<()> {
         if let Some(waiting) = jono::waiting(self.home, self.name)? {
             progress(&format!("nothing is ready: {waiting}"));
@@ -751,7 +754,7 @@ impl Pool<'_> {
             }
             Ok(None) => {}
             Err(err) if super::is_fatal(&err) => return Err(err),
-            // Tagged, so a reader of the pool's lines can tell it from a lane's error.
+            // Tagged, so a reader of the pool's lines can tell it from a worker's error.
             Err(err) if self.opts.json => {
                 crate::platform::print_line(
                     json!({ "outcome": "triage", "error": format!("{err:#}") }),
@@ -767,17 +770,17 @@ impl Pool<'_> {
         Ok(())
     }
 
-    /// Stop every lane's run at once and wait for it to end.
+    /// Stop every worker's run at once and wait for it to end.
     fn stop_all(&mut self) {
-        for lane in self.lanes.values_mut() {
-            lane.tell("stop now");
+        for worker in self.workers.values_mut() {
+            worker.tell("stop now");
         }
         self.stop_planners();
         stop_children(
-            self.lanes.values_mut().map(|lane| &mut lane.child),
+            self.workers.values_mut().map(|worker| &mut worker.child),
             STOP_GRACE,
         );
-        self.lanes.clear();
+        self.workers.clear();
     }
 
     fn say_error(&self, err: &anyhow::Error) {
@@ -944,36 +947,42 @@ fn end_overdue(
     overdue
 }
 
-/// Record each step lane `n`'s run started after the last one read, in order, as the lane's
+/// Record each step worker `n`'s run started after the last one read, in order, as the worker's
 /// stage and step.
-fn follow_lane(home: &Home, repo: &str, n: u32, lane: &mut Lane, events: &[Event]) -> Result<()> {
+fn follow_worker(
+    home: &Home,
+    repo: &str,
+    n: u32,
+    worker: &mut Worker,
+    events: &[Event],
+) -> Result<()> {
     let steps: Vec<&Event> = events
         .iter()
         .filter(|e| {
-            e.seq > lane.seen_seq
+            e.seq > worker.seen_seq
                 && e.kind == EV_STEP
                 && e.data["repo"] == repo
-                && e.data["number"] == lane.number
+                && e.data["number"] == worker.number
         })
         .collect();
     for step in steps {
-        lane.seen_seq = step.seq;
+        worker.seen_seq = step.seq;
         let role = step.data["role"].as_str().unwrap_or("unknown").to_string();
         let stage = stage_of(&role).to_string();
-        if lane.stage != stage || lane.step.as_deref() != Some(role.as_str()) {
-            record_lane(home, repo, n, lane.number, &stage, Some(&role))?;
-            lane.stage = stage;
-            lane.step = Some(role);
+        if worker.stage != stage || worker.step.as_deref() != Some(role.as_str()) {
+            record_worker(home, repo, n, worker.number, &stage, Some(&role))?;
+            worker.stage = stage;
+            worker.step = Some(role);
         }
     }
     Ok(())
 }
 
-/// With every lane busy, the items of the runnable `queue` to start planning, so that the first
-/// `target` items a lane that frees could take, in queue order, have a plan ready or on its way.
-/// One that would still wait whichever one lane ends (two `running` lanes block it: an overlap
-/// or a failed plan) isn't counted among them; one that a single lane blocks
-/// counts, though another lane may end first and plan its next item then. A look scans at most
+/// With every worker busy, the items of the runnable `queue` to start planning, so that the first
+/// `target` items a worker that frees could take, in queue order, have a plan ready or on its way.
+/// One that would still wait whichever one worker ends (two `running` workers block it: an overlap
+/// or a failed plan) isn't counted among them; one that a single worker blocks
+/// counts, though another worker may end first and plan its next item then. A look scans at most
 /// twice `target` items, so items that wait on each other never get the whole queue planned, and at
 /// most `target` plans run at once, counting the `in_flight` ones.
 fn plan_ahead(
@@ -1002,7 +1011,7 @@ fn plan_ahead(
             Some(plan) => {
                 let blocking = running
                     .iter()
-                    .filter(|lane| blocked_by(plan, &[lane]).is_some())
+                    .filter(|worker| blocked_by(plan, &[worker]).is_some())
                     .count();
                 if blocking < 2 {
                     covered += 1;
@@ -1155,17 +1164,17 @@ fn current_plans(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan
         .collect()
 }
 
-/// The running lanes' plans, by item, each widened by the files its change has touched: every
+/// The running workers' plans, by item, each widened by the files its change has touched: every
 /// path the plan doesn't already cover that a `run.changed` of its item since `begun` (the
-/// lane's start) names, or the latest one from before it, since a resumed item keeps its branch
-/// and its earlier rounds' files. A round records `run.changed` once its checks pass, so a lane
+/// worker's start) names, or the latest one from before it, since a resumed item keeps its branch
+/// and its earlier rounds' files. A round records `run.changed` once its checks pass, so a worker
 /// holds the files of its latest checked round; landing's merge and checks stay the backstop.
-/// So a plan that guessed too few files still keeps out an item that would edit one its lane
+/// So a plan that guessed too few files still keeps out an item that would edit one its worker
 /// edits. A failed plan is left as it is: it overlaps everything anyway.
-fn lanes_now<'p>(
+fn workers_now<'p>(
     events: &[Event],
     repo: &str,
-    lanes: impl Iterator<Item = (u64, &'p Plan)>,
+    workers: impl Iterator<Item = (u64, &'p Plan)>,
 ) -> BTreeMap<u64, Plan> {
     // One pass over the log: each item's `run.changed` events, in order.
     let mut changed: BTreeMap<u64, Vec<&Event>> = BTreeMap::new();
@@ -1177,7 +1186,7 @@ fn lanes_now<'p>(
             changed.entry(number).or_default().push(e);
         }
     }
-    lanes
+    workers
         .map(|(begun, plan)| {
             let mut plan = plan.clone();
             if plan.source != "failed" {
@@ -1200,11 +1209,11 @@ fn lanes_now<'p>(
         .collect()
 }
 
-/// The waiting items' plans, each widened as [`lanes_now`] widens a lane's by its item's latest
+/// The waiting items' plans, each widened as [`workers_now`] widens a worker's by its item's latest
 /// `run.changed`: an item an earlier run left active resumes on its branch, whose files it then
 /// edits beside whatever its plan names.
 fn waiting_now(events: &[Event], repo: &str, plans: &BTreeMap<u64, Plan>) -> BTreeMap<u64, Plan> {
-    lanes_now(events, repo, plans.values().map(|plan| (u64::MAX, plan)))
+    workers_now(events, repo, plans.values().map(|plan| (u64::MAX, plan)))
 }
 
 /// Judge each plan's `high_risk` again by main's `.paja/high-risk` now, since one made before
@@ -1234,28 +1243,28 @@ fn failed_of(plans: &BTreeMap<u64, (u64, Plan)>, to: u64) -> BTreeSet<u64> {
         .collect()
 }
 
-/// The files lane `n`'s change touched, by its latest `run.changed`, that its plan didn't name:
+/// The files worker `n`'s change touched, by its latest `run.changed`, that its plan didn't name:
 /// the `pool.drift` to record, if any. A failed plan named nothing to drift from.
-fn drift(events: &[Event], repo: &str, n: u32, lane: &Lane) -> Option<Value> {
-    if lane.plan.source == "failed" {
+fn drift(events: &[Event], repo: &str, n: u32, worker: &Worker) -> Option<Value> {
+    if worker.plan.source == "failed" {
         return None;
     }
     let changed = events.iter().rev().find(|e| {
-        e.seq > lane.started_seq
+        e.seq > worker.started_seq
             && e.kind == EV_CHANGED
             && e.data["repo"] == repo
-            && e.data["number"] == lane.number
+            && e.data["number"] == worker.number
     })?;
     let outside: Vec<&str> = changed.data["paths"]
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
-        .filter(|path| !lane.plan.paths.iter().any(|p| overlap(p, path)))
+        .filter(|path| !worker.plan.paths.iter().any(|p| overlap(p, path)))
         .collect();
     (!outside.is_empty()).then(|| {
         json!({
-            "repo": repo, "number": lane.number, "lane": n, "outside": outside,
-            "admitted": lane.plan.paths,
+            "repo": repo, "number": worker.number, "worker": n, "outside": outside,
+            "admitted": worker.plan.paths,
         })
     })
 }
@@ -1302,20 +1311,20 @@ fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> 
     Ok(child)
 }
 
-/// Start lane `lane`'s run of item `number`: `paja --json run --item <number>` in the checkout,
+/// Start worker `worker`'s run of item `number`: `paja --json run --item <number>` in the checkout,
 /// which skips the sync the pool did and reads `stop` lines on stdin. Its progress lines are
-/// passed on to stderr with the lane in front; its report comes back on the channel.
+/// passed on to stderr with the worker in front; its report comes back on the channel.
 fn spawn(
     repo: &Path,
     backend: &crate::sandbox::Choice,
-    lane: u32,
+    worker: u32,
     number: u64,
 ) -> Result<(Child, Option<ChildStdin>, mpsc::Receiver<String>)> {
-    let exe = std::env::current_exe().context("finding the paja program to start a lane with")?;
+    let exe = std::env::current_exe().context("finding the paja program to start a worker with")?;
     let mut cmd = crate::platform::command(exe);
     crate::sandbox::pass_to(backend, &mut cmd);
     let mut child = cmd
-        .args(["--json", "run", "--yes", "--stop-on-stdin", "--lane"])
+        .args(["--json", "run", "--yes", "--stop-on-stdin", "--worker"])
         .arg("--item")
         .arg(number.to_string())
         .arg("--repo")
@@ -1325,7 +1334,7 @@ fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("starting lane {lane}'s `paja run --item {number}`"))?;
+        .with_context(|| format!("starting worker {worker}'s `paja run --item {number}`"))?;
     let stdin = child.stdin.take();
     if let Some(stderr) = child.stderr.take() {
         std::thread::spawn(move || {
@@ -1333,7 +1342,7 @@ fn spawn(
                 let Ok(line) = line else { break };
                 // Not `eprintln!`: on a closed stderr it panics, this thread stops reading,
                 // and the child blocks once its stderr pipe is full.
-                let _ = writeln!(std::io::stderr(), "lane {lane} #{number}: {line}");
+                let _ = writeln!(std::io::stderr(), "worker {worker} #{number}: {line}");
             }
         });
     }
@@ -1360,14 +1369,14 @@ fn stage_of(role: &str) -> &'static str {
     }
 }
 
-fn describe_report(lane: u32, number: u64, report: &Value) -> String {
+fn describe_report(worker: u32, number: u64, report: &Value) -> String {
     if let Some(error) = report["error"].as_str() {
-        return format!("lane {lane}: #{number} error: {error}");
+        return format!("worker {worker}: #{number} error: {error}");
     }
     let outcome = report["outcome"].as_str().unwrap_or("finished");
     match report["pr"].as_str() {
-        Some(pr) => format!("lane {lane}: #{number} {outcome} ({pr})"),
-        None => format!("lane {lane}: #{number} {outcome}"),
+        Some(pr) => format!("worker {worker}: #{number} {outcome} ({pr})"),
+        None => format!("worker {worker}: #{number} {outcome}"),
     }
 }
 
@@ -1376,22 +1385,28 @@ fn record(home: &Home, kind: &str, data: Value) -> Result<Event> {
     home.events().append(&lock, kind, data)
 }
 
-fn record_lane_data(repo: &str, lane: u32, number: u64, stage: &str, step: Option<&str>) -> Value {
-    json!({ "repo": repo, "lane": lane, "number": number, "stage": stage, "step": step })
+fn record_worker_data(
+    repo: &str,
+    worker: u32,
+    number: u64,
+    stage: &str,
+    step: Option<&str>,
+) -> Value {
+    json!({ "repo": repo, "worker": worker, "number": number, "stage": stage, "step": step })
 }
 
-fn record_lane(
+fn record_worker(
     home: &Home,
     repo: &str,
-    lane: u32,
+    worker: u32,
     number: u64,
     stage: &str,
     step: Option<&str>,
 ) -> Result<Event> {
     record(
         home,
-        EV_POOL_LANE,
-        record_lane_data(repo, lane, number, stage, step),
+        EV_POOL_WORKER,
+        record_worker_data(repo, worker, number, stage, step),
     )
 }
 
@@ -1407,43 +1422,43 @@ fn tampered(events: &[Event], key: &str) -> bool {
         .is_some_and(|e| e.kind == crate::ahjo::EV_TAMPERED)
 }
 
-/// The lane count `repo`'s pool keeps: its latest `pool.lanes`, or None when none was set.
-fn target_lanes(events: &[Event], repo: &str) -> Option<u32> {
+/// The worker count `repo`'s pool keeps: its latest `pool.workers`, or None when none was set.
+fn target_workers(events: &[Event], repo: &str) -> Option<u32> {
     events
         .iter()
         .rev()
-        .find(|e| e.kind == EV_POOL_LANES && e.data["repo"] == repo)
-        .and_then(|e| e.data["lanes"].as_u64())
+        .find(|e| e.kind == EV_POOL_WORKERS && e.data["repo"] == repo)
+        .and_then(|e| e.data["workers"].as_u64())
         .map(|n| n as u32)
 }
 
-/// What `paja pool lanes` reports.
+/// What `paja pool workers` reports.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Lanes {
+pub struct Workers {
     pub repo: String,
-    /// The lane count the pool keeps; None when none was ever set.
-    pub lanes: Option<u32>,
+    /// The worker count the pool keeps; None when none was ever set.
+    pub workers: Option<u32>,
     /// Whether a pool of `repo` is running now.
     pub running: bool,
 }
 
-/// Set the lane count of `repo`'s pool to `lanes`, or with None show it. A running pool reads
-/// it on its next tick: more lanes start then; fewer let the running items finish and start no
-/// new ones until the busy lanes are under the count. Without a running pool, it is the count
+/// Set the worker count of `repo`'s pool to `workers`, or with None show it. A running pool reads
+/// it on its next tick: more workers start then; fewer let the running items finish and start no
+/// new ones until the busy workers are under the count. Without a running pool, it is the count
 /// the next pool's `--workers` replaces.
-pub fn lanes(home: &Home, repo: &str, lanes: Option<u32>) -> Result<Lanes> {
-    if let Some(n) = lanes {
-        if n > MAX_LANES {
+pub fn workers(home: &Home, repo: &str, workers: Option<u32>) -> Result<Workers> {
+    if let Some(n) = workers {
+        if n > MAX_WORKERS {
             bail!(
-                "a pool runs 0 to {MAX_LANES} lanes; 0 lets the busy lanes finish and starts none"
+                "a pool runs 0 to {MAX_WORKERS} workers; 0 lets the busy workers finish and starts none"
             );
         }
-        record(home, EV_POOL_LANES, json!({ "repo": repo, "lanes": n }))?;
+        record(home, EV_POOL_WORKERS, json!({ "repo": repo, "workers": n }))?;
     }
     let events = home.events().read_all()?;
-    Ok(Lanes {
+    Ok(Workers {
         repo: repo.to_string(),
-        lanes: target_lanes(&events, repo),
+        workers: target_workers(&events, repo),
         running: pool_running(home, repo)?,
     })
 }
@@ -1461,15 +1476,15 @@ pub struct PoolStatus {
     pub repo: String,
     /// `running` or `stopped`.
     pub state: String,
-    /// The lane count the pool keeps: the latest set with `paja pool lanes`, or 1 for a
+    /// The worker count the pool keeps: the latest set with `paja pool workers`, or 1 for a
     /// repository that never recorded one.
     pub target: u32,
-    /// How many lanes are working on an item.
+    /// How many workers are working on an item.
     pub busy: usize,
-    pub lanes: Vec<LaneStatus>,
-    /// The items on a lane.
+    pub workers: Vec<WorkerStatus>,
+    /// The items on a worker.
     pub admitted: Vec<u64>,
-    /// The queued items not on a lane, with why, then the items set `waiting`, with what they
+    /// The queued items not on a worker, with why, then the items set `waiting`, with what they
     /// wait for.
     pub waiting: Vec<WaitingItem>,
     /// The latest landings of the repository, newest first.
@@ -1480,28 +1495,28 @@ pub struct PoolStatus {
     /// dollars (Claude Code's estimate).
     pub spent_usd: f64,
     /// What those rounds used in tokens: input, output and cache, as `paja usage` counts them.
-    /// Both figures also count what the busy lanes' agents spent so far in rounds not recorded
+    /// Both figures also count what the busy workers' agents spent so far in rounds not recorded
     /// yet.
     pub tokens: u64,
     /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
     /// or resumed ones, whose cost is known once their round is recorded.
     pub uncosted_tokens: u64,
-    /// The latest items that left a lane, newest first.
-    pub out: Vec<LaneExit>,
+    /// The latest items that left a worker, newest first.
+    pub out: Vec<WorkerExit>,
     /// How many items landed since the running pool started.
     pub landed_since_start: usize,
     /// How many items of the repository landed in the last 24 hours, running or not.
     pub landed_last_day: usize,
-    /// How many items left a lane since the running pool started without landing and without
+    /// How many items left a worker since the running pool started without landing and without
     /// being held: failed, or closed.
     pub retired_since_start: usize,
     /// How many open items are held, escalated and waiting on the person's answer.
     pub held: usize,
-    /// How many waiting items are ready and wait only for a free lane.
+    /// How many waiting items are ready and wait only for a free worker.
     pub ready: usize,
-    /// The item whose lane holds the repository's turn to land, if one does.
+    /// The item whose worker holds the repository's turn to land, if one does.
     pub landing: Option<u64>,
-    /// The merging queue: items whose lanes wait for that turn, longest waiting first.
+    /// The merging queue: items whose workers wait for that turn, longest waiting first.
     pub merging: Vec<u64>,
     /// Ahjo: the repository's environments Paja made (work, plan and triage), oldest first.
     pub envs: Vec<PoolEnv>,
@@ -1510,7 +1525,7 @@ pub struct PoolStatus {
     pub paused: Option<PoolPause>,
 }
 
-/// A usage window holds a pool back: no lane or planner starts until `until_ms`.
+/// A usage window holds a pool back: no worker or planner starts until `until_ms`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct PoolPause {
     /// When the window resets, in milliseconds since the Unix epoch.
@@ -1559,32 +1574,31 @@ fn check_usage_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<su
 }
 
 /// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
-/// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
-/// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
+/// [`super::usage_pause_why`]), or a worker's run that found a window used up to its share and so
+/// started nothing. The worker's hold lasts until its window resets, unless a later worker of the
 /// repository ended otherwise, or the person changed the session or weekly limit, or a usage
-/// check found no window over its share, since that lane started. Like a recorded hold, it holds back an item left active too.
+/// check found no window over its share, since that worker started. Like a recorded hold, it holds back an item left active too.
 pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
     if let Some(pause) = super::usage_pause_why(events, now_ms) {
         return Some(pause);
     }
     let changed = crate::settings::limits_changed_at(events);
-    let last = events
-        .iter()
-        .rev()
-        .find(|e| e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["stage"] == "done")?;
+    let last = events.iter().rev().find(|e| {
+        e.kind == EV_POOL_WORKER && e.data["repo"] == repo && e.data["stage"] == "done"
+    })?;
     if last.data["outcome"] != "paused" {
         return None;
     }
-    // The lane's run read the settings once it started, so a change since its `starting` event
+    // The worker's run read the settings once it started, so a change since its `starting` event
     // may not be the one it judged by: that change releases the hold too.
     let started = events
         .iter()
         .rev()
         .filter(|e| e.seq < last.seq)
         .find(|e| {
-            e.kind == EV_POOL_LANE
+            e.kind == EV_POOL_WORKER
                 && e.data["repo"] == repo
-                && e.data["lane"] == last.data["lane"]
+                && e.data["worker"] == last.data["worker"]
                 && e.data["number"] == last.data["number"]
                 && e.data["stage"] == "starting"
         })
@@ -1649,17 +1663,17 @@ fn repo_envs(envs: impl IntoIterator<Item = crate::ahjo::Env>, repo: &str) -> Ve
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct LaneStatus {
-    pub lane: u32,
+pub struct WorkerStatus {
+    pub worker: u32,
     pub number: u64,
     pub title: String,
     /// `starting`, `build`, `checks`, `review` or `land`.
     pub stage: String,
     /// The run's step (`build`, `fix`, `checks`, `review`, `ci`, `land`, ...), once one started.
     pub step: Option<String>,
-    /// When the lane entered this stage and step, in milliseconds since the Unix epoch.
+    /// When the worker entered this stage and step, in milliseconds since the Unix epoch.
     pub since_ms: u64,
-    /// What the item's finished rounds on this lane spent, in US dollars (Claude Code's
+    /// What the item's finished rounds on this worker spent, in US dollars (Claude Code's
     /// estimate).
     pub spent_usd: f64,
     /// What those rounds used in tokens (input, output and cache). Both figures also count what
@@ -1668,7 +1682,7 @@ pub struct LaneStatus {
     /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
     /// or resumed ones, whose cost is known once their round is recorded.
     pub uncosted_tokens: u64,
-    /// The files the lane holds: the ones it was admitted for, from its `pool.admitted`, and any
+    /// The files the worker holds: the ones it was admitted for, from its `pool.admitted`, and any
     /// other its checked rounds have touched (`run.changed`), sorted.
     pub paths: Vec<String>,
     /// The item's main folder: the longest directory its `paths` share, else the first path's top
@@ -1676,7 +1690,7 @@ pub struct LaneStatus {
     pub area: String,
     /// The review round the item is in, 1 up to the most rounds a change gets.
     pub round: u32,
-    /// When the lane took the item, in milliseconds since the Unix epoch.
+    /// When the worker took the item, in milliseconds since the Unix epoch.
     pub admitted_ms: u64,
     /// For an item in `review`: one entry per reviewer of the round, `pending`, `pass` or
     /// `block`.
@@ -1691,18 +1705,18 @@ pub struct WaitingItem {
     /// Whether it waits outside the factory: set `waiting`, here or from another machine (its
     /// issue has the waiting label). Paja Desk lists these apart from the queue.
     pub outside: bool,
-    /// Whether nothing holds it back but a busy pool (`why` is `no free lane`).
+    /// Whether nothing holds it back but a busy pool (`why` is `no free worker`).
     pub ready: bool,
     /// The files it holds once it has a plan: the ones its plan names, and those of its latest
     /// `run.changed` from an earlier run whose branch it will resume on, sorted.
     pub paths: Vec<String>,
-    /// The item's main folder, as [`LaneStatus::area`].
+    /// The item's main folder, as [`WorkerStatus::area`].
     pub area: String,
 }
 
-/// An item that left a lane.
+/// An item that left a worker.
 #[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct LaneExit {
+pub struct WorkerExit {
     pub number: u64,
     pub title: String,
     /// `landed`, `held` (escalated), `failed`, or `retired` (closed without landing).
@@ -1775,7 +1789,7 @@ fn round_tokens(event: &Event) -> u64 {
 }
 
 /// The review round an item's events say it is in, capped at the rounds a change gets.
-fn lane_round(mine: &[&Event]) -> u32 {
+fn worker_round(mine: &[&Event]) -> u32 {
     let mut round = 1;
     for e in mine {
         let n = e.data["round"].as_u64().unwrap_or(0) as u32;
@@ -1792,7 +1806,7 @@ fn lane_round(mine: &[&Event]) -> u32 {
 }
 
 /// Where each reviewer of the round in progress stands, from the item's events in order.
-fn lane_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
+fn worker_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
     let mut reviews: Vec<String> = Vec::new();
     for e in mine {
         match e.kind.as_str() {
@@ -1833,21 +1847,21 @@ fn lane_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
 /// as ready.
 pub(super) const NO_POOL: &str = "no pool is running";
 
-/// Why a queued item isn't in a lane, which [`WaitingItem::why`] says in words.
+/// Why a queued item isn't in a worker, which [`WaitingItem::why`] says in words.
 enum Why {
     /// It waits on these other items.
     WaitsOn(Vec<u64>),
     NoPool,
-    /// Another runner holds it on GitHub, under this runner id.
+    /// Another factory holds it on GitHub, under this factory id.
     HeldBy(String),
-    /// Its files overlap this lane's item's, for this reason.
+    /// Its files overlap this worker's item's, for this reason.
     Overlaps(u64, String),
     Planning,
-    /// Its last lane ended on this error (none in logs of older releases); it waits for the next
+    /// Its last worker ended on this error (none in logs of older releases); it waits for the next
     /// timed sync or a new pool run.
-    LaneErrored(Option<String>),
+    WorkerErrored(Option<String>),
     /// Nothing but a busy pool: it is ready.
-    NoFreeLane,
+    NoFreeWorker,
     /// The pool starts nothing until a usage window resets at this time.
     Paused(u64),
 }
@@ -1859,17 +1873,17 @@ impl std::fmt::Display for Why {
                 let on: Vec<String> = on.iter().map(|n| format!("#{n}")).collect();
                 write!(f, "waits on {}", on.join(", "))
             }
-            Why::HeldBy(runner) if runner == jono::WAITING_HOLDER => {
+            Why::HeldBy(factory) if factory == jono::WAITING_HOLDER => {
                 write!(
                     f,
                     "set waiting from another machine (its issue has the waiting label)"
                 )
             }
-            Why::HeldBy(runner) => write!(f, "claimed by runner {runner} on GitHub"),
+            Why::HeldBy(factory) => write!(f, "claimed by factory {factory} on GitHub"),
             Why::NoPool => f.write_str(NO_POOL),
             Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
             Why::Planning => f.write_str("planning which files it touches"),
-            Why::LaneErrored(error) => {
+            Why::WorkerErrored(error) => {
                 match error {
                     Some(error) => {
                         write!(f, "its last run failed: {}. ", error.trim_end_matches('.'))?
@@ -1884,7 +1898,7 @@ impl std::fmt::Display for Why {
                      to try it again now; otherwise it is tried again at the next timed sync",
                 )
             }
-            Why::NoFreeLane => f.write_str("no free lane"),
+            Why::NoFreeWorker => f.write_str("no free worker"),
             Why::Paused(until) => write!(
                 f,
                 "paused until a usage window resets at {}",
@@ -1911,30 +1925,30 @@ pub fn status(home: &Home, repo: &str) -> Result<PoolStatus> {
     Ok(status)
 }
 
-/// Which of `lanes` holds the repository's turn to land, and which wait for it, longest first.
-/// A lane's latest `run.merging`, `run.landing`, `run.round` or `run.landed` since its item
+/// Which of `workers` holds the repository's turn to land, and which wait for it, longest first.
+/// A worker's latest `run.merging`, `run.landing`, `run.round` or `run.landed` since its item
 /// started says: a round or a landing after the turn ends it.
 fn land_turns(
     events: &[Event],
     repo: &str,
-    lanes: &[LaneStatus],
+    workers: &[WorkerStatus],
     begun: &[u64],
 ) -> (Option<u64>, Vec<u64>) {
     let mut landing = None;
     let mut merging: Vec<(u64, u64)> = Vec::new();
-    for (lane, begun) in lanes.iter().zip(begun) {
+    for (worker, begun) in workers.iter().zip(begun) {
         let latest = events
             .iter()
             .rev()
             .take_while(|e| e.seq > *begun)
             .find(|e| {
                 e.data["repo"] == repo
-                    && e.data["number"] == lane.number
+                    && e.data["number"] == worker.number
                     && [EV_MERGING, EV_LANDING, EV_ROUND, EV_LANDED].contains(&turn_kind(e))
             });
         match latest {
-            Some(e) if turn_kind(e) == EV_LANDING => landing = Some(lane.number),
-            Some(e) if turn_kind(e) == EV_MERGING => merging.push((e.seq, lane.number)),
+            Some(e) if turn_kind(e) == EV_LANDING => landing = Some(worker.number),
+            Some(e) if turn_kind(e) == EV_MERGING => merging.push((e.seq, worker.number)),
             _ => {}
         }
     }
@@ -1942,11 +1956,15 @@ fn land_turns(
     (landing, merging.into_iter().map(|(_, n)| n).collect())
 }
 
-/// The items that left a lane of `repo`, newest first, each with the seq of the event that
-/// freed the lane. A lane's `done` says how its run ended: `landed`, `escalated` (held), or
+/// The items that left a worker of `repo`, newest first, each with the seq of the event that
+/// freed the worker. A worker's `done` says how its run ended: `landed`, `escalated` (held), or
 /// `error` (failed); any other end of a run that left the item closed is `retired`. An item
 /// that went back to the queue (stopped, usage limit) did not leave.
-fn lane_exits(events: &[Event], repo: &str, title: &dyn Fn(u64) -> String) -> Vec<(u64, LaneExit)> {
+fn worker_exits(
+    events: &[Event],
+    repo: &str,
+    title: &dyn Fn(u64) -> String,
+) -> Vec<(u64, WorkerExit)> {
     let mut closed: BTreeSet<u64> = BTreeSet::new();
     let mut exits = Vec::new();
     for e in events.iter().filter(|e| e.data["repo"] == repo) {
@@ -1960,7 +1978,7 @@ fn lane_exits(events: &[Event], repo: &str, title: &dyn Fn(u64) -> String) -> Ve
             jono::EV_REOPENED => {
                 closed.remove(&number);
             }
-            EV_POOL_LANE if e.data["stage"] == "done" => {
+            EV_POOL_WORKER if e.data["stage"] == "done" => {
                 let outcome = match e.data["outcome"].as_str() {
                     Some("landed") => "landed",
                     Some("escalated") => "held",
@@ -1970,7 +1988,7 @@ fn lane_exits(events: &[Event], repo: &str, title: &dyn Fn(u64) -> String) -> Ve
                 };
                 exits.push((
                     e.seq,
-                    LaneExit {
+                    WorkerExit {
                         number,
                         title: title(number),
                         outcome: outcome.to_string(),
@@ -2012,23 +2030,23 @@ pub fn from_events(
             .any(|e| e.kind == EV_POOL_STOPPED)
     });
     let running = running && started.is_some() && !stopped_after;
-    // Each lane's latest change, and the seq that started its item, since the pool started.
-    let mut lanes: BTreeMap<u32, (&Event, u64)> = BTreeMap::new();
+    // Each worker's latest change, and the seq that started its item, since the pool started.
+    let mut workers: BTreeMap<u32, (&Event, u64)> = BTreeMap::new();
     if let (true, Some(start)) = (running, started) {
         for event in events[start..]
             .iter()
             .filter(mine)
-            .filter(|e| e.kind == EV_POOL_LANE)
+            .filter(|e| e.kind == EV_POOL_WORKER)
         {
-            let Some(lane) = event.data["lane"].as_u64() else {
+            let Some(worker) = event.data["worker"].as_u64() else {
                 continue;
             };
             let begun = if event.data["stage"] == "starting" {
                 event.seq
             } else {
-                lanes.get(&(lane as u32)).map_or(event.seq, |(_, s)| *s)
+                workers.get(&(worker as u32)).map_or(event.seq, |(_, s)| *s)
             };
-            lanes.insert(lane as u32, (event, begun));
+            workers.insert(worker as u32, (event, begun));
         }
     }
     let title = |number: u64| {
@@ -2038,11 +2056,11 @@ pub fn from_events(
             .map(|item| item.title.clone())
             .unwrap_or_default()
     };
-    type Lane = (LaneStatus, Option<Plan>, super::LiveSpend);
-    let (lanes, begun): (Vec<Lane>, Vec<u64>) = lanes
+    type Worker = (WorkerStatus, Option<Plan>, super::LiveSpend);
+    let (workers, begun): (Vec<Worker>, Vec<u64>) = workers
         .into_iter()
         .filter(|(_, (event, _))| event.data["stage"] != "done")
-        .filter_map(|(lane, (event, begun))| {
+        .filter_map(|(worker, (event, begun))| {
             let number = event.data["number"].as_u64()?;
             let rounds = || {
                 events.iter().filter(|e| {
@@ -2087,18 +2105,18 @@ pub fn from_events(
             let stage = event.data["stage"].as_str().unwrap_or_default().to_string();
             let high_risk = plan.as_ref().is_some_and(|p| p.high_risk);
             let paths = plan.as_ref().map(|p| p.paths.clone()).unwrap_or_default();
-            let lane = LaneStatus {
+            let worker = WorkerStatus {
                 tokens,
                 uncosted_tokens: live.uncosted_tokens,
                 area: area(&paths),
-                round: lane_round(&mine),
+                round: worker_round(&mine),
                 admitted_ms,
                 reviews: if stage == "review" {
-                    lane_reviews(&mine, high_risk)
+                    worker_reviews(&mine, high_risk)
                 } else {
                     Vec::new()
                 },
-                lane,
+                worker,
                 number,
                 title: title(number),
                 stage,
@@ -2107,11 +2125,11 @@ pub fn from_events(
                 spent_usd,
                 paths,
             };
-            Some(((lane, plan, live), begun))
+            Some(((worker, plan, live), begun))
         })
         .unzip();
-    // The busy lanes' rounds under way, which the pool's figures count too.
-    let live = lanes
+    // The busy workers' rounds under way, which the pool's figures count too.
+    let live = workers
         .iter()
         .fold(super::LiveSpend::default(), |mut sum, (_, _, live)| {
             sum.tokens += live.tokens;
@@ -2119,29 +2137,29 @@ pub fn from_events(
             sum.uncosted_tokens += live.uncosted_tokens;
             sum
         });
-    let (mut lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes
+    let (mut workers, worker_plans): (Vec<WorkerStatus>, Vec<Option<Plan>>) = workers
         .into_iter()
-        .map(|(lane, plan, _)| (lane, plan))
+        .map(|(worker, plan, _)| (worker, plan))
         .unzip();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
-    // As a pool admits them: each lane with the files its checked rounds have touched.
-    let lane_plans = lanes_now(
+    // As a pool admits them: each worker with the files its checked rounds have touched.
+    let worker_plans = workers_now(
         events,
         repo,
         begun
             .iter()
-            .zip(&lane_plans)
+            .zip(&worker_plans)
             .filter_map(|(begun, plan)| plan.as_ref().map(|plan| (*begun, plan))),
     );
-    // A lane shows those files too, so an item it keeps off one can be seen to overlap it.
-    for lane in &mut lanes {
-        if let Some(plan) = lane_plans.get(&lane.number) {
-            lane.paths.clone_from(&plan.paths);
-            lane.paths.sort();
-            lane.area = area(&lane.paths);
+    // A worker shows those files too, so an item it keeps off one can be seen to overlap it.
+    for worker in &mut workers {
+        if let Some(plan) = worker_plans.get(&worker.number) {
+            worker.paths.clone_from(&plan.paths);
+            worker.paths.sort();
+            worker.area = area(&worker.paths);
         }
     }
-    let lane_plans: Vec<&Plan> = lane_plans.values().collect();
+    let worker_plans: Vec<&Plan> = worker_plans.values().collect();
     let mut plans = current_plans(events, repo, since);
     // Judged by main's `.paja/high-risk` as the pool last read it.
     if let Some(high_risk) = &high_risk_read(events, repo) {
@@ -2160,7 +2178,7 @@ pub fn from_events(
             })
             .is_some_and(|e| e.kind == EV_POOL_PLANNING)
     };
-    // The item's latest lane since the pool started ended on an error: it waits for the next
+    // The item's latest worker since the pool started ended on an error: it waits for the next
     // timed sync, as `--every` waits after a failed pass.
     // `Some(error)` when it did, the error `None` in logs of older releases.
     let errored = |number: u64| {
@@ -2169,34 +2187,34 @@ pub fn from_events(
             .rev()
             .take_while(|e| e.seq > since)
             .find(|e| {
-                e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["number"] == number
+                e.kind == EV_POOL_WORKER && e.data["repo"] == repo && e.data["number"] == number
             })
             .filter(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
             .map(|e| e.data["error"].as_str().map(str::to_string))
     };
-    let admitted: Vec<u64> = lanes.iter().map(|lane| lane.number).collect();
+    let admitted: Vec<u64> = workers.iter().map(|worker| worker.number).collect();
     let paused = pause_why(events, repo, now_ms).map(|(until_ms, why)| PoolPause { until_ms, why });
-    let (landing, merging) = land_turns(events, repo, &lanes, &begun);
+    let (landing, merging) = land_turns(events, repo, &workers, &begun);
     let why_waiting = |item: &WorkItem| {
         if !item.waiting_on.is_empty() {
             Why::WaitsOn(item.waiting_on.clone())
-        } else if let Some(runner) = jono::held_by_other(events, item, jono::now_secs()) {
-            Why::HeldBy(runner.to_string())
+        } else if let Some(factory) = jono::held_by_other(events, item, jono::now_secs()) {
+            Why::HeldBy(factory.to_string())
         } else if !running {
             Why::NoPool
         } else if let Some(pause) = &paused {
             Why::Paused(pause.until_ms)
         } else if let Some((other, why)) = plans
             .get(&item.number)
-            .and_then(|plan| blocked_by(plan, &lane_plans))
+            .and_then(|plan| blocked_by(plan, &worker_plans))
         {
             Why::Overlaps(other, why)
         } else if planning(item.number) {
             Why::Planning
         } else if let Some(error) = errored(item.number) {
-            Why::LaneErrored(error)
+            Why::WorkerErrored(error)
         } else {
-            Why::NoFreeLane
+            Why::NoFreeWorker
         }
     };
     let queued: Vec<(&WorkItem, Why)> = items
@@ -2208,7 +2226,7 @@ pub fn from_events(
     // Ready: nothing holds it back but a busy pool.
     let ready = queued
         .iter()
-        .filter(|(_, why)| matches!(why, Why::NoFreeLane))
+        .filter(|(_, why)| matches!(why, Why::NoFreeWorker))
         .count();
     let waiting: Vec<WaitingItem> = queued
         .into_iter()
@@ -2222,14 +2240,14 @@ pub fn from_events(
                 number: item.number,
                 title: item.title.clone(),
                 why: why.to_string(),
-                outside: matches!(&why, Why::HeldBy(runner) if runner == jono::WAITING_HOLDER),
-                ready: matches!(why, Why::NoFreeLane),
+                outside: matches!(&why, Why::HeldBy(factory) if factory == jono::WAITING_HOLDER),
+                ready: matches!(why, Why::NoFreeWorker),
                 area: area(&paths),
                 paths,
             }
         })
         // Then the items set `waiting`: they wait on something outside the factory, not on a
-        // lane or the person.
+        // worker or the person.
         .chain(
             items
                 .iter()
@@ -2290,7 +2308,7 @@ pub fn from_events(
         .iter()
         .filter(|e| e.kind == EV_LANDED && e.data["repo"] == repo && e.ts_ms >= day_ago)
         .count();
-    let exits = lane_exits(events, repo, &title);
+    let exits = worker_exits(events, repo, &title);
     let retired_since_start = since.map_or(0, |since| {
         exits
             .iter()
@@ -2311,10 +2329,10 @@ pub fn from_events(
     PoolStatus {
         repo: repo.to_string(),
         state: if running { "running" } else { "stopped" }.to_string(),
-        target: target_lanes(events, repo).unwrap_or(1),
-        busy: lanes.len(),
+        target: target_workers(events, repo).unwrap_or(1),
+        busy: workers.len(),
         admitted,
-        lanes,
+        workers,
         waiting,
         landed,
         started_ms: since.map(|events| events[0].ts_ms),
@@ -2358,10 +2376,10 @@ pub fn describe_check(check: &super::UsageCheck) -> String {
     out.join("\n")
 }
 
-/// `paja pool status` as text: a line for the pool, a table of its lanes, then what waits and
+/// `paja pool status` as text: a line for the pool, a table of its workers, then what waits and
 /// what landed. `now_ms` is the clock the times in step are read against.
 pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
-    let target = format!("{} lanes", status.target);
+    let target = format!("{} workers", status.target);
     let mut out = vec![format!(
         "pool of {}: {}, {} busy of {target}",
         status.repo, status.state, status.busy
@@ -2386,27 +2404,31 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
             pause.why
         ));
     }
-    if !status.lanes.is_empty() {
-        out.push("lane  item    stage     step      in step  spent".to_string());
-        for lane in &status.lanes {
-            let secs = now_ms.saturating_sub(lane.since_ms) / 1000;
+    if !status.workers.is_empty() {
+        out.push("worker  item    stage     step      in step  spent".to_string());
+        for worker in &status.workers {
+            let secs = now_ms.saturating_sub(worker.since_ms) / 1000;
             out.push(format!(
                 "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}{}",
-                lane.lane,
-                format!("#{}", lane.number),
-                lane.stage,
-                lane.step.as_deref().unwrap_or("-"),
+                worker.worker,
+                format!("#{}", worker.number),
+                worker.stage,
+                worker.step.as_deref().unwrap_or("-"),
                 format!("{}m{:02}s", secs / 60, secs % 60),
-                lane.spent_usd,
-                open_cost(lane.uncosted_tokens)
+                worker.spent_usd,
+                open_cost(worker.uncosted_tokens)
             ));
         }
     }
-    for lane in status.lanes.iter().filter(|lane| !lane.paths.is_empty()) {
+    for worker in status
+        .workers
+        .iter()
+        .filter(|worker| !worker.paths.is_empty())
+    {
         out.push(format!(
-            "lane {} touches: {}",
-            lane.lane,
-            lane.paths.join(", ")
+            "worker {} touches: {}",
+            worker.worker,
+            worker.paths.join(", ")
         ));
     }
     if let Some(number) = status.landing {
@@ -2442,7 +2464,7 @@ mod tests {
     use std::process::Command;
 
     #[test]
-    fn a_busy_pool_plans_ahead_the_items_a_freed_lane_would_take_next() {
+    fn a_busy_pool_plans_ahead_the_items_a_freed_worker_would_take_next() {
         let plan = |number: u64, path: &str, source: &str| Plan {
             repo: "acme/app".into(),
             number,
@@ -2453,10 +2475,10 @@ mod tests {
             error: None,
         };
         let none = BTreeSet::new();
-        // Two busy lanes that no queued item overlaps.
+        // Two busy workers that no queued item overlaps.
         let (x, y) = (plan(3, "x.rs", "plan"), plan(4, "y.rs", "plan"));
         let busy = [&x, &y];
-        // An unplanned item ahead of planned ones is planned: a freed lane takes it first.
+        // An unplanned item ahead of planned ones is planned: a freed worker takes it first.
         let plans = BTreeMap::from([(8, plan(8, "b.rs", "plan")), (9, plan(9, "c.rs", "plan"))]);
         assert_eq!(plan_ahead(&[7, 8, 9], &plans, &busy, &none, 0, 2), [7]);
         // The first `target` items have plans: nothing more is planned.
@@ -2466,7 +2488,7 @@ mod tests {
         again.insert(7, plan(7, "", "failed"));
         let seven = BTreeSet::from([7]);
         assert!(plan_ahead(&[7, 8, 10], &again, &busy, &seven, 1, 2).is_empty());
-        // One lane: the lane that ends is the one an overlapping or failed plan waits on, so the
+        // One worker: the worker that ends is the one an overlapping or failed plan waits on, so the
         // next item is taken next whatever its plan, and nothing more is planned.
         let one = plan(5, "c.rs", "plan");
         let mut failed = plans.clone();
@@ -2475,26 +2497,26 @@ mod tests {
         assert!(plan_ahead(&[7, 10], &failed, &[&one], &none, 0, 1).is_empty());
         let lost = plan(5, "", "failed");
         assert!(plan_ahead(&[8, 10], &plans, &[&lost], &none, 0, 1).is_empty());
-        // Two lanes: a plan still blocked after either ends (it overlaps both, or failed) isn't
-        // one a freed lane takes next; one overlapping just one lane is.
+        // Two workers: a plan still blocked after either ends (it overlaps both, or failed) isn't
+        // one a freed worker takes next; one overlapping just one worker is.
         let two = plan(4, "b.rs", "plan");
         let mut waits = failed.clone();
         let mut on_both = plan(6, "b.rs", "plan");
         on_both.paths.push("c.rs".into());
         waits.insert(6, on_both);
-        let lanes = [&one, &two];
+        let workers = [&one, &two];
         assert_eq!(
-            plan_ahead(&[6, 7, 9, 10], &waits, &lanes, &none, 0, 2),
+            plan_ahead(&[6, 7, 9, 10], &waits, &workers, &none, 0, 2),
             [10]
         );
-        // A look scans at most twice the lanes: a queue of items that all wait is left alone.
+        // A look scans at most twice the workers: a queue of items that all wait is left alone.
         let mut stuck = BTreeMap::new();
         for n in 20..30 {
             stuck.insert(n, plan(n, "", "failed"));
         }
         let queue: Vec<u64> = (20..30).chain([40]).collect();
         assert!(plan_ahead(&queue, &stuck, &[&one, &two], &none, 0, 2).is_empty());
-        // No more plans at once than the pool has lanes.
+        // No more plans at once than the pool has workers.
         assert_eq!(plan_ahead(&[10, 11, 12], &plans, &busy, &none, 1, 2), [10]);
         assert!(plan_ahead(&[10, 11], &plans, &busy, &none, 2, 2).is_empty());
     }
@@ -2786,7 +2808,7 @@ mod tests {
     }
 
     #[test]
-    fn a_running_lane_holds_the_files_its_change_touched_beyond_its_plan() {
+    fn a_running_worker_holds_the_files_its_change_touched_beyond_its_plan() {
         let plan = |number: u64, paths: &[&str], source: &str| Plan {
             repo: "acme/app".into(),
             number,
@@ -2804,7 +2826,7 @@ mod tests {
             )
         };
         let events = [
-            // Before the lane started: an earlier run of the item, whose branch a resumed run
+            // Before the worker started: an earlier run of the item, whose branch a resumed run
             // keeps, so its latest is held too.
             changed(2, "acme/app", 5, &["older.rs"]),
             changed(3, "acme/app", 5, &["old.rs"]),
@@ -2814,33 +2836,33 @@ mod tests {
             changed(13, "acme/other", 5, &["x.rs"]),
             changed(14, "acme/app", 6, &["y.rs"]),
         ];
-        let lane = plan(5, &["src/a.rs"], "plan");
+        let worker = plan(5, &["src/a.rs"], "plan");
         let failed = plan(7, &[], "failed");
-        let now = lanes_now(
+        let now = workers_now(
             &events,
             "acme/app",
-            [(10, &lane), (10, &failed)].into_iter(),
+            [(10, &worker), (10, &failed)].into_iter(),
         );
         assert_eq!(
             now[&5].paths,
             ["src/a.rs", "old.rs", "src/b.rs", "src/c.rs"]
         );
         assert!(now[&7].paths.is_empty());
-        // So an item whose plan names a file the lane went on to edit waits for it, and one
+        // So an item whose plan names a file the worker went on to edit waits for it, and one
         // that touches none of them doesn't.
         let running: Vec<&Plan> = now.values().collect();
         assert!(blocked_by(&plan(8, &["src/c.rs"], "plan"), &[&now[&5]]).is_some());
         assert!(blocked_by(&plan(8, &["y.rs", "older.rs"], "plan"), &[&now[&5]]).is_none());
         assert!(blocked_by(&plan(8, &["old.rs"], "plan"), &[&now[&5]]).is_some());
         assert!(blocked_by(&plan(8, &["y.rs"], "plan"), &running).is_some());
-        // A waiting item holds its latest earlier change's files too, so it waits for a lane
-        // editing one of them, as that lane would have kept it out had it run first.
+        // A waiting item holds its latest earlier change's files too, so it waits for a worker
+        // editing one of them, as that worker would have kept it out had it run first.
         let waiting = BTreeMap::from([(5, plan(5, &["z.rs"], "plan"))]);
         let waiting = waiting_now(&events, "acme/app", &waiting);
         assert_eq!(waiting[&5].paths, ["z.rs", "src/c.rs"]);
-        let lane = plan(9, &["src/c.rs"], "plan");
+        let worker = plan(9, &["src/c.rs"], "plan");
         assert_eq!(
-            blocked_by(&waiting[&5], &[&lane]),
+            blocked_by(&waiting[&5], &[&worker]),
             Some((9, "src/c.rs".into()))
         );
     }
@@ -2854,7 +2876,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn stopping_ends_a_lane_that_never_stops() {
+    fn stopping_ends_a_worker_that_never_stops() {
         let mut quick = Command::new("true").spawn().unwrap();
         let mut stuck = Command::new("sleep").arg("60").spawn().unwrap();
         let started = Instant::now();
@@ -3110,38 +3132,54 @@ mod tests {
         .unwrap()
     }
 
-    fn lane(seq: u64, lane: u32, number: u64, stage: &str, step: Option<&str>) -> Event {
+    fn worker(seq: u64, worker: u32, number: u64, stage: &str, step: Option<&str>) -> Event {
         event(
             seq,
-            EV_POOL_LANE,
-            record_lane_data("acme/app", lane, number, stage, step),
+            EV_POOL_WORKER,
+            record_worker_data("acme/app", worker, number, stage, step),
         )
     }
 
     #[test]
-    fn the_status_is_the_replayed_lanes() {
+    fn the_status_is_the_replayed_workers() {
         let events = vec![
-            event(1, EV_POOL_LANES, json!({"repo": "acme/app", "lanes": 2})),
-            event(2, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 2})),
-            lane(3, 1, 5, "starting", None),
-            lane(4, 2, 6, "starting", None),
-            lane(5, 1, 5, "build", Some("build")),
+            event(
+                1,
+                EV_POOL_WORKERS,
+                json!({"repo": "acme/app", "workers": 2}),
+            ),
+            event(
+                2,
+                EV_POOL_STARTED,
+                json!({"repo": "acme/app", "workers": 2}),
+            ),
+            worker(3, 1, 5, "starting", None),
+            worker(4, 2, 6, "starting", None),
+            worker(5, 1, 5, "build", Some("build")),
             event(
                 6,
                 EV_ROUND,
                 json!({"repo": "acme/app", "number": 5, "round": 1,
                        "steps": [{"step": "build", "cost_usd": 0.25}, {"step": "review", "cost_usd": 0.5}]}),
             ),
-            lane(7, 1, 5, "review", Some("review")),
-            lane(8, 2, 6, "done", None),
+            worker(7, 1, 5, "review", Some("review")),
+            worker(8, 2, 6, "done", None),
             event(
                 9,
                 EV_LANDED,
                 json!({"repo": "acme/app", "number": 6, "pr": "p/6"}),
             ),
-            event(10, EV_POOL_LANES, json!({"repo": "acme/app", "lanes": 3})),
+            event(
+                10,
+                EV_POOL_WORKERS,
+                json!({"repo": "acme/app", "workers": 3}),
+            ),
             // Another repository's pool is not this one's.
-            event(11, EV_POOL_LANES, json!({"repo": "acme/other", "lanes": 9})),
+            event(
+                11,
+                EV_POOL_WORKERS,
+                json!({"repo": "acme/other", "workers": 9}),
+            ),
         ];
         let items = [item(7, &[]), item(8, &[5])];
         let status = from_events(&events, "acme/app", true, &items, 0);
@@ -3149,15 +3187,15 @@ mod tests {
         assert_eq!(status.target, 3);
         assert_eq!(status.busy, 1);
         assert_eq!(status.admitted, vec![5]);
-        let one = &status.lanes[0];
-        assert_eq!((one.lane, one.number), (1, 5));
+        let one = &status.workers[0];
+        assert_eq!((one.worker, one.number), (1, 5));
         assert_eq!(
             (one.stage.as_str(), one.step.as_deref()),
             ("review", Some("review"))
         );
         assert_eq!(one.since_ms, 7000);
         assert!((one.spent_usd - 0.75).abs() < 1e-9);
-        assert_eq!(status.waiting[0].why, "no free lane");
+        assert_eq!(status.waiting[0].why, "no free worker");
         assert_eq!(status.waiting[1].why, "waits on #5");
         assert!(!status.waiting[1].outside);
         assert!(status.waiting[0].ready && !status.waiting[1].ready);
@@ -3167,23 +3205,27 @@ mod tests {
         assert_eq!(status.landed_since_start, 1);
         assert_eq!((status.held, status.ready), (0, 1));
         let text = describe(&status, 67_000);
-        assert!(text.contains("running, 1 busy of 3 lanes"), "{text}");
+        assert!(text.contains("running, 1 busy of 3 workers"), "{text}");
         assert!(text.contains("1m00s"), "{text}");
     }
 
     #[test]
-    fn a_lane_paused_by_a_used_up_window_holds_the_pool_until_it_resets() {
+    fn a_worker_paused_by_a_used_up_window_holds_the_pool_until_it_resets() {
         let why = "the weekly usage window is 97% used (Paja stops at 95%)";
         let paused = |seq: u64, repo: &str| {
-            let mut done = record_lane_data(repo, 1, 5, "done", None);
+            let mut done = record_worker_data(repo, 1, 5, "done", None);
             done["outcome"] = json!("paused");
             done["resets_at"] = json!(90_000);
             done["why"] = json!(why);
-            event(seq, EV_POOL_LANE, done)
+            event(seq, EV_POOL_WORKER, done)
         };
         let mut events = vec![
-            event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 1})),
-            lane(2, 1, 5, "starting", None),
+            event(
+                1,
+                EV_POOL_STARTED,
+                json!({"repo": "acme/app", "workers": 1}),
+            ),
+            worker(2, 1, 5, "starting", None),
             paused(3, "acme/app"),
         ];
         let held = pause_why(&events, "acme/app", 50_000);
@@ -3191,7 +3233,7 @@ mod tests {
         // Another repository's pool, and the time after the reset, aren't held.
         assert_eq!(pause_why(&events, "acme/other", 50_000), None);
         assert_eq!(pause_why(&events, "acme/app", 90_000), None);
-        // The status says so, and its queued items wait for the reset, not for a lane.
+        // The status says so, and its queued items wait for the reset, not for a worker.
         let status = from_events(&events, "acme/app", true, &[item(5, &[])], 50_000);
         let pause = status.paused.clone().expect("paused");
         assert_eq!((pause.until_ms, pause.why.as_str()), (90_000, why));
@@ -3211,7 +3253,7 @@ mod tests {
             json!({"key": "weekly-limit", "value": 99}),
         ));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
-        // So does a change made while the lane's run was starting, before it ended paused.
+        // So does a change made while the worker's run was starting, before it ended paused.
         events.truncate(2);
         events.push(event(
             3,
@@ -3220,7 +3262,7 @@ mod tests {
         ));
         events.push(paused(4, "acme/app"));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
-        // So does a usage check since the lane started that found the window allows work.
+        // So does a usage check since the worker started that found the window allows work.
         events.truncate(3);
         events.push(event(
             4,
@@ -3228,12 +3270,12 @@ mod tests {
             json!({"held": false, "step": {"step": "usage-check"}}),
         ));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
-        // A lane that ends otherwise later releases it too.
+        // A worker that ends otherwise later releases it too.
         events.truncate(2);
         events.push(paused(3, "acme/app"));
-        let mut landed = record_lane_data("acme/app", 1, 6, "done", None);
+        let mut landed = record_worker_data("acme/app", 1, 6, "done", None);
         landed["outcome"] = json!("landed");
-        events.push(event(5, EV_POOL_LANE, landed));
+        events.push(event(5, EV_POOL_WORKER, landed));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
     }
 
@@ -3276,7 +3318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lane_counts_what_its_running_round_spent_so_far_until_the_round_is_recorded() {
+    fn a_worker_counts_what_its_running_round_spent_so_far_until_the_round_is_recorded() {
         let r = "acme/app";
         let live = |seq, number, call: &str, n: u64, cost: Option<f64>| {
             event(
@@ -3299,8 +3341,8 @@ mod tests {
             )
         };
         let mut events = vec![
-            event(1, EV_POOL_STARTED, json!({"repo": r, "lanes": 2})),
-            lane(2, 1, 6, "starting", None),
+            event(1, EV_POOL_STARTED, json!({"repo": r, "workers": 2})),
+            worker(2, 1, 6, "starting", None),
             // Round 1's own figures replace what its sessions recorded while they ran.
             live(3, 6, "a", 9, Some(0.9)),
             round(4),
@@ -3309,12 +3351,12 @@ mod tests {
             live(5, 6, "b", 1, None),
             live(6, 6, "b", 2, None),
             live(7, 6, "c", 3, Some(0.5)),
-            // Another item's sessions, not on a lane, count nowhere.
+            // Another item's sessions, not on a worker, count nowhere.
             live(8, 9, "d", 100, None),
-            lane(9, 1, 6, "build", Some("fix")),
+            worker(9, 1, 6, "build", Some("fix")),
         ];
         let status = from_events(&events, r, true, &[], 0);
-        let six = &status.lanes[0];
+        let six = &status.workers[0];
         assert_eq!(six.tokens, 40 + 8 + 12);
         assert!((six.spent_usd - 1.5).abs() < 1e-9, "{}", six.spent_usd);
         assert_eq!(six.uncosted_tokens, 8);
@@ -3325,7 +3367,7 @@ mod tests {
             status.spent_usd
         );
         assert_eq!(status.uncosted_tokens, 8);
-        // Once round 2 is recorded, its own figures are the lane's, and nothing is open.
+        // Once round 2 is recorded, its own figures are the worker's, and nothing is open.
         events.push(event(
             10,
             EV_ROUND,
@@ -3334,7 +3376,7 @@ mod tests {
                    "cache_creation_input_tokens": 5, "cost_usd": 0.75}]}),
         ));
         let status = from_events(&events, r, true, &[], 0);
-        let six = &status.lanes[0];
+        let six = &status.workers[0];
         assert_eq!(six.tokens, 60);
         assert!((six.spent_usd - 1.75).abs() < 1e-9, "{}", six.spent_usd);
         assert_eq!((six.uncosted_tokens, status.uncosted_tokens), (0, 0));
@@ -3342,13 +3384,13 @@ mod tests {
     }
 
     #[test]
-    fn lanes_show_their_round_reviews_time_and_tokens_and_items_out_show_how_they_left() {
+    fn workers_show_their_round_reviews_time_and_tokens_and_items_out_show_how_they_left() {
         let r = "acme/app";
-        let admitted = |seq, lane, number, high_risk, paths: &[&str]| {
+        let admitted = |seq, worker, number, high_risk, paths: &[&str]| {
             event(
                 seq,
                 EV_POOL_ADMITTED,
-                json!({"repo": r, "number": number, "lane": lane, "paths": paths,
+                json!({"repo": r, "number": number, "worker": worker, "paths": paths,
                        "source": "spec", "high_risk": high_risk}),
             )
         };
@@ -3383,51 +3425,51 @@ mod tests {
         };
         let closed =
             |seq, number| event(seq, jono::EV_CLOSED, json!({"repo": r, "number": number}));
-        let done = |seq, lane, number, outcome| {
-            let mut data = record_lane_data(r, lane, number, "done", None);
+        let done = |seq, worker, number, outcome| {
+            let mut data = record_worker_data(r, worker, number, "done", None);
             data["outcome"] = json!(outcome);
-            event(seq, EV_POOL_LANE, data)
+            event(seq, EV_POOL_WORKER, data)
         };
         let events = vec![
-            event(1, EV_POOL_STARTED, json!({"repo": r, "lanes": 3})),
+            event(1, EV_POOL_STARTED, json!({"repo": r, "workers": 3})),
             // Four items leave first: landed, held, failed and retired.
-            lane(2, 1, 11, "starting", None),
+            worker(2, 1, 11, "starting", None),
             done(3, 1, 11, "landed"),
-            lane(4, 1, 12, "starting", None),
+            worker(4, 1, 12, "starting", None),
             done(5, 1, 12, "escalated"),
-            lane(6, 1, 13, "starting", None),
+            worker(6, 1, 13, "starting", None),
             done(7, 1, 13, "error"),
-            lane(8, 1, 14, "starting", None),
+            worker(8, 1, 14, "starting", None),
             closed(9, 14),
             done(10, 1, 14, "idle"),
             // A stopped item went back to the queue: it did not leave.
-            lane(11, 1, 15, "starting", None),
+            worker(11, 1, 15, "starting", None),
             done(12, 1, 15, "stopped"),
-            // Lane 1: #5, first round, building.
-            lane(20, 1, 5, "starting", None),
+            // Worker 1: #5, first round, building.
+            worker(20, 1, 5, "starting", None),
             admitted(21, 1, 5, false, &["docs/a.md", "docs/b.md"]),
             step(22, 5, 1, None, None),
-            lane(23, 1, 5, "build", Some("build")),
-            // Lane 2: #6, in its second round (rework 1), one reviewer still out.
-            lane(30, 2, 6, "starting", None),
+            worker(23, 1, 5, "build", Some("build")),
+            // Worker 2: #6, in its second round (rework 1), one reviewer still out.
+            worker(30, 2, 6, "starting", None),
             admitted(31, 2, 6, false, &["crates/x/src/a.rs"]),
             round(32, 6, 1, true),
             step(33, 6, 2, None, None),
             step(34, 6, 2, Some(1), Some(1)),
-            lane(35, 2, 6, "review", Some("review")),
-            // Lane 3: #7, high risk, third round, one of two reviewers passed.
-            lane(40, 3, 7, "starting", None),
+            worker(35, 2, 6, "review", Some("review")),
+            // Worker 3: #7, high risk, third round, one of two reviewers passed.
+            worker(40, 3, 7, "starting", None),
             admitted(41, 3, 7, true, &["a.rs"]),
             round(42, 7, 1, true),
             round(43, 7, 2, true),
             step(44, 7, 3, Some(1), Some(2)),
             reviewed(45, 7, 3, 1, "land"),
             step(46, 7, 3, Some(2), Some(2)),
-            lane(47, 3, 7, "review", Some("review")),
+            worker(47, 3, 7, "review", Some("review")),
         ];
         let items = [item(11, &[]), item(14, &[])];
         let status = from_events(&events, r, true, &items, 0);
-        let by = |n: u64| status.lanes.iter().find(|l| l.number == n).unwrap();
+        let by = |n: u64| status.workers.iter().find(|l| l.number == n).unwrap();
         assert_eq!((by(5).round, by(6).round, by(7).round), (1, 2, 3));
         assert_eq!(by(5).admitted_ms, 21_000);
         assert_eq!(by(5).area, "docs");
@@ -3439,7 +3481,7 @@ mod tests {
         assert_eq!(by(6).reviews, ["pending"]);
         assert_eq!(by(7).reviews, ["pass", "pending"]);
         assert_eq!(status.tokens, 120);
-        // No lane count was ever recorded: a new pool starts with one lane.
+        // No worker count was ever recorded: a new pool starts with one worker.
         assert_eq!(status.target, 1);
         let out: Vec<(u64, &str)> = status
             .out
@@ -3459,12 +3501,17 @@ mod tests {
         assert_eq!(status.out[3].title, "item 11");
         // Failed (#13) and retired (#14) both left without landing or being held.
         assert_eq!(status.retired_since_start, 2);
-        // A reviewer's block shows, and a stopped pool has no lanes and none since its start.
+        // A reviewer's block shows, and a stopped pool has no workers and none since its start.
         let mut more = events.clone();
         more.push(reviewed(48, 7, 3, 2, "changes"));
         let status = from_events(&more, r, true, &items, 0);
         assert_eq!(
-            status.lanes.iter().find(|l| l.number == 7).unwrap().reviews,
+            status
+                .workers
+                .iter()
+                .find(|l| l.number == 7)
+                .unwrap()
+                .reviews,
             ["pass", "block"]
         );
         let stopped = from_events(&events, r, false, &items, 0);
@@ -3473,9 +3520,9 @@ mod tests {
         // Only the latest five are out.
         let mut many = events.clone();
         many.extend([
-            lane(50, 1, 16, "starting", None),
+            worker(50, 1, 16, "starting", None),
             done(51, 1, 16, "landed"),
-            lane(52, 1, 17, "starting", None),
+            worker(52, 1, 17, "starting", None),
             done(53, 1, 17, "landed"),
         ]);
         let status = from_events(&many, r, true, &items, 0);
@@ -3500,17 +3547,21 @@ mod tests {
                 EV_CHANGED,
                 json!({"repo": "acme/app", "number": 6, "round": 1, "paths": ["src/c.rs"]}),
             ),
-            event(2, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 2})),
+            event(
+                2,
+                EV_POOL_STARTED,
+                json!({"repo": "acme/app", "workers": 2}),
+            ),
             planned(3, 9, "src/c.rs"),
             planned(4, 6, "z.rs"),
-            lane(5, 1, 9, "starting", None),
+            worker(5, 1, 9, "starting", None),
             event(
                 6,
                 EV_POOL_ADMITTED,
-                json!({"repo": "acme/app", "number": 9, "lane": 1, "paths": ["src/c.rs"],
+                json!({"repo": "acme/app", "number": 9, "worker": 1, "paths": ["src/c.rs"],
                        "source": "plan", "high_risk": false}),
             ),
-            lane(7, 1, 9, "build", Some("build")),
+            worker(7, 1, 9, "build", Some("build")),
         ];
         let status = from_events(&events, "acme/app", true, &[item(6, &[])], 0);
         let waiting = &status.waiting[0];
@@ -3519,14 +3570,18 @@ mod tests {
     }
 
     #[test]
-    fn an_item_whose_lane_errored_says_why_and_what_to_do() {
-        let mut done = lane(4, 1, 5, "done", None);
+    fn an_item_whose_worker_errored_says_why_and_what_to_do() {
+        let mut done = worker(4, 1, 5, "done", None);
         done.data["outcome"] = json!("error");
         done.data["error"] = json!("no `claude` on PATH");
         let mut events = vec![
-            event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 1})),
-            lane(2, 1, 5, "starting", None),
-            lane(3, 1, 5, "build", Some("build")),
+            event(
+                1,
+                EV_POOL_STARTED,
+                json!({"repo": "acme/app", "workers": 1}),
+            ),
+            worker(2, 1, 5, "starting", None),
+            worker(3, 1, 5, "build", Some("build")),
             done,
         ];
         let status = from_events(&events, "acme/app", true, &[item(5, &[]), item(6, &[])], 0);
@@ -3537,7 +3592,7 @@ mod tests {
                 && why.contains("timed sync"),
             "{why}"
         );
-        assert_eq!(status.waiting[1].why, "no free lane");
+        assert_eq!(status.waiting[1].why, "no free worker");
         // An error that ends in a full stop gets no second one.
         events[3].data["error"] = json!("no `claude` on PATH.");
         let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
@@ -3546,7 +3601,7 @@ mod tests {
             why.starts_with("its last run failed: no `claude` on PATH. Fix"),
             "{why}"
         );
-        // An older release's lane recorded no error: the pool's output has it.
+        // An older release's worker recorded no error: the pool's output has it.
         events[3].data.as_object_mut().unwrap().remove("error");
         let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
         assert!(
@@ -3559,7 +3614,7 @@ mod tests {
     }
 
     #[test]
-    fn the_land_turn_and_the_merging_queue_come_from_the_lanes_latest_turn_events() {
+    fn the_land_turn_and_the_merging_queue_come_from_the_workers_latest_turn_events() {
         let turn = |seq, kind, number| {
             event(
                 seq,
@@ -3575,10 +3630,14 @@ mod tests {
             )
         };
         let mut events = vec![
-            event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 3})),
-            lane(2, 1, 5, "starting", None),
-            lane(3, 2, 6, "starting", None),
-            lane(4, 3, 7, "starting", None),
+            event(
+                1,
+                EV_POOL_STARTED,
+                json!({"repo": "acme/app", "workers": 3}),
+            ),
+            worker(2, 1, 5, "starting", None),
+            worker(3, 2, 6, "starting", None),
+            worker(4, 3, 7, "starting", None),
             round(5, 5),
             round(6, 6),
             round(7, 7),
@@ -3669,10 +3728,14 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_that_stopped_or_died_has_no_busy_lanes() {
+    fn a_pool_that_stopped_or_died_has_no_busy_workers() {
         let events = vec![
-            event(1, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 2})),
-            lane(2, 1, 5, "build", Some("build")),
+            event(
+                1,
+                EV_POOL_STARTED,
+                json!({"repo": "acme/app", "workers": 2}),
+            ),
+            worker(2, 1, 5, "build", Some("build")),
             event(3, EV_POOL_STOPPED, json!({"repo": "acme/app"})),
         ];
         let stopped = from_events(&events, "acme/app", true, &[], 0);

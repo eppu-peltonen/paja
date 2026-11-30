@@ -113,7 +113,7 @@ impl Home {
 
     /// Take the lock Posti holds for `repo` while it decides which skipped-role notices are new
     /// and sends them, waiting up to `limit`. None when another process still holds it then, so
-    /// a pool's lanes starting together send each notice once. It orders processes and stores
+    /// a pool's workers starting together send each notice once. It orders processes and stores
     /// nothing: whether a role was told is read from the log.
     pub fn posti_lock_within(&self, repo: &str, limit: Duration) -> Result<Option<RunLock>> {
         let started = Instant::now();
@@ -209,7 +209,7 @@ impl Home {
     }
 
     /// Mark `repo` as having a `paja run` for as long as the returned lock lives: a shared lock,
-    /// so a pool and its lanes, or runs on different items, all hold it together. It covers the
+    /// so a pool and its workers, or runs on different items, all hold it together. It covers the
     /// gaps no item's run lock does (a loop sleeping between items, a run still starting).
     pub fn hold_repo_run(&self, repo: &str) -> Result<RunLock> {
         let dir = self.root.join("runs");

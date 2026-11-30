@@ -179,9 +179,18 @@ pub struct InitArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct LanesArgs {
-    /// The number of lanes, 0 to 32 (0 lets the busy lanes finish and starts none). Leave it
-    /// out to show the current number.
+pub struct WorkersArgs {
+    /// The number of workers, 0 to 32 (0 lets the busy workers finish and starts none). Leave
+    /// it out to show the current number.
+    workers: Option<u32>,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    repo: Option<String>,
+}
+
+/// The arguments of `pool_lanes`, the deprecated old name of `pool_workers`.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct OldWorkersArgs {
+    /// The number of workers, as `pool_workers`'s `workers` (its name before the rename).
     lanes: Option<u32>,
     /// Any path inside the repository. Defaults to the directory the server runs in.
     repo: Option<String>,
@@ -225,8 +234,16 @@ fn checkout(repo: Option<String>) -> Result<PathBuf> {
 }
 
 /// Run blocking core work (git, the home lock) off the async runtime, and shape the result
-/// the way `paja --json` prints it.
+/// the way `paja --json` prints it, old keys of renamed fields included
+/// ([`crate::compat::with_old_keys`]).
 async fn call(work: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<String, String> {
+    call_as_is(move || work().map(crate::compat::with_old_keys)).await
+}
+
+/// [`call`] without the old keys: for `log`, which returns events as written.
+async fn call_as_is(
+    work: impl FnOnce() -> Result<Value> + Send + 'static,
+) -> Result<String, String> {
     let outcome = tokio::task::spawn_blocking(work)
         .await
         .map_err(|err| anyhow::anyhow!("the tool stopped unexpectedly: {err}"))
@@ -352,16 +369,37 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: set the number of lanes the repository's worker pool (paja run --workers) keeps busy, or show it without lanes. A running pool reads it on its next tick; fewer lanes let running items finish."
+        description = "Mestari: set the number of workers the repository's worker pool (paja run --workers) keeps busy, or show it without workers. A running pool reads it on its next tick; fewer workers let running items finish. The same JSON as `paja --json pool workers`."
     )]
-    async fn pool_lanes(&self, Parameters(args): Parameters<LanesArgs>) -> Result<String, String> {
+    async fn pool_workers(
+        &self,
+        Parameters(args): Parameters<WorkersArgs>,
+    ) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
             let name = jono::repo_name(&home, &checkout(args.repo)?)?;
-            Ok(serde_json::to_value(crate::mestari::pool::lanes(
-                &home, &name, args.lanes,
+            Ok(serde_json::to_value(crate::mestari::pool::workers(
+                &home,
+                &name,
+                args.workers,
             )?)?)
         })
+        .await
+    }
+
+    // The tool's name before workers were called workers, kept for one release so agents and
+    // skills written for it keep working.
+    #[tool(
+        description = "Deprecated: the old name of pool_workers, kept for one release; use pool_workers. Takes `lanes` for `workers` and returns the same JSON."
+    )]
+    async fn pool_lanes(
+        &self,
+        Parameters(args): Parameters<OldWorkersArgs>,
+    ) -> Result<String, String> {
+        self.pool_workers(Parameters(WorkersArgs {
+            workers: args.lanes,
+            repo: args.repo,
+        }))
         .await
     }
 
@@ -399,7 +437,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: the repository's worker pool: running or stopped, its lanes (item, stage, step, since when, spend, files), the items waiting and why, and the latest landings."
+        description = "Mestari: the repository's worker pool: running or stopped, its workers (item, stage, step, since when, spend, files), the items waiting and why, and the latest landings."
     )]
     async fn pool_status(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -413,7 +451,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: the board, every work item as a card in the column of its state (backlog, ready, needs_you, running, done) with its stages (plan, build or fix, checks, review per round, land: done, now, failed or todo), spend and time; what the repository spent today and yesterday; the usage windows; each lane's recent activity; and the newest status changes."
+        description = "Mestari: the board, every work item as a card in the column of its state (backlog, ready, needs_you, running, done) with its stages (plan, build or fix, checks, review per round, land: done, now, failed or todo), spend and time; what the repository spent today and yesterday; the usage windows; each worker's recent activity; and the newest status changes."
     )]
     async fn pool_board(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -464,7 +502,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: set an item's status (queued, active, landed, escalated or waiting), with an optional note. Escalated also labels the GitHub issue as waiting for an answer and sends a Posti notice (uses gh); waiting needs a note saying what the item waits for outside the factory, asks nobody, labels the issue <work>-waiting so no runner of any machine takes it, and takes an escalated item's needs-answer label off; queued takes the waiting label off and frees its claim. An escalated item can't be set to queued: use work_answer, so the next run gets the answer."
+        description = "Jono: set an item's status (queued, active, landed, escalated or waiting), with an optional note. Escalated also labels the GitHub issue as waiting for an answer and sends a Posti notice (uses gh); waiting needs a note saying what the item waits for outside the factory, asks nobody, labels the issue <work>-waiting so no factory of any machine takes it, and takes an escalated item's needs-answer label off; queued takes the waiting label off and frees its claim. An escalated item can't be set to queued: use work_answer, so the next run gets the answer."
     )]
     async fn work_set(&self, Parameters(args): Parameters<SetArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -745,7 +783,7 @@ impl PajaMcp {
     #[tool(description = "Show the event log, oldest first.")]
     async fn log(&self, Parameters(args): Parameters<LogArgs>) -> Result<String, String> {
         let home = self.home.clone();
-        call(move || Ok(serde_json::to_value(home.events().tail(args.limit)?)?)).await
+        call_as_is(move || Ok(serde_json::to_value(home.events().tail(args.limit)?)?)).await
     }
 }
 

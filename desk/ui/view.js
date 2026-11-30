@@ -2,7 +2,7 @@
 // desk.js draws with them; `node --test desk/ui/view.test.js` (the desk CI job) tests them.
 "use strict";
 
-const MAX_LANES = 32;
+const MAX_WORKERS = 32;
 const FILES_SHOWN = 3;
 
 // `7m 13s`, `1h 5m`, `42s`.
@@ -88,36 +88,36 @@ function short(text, max = 80) {
   return `${(at > max / 2 ? cut.slice(0, at) : cut).trimEnd()}…`;
 }
 
-// The lane count after adding or removing one, within 0 to MAX_LANES; null when it can't move.
-function lanesAfter(target, delta) {
+// The worker count after adding or removing one, within 0 to MAX_WORKERS; null when it can't move.
+function workersAfter(target, delta) {
   const next = Number(target) + delta;
-  return next < 0 || next > MAX_LANES ? null : next;
+  return next < 0 || next > MAX_WORKERS ? null : next;
 }
 
-// How many busy lanes are beyond the lane count the pool keeps. The core lets every busy lane
+// How many busy workers are beyond the worker count the pool keeps. The core lets every busy worker
 // finish and closes whichever frees first, so no card is the one that closes.
 function shrinkBy(status) {
   if (status.state !== "running") return 0;
-  return Math.max(0, (status.lanes || []).length - (status.target ?? 1));
+  return Math.max(0, (status.workers || []).length - (status.target ?? 1));
 }
 
-// The cards of the lanes region, from `pool_status`: one per lane the pool keeps (at least the
-// busy ones), busy ones first in lane order. While the pool is stopped every card is idle.
-function laneCards(status) {
+// The cards of the workers region, from `pool_status`: one per worker the pool keeps (at least the
+// busy ones), busy ones first in worker order. While the pool is stopped every card is idle.
+function workerCards(status) {
   const running = status.state === "running";
-  const busy = running ? [...status.lanes].sort((a, b) => a.lane - b.lane) : [];
+  const busy = running ? [...status.workers].sort((a, b) => a.worker - b.worker) : [];
   const keep = Math.max(status.target ?? 1, busy.length);
   const merging = new Set(status.merging || []);
-  const cards = busy.map((lane) => ({
+  const cards = busy.map((worker) => ({
     kind: "busy",
-    lane,
-    merging: status.landing === lane.number || merging.has(lane.number),
+    worker,
+    merging: status.landing === worker.number || merging.has(worker.number),
   }));
   for (let i = busy.length; i < keep; i++) cards.push({ kind: "idle" });
   return cards;
 }
 
-// The waiting items that wait only for a free lane, and the others with their reason.
+// The waiting items that wait only for a free worker, and the others with their reason.
 function splitWaiting(waiting) {
   const ready = (waiting || []).filter((w) => w.ready);
   return { ready, other: (waiting || []).filter((w) => !w.ready) };
@@ -130,37 +130,37 @@ function heldItems(items) {
   return { open: held.filter((i) => i.open), closed: held.filter((i) => !i.open) };
 }
 
-// The factory part that holds a lane's item at its stage: Ahjo sets up the environment,
+// The factory part that holds a worker's item at its stage: Ahjo sets up the environment,
 // Mestari's agents build and land, Vasara checks, reviews and waits for CI.
 const STAGE_PART = { starting: "Ahjo", build: "Mestari", checks: "Vasara", review: "Vasara", land: "Mestari" };
-function partOf(lane) {
-  if (lane.stage === "land" && lane.step === "ci") return "Vasara";
-  return STAGE_PART[lane.stage] ?? "Mestari";
+function partOf(worker) {
+  if (worker.stage === "land" && worker.step === "ci") return "Vasara";
+  return STAGE_PART[worker.stage] ?? "Mestari";
 }
 
-// What a lane's item is going through, in plain words.
-function doing(lane) {
-  switch (lane.stage) {
+// What a worker's item is going through, in plain words.
+function doing(worker) {
+  switch (worker.stage) {
     case "starting":
       return "sets up the worktree and ports";
     case "build":
-      if (lane.step === "fix") return "fixer works on the review's findings";
-      if (lane.step === "arbiter") return "arbiter thinks the escalation through";
+      if (worker.step === "fix") return "fixer works on the review's findings";
+      if (worker.step === "arbiter") return "arbiter thinks the escalation through";
       return "builder writes the change";
     case "checks":
       return "runs the checks";
     case "review": {
-      const n = (lane.reviews || []).length;
+      const n = (worker.reviews || []).length;
       // Mestari runs a round's reviewers one after another (mestari/mod.rs), so the first pending
       // verdict is the one at work; this wording depends on that.
-      const at = (lane.reviews || []).indexOf("pending");
+      const at = (worker.reviews || []).indexOf("pending");
       if (n > 1) return at >= 0 ? `reviewer ${at + 1} of ${n} reads the diff` : `${n} reviewers have read the diff`;
       return "a reviewer reads the diff";
     }
     case "land":
-      return lane.step === "ci" ? "waits for CI" : "lands the change";
+      return worker.step === "ci" ? "waits for CI" : "lands the change";
     default:
-      return lane.stage || "";
+      return worker.stage || "";
   }
 }
 
@@ -168,20 +168,20 @@ function doing(lane) {
 // now. `status` is `pool_status`, `items` the repository's work items.
 // Each station is `{ part, does, count, label, rows: [{ number, text }], note, hot }`.
 function stations(status, items) {
-  const lanes = status?.lanes || [];
+  const workers = status?.workers || [];
   const waiting = status?.waiting || [];
   // Items set waiting (here, or from another machine) wait outside the factory, not in the queue.
   const queued = waiting.filter((w) => !w.outside);
   const parked = waiting.filter((w) => w.outside);
-  const at = (part) => lanes.filter((l) => partOf(l) === part);
-  const lane = (l) => ({ number: l.number, text: doing(l) });
+  const at = (part) => workers.filter((l) => partOf(l) === part);
+  const worker = (l) => ({ number: l.number, text: doing(l) });
   const held = heldItems(items).open;
   const envs = status?.envs || [];
   const last = (status?.landed || [])[0];
   return [
     {
       part: "Jono", does: "work queue · GitHub issues", count: queued.length, label: "queued",
-      rows: queued.map((w) => ({ number: w.number, text: w.ready ? "ready, waits for a lane" : w.why })),
+      rows: queued.map((w) => ({ number: w.number, text: w.ready ? "ready, waits for a worker" : w.why })),
       note: parked.length ? parked.map((w) => `#${w.number} ${w.why}`).join("; ") : "",
     },
     {
@@ -194,11 +194,11 @@ function stations(status, items) {
     },
     {
       part: "Mestari", does: "builds, fixes and lands", count: at("Mestari").length, label: "working",
-      rows: at("Mestari").map(lane), note: "",
+      rows: at("Mestari").map(worker), note: "",
     },
     {
       part: "Vasara", does: "checks, CI and reviewers", count: at("Vasara").length, label: "verifying",
-      rows: at("Vasara").map(lane), note: "",
+      rows: at("Vasara").map(worker), note: "",
     },
     {
       part: "Posti", does: "asks you · notices", count: held.length, label: "need you",
@@ -252,14 +252,14 @@ function activityLine(event) {
     case "pool.admitted": {
       // A plan that failed names no files: the item runs alone, and the line says why.
       const named = files(d.paths).text;
-      if (named) return line("admitted", `lane ${d.lane ?? "?"}: ${named}`);
+      if (named) return line("admitted", `worker ${d.worker ?? "?"}: ${named}`);
       const why = d.source === "failed" ? `its files are unknown, so it runs alone${d.error ? ` (planning failed: ${d.error})` : ""}` : "no files named";
-      return line("admitted", `lane ${d.lane ?? "?"}: ${why}`);
+      return line("admitted", `worker ${d.worker ?? "?"}: ${why}`);
     }
-    case "pool.lane":
-      // Only a lane whose run failed: its error, which the queue's line repeats with what to do.
+    case "pool.worker":
+      // Only a worker whose run failed: its error, which the queue's line repeats with what to do.
       if (d.stage !== "done" || d.outcome !== "error") return null;
-      return line("failed", `lane ${d.lane ?? "?"}: ${d.error || "the run failed; the pool's output says why"}`);
+      return line("failed", `worker ${d.worker ?? "?"}: ${d.error || "the run failed; the pool's output says why"}`);
     case "run.step":
       return line("step", [d.role, d.model].filter(Boolean).join(" on "));
     case "run.round":
@@ -272,8 +272,8 @@ function activityLine(event) {
     }
     case "run.escalated":
       return line("needs you", "waiting for your answer");
-    case "pool.lanes":
-      return line("lanes", `${d.lanes} lanes`);
+    case "pool.workers":
+      return line("workers", `${d.workers} workers`);
     default:
       return null;
   }
@@ -479,16 +479,16 @@ function boardColumns(board) {
   });
 }
 
-// The top bar's counts, from `pool_board`: `runners` is `up/kept`, the lanes a running pool
+// The top bar's counts, from `pool_board`: `workers` is `up/kept`, the workers a running pool
 // keeps of all it has.
 function barCounts(board) {
-  const runners = board?.runners || [];
+  const workers = board?.workers || [];
   return {
     needs: (board?.needs_you || []).length,
     running: (board?.running || []).length,
     ready: (board?.ready || []).length,
     done: board?.done_total ?? 0,
-    runners: `${runners.filter((r) => r.up).length}/${runners.length}`,
+    workers: `${workers.filter((r) => r.up).length}/${workers.length}`,
     today: usd(board?.spend?.today?.cost_usd),
     yesterday: usd(board?.spend?.yesterday?.cost_usd),
   };
@@ -506,7 +506,7 @@ function stageTitle(stage) {
 function cardFacts(card, column) {
   const facts = [];
   if (column === "running") {
-    const where = card.lane != null ? `lane ${card.lane}` : "its own run";
+    const where = card.worker != null ? `worker ${card.worker}` : "its own run";
     facts.push(card.stage ? `${card.stage} on ${where}` : `on ${where}`);
   }
   if (column === "done" && card.took_ms != null) facts.push(`took ${duration(card.took_ms)}`);
@@ -546,7 +546,7 @@ function settingLimits(report) {
 
 // The boards of several repositories (`{ repo: board }`, from `pool_board`) as one board: every
 // card carries its `repo`, the columns, the counts and the spend add up, done is the newest 30 of
-// all, and runners and feed lines carry their repository. The usage windows are the account's,
+// all, and workers and feed lines carry their repository. The usage windows are the account's,
 // the same in every board.
 const DONE_SHOWN = 30;
 const FEED_SHOWN = 40;
@@ -572,7 +572,7 @@ function mergeBoards(boards) {
     running: all("running"),
     done: all("done").sort(byNewest).slice(0, DONE_SHOWN),
     done_total: entries.reduce((n, [, b]) => n + (b.done_total ?? (b.done || []).length), 0),
-    runners: all("runners"),
+    workers: all("workers"),
     spend: { today: day("today"), yesterday: day("yesterday") },
     windows: entries[0]?.[1].windows || [],
     feed: all("feed").sort((a, b) => b.ts_ms - a.ts_ms).slice(0, FEED_SHOWN),
@@ -590,10 +590,10 @@ function feedChange(line) {
   return `${line.from ? statusWord(line.from) : "new"} → ${statusWord(line.to)}`;
 }
 
-// What a runner is doing: `#12 review`, `idle`, or `down` while no pool keeps it.
-function runnerText(runner) {
-  if (runner.number != null) return `#${runner.number} ${runner.stage ?? ""}`.trim();
-  return runner.up ? "idle" : "down";
+// What a worker is doing: `#12 review`, `idle`, or `down` while no pool keeps it.
+function workerText(worker) {
+  if (worker.number != null) return `#${worker.number} ${worker.stage ?? ""}`.trim();
+  return worker.up ? "idle" : "down";
 }
 
 // The person's words a drafted spec quotes after its "Asked for as:" line (`paja work draft`
@@ -648,11 +648,11 @@ async function busy(button, label, call) {
 }
 
 const exported = {
-  MAX_LANES, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
-  lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
+  MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
+  workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor, filedNotice,
-  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, runnerText,
+  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;
