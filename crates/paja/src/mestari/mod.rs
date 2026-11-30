@@ -28,6 +28,7 @@ pub mod plan;
 pub mod pool;
 mod progress;
 pub mod ready;
+pub mod record;
 mod spec;
 mod triage;
 mod usage;
@@ -5215,6 +5216,8 @@ mod tests {
             "mestari/pool.rs",
             "mestari/progress.rs",
             "mestari/ready.rs",
+            // Reads the log only, as `live.rs` does, and starts no process.
+            "mestari/record.rs",
             "mestari/usage.rs",
             "posti.rs",
             "settings.rs",

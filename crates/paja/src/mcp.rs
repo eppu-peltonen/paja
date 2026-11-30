@@ -327,6 +327,25 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "Mestari: one work item's run record, rebuilt from the event log alone (no gh, no git): the spec issue and whether paja work draft drafted it, the plan and how the pool admitted it (and any drift), every run's rounds (each step's role and model, Vasara's checks, the files changed, each reviewer's verdict, the round's verdict, findings and whether the next round settled them, what each step spent), arbiter decisions, escalations with their briefs, talk and the person's answers, discarded steps, failures, reverts, the landing and the spend per role and model, plus all of it as `markdown`. The same JSON as `paja --json work record`."
+    )]
+    async fn work_record(
+        &self,
+        Parameters(args): Parameters<NumberArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let name = jono::repo_name(&home, &checkout(args.repo)?)?;
+            Ok(serde_json::to_value(crate::mestari::record::record(
+                &home,
+                &name,
+                args.number,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Mestari: set the number of lanes the repository's worker pool (paja run --workers) keeps busy, or show it without lanes. A running pool reads it on its next tick; fewer lanes let running items finish."
     )]
     async fn pool_lanes(&self, Parameters(args): Parameters<LanesArgs>) -> Result<String, String> {

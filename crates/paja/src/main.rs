@@ -357,6 +357,15 @@ enum WorkCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// One item's run record, from the event log: its spec, plan, every round with its checks,
+    /// reviews and spend, arbiter decisions, escalations, failures, reverts and landing, as
+    /// Markdown (the fields and `markdown` with --json).
+    Record {
+        number: u64,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// The next item to work on: the oldest open, queued one, or null.
     Next {
         /// Any path inside the repository (default: current directory).
@@ -951,6 +960,13 @@ fn run(cli: &Cli) -> Result<()> {
                         item.url,
                         item.body
                     )
+                });
+            }
+            WorkCommand::Record { number, repo } => {
+                let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
+                let record = mestari::record::record(&home, &name, *number)?;
+                emit(cli, serde_json::to_value(&record)?, || {
+                    record.markdown.trim_end().to_string()
                 });
             }
             WorkCommand::Claim { repo } => {
