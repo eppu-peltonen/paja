@@ -1537,7 +1537,7 @@ pub struct LaneStatus {
     /// The files the lane holds: the ones it was admitted for, from its `pool.admitted`, and any
     /// other its checked rounds have touched (`run.changed`), sorted.
     pub paths: Vec<String>,
-    /// The item's main folder: the longest directory its paths share, else the first path's top
+    /// The item's main folder: the longest directory its `paths` share, else the first path's top
     /// folder; empty without paths.
     pub area: String,
     /// The review round the item is in, 1 up to the most rounds a change gets.
@@ -1968,6 +1968,7 @@ pub fn from_events(
         if let Some(plan) = lane_plans.get(&lane.number) {
             lane.paths.clone_from(&plan.paths);
             lane.paths.sort();
+            lane.area = area(&lane.paths);
         }
     }
     let lane_plans: Vec<&Plan> = lane_plans.values().collect();

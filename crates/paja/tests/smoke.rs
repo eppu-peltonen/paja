@@ -15598,6 +15598,36 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     assert_eq!(planning, [7]);
 }
 
+/// main's `.paja/high-risk` changing while lanes run is read at the pool's next sync, so an item
+/// admitted after it is recorded as high risk by the new list.
+#[cfg(unix)]
+#[test]
+fn a_pool_reads_the_high_risk_list_again_after_a_sync() {
+    let f = pool_factory(false);
+    let pool = start_pool(&f, "2");
+    wait_until(&f, "Alpha and Beta building", || {
+        holding(&f, "Alpha") && holding(&f, "Beta")
+    });
+    f.on_main(".paja/high-risk", "Gamma.txt\n");
+    release(&f, "Beta");
+    wait_until(&f, "Gamma taking Beta's lane", || holding(&f, "Gamma"));
+    release(&f, "Alpha");
+    release(&f, "Gamma");
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+    let gamma = events_of(&f, "pool.admitted")
+        .into_iter()
+        .find(|e| e["data"]["number"] == 7)
+        .unwrap();
+    assert_eq!(gamma["data"]["high_risk"], true, "{gamma}");
+    let read = events_of(&f, "pool.high_risk");
+    assert_eq!(
+        read.last().map(|e| e["data"]["paths"].clone()),
+        Some(serde_json::json!(["Gamma.txt"])),
+        "{read:?}"
+    );
+}
+
 /// A running lane holds the files its checked rounds have touched, not only the ones its plan
 /// named: an item whose plan names a file the lane went on to edit waits for that lane, even with
 /// a lane free.

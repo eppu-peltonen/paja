@@ -342,14 +342,14 @@ each part of the factory and what it holds now: Jono (the queue), Ahjo (environm
 building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you) and what landed in the last 24
 hours, with a Kaava line under them naming the commit, rules and models every agent works from. Each lane is a row in
 the **lanes** box with its item, the part holding it and what it is doing, round, reviewers' verdicts, clocks, spend and
-the files it was admitted for; click a row for the item's run. **+ add lane** adds a lane and each row's **−** removes
-one (as `paja pool lanes <N>` does: a running pool reads it on its next tick, and a stopped one starts with it). The
-**next** box lists the ready items, then those waiting and why, including items set `waiting` with what they wait for
-(they never show under needs you); beside it the panel has **needs you** (the items Paja stopped on until you decide:
-click one for its question and an answer box) and **out** (what left a lane, and how); the **events** box along the
-bottom shows the latest events. You can file new work with **New work** (it shows the issue for approval before filing
-it). Keys: `n` new work, `+` add a lane, `y` needs you, Escape closes the run view. The events box's border shows Desk's
-version and the `paja` it found, and a line under the bar warns when the two differ.
+the files it holds (its plan's, and any its checked rounds edited); click a row for the item's run. **+ add lane** adds
+a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool reads it on its next tick, and a
+stopped one starts with it). The **next** box lists the ready items, then those waiting and why, including items set
+`waiting` with what they wait for (they never show under needs you); beside it the panel has **needs you** (the items
+Paja stopped on until you decide: click one for its question and an answer box) and **out** (what left a lane, and how);
+the **events** box along the bottom shows the latest events. You can file new work with **New work** (it shows the issue
+for approval before filing it). Keys: `n` new work, `+` add a lane, `y` needs you, Escape closes the run view. The
+events box's border shows Desk's version and the `paja` it found, and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:
@@ -455,8 +455,7 @@ short, cheap agent (the `plan` role in `.paja/models`) reads the code and lists 
 one waits, and `paja pool status` says which one. Two items run side by side whenever their files don't overlap, high
 risk or not, and a running item also keeps others off the files its change has edited beyond its plan. `paja pool plan
 <number>` shows an item's plan. A plan carries over to later pool runs until you edit the item's title or text (say its
-`Touches:` line), which has it planned
-again; a plan that failed is tried again by each new pool run.
+`Touches:` line), which has it planned again; a plan that failed is tried again by each new pool run.
 
 Stop it with Ctrl+C. The first Ctrl+C lets the step in flight (an agent or a check) finish and keeps it, then stops; the
 item stays active, and the next `paja run` resumes it where its environment left off. Press Ctrl+C again to stop at
