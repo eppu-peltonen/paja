@@ -78,3 +78,15 @@ paja --json usage             # the same as JSON
 
 Per item you get the rounds, the steps by role and model, tokens, turns, wall time and outcome. Steps whose usage
 couldn't be read are counted as unknown, never as zero.
+
+For the whole story of one item, with what each step spent, read its run record:
+
+```sh
+paja work record 177          # Markdown: spec, plan, rounds, reviews, escalations, landing, spend
+paja --json work record 177   # the same parts as JSON, with the Markdown as `markdown`
+```
+
+The record comes from the event log alone. Per round it lists each step's role and model, Vasara's checks, the files
+changed, each reviewer's verdict, the findings and whether the next round settled them, and each step's cost, tokens and
+time. It ends with the totals per role and model. Here a step whose cost or tokens are missing counts as not recorded
+and adds nothing.

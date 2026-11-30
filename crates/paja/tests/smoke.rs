@@ -753,6 +753,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_sync",
         "work_list",
         "work_show",
+        "work_record",
         "work_next",
         "work_claim",
         "work_set",
@@ -5688,6 +5689,64 @@ fn a_land_verdict_with_findings_sends_them_back_and_lands_when_the_re_review_is_
     let log = f.gh_log();
     assert!(!log.contains("issue create"), "{log}");
     assert!(!log.contains("Reviewers left these findings"), "{log}");
+}
+
+#[test]
+fn work_record_tells_how_a_landed_item_was_built() {
+    let f = Factory::new("true\n", "land");
+    f.reviewer_finds(
+        serde_json::json!([{"kind": "nit", "finding": "Rename the variable"}]),
+        true,
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let number = report["number"].as_u64().unwrap().to_string();
+    let gh = [("PAJA_GH", f.gh.as_path())];
+    let (ok, record) = paja_with(&f.home, &f.repo, &["work", "record", &number], &gh);
+    assert!(ok, "{record}");
+    assert_eq!(record["number"].to_string(), number, "{record}");
+    let rounds = record["runs"][0]["rounds"].as_array().unwrap();
+    assert_eq!(rounds.len(), 2, "{record}");
+    // Round 1's finding went back to the builder, and round 2's clean review settled it.
+    assert_eq!(rounds[0]["settled"], "settled", "{record}");
+    assert!(rounds[0]["steps"].as_array().is_some_and(|s| !s.is_empty()));
+    assert!(record["landing"]["pr"].is_string(), "{record}");
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(markdown.contains("Rename the variable"), "{markdown}");
+    assert!(markdown.contains("#### Round 2"), "{markdown}");
+
+    // Without --json it prints the Markdown, the same as the JSON holds.
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .args(["work", "record", &number])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim_end(),
+        markdown.trim_end()
+    );
+
+    // The MCP door gives the same JSON.
+    let mut mcp = Mcp::start(&f.home, &f.repo, &gh);
+    mcp.initialize();
+    let n: u64 = number.parse().unwrap();
+    let (ok, via_mcp) = mcp.call("work_record", serde_json::json!({ "number": n }));
+    assert!(ok, "{via_mcp}");
+    assert_eq!(via_mcp, record);
+    mcp.finish();
+
+    // An unknown item says which and how to import it.
+    let (ok, missing) = paja_with(&f.home, &f.repo, &["work", "record", "99"], &gh);
+    assert!(!ok);
+    let error = missing["error"].as_str().unwrap();
+    assert!(
+        error.contains("#99") && error.contains("paja work sync"),
+        "{missing}"
+    );
 }
 
 #[test]
