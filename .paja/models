@@ -20,7 +20,7 @@ review-2 opus
 # triage (the follow-up sorting pass of `paja triage`) closes issues on its own judgment.
 triage sonnet
 # plan (the pool's planner, listing the files an item will touch) reads code to predict where
-# a change lands; a wrong guess puts two lanes on the same files.
+# a change lands; a wrong guess puts two workers on the same files.
 plan sonnet
 # init (`paja init`'s agent, which reads a repository to find its stacks and checks) decides
 # least: it runs once per repository, and Paja keeps only what the default branch's files back up.

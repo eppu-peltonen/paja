@@ -89,7 +89,10 @@ enum Command {
         #[arg(long, value_name = "N", requires = "every", value_parser = clap::value_parser!(u32).range(1..=paja::mestari::pool::MAX_WORKERS as i64))]
         workers: Option<u32>,
         /// A pool's worker: its pool synced Jono already, so the run doesn't.
-        #[arg(long, hide = true, requires = "item")]
+        // `--lane` is the flag's name from before workers were called workers: a pool started
+        // by an older binary launches its runs with it, and keeps doing so if the binary is
+        // replaced while the pool runs.
+        #[arg(long, alias = "lane", hide = true, requires = "item")]
         worker: bool,
     },
     /// The worker pool of `paja run --workers`: its worker count and its workers.

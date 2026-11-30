@@ -13,7 +13,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   `pool.workers`, `pool.worker` and `factory.created`, with `lanes`, `lane` and `runner` keys now `workers`, `worker`
   and `factory`. Kept for this release only, so scripts, agents and older Desk builds keep working: the `pool lanes`
   command (hidden), the `pool_lanes` tool (deprecated), and every old JSON key printed beside the new one with the same
-  value. Older logs replay unchanged: old event names and keys are read as the new ones, and never rewritten.
+  value. Values changed too and have no old copy: `paja work record`'s failure `kind` is `"worker"`, not `"lane"`.
+  The hidden `paja run --lane` flag still works as an alias of `--worker`. Older logs replay unchanged: old event names and keys are read as the new ones, and never rewritten.
   Claim comments on GitHub still read `Claimed by runner <id> ...` so homes on older releases keep seeing them; both
   words are read. The next release switches to `Claimed by factory <id> ...` by flipping `CLAIM_WORD` in
   `crates/paja/src/jono.rs`, and drops the old keys, command and tool.
