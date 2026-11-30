@@ -294,6 +294,7 @@ test("settings show what is set, their defaults and what they take", () => {
 test("saving settings sends only what changed, and an emptied field goes back to its default", () => {
   const unchanged = { "session-limit": "", "weekly-limit": "80", notifications: "auto", "push-url": " " };
   assert.deepEqual(v.settingsChanges(SETTINGS, unchanged), []);
+  assert.deepEqual(v.settingsChanges(SETTINGS, { "weekly-limit": "80%" }), []);
   const changed = { "session-limit": "85", "weekly-limit": "", notifications: "desktop", "push-url": "https://ntfy.sh/t" };
   assert.deepEqual(v.settingsChanges(SETTINGS, changed), [
     { key: "session-limit", value: "85" },

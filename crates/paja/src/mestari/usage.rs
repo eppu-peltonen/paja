@@ -19,9 +19,9 @@
 //! Before a `build` or `fix` session, and before a new item is claimed, Mestari reads the latest
 //! recorded state ([`window_nearly_used`]): a `rejected` status (the limit is hit), or a window
 //! used at least its share. The `session-limit` setting sets the share for the session window
-//! and `weekly-limit` the share for the weekly ones; unset, `window <percent>` and `window weekly
-//! <percent>` in `.paja/models` on the default branch do, else 90 and 95. A warning status alone holds nothing back: Claude Code warns well
-//! before a weekly window is full.
+//! and `weekly-limit` the share for the weekly ones; unset, `window <percent>` and `window
+//! weekly <percent>` in `.paja/models` on the default branch do, else 90 and 95. A warning
+//! status alone holds nothing back: Claude Code warns well before a weekly window is full.
 
 use super::*;
 
@@ -192,6 +192,8 @@ pub struct WindowHold {
     pub resets_at: u64,
     /// What holds it, for the person: `the weekly usage window is 96% used`.
     pub why: String,
+    /// Claude Code's own limit holds it (a `rejected` status), not a share Paja chose.
+    pub rejected: bool,
 }
 
 /// The shares the settings or `.paja/models` set: from these, a window counts as nearly used up.
@@ -232,6 +234,7 @@ pub fn window_nearly_used(
             return Some(WindowHold {
                 resets_at,
                 why: "Claude Code's usage limit is reached".to_string(),
+                rejected: true,
             });
         }
     }
@@ -276,6 +279,7 @@ pub fn window_nearly_used(
                      <percent>`, releases this hold)",
                     w.used_percent
                 ),
+                rejected: false,
             })
         })
         .max_by_key(|hold| hold.resets_at)

@@ -10298,6 +10298,59 @@ fn a_weekly_limit_setting_wins_over_main_s_window_line() {
 }
 
 #[test]
+fn a_changed_limit_wakes_a_run_every_waiting_on_a_hold() {
+    // `paja run --every` holds on an 84% weekly window against an 80% limit and waits for the
+    // reset, days away. Raising the limit in the settings wakes it within seconds.
+    let f = Factory::new("true\n", "changes");
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "80"]);
+    assert!(ok, "{set}");
+    let (five, seven) = (epoch_secs_in(4 * 3600), epoch_secs_in(3 * 24 * 3600));
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "rate_limit_event", "rate_limit_info": {
+            "status": "allowed_warning", "resetsAt": seven, "rateLimitType": "seven_day",
+            "unifiedWindows": {
+                "five_hour": {"utilization": 0.05, "resetsAt": five, "status": "allowed"},
+                "seven_day": {"utilization": 0.84, "resetsAt": seven,
+                    "status": "allowed_warning"}}}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    use std::io::{BufRead, BufReader};
+    let mut every = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .args(["--json", "run", "--every", "1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(every.stderr.take().unwrap())
+        .lines()
+        .map(|line| line.unwrap());
+    let held = lines.find(|line| line.contains("waiting until it resets"));
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "90"]);
+    assert!(ok, "{set}");
+    let builds = f.claude_calls().len();
+    let woke = lines.find(|line| line.contains("a usage limit changed in the settings"));
+    // The next pass builds again: 84% is under the new 90% limit.
+    let built = lines.find(|line| line.contains("running Vasara's checks"));
+    every.kill().unwrap();
+    every.wait().unwrap();
+    assert!(held.is_some(), "the run never held");
+    assert!(woke.is_some(), "the changed limit didn't wake the run");
+    assert!(built.is_some(), "no build after the wake");
+    assert!(f.claude_calls().len() > builds);
+}
+
+#[test]
 fn settings_show_their_defaults_and_are_set_checked_and_reset() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

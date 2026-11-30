@@ -370,6 +370,8 @@ function settingsChanges(report, entered) {
     if (!(s.key in entered)) continue;
     const now = settingText(s.value);
     let typed = String(entered[s.key] ?? "").trim();
+    // A number may be typed as `85%`, which Paja takes as 85: compare it as Paja will store it.
+    if (s.takes && typeof s.takes === "object" && !Array.isArray(s.takes)) typed = typed.replace(/%$/, "").trim();
     if (Array.isArray(s.takes) && s.value == null && typed === settingText(s.default)) typed = "";
     if (typed === now) continue;
     changes.push({ key: s.key, value: typed === "" ? null : typed });

@@ -751,6 +751,15 @@ fn run(cli: &Cli) -> Result<()> {
                     }
                 }
                 if let Some(why) = wait {
+                    // A wait for a usage window's reset ends early when the person changes a
+                    // usage limit in the settings, which releases a hold Paja made.
+                    let limits_seen = reset.map(|_| {
+                        home.events()
+                            .read_all()
+                            .map(|events| paja::settings::limits_changed_at(&events))
+                            .unwrap_or_default()
+                    });
+                    let mut ticks = 0u32;
                     let until = match reset {
                         Some(ms) => {
                             let ahead = ms.saturating_sub(paja::events::now_ms());
@@ -771,6 +780,21 @@ fn run(cli: &Cli) -> Result<()> {
                     };
                     while std::time::Instant::now() < until && paja::platform::interrupts() == 0 {
                         std::thread::sleep(std::time::Duration::from_millis(200));
+                        ticks += 1;
+                        // Every two seconds, without the home lock: a read sees whole events.
+                        if let Some(seen) = limits_seen.filter(|_| ticks.is_multiple_of(10)) {
+                            let now = home
+                                .events()
+                                .read_all()
+                                .map(|events| paja::settings::limits_changed_at(&events))
+                                .unwrap_or(seen);
+                            if now != seen {
+                                mestari::progress(
+                                    "a usage limit changed in the settings; checking again now",
+                                );
+                                break;
+                            }
+                        }
                     }
                     if paja::platform::interrupts() > 0 {
                         break;

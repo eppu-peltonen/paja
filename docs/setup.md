@@ -367,7 +367,8 @@ runs started from Desk or a terminal. Leave a field empty for its default.
 
 - **Usage limits:** the session limit (default 90% of the five-hour window) and the weekly limit (default 95% of the
   seven-day window) from which Paja starts no new build until the window resets. Set, they win over a repository's
-  `window` lines in `.paja/models`; left empty, those lines decide. Changing one releases a pause Paja made on it.
+  `window` lines in `.paja/models`; left empty, those lines decide. Changing either releases a pause Paja made on a
+  usage window, also in a run already waiting.
 - **Running:** how often a kept-running Paja checks for new work while the queue is empty (default 5 minutes).
 - **Notifications:** desktop notifications `auto` (only when `paja` runs in a terminal), `desktop` (always, so runs
   Desk starts show them too) or `off`, and a push URL for your phone (see [Notifications](#notifications)). The push

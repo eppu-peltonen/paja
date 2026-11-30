@@ -773,7 +773,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         resumed,
     }) = jono::claim_for_run_on(home, &repo, &name, opts.item, nearly.is_none())?
     else {
-        if let Some(WindowHold { resets_at, why }) = nearly {
+        if let Some(WindowHold { resets_at, why, .. }) = nearly {
             let ready = jono::runnable(home, &name)?
                 .iter()
                 .any(|i| wanted(i.number));
@@ -1338,6 +1338,7 @@ fn run_item(
                     error: None,
                     resets_at: Some(hold.resets_at),
                     nearly: Some(hold.why),
+                    nearly_rejected: hold.rejected,
                 };
                 return usage_stopped(home, repo, item, round, &limit, steps);
             }
@@ -2171,7 +2172,10 @@ pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(
         .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
         .filter(|e| {
             if e.data["window_hold"] == true {
-                return limits_changed.is_none_or(|seq| seq < e.seq);
+                // Claude Code's own limit isn't a share the person set, so a change doesn't
+                // release it.
+                return e.data["window_rejected"] == true
+                    || limits_changed.is_none_or(|seq| seq < e.seq);
             }
             !e.data["detail"]
                 .as_str()
@@ -2237,6 +2241,9 @@ fn usage_stopped(
     if let Some(why) = &limit.nearly {
         data["window_hold"] = json!(true);
         data["window_why"] = json!(why);
+        if limit.nearly_rejected {
+            data["window_rejected"] = json!(true);
+        }
     }
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
@@ -5337,6 +5344,13 @@ mod tests {
                 Some(now + 5)
             );
         }
+        // A hold Paja made on Claude Code's own `rejected` status isn't released either.
+        let mut rejected = hold.clone();
+        rejected.data["window_rejected"] = serde_json::json!(true);
+        assert_eq!(
+            super::usage_pause(&[rejected, setting(6, "weekly-limit")], now),
+            Some(now + 5)
+        );
         let other = [hold.clone(), setting(6, "check-every")];
         assert_eq!(super::usage_pause(&other, now), Some(now + 5));
     }
