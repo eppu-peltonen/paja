@@ -284,7 +284,7 @@ fn card_of(item: &WorkItem, mine: &[&Event]) -> Card {
         .flatten();
     let (cost_usd, tokens) = item.usage.as_ref().map_or((0.0, 0), |u| {
         (
-            u.cost_usd + 0.0,
+            u.cost_usd,
             u.input_tokens
                 + u.output_tokens
                 + u.cache_read_input_tokens
@@ -447,7 +447,8 @@ fn stages(mine: &[&Event], status: Status) -> Vec<Stage> {
     out
 }
 
-/// What `repo`'s agent steps recorded on the UTC date of `day_ms` spent.
+/// What `repo`'s agent steps recorded on the UTC date of `day_ms` spent, counted as `paja usage`
+/// does: only events that name an item, and a figure a step doesn't know adds nothing.
 fn day_spend(events: &[Event], repo: &str, legacy: &str, day_ms: u64) -> DaySpend {
     let date = crate::usage::date_of(day_ms);
     let mut spend = DaySpend {
@@ -458,7 +459,8 @@ fn day_spend(events: &[Event], repo: &str, legacy: &str, day_ms: u64) -> DaySpen
         if !matches!(
             event.kind.as_str(),
             EV_ROUND | EV_ARBITRATED | jono::EV_DISCUSSED
-        ) || jono::event_repo(event, legacy) != repo
+        ) || event.data["number"].as_u64().is_none()
+            || jono::event_repo(event, legacy) != repo
             || crate::usage::date_of(event.ts_ms) != date
         {
             continue;
@@ -475,7 +477,6 @@ fn day_spend(events: &[Event], repo: &str, legacy: &str, day_ms: u64) -> DaySpen
             spend.output_tokens += step.output_tokens.unwrap_or(0);
         }
     }
-    spend.cost_usd += 0.0;
     spend
 }
 
@@ -537,7 +538,11 @@ fn runners(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Ve
             }
         }
     };
-    for event in events.iter().filter(|e| e.data["repo"] == repo) {
+    let legacy = jono::legacy_repo(events, repo);
+    for event in events
+        .iter()
+        .filter(|e| jono::event_repo(e, legacy) == repo)
+    {
         match event.kind.as_str() {
             EV_POOL_STARTED | EV_POOL_STOPPED => close(&mut spans, None, event.ts_ms),
             EV_POOL_LANE => {
@@ -889,7 +894,11 @@ mod tests {
             json!({"lane": 1, "number": 7, "stage": "build"}),
         );
         lane.ts_ms = now - 12 * 60 * 1000;
-        let events = [a, b, c, start, lane];
+        // A step event that names no item isn't counted, as `paja usage` doesn't.
+        let mut loose = b.clone();
+        loose.seq = 6;
+        loose.data["number"] = Value::Null;
+        let events = [a, b, c, start, lane, loose];
         let items = [item(7, "active", true)];
         let status = pool::from_events(&events, "acme/app", true, &items, now);
         let board = from_events(&events, "acme/app", &items, &status, now);

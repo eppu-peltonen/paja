@@ -1068,11 +1068,12 @@ phone, comes after v0.1.
 
 The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
 resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
-inside itself. It shows one repository at a time (the repository filter on the right of the nav when Desk knows more
-than one). The look is one dark, monospace screen: each region below the bar is a box with a cyan frame and its name
-set in the top border, column heads are dim cyan capitals, and the bar's labels are amber. Under the bar a line of nav
-buttons opens one view at a time beside the side panel: **Board** (the default), **Factory** (the factory, lanes and
-next boxes), **Runs / history** and **Events**; **Repositories** and **Settings** open their dialogs.
+inside itself. It shows one repository at a time, on purpose for now (the repository filter on the right of the nav,
+when Desk knows more than one, picks which; an "all" choice that merges the repositories' boards and counts is left for
+later). The look is one dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in
+the top border, column heads are dim cyan capitals, and the bar's labels are amber. Under the bar a line of nav buttons
+opens one view at a time beside the side panel: **Board** (the default), **Factory** (the factory, lanes and next
+boxes), **Runs / history** and **Events**; **Repositories** and **Settings** open their dialogs.
 
 - **Top bar.** One line of counts, from `pool_board`: `Needs you:` (amber while above 0; a click opens the first such
   card), `Running:`, `Ready:`, `Done:` (every landed item), `Runners up:` (the lanes a running pool keeps, of all it
@@ -1131,8 +1132,8 @@ next boxes), **Runs / history** and **Events**; **Repositories** and **Settings*
   answer and the recommended one marked with why), the raw question behind `show the raw question`, the talk with
   Mestari, and the answer box for an answer of the person's own (the text survives refreshes); an item with no brief
   shows its full question. Escalated items whose issue is closed sit in a folded `closed issues` group under the needs
-  you column and open the same way (they aren't counted as needing the person). Nothing the person needs to read is cut. After an answer the card stays open and shows the
-  item back in the queue.
+  you column and open the same way (they aren't counted as needing the person). Nothing the person needs to read is
+  cut. After an answer the card stays open and shows the item back in the queue.
 - **Events**, the events view, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
   events, newest at the bottom, with time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends
   rounds, `Posti` asks the person, `Mestari` the rest), what happened (`admitted`, `step`, `round`, `landed`, `needs
