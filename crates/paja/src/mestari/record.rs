@@ -18,8 +18,9 @@ use serde_json::Value;
 use super::plan::EV_POOL_PLANNED;
 use super::pool::{EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_WORKER};
 use super::{
-    Finding, StepUsage, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_DRAFTED, EV_ESCALATED, EV_LANDED,
-    EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP, EV_STEP_DISCARDED,
+    Finding, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_DRAFTED,
+    EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
+    EV_STEP_DISCARDED,
 };
 use crate::events::Event;
 use crate::home::Home;
@@ -71,6 +72,23 @@ pub struct PlanPart {
     pub source: Option<String>,
     pub high_risk: Option<bool>,
     pub error: Option<String>,
+    /// The planning agent's own account (`run.account`, role `plan`); None when the plan came
+    /// from a `Touches:` line, `.paja/open` said `off`, or the log is older.
+    pub account: Option<Account>,
+}
+
+/// A step's own final account, as `.paja/open` published it (`run.account`), redacted.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Account {
+    pub round: u32,
+    pub role: String,
+    pub reviewer: Option<u32>,
+    pub text: String,
+    /// The text was cut to fit.
+    pub cut: bool,
+    /// `not published` when `.paja/open` said `full`: no transcript of the step is published
+    /// yet. None otherwise.
+    pub transcript: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -115,6 +133,8 @@ pub struct Round {
     pub settled: Option<String>,
     /// What each agent step spent.
     pub spent: Vec<StepUsage>,
+    /// Each agent step's own account, in the order the steps ended.
+    pub accounts: Vec<Account>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -170,6 +190,8 @@ pub struct Arbitration {
     pub question: Option<String>,
     /// Mestari turned the arbiter's answer into an escalation.
     pub overruled: bool,
+    /// The arbiter's own account: its reasoning with its answer or question.
+    pub account: Option<Account>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -302,6 +324,18 @@ fn strings(v: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A `run.account`'s data, or None when it has no text to show.
+fn account_of(data: &Value) -> Option<Account> {
+    Some(Account {
+        round: small(&data["round"]).unwrap_or(0),
+        role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
+        reviewer: small(&data["reviewer"]),
+        text: text(&data["text"]).filter(|t| !t.trim().is_empty())?,
+        cut: data["cut"] == true,
+        transcript: text(&data["transcript"]),
+    })
+}
+
 fn findings(v: &Value) -> Vec<Finding> {
     serde_json::from_value(v.clone()).unwrap_or_default()
 }
@@ -369,6 +403,8 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     };
     let mut total = Spend::default();
     let mut landed_pr: Option<String> = None;
+    // The arbiter's account is recorded just before its `run.arbitrated`.
+    let mut arbiter_account: Option<Account> = None;
     for event in &mine {
         let data = &event.data;
         match event.kind.as_str() {
@@ -378,7 +414,24 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     source: text(&data["source"]),
                     high_risk: data["high_risk"].as_bool(),
                     error: text(&data["error"]),
+                    account: None,
                 })
+            }
+            EV_ACCOUNT => {
+                let Some(account) = account_of(data) else {
+                    continue;
+                };
+                match account.role.as_str() {
+                    "plan" => {
+                        if let Some(plan) = record.plan.as_mut() {
+                            plan.account = Some(account);
+                        }
+                    }
+                    "arbiter" => arbiter_account = Some(account),
+                    _ => round_of(&mut record.runs, account.round)
+                        .accounts
+                        .push(account),
+                }
             }
             EV_POOL_ADMITTED => record.admitted.push(Admission {
                 worker: data["worker"].as_u64(),
@@ -496,6 +549,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     answer: text(&data["answer"]),
                     question: text(&data["question"]),
                     overruled: data["overruled"] == true,
+                    account: arbiter_account.take(),
                 });
             }
             jono::EV_STATUS if data["status"] == "escalated" => {
@@ -618,6 +672,7 @@ fn round_of(runs: &mut Vec<Run>, number: u32) -> &mut Round {
                 findings: Findings::default(),
                 settled: None,
                 spent: Vec::new(),
+                accounts: Vec::new(),
             });
             run.rounds.len() - 1
         }
@@ -767,6 +822,34 @@ fn finding_lines(out: &mut Vec<String>, label: &str, findings: &[Finding]) {
     }
 }
 
+/// Who a step's account is of, as its heading names it.
+fn account_title(account: &Account) -> String {
+    match (account.role.as_str(), account.reviewer) {
+        ("plan", _) => "the planner".to_string(),
+        ("arbiter", _) => "the arbiter".to_string(),
+        ("build" | "fix", _) => format!("the builder ({})", account.role),
+        (role, Some(n)) => format!("reviewer {n} ({role})"),
+        (role, None) => role.to_string(),
+    }
+}
+
+/// A step's account under the step: a heading, the text quoted, and whether a transcript is
+/// published.
+fn account_lines(out: &mut Vec<String>, heading: &str, account: &Account) {
+    out.push(String::new());
+    out.push(format!("{heading} Account of {}", account_title(account)));
+    out.push(String::new());
+    out.push(quote(&account.text));
+    if account.cut {
+        out.push(String::new());
+        out.push("(The account was cut to fit.)".to_string());
+    }
+    if let Some(transcript) = &account.transcript {
+        out.push(String::new());
+        out.push(format!("Transcript: {transcript}"));
+    }
+}
+
 /// The record as Markdown.
 fn markdown(record: &Record) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -809,6 +892,10 @@ fn markdown(record: &Record) -> String {
             }
             if let Some(error) = &plan.error {
                 out.push(format!("- Planning failed: {}", inline(error)));
+            }
+            if let Some(account) = &plan.account {
+                account_lines(&mut out, "###", account);
+                out.push(String::new());
             }
         }
     }
@@ -951,6 +1038,9 @@ fn markdown(record: &Record) -> String {
                     out.push(format!("  - {}", step_spent(step)));
                 }
             }
+            for account in &round.accounts {
+                account_lines(&mut out, "#####", account);
+            }
         }
     }
 
@@ -971,6 +1061,10 @@ fn markdown(record: &Record) -> String {
                 line.push_str(&format!(": asked {}", inline(question)));
             }
             out.push(line);
+            if let Some(account) = &a.account {
+                account_lines(&mut out, "###", account);
+                out.push(String::new());
+            }
         }
     }
 
@@ -1484,6 +1578,87 @@ mod tests {
             serde_json::to_string(&a).unwrap(),
             serde_json::to_string(&b).unwrap()
         );
+    }
+
+    #[test]
+    fn each_steps_account_is_listed_under_its_step() {
+        let account = |seq, round, role: &str, reviewer: Option<u32>, text: &str| {
+            event(
+                seq,
+                EV_ACCOUNT,
+                json!({"round": round, "role": role, "reviewer": reviewer, "text": text,
+                    "cut": false}),
+            )
+        };
+        let mut events = log();
+        // In log order: the plan's after `pool.planned`, the builder's and reviewer's in round
+        // 1, the fixer's in round 2, the arbiter's before its `run.arbitrated`.
+        events.insert(
+            2,
+            account(50, 0, "plan", None, "## Paths\n\n- src/parse.rs"),
+        );
+        events.insert(
+            6,
+            account(51, 1, "build", None, "## Result\n\nBuilt the parser."),
+        );
+        events.insert(
+            12,
+            event(
+                52,
+                EV_ACCOUNT,
+                json!({"round": 1, "role": "review", "reviewer": 1,
+                    "text": "Verdict: changes\n\n## Summary\n\nIt drops a line.", "cut": true,
+                    "transcript": "not published"}),
+            ),
+        );
+        events.insert(16, account(53, 2, "fix", None, "Fixed it."));
+        events.insert(19, account(54, 2, "arbiter", None, "Verdict: answer"));
+        // A malformed one is left out.
+        events.push(event(55, EV_ACCOUNT, json!({"round": 1, "role": "build"})));
+        let record = from_events(&events, &item(Status::Queued));
+        let plan = record.plan.as_ref().unwrap();
+        assert_eq!(
+            plan.account.as_ref().unwrap().text,
+            "## Paths\n\n- src/parse.rs"
+        );
+        let rounds = &record.runs[0].rounds;
+        let first: Vec<(&str, Option<u32>, bool)> = rounds[0]
+            .accounts
+            .iter()
+            .map(|a| (a.role.as_str(), a.reviewer, a.cut))
+            .collect();
+        assert_eq!(first, [("build", None, false), ("review", Some(1), true)]);
+        assert_eq!(
+            rounds[0].accounts[1].transcript.as_deref(),
+            Some("not published")
+        );
+        assert_eq!(rounds[1].accounts[0].text, "Fixed it.");
+        assert_eq!(
+            record.arbiter[0].account.as_ref().unwrap().text,
+            "Verdict: answer"
+        );
+        let md = &record.markdown;
+        for part in [
+            "### Account of the planner",
+            "##### Account of the builder (build)",
+            "> Built the parser.",
+            "##### Account of reviewer 1 (review)",
+            "> ## Summary",
+            "(The account was cut to fit.)",
+            "Transcript: not published",
+            "##### Account of the builder (fix)",
+            "### Account of the arbiter",
+        ] {
+            assert!(md.contains(part), "{part:?} missing from:\n{md}");
+        }
+        // A log without accounts (an older one, or `sessions = off`) shows none.
+        let bare = from_events(&log(), &item(Status::Queued));
+        assert!(bare.plan.unwrap().account.is_none());
+        assert!(bare
+            .runs
+            .iter()
+            .all(|r| r.rounds.iter().all(|r| r.accounts.is_empty())));
+        assert!(!bare.markdown.contains("Account of"));
     }
 
     #[test]

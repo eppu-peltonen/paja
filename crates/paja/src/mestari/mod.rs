@@ -67,6 +67,9 @@ pub const MODELS_FILE: &str = ".paja/models";
 /// Whether the repository has CI Paja waits for before landing (`required` or `none`), read from
 /// the base commit.
 pub const CI_FILE: &str = ".paja/ci";
+/// How much of each agent session behind a change is published (`sessions = summary`, `full`
+/// or `off`), read from the base commit.
+pub const OPEN_FILE: &str = ".paja/open";
 /// The default branch when `gh` names none.
 const FALLBACK_BRANCH: &str = "main";
 /// The `gh pr merge` flags landing uses, and the summary names the same ones.
@@ -122,6 +125,14 @@ pub const EV_ARBITRATED: &str = "run.arbitrated";
 /// A review finding the change landed without (`not filed: ...`). No issue is filed for it; older
 /// logs hold ones that were.
 pub const EV_FOLLOW_UP: &str = "run.follow_up";
+/// An agent step's own final account, published in the run record unless `.paja/open` on the
+/// default branch says `sessions = off`: `{repo, number, round, role, reviewer, text, cut}`,
+/// plus `transcript: "not published"` with `sessions = full`. The role is `plan` (round 0: the
+/// paths the planning agent chose and why), `build` or `fix` (the session's closing result, and
+/// its question when it asked one), `review`, `re-review` or `review-2` (the whole review, with
+/// `reviewer` as in `run.reviewed`) or `arbiter` (its reasoning, and its answer or question).
+/// `text` went through [`redact_for_comment`] and was cut at [`QUOTED_CHARS`] when `cut`.
+pub const EV_ACCOUNT: &str = "run.account";
 /// The tamper lock lives in Ahjo, next to the git every command runs.
 pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
 
@@ -211,6 +222,171 @@ pub struct Review {
     /// and any still open at the round limit are listed in the pull request. No issue is filed.
     #[serde(default)]
     pub follow_ups: Vec<Finding>,
+}
+
+/// How much of each agent session behind a change is published: `.paja/open`'s `sessions`, as
+/// the default branch has it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sessions {
+    /// Each step's own final account goes in the run record (`run.account`).
+    #[default]
+    Summary,
+    /// As `summary`; each step's transcript is not published yet, and the record says so.
+    Full,
+    /// Nothing of the sessions is published: no `run.account` is recorded.
+    Off,
+}
+
+/// What `.paja/open` accepts, said in its errors.
+const OPEN_ACCEPTED: &str =
+    "write it as `sessions = summary` (the default), `sessions = full` or `sessions = off`";
+
+/// What a step's record says of its transcript with `sessions = full`, until transcripts are
+/// published.
+pub const TRANSCRIPT_NOT_PUBLISHED: &str = "not published";
+
+impl Sessions {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sessions::Summary => "summary",
+            Sessions::Full => "full",
+            Sessions::Off => "off",
+        }
+    }
+
+    /// `.paja/open`'s text as `branch` has it: one `sessions = <value>` line, blank lines and
+    /// `#` comment lines ignored. No file, or no `sessions` line, is `summary`. An unknown key or
+    /// value, a line without `=`, or a second `sessions` line is an error naming the line and
+    /// the accepted values.
+    pub fn parse_on(text: &str, branch: &str) -> Result<Self> {
+        let mut found: Option<(Sessions, usize)> = None;
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let at = || format!("{OPEN_FILE} on {branch}, line {}: {line:?}", i + 1);
+            let Some((key, value)) = line.split_once('=') else {
+                bail!("{}: not a `key = value` line; {OPEN_ACCEPTED}", at());
+            };
+            let (key, value) = (key.trim(), value.trim());
+            if key != "sessions" {
+                bail!(
+                    "{}: unknown key {key:?}; the only key is `sessions`: {OPEN_ACCEPTED}",
+                    at()
+                );
+            }
+            let mode = match value {
+                "summary" => Sessions::Summary,
+                "full" => Sessions::Full,
+                "off" => Sessions::Off,
+                _ => bail!("{}: unknown value {value:?}; {OPEN_ACCEPTED}", at()),
+            };
+            if let Some((_, first)) = found {
+                bail!(
+                    "{}: `sessions` is named twice (first on line {first}); keep one line",
+                    at()
+                );
+            }
+            found = Some((mode, i + 1));
+        }
+        Ok(found.map(|(mode, _)| mode).unwrap_or_default())
+    }
+}
+
+/// `.paja/open` as the default branch's commit `base` has it.
+pub(crate) fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions> {
+    Sessions::parse_on(
+        &read_from_base(repo, base, OPEN_FILE)?.unwrap_or_default(),
+        branch,
+    )
+}
+
+/// The data of a step's `run.account`, or None when nothing is published (`sessions = off`, or
+/// no text). The text is redacted as a public comment is, with `worktree` (where the agent ran)
+/// named `<repository>`, and cut at [`QUOTED_CHARS`].
+#[allow(clippy::too_many_arguments)]
+fn account_data(
+    factory_home: &Path,
+    item: &WorkItem,
+    open: Sessions,
+    worktree: &Path,
+    round: u32,
+    role: &str,
+    reviewer: Option<u32>,
+    text: &str,
+) -> Option<Value> {
+    if open == Sessions::Off || text.trim().is_empty() {
+        return None;
+    }
+    let whole = redact_for_comment(text, worktree, factory_home, usize::MAX);
+    let cut = whole.chars().count() > QUOTED_CHARS;
+    let text = if cut {
+        redact_for_comment(text, worktree, factory_home, QUOTED_CHARS)
+    } else {
+        whole
+    };
+    let mut data = json!({
+        "repo": item.repo, "number": item.number, "round": round, "role": role,
+        "reviewer": reviewer, "text": text, "cut": cut,
+    });
+    if open == Sessions::Full {
+        data["transcript"] = json!(TRANSCRIPT_NOT_PUBLISHED);
+    }
+    Some(data)
+}
+
+/// Record a step's own account as `run.account` (see [`account_data`]).
+#[allow(clippy::too_many_arguments)]
+fn record_account(
+    home: &Home,
+    item: &WorkItem,
+    open: Sessions,
+    worktree: &Path,
+    round: u32,
+    role: &str,
+    reviewer: Option<u32>,
+    text: &str,
+) -> Result<()> {
+    match account_data(
+        home.root(),
+        item,
+        open,
+        worktree,
+        round,
+        role,
+        reviewer,
+        text,
+    ) {
+        Some(data) => record(home, EV_ACCOUNT, data),
+        None => Ok(()),
+    }
+}
+
+/// A reviewer's whole review as its account: the verdict, the summary, what to change, the
+/// question and every finding.
+fn review_account(review: &Review) -> String {
+    let mut text = format!(
+        "Verdict: {}\n\n## Summary\n\n{}",
+        review.verdict,
+        review.summary.trim()
+    );
+    let comments = review.comments.trim();
+    if !comments.is_empty() && comments != review.summary.trim() {
+        text.push_str(&format!("\n\n## Comments\n\n{comments}"));
+    }
+    let question = review.question.trim();
+    if review.verdict == "escalate" && !question.is_empty() && question != review.summary.trim() {
+        text.push_str(&format!("\n\n## Question\n\n{question}"));
+    }
+    if !review.follow_ups.is_empty() {
+        text.push_str("\n\n## Findings\n");
+        for finding in &review.follow_ups {
+            text.push_str(&format!("\n- {}", finding.shown()));
+        }
+    }
+    text
 }
 
 /// Say on stderr that a `.paja/models` line names a role this Paja doesn't know, and that the
@@ -1176,6 +1352,8 @@ struct Config {
     models: Models,
     commands: crate::hook::Commands,
     target: RepoSettings,
+    /// How much of each agent session is published (`.paja/open`).
+    open: Sessions,
 }
 
 /// Read and check the default branch's configuration once, before an item is claimed: a
@@ -1203,6 +1381,7 @@ fn read_config(
         read_from_base(repo, base, crate::hook::COMMANDS_FILE)?.as_deref(),
     )?;
     let (ci, ci_wait) = CiMode::parse(read_from_base(repo, base, CI_FILE)?.as_deref(), branch)?;
+    let open = open_on(repo, base, branch)?;
     Ok(Config {
         ci,
         ci_wait,
@@ -1211,6 +1390,7 @@ fn read_config(
         models,
         commands,
         target,
+        open,
     })
 }
 
@@ -1231,6 +1411,7 @@ fn run_item(
         models,
         commands,
         target,
+        open,
     } = config;
     // What this item's agents spend is recorded as they run.
     let _live = live_scope();
@@ -1462,6 +1643,7 @@ fn run_item(
                         base: &base,
                         item,
                         models: &models,
+                        open,
                     };
                     return turn_limit_twice(&scene, &note, round);
                 }
@@ -1492,9 +1674,12 @@ fn run_item(
                 continue;
             }
         };
-        if let Some((step, raw, asked)) = built {
+        if let Some((step, raw, asked, account)) = built {
             builder = Some(raw);
             steps.push(step);
+            if let Some(account) = account {
+                record_account(home, item, open, &env.path, round, role, None, &account)?;
+            }
             // A question goes to the person at once: no checks run and no rounds are spent on it.
             if let Some(asked) = asked {
                 progress("the builder asked for a decision");
@@ -1508,6 +1693,7 @@ fn run_item(
                     base: &base,
                     item,
                     models: &models,
+                    open,
                 };
                 return settle(&scene, &question, "", "", round);
             }
@@ -1804,6 +1990,16 @@ fn run_item(
                 Ok((review, used)) => {
                     steps.push(used);
                     record_reviewed(home, item, round, reviewer, &review.verdict)?;
+                    record_account(
+                        home,
+                        item,
+                        open,
+                        &env.path,
+                        round,
+                        role,
+                        Some(reviewer),
+                        &review_account(&review),
+                    )?;
                     reviews.push(review);
                     i += 1;
                 }
@@ -1859,6 +2055,7 @@ fn run_item(
                     base: &base,
                     item,
                     models: &models,
+                    open,
                 };
                 return turn_limit_twice(&scene, &note, round);
             }
@@ -1970,6 +2167,7 @@ fn run_item(
                 base: &base,
                 item,
                 models: &models,
+                open,
             };
             return settle(&scene, &esc.question, "", &summaries(&reviews), round);
         }
@@ -2087,6 +2285,7 @@ fn run_item(
                         base: &base,
                         item,
                         models: &models,
+                        open,
                     };
                     settle(&scene, &question, &question, "", round)
                 }
@@ -2153,6 +2352,7 @@ fn run_item(
                 base: &base,
                 item,
                 models: &models,
+                open,
             };
             return settle(&scene, &question, &said, "", round);
         }
@@ -2230,6 +2430,7 @@ fn run_item(
         base: &base,
         item,
         models: &models,
+        open,
     };
     settle(&scene, &question, &feedback, "", MAX_ROUNDS)
 }
@@ -2878,8 +3079,8 @@ fn builder_prompt(item: &WorkItem, programs: &[String], checks: &[String]) -> St
 }
 
 /// What one build step gave: its usage this round, its running totals (for a later resume),
-/// and the question it asked instead of building, if any.
-type Built = (StepUsage, StepUsage, Option<String>);
+/// the question it asked instead of building, if any, and its own account ([`builder_account`]).
+type Built = (StepUsage, StepUsage, Option<String>, Option<String>);
 
 #[allow(clippy::too_many_arguments)]
 fn build(
@@ -2947,7 +3148,7 @@ fn build(
                         ..raw.clone()
                     },
                 };
-                return Ok((step, raw, builder_question(&out)));
+                return Ok((step, raw, builder_question(&out), builder_account(&out)));
             }
             Err(err) => {
                 let Some(ClaudeFailed(_, result)) =
@@ -3014,7 +3215,12 @@ fn build(
         }
     };
     let raw = StepUsage::from_result("build", None, models, role, &out);
-    Ok((raw.clone(), raw, builder_question(&out)))
+    Ok((
+        raw.clone(),
+        raw,
+        builder_question(&out),
+        builder_account(&out),
+    ))
 }
 
 /// What a reviewer is asked. `checked` is the commit Vasara's checks passed at, which is the
@@ -4261,6 +4467,129 @@ mod tests {
             brief: None,
             talk: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_open_file_takes_one_sessions_line_and_names_a_bad_one() {
+        use super::Sessions;
+        let parse = |text: &str| Sessions::parse_on(text, "main");
+        assert_eq!(parse("").unwrap(), Sessions::Summary);
+        assert_eq!(parse("# only a comment\n\n").unwrap(), Sessions::Summary);
+        assert_eq!(parse("sessions = off").unwrap(), Sessions::Off);
+        assert_eq!(parse("  sessions=full  \n").unwrap(), Sessions::Full);
+        assert_eq!(
+            parse("# open\nsessions\t=  summary\n").unwrap(),
+            Sessions::Summary
+        );
+        for (text, line, why) in [
+            ("sessions = everything", 1, "unknown value \"everything\""),
+            ("\nmode = off", 2, "unknown key \"mode\""),
+            ("sessions off", 1, "not a `key = value` line"),
+            ("sessions = off\nsessions = full", 2, "named twice"),
+            ("sessions =", 1, "unknown value \"\""),
+        ] {
+            let err = format!("{:#}", parse(text).unwrap_err());
+            assert!(
+                err.contains(&format!(".paja/open on main, line {line}:")),
+                "{err}"
+            );
+            assert!(err.contains(why), "{err}");
+            if !why.contains("twice") {
+                assert!(
+                    err.contains("`sessions = summary`")
+                        && err.contains("`sessions = full`")
+                        && err.contains("`sessions = off`"),
+                    "{err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_account_is_redacted_cut_and_left_out_when_off() {
+        use super::{account_data, Sessions, QUOTED_CHARS};
+        let tmp = tempfile::tempdir().unwrap();
+        let factory = tmp.path().join("factory");
+        let worktree = tmp.path().join("work");
+        let item = work_item("o/a", 5);
+        let token = format!("{}_{}", "ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+        let text = format!("Built it in {}/src/a.rs with {token}.", worktree.display());
+        let data = account_data(
+            &factory,
+            &item,
+            Sessions::Summary,
+            &worktree,
+            1,
+            "build",
+            None,
+            &text,
+        )
+        .unwrap();
+        let shown = data["text"].as_str().unwrap();
+        assert!(shown.contains("<repository>/src/a.rs"), "{shown}");
+        assert!(!shown.contains(&token), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+        assert_eq!(data["cut"], false);
+        assert_eq!(data["role"], "build");
+        assert!(data.get("transcript").is_none());
+        let long = "x".repeat(QUOTED_CHARS + 10);
+        let data = account_data(
+            &factory,
+            &item,
+            Sessions::Full,
+            &worktree,
+            2,
+            "review",
+            Some(2),
+            &long,
+        )
+        .unwrap();
+        assert_eq!(data["cut"], true);
+        assert_eq!(data["reviewer"], 2);
+        assert_eq!(data["transcript"], "not published");
+        assert!(data["text"].as_str().unwrap().chars().count() <= QUOTED_CHARS + 20);
+        assert!(account_data(
+            &factory,
+            &item,
+            Sessions::Off,
+            &worktree,
+            1,
+            "build",
+            None,
+            "text"
+        )
+        .is_none());
+        assert!(account_data(
+            &factory,
+            &item,
+            Sessions::Summary,
+            &worktree,
+            1,
+            "build",
+            None,
+            " \n"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn a_review_account_holds_the_whole_review() {
+        let review = super::Review {
+            verdict: "changes".into(),
+            summary: "It drops a line.".into(),
+            comments: "Keep the last line.".into(),
+            question: "It drops a line.".into(),
+            follow_ups: vec![super::Finding {
+                kind: super::FindingKind::Nit,
+                text: "Rename x".into(),
+            }],
+        };
+        let text = super::review_account(&review);
+        assert_eq!(
+            text,
+            "Verdict: changes\n\n## Summary\n\nIt drops a line.\n\n## Comments\n\nKeep the last \
+             line.\n\n## Findings\n\n- [nit] Rename x"
+        );
     }
 
     #[test]

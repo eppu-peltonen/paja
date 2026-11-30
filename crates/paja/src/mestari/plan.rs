@@ -232,8 +232,8 @@ pub fn plan(home: &Home, repo: &Path, number: u64) -> Result<Plan> {
     // a sync records while the plan runs then makes even a failed plan one of old text.
     let mut basis = None;
     let made = make(home, &repo, &name, number, &mut basis);
-    let plan = match made {
-        Ok(plan) => plan,
+    let (plan, account) = match made {
+        Ok(made) => made,
         Err(err) => {
             let failed = Plan {
                 repo: name.clone(),
@@ -251,18 +251,25 @@ pub fn plan(home: &Home, repo: &Path, number: u64) -> Result<Plan> {
             return Err(err);
         }
     };
-    record(home, EV_POOL_PLANNED, serde_json::to_value(&plan)?)?;
+    // The planning agent's own account goes with its plan, under the same lock.
+    let lock = home.lock()?;
+    home.events()
+        .append(&lock, EV_POOL_PLANNED, serde_json::to_value(&plan)?)?;
+    if let Some(account) = account {
+        home.events().append(&lock, EV_ACCOUNT, account)?;
+    }
     Ok(plan)
 }
 
-/// Make the plan, setting `basis` from the item as soon as it is read.
+/// Make the plan, setting `basis` from the item as soon as it is read. With it, the planning
+/// agent's `run.account` data, when the agent ran and `.paja/open` publishes it.
 fn make(
     home: &Home,
     repo: &Path,
     name: &str,
     number: u64,
     basis: &mut Option<String>,
-) -> Result<Plan> {
+) -> Result<(Plan, Option<Value>)> {
     ahjo::ensure_untampered(home, repo)?;
     let item = jono::list(home, name)?
         .into_iter()
@@ -280,12 +287,17 @@ fn make(
         )
     })?;
     let high_risk = lines(&read_from_base(repo, &base, HIGH_RISK_FILE)?.unwrap_or_default());
+    // The agent's account is kept as it said it; it is redacted once the paths are final.
+    let mut said: Option<(String, PathBuf, Sessions)> = None;
     let (paths, source) = match touches_line(&item.body) {
         Some(paths) => (paths, "spec"),
         None => {
             let models = models_on(home, &item.repo, repo, &base, branch)?;
+            let open = open_on(repo, &base, branch)?;
             let _sandbox = crate::sandbox::enter(start_sandbox(home, repo, &base)?);
-            (ask(home, repo, &base, &item, &models)?, "plan")
+            let asked = ask(home, repo, &base, &item, &models)?;
+            said = Some((asked.why, asked.checkout, open));
+            (asked.paths, "plan")
         }
     };
     let mut paths: Vec<String> = paths.iter().map(|p| clean(p)).collect();
@@ -302,7 +314,11 @@ fn make(
     if paths.is_empty() {
         bail!("the plan of #{number} names no paths; name them in a `Touches:` line");
     }
-    Ok(Plan {
+    let account = said.and_then(|(why, checkout, open)| {
+        let text = plan_account(&paths, &why);
+        account_data(home.root(), &item, open, &checkout, 0, "plan", None, &text)
+    });
+    let plan = Plan {
         repo: name.to_string(),
         number,
         // A directory holding a high-risk path is high risk too.
@@ -311,14 +327,29 @@ fn make(
         source: source.to_string(),
         basis: basis.clone(),
         error: None,
-    })
+    };
+    Ok((plan, account))
+}
+
+/// The planning agent's account: the paths it chose and its own explanation.
+fn plan_account(paths: &[String], why: &str) -> String {
+    let mut text = String::from("## Paths\n");
+    for path in paths {
+        text.push_str(&format!("\n- {path}"));
+    }
+    let why = why.trim();
+    if !why.is_empty() {
+        text.push_str(&format!("\n\n## Why\n\n{why}"));
+    }
+    text
 }
 
 fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "paths": {"type": "array", "items": {"type": "string"}}
+            "paths": {"type": "array", "items": {"type": "string"}},
+            "why": {"type": "string"}
         },
         "required": ["paths"]
     })
@@ -341,19 +372,23 @@ fn prompt(item: &WorkItem) -> String {
          change. Name files, not directories; name a directory, ending in `/`, only when the \
          change will create files in it whose names you can't know yet. Most items touch 1 to \
          8 files; past 15 you are listing what could change rather than what will. Never more \
-         than {MAX_PATHS}.\n\nWork item #{}: {}\n\n{}",
+         than {MAX_PATHS}. In `why`, say in a few sentences why the change needs these files; \
+         never copy secrets or run output into it, since it may be published.\n\nWork item #{}: {}\n\n{}",
         item.number, item.title, item.body
     )
 }
 
+/// What the planning agent gave: its paths, its own explanation (its `why`, else its closing
+/// text), and the checkout it ran in, which its account names `<repository>`.
+#[derive(Debug)]
+struct Asked {
+    paths: Vec<String>,
+    why: String,
+    checkout: PathBuf,
+}
+
 /// Run the planning agent in a checkout of the default branch and read its paths.
-fn ask(
-    home: &Home,
-    repo: &Path,
-    base: &str,
-    item: &WorkItem,
-    models: &Models,
-) -> Result<Vec<String>> {
+fn ask(home: &Home, repo: &Path, base: &str, item: &WorkItem, models: &Models) -> Result<Asked> {
     // The repository's name and hash in the name, as an item's environment has, so two
     // repositories sharing a home never plan their #5 in one checkout.
     let name = jono::env_name_for(&item.repo, &format!("plan-{}", item.number));
@@ -421,7 +456,17 @@ fn ask(
             .iter()
             .filter_map(|p| p.as_str().map(str::to_string))
             .collect();
-        Ok(paths)
+        let why = out["structured_output"]["why"]
+            .as_str()
+            .filter(|w| !w.trim().is_empty())
+            .or(out["result"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        Ok(Asked {
+            paths,
+            why,
+            checkout: env.path.clone(),
+        })
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The plan's branch holds nothing: removed too, so the next plan starts fresh.

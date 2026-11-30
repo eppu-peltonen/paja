@@ -273,6 +273,8 @@ failure says how to fix it. The report lists them part by part:
   - The `gh` account can push and merge in the repository (`viewerPermission` is `WRITE`, `MAINTAIN` or `ADMIN`).
   - `.paja/models` on the default branch parses. It is a warning when a line names a role this Paja doesn't know:
     that line is skipped, so the role runs on the default model or turn cap. Install the newer Paja, or fix the typo.
+  - `.paja/open` on the default branch parses (one `sessions = summary`, `full` or `off` line; `summary` without the
+    file), and the check names the mode. A malformed one fails, since it stops every run.
 - **Vasara**: `.paja/checks` on the default branch has commands, and CI is set up (a workflow exists) or `.paja/ci`
   says `none`.
 

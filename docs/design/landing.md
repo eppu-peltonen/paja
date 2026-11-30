@@ -55,6 +55,11 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   value including any `.`, `+`, `/` or `=`, and the factory home, the repository and the user's home directory (also as
   `~/...`) with `<factory home>`, `<repository>` and `<home>`, where no letter or digit follows the path. Windows paths
   match in any letter case.
+- **Published accounts are redacted the same way.** Each agent step's own account, which `.paja/open` on the default
+  branch publishes in the run record (`run.account`, see `architecture.md`), may be read by the same public audience as
+  the pull request. Its text goes through the same redaction as escalation questions and the pull request's description
+  (credential-shaped values, the factory home, the checkout the agent ran in as `<repository>`, and the user's home,
+  mentions made inert, code fences made plain text) before it is recorded, and is then cut at 20,000 characters.
 - **A re-review judges the fix.** After a round of changes, the next reviewer gets the earlier blockers and reads only
   the diff since the commit that was reviewed, not the whole change again. A round that commits no fix goes back to the
   builder without a review. High-risk changes are the exception: both

@@ -54,11 +54,12 @@ the real repository, to the smoke tests.
   item's run record, read from the log), `board.rs` (`paja pool board`: each item as a card in the column of its state,
   with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is ready for a run) are normal risk.
   Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent may run) is high risk too.
-- `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/labels`: Vasara's check commands, the
-  high-risk path prefixes, the model per agent role, the programs agents may run besides local git (`review <program>`
-  for reviewers too; `cargo` when missing) and the repository's `work`, `follow-up` and `needs-answer` issue labels
-  (`factory`, `factory-follow-up` and `factory-needs-answer` when missing). `paja run` reads them from `main`, never
-  from the branch under review.
+- `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/labels`, `.paja/open`: Vasara's check
+  commands, the high-risk path prefixes, the model per agent role, the programs agents may run besides local git
+  (`review <program>` for reviewers too; `cargo` when missing), the repository's `work`, `follow-up` and
+  `needs-answer` issue labels (`factory`, `factory-follow-up` and `factory-needs-answer` when missing) and how much of
+  each agent session is published in the run record (`sessions = summary`, `full` or `off`; `summary` when missing).
+  `paja run` reads them from `main`, never from the branch under review.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
   Windows, no automatic `git maintenance`).
 - `crates/paja/src/hook.rs`: the deny-list hook (`paja hook`) every agent Mestari starts runs under. It allows local

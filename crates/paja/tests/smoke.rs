@@ -5828,6 +5828,383 @@ fn work_record_tells_how_a_landed_item_was_built() {
     );
 }
 
+/// The item's run record from the CLI, checked to be the same as the MCP tool's.
+fn record_of(f: &Factory, number: u64) -> Value {
+    let gh = [("PAJA_GH", f.gh.as_path())];
+    let (ok, record) = paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "record", &number.to_string()],
+        &gh,
+    );
+    assert!(ok, "{record}");
+    let mut mcp = Mcp::start(&f.home, &f.repo, &gh);
+    mcp.initialize();
+    let (ok, via_mcp) = mcp.call("work_record", serde_json::json!({ "number": number }));
+    assert!(ok, "{via_mcp}");
+    assert_eq!(via_mcp, record);
+    mcp.finish();
+    record
+}
+
+/// Each `run.account` in the log, as (role, reviewer).
+fn account_roles(f: &Factory) -> Vec<(String, Value)> {
+    events_of(f, "run.account")
+        .iter()
+        .map(|e| {
+            (
+                e["data"]["role"].as_str().unwrap_or("").to_string(),
+                e["data"]["reviewer"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_run_publishes_each_steps_redacted_account_in_the_run_record() {
+    // High risk, so two reviewers; no `.paja/open` on main, so `summary`.
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/high-risk", "feature.txt\n");
+    let token = fake_token();
+    // The build writes where it ran into the reviewers' summary, with a token and the home.
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        format!(
+            "printf 'Read %s/feature.txt with {token} in {}' \"$(pwd)\" > {}\n",
+            slash(&f.home),
+            slash(f.tmp.path()) + "/review-summary"
+        ),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let roles = account_roles(&f);
+    assert_eq!(
+        roles,
+        [
+            ("build".to_string(), Value::Null),
+            ("review".to_string(), serde_json::json!(1)),
+            ("review-2".to_string(), serde_json::json!(2)),
+        ],
+        "{roles:?}"
+    );
+    let accounts = events_of(&f, "run.account");
+    for account in &accounts {
+        assert_eq!(account["data"]["cut"], false, "{account}");
+        assert!(account["data"].get("transcript").is_none(), "{account}");
+    }
+    let review = accounts[1]["data"]["text"].as_str().unwrap();
+    assert!(review.contains("Verdict: land"), "{review}");
+    assert!(review.contains("<redacted>"), "{review}");
+    assert!(!review.contains(&token), "{review}");
+    assert!(review.contains("<factory home>"), "{review}");
+    assert!(!review.contains(&slash(&f.home)), "{review}");
+    if cfg!(unix) {
+        assert!(review.contains("Read <repository>/feature.txt"), "{review}");
+    }
+
+    let record = record_of(&f, 5);
+    let round = &record["runs"][0]["rounds"][0];
+    let shown: Vec<(&str, &Value)> = round["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["role"].as_str().unwrap(), &a["reviewer"]))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("build", &Value::Null),
+            ("review", &serde_json::json!(1)),
+            ("review-2", &serde_json::json!(2)),
+        ],
+        "{record}"
+    );
+    assert_eq!(round["accounts"][1]["text"], review, "{record}");
+    assert_eq!(
+        round["accounts"][0]["text"], "## Result\n\ndone",
+        "{record}"
+    );
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("##### Account of reviewer 2 (review-2)"),
+        "{markdown}"
+    );
+    let shown = markdown
+        .split_once("##### Account of the builder")
+        .and_then(|(_, rest)| rest.split_once("## Landing"))
+        .map(|(accounts, _)| accounts)
+        .unwrap_or_else(|| panic!("{markdown}"));
+    assert!(shown.contains("<redacted>"), "{shown}");
+    assert!(!shown.contains(&token), "{shown}");
+    assert!(!markdown.contains("Transcript:"), "{markdown}");
+}
+
+#[test]
+fn a_builders_question_and_the_arbiters_reasoning_are_published_and_a_long_one_is_cut() {
+    let f = Factory::new("true\n", "land");
+    let token = fake_token();
+    let long = "x".repeat(25_000);
+    let result = format!(
+        "Started in {} with {token}.\n{long}\nPAJA-QUESTION: A or B? I recommend A.",
+        f.home.display()
+    );
+    std::fs::write(
+        f.tmp.path().join("ask.json"),
+        serde_json::json!({ "is_error": false, "result": result }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        f.tmp.path().join("arbiter.json"),
+        serde_json::json!({"is_error": false, "structured_output": {"verdict": "escalate",
+            "weakens_a_check": false, "reason": "The issue doesn't say which.",
+            "question": "Should it be A or B?", "options": ["A", "B"], "recommended": 1,
+            "recommendation": "A is simpler."}})
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let accounts = events_of(&f, "run.account");
+    let roles: Vec<&str> = accounts
+        .iter()
+        .map(|a| a["data"]["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["build", "arbiter"], "{accounts:?}");
+    let build = &accounts[0]["data"];
+    assert_eq!(build["cut"], true, "{build}");
+    let text = build["text"].as_str().unwrap();
+    assert!(text.starts_with("## Result"), "{text}");
+    assert!(
+        text.contains("## Question\n\nA or B? I recommend A."),
+        "{text}"
+    );
+    assert!(
+        text.contains("<redacted>") && !text.contains(&token),
+        "{text}"
+    );
+    assert!(text.contains("<factory home>"), "{text}");
+    assert!(text.chars().count() < 21_000, "{}", text.chars().count());
+    let arbiter = accounts[1]["data"]["text"].as_str().unwrap();
+    assert!(
+        arbiter.contains("## Reasoning\n\nThe issue doesn't say which."),
+        "{arbiter}"
+    );
+    assert!(arbiter.contains("Should it be A or B?"), "{arbiter}");
+
+    let record = record_of(&f, 5);
+    let round = &record["runs"][0]["rounds"][0];
+    assert_eq!(round["accounts"][0]["cut"], true, "{record}");
+    assert_eq!(record["arbiter"][0]["account"]["text"], arbiter, "{record}");
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("### Account of the arbiter"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("(The account was cut to fit.)"),
+        "{markdown}"
+    );
+}
+
+#[test]
+fn sessions_off_on_main_publishes_no_account() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(
+        ".paja/open",
+        "# Nothing of the sessions is published.\nsessions = off\n",
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(account_roles(&f).is_empty());
+    let record = record_of(&f, 5);
+    assert_eq!(
+        record["runs"][0]["rounds"][0]["accounts"],
+        serde_json::json!([]),
+        "{record}"
+    );
+    assert!(!record["markdown"].as_str().unwrap().contains("Account of"));
+}
+
+#[test]
+fn a_branch_that_turns_sessions_off_still_has_its_accounts_published() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "sessions = summary\n");
+    // The change under review says `off`; only main's file counts.
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        "printf 'sessions = off\\n' > .paja/open && git add .paja/open\n",
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let roles: Vec<String> = account_roles(&f).into_iter().map(|(r, _)| r).collect();
+    assert_eq!(roles, ["build", "review"], "{roles:?}");
+}
+
+#[test]
+fn sessions_full_publishes_accounts_and_says_no_transcript_is_published() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "sessions=full\n");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let accounts = events_of(&f, "run.account");
+    assert_eq!(accounts.len(), 2, "{accounts:?}");
+    for account in &accounts {
+        assert_eq!(account["data"]["transcript"], "not published", "{account}");
+    }
+    let record = record_of(&f, 5);
+    for account in record["runs"][0]["rounds"][0]["accounts"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(account["transcript"], "not published", "{record}");
+    }
+    assert!(record["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("Transcript: not published"));
+    // Nothing is pushed for transcripts.
+    let origin = f.tmp.path().join("origin.git");
+    let output = Command::new("git")
+        .args(["-C", origin.to_str().unwrap(), "branch", "--list"])
+        .output()
+        .unwrap();
+    let branches = String::from_utf8_lossy(&output.stdout);
+    assert!(!branches.contains("paja-records"), "{branches}");
+}
+
+#[test]
+fn a_malformed_open_file_stops_the_run_and_fails_its_check() {
+    for (text, line, why) in [
+        ("sessions = all\n", 1, "unknown value \"all\""),
+        ("# open\npublish = off\n", 2, "unknown key \"publish\""),
+        ("sessions off\n", 1, "not a `key = value` line"),
+    ] {
+        let f = Factory::new("true\n", "land");
+        f.on_main(".paja/open", text);
+        let (ok, report) = f.run();
+        assert!(!ok, "{report}");
+        let error = report["error"].as_str().unwrap();
+        assert!(
+            error.contains(&format!(".paja/open on main, line {line}:")),
+            "{error}"
+        );
+        assert!(error.contains(why), "{error}");
+        assert!(
+            error.contains("`sessions = summary`") && error.contains("`sessions = off`"),
+            "{error}"
+        );
+        // Nothing was claimed.
+        assert!(events_of(&f, "run.started").is_empty());
+
+        let (_, checked) = paja_with(
+            &f.home,
+            &f.repo,
+            &["run", "--check"],
+            &[("PAJA_GH", f.gh.as_path())],
+        );
+        let open = checked["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "open")
+            .unwrap_or_else(|| panic!("no open check in {checked}"))
+            .clone();
+        assert_eq!(open["status"], "failed", "{open}");
+        assert_eq!(open["part"], "Mestari", "{open}");
+        assert!(open["detail"].as_str().unwrap().contains(why), "{open}");
+        assert!(
+            open["fix"].as_str().unwrap().contains("fix .paja/open on"),
+            "{open}"
+        );
+    }
+    // A readable one is ok, with its mode.
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "sessions = full\n");
+    let (_, checked) = paja_with(
+        &f.home,
+        &f.repo,
+        &["run", "--check"],
+        &[("PAJA_GH", f.gh.as_path())],
+    );
+    let open = checked["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "open")
+        .unwrap()
+        .clone();
+    assert_eq!(open["status"], "ok", "{open}");
+    assert!(
+        open["detail"].as_str().unwrap().contains("sessions = full"),
+        "{open}"
+    );
+}
+
+#[test]
+fn the_planning_agents_plan_is_published_and_a_touches_line_publishes_none() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.tmp.path().join("issues.json"),
+        serde_json::json!([
+            {"number": 5, "title": "Add a feature file", "body": "Please.",
+                "url": "https://example.com/5"},
+            {"number": 6, "title": "Name a file", "body": "Touches: other.txt",
+                "url": "https://example.com/6"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    for n in ["5", "6"] {
+        let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", n], &vars);
+        assert!(ok, "{plan}");
+    }
+    let accounts = events_of(&f, "run.account");
+    assert_eq!(accounts.len(), 1, "{accounts:?}");
+    let plan = &accounts[0]["data"];
+    assert_eq!(
+        (&plan["number"], &plan["role"], &plan["round"]),
+        (
+            &serde_json::json!(5),
+            &serde_json::json!("plan"),
+            &serde_json::json!(0)
+        ),
+        "{plan}"
+    );
+    assert_eq!(plan["text"], "## Paths\n\n- feature.txt", "{plan}");
+    // It follows its `pool.planned` in the log.
+    let (_, log) = paja(&f.home, &f.repo, &["log"]);
+    let kinds: Vec<&str> = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["data"]["number"] == 5)
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    let at = kinds.iter().position(|k| *k == "pool.planned").unwrap();
+    assert_eq!(kinds.get(at + 1), Some(&"run.account"), "{kinds:?}");
+    let record = record_of(&f, 5);
+    assert_eq!(record["plan"]["account"]["role"], "plan", "{record}");
+    assert!(record["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("### Account of the planner"));
+    let record = record_of(&f, 6);
+    assert_eq!(record["plan"]["account"], Value::Null, "{record}");
+}
+
 #[test]
 fn a_change_holding_a_finding_at_the_round_limit_lands_and_lists_it_without_an_issue() {
     let f = Factory::new("true\n", "land");
