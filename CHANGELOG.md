@@ -5,6 +5,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Outside ideas become specs: `paja work draft --from <n>` (MCP `work_draft` with `from`) drafts a spec from open
+  issue n. Its title and body reach the spec agent only as data, the draft links `#<n>` and credits its author, and
+  your own words, if you give any, steer it. Nothing is filed until you file it. A missing or closed issue is refused
+  before any agent runs.
+- `CONTRIBUTING.md` and issue forms for ideas, specs and harness improvements: Paja takes outside contributions as
+  these rather than code, and an outside issue never becomes work until the maintainer files the spec.
+
 ## 0.4.1
 
 - Specs before filing: Paja Desk's **New work** has **Write spec**. Say in a few words what you want, and an agent on

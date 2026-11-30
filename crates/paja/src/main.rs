@@ -329,6 +329,15 @@ enum PoolCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Check the usage window now with one tiny Claude Code session (no tools, the cheapest
+    /// model) and record what it found. A window under its limit releases a usage pause, so a
+    /// window reset early lets a paused pool go on; a paused pool also checks on its own every
+    /// 30 minutes.
+    CheckUsage {
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -351,6 +360,15 @@ enum WorkCommand {
     },
     /// Show one work item by its issue number.
     Show {
+        number: u64,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// One item's run record, from the event log: its spec, plan, every round with its checks,
+    /// reviews and spend, arbiter decisions, escalations, failures, reverts and landing, as
+    /// Markdown (the fields and `markdown` with --json).
+    Record {
         number: u64,
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
@@ -389,9 +407,16 @@ enum WorkCommand {
     },
     /// Draft a spec issue from a few words: an agent on the `spec` role reads the default
     /// branch and writes the title and body, for you to edit and file with `work file`.
+    /// With `--from <n>` it drafts from issue n (an outside idea, read as data), linking it and
+    /// crediting its author.
     Draft {
-        /// What you want built, in your own words.
-        text: String,
+        /// What you want built, in your own words; optional with `--from`, where it steers the
+        /// draft.
+        #[arg(required_unless_present = "from")]
+        text: Option<String>,
+        /// Draft from this open issue of the repository: its title and body ground the spec.
+        #[arg(long)]
+        from: Option<u64>,
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -825,10 +850,18 @@ fn run(cli: &Cli) -> Result<()> {
                     // first, so a change landing during the read below is still seen.
                     let log_size = || home.events().size();
                     let mut size_seen = log_size();
+                    // A usage check that found the window allows work (`paja pool check-usage`)
+                    // ends it too.
+                    let releases = |events: &[paja::events::Event]| {
+                        (
+                            paja::settings::limits_changed_at(events),
+                            mestari::usage_cleared_at(events),
+                        )
+                    };
                     let limits_seen = reset.map(|_| {
                         home.events()
                             .read_all()
-                            .map(|events| paja::settings::limits_changed_at(&events))
+                            .map(|events| releases(&events))
                             .unwrap_or_default()
                     });
                     let mut ticks = 0u32;
@@ -863,12 +896,14 @@ fn run(cli: &Cli) -> Result<()> {
                             let now = home
                                 .events()
                                 .read_all()
-                                .map(|events| paja::settings::limits_changed_at(&events))
+                                .map(|events| releases(&events))
                                 .unwrap_or(seen);
                             if now != seen {
-                                mestari::progress(
-                                    "a usage limit changed in the settings; checking again now",
-                                );
+                                mestari::progress(if now.0 != seen.0 {
+                                    "a usage limit changed in the settings; checking again now"
+                                } else {
+                                    "a usage check found the window allows work; checking again now"
+                                });
                                 break;
                             }
                         }
@@ -942,6 +977,13 @@ fn run(cli: &Cli) -> Result<()> {
                     )
                 });
             }
+            WorkCommand::Record { number, repo } => {
+                let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
+                let record = mestari::record::record(&home, &name, *number)?;
+                emit(cli, serde_json::to_value(&record)?, || {
+                    record.markdown.trim_end().to_string()
+                });
+            }
             WorkCommand::Claim { repo } => {
                 let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
                 let item = jono::claim(&home, &name)?;
@@ -969,8 +1011,13 @@ fn run(cli: &Cli) -> Result<()> {
                 let talk = mestari::discuss(&home, &std::path::absolute(repo)?, *number, text)?;
                 emit(cli, serde_json::to_value(&talk)?, || describe_talk(&talk));
             }
-            WorkCommand::Draft { text, repo } => {
-                let draft = mestari::draft(&home, &std::path::absolute(repo)?, text)?;
+            WorkCommand::Draft { text, from, repo } => {
+                let draft = mestari::draft_from(
+                    &home,
+                    &std::path::absolute(repo)?,
+                    text.as_deref(),
+                    *from,
+                )?;
                 emit(cli, serde_json::to_value(&draft)?, || {
                     format!(
                         "{}\n\n{}\nfile it: paja work file --title \"<title>\" --body \"<body>\"",
@@ -1029,6 +1076,12 @@ fn run(cli: &Cli) -> Result<()> {
                         if plan.high_risk { ", high risk" } else { "" },
                         plan.paths.join(", ")
                     )
+                });
+            }
+            PoolCommand::CheckUsage { repo } => {
+                let check = mestari::pool::check_usage_now(&home, repo)?;
+                emit(cli, serde_json::to_value(&check)?, || {
+                    mestari::pool::describe_check(&check)
                 });
             }
             PoolCommand::Status { repo } => {

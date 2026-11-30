@@ -27,6 +27,18 @@ function usd(n) {
   return `$${(Number(n) || 0).toFixed(2)}`;
 }
 
+// A cost that is still growing: with a `+` while some tokens' cost isn't known yet (an agent
+// still running, whose cost Claude Code says only when it ends).
+function spend(n, uncosted) {
+  return `${usd(n)}${Number(uncosted) > 0 ? "+" : ""}`;
+}
+
+// The tooltip of a cost shown with a `+`, empty for one that is complete.
+const SPEND_OPEN = "A running agent's cost is added when it finishes; its tokens count already.";
+function spendTitle(uncosted) {
+  return Number(uncosted) > 0 ? SPEND_OPEN : "";
+}
+
 // The first few files and how many more there are: `{ shown, more, text }`.
 function files(paths, shown = FILES_SHOWN) {
   const all = paths || [];
@@ -560,19 +572,47 @@ function askedFor(body) {
   return words || null;
 }
 
+// The notice New work leaves once an issue is filed: "Filed <title>", linking to the issue's
+// url. The title is the form's, on one line and cut short; the url stands in when it is empty.
+function filedNotice(title, url) {
+  const name = short(firstLine(title)) || url;
+  return { text: `Filed ${name}`, url };
+}
+
 // The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
 // reset time as the person's clock shows it. Empty while nothing holds the pool back.
 function pauseLine(paused, now, at) {
   if (!paused) return "";
   const left = duration(Math.max(0, paused.until_ms - now));
-  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}.`;
+  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
+}
+
+// The buttons whose call is running, so a second click (or a key) while it runs does nothing.
+const busyButtons = new WeakSet();
+
+// Run `call` with `button` disabled and saying `label` (`Filing…`), then give the button its
+// idle label back and enable it, whether the call resolved or rejected (a rejection is passed
+// on). A button already busy is left alone: the call isn't made and the result is undefined.
+async function busy(button, label, call) {
+  if (busyButtons.has(button)) return undefined;
+  const idle = button.textContent;
+  busyButtons.add(button);
+  button.disabled = true;
+  button.textContent = label;
+  try {
+    return await call();
+  } finally {
+    busyButtons.delete(button);
+    button.disabled = false;
+    button.textContent = idle;
+  }
 }
 
 const exported = {
-  MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
+  MAX_LANES, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
-  askedFor,
+  askedFor, filedNotice,
   boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, statusWord, feedChange, runnerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

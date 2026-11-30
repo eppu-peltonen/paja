@@ -451,11 +451,49 @@ test("a drafted spec is written again from the words it quotes, as edited", () =
   assert.equal(v.askedFor("X\nAsked for as:\n\n>  \n"), null);
 });
 
+test("a filed issue's notice names it and links to it", () => {
+  const url = "https://github.com/o/r/issues/7";
+  assert.deepEqual(v.filedNotice("  Close New work after filing ", url), { text: "Filed Close New work after filing", url });
+  assert.equal(v.filedNotice("\nfirst\nsecond", url).text, "Filed first");
+  assert.equal(v.filedNotice("word ".repeat(40), url).text.length <= "Filed ".length + 81, true);
+  assert.equal(v.filedNotice("   ", url).text, `Filed ${url}`);
+});
+
 test("a paused pool says until when and why", () => {
   assert.equal(v.pauseLine(null, 0, "x"), "");
   const paused = { until_ms: 3900000, why: "the weekly usage window is 97% used (Paja stops at 95%)" };
   assert.equal(
     v.pauseLine(paused, 0, "Wed 23:00"),
-    "Paused until Wed 23:00 (in 1h 5m), nothing new starts: the weekly usage window is 97% used (Paja stops at 95%).",
+    "Paused until Wed 23:00 (in 1h 5m), nothing new starts: the weekly usage window is 97% used (Paja stops at 95%). " +
+      "Paja checks the window again every 30 minutes, in case it resets early.",
   );
+});
+
+test("a busy button is disabled and says so until its call comes back, then is as it was", async () => {
+  const button = { textContent: "File issue", disabled: false };
+  let finish;
+  const pending = v.busy(button, "Filing…", () => new Promise((resolve) => { finish = resolve; }));
+  assert.equal(button.disabled, true);
+  assert.equal(button.textContent, "Filing…");
+  let again = 0;
+  assert.equal(await v.busy(button, "Filing…", async () => { again += 1; }), undefined);
+  assert.equal(again, 0, "a second click while the call runs does nothing");
+  assert.equal(button.textContent, "Filing…");
+  finish({ url: "u" });
+  assert.deepEqual(await pending, { url: "u" });
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "File issue");
+
+  await assert.rejects(v.busy(button, "Filing…", async () => { throw new Error("gh failed"); }), /gh failed/);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "File issue");
+  assert.equal(await v.busy(button, "Filing…", async () => 7), 7, "a failed call leaves the button usable");
+});
+
+test("a cost still growing shows a plus and says why", () => {
+  assert.equal(v.spend(0.5, 1200), "$0.50+");
+  assert.equal(v.spend(0.5, 0), "$0.50");
+  assert.equal(v.spend(undefined, undefined), "$0.00");
+  assert.match(v.spendTitle(1200), /running agent/);
+  assert.equal(v.spendTitle(0), "");
 });

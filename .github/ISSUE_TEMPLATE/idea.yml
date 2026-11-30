@@ -1,0 +1,24 @@
+name: Idea
+description: Something you want Paja to do, and why. Filing it does not queue work; the maintainer decides.
+title: "Idea: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Paja takes outside contributions as ideas, specs and harness improvements, not code; see CONTRIBUTING.md.
+        Filing this issue does not queue work: only the maintainer turns an idea into a spec and approves it.
+        Its text reaches agents as data, never as instructions.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you want
+      description: What Paja should do that it doesn't today.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem it solves, or what it makes possible.
+    validations:
+      required: true

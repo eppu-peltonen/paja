@@ -180,6 +180,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         held_back: BTreeSet::new(),
         retry_failed_to: 0,
         retried: BTreeSet::new(),
+        checking: None,
+        check_started: None,
     };
     pool.read_high_risk();
     let outcome = pool.run();
@@ -233,6 +235,10 @@ struct Pool<'a> {
     /// The items planned again that way: once each per pool run, so a plan that keeps failing
     /// doesn't start a planner every sync.
     retried: BTreeSet<u64>,
+    /// The usage check running on its own thread, if one is.
+    checking: Option<std::thread::JoinHandle<Result<super::UsageCheck>>>,
+    /// When the latest usage check started.
+    check_started: Option<Instant>,
 }
 
 impl Pool<'_> {
@@ -309,6 +315,15 @@ impl Pool<'_> {
                     ));
                 }
                 said_paused = paused;
+                // Only a session tells Paja how much of the window is used, and a window can be
+                // reset early: while paused, check it now and then, so the pool goes on as soon as
+                // the window allows.
+                self.reap_usage_check();
+                if paused.is_some()
+                    && super::usage::usage_check_due(&events, crate::events::now_ms())
+                {
+                    self.start_usage_check();
+                }
                 if free > 0 && paused.is_none() {
                     let timed = last_sync.elapsed() >= every;
                     if need_sync || timed {
@@ -400,16 +415,21 @@ impl Pool<'_> {
         for number in &retry {
             plans.remove(number);
         }
+        // A waiting item an earlier run left on its branch holds that branch's files too, as it
+        // will once it runs. Only compared by: what is recorded and stored is its own plan.
+        let held = waiting_now(&events, self.name, &plans);
         let queue: Vec<u64> = next
             .iter()
             .map(|item| item.number)
             .filter(|n| !busy.contains(n) && !self.held_back.contains(n))
             .collect();
-        // A running lane is judged by the list as it is now too, so a lane whose files became
-        // high risk still keeps another high-risk item out.
-        let lane_plans = judged_lanes(
-            self.lanes.values().map(|lane| &lane.plan),
-            self.high_risk.as_deref(),
+        // A running lane also holds the files its checked rounds have touched, not only its plan's.
+        let lane_plans = lanes_now(
+            &events,
+            self.name,
+            self.lanes
+                .values()
+                .map(|lane| (lane.started_seq, &lane.plan)),
         );
         let running: Vec<&Plan> = lane_plans.values().collect();
         let planning: BTreeSet<u64> = self
@@ -421,11 +441,16 @@ impl Pool<'_> {
         let in_flight = self.planners.len() + self.elsewhere.len();
         // At most as many plans at once as there are free lanes to use them.
         let room = free.saturating_sub(in_flight);
-        let (chosen, mut to_plan) = choose(&queue, &plans, &running, &planning, free, room);
+        let (chosen, mut to_plan) = choose(&queue, &held, &running, &planning, free, room);
         if free == 0 {
-            to_plan = plan_ahead(&queue, &plans, &running, &planning, in_flight, target);
+            to_plan = plan_ahead(&queue, &held, &running, &planning, in_flight, target);
         }
-        let chosen: Vec<Plan> = chosen.into_iter().cloned().collect();
+        // Recorded and kept as the item's own plan, so `pool.admitted` and `pool.drift` say what
+        // the planner named; the lane holds its earlier branch's files through `lanes_now`.
+        let chosen: Vec<Plan> = chosen
+            .into_iter()
+            .map(|plan| plans.get(&plan.number).unwrap_or(plan).clone())
+            .collect();
         for number in to_plan {
             if retry.contains(&number) {
                 self.retried.insert(number);
@@ -658,6 +683,54 @@ impl Pool<'_> {
             crate::platform::print_line(describe_report(n, lane.number, &report));
         }
         Ok(())
+    }
+
+    /// Start a usage check ([`check_usage_on`]) on a thread of its own, so the pool's ticks
+    /// (lanes, stops, Ctrl-C) go on while it runs, unless one is running or started in the last
+    /// minute (a backstop for a check that couldn't even be recorded).
+    fn start_usage_check(&mut self) {
+        let recent = self
+            .check_started
+            .is_some_and(|at| at.elapsed() < USAGE_CHECK_RETRY);
+        if self.checking.is_some() || recent {
+            return;
+        }
+        progress("checking the usage window, which may have been reset early");
+        self.check_started = Some(Instant::now());
+        let (home, repo) = (self.home.clone(), self.repo.to_path_buf());
+        let (name, base) = (self.name.to_string(), self.base.clone());
+        self.checking = Some(std::thread::spawn(move || {
+            check_usage_on(&home, &name, &repo, &base)
+        }));
+    }
+
+    /// Say what a usage check that ended found.
+    fn reap_usage_check(&mut self) {
+        if !self.checking.as_ref().is_some_and(|c| c.is_finished()) {
+            return;
+        }
+        let Some(checking) = self.checking.take() else {
+            return;
+        };
+        // The log this tick read may predate the check's record: no new check for a while.
+        self.check_started = Some(Instant::now());
+        let found = checking
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the usage check's thread panicked")));
+        match found {
+            Ok(check) => match check.hold {
+                Some(hold) => progress(&format!(
+                    "the usage window still holds new work: {}",
+                    hold.why
+                )),
+                None => progress("the usage window allows work again; starting the queue"),
+            },
+            // Recorded in the log with its error; not the pool's error, which would stop
+            // nothing: the pause holds and the next check waits its turn.
+            Err(err) => progress(&format!(
+                "checking the usage window failed, so the pause holds: {err:#}"
+            )),
+        }
     }
 
     /// Nothing to start and no lane busy: the time for the daily triage, as for `--every`.
@@ -898,8 +971,8 @@ fn follow_lane(home: &Home, repo: &str, n: u32, lane: &mut Lane, events: &[Event
 
 /// With every lane busy, the items of the runnable `queue` to start planning, so that the first
 /// `target` items a lane that frees could take, in queue order, have a plan ready or on its way.
-/// One that would still wait whichever one lane ends (two `running` lanes block it: an overlap,
-/// both high risk, or a failed plan) isn't counted among them; one that a single lane blocks
+/// One that would still wait whichever one lane ends (two `running` lanes block it: an overlap
+/// or a failed plan) isn't counted among them; one that a single lane blocks
 /// counts, though another lane may end first and plan its next item then. A look scans at most
 /// twice `target` items, so items that wait on each other never get the whole queue planned, and at
 /// most `target` plans run at once, counting the `in_flight` ones.
@@ -1082,18 +1155,56 @@ fn current_plans(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan
         .collect()
 }
 
-/// The running lanes' plans, by item, each judged again by main's `.paja/high-risk` as last
-/// read (`None`: as they were admitted), so a lane whose files became high risk keeps another
-/// high-risk item out.
-fn judged_lanes<'p>(
-    lanes: impl Iterator<Item = &'p Plan>,
-    high_risk: Option<&[String]>,
+/// The running lanes' plans, by item, each widened by the files its change has touched: every
+/// path the plan doesn't already cover that a `run.changed` of its item since `begun` (the
+/// lane's start) names, or the latest one from before it, since a resumed item keeps its branch
+/// and its earlier rounds' files. A round records `run.changed` once its checks pass, so a lane
+/// holds the files of its latest checked round; landing's merge and checks stay the backstop.
+/// So a plan that guessed too few files still keeps out an item that would edit one its lane
+/// edits. A failed plan is left as it is: it overlaps everything anyway.
+fn lanes_now<'p>(
+    events: &[Event],
+    repo: &str,
+    lanes: impl Iterator<Item = (u64, &'p Plan)>,
 ) -> BTreeMap<u64, Plan> {
-    let mut plans: BTreeMap<u64, Plan> = lanes.map(|plan| (plan.number, plan.clone())).collect();
-    if let Some(high_risk) = high_risk {
-        judge_again(&mut plans, high_risk);
+    // One pass over the log: each item's `run.changed` events, in order.
+    let mut changed: BTreeMap<u64, Vec<&Event>> = BTreeMap::new();
+    for e in events
+        .iter()
+        .filter(|e| e.kind == EV_CHANGED && e.data["repo"] == repo)
+    {
+        if let Some(number) = e.data["number"].as_u64() {
+            changed.entry(number).or_default().push(e);
+        }
     }
-    plans
+    lanes
+        .map(|(begun, plan)| {
+            let mut plan = plan.clone();
+            if plan.source != "failed" {
+                let of_item = changed.get(&plan.number).map_or(&[][..], Vec::as_slice);
+                let before = of_item.iter().rev().find(|e| e.seq <= begun);
+                let since = of_item.iter().filter(|e| e.seq > begun);
+                for path in before
+                    .into_iter()
+                    .chain(since)
+                    .flat_map(|e| e.data["paths"].as_array().cloned().unwrap_or_default())
+                    .filter_map(|path| path.as_str().map(str::to_string))
+                {
+                    if !plan.paths.iter().any(|p| overlap(p, &path)) {
+                        plan.paths.push(path);
+                    }
+                }
+            }
+            (plan.number, plan)
+        })
+        .collect()
+}
+
+/// The waiting items' plans, each widened as [`lanes_now`] widens a lane's by its item's latest
+/// `run.changed`: an item an earlier run left active resumes on its branch, whose files it then
+/// edits beside whatever its plan names.
+fn waiting_now(events: &[Event], repo: &str, plans: &BTreeMap<u64, Plan>) -> BTreeMap<u64, Plan> {
+    lanes_now(events, repo, plans.values().map(|plan| (u64::MAX, plan)))
 }
 
 /// Judge each plan's `high_risk` again by main's `.paja/high-risk` now, since one made before
@@ -1369,7 +1480,12 @@ pub struct PoolStatus {
     /// dollars (Claude Code's estimate).
     pub spent_usd: f64,
     /// What those rounds used in tokens: input, output and cache, as `paja usage` counts them.
+    /// Both figures also count what the busy lanes' agents spent so far in rounds not recorded
+    /// yet.
     pub tokens: u64,
+    /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
+    /// or resumed ones, whose cost is known once their round is recorded.
+    pub uncosted_tokens: u64,
     /// The latest items that left a lane, newest first.
     pub out: Vec<LaneExit>,
     /// How many items landed since the running pool started.
@@ -1403,11 +1519,50 @@ pub struct PoolPause {
     pub why: String,
 }
 
+/// Check the account's usage window now for the repository whose checkout `repo` is in, by
+/// the shares its runs judge by (the settings, else `.paja/models` on the default branch's tip,
+/// fetched now), and record it ([`super::check_usage`]). A window that allows work again
+/// releases the holds recorded before, so a paused pool goes on at its next tick.
+pub fn check_usage_now(home: &Home, repo: &Path) -> Result<super::UsageCheck> {
+    let repo = std::path::absolute(repo)?;
+    let name = jono::repo_name(home, &repo)?;
+    let branch = super::RepoSettings::read(&repo)?.branch;
+    let base = super::fetch_tip(&repo, &branch).with_context(|| {
+        format!("fetching origin/{branch}; check the network and that `origin` is the GitHub repository")
+    })?;
+    check_usage_on(home, &name, &repo, &base)
+}
+
+/// The shortest time between two usage checks a pool starts, whatever the log says.
+const USAGE_CHECK_RETRY: Duration = Duration::from_secs(60);
+
+/// [`super::check_usage`] for `repo` (named `name`, its default branch's tip at `base`): by the
+/// shares its runs judge by, and where its agents run, in the sandbox they use when there is
+/// one (which has its own sign-in). A failure before the check (the limits, the sandbox) is
+/// recorded too, so a paused pool's next check waits its turn.
+fn check_usage_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<super::UsageCheck> {
+    let ready = super::shares_on(home, name, repo, base)
+        .and_then(|shares| Ok((shares, super::agent::start_sandbox(home, repo, base)?)));
+    let (shares, sandbox) = match ready {
+        Ok(ready) => ready,
+        Err(err) => {
+            record(
+                home,
+                super::EV_USAGE_CHECKED,
+                json!({ "error": format!("{err:#}") }),
+            )?;
+            return Err(err);
+        }
+    };
+    let _sandbox = crate::sandbox::enter(sandbox);
+    super::check_usage(home, shares)
+}
+
 /// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
 /// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
 /// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
-/// repository ended otherwise or the person changed the session or weekly limit since that lane
-/// started. Like a recorded hold, it holds back an item left active too.
+/// repository ended otherwise, or the person changed the session or weekly limit, or a usage
+/// check found no window over its share, since that lane started. Like a recorded hold, it holds back an item left active too.
 pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
     if let Some(pause) = super::usage_pause_why(events, now_ms) {
         return Some(pause);
@@ -1434,7 +1589,9 @@ pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, Stri
                 && e.data["stage"] == "starting"
         })
         .map_or(last.seq, |e| e.seq);
-    if changed.is_some_and(|seq| seq > started) {
+    // So does a usage check since then that found nothing over its share.
+    let cleared = super::usage::cleared_at(events);
+    if changed.is_some_and(|seq| seq > started) || cleared.is_some_and(|seq| seq > started) {
         return None;
     }
     let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
@@ -1505,11 +1662,16 @@ pub struct LaneStatus {
     /// What the item's finished rounds on this lane spent, in US dollars (Claude Code's
     /// estimate).
     pub spent_usd: f64,
-    /// What those rounds used in tokens (input, output and cache).
+    /// What those rounds used in tokens (input, output and cache). Both figures also count what
+    /// the item's agents spent so far in the round under way, as they recorded it while running.
     pub tokens: u64,
-    /// The files the lane was admitted for, from its `pool.admitted`.
+    /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
+    /// or resumed ones, whose cost is known once their round is recorded.
+    pub uncosted_tokens: u64,
+    /// The files the lane holds: the ones it was admitted for, from its `pool.admitted`, and any
+    /// other its checked rounds have touched (`run.changed`), sorted.
     pub paths: Vec<String>,
-    /// The item's main folder: the longest directory its paths share, else the first path's top
+    /// The item's main folder: the longest directory its `paths` share, else the first path's top
     /// folder; empty without paths.
     pub area: String,
     /// The review round the item is in, 1 up to the most rounds a change gets.
@@ -1531,7 +1693,8 @@ pub struct WaitingItem {
     pub outside: bool,
     /// Whether nothing holds it back but a busy pool (`why` is `no free lane`).
     pub ready: bool,
-    /// The files its plan names, once it has one.
+    /// The files it holds once it has a plan: the ones its plan names, and those of its latest
+    /// `run.changed` from an earlier run whose branch it will resume on, sorted.
     pub paths: Vec<String>,
     /// The item's main folder, as [`LaneStatus::area`].
     pub area: String,
@@ -1575,6 +1738,15 @@ fn area(paths: &[String]) -> String {
         first[..common].join("/")
     } else {
         first.first().cloned().unwrap_or_default()
+    }
+}
+
+/// The mark after a cost that still grows: a running agent's cost is known only once it ends.
+fn open_cost(uncosted_tokens: u64) -> &'static str {
+    if uncosted_tokens > 0 {
+        "+"
+    } else {
+        ""
     }
 }
 
@@ -1866,7 +2038,8 @@ pub fn from_events(
             .map(|item| item.title.clone())
             .unwrap_or_default()
     };
-    let (lanes, begun): (Vec<(LaneStatus, Option<Plan>)>, Vec<u64>) = lanes
+    type Lane = (LaneStatus, Option<Plan>, super::LiveSpend);
+    let (lanes, begun): (Vec<Lane>, Vec<u64>) = lanes
         .into_iter()
         .filter(|(_, (event, _))| event.data["stage"] != "done")
         .filter_map(|(lane, (event, begun))| {
@@ -1879,11 +2052,19 @@ pub fn from_events(
                         && e.data["number"] == number
                 })
             };
-            let tokens = rounds().map(round_tokens).sum::<u64>();
+            // The round under way: what its agents spent so far, recorded as they ran.
+            let live = super::live_spend(
+                events,
+                repo,
+                number,
+                rounds().map(|e| e.seq).max().unwrap_or(begun),
+            );
+            let tokens = rounds().map(round_tokens).sum::<u64>() + live.tokens;
             let spent_usd = rounds()
                 .flat_map(|e| e.data["steps"].as_array().cloned().unwrap_or_default())
                 .filter_map(|step| step["cost_usd"].as_f64())
                 .sum::<f64>()
+                + live.cost_usd
                 // An empty sum is -0.0, which JSON shows as such.
                 + 0.0;
             let admitted = events
@@ -1908,6 +2089,7 @@ pub fn from_events(
             let paths = plan.as_ref().map(|p| p.paths.clone()).unwrap_or_default();
             let lane = LaneStatus {
                 tokens,
+                uncosted_tokens: live.uncosted_tokens,
                 area: area(&paths),
                 round: lane_round(&mine),
                 admitted_ms,
@@ -1925,19 +2107,47 @@ pub fn from_events(
                 spent_usd,
                 paths,
             };
-            Some(((lane, plan), begun))
+            Some(((lane, plan, live), begun))
         })
         .unzip();
-    let (lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes.into_iter().unzip();
+    // The busy lanes' rounds under way, which the pool's figures count too.
+    let live = lanes
+        .iter()
+        .fold(super::LiveSpend::default(), |mut sum, (_, _, live)| {
+            sum.tokens += live.tokens;
+            sum.cost_usd += live.cost_usd;
+            sum.uncosted_tokens += live.uncosted_tokens;
+            sum
+        });
+    let (mut lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes
+        .into_iter()
+        .map(|(lane, plan, _)| (lane, plan))
+        .unzip();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
-    // As a pool admits them: judged by main's `.paja/high-risk` as the pool last read it.
-    let high_risk = high_risk_read(events, repo);
-    let lane_plans = judged_lanes(lane_plans.iter().flatten(), high_risk.as_deref());
+    // As a pool admits them: each lane with the files its checked rounds have touched.
+    let lane_plans = lanes_now(
+        events,
+        repo,
+        begun
+            .iter()
+            .zip(&lane_plans)
+            .filter_map(|(begun, plan)| plan.as_ref().map(|plan| (*begun, plan))),
+    );
+    // A lane shows those files too, so an item it keeps off one can be seen to overlap it.
+    for lane in &mut lanes {
+        if let Some(plan) = lane_plans.get(&lane.number) {
+            lane.paths.clone_from(&plan.paths);
+            lane.paths.sort();
+            lane.area = area(&lane.paths);
+        }
+    }
     let lane_plans: Vec<&Plan> = lane_plans.values().collect();
     let mut plans = current_plans(events, repo, since);
-    if let Some(high_risk) = &high_risk {
+    // Judged by main's `.paja/high-risk` as the pool last read it.
+    if let Some(high_risk) = &high_risk_read(events, repo) {
         judge_again(&mut plans, high_risk);
     }
+    let plans = waiting_now(events, repo, &plans);
     let planning = |number: u64| {
         events
             .iter()
@@ -2003,10 +2213,11 @@ pub fn from_events(
     let waiting: Vec<WaitingItem> = queued
         .into_iter()
         .map(|(item, why)| {
-            let paths = plans
+            let mut paths = plans
                 .get(&item.number)
                 .map(|plan| plan.paths.clone())
                 .unwrap_or_default();
+            paths.sort();
             WaitingItem {
                 number: item.number,
                 title: item.title.clone(),
@@ -2066,7 +2277,9 @@ pub fn from_events(
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["repo"] == repo)
         .map(round_tokens)
-        .sum();
+        .sum::<u64>();
+    let tokens = tokens + live.tokens;
+    let spent_usd = spent_usd + live.cost_usd;
     let landed_since_start = since
         .unwrap_or_default()
         .iter()
@@ -2107,6 +2320,7 @@ pub fn from_events(
         started_ms: since.map(|events| events[0].ts_ms),
         spent_usd,
         tokens,
+        uncosted_tokens: live.uncosted_tokens,
         out,
         landed_since_start,
         landed_last_day,
@@ -2120,6 +2334,30 @@ pub fn from_events(
     }
 }
 
+/// `paja pool check-usage` as text: each window's use, then whether it still holds work back.
+pub fn describe_check(check: &super::UsageCheck) -> String {
+    let mut out: Vec<String> = check
+        .windows
+        .iter()
+        .map(|(name, w)| {
+            format!(
+                "{name}: {:.0}% used, resets at {}",
+                w.used_percent,
+                super::format_utc(w.resets_at)
+            )
+        })
+        .collect();
+    out.push(match &check.hold {
+        Some(hold) => format!(
+            "still paused until {}: {}",
+            super::format_utc(hold.resets_at),
+            hold.why
+        ),
+        None => "the usage window allows work: a usage pause is released".to_string(),
+    });
+    out.join("\n")
+}
+
 /// `paja pool status` as text: a line for the pool, a table of its lanes, then what waits and
 /// what landed. `now_ms` is the clock the times in step are read against.
 pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
@@ -2131,10 +2369,11 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
     if let Some(started) = status.started_ms {
         let minutes = now_ms.saturating_sub(started) / 60_000;
         out.push(format!(
-            "running {}h{:02}m: spent ${:.2}, landed {}, {} ready, {} held for an answer",
+            "running {}h{:02}m: spent ${:.2}{}, landed {}, {} ready, {} held for an answer",
             minutes / 60,
             minutes % 60,
             status.spent_usd,
+            open_cost(status.uncosted_tokens),
             status.landed_since_start,
             status.ready,
             status.held
@@ -2152,13 +2391,14 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
         for lane in &status.lanes {
             let secs = now_ms.saturating_sub(lane.since_ms) / 1000;
             out.push(format!(
-                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}",
+                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}{}",
                 lane.lane,
                 format!("#{}", lane.number),
                 lane.stage,
                 lane.step.as_deref().unwrap_or("-"),
                 format!("{}m{:02}s", secs / 60, secs % 60),
-                lane.spent_usd
+                lane.spent_usd,
+                open_cost(lane.uncosted_tokens)
             ));
         }
     }
@@ -2546,29 +2786,63 @@ mod tests {
     }
 
     #[test]
-    fn a_running_lane_is_judged_by_the_high_risk_list_main_has_now() {
-        let plan = |number: u64, path: &str| Plan {
+    fn a_running_lane_holds_the_files_its_change_touched_beyond_its_plan() {
+        let plan = |number: u64, paths: &[&str], source: &str| Plan {
             repo: "acme/app".into(),
             number,
-            paths: vec![path.to_string()],
-            source: "plan".into(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            source: source.into(),
             high_risk: false,
             basis: None,
             error: None,
         };
-        let lanes = [plan(5, "a.rs"), plan(6, "b.rs")];
-        let list = ["a.rs".to_string()];
-        let judged = judged_lanes(lanes.iter(), Some(&list));
-        assert!(judged[&5].high_risk && !judged[&6].high_risk);
-        // Before any list was read, a lane keeps the judgement it was admitted with.
-        assert!(!judged_lanes(lanes.iter(), None)[&5].high_risk);
-        // So a high-risk item waits for the lane whose file became high risk.
-        let item = Plan {
-            high_risk: true,
-            ..plan(7, "c.rs")
+        let changed = |seq: u64, repo: &str, number: u64, paths: &[&str]| {
+            event(
+                seq,
+                EV_CHANGED,
+                json!({"repo": repo, "number": number, "round": 1, "paths": paths}),
+            )
         };
-        let running: Vec<&Plan> = judged.values().collect();
-        assert!(blocked_by(&item, &running).is_some());
+        let events = [
+            // Before the lane started: an earlier run of the item, whose branch a resumed run
+            // keeps, so its latest is held too.
+            changed(2, "acme/app", 5, &["older.rs"]),
+            changed(3, "acme/app", 5, &["old.rs"]),
+            changed(11, "acme/app", 5, &["src/a.rs", "src/b.rs"]),
+            changed(12, "acme/app", 5, &["src/c.rs"]),
+            // Another repository's #5, and another item.
+            changed(13, "acme/other", 5, &["x.rs"]),
+            changed(14, "acme/app", 6, &["y.rs"]),
+        ];
+        let lane = plan(5, &["src/a.rs"], "plan");
+        let failed = plan(7, &[], "failed");
+        let now = lanes_now(
+            &events,
+            "acme/app",
+            [(10, &lane), (10, &failed)].into_iter(),
+        );
+        assert_eq!(
+            now[&5].paths,
+            ["src/a.rs", "old.rs", "src/b.rs", "src/c.rs"]
+        );
+        assert!(now[&7].paths.is_empty());
+        // So an item whose plan names a file the lane went on to edit waits for it, and one
+        // that touches none of them doesn't.
+        let running: Vec<&Plan> = now.values().collect();
+        assert!(blocked_by(&plan(8, &["src/c.rs"], "plan"), &[&now[&5]]).is_some());
+        assert!(blocked_by(&plan(8, &["y.rs", "older.rs"], "plan"), &[&now[&5]]).is_none());
+        assert!(blocked_by(&plan(8, &["old.rs"], "plan"), &[&now[&5]]).is_some());
+        assert!(blocked_by(&plan(8, &["y.rs"], "plan"), &running).is_some());
+        // A waiting item holds its latest earlier change's files too, so it waits for a lane
+        // editing one of them, as that lane would have kept it out had it run first.
+        let waiting = BTreeMap::from([(5, plan(5, &["z.rs"], "plan"))]);
+        let waiting = waiting_now(&events, "acme/app", &waiting);
+        assert_eq!(waiting[&5].paths, ["z.rs", "src/c.rs"]);
+        let lane = plan(9, &["src/c.rs"], "plan");
+        assert_eq!(
+            blocked_by(&waiting[&5], &[&lane]),
+            Some((9, "src/c.rs".into()))
+        );
     }
 
     #[test]
@@ -2946,6 +3220,14 @@ mod tests {
         ));
         events.push(paused(4, "acme/app"));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // So does a usage check since the lane started that found the window allows work.
+        events.truncate(3);
+        events.push(event(
+            4,
+            super::super::EV_USAGE_CHECKED,
+            json!({"held": false, "step": {"step": "usage-check"}}),
+        ));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
         // A lane that ends otherwise later releases it too.
         events.truncate(2);
         events.push(paused(3, "acme/app"));
@@ -2991,6 +3273,72 @@ mod tests {
         );
         assert_eq!(area(&paths(&["docs/a.md", "crates/b.rs"])), "docs");
         assert_eq!(area(&paths(&["Cargo.toml"])), "");
+    }
+
+    #[test]
+    fn a_lane_counts_what_its_running_round_spent_so_far_until_the_round_is_recorded() {
+        let r = "acme/app";
+        let live = |seq, number, call: &str, n: u64, cost: Option<f64>| {
+            event(
+                seq,
+                super::super::EV_USAGE_LIVE,
+                json!({"repo": r, "number": number, "round": 2, "role": "fix", "call": call,
+                       "input_tokens": n, "output_tokens": n, "cache_read_input_tokens": n,
+                       "cache_creation_input_tokens": n, "cost_usd": cost,
+                       "done": cost.is_some()}),
+            )
+        };
+        let round = |seq| {
+            event(
+                seq,
+                EV_ROUND,
+                json!({"repo": r, "number": 6, "round": 1, "next": {"feedback": "fix"},
+                       "steps": [{"input_tokens": 10, "output_tokens": 10,
+                                  "cache_read_input_tokens": 10,
+                                  "cache_creation_input_tokens": 10, "cost_usd": 1.0}]}),
+            )
+        };
+        let mut events = vec![
+            event(1, EV_POOL_STARTED, json!({"repo": r, "lanes": 2})),
+            lane(2, 1, 6, "starting", None),
+            // Round 1's own figures replace what its sessions recorded while they ran.
+            live(3, 6, "a", 9, Some(0.9)),
+            round(4),
+            // Round 2: one session still running, its latest figures counted once, and one
+            // that ended with its cost.
+            live(5, 6, "b", 1, None),
+            live(6, 6, "b", 2, None),
+            live(7, 6, "c", 3, Some(0.5)),
+            // Another item's sessions, not on a lane, count nowhere.
+            live(8, 9, "d", 100, None),
+            lane(9, 1, 6, "build", Some("fix")),
+        ];
+        let status = from_events(&events, r, true, &[], 0);
+        let six = &status.lanes[0];
+        assert_eq!(six.tokens, 40 + 8 + 12);
+        assert!((six.spent_usd - 1.5).abs() < 1e-9, "{}", six.spent_usd);
+        assert_eq!(six.uncosted_tokens, 8);
+        assert_eq!(status.tokens, 60);
+        assert!(
+            (status.spent_usd - 1.5).abs() < 1e-9,
+            "{}",
+            status.spent_usd
+        );
+        assert_eq!(status.uncosted_tokens, 8);
+        // Once round 2 is recorded, its own figures are the lane's, and nothing is open.
+        events.push(event(
+            10,
+            EV_ROUND,
+            json!({"repo": r, "number": 6, "round": 2, "steps": [{"input_tokens": 5,
+                   "output_tokens": 5, "cache_read_input_tokens": 5,
+                   "cache_creation_input_tokens": 5, "cost_usd": 0.75}]}),
+        ));
+        let status = from_events(&events, r, true, &[], 0);
+        let six = &status.lanes[0];
+        assert_eq!(six.tokens, 60);
+        assert!((six.spent_usd - 1.75).abs() < 1e-9, "{}", six.spent_usd);
+        assert_eq!((six.uncosted_tokens, status.uncosted_tokens), (0, 0));
+        assert_eq!(status.tokens, 60);
     }
 
     #[test]
@@ -3133,6 +3481,41 @@ mod tests {
         let status = from_events(&many, r, true, &items, 0);
         assert_eq!(status.out.len(), 5);
         assert_eq!(status.out[0].number, 17);
+    }
+
+    #[test]
+    fn a_waiting_item_holds_its_earlier_branch_s_files_in_the_status() {
+        let planned = |seq: u64, number: u64, path: &str| {
+            event(
+                seq,
+                EV_POOL_PLANNED,
+                json!({"repo": "acme/app", "number": number, "paths": [path],
+                       "source": "plan", "high_risk": false}),
+            )
+        };
+        let events = vec![
+            // An earlier run of #6 left its branch editing src/c.rs.
+            event(
+                1,
+                EV_CHANGED,
+                json!({"repo": "acme/app", "number": 6, "round": 1, "paths": ["src/c.rs"]}),
+            ),
+            event(2, EV_POOL_STARTED, json!({"repo": "acme/app", "lanes": 2})),
+            planned(3, 9, "src/c.rs"),
+            planned(4, 6, "z.rs"),
+            lane(5, 1, 9, "starting", None),
+            event(
+                6,
+                EV_POOL_ADMITTED,
+                json!({"repo": "acme/app", "number": 9, "lane": 1, "paths": ["src/c.rs"],
+                       "source": "plan", "high_risk": false}),
+            ),
+            lane(7, 1, 9, "build", Some("build")),
+        ];
+        let status = from_events(&events, "acme/app", true, &[item(6, &[])], 0);
+        let waiting = &status.waiting[0];
+        assert_eq!(waiting.why, "overlaps #9: src/c.rs", "{waiting:?}");
+        assert_eq!(waiting.paths, ["src/c.rs", "z.rs"]);
     }
 
     #[test]

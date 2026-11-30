@@ -9,6 +9,9 @@
   --head: #5c9fa8;
   --label: #d8a55c;
   --accent: #3cc6d4;
+  /* A pressed button: the filled one darker, the quiet one tinted. */
+  --accent-pressed: #2a8f9a;
+  --quiet-pressed: #1d3538;
   --card: #1f1f1f;
   --error-bg: #3b1a17;
   --error-fg: #f3b0a4;
@@ -70,6 +73,7 @@ pre { white-space: pre-wrap; margin: 4px 0; }
 .view-tab { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 1px 10px; }
 .view-tab.active { color: var(--frame); border-color: var(--frame); }
 #repo-pick { margin: 0 0 0 auto; width: auto; max-width: 260px; padding: 2px 6px; }
+#fig-needs-box.hot:active { filter: brightness(0.8); }
 /* The core's error is laid over the top of the screen, under the bar, so it never moves a region. */
 #error {
   position: absolute;
@@ -96,6 +100,7 @@ pre { white-space: pre-wrap; margin: 4px 0; }
   border-bottom: 1px solid var(--label);
   color: var(--label);
 }
+#check-usage { margin-left: 8px; padding: 0 8px; }
 .warning {
   flex: none;
   margin: 0;
@@ -115,6 +120,10 @@ button {
 }
 button.quiet { background: transparent; color: var(--accent); }
 button:disabled { opacity: 0.6; cursor: default; }
+/* A press shows: darker and 1px down while held. Keyboard focus shows an outline. */
+button:not(:disabled):active { background: var(--accent-pressed); border-color: var(--accent-pressed); transform: translateY(1px); }
+button.quiet:not(:disabled):active, .tab:not(:disabled):active, .minus:not(:disabled):active { background: var(--quiet-pressed); }
+button:focus-visible { outline: 2px solid var(--label); outline-offset: 1px; }
 [hidden] { display: none !important; }
 #bar button { white-space: nowrap; padding: 1px 8px; }
 label { display: block; margin: 8px 0; }
@@ -373,6 +382,19 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #settings .setting select { margin: 0; width: auto; flex: none; }
 #settings .setting .about { grid-column: 2; font-size: 12px; }
 #settings-result.error { margin-top: 6px; padding: 8px 12px; }
+/* Save and Close, with a refused save's reason, stay at the bottom of the dialog; the form scrolls
+behind them. The dialog's bottom padding moves into the footer so nothing shows below it. */
+#settings { padding-bottom: 0; }
+#settings .settings-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-bottom: 14px;
+}
+#settings .settings-footer #settings-result { margin: 6px 0 0; }
 pre.output { max-height: 200px; overflow: auto; background: var(--bg); padding: 6px 8px; }
 #file-result.error { margin-top: 6px; padding: 8px 12px; }
 .box-body .talk { list-style: none; padding: 0; margin: 6px 0; }

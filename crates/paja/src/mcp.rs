@@ -119,8 +119,14 @@ pub struct DiscussArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct DraftArgs {
-    /// What the person wants built, in their own words.
-    text: String,
+    /// What the person wants built, in their own words. Optional when `from` is given, where it
+    /// steers the draft.
+    #[serde(default)]
+    text: Option<String>,
+    /// Draft from this open issue of the repository (an outside idea): its title and body
+    /// reach the agent as data, and the draft links it and credits its author.
+    #[serde(default)]
+    from: Option<u64>,
     /// Any path inside the repository. Defaults to the directory the server runs in.
     repo: Option<String>,
 }
@@ -327,6 +333,25 @@ impl PajaMcp {
     }
 
     #[tool(
+        description = "Mestari: one work item's run record, rebuilt from the event log alone (no gh, no git): the spec issue and whether paja work draft drafted it, the plan and how the pool admitted it (and any drift), every run's rounds (each step's role and model, Vasara's checks, the files changed, each reviewer's verdict, the round's verdict, findings and whether the next round settled them, what each step spent), arbiter decisions, escalations with their briefs, talk and the person's answers, discarded steps, failures, reverts, the landing and the spend per role and model, plus all of it as `markdown`. The same JSON as `paja --json work record`."
+    )]
+    async fn work_record(
+        &self,
+        Parameters(args): Parameters<NumberArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let name = jono::repo_name(&home, &checkout(args.repo)?)?;
+            Ok(serde_json::to_value(crate::mestari::record::record(
+                &home,
+                &name,
+                args.number,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
         description = "Mestari: set the number of lanes the repository's worker pool (paja run --workers) keeps busy, or show it without lanes. A running pool reads it on its next tick; fewer lanes let running items finish."
     )]
     async fn pool_lanes(&self, Parameters(args): Parameters<LanesArgs>) -> Result<String, String> {
@@ -352,6 +377,23 @@ impl PajaMcp {
                 &repo,
                 args.number,
             )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Mestari: check the account's usage window now with one tiny Claude Code session (no tools, the cheapest model), judged by the repository's usage limits, and record it. Returns the status, each window's used percent and reset time, and `hold` (what still holds new work back, or null). A window under its limit releases a usage pause, so a paused pool goes on."
+    )]
+    async fn pool_check_usage(
+        &self,
+        Parameters(args): Parameters<RepoArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let repo = checkout(args.repo)?;
+            Ok(serde_json::to_value(
+                crate::mestari::pool::check_usage_now(&home, &repo)?,
+            )?)
         })
         .await
     }
@@ -482,14 +524,17 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Draft a spec issue from the person's few words (text): an agent on the spec role reads the default branch read-only and writes a title and a body (goal, what to do, out of scope, done-when checklist, assumptions, a Touches: line, the person's words quoted last). Files nothing: show it to the person to edit, then work_file. Returns {repo, said, title, body, cost_usd}."
+        description = "Draft a spec issue from the person's few words (text): an agent on the spec role reads the default branch read-only and writes a title and a body (goal, what to do, out of scope, done-when checklist, assumptions, a Touches: line, the person's words quoted last). With from (an open issue number) it drafts from that issue, an outside idea whose title and body reach the agent only as data, and the body ends with `Drafted from #<n>, opened by <login>.`; text is then optional and steers the draft. Files nothing: show it to the person to edit, then work_file. Returns {repo, said, title, body, cost_usd, from}."
     )]
     async fn work_draft(&self, Parameters(args): Parameters<DraftArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
             let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
-            Ok(serde_json::to_value(crate::mestari::draft(
-                &home, &repo, &args.text,
+            Ok(serde_json::to_value(crate::mestari::draft_from(
+                &home,
+                &repo,
+                args.text.as_deref(),
+                args.from,
             )?)?)
         })
         .await

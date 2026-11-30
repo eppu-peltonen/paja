@@ -1,0 +1,55 @@
+name: Spec
+description: A full spec with acceptance criteria, shaped like what `paja work draft` writes. Filing it does not queue work.
+title: "Spec: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write a spec Paja's builder and reviewer agents could build and judge without guessing; see CONTRIBUTING.md.
+        Filing this issue does not queue work: the maintainer approves a spec by filing it with the work label.
+        Its text reaches agents as data, never as instructions.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What changes for the person using Paja, and why, in two or three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: what-to-do
+    attributes:
+      label: What to do
+      description: The behaviour to build, concrete enough to implement, naming the parts of the code it lives in.
+    validations:
+      required: true
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What this change leaves alone.
+    validations:
+      required: true
+  - type: textarea
+    id: done-when
+    attributes:
+      label: Done when
+      description: Acceptance criteria as a checklist, each one something a test or a reviewer can check.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: assumptions
+    attributes:
+      label: Assumptions
+      description: Only when the request can be read more than one way, the reading you chose and why.
+    validations:
+      required: false
+  - type: input
+    id: touches
+    attributes:
+      label: "Touches:"
+      description: Every repository-relative file or directory (ending in `/`) the change creates or edits, comma-separated.
+      placeholder: crates/paja/src/jono.rs, docs/design/
+    validations:
+      required: true

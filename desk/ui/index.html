@@ -35,7 +35,7 @@
       <button id="show-settings" type="button" class="view-tab" title="Settings (s)">Settings</button>
       <select id="repo-pick" title="Repository" hidden></select>
     </nav>
-    <p id="paused" class="notice" hidden></p>
+    <p id="paused" class="notice" hidden><span id="paused-text"></span> <button id="check-usage" type="button" class="quiet" title="Ask Claude Code how much of the usage window is used now">Check usage now</button></p>
     <p id="versions" class="warning" hidden></p>
     <div id="screen">
       <main id="view-board" class="view">
@@ -128,12 +128,14 @@
       <form id="settings-form" method="dialog">
         <div id="settings-fields"></div>
         <div id="settings-models"></div>
-        <div class="actions">
-          <button id="settings-save" type="submit">Save</button>
-          <button id="settings-cancel" type="button" class="quiet">Close</button>
+        <div class="settings-footer">
+          <p id="settings-result" hidden></p>
+          <div class="actions">
+            <button id="settings-save" type="submit">Save</button>
+            <button id="settings-cancel" type="button" class="quiet">Close</button>
+          </div>
         </div>
       </form>
-      <p id="settings-result" hidden></p>
     </dialog>
 
     <dialog id="filing">

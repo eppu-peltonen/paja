@@ -14,7 +14,7 @@ use super::plan::EV_POOL_PLANNED;
 use super::pool::{
     self, PoolStatus, EV_POOL_LANE, EV_POOL_PLANNING, EV_POOL_STARTED, EV_POOL_STOPPED,
 };
-use super::usage::window_is_session;
+use super::usage::{window_is_session, window_steps};
 use super::{StepUsage, EV_ARBITRATED, EV_LANDED, EV_ROUND, EV_STARTED, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
@@ -482,18 +482,10 @@ fn day_spend(events: &[Event], repo: &str, legacy: &str, day_ms: u64) -> DaySpen
 
 /// The windows the latest step that reported any named, those that reset after `now_ms`.
 fn windows(events: &[Event], now_ms: u64) -> Vec<Window> {
-    let latest = events
-        .iter()
-        .filter(|e| e.kind == EV_ROUND)
-        .flat_map(|e| {
-            e.data["steps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
-                .map(move |s| (e.ts_ms, s))
-        })
-        .rfind(|(_, s)| !s.windows.is_empty() || s.window_used_percent.is_some());
+    // The same readings the usage holds judge by: agent steps and usage checks.
+    let latest = window_steps(events)
+        .filter(|(_, s)| !s.windows.is_empty() || s.window_used_percent.is_some())
+        .last();
     let Some((recorded_at, step)) = latest else {
         return Vec::new();
     };

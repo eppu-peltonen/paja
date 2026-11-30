@@ -334,33 +334,34 @@ wait at once, and the next run resumes the item.
 
 ## Paja Desk
 
-Paja Desk opens big (1440×900, or the screen's size) on one repository's board, and follows the event log as it
-changes. The top bar counts what **Needs you** (amber when something waits on your answer; click it to open the first),
-what is **Running**, **Ready** and **Done**, the **Runners up**, and what was spent **Today** and **Yesterday**, and has
+Paja Desk opens big (1440×900, or the screen's size) on one repository's board, and follows the event log as it changes.
+The top bar counts what **Needs you** (amber when something waits on your answer; click it to open the first), what is
+**Running**, **Ready** and **Done**, the **Runners up**, and what was spent **Today** and **Yesterday**, and has
 **Start**, **Stop after this step**, **Stop now** and **New work**. Under it, nav buttons open the views: **Board**,
 **Factory**, **Runs / history**, **Events**, **Repositories** and **Settings**, with a repository filter on the right
 when Desk knows more than one.
 
 The **board** has five columns, **backlog**, **ready**, **needs you**, **running** and **done**, with a card per work
-item: its number and title, what holds it back, a stage bar (plan, then build or fix, checks, review and land per
-round: green done, cyan in progress, red failed, grey not started), where it runs, how long it took and what it spent.
-Escalated items whose issue is closed sit folded under **needs you**. Click a card for its detail: an item that needs you shows its question, the options to choose, a talk box with Mestari
-and an answer box, and every card shows its run. `paja pool board` prints the same board. Beside every view the side
-panel shows the **spend** today and yesterday with the usage windows against the limits in Settings, the **runners**
-with what each is on and its last hour, and the **activity** feed of status changes.
+item: its number and title, what holds it back, a stage bar (plan, then build or fix, checks, review and land per round:
+green done, cyan in progress, red failed, grey not started), where it runs, how long it took and what it spent.
+Escalated items whose issue is closed sit folded under **needs you**. Click a card for its detail: an item that needs
+you shows its question, the options to choose, a talk box with Mestari and an answer box, and every card shows its run.
+`paja pool board` prints the same board. Beside every view the side panel shows the **spend** today and yesterday with
+the usage windows against the limits in Settings, the **runners** with what each is on and its last hour, and the
+**activity** feed of status changes.
 
 The **factory** view shows each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and
 their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you)
-and what landed in the last 24 hours, with a Kaava line under them naming the commit, rules and models every agent
-works from. Each lane is a row in the **lanes** box with its item, the part holding it and what it is doing, round,
-reviewers' verdicts, clocks, spend and the files it was admitted for; click a row for the item's card. **+ add lane**
-adds a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool reads it on its next tick,
-and a stopped one starts with it). The **next** box lists the ready items, then those waiting and why, including items
-set `waiting` with what they wait for (they never show under needs you). **Runs / history** shows what left a lane, and
-how, and what landed; **Events** shows the latest events. You can file new work with **New work** (it shows the issue
-for approval before filing it). Keys: `b`, `f`, `e` the board, factory and events, `n` new work, `s` settings, `+` add
-a lane, `y` the first item that needs you, Escape closes a card. The events view's border shows Desk's version and the
-`paja` it found, and a line under the bar warns when the two differ.
+and what landed in the last 24 hours, with a Kaava line under them naming the commit, rules and models every agent works
+from. Each lane is a row in the **lanes** box with its item, the part holding it and what it is doing, round, reviewers'
+verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click a row for the
+item's card. **+ add lane** adds a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool
+reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready items, then those waiting
+and why, including items set `waiting` with what they wait for (they never show under needs you). **Runs / history**
+shows what left a lane, and how, and what landed; **Events** shows the latest events. You can file new work with **New
+work** (it shows the issue for approval before filing it). Keys: `b`, `f`, `e` the board, factory and events, `n` new
+work, `s` settings, `+` add a lane, `y` the first item that needs you, Escape closes a card. The events view's border
+shows Desk's version and the `paja` it found, and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:
@@ -383,7 +384,9 @@ ends the agent or check each run is on, and ends a run still going after 15 seco
 ### Settings
 
 **Settings** in the top bar (or `s`) holds Paja's settings for this computer; they apply to every repository and to
-runs started from Desk or a terminal. Leave a field empty for its default.
+runs started from Desk or a terminal. Leave a field empty for its default. **Save** closes the dialog when everything
+is saved, with a notice saying when the change applies; when Paja refuses a value, the dialog stays open with the
+reason next to the buttons.
 
 - **Usage limits:** the session limit (default 90% of the five-hour window) and the weekly limit (default 95% of the
   seven-day window) from which Paja starts no new build until the window resets. Set, they win over a repository's
@@ -460,12 +463,13 @@ each in its own environment, and starts the next one as soon as a lane is free. 
 in, what it has spent and what is waiting with `paja pool status`. Every lane uses your Claude subscription at the
 same time, so more lanes reach its limits sooner.
 
-Lanes never work on the same files at once. Before an item gets a lane, Paja plans which files it will touch: a
-`Touches: src/a.rs, docs/` line in the issue names them, and otherwise a short, cheap agent (the `plan` role in
-`.paja/models`) reads the code and lists them. An item that overlaps a running one waits, and `paja pool status` says
-which one; two high-risk items never run at once. `paja pool plan <number>` shows an item's plan. A plan carries over
-to later pool runs until you edit the item's title or text (say its `Touches:` line), which has it planned again; a
-plan that failed is tried again by each new pool run.
+Paja keeps lanes off each other's files as far as the plans and the changes so far show them. Before an item gets a
+lane, Paja plans which files it will touch: a `Touches: src/a.rs, docs/` line in the issue names them, and otherwise a
+short, cheap agent (the `plan` role in `.paja/models`) reads the code and lists them. An item that overlaps a running
+one waits, and `paja pool status` says which one. Two items run side by side whenever their files don't overlap, high
+risk or not, and a running item also keeps others off the files its change has edited beyond its plan. `paja pool plan
+<number>` shows an item's plan. A plan carries over to later pool runs until you edit the item's title or text (say its
+`Touches:` line), which has it planned again; a plan that failed is tried again by each new pool run.
 
 Stop it with Ctrl+C. The first Ctrl+C lets the step in flight (an agent or a check) finish and keeps it, then stops; the
 item stays active, and the next `paja run` resumes it where its environment left off. Press Ctrl+C again to stop at
