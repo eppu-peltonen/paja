@@ -153,8 +153,8 @@ landed, or escalated with a question.
 
 When a run can't decide something (reviewers disagree, five rounds weren't enough, or the issue needs a decision),
 Paja escalates: it asks on the issue, labels it so it stands out, and Posti tells you: a desktop notification when
-`paja` runs in a terminal (`PAJA_NOTIFIER=desktop` gets one without), or a program of your own (`PAJA_NOTIFIER`) or a
-push URL such as an ntfy topic for your phone (`PAJA_NOTIFY` or `.paja/notify`); see
+`paja` runs in a terminal (**Desktop notifications** in Paja Desk's **Settings** gets one without), or a push URL
+such as an ntfy topic for your phone (**Push URL** in **Settings**); see
 [Notifications](./setup.md#notifications). Answer in any of three ways, and the item goes back in the queue with your
 answer:
 
@@ -174,7 +174,9 @@ paja run --every 5
 
 This takes the next item after each one, and checks for new issues every five minutes while the queue is empty. Paja
 Desk does the same with **Repositories**, then **Keep running**, and shows the queue, the run in progress and
-what waits on you. Ctrl-C once stops after the current step; twice stops at once.
+what waits on you. Ctrl-C once stops after the current step; twice stops at once. Desk's **Settings** holds the
+usage limits (by default Paja starts no new build once 90% of the session window or 95% of a weekly window is used),
+how often a kept-running Paja checks for work, and its notifications; `paja settings` shows the same.
 
 `paja work list` shows each item's status and what its runs spent, and `/paja:status` in Claude Code summarises the
 queue, with today's usage. `paja usage` (`--item <number>`, `--since <YYYY-MM-DD>`, `--json`; MCP tool `usage`) reads

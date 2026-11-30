@@ -395,6 +395,33 @@ pub fn pool_lanes_in(home: &Home, repo: &str, lanes: Option<u32>) -> Value {
         .unwrap_or_else(error)
 }
 
+/// Paja's settings, as `paja --json settings` prints them.
+#[tauri::command]
+async fn settings() -> Value {
+    off_main(settings_in).await
+}
+
+/// [`settings`] for `home`.
+pub fn settings_in(home: &Home) -> Value {
+    paja::settings::show(home)
+        .and_then(|report| Ok(serde_json::to_value(report)?))
+        .unwrap_or_else(error)
+}
+
+/// Set one of Paja's settings, or with null put it back to its default, as `paja --json
+/// settings set` and `reset` do; returns every setting.
+#[tauri::command]
+async fn settings_set(key: String, value: Option<String>) -> Value {
+    off_main(move |home| settings_set_in(home, &key, value.as_deref())).await
+}
+
+/// [`settings_set`] for `home`.
+pub fn settings_set_in(home: &Home, key: &str, value: Option<&str>) -> Value {
+    paja::settings::set(home, key, value)
+        .and_then(|report| Ok(serde_json::to_value(report)?))
+        .unwrap_or_else(error)
+}
+
 /// The event kinds the pool view's stream shows: the pool's own and its lanes' runs'.
 const STREAM_KINDS: [&str; 2] = ["pool.", "run."];
 
@@ -655,6 +682,8 @@ pub fn run() {
             pool_status,
             pool_lanes,
             pool_events,
+            settings,
+            settings_set,
             close_desk
         ])
         .setup(|app| {
@@ -1275,6 +1304,29 @@ mod tests {
         assert_eq!(status["target"], 2, "{status}");
         assert_eq!(status["waiting"][0]["number"], 3, "{status}");
         assert!(pool_lanes_in(&home, "acme/app", Some(99))["error"].is_string());
+    }
+
+    #[test]
+    fn the_settings_desk_saves_are_the_ones_paja_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home")).unwrap();
+        let shown = settings_in(&home);
+        assert_eq!(
+            shown,
+            serde_json::to_value(paja::settings::show(&home).unwrap()).unwrap()
+        );
+        assert_eq!(shown["settings"][0]["key"], "session-limit", "{shown}");
+        let set = settings_set_in(&home, "session-limit", Some("85"));
+        assert_eq!(set["settings"][0]["value"], 85, "{set}");
+        let read = paja::settings::Settings::read(&home).unwrap();
+        assert_eq!(read.session_limit, Some(85));
+        let refused = settings_set_in(&home, "session-limit", Some("150"));
+        assert!(
+            refused["error"].as_str().unwrap().contains("from 1 to 100"),
+            "{refused}"
+        );
+        let reset = settings_set_in(&home, "session-limit", None);
+        assert_eq!(reset["settings"][0]["value"], Value::Null, "{reset}");
     }
 
     #[test]

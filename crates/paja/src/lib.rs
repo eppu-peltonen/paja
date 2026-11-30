@@ -13,4 +13,5 @@ pub mod mestari;
 pub mod platform;
 pub mod posti;
 pub mod sandbox;
+pub mod settings;
 pub mod usage;

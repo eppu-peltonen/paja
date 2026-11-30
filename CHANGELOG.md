@@ -5,6 +5,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Settings: Paja Desk has a **Settings** dialog (`s`), and `paja settings` (`set <key> <value>`, `reset <key>`; MCP
+  tools `settings` and `settings_set`) shows and changes the same settings, so setting Paja up no longer takes
+  environment variables or file edits. They are the machine's, for every repository: `session-limit` (default 90%)
+  and `weekly-limit` (default 95%), the usage windows' shares from which no new build starts, which win over
+  `.paja/models`' `window` lines when set; `check-every`, how often a run Desk keeps going checks for work (default 5
+  minutes); `notifications` (`auto`, `desktop` or `off`), so runs Desk starts can show desktop notifications; and
+  `push-url`, where notices go for your phone. `PAJA_NOTIFIER` and `PAJA_NOTIFY` still win when set.
 - The arbiter can settle up to three escalations on one item, one per new question, instead of only the first. The
   same question twice, a fourth question, and anything about weakening a check still reach the person.
 - Sandbox: a check whose tests run `git clone` or `git init` from inside the worktree, or run git in a repository they

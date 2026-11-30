@@ -60,6 +60,8 @@ the real repository, to the smoke tests.
   git and the programs Mestari passes from `.paja/commands`, and it fails closed.
 - `crates/paja/src/posti.rs`: Posti, the notices that tell the person a run needs them (desktop, `PAJA_NOTIFIER`,
   a push URL), each recorded as `notify.sent` or `notify.failed`.
+- `crates/paja/src/settings.rs`: Paja's settings (`paja settings`, Desk's Settings), the person's choices for the
+  machine (usage limits, how often a kept-running Paja checks for work, notifications), kept as `settings.set` events.
 - `crates/paja/src/mcp.rs`: `paja mcp`, the same core functions as MCP tools over stdio.
 - `crates/paja/src/platform.rs`: what differs between Windows and Unix. Paja runs natively on both; keep
   `std::os::unix`, `/`-only paths and `sh` assumptions out of the other modules' non-test code.

@@ -217,11 +217,35 @@ enum Command {
         #[arg(long, value_name = "DATE")]
         since: Option<String>,
     },
+    /// Paja's settings for this machine: the usage limits Mestari stops at, how often a
+    /// kept-running Paja checks for work and how notices reach you. Without a subcommand, shows
+    /// each with its value or default. Paja Desk's Settings change the same ones.
+    Settings {
+        #[command(subcommand)]
+        command: Option<SettingsCommand>,
+    },
     /// Show the event log, newest last.
     Log {
         /// Only the last N events.
         #[arg(long)]
         limit: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SettingsCommand {
+    /// Set a setting: `session-limit` and `weekly-limit` (percent, 1 to 100), `check-every`
+    /// (minutes), `notifications` (auto, desktop or off) or `push-url` (an https:// URL).
+    Set {
+        /// The setting's name, as `paja settings` lists it.
+        key: String,
+        /// Its new value.
+        value: String,
+    },
+    /// Put a setting back to its default.
+    Reset {
+        /// The setting's name, as `paja settings` lists it.
+        key: String,
     },
 }
 
@@ -745,6 +769,19 @@ fn run(cli: &Cli) -> Result<()> {
                     }
                 }
                 if let Some(why) = wait {
+                    // A wait for a usage window's reset ends early when the person changes a
+                    // usage limit in the settings, which releases a hold Paja made. The log only
+                    // grows, so it is read again only once its size changed; the size is taken
+                    // first, so a change landing during the read below is still seen.
+                    let log_size = || home.events().size();
+                    let mut size_seen = log_size();
+                    let limits_seen = reset.map(|_| {
+                        home.events()
+                            .read_all()
+                            .map(|events| paja::settings::limits_changed_at(&events))
+                            .unwrap_or_default()
+                    });
+                    let mut ticks = 0u32;
                     let until = match reset {
                         Some(ms) => {
                             let ahead = ms.saturating_sub(paja::events::now_ms());
@@ -765,6 +802,26 @@ fn run(cli: &Cli) -> Result<()> {
                     };
                     while std::time::Instant::now() < until && paja::platform::interrupts() == 0 {
                         std::thread::sleep(std::time::Duration::from_millis(200));
+                        ticks += 1;
+                        // Every two seconds, without the home lock: a read sees whole events.
+                        if let Some(seen) = limits_seen.filter(|_| ticks.is_multiple_of(10)) {
+                            let size = log_size();
+                            if size == size_seen {
+                                continue;
+                            }
+                            size_seen = size;
+                            let now = home
+                                .events()
+                                .read_all()
+                                .map(|events| paja::settings::limits_changed_at(&events))
+                                .unwrap_or(seen);
+                            if now != seen {
+                                mestari::progress(
+                                    "a usage limit changed in the settings; checking again now",
+                                );
+                                break;
+                            }
+                        }
                     }
                     if paja::platform::interrupts() > 0 {
                         break;
@@ -928,6 +985,18 @@ fn run(cli: &Cli) -> Result<()> {
             let report = paja::usage::report(&home, &name, *item, since.as_deref())?;
             emit(cli, paja::usage::to_json(&report)?, || {
                 paja::usage::describe(&report)
+            });
+        }
+        Command::Settings { command } => {
+            let report = match command {
+                None => paja::settings::show(&home)?,
+                Some(SettingsCommand::Set { key, value }) => {
+                    paja::settings::set(&home, key, Some(value))?
+                }
+                Some(SettingsCommand::Reset { key }) => paja::settings::set(&home, key, None)?,
+            };
+            emit(cli, serde_json::to_value(&report)?, || {
+                paja::settings::describe(&report)
             });
         }
         Command::Log { limit } => {

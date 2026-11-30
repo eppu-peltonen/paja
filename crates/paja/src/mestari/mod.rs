@@ -247,18 +247,13 @@ impl Models {
         }
     }
 
-    /// The used share of the session usage window, in percent, from which Mestari starts no
-    /// build.
-    pub fn window_percent(&self) -> u32 {
-        self.window.unwrap_or(90)
-    }
-
     /// The used shares of the session and weekly usage windows from which Mestari starts no
-    /// build: 90% and 95% unless `.paja/models` says otherwise.
-    pub fn window_shares(&self) -> WindowShares {
+    /// build: the person's `session-limit` and `weekly-limit` settings, else this file's
+    /// `window` lines, else 90% and 95%.
+    pub fn window_shares(&self, settings: &crate::settings::Settings) -> WindowShares {
         WindowShares {
-            session: self.window_percent(),
-            weekly: self.window_weekly.unwrap_or(95),
+            session: settings.session_limit_or(self.window),
+            weekly: settings.weekly_limit_or(self.window_weekly),
         }
     }
 
@@ -745,10 +740,13 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // A new item starts with a build, which a nearly used window would cut off, so it isn't
     // claimed at all (no status events) and the pass waits. A resumed item goes on to its round,
     // which makes the same check for each build.
+    let events = home.events().read_all()?;
     let nearly = window_nearly_used(
-        &home.events().read_all()?,
+        &events,
         crate::events::now_ms(),
-        config.models.window_shares(),
+        config
+            .models
+            .window_shares(&crate::settings::Settings::from_events(&events)),
     );
     // Before the claim, so a repository without a workflow never has an item claimed and given
     // back on GitHub at every pass; only when something could be taken, so an idle pass never
@@ -775,7 +773,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         resumed,
     }) = jono::claim_for_run_on(home, &repo, &name, opts.item, nearly.is_none())?
     else {
-        if let Some(WindowHold { resets_at, why }) = nearly {
+        if let Some(WindowHold { resets_at, why, .. }) = nearly {
             let ready = jono::runnable(home, &name)?
                 .iter()
                 .any(|i| wanted(i.number));
@@ -1329,16 +1327,18 @@ fn run_item(
         // A build the window can't finish buys nothing: keep the work and wait for the reset.
         // Reviews still start, so a built change isn't left unreviewed for a whole window.
         if !skip_build {
+            let events = home.events().read_all()?;
             if let Some(hold) = window_nearly_used(
-                &home.events().read_all()?,
+                &events,
                 crate::events::now_ms(),
-                models.window_shares(),
+                models.window_shares(&crate::settings::Settings::from_events(&events)),
             ) {
                 let limit = UsageLimit {
                     result: None,
                     error: None,
                     resets_at: Some(hold.resets_at),
                     nearly: Some(hold.why),
+                    nearly_rejected: hold.rejected,
                 };
                 return usage_stopped(home, repo, item, round, &limit, steps);
             }
@@ -2177,6 +2177,10 @@ fn run_item(
     settle(&scene, &question, &feedback, "", MAX_ROUNDS)
 }
 
+/// The `window_why` of a hold on Claude Code's own `rejected` status, which a Paja before
+/// `window_rejected` recorded without that mark.
+const REJECTED_WHY: &str = "Claude Code's usage limit is reached";
+
 /// The note an older Paja gave a round its "nearly used up" check stopped. Such a round was
 /// judged by a rule that held builds back on Claude Code's first warning, for days on a weekly
 /// window, so it no longer pauses anything: the check is made again, by today's rule, before
@@ -2190,16 +2194,25 @@ pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> 
 }
 
 /// [`usage_pause`], with what holds the runs back, for the person: the window and share of a
-/// hold Mestari made, or Claude Code's own limit.
+/// hold Mestari made, or Claude Code's own limit. A hold Mestari made is released by a later
+/// change of the `session-limit` or `weekly-limit` setting, whose new share the next build is
+/// judged by; Claude Code's own limit isn't.
 pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(u64, String)> {
+    let limits_changed = crate::settings::limits_changed_at(events);
     events
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
         .filter(|e| {
-            e.data["window_hold"] == true
-                || !e.data["detail"]
-                    .as_str()
-                    .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
+            if e.data["window_hold"] == true {
+                // Claude Code's own limit isn't a share the person set, so a change doesn't
+                // release it.
+                return e.data["window_rejected"] == true
+                    || e.data["window_why"] == REJECTED_WHY
+                    || limits_changed.is_none_or(|seq| seq < e.seq);
+            }
+            !e.data["detail"]
+                .as_str()
+                .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
         })
         .filter_map(|e| Some((e.data["resets_at"].as_u64()?, e)))
         .max_by_key(|(resets, _)| *resets)
@@ -2261,6 +2274,9 @@ fn usage_stopped(
     if let Some(why) = &limit.nearly {
         data["window_hold"] = json!(true);
         data["window_why"] = json!(why);
+        if limit.nearly_rejected {
+            data["window_rejected"] = json!(true);
+        }
     }
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
@@ -5119,6 +5135,7 @@ mod tests {
             "mestari/progress.rs",
             "mestari/usage.rs",
             "posti.rs",
+            "settings.rs",
             "usage.rs",
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -5439,5 +5456,46 @@ mod tests {
             super::usage_pause_why(&[round(hit, false)], now),
             Some((now + 5, "Claude Code's usage limit was hit".to_string()))
         );
+        // A limit changed in the settings after a hold releases it; one changed before it, or
+        // another setting, doesn't, and Claude Code's own stop is never released.
+        let setting = |seq: u64, key: &str| crate::events::Event {
+            v: 1,
+            seq,
+            ts_ms: now,
+            kind: crate::settings::EV_SET.to_string(),
+            data: serde_json::json!({"key": key, "value": 99}),
+        };
+        let mut hold = round(new, true);
+        hold.seq = 5;
+        let mut stop = round(hit, false);
+        stop.seq = 5;
+        for key in ["weekly-limit", "session-limit"] {
+            assert_eq!(
+                super::usage_pause(&[hold.clone(), setting(6, key)], now),
+                None
+            );
+            let before = [setting(4, key), hold.clone()];
+            assert_eq!(super::usage_pause(&before, now), Some(now + 5));
+            assert_eq!(
+                super::usage_pause(&[stop.clone(), setting(6, key)], now),
+                Some(now + 5)
+            );
+        }
+        // A hold Paja made on Claude Code's own `rejected` status isn't released either.
+        let mut rejected = hold.clone();
+        rejected.data["window_rejected"] = serde_json::json!(true);
+        assert_eq!(
+            super::usage_pause(&[rejected, setting(6, "weekly-limit")], now),
+            Some(now + 5)
+        );
+        // Nor is one an older Paja made on it, which has only its reason.
+        let mut older = hold.clone();
+        older.data["window_why"] = serde_json::json!(super::REJECTED_WHY);
+        assert_eq!(
+            super::usage_pause(&[older, setting(6, "weekly-limit")], now),
+            Some(now + 5)
+        );
+        let other = [hold.clone(), setting(6, "check-every")];
+        assert_eq!(super::usage_pause(&other, now), Some(now + 5));
     }
 }
