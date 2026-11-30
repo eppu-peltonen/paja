@@ -624,6 +624,13 @@ mod tests {
     }
 
     #[test]
+    fn pajas_own_models_file_holds_builds_at_90_session_and_95_weekly() {
+        let text = include_str!("../../../../.paja/models");
+        let shares = super::Models::parse(text).unwrap().window_shares();
+        assert_eq!((shares.session, shares.weekly), (90, 95));
+    }
+
+    #[test]
     fn the_window_lines_set_the_session_and_weekly_shares() {
         let models = super::Models::parse("window 85\nwindow weekly 97\n").unwrap();
         let shares = models.window_shares();
