@@ -247,7 +247,7 @@ function activityLine(event) {
     case "pool.lane":
       // Only a lane whose run failed: its error, which the queue's line repeats with what to do.
       if (d.stage !== "done" || d.outcome !== "error") return null;
-      return line("failed", `lane ${d.lane ?? "?"}: ${d.error || "the run failed; `paja run --item " + (d.number ?? "<number>") + "` shows why"}`);
+      return line("failed", `lane ${d.lane ?? "?"}: ${d.error || "the run failed; the pool's output says why"}`);
     case "run.step":
       return line("step", [d.role, d.model].filter(Boolean).join(" on "));
     case "run.round":

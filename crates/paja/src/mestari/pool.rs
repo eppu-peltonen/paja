@@ -1666,7 +1666,7 @@ enum Why {
     Planning,
     /// Its last lane ended on this error (none in logs of older releases); it waits for the next
     /// timed sync or a new pool run.
-    LaneErrored(u64, Option<String>),
+    LaneErrored(Option<String>),
     /// Nothing but a busy pool: it is ready.
     NoFreeLane,
     /// The pool starts nothing until a usage window resets at this time.
@@ -1690,13 +1690,14 @@ impl std::fmt::Display for Why {
             Why::NoPool => f.write_str("no pool is running"),
             Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
             Why::Planning => f.write_str("planning which files it touches"),
-            Why::LaneErrored(number, error) => {
+            Why::LaneErrored(error) => {
                 match error {
-                    Some(error) => write!(f, "its last run failed: {error}. ")?,
-                    None => write!(
-                        f,
-                        "its last run failed (`paja run --item {number}` in the repository shows \
-                         why). "
+                    Some(error) => {
+                        write!(f, "its last run failed: {}. ", error.trim_end_matches('.'))?
+                    }
+                    None => f.write_str(
+                        "its last run failed (the pool's output says why: Paja Desk keeps it in \
+                         the `desk` folder of Paja's home). ",
                     )?,
                 }
                 f.write_str(
@@ -1976,7 +1977,7 @@ pub fn from_events(
         } else if planning(item.number) {
             Why::Planning
         } else if let Some(error) = errored(item.number) {
-            Why::LaneErrored(item.number, error)
+            Why::LaneErrored(error)
         } else {
             Why::NoFreeLane
         }
@@ -3147,13 +3148,21 @@ mod tests {
             "{why}"
         );
         assert_eq!(status.waiting[1].why, "no free lane");
-        // An older release's lane recorded no error: the item's own command shows it.
+        // An error that ends in a full stop gets no second one.
+        events[3].data["error"] = json!("no `claude` on PATH.");
+        let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
+        let why = &status.waiting[0].why;
+        assert!(
+            why.starts_with("its last run failed: no `claude` on PATH. Fix"),
+            "{why}"
+        );
+        // An older release's lane recorded no error: the pool's output has it.
         events[3].data.as_object_mut().unwrap().remove("error");
         let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
         assert!(
             status.waiting[0]
                 .why
-                .starts_with("its last run failed (`paja run --item 5` in the repository"),
+                .starts_with("its last run failed (the pool's output says why"),
             "{:?}",
             status.waiting
         );
