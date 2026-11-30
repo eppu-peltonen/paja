@@ -14986,6 +14986,81 @@ fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
         .collect()
 }
 
+/// A lane's run that finds the weekly window used past its share starts nothing; the pool then
+/// pauses until the reset instead of admitting the item again at every tick, says so in its
+/// status, and goes on once the person raises the weekly limit.
+#[cfg(unix)]
+#[test]
+fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
+    let f = pool_factory(false);
+    // An earlier step, of another repository's item, saw the weekly window 97% used.
+    let log = f.home.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| e["seq"].as_u64())
+        .max()
+        .unwrap_or(0);
+    let reset = epoch_secs_in(5 * 24 * 3600) * 1000;
+    let round = json!({"v": 1, "seq": last + 1, "ts_ms": epoch_secs_in(0) * 1000,
+        "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 1,
+        "verdict": "landed", "detail": "", "steps": [{"step": "build",
+            "window_status": "allowed", "window_used_percent": 97.0,
+            "window_resets_at": reset}]}});
+    std::fs::create_dir_all(&f.home).unwrap();
+    std::fs::write(&log, format!("{text}{round}\n")).unwrap();
+    let pool = start_pool(&f, "1");
+    let paused = || {
+        events_of(&f, "pool.lane")
+            .into_iter()
+            .filter(|e| e["data"]["outcome"] == "paused")
+            .collect::<Vec<Value>>()
+    };
+    wait_until(&f, "a lane paused", || !paused().is_empty());
+    let done = &paused()[0]["data"];
+    assert_eq!(done["resets_at"], reset, "{done}");
+    assert!(
+        done["why"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("weekly usage window is 97% used"),
+        "{done}"
+    );
+    // A few ticks later the item was admitted once, and nothing is building.
+    std::thread::sleep(std::time::Duration::from_millis(3000));
+    assert_eq!(events_of(&f, "pool.admitted").len(), 1);
+    assert!(!holding(&f, "Alpha"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert_eq!(status["paused"]["until_ms"], reset, "{status}");
+    assert!(
+        status["paused"]["why"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("weekly usage window is 97% used"),
+        "{status}"
+    );
+    assert_eq!(status["ready"], 0, "{status}");
+    let why = status["waiting"][0]["why"].as_str().unwrap_or_default();
+    assert!(
+        why.starts_with("paused until a usage window resets"),
+        "{status}"
+    );
+    // Raising the weekly limit releases the hold: the next lane builds.
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "99"]);
+    assert!(ok, "{set}");
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert!(status["paused"].is_null(), "{status}");
+    for t in ["Alpha", "Beta", "Gamma"] {
+        release(&f, t);
+    }
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    stop_pool(&f, pool);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {

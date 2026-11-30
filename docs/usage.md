@@ -56,6 +56,11 @@ until its window resets. Changing a limit in **Settings** releases a hold Paja m
 new limit; Claude Code's own limit still holds until its reset. `paja run --check` warns when none of the latest five
 steps reported a window.
 
+A pool (`paja run --workers`, or Start in Paja Desk) pauses the same way: it starts nothing until the window resets,
+Paja Desk shows **Pool: paused** with a line under the bar saying until when and which window holds it, and
+`paja pool status` says so too. Raising the limit in **Settings** starts it again within a few seconds; a changed
+`window` line in `.paja/models` waits for the reset.
+
 ## Watching spend
 
 ```sh

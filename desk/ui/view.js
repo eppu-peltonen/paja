@@ -437,10 +437,18 @@ function modelChanges(models, entered) {
   return changes;
 }
 
+// The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
+// reset time as the person's clock shows it. Empty while nothing holds the pool back.
+function pauseLine(paused, now, at) {
+  if (!paused) return "";
+  const left = duration(Math.max(0, paused.until_ms - now));
+  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}.`;
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
+  briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;
