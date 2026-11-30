@@ -408,6 +408,35 @@ fn contains_words(text: &str, needle: &str) -> bool {
     })
 }
 
+/// The most answers the arbiter gives one item, so an item that keeps escalating reaches the
+/// person.
+pub(crate) const MAX_ARBITER_ANSWERS: usize = 3;
+
+/// Why the arbiter's earlier answers on this item rule out another: it answers each question at
+/// most once, so the same escalation can't loop through it, and at most
+/// [`MAX_ARBITER_ANSWERS`] times in all.
+fn past_answers_rule(answers: &[jono::Answer], question: &str) -> Option<String> {
+    let mine: Vec<_> = answers.iter().filter(|a| a.by_arbiter()).collect();
+    if mine
+        .iter()
+        .any(|a| a.question.as_deref().map(str::trim) == Some(question.trim()))
+    {
+        return Some(
+            "the arbiter already answered this question once, and it answers each question at \
+             most once"
+                .into(),
+        );
+    }
+    if mine.len() >= MAX_ARBITER_ANSWERS {
+        return Some(format!(
+            "the arbiter already answered this item {} times, and it answers at most \
+             {MAX_ARBITER_ANSWERS} times an item",
+            mine.len()
+        ));
+    }
+    None
+}
+
 /// Why Mestari won't let the arbiter answer this escalation, if it won't.
 /// `quoted` is the part of `question` that reviewers or a check wrote.
 fn overruled(
@@ -417,10 +446,8 @@ fn overruled(
     context: &str,
     ruling: &Ruling,
 ) -> Option<String> {
-    if scene.item.answers.iter().any(jono::Answer::by_arbiter) {
-        return Some(
-            "the arbiter already answered this item once, and it answers at most once".into(),
-        );
+    if let Some(why) = past_answers_rule(&scene.item.answers, question) {
+        return Some(why);
     }
     if ruling.answer.trim().is_empty() {
         return Some("the arbiter gave no answer".into());
@@ -1242,6 +1269,33 @@ mod tests {
             happened: String::new(),
             weakens_a_check: None,
         }
+    }
+
+    #[test]
+    fn the_arbiter_answers_each_new_question_up_to_its_limit() {
+        let by = |q: Option<&str>, arbiter: bool| jono::Answer {
+            question: q.map(str::to_string),
+            answer: "a".into(),
+            by: arbiter.then(|| jono::BY_ARBITER.to_string()),
+        };
+        assert_eq!(past_answers_rule(&[], "Which API?"), None);
+        // A person's answers don't count against the arbiter.
+        let people = vec![by(Some("Which API?"), false); 5];
+        assert_eq!(past_answers_rule(&people, "Which API?"), None);
+        let once = [by(Some("Which API?"), true)];
+        assert!(past_answers_rule(&once, " Which API?\n")
+            .unwrap()
+            .contains("this question once"));
+        assert_eq!(past_answers_rule(&once, "Which DB?"), None);
+        let twice = [by(Some("Which API?"), true), by(None, true)];
+        assert_eq!(past_answers_rule(&twice, "Which DB?"), None);
+        let full = [
+            by(Some("Which API?"), true),
+            by(Some("Which DB?"), true),
+            by(Some("Which cache?"), true),
+        ];
+        let why = past_answers_rule(&full, "Which queue?").unwrap();
+        assert!(why.contains("3 times"), "{why}");
     }
 
     #[test]

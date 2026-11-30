@@ -104,10 +104,12 @@ returns `answer` or `escalate`.
   escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
   status changes; Paja Desk shows the four parts with a Choose button per option, which sends that option as the
   answer, and the raw question one click away.
-- **Always escalated, enforced in code:** an answer is overruled to `escalate` when the item already has an arbiter
-  answer (at most one per item, so it can't loop), when the change touches `.paja/checks`, `.paja/high-risk`,
-  `.paja/models`, `.paja/commands`, the deny-list hook or anything under `.github/workflows/`, or when the escalation
-  or the answer may weaken a check. The arbiter's own `weakens_a_check` flag is the main defence against that, and an
+- **Always escalated, enforced in code:** an answer is overruled to `escalate` when the arbiter already answered the
+  same question on this item (word for word, ignoring surrounding white space, so the same escalation can't loop), when
+  it already gave the item three answers (so an item that keeps escalating with new questions reaches the person; a
+  person's answers count toward neither limit), when the change touches `.paja/checks`, `.paja/high-risk`,
+  `.paja/models`, `.paja/commands`, the deny-list hook or anything under `.github/workflows/`, or when the escalation or
+  the answer may weaken a check. The arbiter's own `weakens_a_check` flag is the main defence against that, and an
   answer stands only when it gives it as `false`. Word and path rules back it up:
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
