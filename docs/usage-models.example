@@ -1,7 +1,8 @@
 # An example `.paja/models` for a smaller Claude plan. Copy it to `.paja/models` on your
 # default branch to use it; Paja reads that file from the default branch, never from a branch
-# under review. Paja's own file runs build and fix on sonnet, review on opus, and gives
-# build and fix 80 turns; see docs/usage.md for what each line costs.
+# under review. Paja's own file runs build, review, review-2 and the arbiter on opus,
+# fix on sonnet, init on haiku, and gives build and fix 80 turns; see docs/usage.md for
+# what each line costs.
 
 # Building and fixing are most of the spend, so they run on the cheaper model.
 build sonnet

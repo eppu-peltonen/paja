@@ -66,11 +66,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   text last, so a second reviewer on the same model reuses the cached prefix. Main's `CLAUDE.md` is already in the
   reviewer's system prompt, so the prompt doesn't ask for it again. The reviewer's tools, hook and verdict schema are
   unchanged.
-- **Cheaper models where the review reads less.** The first reviewer of a round runs as the `review` role in
-  `.paja/models` (Opus here). A normal-risk re-review, which judges only the fix against a fixed list of blockers, runs
-  as `re-review`, and the second high-risk reviewer, a second opinion on a change the first also reads in full, runs as
-  `review-2` (both Sonnet at medium effort here). A second reviewer on a different model also tends to disagree for
-  different reasons than a copy of the first would.
+- **A cheaper model only where the review reads less.** The first reviewer of a round runs as the `review` role in
+  `.paja/models` (Opus here). The second high-risk reviewer, which reads the whole change as the first does, runs as
+  `review-2` (Opus here too, so the stricter gate is no weaker than the first). A normal-risk re-review, which judges
+  only the fix against a fixed list of blockers, runs as `re-review` (Sonnet at medium effort here).
 - **Each review is a fresh, short session.** Reviewers never share context with the builder or with each other, which
   keeps them independent and keeps each session small.
 - **One change lands at a time, on the latest default branch.** A change the reviewers approved waits for the

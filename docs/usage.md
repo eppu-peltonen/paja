@@ -27,13 +27,15 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
   otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round.
 - **Lanes.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.
 
-Paja's own `.paja/models` is the default to compare with: build and fix on sonnet, the first review on opus, the
-re-review and the second review on sonnet with medium effort, holding builds and claims at 90% of the session window
-and 95% of a weekly one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models`
-on your default branch. It moves fix, the
-re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn caps and starts no build once 80% of the
-session window or 90% of a weekly window is used. Expect cheaper items that sometimes need more rounds; if it does,
-raise the caps.
+Paja's own `.paja/models` is the default to compare with. The roles that decide something run on strong models:
+build (which decides how a change is made), the first review, the second high-risk review and the arbiter, which stands
+in for the person, on opus. Fix and the normal-risk re-review, which act on the reviewers' named findings, run on
+sonnet, and so do plan and triage. Init, which runs once per repository and whose findings Paja checks against the
+default branch's files, runs on haiku. Builds and claims hold at 90% of the session window and 95% of a weekly
+one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models` on your default
+branch. It moves build to sonnet, fix, the re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn
+caps and starts no build once 80% of the session window or 90% of a weekly window is used. Expect cheaper items that
+sometimes need more rounds; if it does, raise the caps.
 
 ## At a usage limit
 
