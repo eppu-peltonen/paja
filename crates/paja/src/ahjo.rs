@@ -467,7 +467,7 @@ fn untampered_in(events: &[Event], path: &Path) -> Result<Untampered> {
         return Err(Tampered(format!(
             "Paja stopped on {key} because git's configuration changed during a run ({}); it \
              runs no git or gh there until a person has checked and restored those files and \
-             runs `paja tamper-checked` (or `paja run --tamper-checked`)",
+             runs `paja tamper-checked --repo <a checkout of it>` (or `paja run --tamper-checked`)",
             event.data["error"].as_str().unwrap_or("see the event log")
         ))
         .into());

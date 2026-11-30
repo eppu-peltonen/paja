@@ -96,8 +96,8 @@ branch. See "CI" in [`setup.md`](./setup.md).
 
 ```text
 Paja stopped on <repository> because git's configuration changed during a run (<what changed>); it runs no git or gh
-there until a person has checked and restored those files and runs `paja tamper-checked` (or `paja run
---tamper-checked`)
+there until a person has checked and restored those files and runs `paja tamper-checked --repo <a
+checkout of it>` (or `paja run --tamper-checked`)
 ```
 
 Something an agent or a check ran changed git's configuration in the repository, which could make later git commands run
