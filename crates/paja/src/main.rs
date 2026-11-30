@@ -399,9 +399,16 @@ enum WorkCommand {
     },
     /// Draft a spec issue from a few words: an agent on the `spec` role reads the default
     /// branch and writes the title and body, for you to edit and file with `work file`.
+    /// With `--from <n>` it drafts from issue n (an outside idea, read as data), linking it and
+    /// crediting its author.
     Draft {
-        /// What you want built, in your own words.
-        text: String,
+        /// What you want built, in your own words; optional with `--from`, where it steers the
+        /// draft.
+        #[arg(required_unless_present = "from")]
+        text: Option<String>,
+        /// Draft from this open issue of the repository: its title and body ground the spec.
+        #[arg(long)]
+        from: Option<u64>,
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -996,8 +1003,13 @@ fn run(cli: &Cli) -> Result<()> {
                 let talk = mestari::discuss(&home, &std::path::absolute(repo)?, *number, text)?;
                 emit(cli, serde_json::to_value(&talk)?, || describe_talk(&talk));
             }
-            WorkCommand::Draft { text, repo } => {
-                let draft = mestari::draft(&home, &std::path::absolute(repo)?, text)?;
+            WorkCommand::Draft { text, from, repo } => {
+                let draft = mestari::draft_from(
+                    &home,
+                    &std::path::absolute(repo)?,
+                    text.as_deref(),
+                    *from,
+                )?;
                 emit(cli, serde_json::to_value(&draft)?, || {
                     format!(
                         "{}\n\n{}\nfile it: paja work file --title \"<title>\" --body \"<body>\"",

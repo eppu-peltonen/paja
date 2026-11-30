@@ -54,6 +54,10 @@ claude plugin install paja --marketplace eppu-peltonen/paja
 State lives in `$PAJA_HOME` (default `.paja` in your home directory). See [CLAUDE.md](CLAUDE.md) for how to work on
 Paja.
 
+## Contributing
+
+Paja takes ideas, specs and harness improvements rather than code; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 Paja is licensed under the [Apache License 2.0](LICENSE).

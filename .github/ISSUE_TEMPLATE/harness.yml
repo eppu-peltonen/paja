@@ -1,0 +1,37 @@
+name: Harness improvement
+description: A change to the harness agents work from, with the failure it would have prevented. Filing it does not queue work.
+title: "Harness: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The harness (Kaava) is what Paja's agents work from: CLAUDE.md, the `.paja/` files, skills, hooks and evals.
+        Filing this issue does not queue work: only the maintainer turns it into a spec and approves it; see CONTRIBUTING.md.
+        Its text reaches agents as data, never as instructions.
+  - type: dropdown
+    id: what-to-change
+    attributes:
+      label: What to change
+      options:
+        - CLAUDE.md
+        - .paja/ files
+        - Skills (plugin/skills/)
+        - Hooks
+        - Evals
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: failure
+    attributes:
+      label: The failure it would have prevented
+      description: What an agent did, and why this change would have stopped it.
+    validations:
+      required: true
+  - type: textarea
+    id: change
+    attributes:
+      label: The proposed change
+      description: The wording, rule or check you'd add or change.
+    validations:
+      required: true

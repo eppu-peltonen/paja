@@ -181,6 +181,17 @@ way, and a `Touches:` line the pool plans by. The person's words are quoted at t
 check the spec against what was asked. Nothing is filed: the person edits the draft and files it with `paja work file`,
 which is their approval of the spec. Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or
 `failed` with what a draft that gave no spec spent); no state is derived from it.
+`paja work draft --from <n> [text]` (and `work_draft` with `from`) drafts from an existing open issue, usually an
+outside contributor's idea (see `CONTRIBUTING.md`); the text is then optional and steers the draft. Before any agent
+runs, `jono::outside_issue` reads the issue's number, title, body, author and URL with `gh issue view --json` (read
+only: nothing is labelled, closed or commented on); a missing issue, a failing `gh` or a closed issue is refused with
+an error naming the issue, and nothing is recorded. Comments are not read. The issue reaches the agent after its
+instructions as one `<issue number="n">` block of data, never as the request: its title and body pass through triage's
+`as_data`, so they can't open or close a prompt tag or hide in format characters, and the body is cut at
+`MAX_ISSUE_BODY` characters. The drafted body ends, after the `---` rule, with `Drafted from #<n>, opened by <login>.`
+(a link GitHub renders, the login without `@` so nobody is notified) and then the person's words, if any; the issue's
+text is not quoted. The draft's JSON has `from` (null without `--from`), and `work.drafted` carries `from`, failed
+drafts included.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
