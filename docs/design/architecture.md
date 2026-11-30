@@ -173,6 +173,14 @@ way an escalated item is queued again with its answer. Setting it `active` or `w
 works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
 `paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
 `work_file` do the same.
+`paja work draft <text>` (and `work_draft`) is the "agent drafts spec" step before filing: one fresh read-only agent
+session on the `spec` role (`mestari::draft`) reads the default branch in its own Ahjo checkout (`<repo>-<hash>-draft`,
+one draft per repository at a time, removed after) and turns the person's few words into a spec issue: a title and a
+body with Goal, What to do, Out of scope, a Done when checklist, Assumptions where the words can be read more than one
+way, and a `Touches:` line the pool plans by. The person's words are quoted at the end, so the builder and reviewers can
+check the spec against what was asked. Nothing is filed: the person edits the draft and files it with `paja work file`,
+which is their approval of the spec. Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or
+`failed` with what a draft that gave no spec spent); no state is derived from it.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
@@ -225,8 +233,9 @@ run that stops on an error removes the environment it used, but a `work-<issue>`
 changes, since an older release's park may have kept the builder's edits there; one that belongs to another repository
 is never taken, and a hashed name found to belong to another repository stops the run with the `paja env remove <name>`
 fix. `paja env create` and the MCP tool refuse names of that shape (and the triage pass's `<repo>-<hash>-triage`, a
-plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, and the old `work-<issue>`
-and `plan-<issue>`), so Paja never reuses, resets or removes an environment a person made.
+plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, a spec draft's
+`<repo>-<hash>-draft`, and the old `work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or removes an
+environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
@@ -880,10 +889,10 @@ in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) st
 runs before Paja knows the repository by name, can be chosen, and the model must be a plain name (letters, digits, `.`,
 `-`, `_`, `[`, `]`) and the effort a known one, as in the file. The choices live in the home's log, which agents can't
 reach, so like the file they are out of reach of the change under review. `paja run`, the pool's planner, `paja
-triage` and `paja work discuss` read them with the file (`mestari::models_on`), and Kaava's roles say where each model
-comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository run on a stronger
-model while its design is young, say Fable for build and review, and come back to the file's lineup later without a
-pull request.
+triage`, `paja work discuss` and `paja work draft` read them with the file (`mestari::models_on`), and Kaava's roles
+say where each model comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository
+run on a stronger model while its design is young, say Fable for build and review, and come back to the file's lineup
+later without a pull request.
 
 ### The sandbox
 
@@ -1104,10 +1113,12 @@ for an active item.
 The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has a
 talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
 answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
-answer on the issue), and "New work" takes a repository, a title and a body, shows them for approval, then calls
-`jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds the repository: the
-newest checkout Paja synced in or made an environment from for it that `gh` still names as that repository
-(`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
+answer on the issue), and "New work" takes a repository, a title and a body, offers Write spec (`mestari::draft`, as
+`paja work draft`, which replaces the words in the form with the drafted spec to edit; Write spec on a drafted spec
+writes it again from the words quoted under its "Asked for as:", and the form is held while Claude writes), shows them
+for approval, then calls `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds
+the repository: the newest checkout Paja synced in or made an environment from for it that `gh` still names as that
+repository (`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
 events, each folder once in its newest spelling; each sync records `work.checkout` with its checkout's top level, the nearest folder holding `.git` (its path's `..` parts folded first), when it
 is another folder than the last one, and skips a path that isn't UTF-8; Desk asks `gh` about the newest three at most), else the directory Desk
 started in when it is a checkout of that repository, else an error that says where to start. The repository list

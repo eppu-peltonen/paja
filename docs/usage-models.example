@@ -1,6 +1,6 @@
 # An example `.paja/models` for a smaller Claude plan. Copy it to `.paja/models` on your
 # default branch to use it; Paja reads that file from the default branch, never from a branch
-# under review. Paja's own file runs build, review, review-2 and the arbiter on opus,
+# under review. Paja's own file runs build, review, review-2, the arbiter and spec on opus,
 # fix on sonnet, init on haiku, and gives build and fix 80 turns; see docs/usage.md for
 # what each line costs.
 
@@ -13,6 +13,8 @@ re-review haiku
 review-2 haiku
 triage haiku
 plan haiku
+# spec drafts the issue every later step works from; keep it on the stronger model here.
+spec sonnet
 # A model to use when the chosen one is busy.
 fallback haiku
 
@@ -23,6 +25,7 @@ max-turns review 20
 max-turns re-review 15
 max-turns review-2 15
 max-turns plan 10
+max-turns spec 20
 
 # Start no build once this share of the session (five-hour) usage window is used (default 90),
 # or this share of a weekly window (default 95).

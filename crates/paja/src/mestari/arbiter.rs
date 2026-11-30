@@ -63,8 +63,9 @@ const GUARDS: [&str; 6] = [
     ".github/workflows/",
 ];
 
-/// The tools of the arbiter and of a talk with Mestari: reading, and read-only local git.
-const READ_ONLY_TOOLS: [&str; 12] = [
+/// The tools of the arbiter, of a talk with Mestari and of the spec writer: reading, and
+/// read-only local git.
+pub(super) const READ_ONLY_TOOLS: [&str; 12] = [
     "Read",
     "Glob",
     "Grep",

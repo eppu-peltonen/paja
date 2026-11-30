@@ -41,7 +41,7 @@ pub const EV_MODEL: &str = "settings.model";
 
 /// The roles whose model can be chosen per repository: every `.paja/models` role but `init`,
 /// which runs before Paja knows the repository by name.
-pub const MODEL_ROLES: [&str; 8] = [
+pub const MODEL_ROLES: [&str; 9] = [
     "build",
     "fix",
     "review",
@@ -50,6 +50,7 @@ pub const MODEL_ROLES: [&str; 8] = [
     "triage",
     "plan",
     "arbiter",
+    "spec",
 ];
 /// The longest model name a choice may hold.
 const MAX_MODEL_LEN: usize = 100;
@@ -399,6 +400,7 @@ fn role_about(role: &str) -> &'static str {
         "triage" => "`paja triage`: closes duplicate and already-fixed follow-ups.",
         "plan" => "The pool's planner: which files an item will touch, so lanes don't collide.",
         "arbiter" => "Settles an escalation before it reaches you, when an agent can decide it.",
+        "spec" => "Turns a few words from New work into a spec issue for you to edit and file.",
         _ => "",
     }
 }

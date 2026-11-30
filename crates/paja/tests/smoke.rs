@@ -758,6 +758,7 @@ fn the_mcp_server_serves_the_same_core() {
         "work_set",
         "work_answer",
         "work_discuss",
+        "work_draft",
         "work_file",
         "run_check",
         "doctor",
@@ -2592,6 +2593,7 @@ impl Factory {
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
+                 *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -7834,6 +7836,154 @@ fn a_reply_that_returns_after_the_answer_is_not_kept_but_its_spend_is() {
     assert_eq!(discussed[0]["data"]["failed"], true, "{discussed:?}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert!(item["talk"].is_null(), "{item}");
+}
+
+/// `paja work draft` with the fake `gh` and `claude`.
+fn draft(f: &Factory, text: &str) -> (bool, Value) {
+    paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "draft", text],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    )
+}
+
+#[test]
+fn a_few_words_become_a_spec_to_edit_and_nothing_is_filed() {
+    let f = Factory::new("true\n", "approve");
+    std::fs::write(
+        f.tmp.path().join("spec.json"),
+        serde_json::json!({
+            "is_error": false, "total_cost_usd": 0.04,
+            "structured_output": {
+                "title": "Show a pressed\n button",
+                "body": "## Goal\n\nA click shows.\n\nTouches: desk/ui/desk.css\n"
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, spec) = draft(&f, "buttons should change when clicked");
+    assert!(ok, "{spec}");
+    assert_eq!(spec["title"], "Show a pressed button", "{spec}");
+    assert_eq!(spec["said"], "buttons should change when clicked", "{spec}");
+    assert_eq!(spec["cost_usd"], 0.04, "{spec}");
+    let body = spec["body"].as_str().unwrap();
+    assert!(body.starts_with("## Goal\n\nA click shows."), "{body}");
+    assert!(body.contains("Touches: desk/ui/desk.css"), "{body}");
+    assert!(
+        body.ends_with("Asked for as:\n\n> buttons should change when clicked\n"),
+        "{body}"
+    );
+    // The agent read the default branch read-only, on the spec role, and was given the words.
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    let last = &args[args.rfind("PAJA-SPEC").unwrap()..];
+    for part in [
+        "buttons should change when clicked",
+        "--tools Read,Glob,Grep,Bash ",
+        "--read-only",
+        "--permission-mode auto",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Nothing was filed, the checkout is gone, and the spend is in the log.
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(!gh.contains("issue create"), "{gh}");
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    assert_eq!(envs, serde_json::json!([]), "{envs}");
+    let branches = git_out(&f.repo, &["branch", "--list", "paja/*-draft"]);
+    assert!(branches.trim().is_empty(), "{branches}");
+    let drafted = events_of(&f, "work.drafted");
+    assert_eq!(drafted.len(), 1, "{drafted:?}");
+    assert_eq!(drafted[0]["data"]["title"], "Show a pressed button");
+    assert_eq!(
+        drafted[0]["data"]["steps"][0]["role"], "spec",
+        "{drafted:?}"
+    );
+
+    // The MCP door gives the same JSON.
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, door) = mcp.call(
+        "work_draft",
+        serde_json::json!({"text": "buttons should change when clicked"}),
+    );
+    assert!(ok, "{door}");
+    assert_eq!(door, spec, "both doors give the same JSON");
+
+    // An agent that gives no spec is an error that says what to do, and its spend is kept.
+    std::fs::write(
+        f.tmp.path().join("spec.json"),
+        r#"{"is_error": false, "structured_output": {"title": "", "body": ""}}"#,
+    )
+    .unwrap();
+    let (ok, none) = draft(&f, "something");
+    assert!(!ok, "{none}");
+    assert!(
+        none["error"]
+            .as_str()
+            .unwrap()
+            .contains("write the issue yourself"),
+        "{none}"
+    );
+    let drafted = events_of(&f, "work.drafted");
+    assert_eq!(
+        drafted.last().unwrap()["data"]["failed"],
+        true,
+        "{drafted:?}"
+    );
+}
+
+// Unix only: the wait for the held draft uses the fake's marker file, as the talk's test does.
+#[cfg(unix)]
+#[test]
+fn one_spec_per_repository_is_drafted_at_a_time() {
+    let f = Factory::new("true\n", "approve");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("spec-hold"), "").unwrap();
+    let first = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "work", "draft", "a search box"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(first.id());
+    wait_until(&f, "the first draft running", || {
+        dir.join("spec-alive").exists()
+    });
+    let (ok, second) = draft(&f, "a dark theme");
+    assert!(!ok, "{second}");
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("another spec for"),
+        "{second}"
+    );
+    std::fs::remove_file(dir.join("spec-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(first, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(events_of(&f, "work.drafted").len(), 1);
 }
 
 #[test]
