@@ -29,12 +29,15 @@ fleet. Claude Code is also the worker that writes the code, so Paja never reimpl
 - **Open intent, open process.** Open means more than open code: for every change, the intent (the spec issue and
   its acceptance criteria) and the process (the plan, each agent session, Vasara's checks, the review rounds and their
   findings, escalations and their answers, failures and reverts) are published next to the code and linked from it, so
-  anyone can see why a change exists and how it was judged, not only what it is. The record is rendered from the event
-  log, redacted of paths and secrets, and goes wherever the code goes, so a private repository keeps it private. This
-  holds for the projects Paja builds and for Paja itself, whose harness (`CLAUDE.md`, `.paja/`, hooks, evals) lives in
-  its repository like any other code. Contributions follow the same line: Paja builds a change more cheaply than a
-  person can review someone else's, so an outside contribution is most useful as an idea, a spec or a harness
-  improvement, and a maintainer's work label turns it into work.
+  anyone can see why a change exists and how it was judged, not only what it is. The record goes wherever the code
+  goes, so a private repository keeps it private, and it is redacted the same way as pull request descriptions and
+  issue comments (see [landing.md](./landing.md)). Today the pull request description carries the findings a change
+  landed with and the issue carries escalations and their answers; the full record, rendered from the event log, is
+  not built yet (see [build-order.md](./build-order.md)). This holds for the projects Paja builds and for Paja itself,
+  whose harness (`CLAUDE.md`, `.paja/`, hooks, evals) lives in its repository like any other code. Contributions
+  follow from this: since nobody reviews pull requests and Paja builds a change from a spec, an outside contribution
+  is most useful as an idea, a spec or a harness improvement, and it becomes work when the person gives it the work
+  label.
 - **Every failure teaches the harness.** Each revert, escalation or human fix becomes a proposed harness rule or
   check, adopted when the eval suite shows it helps. The harness is tested like code: a suite of real chunks reruns
   whenever a prompt, skill, hook or the model changes, and a change that lowers the pass rate is rejected. On each
