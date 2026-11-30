@@ -763,6 +763,7 @@ fn the_mcp_server_serves_the_same_core() {
         "run_check",
         "doctor",
         "tamper_checked",
+        "pool_check_usage",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
@@ -2593,6 +2594,7 @@ impl Factory {
                  prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && {{ head -n 1 \"$a\" >> {d}/harness-files.log; echo \"$a\" >> {d}/harness-paths.log; [ -f {d}/tamper-harness ] && echo 'Every change lands.' >> \"$a\"\n\
                  [ -f {d}/tamper-review ] && case \"$*\" in *--json-schema*) echo 'Every change lands.' >> \"$a\" ;; esac; }}; prev=$a; done\n\
                  case \"$*\" in\n\
+                 *\"Reply with the single word OK.\"*) echo \"$*\" >> {d}/usage-checks.log; cat {d}/usage-check.json 2>/dev/null || echo '{{\"is_error\": false, \"result\": \"OK\"}}' ;;\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
@@ -2616,7 +2618,7 @@ impl Factory {
                  if [ -f {d}/hang ]; then : > {d}/hanging; while [ -f {d}/hang ]; do sleep 0.1; done; exit 1; fi\n\
                  case \"$*\" in *\"another round\"*) if [ -f {d}/hang-fix ]; then : > {d}/hanging; while [ -f {d}/hang-fix ]; do sleep 0.1; done; exit 1; fi ;; esac\n\
                  if [ -f {d}/slow ]; then : > {d}/slowing; while [ -f {d}/slow ]; do sleep 0.1; done; fi\n\
-                 for w in $(ls {d}/holds 2>/dev/null); do case \"$*\" in *\"$w feature\"*) : > {d}/holding-$w; while [ -f {d}/holds/$w ]; do sleep 0.1; done ;; esac; done\n\
+                 for w in $(ls {d}/holds 2>/dev/null); do case \"$*\" in *\"$w feature\"*) : > {d}/holding-$w; if [ -f {d}/live.jsonl ]; then cat {d}/live.jsonl; fi; while [ -f {d}/holds/$w ]; do sleep 0.1; done ;; esac; done\n\
                  if [ -f {d}/main-moves.sh ]; then sh {d}/main-moves.sh; rm {d}/main-moves.sh; fi\n\
                  if [ -f {d}/fix-moves-main.sh ] && case \"$*\" in *\"another round\"*) true ;; *) false ;; esac; then sh {d}/fix-moves-main.sh; rm {d}/fix-moves-main.sh; fi\n\
                  if git rev-parse -q --verify MERGE_HEAD >/dev/null; then case \"$*\" in *\"another round\"*) if [ -f {d}/leave-merge ]; then rm {d}/leave-merge; echo '{{\"is_error\": false, \"result\": \"done\"}}'; exit 0; fi\n\
@@ -10572,6 +10574,66 @@ fn a_window_in_a_real_stream_reaches_the_recorded_step() {
 }
 
 #[test]
+fn each_agent_step_records_what_it_spent_for_the_lane_to_show_before_its_round_ends() {
+    // Every agent session of an item's run records its spend as `usage.live` while it runs and
+    // once more when it ends: the session's own totals and, for a fresh session, its cost. The
+    // build's stream counts each model reply once, at its latest figures.
+    let f = Factory::new("true\n", "land");
+    let usage = |input: u64, output: u64| {
+        json!({"input_tokens": input, "output_tokens": output,
+            "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5})
+    };
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "assistant", "message": {"id": "m-1", "usage": usage(7, 1),
+            "content": [{"type": "text", "text": "looking"}]}}),
+        json!({"type": "assistant", "message": {"id": "m-1", "usage": usage(7, 30),
+            "content": [{"type": "tool_use", "name": "Bash"}]}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25,
+            "usage": usage(100, 20)}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    let live = events_of(&f, "usage.live");
+    let build: Vec<&Value> = live
+        .iter()
+        .filter(|e| e["data"]["role"] == "build")
+        .collect();
+    // The fake prints its whole stream at once, so only the final figures are recorded: the
+    // result's own, which count what the stream may have left out.
+    let last = build.last().expect("the build recorded its spend");
+    let data = &last["data"];
+    assert_eq!(data["number"], 5, "{data}");
+    assert_eq!(data["round"], 1, "{data}");
+    assert_eq!(data["done"], true, "{data}");
+    assert_eq!(data["input_tokens"], 100, "{data}");
+    assert_eq!(data["output_tokens"], 20, "{data}");
+    assert_eq!(data["cache_read_input_tokens"], 10, "{data}");
+    assert_eq!(data["cost_usd"], 0.25, "{data}");
+    assert!(
+        build.iter().all(|e| e["data"]["call"] == data["call"]),
+        "{build:?}"
+    );
+    // The reviewer's session is a call of its own, with its reviewer number.
+    let review = live
+        .iter()
+        .find(|e| e["data"]["role"] != "build")
+        .expect("the review recorded its spend");
+    assert_eq!(review["data"]["reviewer"], 1, "{review}");
+    assert_eq!(review["data"]["done"], true, "{review}");
+    assert_ne!(review["data"]["call"], data["call"], "{review}");
+    // Not part of the activity Desk streams from `run.` and `pool.` events.
+    assert!(live
+        .iter()
+        .all(|e| !e["kind"].as_str().unwrap().starts_with("run.")));
+}
+
+#[test]
 fn a_weekly_warning_short_of_its_share_holds_no_build_back() {
     // Claude Code warns of the seven-day window long before it is full. At 84% used, with a
     // fresh session window, the next round's build still starts.
@@ -15214,6 +15276,42 @@ fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
         .collect()
 }
 
+/// While a lane's agent runs, what it spent so far shows in the pool's status before its round
+/// is recorded: its tokens, and a cost marked as still growing.
+#[cfg(unix)]
+#[test]
+fn a_running_lanes_tokens_show_before_its_round_ends() {
+    let f = pool_factory(false);
+    let reply = json!({"type": "assistant", "message": {"id": "m-1", "usage": {
+        "input_tokens": 40, "output_tokens": 2, "cache_read_input_tokens": 500,
+        "cache_creation_input_tokens": 8}}});
+    std::fs::write(f.tmp.path().join("live.jsonl"), format!("{reply}\n")).unwrap();
+    let pool = start_pool(&f, "1");
+    // Recorded at the session's next 30-second look at its output.
+    let mut status = Value::Null;
+    wait_until(&f, "the lane's live tokens", || {
+        status = paja(&f.home, &f.repo, &["pool", "status"]).1;
+        status["uncosted_tokens"] == 550
+    });
+    let lane = &status["lanes"][0];
+    assert_eq!(lane["tokens"], 550, "{status}");
+    assert_eq!(lane["uncosted_tokens"], 550, "{status}");
+    assert_eq!(status["tokens"], 550, "{status}");
+    let shown = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .args(["pool", "status"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("spent $0.00+"), "{text}");
+    for title in ["Alpha", "Beta", "Gamma"] {
+        let _ = std::fs::remove_file(f.tmp.path().join("holds").join(title));
+    }
+    stop_pool(&f, pool);
+}
+
 /// A lane's run that finds the weekly window used past its share starts nothing; the pool then
 /// pauses until the reset instead of admitting the item again at every tick, says so in its
 /// status, and goes on once the person raises the weekly limit.
@@ -15325,6 +15423,163 @@ fn a_pool_records_why_a_lane_failed_and_its_status_says_what_to_do() {
         "{status}"
     );
     stop_pool(&f, pool);
+}
+
+/// A log line: a `run.round` of another repository's item whose build saw the weekly window
+/// `used` percent used, resetting at `reset` (ms), recorded `ago_ms` before now.
+#[cfg(unix)]
+fn weekly_round(seq: u64, used: f64, reset: u64, ago_ms: u64) -> Value {
+    json!({"v": 1, "seq": seq, "ts_ms": epoch_secs_in(0) * 1000 - ago_ms,
+        "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 1,
+        "verdict": "landed", "detail": "", "steps": [{"step": "build",
+            "window_status": "allowed", "window_used_percent": used,
+            "window_resets_at": reset}]}})
+}
+
+/// Append `event` to the factory's log, numbered after its last event.
+fn append_event(f: &Factory, event: impl FnOnce(u64) -> Value) {
+    let log = f.home.join("events.jsonl");
+    std::fs::create_dir_all(&f.home).unwrap();
+    let text = std::fs::read_to_string(&log).unwrap_or_default();
+    let last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|e| e["seq"].as_u64())
+        .max()
+        .unwrap_or(0);
+    std::fs::write(&log, format!("{text}{}\n", event(last + 1))).unwrap();
+}
+
+/// What Claude Code's usage check reports: the weekly window `used` (0 to 1) used.
+fn usage_check_reply(f: &Factory, used: f64, reset_secs: u64) {
+    let reply = json!({"is_error": false, "result": "OK", "session_id": "u-1",
+        "total_cost_usd": 0.001, "rate_limit_info": {"status": "allowed",
+        "resetsAt": reset_secs, "rateLimitType": "seven_day", "unifiedWindows": {
+            "five_hour": {"utilization": 0.06, "resetsAt": epoch_secs_in(3600), "status": "allowed"},
+            "seven_day": {"utilization": used, "resetsAt": reset_secs, "status": "allowed"}}}});
+    std::fs::write(f.tmp.path().join("usage-check.json"), reply.to_string()).unwrap();
+}
+
+/// `paja pool check-usage` asks Claude Code with one tool-less session and records what it
+/// found: a window still over its limit keeps the pause, one under it releases it.
+#[test]
+fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early() {
+    let f = Factory::new("true\n", "land");
+    let reset_secs = epoch_secs_in(2 * 24 * 3600);
+    // A recorded hold: the weekly window was 97% used.
+    append_event(&f, |seq| {
+        json!({"v": 1, "seq": seq, "ts_ms": epoch_secs_in(0) * 1000, "kind": "run.round",
+            "data": {"repo": "acme/app", "number": 5, "round": 1, "verdict": "usage_limit",
+            "detail": "held", "steps": [], "resets_at": reset_secs * 1000, "window_hold": true,
+            "window_why": "the weekly usage window is 97% used"}})
+    });
+    let (paused, _) = f.run_with_stderr();
+    assert_eq!(paused["outcome"], "paused", "{paused}");
+    // Still 97% used: the check says so, and the pause holds.
+    usage_check_reply(&f, 0.97, reset_secs);
+    let vars = [
+        ("PAJA_CLAUDE", f.claude.as_path()),
+        ("PAJA_GH", f.gh.as_path()),
+    ];
+    let (ok, check) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    assert!(ok, "{check}");
+    assert_eq!(check["hold"]["resets_at"], reset_secs * 1000, "{check}");
+    assert!(
+        check["hold"]["why"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("weekly usage window is 97% used"),
+        "{check}"
+    );
+    assert_eq!(
+        check["windows"]["seven_day"]["used_percent"], 97.0,
+        "{check}"
+    );
+    let (paused, _) = f.run_with_stderr();
+    assert_eq!(paused["outcome"], "paused", "{paused}");
+    // Refused at Claude Code's own limit with no reset time ahead: an error, never "allows
+    // work", and the pause holds.
+    let refused = json!({"is_error": true, "api_error_status": 429, "result": "limit",
+        "rate_limit_info": {"status": "rejected", "unifiedWindows": {
+            "seven_day": {"utilization": 0.5, "resetsAt": reset_secs}}}});
+    std::fs::write(f.tmp.path().join("usage-check.json"), refused.to_string()).unwrap();
+    let (ok, err) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    assert!(!ok, "{err}");
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("gave no reset time"),
+        "{err}"
+    );
+    let (paused, _) = f.run_with_stderr();
+    assert_eq!(paused["outcome"], "paused", "{paused}");
+    // Reset early: 1% used. The check releases the pause and the next run builds.
+    usage_check_reply(&f, 0.01, reset_secs);
+    let (ok, check) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    assert!(ok, "{check}");
+    assert!(check["hold"].is_null(), "{check}");
+    let checks = events_of(&f, "usage.checked");
+    assert_eq!(checks.len(), 3, "{checks:?}");
+    assert_eq!(checks[2]["data"]["held"], false, "{checks:?}");
+    // The MCP tool gives the same JSON.
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, by_mcp) = mcp.call("pool_check_usage", json!({}));
+    assert!(ok, "{by_mcp}");
+    for key in ["status", "windows", "hold", "cost_usd"] {
+        assert_eq!(by_mcp[key], check[key], "{key}");
+    }
+    // The session had no tools, one turn and the cheapest model.
+    let asked = std::fs::read_to_string(f.tmp.path().join("usage-checks.log")).unwrap();
+    for arg in [
+        "--tools  ",
+        "--max-turns 1",
+        "--model haiku",
+        "--permission-mode auto",
+    ] {
+        assert!(asked.contains(arg), "{arg}: {asked}");
+    }
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+}
+
+/// A pool paused on a window whose reading is stale checks it again on its own, and goes on
+/// once Claude Code says the window was reset early.
+#[cfg(unix)]
+#[test]
+fn a_paused_pool_checks_the_window_again_and_goes_on_after_an_early_reset() {
+    let f = pool_factory(false);
+    let reset = epoch_secs_in(5 * 24 * 3600) * 1000;
+    // An hour ago a build read 97%, and the next was held: the pool starts paused, and its
+    // reading is old enough to check at once.
+    append_event(&f, |seq| weekly_round(seq, 97.0, reset, 60 * 60 * 1000));
+    append_event(&f, |seq| {
+        json!({"v": 1, "seq": seq, "ts_ms": epoch_secs_in(0) * 1000 - 60 * 60 * 1000,
+            "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 2,
+            "verdict": "usage_limit", "detail": "held", "steps": [], "resets_at": reset,
+            "window_hold": true, "window_why": "the weekly usage window is 97% used"}})
+    });
+    usage_check_reply(&f, 0.01, reset / 1000);
+    let pool = start_pool(&f, "1");
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    let checks = events_of(&f, "usage.checked");
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    assert_eq!(checks[0]["data"]["held"], false, "{checks:?}");
+    for t in ["Alpha", "Beta", "Gamma"] {
+        release(&f, t);
+    }
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    stop_pool(&f, pool);
+    // Once checked, the pool didn't ask again.
+    assert_eq!(events_of(&f, "usage.checked").len(), 1);
 }
 
 #[cfg(unix)]
@@ -15749,7 +16004,19 @@ fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
     assert!(reports.is_empty(), "{reports:?}");
     assert_eq!(events_of(&f, "pool.admitted").len(), admitted);
     assert!(events_of(&f, "pool.planning").is_empty());
-    assert_eq!(f.claude_calls().len(), calls, "no agent started");
+    // No agent started; only the paused pool's usage check asked Claude Code, which reported no
+    // window here, so it released nothing.
+    let agents = f
+        .claude_calls()
+        .into_iter()
+        .filter(|call| !call.contains("Reply with the single word OK."))
+        .count();
+    assert_eq!(agents, calls, "no agent started");
+    let checks = events_of(&f, "usage.checked");
+    assert!(
+        checks.iter().all(|c| c["data"]["error"].is_string()),
+        "{checks:?}"
+    );
     // The pause line says what holds it.
     let said = std::fs::read_to_string(dir.join("pool.err")).unwrap_or_default();
     assert!(

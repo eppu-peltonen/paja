@@ -180,6 +180,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         held_back: BTreeSet::new(),
         retry_failed_to: 0,
         retried: BTreeSet::new(),
+        checking: None,
+        check_started: None,
     };
     pool.read_high_risk();
     let outcome = pool.run();
@@ -233,6 +235,10 @@ struct Pool<'a> {
     /// The items planned again that way: once each per pool run, so a plan that keeps failing
     /// doesn't start a planner every sync.
     retried: BTreeSet<u64>,
+    /// The usage check running on its own thread, if one is.
+    checking: Option<std::thread::JoinHandle<Result<super::UsageCheck>>>,
+    /// When the latest usage check started.
+    check_started: Option<Instant>,
 }
 
 impl Pool<'_> {
@@ -309,6 +315,15 @@ impl Pool<'_> {
                     ));
                 }
                 said_paused = paused;
+                // Only a session tells Paja how much of the window is used, and a window can be
+                // reset early: while paused, check it now and then, so the pool goes on as soon as
+                // the window allows.
+                self.reap_usage_check();
+                if paused.is_some()
+                    && super::usage::usage_check_due(&events, crate::events::now_ms())
+                {
+                    self.start_usage_check();
+                }
                 if free > 0 && paused.is_none() {
                     let timed = last_sync.elapsed() >= every;
                     if need_sync || timed {
@@ -668,6 +683,54 @@ impl Pool<'_> {
             crate::platform::print_line(describe_report(n, lane.number, &report));
         }
         Ok(())
+    }
+
+    /// Start a usage check ([`check_usage_on`]) on a thread of its own, so the pool's ticks
+    /// (lanes, stops, Ctrl-C) go on while it runs, unless one is running or started in the last
+    /// minute (a backstop for a check that couldn't even be recorded).
+    fn start_usage_check(&mut self) {
+        let recent = self
+            .check_started
+            .is_some_and(|at| at.elapsed() < USAGE_CHECK_RETRY);
+        if self.checking.is_some() || recent {
+            return;
+        }
+        progress("checking the usage window, which may have been reset early");
+        self.check_started = Some(Instant::now());
+        let (home, repo) = (self.home.clone(), self.repo.to_path_buf());
+        let (name, base) = (self.name.to_string(), self.base.clone());
+        self.checking = Some(std::thread::spawn(move || {
+            check_usage_on(&home, &name, &repo, &base)
+        }));
+    }
+
+    /// Say what a usage check that ended found.
+    fn reap_usage_check(&mut self) {
+        if !self.checking.as_ref().is_some_and(|c| c.is_finished()) {
+            return;
+        }
+        let Some(checking) = self.checking.take() else {
+            return;
+        };
+        // The log this tick read may predate the check's record: no new check for a while.
+        self.check_started = Some(Instant::now());
+        let found = checking
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the usage check's thread panicked")));
+        match found {
+            Ok(check) => match check.hold {
+                Some(hold) => progress(&format!(
+                    "the usage window still holds new work: {}",
+                    hold.why
+                )),
+                None => progress("the usage window allows work again; starting the queue"),
+            },
+            // Recorded in the log with its error; not the pool's error, which would stop
+            // nothing: the pause holds and the next check waits its turn.
+            Err(err) => progress(&format!(
+                "checking the usage window failed, so the pause holds: {err:#}"
+            )),
+        }
     }
 
     /// Nothing to start and no lane busy: the time for the daily triage, as for `--every`.
@@ -1417,7 +1480,12 @@ pub struct PoolStatus {
     /// dollars (Claude Code's estimate).
     pub spent_usd: f64,
     /// What those rounds used in tokens: input, output and cache, as `paja usage` counts them.
+    /// Both figures also count what the busy lanes' agents spent so far in rounds not recorded
+    /// yet.
     pub tokens: u64,
+    /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
+    /// or resumed ones, whose cost is known once their round is recorded.
+    pub uncosted_tokens: u64,
     /// The latest items that left a lane, newest first.
     pub out: Vec<LaneExit>,
     /// How many items landed since the running pool started.
@@ -1451,11 +1519,50 @@ pub struct PoolPause {
     pub why: String,
 }
 
+/// Check the account's usage window now for the repository whose checkout `repo` is in, by
+/// the shares its runs judge by (the settings, else `.paja/models` on the default branch's tip,
+/// fetched now), and record it ([`super::check_usage`]). A window that allows work again
+/// releases the holds recorded before, so a paused pool goes on at its next tick.
+pub fn check_usage_now(home: &Home, repo: &Path) -> Result<super::UsageCheck> {
+    let repo = std::path::absolute(repo)?;
+    let name = jono::repo_name(home, &repo)?;
+    let branch = super::RepoSettings::read(&repo)?.branch;
+    let base = super::fetch_tip(&repo, &branch).with_context(|| {
+        format!("fetching origin/{branch}; check the network and that `origin` is the GitHub repository")
+    })?;
+    check_usage_on(home, &name, &repo, &base)
+}
+
+/// The shortest time between two usage checks a pool starts, whatever the log says.
+const USAGE_CHECK_RETRY: Duration = Duration::from_secs(60);
+
+/// [`super::check_usage`] for `repo` (named `name`, its default branch's tip at `base`): by the
+/// shares its runs judge by, and where its agents run, in the sandbox they use when there is
+/// one (which has its own sign-in). A failure before the check (the limits, the sandbox) is
+/// recorded too, so a paused pool's next check waits its turn.
+fn check_usage_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<super::UsageCheck> {
+    let ready = super::shares_on(home, name, repo, base)
+        .and_then(|shares| Ok((shares, super::agent::start_sandbox(home, repo, base)?)));
+    let (shares, sandbox) = match ready {
+        Ok(ready) => ready,
+        Err(err) => {
+            record(
+                home,
+                super::EV_USAGE_CHECKED,
+                json!({ "error": format!("{err:#}") }),
+            )?;
+            return Err(err);
+        }
+    };
+    let _sandbox = crate::sandbox::enter(sandbox);
+    super::check_usage(home, shares)
+}
+
 /// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
 /// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
 /// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
-/// repository ended otherwise or the person changed the session or weekly limit since that lane
-/// started. Like a recorded hold, it holds back an item left active too.
+/// repository ended otherwise, or the person changed the session or weekly limit, or a usage
+/// check found no window over its share, since that lane started. Like a recorded hold, it holds back an item left active too.
 pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
     if let Some(pause) = super::usage_pause_why(events, now_ms) {
         return Some(pause);
@@ -1482,7 +1589,9 @@ pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, Stri
                 && e.data["stage"] == "starting"
         })
         .map_or(last.seq, |e| e.seq);
-    if changed.is_some_and(|seq| seq > started) {
+    // So does a usage check since then that found nothing over its share.
+    let cleared = super::usage::cleared_at(events);
+    if changed.is_some_and(|seq| seq > started) || cleared.is_some_and(|seq| seq > started) {
         return None;
     }
     let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
@@ -1553,8 +1662,12 @@ pub struct LaneStatus {
     /// What the item's finished rounds on this lane spent, in US dollars (Claude Code's
     /// estimate).
     pub spent_usd: f64,
-    /// What those rounds used in tokens (input, output and cache).
+    /// What those rounds used in tokens (input, output and cache). Both figures also count what
+    /// the item's agents spent so far in the round under way, as they recorded it while running.
     pub tokens: u64,
+    /// The part of `tokens` whose cost isn't in `spent_usd` yet: agent sessions still running,
+    /// or resumed ones, whose cost is known once their round is recorded.
+    pub uncosted_tokens: u64,
     /// The files the lane holds: the ones it was admitted for, from its `pool.admitted`, and any
     /// other its checked rounds have touched (`run.changed`), sorted.
     pub paths: Vec<String>,
@@ -1625,6 +1738,15 @@ fn area(paths: &[String]) -> String {
         first[..common].join("/")
     } else {
         first.first().cloned().unwrap_or_default()
+    }
+}
+
+/// The mark after a cost that still grows: a running agent's cost is known only once it ends.
+fn open_cost(uncosted_tokens: u64) -> &'static str {
+    if uncosted_tokens > 0 {
+        "+"
+    } else {
+        ""
     }
 }
 
@@ -1912,7 +2034,8 @@ pub fn from_events(
             .map(|item| item.title.clone())
             .unwrap_or_default()
     };
-    let (lanes, begun): (Vec<(LaneStatus, Option<Plan>)>, Vec<u64>) = lanes
+    type Lane = (LaneStatus, Option<Plan>, super::LiveSpend);
+    let (lanes, begun): (Vec<Lane>, Vec<u64>) = lanes
         .into_iter()
         .filter(|(_, (event, _))| event.data["stage"] != "done")
         .filter_map(|(lane, (event, begun))| {
@@ -1925,11 +2048,19 @@ pub fn from_events(
                         && e.data["number"] == number
                 })
             };
-            let tokens = rounds().map(round_tokens).sum::<u64>();
+            // The round under way: what its agents spent so far, recorded as they ran.
+            let live = super::live_spend(
+                events,
+                repo,
+                number,
+                rounds().map(|e| e.seq).max().unwrap_or(begun),
+            );
+            let tokens = rounds().map(round_tokens).sum::<u64>() + live.tokens;
             let spent_usd = rounds()
                 .flat_map(|e| e.data["steps"].as_array().cloned().unwrap_or_default())
                 .filter_map(|step| step["cost_usd"].as_f64())
                 .sum::<f64>()
+                + live.cost_usd
                 // An empty sum is -0.0, which JSON shows as such.
                 + 0.0;
             let admitted = events
@@ -1954,6 +2085,7 @@ pub fn from_events(
             let paths = plan.as_ref().map(|p| p.paths.clone()).unwrap_or_default();
             let lane = LaneStatus {
                 tokens,
+                uncosted_tokens: live.uncosted_tokens,
                 area: area(&paths),
                 round: lane_round(&mine),
                 admitted_ms,
@@ -1971,10 +2103,22 @@ pub fn from_events(
                 spent_usd,
                 paths,
             };
-            Some(((lane, plan), begun))
+            Some(((lane, plan, live), begun))
         })
         .unzip();
-    let (mut lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes.into_iter().unzip();
+    // The busy lanes' rounds under way, which the pool's figures count too.
+    let live = lanes
+        .iter()
+        .fold(super::LiveSpend::default(), |mut sum, (_, _, live)| {
+            sum.tokens += live.tokens;
+            sum.cost_usd += live.cost_usd;
+            sum.uncosted_tokens += live.uncosted_tokens;
+            sum
+        });
+    let (mut lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes
+        .into_iter()
+        .map(|(lane, plan, _)| (lane, plan))
+        .unzip();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
     // As a pool admits them: each lane with the files its checked rounds have touched.
     let lane_plans = lanes_now(
@@ -2129,7 +2273,9 @@ pub fn from_events(
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["repo"] == repo)
         .map(round_tokens)
-        .sum();
+        .sum::<u64>();
+    let tokens = tokens + live.tokens;
+    let spent_usd = spent_usd + live.cost_usd;
     let landed_since_start = since
         .unwrap_or_default()
         .iter()
@@ -2170,6 +2316,7 @@ pub fn from_events(
         started_ms: since.map(|events| events[0].ts_ms),
         spent_usd,
         tokens,
+        uncosted_tokens: live.uncosted_tokens,
         out,
         landed_since_start,
         landed_last_day,
@@ -2183,6 +2330,30 @@ pub fn from_events(
     }
 }
 
+/// `paja pool check-usage` as text: each window's use, then whether it still holds work back.
+pub fn describe_check(check: &super::UsageCheck) -> String {
+    let mut out: Vec<String> = check
+        .windows
+        .iter()
+        .map(|(name, w)| {
+            format!(
+                "{name}: {:.0}% used, resets at {}",
+                w.used_percent,
+                super::format_utc(w.resets_at)
+            )
+        })
+        .collect();
+    out.push(match &check.hold {
+        Some(hold) => format!(
+            "still paused until {}: {}",
+            super::format_utc(hold.resets_at),
+            hold.why
+        ),
+        None => "the usage window allows work: a usage pause is released".to_string(),
+    });
+    out.join("\n")
+}
+
 /// `paja pool status` as text: a line for the pool, a table of its lanes, then what waits and
 /// what landed. `now_ms` is the clock the times in step are read against.
 pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
@@ -2194,10 +2365,11 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
     if let Some(started) = status.started_ms {
         let minutes = now_ms.saturating_sub(started) / 60_000;
         out.push(format!(
-            "running {}h{:02}m: spent ${:.2}, landed {}, {} ready, {} held for an answer",
+            "running {}h{:02}m: spent ${:.2}{}, landed {}, {} ready, {} held for an answer",
             minutes / 60,
             minutes % 60,
             status.spent_usd,
+            open_cost(status.uncosted_tokens),
             status.landed_since_start,
             status.ready,
             status.held
@@ -2215,13 +2387,14 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
         for lane in &status.lanes {
             let secs = now_ms.saturating_sub(lane.since_ms) / 1000;
             out.push(format!(
-                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}",
+                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}{}",
                 lane.lane,
                 format!("#{}", lane.number),
                 lane.stage,
                 lane.step.as_deref().unwrap_or("-"),
                 format!("{}m{:02}s", secs / 60, secs % 60),
-                lane.spent_usd
+                lane.spent_usd,
+                open_cost(lane.uncosted_tokens)
             ));
         }
     }
@@ -3043,6 +3216,14 @@ mod tests {
         ));
         events.push(paused(4, "acme/app"));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // So does a usage check since the lane started that found the window allows work.
+        events.truncate(3);
+        events.push(event(
+            4,
+            super::super::EV_USAGE_CHECKED,
+            json!({"held": false, "step": {"step": "usage-check"}}),
+        ));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
         // A lane that ends otherwise later releases it too.
         events.truncate(2);
         events.push(paused(3, "acme/app"));
@@ -3088,6 +3269,72 @@ mod tests {
         );
         assert_eq!(area(&paths(&["docs/a.md", "crates/b.rs"])), "docs");
         assert_eq!(area(&paths(&["Cargo.toml"])), "");
+    }
+
+    #[test]
+    fn a_lane_counts_what_its_running_round_spent_so_far_until_the_round_is_recorded() {
+        let r = "acme/app";
+        let live = |seq, number, call: &str, n: u64, cost: Option<f64>| {
+            event(
+                seq,
+                super::super::EV_USAGE_LIVE,
+                json!({"repo": r, "number": number, "round": 2, "role": "fix", "call": call,
+                       "input_tokens": n, "output_tokens": n, "cache_read_input_tokens": n,
+                       "cache_creation_input_tokens": n, "cost_usd": cost,
+                       "done": cost.is_some()}),
+            )
+        };
+        let round = |seq| {
+            event(
+                seq,
+                EV_ROUND,
+                json!({"repo": r, "number": 6, "round": 1, "next": {"feedback": "fix"},
+                       "steps": [{"input_tokens": 10, "output_tokens": 10,
+                                  "cache_read_input_tokens": 10,
+                                  "cache_creation_input_tokens": 10, "cost_usd": 1.0}]}),
+            )
+        };
+        let mut events = vec![
+            event(1, EV_POOL_STARTED, json!({"repo": r, "lanes": 2})),
+            lane(2, 1, 6, "starting", None),
+            // Round 1's own figures replace what its sessions recorded while they ran.
+            live(3, 6, "a", 9, Some(0.9)),
+            round(4),
+            // Round 2: one session still running, its latest figures counted once, and one
+            // that ended with its cost.
+            live(5, 6, "b", 1, None),
+            live(6, 6, "b", 2, None),
+            live(7, 6, "c", 3, Some(0.5)),
+            // Another item's sessions, not on a lane, count nowhere.
+            live(8, 9, "d", 100, None),
+            lane(9, 1, 6, "build", Some("fix")),
+        ];
+        let status = from_events(&events, r, true, &[], 0);
+        let six = &status.lanes[0];
+        assert_eq!(six.tokens, 40 + 8 + 12);
+        assert!((six.spent_usd - 1.5).abs() < 1e-9, "{}", six.spent_usd);
+        assert_eq!(six.uncosted_tokens, 8);
+        assert_eq!(status.tokens, 60);
+        assert!(
+            (status.spent_usd - 1.5).abs() < 1e-9,
+            "{}",
+            status.spent_usd
+        );
+        assert_eq!(status.uncosted_tokens, 8);
+        // Once round 2 is recorded, its own figures are the lane's, and nothing is open.
+        events.push(event(
+            10,
+            EV_ROUND,
+            json!({"repo": r, "number": 6, "round": 2, "steps": [{"input_tokens": 5,
+                   "output_tokens": 5, "cache_read_input_tokens": 5,
+                   "cache_creation_input_tokens": 5, "cost_usd": 0.75}]}),
+        ));
+        let status = from_events(&events, r, true, &[], 0);
+        let six = &status.lanes[0];
+        assert_eq!(six.tokens, 60);
+        assert!((six.spent_usd - 1.75).abs() < 1e-9, "{}", six.spent_usd);
+        assert_eq!((six.uncosted_tokens, status.uncosted_tokens), (0, 0));
+        assert_eq!(status.tokens, 60);
     }
 
     #[test]

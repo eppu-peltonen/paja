@@ -186,7 +186,7 @@ impl StepUsage {
 }
 
 /// Why the next build is held back: the window that is (nearly) used up and when it resets.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WindowHold {
     /// When the hold ends, in milliseconds since the epoch.
     pub resets_at: u64,
@@ -217,18 +217,9 @@ pub fn window_nearly_used(
     now_ms: u64,
     shares: WindowShares,
 ) -> Option<WindowHold> {
-    let (recorded_at, latest) = events
-        .iter()
-        .filter(|e| e.kind == EV_ROUND)
-        .flat_map(|e| {
-            e.data["steps"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
-                .map(move |s| (e.ts_ms, s))
-        })
-        .rfind(|(_, s)| s.reports_window())?;
+    let (recorded_at, latest) = window_steps(events)
+        .filter(|(_, s)| s.reports_window())
+        .last()?;
     if latest.window_status.as_deref() == Some("rejected") {
         if let Some(resets_at) = latest.window_resets_at.filter(|&r| r > now_ms) {
             return Some(WindowHold {
@@ -283,6 +274,348 @@ pub fn window_nearly_used(
             })
         })
         .max_by_key(|hold| hold.resets_at)
+}
+
+/// The steps that may report the window, oldest first, each with when it was recorded: the
+/// agent steps of `run.round` events and the usage checks of `usage.checked` events.
+fn window_steps(events: &[crate::events::Event]) -> impl Iterator<Item = (u64, StepUsage)> + '_ {
+    events.iter().flat_map(|e| {
+        let steps: Vec<&Value> = match e.kind.as_str() {
+            EV_ROUND => e.data["steps"].as_array().into_iter().flatten().collect(),
+            // A failed check's step (a refusal without a reset time) is no reading.
+            EV_USAGE_CHECKED if e.data["error"].is_null() => vec![&e.data["step"]],
+            _ => Vec::new(),
+        };
+        steps
+            .into_iter()
+            .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
+            .map(move |s| (e.ts_ms, s))
+            .collect::<Vec<_>>()
+    })
+}
+
+/// A usage check was made: `{step, held, resets_at, why}` when Claude Code reported the window
+/// (`step` is the check's [`StepUsage`], `held` whether the window holds builds back by the
+/// shares of the moment, and `resets_at` and `why` the hold), or `{error}` when it couldn't
+/// be read.
+pub const EV_USAGE_CHECKED: &str = "usage.checked";
+
+/// How often a pool that a usage window holds back checks the window again: a window can be
+/// reset early, and only a session tells Paja so.
+pub const USAGE_CHECK_EVERY_MS: u64 = 30 * 60 * 1000;
+
+/// What a usage check found, as `paja pool check-usage` prints it.
+#[derive(Debug, Clone, Serialize)]
+pub struct UsageCheck {
+    /// When it was made, in milliseconds since the epoch.
+    pub checked_ms: u64,
+    /// Claude Code's status for the limit that binds now (`allowed`, `allowed_warning`,
+    /// `rejected`).
+    pub status: Option<String>,
+    /// Each window it named, with its used percent and reset time.
+    pub windows: std::collections::BTreeMap<String, WindowUse>,
+    /// What still holds new builds back, if anything; None releases a hold the log has.
+    pub hold: Option<WindowHold>,
+    /// What it spent, in US dollars (Claude Code's estimate).
+    pub cost_usd: Option<f64>,
+}
+
+/// Check the account's usage window now with one tiny Claude Code session (see
+/// [`agent::usage_check_result`]), judged by `shares`, and record it as `usage.checked`. A
+/// check that finds no window over its share releases the holds recorded before it, so a
+/// window reset early (or a share raised) lets work go on before the recorded reset time. A
+/// check that fails is recorded with its error, and releases nothing; so is one Claude Code
+/// refused at its own limit without a reset time ahead, which holds but can't say until when.
+/// It runs in the sandbox this thread uses, if any (see [`agent::usage_check_result`]).
+pub fn check_usage(home: &Home, shares: WindowShares) -> Result<UsageCheck> {
+    let result = match agent::usage_check_result(&home.envs_dir()) {
+        Ok(result) => result,
+        Err(err) => {
+            record_check(home, json!({ "error": format!("{err:#}") }))?;
+            return Err(err);
+        }
+    };
+    let step = StepUsage::from_result(
+        "usage-check",
+        None,
+        &Models::default(),
+        "usage-check",
+        &result,
+    );
+    if !step.reports_window() {
+        let err = anyhow!(
+            "Claude Code's result reported no usage window, so Paja can't tell how much is \
+             used; run `{} update`. Signed in with an API key or through a cloud provider \
+             there is no window, and nothing is ever paused on one",
+            agent::claude_program()
+        );
+        record_check(
+            home,
+            json!({ "error": format!("{err:#}"), "step": step.clone() }),
+        )?;
+        return Err(err);
+    }
+    let now = crate::events::now_ms();
+    let probe = crate::events::Event {
+        v: 1,
+        seq: 0,
+        ts_ms: now,
+        kind: EV_USAGE_CHECKED.to_string(),
+        data: json!({ "step": step }),
+    };
+    let hold = window_nearly_used(std::slice::from_ref(&probe), now, shares);
+    // Refused at Claude Code's own limit (which needn't be one of the windows it names) is
+    // never "allows work", even when no reset time ahead makes it a hold.
+    let refused = step.window_status.as_deref() == Some("rejected")
+        || result["api_error_status"].as_u64() == Some(429);
+    if hold.is_none() && refused {
+        let err = anyhow!(
+            "Claude Code refused the usage check at its usage limit and gave no reset time \
+             ahead, so the usage pause stays; Paja checks again in {} minutes",
+            USAGE_CHECK_EVERY_MS / 60_000
+        );
+        record_check(home, json!({ "error": format!("{err:#}"), "step": step }))?;
+        return Err(err);
+    }
+    let mut data = json!({ "step": step, "held": hold.is_some() });
+    if let Some(hold) = &hold {
+        data["resets_at"] = json!(hold.resets_at);
+        data["why"] = json!(hold.why);
+        // Refused by Claude Code itself, a changed share doesn't release it either.
+        data["rejected"] = json!(hold.rejected || refused);
+    }
+    record_check(home, data)?;
+    Ok(UsageCheck {
+        checked_ms: now,
+        status: step.window_status.clone(),
+        windows: step.windows.clone(),
+        hold,
+        cost_usd: step.cost_usd,
+    })
+}
+
+fn record_check(home: &Home, data: Value) -> Result<()> {
+    let lock = home.lock()?;
+    home.events().append(&lock, EV_USAGE_CHECKED, data)?;
+    Ok(())
+}
+
+/// The seq of the latest usage check that found nothing holding builds back, if any: holds
+/// recorded before it are released.
+pub fn cleared_at(events: &[crate::events::Event]) -> Option<u64> {
+    events
+        .iter()
+        .rev()
+        .find(|e| e.kind == EV_USAGE_CHECKED && e.data["held"] == false)
+        .map(|e| e.seq)
+}
+
+/// Whether a paused pool should check the window again: no usage check or step that reported
+/// the window (a failed check included) was recorded in the last [`USAGE_CHECK_EVERY_MS`].
+pub fn usage_check_due(events: &[crate::events::Event], now_ms: u64) -> bool {
+    let latest = events
+        .iter()
+        .rev()
+        .find(|e| {
+            e.kind == EV_USAGE_CHECKED
+                || e.kind == EV_ROUND
+                    && e.data["steps"].as_array().is_some_and(|steps| {
+                        steps.iter().any(|s| {
+                            serde_json::from_value::<StepUsage>(s.clone())
+                                .is_ok_and(|s| s.reports_window())
+                        })
+                    })
+        })
+        .map(|e| e.ts_ms);
+    latest.is_none_or(|at| now_ms.saturating_sub(at) >= USAGE_CHECK_EVERY_MS)
+}
+
+/// What a running agent step spent so far, recorded while it runs so the person sees it grow:
+/// `{repo, number, round, role, reviewer, call, input_tokens, output_tokens,
+/// cache_read_input_tokens, cache_creation_input_tokens, cost_usd, done}`. `call` names one
+/// `claude` session of the step (a step can start more than one, as a fresh build after a resume
+/// that failed); each event holds that session's totals so far, so a later one replaces an
+/// earlier one of the same call. `cost_usd` is null until the session ends: Claude Code says
+/// what it cost only in its result, and not even then for a resumed session, whose result counts
+/// the earlier rounds too. The figures are replaced by the round's own once `run.round` records
+/// it. Not a `run.` event, so the activity Desk streams doesn't fill up with them.
+pub const EV_USAGE_LIVE: &str = "usage.live";
+
+/// How often a running agent step's spend is recorded, when it changed.
+pub const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long a figure recorded while a session runs waits for the home lock before it is skipped.
+const LIVE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The token counts of a running session, added up from the `assistant` messages of its
+/// `stream-json` output as they come. Claude Code prints one message for each part of a model
+/// reply, all with the reply's id and its usage so far, so each reply counts once, at the latest
+/// figures it printed.
+#[derive(Debug, Default)]
+pub(super) struct LiveTally {
+    /// The end of the output that isn't a whole line yet.
+    partial: Vec<u8>,
+    /// Each reply's input, output, cache read and cache creation tokens, by id.
+    replies: std::collections::BTreeMap<String, [u64; 4]>,
+    /// Replies that came without an id, added as they came.
+    unnamed: [u64; 4],
+}
+
+impl LiveTally {
+    /// Read the next bytes of the output.
+    pub(super) fn feed(&mut self, bytes: &[u8]) {
+        self.partial.extend_from_slice(bytes);
+        let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') else {
+            return;
+        };
+        let lines: Vec<u8> = self.partial.drain(..=end).collect();
+        for line in String::from_utf8_lossy(&lines).lines() {
+            let Ok(message) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if message["type"] != "assistant" {
+                continue;
+            }
+            let usage = &message["message"]["usage"];
+            if !usage.is_object() {
+                continue;
+            }
+            let counts = [
+                "input_tokens",
+                "output_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ]
+            .map(|key| usage[key].as_u64().unwrap_or(0));
+            match message["message"]["id"].as_str() {
+                Some(id) => {
+                    let kept = self.replies.entry(id.to_string()).or_default();
+                    for (kept, now) in kept.iter_mut().zip(counts) {
+                        *kept = (*kept).max(now);
+                    }
+                }
+                None => {
+                    for (kept, now) in self.unnamed.iter_mut().zip(counts) {
+                        *kept += now;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The input, output, cache read and cache creation tokens so far.
+    pub(super) fn counts(&self) -> [u64; 4] {
+        self.replies
+            .values()
+            .chain(std::iter::once(&self.unnamed))
+            .fold([0; 4], |mut sum, reply| {
+                for (sum, n) in sum.iter_mut().zip(reply) {
+                    *sum += n;
+                }
+                sum
+            })
+    }
+}
+
+/// The step of an item's run an agent belongs to, as [`EV_USAGE_LIVE`] records it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct LiveStep {
+    pub repo: String,
+    pub number: u64,
+    pub round: u32,
+    pub role: String,
+    pub reviewer: Option<u32>,
+}
+
+/// Record what the session `call` of `step` spent so far.
+pub(super) fn record_live(
+    home: &Home,
+    step: &LiveStep,
+    call: &str,
+    counts: [u64; 4],
+    cost_usd: Option<f64>,
+    done: bool,
+) -> Result<()> {
+    let [input, output, cache_read, cache_creation] = counts;
+    // A figure on the way is only for show: written when the lock comes soon, else skipped, so
+    // the step's wait (and a stop the person asks for) never waits long on it. The session's
+    // final figures wait as any write does.
+    let lock = if done {
+        home.lock()?
+    } else {
+        home.lock_within(LIVE_LOCK_WAIT)?
+    };
+    home.events().append(
+        &lock,
+        EV_USAGE_LIVE,
+        json!({
+            "repo": step.repo, "number": step.number, "round": step.round, "role": step.role,
+            "reviewer": step.reviewer, "call": call,
+            "input_tokens": input, "output_tokens": output,
+            "cache_read_input_tokens": cache_read, "cache_creation_input_tokens": cache_creation,
+            "cost_usd": cost_usd, "done": done,
+        }),
+    )?;
+    Ok(())
+}
+
+/// What an item's agent sessions spent, as [`EV_USAGE_LIVE`] recorded it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LiveSpend {
+    /// Input, output and cache tokens.
+    pub tokens: u64,
+    /// What the sessions that said so cost, in US dollars.
+    pub cost_usd: f64,
+    /// The tokens of sessions whose cost isn't known yet (still running, or resumed).
+    pub uncosted_tokens: u64,
+}
+
+/// What `repo`'s item `number` spent in agent sessions recorded live after the event `after`
+/// (its latest `run.round`, or the start of its lane): each session's latest figures added up.
+pub fn live_spend(
+    events: &[crate::events::Event],
+    repo: &str,
+    number: u64,
+    after: u64,
+) -> LiveSpend {
+    let mut calls: std::collections::BTreeMap<&str, &Value> = std::collections::BTreeMap::new();
+    for e in events.iter().filter(|e| {
+        e.seq > after
+            && e.kind == EV_USAGE_LIVE
+            && e.data["repo"] == repo
+            && e.data["number"] == number
+    }) {
+        if let Some(call) = e.data["call"].as_str() {
+            calls.insert(call, &e.data);
+        }
+    }
+    let mut spend = LiveSpend::default();
+    for data in calls.values() {
+        let tokens = [
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ]
+        .iter()
+        .filter_map(|key| data[key].as_u64())
+        .sum::<u64>();
+        spend.tokens += tokens;
+        match data["cost_usd"].as_f64() {
+            Some(cost) => spend.cost_usd += cost,
+            None => spend.uncosted_tokens += tokens,
+        }
+    }
+    spend
+}
+
+/// The window shares a run of `repo` (named `name`) would judge by now: the settings, else
+/// `.paja/models` on the default branch's tip `base`, else 90% and 95%.
+pub fn shares_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<WindowShares> {
+    let branch = RepoSettings::read(repo)?.branch;
+    let models = models_on(home, name, repo, base, &branch)?;
+    let events = home.events().read_all()?;
+    Ok(models.window_shares(&crate::settings::Settings::from_events(&events)))
 }
 
 /// Whether `fallback` spent anything in a step's `models`. Claude Code names models by their
@@ -465,6 +798,132 @@ pub(super) fn recorded_totals(
 
 #[cfg(test)]
 mod tests {
+    use super::{EV_ROUND, EV_USAGE_CHECKED};
+    use crate::events::Event;
+    use serde_json::json;
+
+    fn at(seq: u64, ts_ms: u64, kind: &str, data: serde_json::Value) -> Event {
+        Event {
+            v: 1,
+            seq,
+            ts_ms,
+            kind: kind.to_string(),
+            data,
+        }
+    }
+
+    fn weekly(used: f64) -> serde_json::Value {
+        json!({"step": "build", "window_status": "allowed",
+            "windows": {"seven_day": {"used_percent": used, "resets_at": 900_000_000}}})
+    }
+
+    #[test]
+    fn a_running_sessions_tokens_count_each_reply_once_at_its_latest_figures() {
+        let reply = |id: Option<&str>, input: u64, output: u64| {
+            let mut message = json!({"type": "assistant", "message": {"usage": {
+                "input_tokens": input, "output_tokens": output,
+                "cache_read_input_tokens": 100, "cache_creation_input_tokens": 1}}});
+            if let Some(id) = id {
+                message["message"]["id"] = json!(id);
+            }
+            format!("{message}\n")
+        };
+        let mut tally = super::LiveTally::default();
+        let first = reply(Some("m-1"), 5, 1);
+        // A line split across two reads counts once it is whole.
+        let (head, tail) = first.split_at(20);
+        tally.feed(head.as_bytes());
+        assert_eq!(tally.counts(), [0; 4]);
+        tally.feed(tail.as_bytes());
+        assert_eq!(tally.counts(), [5, 1, 100, 1]);
+        // The same reply again, further on: its latest figures, not both.
+        tally.feed(reply(Some("m-1"), 5, 40).as_bytes());
+        tally.feed(b"{\"type\": \"user\"}\nnot json\n");
+        tally.feed(reply(Some("m-2"), 2, 3).as_bytes());
+        tally.feed(reply(None, 1, 1).as_bytes());
+        tally.feed(reply(None, 1, 1).as_bytes());
+        assert_eq!(tally.counts(), [9, 45, 400, 4]);
+    }
+
+    #[test]
+    fn live_spend_adds_each_sessions_latest_figures_after_the_given_event() {
+        let live = |seq, number, call: &str, n: u64, cost: Option<f64>| {
+            at(
+                seq,
+                0,
+                super::EV_USAGE_LIVE,
+                json!({"repo": "acme/app", "number": number, "call": call,
+                       "input_tokens": n, "output_tokens": 0, "cache_read_input_tokens": 0,
+                       "cache_creation_input_tokens": 0, "cost_usd": cost}),
+            )
+        };
+        let events = [
+            live(1, 4, "a", 50, Some(1.0)),
+            live(2, 4, "b", 1, None),
+            live(3, 4, "b", 7, None),
+            live(4, 4, "c", 3, Some(0.25)),
+            live(5, 5, "d", 1000, None),
+        ];
+        let spend = super::live_spend(&events, "acme/app", 4, 1);
+        assert_eq!(spend.tokens, 10);
+        assert_eq!(spend.uncosted_tokens, 7);
+        assert!((spend.cost_usd - 0.25).abs() < 1e-9);
+        assert_eq!(
+            super::live_spend(&events, "other/app", 4, 0),
+            super::LiveSpend::default()
+        );
+    }
+
+    #[test]
+    fn a_usage_check_is_the_latest_reading_of_the_window_and_clears_older_holds() {
+        let shares = super::WindowShares {
+            session: 90,
+            weekly: 95,
+        };
+        let round = at(1, 1_000, EV_ROUND, json!({"steps": [weekly(97.0)]}));
+        let held = super::window_nearly_used(std::slice::from_ref(&round), 2_000, shares);
+        assert!(held.is_some_and(|h| h.why.contains("97% used")));
+        // A later check read 1%: the window is judged on it.
+        let check = at(
+            2,
+            3_000,
+            EV_USAGE_CHECKED,
+            json!({"step": weekly(1.0), "held": false}),
+        );
+        let events = [round.clone(), check];
+        assert_eq!(super::window_nearly_used(&events, 4_000, shares), None);
+        assert_eq!(super::cleared_at(&events), Some(2));
+        // A failed check reads nothing and clears nothing.
+        let failed = at(2, 3_000, EV_USAGE_CHECKED, json!({"error": "no result"}));
+        let events = [round, failed];
+        assert!(super::window_nearly_used(&events, 4_000, shares).is_some());
+        assert_eq!(super::cleared_at(&events), None);
+    }
+
+    #[test]
+    fn a_usage_check_is_due_once_the_latest_reading_is_half_an_hour_old() {
+        let every = super::USAGE_CHECK_EVERY_MS;
+        assert!(super::usage_check_due(&[], 0));
+        let round = at(1, 1_000, EV_ROUND, json!({"steps": [weekly(97.0)]}));
+        assert!(!super::usage_check_due(
+            std::slice::from_ref(&round),
+            1_000 + every - 1
+        ));
+        assert!(super::usage_check_due(
+            std::slice::from_ref(&round),
+            1_000 + every
+        ));
+        // A round whose steps reported no window isn't a reading; a failed check counts, so
+        // the next waits its turn.
+        let blind = at(2, 5_000, EV_ROUND, json!({"steps": [{"step": "build"}]}));
+        assert!(super::usage_check_due(
+            &[round.clone(), blind],
+            1_000 + every
+        ));
+        let failed = at(3, 5_000, EV_USAGE_CHECKED, json!({"error": "no result"}));
+        assert!(!super::usage_check_due(&[round, failed], 1_000 + every));
+    }
+
     #[test]
     fn the_example_models_file_for_a_smaller_plan_parses() {
         let text = include_str!("../../../../docs/usage-models.example");

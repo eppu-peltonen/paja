@@ -391,6 +391,15 @@ test("a paused pool says until when and why", () => {
   const paused = { until_ms: 3900000, why: "the weekly usage window is 97% used (Paja stops at 95%)" };
   assert.equal(
     v.pauseLine(paused, 0, "Wed 23:00"),
-    "Paused until Wed 23:00 (in 1h 5m), nothing new starts: the weekly usage window is 97% used (Paja stops at 95%).",
+    "Paused until Wed 23:00 (in 1h 5m), nothing new starts: the weekly usage window is 97% used (Paja stops at 95%). " +
+      "Paja checks the window again every 30 minutes, in case it resets early.",
   );
+});
+
+test("a cost still growing shows a plus and says why", () => {
+  assert.equal(v.spend(0.5, 1200), "$0.50+");
+  assert.equal(v.spend(0.5, 0), "$0.50");
+  assert.equal(v.spend(undefined, undefined), "$0.00");
+  assert.match(v.spendTitle(1200), /running agent/);
+  assert.equal(v.spendTitle(0), "");
 });

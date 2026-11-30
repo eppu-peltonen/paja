@@ -402,6 +402,19 @@ pub fn pool_status_in(home: &Home, repo: &str) -> Value {
         .unwrap_or_else(error)
 }
 
+/// Check the usage window now, as `paja --json pool check-usage` does: one tiny Claude Code
+/// session, recorded, which releases a usage pause when the window is under its limit.
+#[tauri::command]
+async fn pool_check_usage(repo: String) -> Value {
+    off_main(move |home| {
+        checkout_of(home, &repo, &checkout())
+            .and_then(|path| paja::mestari::pool::check_usage_now(home, &path))
+            .and_then(|check| Ok(serde_json::to_value(check)?))
+            .unwrap_or_else(error)
+    })
+    .await
+}
+
 /// Set the lane count of `repo`'s pool, as `paja --json pool lanes <N>` does, or with null
 /// show it. A running pool reads it on its next tick.
 #[tauri::command]
@@ -743,6 +756,7 @@ pub fn run() {
             run_start,
             run_stop,
             pool_status,
+            pool_check_usage,
             pool_lanes,
             pool_events,
             settings,

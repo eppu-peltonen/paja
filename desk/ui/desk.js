@@ -194,7 +194,7 @@ function renderBar() {
   byId("state-word").textContent = paused ? "paused" : running ? "running" : "stopped";
   const pauseNote = byId("paused");
   const pauseText = V.pauseLine(paused, Date.now(), paused ? new Date(paused.until_ms).toLocaleString() : "");
-  pauseNote.textContent = pauseText;
+  byId("paused-text").textContent = pauseText;
   pauseNote.hidden = !pauseText;
   const up = byId("fig-up");
   if (running && status.started_ms != null) {
@@ -209,7 +209,8 @@ function renderBar() {
   byId("fig-lanes").textContent = status ? `${cards.filter((c) => c.kind === "busy").length}/${cards.length} busy` : "-";
   byId("fig-landed").textContent = String(status?.landed_since_start ?? 0);
   byId("fig-ready").textContent = String(status?.ready ?? 0);
-  byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.usd(status?.spent_usd)}`;
+  byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.spend(status?.spent_usd, status?.uncosted_tokens)}`;
+  byId("fig-spend").title = V.spendTitle(status?.uncosted_tokens);
 
   const held = status?.held ?? 0;
   byId("held-count").textContent = String(held);
@@ -249,6 +250,18 @@ for (const [id, now] of [["stop", false], ["stop-now", true]]) {
     settle(result);
   });
 }
+
+// The usage window may have been reset early: ask Claude Code now. A window under its limit
+// releases the pause, and the pool goes on at its next tick.
+byId("check-usage").addEventListener("click", async () => {
+  const button = byId("check-usage");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  const result = await invoke("pool_check_usage", { repo: ui.repo }).catch((err) => ({ error: String(err) }));
+  button.disabled = false;
+  button.textContent = "Check usage now";
+  settle(result);
+});
 
 // An action's reply: its error on the line under the bar, else the error goes; then read again.
 function settle(result) {
@@ -364,7 +377,7 @@ function laneRow(card) {
     el("td", { className: "n" }, clock(lane.since_ms)),
     el("td", { className: "n" }, clock(lane.admitted_ms)),
     el("td", { className: "n" }, V.tokens(lane.tokens)),
-    el("td", { className: "n" }, V.usd(lane.spent_usd)),
+    el("td", { className: "n", title: V.spendTitle(lane.uncosted_tokens) }, V.spend(lane.spent_usd, lane.uncosted_tokens)),
     el("td", {}, minus),
   ]);
   row.addEventListener("click", (event) => {

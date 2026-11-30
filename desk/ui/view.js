@@ -27,6 +27,18 @@ function usd(n) {
   return `$${(Number(n) || 0).toFixed(2)}`;
 }
 
+// A cost that is still growing: with a `+` while some tokens' cost isn't known yet (an agent
+// still running, whose cost Claude Code says only when it ends).
+function spend(n, uncosted) {
+  return `${usd(n)}${Number(uncosted) > 0 ? "+" : ""}`;
+}
+
+// The tooltip of a cost shown with a `+`, empty for one that is complete.
+const SPEND_OPEN = "A running agent's cost is added when it finishes; its tokens count already.";
+function spendTitle(uncosted) {
+  return Number(uncosted) > 0 ? SPEND_OPEN : "";
+}
+
 // The first few files and how many more there are: `{ shown, more, text }`.
 function files(paths, shown = FILES_SHOWN) {
   const all = paths || [];
@@ -466,11 +478,11 @@ function askedFor(body) {
 function pauseLine(paused, now, at) {
   if (!paused) return "";
   const left = duration(Math.max(0, paused.until_ms - now));
-  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}.`;
+  return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
 }
 
 const exported = {
-  MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
+  MAX_LANES, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor,
