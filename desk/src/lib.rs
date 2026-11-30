@@ -299,12 +299,12 @@ async fn repo_add(path: String) -> Value {
     .await
 }
 
-/// `paja doctor` for `repo`'s checkout: the checks a run needs, each with its fix.
+/// `paja run --check` for `repo`'s checkout: each part's checks a run needs, each with its fix.
 #[tauri::command]
-async fn repo_doctor(repo: String) -> Value {
+async fn repo_check(repo: String) -> Value {
     off_main(move |home| {
         checkout_of(home, &repo, &checkout())
-            .and_then(|path| paja::doctor::run_checks(home, &path))
+            .and_then(|path| paja::mestari::ready::check(home, &path))
             .and_then(|report| Ok(serde_json::to_value(report)?))
             .unwrap_or_else(error)
     })
@@ -324,7 +324,7 @@ async fn kaava(repo: String) -> Value {
 }
 
 /// Start `paja run` for `repo`: one item, or `every` to keep going. Refused while a check of
-/// `paja doctor` fails (the error lists the fixes) or a run of `repo` is going.
+/// `paja run --check` fails (the error lists the fixes) or a run of `repo` is going.
 #[tauri::command]
 async fn run_start(
     runner: tauri::State<'_, Runner>,
@@ -347,19 +347,22 @@ pub fn run_start_in(
     cwd: &Path,
 ) -> Value {
     let started = checkout_of(home, repo, cwd).and_then(|path| {
-        let report = paja::doctor::run_checks(home, &path)?;
+        let report = paja::mestari::ready::check(home, &path)?;
         if !report.ok {
             let failed: Vec<String> = report
                 .checks
                 .iter()
-                .filter(|c| c.status == paja::doctor::Status::Failed)
-                .map(|c| match &c.fix {
-                    Some(fix) => format!("{}: {} ({fix})", c.name, c.detail),
-                    None => format!("{}: {}", c.name, c.detail),
+                .filter(|c| c.status == paja::mestari::ready::Status::Failed)
+                .map(|c| {
+                    let part = c.part.as_str();
+                    match &c.fix {
+                        Some(fix) => format!("{part} {}: {} ({fix})", c.name, c.detail),
+                        None => format!("{part} {}: {}", c.name, c.detail),
+                    }
                 })
                 .collect();
             anyhow::bail!(
-                "paja doctor found what would stop a run of {repo}; fix it first:\n{}",
+                "the run check found what would stop a run of {repo}; fix it first:\n{}",
                 failed.join("\n")
             );
         }
@@ -675,7 +678,7 @@ pub fn run() {
             about,
             repos,
             repo_add,
-            repo_doctor,
+            repo_check,
             kaava,
             run_start,
             run_stop,
@@ -1241,20 +1244,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_failing_doctor_check_blocks_starting_a_run() {
+    fn a_failing_run_check_blocks_starting_a_run() {
         let dir = tempfile::tempdir().unwrap();
-        // The doctor runs in this process: on the host, so a developer's own `sbx` on PATH is
+        // The check runs in this process: on the host, so a developer's own `sbx` on PATH is
         // never probed (pinned for every test here, which none minds).
         paja::sandbox::pin(&paja::sandbox::Choice {
             program: None,
             why: paja::sandbox::Why::Off,
         });
-        // The checkout has no `.paja/checks` on its default branch, which `paja doctor` fails.
+        // The checkout has no `origin` and so no default branch to read, which Ahjo's checks fail.
         let (home, _) = escalated_with_checkout(dir.path());
         let runner = Runner::new(dir.path().join("no-paja"));
         let started = run_start_in(&home, &runner, "acme/app", false, None, dir.path());
         let error = started["error"].as_str().unwrap_or_default();
-        assert!(error.contains("paja doctor found"), "{started}");
+        assert!(error.contains("the run check found"), "{started}");
+        // Each failure names its part.
+        assert!(error.contains("\nAhjo origin: "), "{started}");
         assert!(runner.running().is_empty());
     }
 

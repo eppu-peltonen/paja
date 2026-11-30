@@ -1,5 +1,8 @@
-//! `paja doctor`: check that this machine and repository are ready for `paja run`, before it
-//! fails partway. Changes nothing in the repository; every failure comes with its fix.
+//! `paja run --check`: Mestari asks every part whether a run of this repository can start, before
+//! it fails partway. Each check belongs to the part it is about (Jono's GitHub sign-in, Ahjo's
+//! git and sandbox, Mestari's `claude` and hook, Vasara's checks and CI, Paja's home folder), and
+//! comes with its fix. Changes nothing in the repository. `paja doctor` is the same check under
+//! its old name.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -32,8 +35,57 @@ impl Status {
     }
 }
 
+/// The part of Paja a check is about. The order is the order the report lists them in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Part {
+    /// The home folder that holds the event log and the hook.
+    Paja,
+    Jono,
+    Ahjo,
+    Mestari,
+    Vasara,
+}
+
+impl Part {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Part::Paja => "Paja",
+            Part::Jono => "Jono",
+            Part::Ahjo => "Ahjo",
+            Part::Mestari => "Mestari",
+            Part::Vasara => "Vasara",
+        }
+    }
+}
+
+/// A check's part and name.
+type Name = (Part, &'static str);
+
+const HOME_FOLDER: Name = (Part::Paja, "home folder");
+const GH: Name = (Part::Jono, "gh");
+const GH_SIGN_IN: Name = (Part::Jono, "gh sign-in");
+const WORK_LABEL: Name = (Part::Jono, "work label");
+const GIT: Name = (Part::Ahjo, "git");
+const SH: Name = (Part::Ahjo, "sh");
+const REPOSITORY: Name = (Part::Ahjo, "repository");
+const ORIGIN: Name = (Part::Ahjo, "origin");
+const DEFAULT_BRANCH: Name = (Part::Ahjo, "default branch");
+const ORIGIN_HEAD: Name = (Part::Ahjo, "origin/HEAD");
+const ENVIRONMENTS: Name = (Part::Ahjo, "environments");
+const SANDBOX: Name = (Part::Ahjo, "sandbox");
+const CLAUDE: Name = (Part::Mestari, "claude");
+const CLAUDE_SIGN_IN: Name = (Part::Mestari, "claude sign-in");
+const HOOK: Name = (Part::Mestari, "deny-list hook");
+const USAGE_WINDOW: Name = (Part::Mestari, "usage window");
+/// Mestari pushes branches and merges pull requests.
+const GH_ACCESS: Name = (Part::Mestari, "gh access");
+const MODELS: Name = (Part::Mestari, "models");
+const CHECKS: Name = (Part::Vasara, "checks");
+const CI: Name = (Part::Vasara, "ci");
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
+    pub part: Part,
     pub name: String,
     pub status: Status,
     pub detail: String,
@@ -57,8 +109,9 @@ pub const TROUBLESHOOTING_URL: &str =
 /// Where Paja's issues are filed.
 const ISSUES_URL: &str = "https://github.com/eppu-peltonen/paja/issues";
 
-fn ok(name: &str, detail: impl Into<String>) -> Check {
+fn ok((part, name): Name, detail: impl Into<String>) -> Check {
     Check {
+        part,
         name: name.into(),
         status: Status::Ok,
         detail: detail.into(),
@@ -66,8 +119,9 @@ fn ok(name: &str, detail: impl Into<String>) -> Check {
     }
 }
 
-fn failed(name: &str, detail: impl Into<String>, fix: impl Into<String>) -> Check {
+fn failed((part, name): Name, detail: impl Into<String>, fix: impl Into<String>) -> Check {
     Check {
+        part,
         name: name.into(),
         status: Status::Failed,
         detail: detail.into(),
@@ -75,7 +129,7 @@ fn failed(name: &str, detail: impl Into<String>, fix: impl Into<String>) -> Chec
     }
 }
 
-fn warning(name: &str, detail: impl Into<String>, fix: impl Into<String>) -> Check {
+fn warning(name: Name, detail: impl Into<String>, fix: impl Into<String>) -> Check {
     Check {
         status: Status::Warning,
         ..failed(name, detail, fix)
@@ -109,12 +163,15 @@ fn lines(text: &str) -> Vec<String> {
 }
 
 /// Run every check for the repository at `repo`.
-pub fn run_checks(home: &Home, repo: &Path) -> Result<Report> {
+pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     let repo = std::path::absolute(repo)?;
     let mut checks = Vec::new();
     machine(home, &repo, &mut checks);
     repository(home, &repo, &mut checks);
+    checks.push(left_over_environments(home, &repo));
     sandbox(&mut checks);
+    // Grouped by part; within a part, in the order they ran (`gh` before its sign-in).
+    checks.sort_by_key(|c| c.part);
     let ok = checks.iter().all(|c| c.status != Status::Failed);
     Ok(Report {
         checks,
@@ -126,18 +183,18 @@ pub fn run_checks(home: &Home, repo: &Path) -> Result<Report> {
 fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     // git
     match run(ahjo::git_command().arg("--version")) {
-        Ok(out) if out.status.success() => checks.push(ok("git", text(&out))),
+        Ok(out) if out.status.success() => checks.push(ok(GIT, text(&out))),
         _ => checks.push(failed(
-            "git",
+            GIT,
             "`git` did not run",
             "install Git (https://git-scm.com/downloads) and open a new terminal",
         )),
     }
     if cfg!(windows) {
         match crate::platform::posix_shell() {
-            Ok(sh) => checks.push(ok("sh", sh.display().to_string())),
+            Ok(sh) => checks.push(ok(SH, sh.display().to_string())),
             Err(err) => checks.push(failed(
-                "sh",
+                SH,
                 format!("{err:#}"),
                 "install Git for Windows (https://git-scm.com/downloads/win), or set \
                  CLAUDE_CODE_GIT_BASH_PATH to its bash.exe",
@@ -149,25 +206,25 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     match run(Command::new(&gh).arg("--version")) {
         Ok(out) if out.status.success() => {
             checks.push(ok(
-                "gh",
+                GH,
                 text(&out).lines().next().unwrap_or("gh").to_string(),
             ));
             match run(Command::new(&gh).args(["auth", "status"])) {
-                Ok(out) if out.status.success() => checks.push(ok("gh sign-in", "signed in")),
+                Ok(out) if out.status.success() => checks.push(ok(GH_SIGN_IN, "signed in")),
                 Ok(out) => checks.push(failed(
-                    "gh sign-in",
+                    GH_SIGN_IN,
                     format!("`{gh} auth status` failed: {}", text(&out)),
                     format!("run `{gh} auth login`"),
                 )),
                 Err(err) => checks.push(failed(
-                    "gh sign-in",
+                    GH_SIGN_IN,
                     format!("running `{gh} auth status`: {err}"),
                     format!("run `{gh} auth login`"),
                 )),
             }
         }
         _ => checks.push(failed(
-            "gh",
+            GH,
             format!("`{gh}` did not run"),
             "install the GitHub CLI (https://cli.github.com), then run `gh auth login`",
         )),
@@ -182,34 +239,31 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             match run(Command::new(&claude).args(["auth", "status"])) {
                 Ok(out) if out.status.success() => {
                     windowed = has_window(&String::from_utf8_lossy(&out.stdout));
-                    checks.push(ok("claude sign-in", "signed in"));
+                    checks.push(ok(CLAUDE_SIGN_IN, "signed in"));
                 }
                 Ok(out) => checks.push(failed(
-                    "claude sign-in",
+                    CLAUDE_SIGN_IN,
                     format!("`{claude} auth status` failed: {}", text(&out)),
                     format!("run `{claude}` once and sign in, then exit"),
                 )),
                 Err(err) => checks.push(failed(
-                    "claude sign-in",
+                    CLAUDE_SIGN_IN,
                     format!("running `{claude} auth status`: {err}"),
                     format!("run `{claude}` once and sign in, then exit"),
                 )),
             }
         }
         _ => checks.push(failed(
-            "claude",
+            CLAUDE,
             format!("`{claude}` did not run"),
             "install Claude Code (https://claude.ai/install), then run `claude` once to sign in",
         )),
     }
     // The hook and the home folder.
     match crate::mestari::check_hook(home, repo) {
-        Ok(()) => checks.push(ok(
-            "deny-list hook",
-            "blocks `git push` and allows `git status`",
-        )),
+        Ok(()) => checks.push(ok(HOOK, "blocks `git push` and allows `git status`")),
         Err(err) => checks.push(failed(
-            "deny-list hook",
+            HOOK,
             format!("{err:#}"),
             "install the newer release, or rebuild Paja (`cargo install --path crates/paja`), \
              and fix what the detail names",
@@ -218,7 +272,7 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     let dir = home.root();
     match crate::platform::check_private_dir(dir) {
         Ok(()) => checks.push(ok(
-            "home folder",
+            HOME_FOLDER,
             format!("{} is private to this user", dir.display()),
         )),
         Err(err) => {
@@ -234,14 +288,13 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             } else {
                 format!("run `chmod 700 \"{}\"`", dir.display())
             };
-            checks.push(failed("home folder", why, fix));
+            checks.push(failed(HOME_FOLDER, why, fix));
         }
     }
-    checks.push(left_over_environments(home, repo));
     checks.push(match home.events().read_all() {
         Ok(events) => usage_window(&events, &claude, windowed),
         Err(err) => warning(
-            "usage window",
+            USAGE_WINDOW,
             format!("couldn't read the event log: {err:#}"),
             format!("check {}", home.root().display()),
         ),
@@ -321,7 +374,7 @@ fn has_window(status: &str) -> bool {
 /// read: none at all is ok (nothing has run yet), and none of them with a window is a warning.
 /// `windowed` is false for an account with no window (an API key, a cloud provider).
 fn usage_window(events: &[crate::events::Event], claude: &str, windowed: bool) -> Check {
-    let name = "usage window";
+    let name = USAGE_WINDOW;
     if !windowed {
         return ok(
             name,
@@ -372,11 +425,11 @@ fn usage_window(events: &[crate::events::Event], claude: &str, windowed: bool) -
 /// repository, or of the repository whose checkout `repo` is in, matches the `work-<n>`
 /// environment of its number made there, as releases before names carried the repository did.
 fn left_over_environments(home: &Home, repo: &Path) -> Check {
-    let name = "environments";
+    let name = ENVIRONMENTS;
     let found = (|| -> Result<Vec<String>> {
         let events = home.events().read_all()?;
         let envs = ahjo::replay(&events)?;
-        // Made in this checkout: doctor may run from a folder inside it.
+        // Made in this checkout: the check may run from a folder inside it.
         let checkout = jono::checkout_top(repo)?;
         let here = |env: &ahjo::Env| jono::same_dir(&env.repo, &checkout);
         // A `work-<n>` is the item's only when the log shows the item last ran there.
@@ -499,7 +552,7 @@ fn latest_version() -> std::result::Result<Vec<u64>, String> {
 /// through Claude Code updates, so an old one is a warning. A lookup that fails stays ok.
 fn claude_version(claude: &str, installed_text: String) -> Check {
     let Some(installed) = parse_version(&installed_text) else {
-        return ok("claude", installed_text);
+        return ok(CLAUDE, installed_text);
     };
     match latest_version() {
         Ok(latest) if older(&installed, &latest) => {
@@ -509,7 +562,7 @@ fn claude_version(claude: &str, installed_text: String) -> Check {
                 .collect::<Vec<_>>()
                 .join(".");
             warning(
-                "claude",
+                CLAUDE,
                 format!("{installed_text}; the latest release is {latest}"),
                 format!(
                     "run `{claude} update`; agents get Anthropic's safety updates only through \
@@ -517,9 +570,9 @@ fn claude_version(claude: &str, installed_text: String) -> Check {
                 ),
             )
         }
-        Ok(_) => ok("claude", format!("{installed_text} (up to date)")),
+        Ok(_) => ok(CLAUDE, format!("{installed_text} (up to date)")),
         Err(why) => ok(
-            "claude",
+            CLAUDE,
             format!("{installed_text} (could not check for a newer release: {why})"),
         ),
     }
@@ -535,9 +588,9 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         Ok(proof) => proof,
         Err(err) => {
             checks.push(failed(
-                "repository",
+                REPOSITORY,
                 format!("{err:#}"),
-                "run `paja doctor` inside the repository's checkout, or pass --repo",
+                "run `paja run --check` inside the repository's checkout, or pass --repo",
             ));
             return;
         }
@@ -548,10 +601,10 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         Ok(out) if out.status.success() => {
             let url = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if url.contains("github.com") {
-                checks.push(ok("origin", url));
+                checks.push(ok(ORIGIN, url));
             } else {
                 checks.push(warning(
-                    "origin",
+                    ORIGIN,
                     format!("{url} is not on github.com"),
                     "Paja lands through GitHub pull requests; this is fine only for a GitHub \
                      Enterprise host that `gh` is signed in to",
@@ -559,7 +612,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             }
         }
         _ => checks.push(failed(
-            "origin",
+            ORIGIN,
             "this repository has no `origin` remote",
             "add the GitHub repository: `git remote add origin https://github.com/<owner>/<repo>.git`",
         )),
@@ -577,7 +630,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             })
             .map_err(|err| format!("`{gh} {}` failed: {err}", args.join(" ")))
     };
-    let access = "gh access";
+    let access = GH_ACCESS;
     match gh_in_repo(&["repo", "view", "--json", "viewerPermission"]) {
         Ok(out) => match serde_json::from_str::<Value>(&out)
             .ok()
@@ -612,7 +665,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         Ok(found) => found,
         Err(err) => {
             checks.push(failed(
-                "default branch",
+                DEFAULT_BRANCH,
                 format!("{err:#}"),
                 "run the command the message names; if git itself failed, run `git fsck` here",
             ));
@@ -621,7 +674,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     };
     let Some((commit, rev)) = found else {
         checks.push(failed(
-            "default branch",
+            DEFAULT_BRANCH,
             "gh can't name the default branch, and none of origin/HEAD, origin/main or main \
              exists in this checkout",
             "run `git fetch origin`; if the default branch isn't pushed yet, push it \
@@ -633,7 +686,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     // something in this checkout moved it.
     if let Err(err) = crate::ahjo::trusted_origin_head(&proof) {
         checks.push(warning(
-            "origin/HEAD",
+            ORIGIN_HEAD,
             format!("{err:#}; Paja reads {rev} instead"),
             "run `git remote set-head origin -a`",
         ));
@@ -645,7 +698,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     };
     match labels {
         Err(err) => checks.push(failed(
-            "work label",
+            WORK_LABEL,
             err,
             format!("fix {} on the default branch", jono::LABELS_FILE),
         )),
@@ -661,14 +714,14 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
                     })
                 });
             match found {
-                Ok(true) => checks.push(ok("work label", format!("`{label}` exists"))),
+                Ok(true) => checks.push(ok(WORK_LABEL, format!("`{label}` exists"))),
                 Ok(false) => checks.push(failed(
-                    "work label",
+                    WORK_LABEL,
                     format!("the repository has no `{label}` label"),
                     format!("run `{gh} label create {label}`"),
                 )),
                 Err(err) => checks.push(failed(
-                    "work label",
+                    WORK_LABEL,
                     err,
                     "check `gh auth status` and that `origin` is a GitHub repository you can reach",
                 )),
@@ -678,7 +731,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     // Vasara's checks.
     match show(proof.path(), &commit, crate::mestari::CHECKS_FILE) {
         Ok(Some(t)) if !lines(&t).is_empty() => checks.push(ok(
-            "checks",
+            CHECKS,
             format!(
                 "{} command(s) in {} on {rev}",
                 lines(&t).len(),
@@ -686,18 +739,18 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             ),
         )),
         Ok(Some(_)) => checks.push(failed(
-            "checks",
+            CHECKS,
             format!("{} on {rev} has no commands", crate::mestari::CHECKS_FILE),
             "put one check command per line in it (for example `cargo test`), commit and push",
         )),
         Ok(None) => checks.push(failed(
-            "checks",
+            CHECKS,
             format!("{} is missing on {rev}", crate::mestari::CHECKS_FILE),
             "add it with one check command per line (for example `cargo test`), commit and push \
              it to the default branch",
         )),
         Err(err) => checks.push(failed(
-            "checks",
+            CHECKS,
             format!("reading {} on {rev}: {err}", crate::mestari::CHECKS_FILE),
             "check that the repository is intact (`git status`)",
         )),
@@ -707,17 +760,17 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     let models_file = crate::mestari::MODELS_FILE;
     match show(proof.path(), &commit, models_file) {
         Ok(None) => checks.push(ok(
-            "models",
+            MODELS,
             format!("no {models_file} on {rev}: every role runs on the account's default model"),
         )),
         Ok(Some(text)) => match crate::mestari::Models::parse_on(&text, &rev) {
             Err(err) => checks.push(failed(
-                "models",
+                MODELS,
                 format!("{err:#}"),
                 format!("fix {models_file} on {rev}"),
             )),
             Ok(models) if !models.skipped.is_empty() => checks.push(warning(
-                "models",
+                MODELS,
                 format!(
                     "{models_file} on {rev} names role(s) this Paja doesn't know, so their lines \
                      are skipped and the roles run on the default model or turn cap: {}",
@@ -736,7 +789,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
                 ),
             )),
             Ok(models) => checks.push(ok(
-                "models",
+                MODELS,
                 format!(
                     "{} role(s) set in {models_file} on {rev}",
                     models.roles.len()
@@ -744,7 +797,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             )),
         },
         Err(err) => checks.push(failed(
-            "models",
+            MODELS,
             format!("reading {models_file} on {rev}: {err}"),
             "check that the repository is intact (`git status`)",
         )),
@@ -754,9 +807,9 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     let mode = show(proof.path(), &commit, ci_file)
         .map(|t| crate::mestari::parse_ci(&t.unwrap_or_default()));
     let required = || match gh_in_repo(&["workflow", "list"]) {
-        Ok(list) if !list.is_empty() => ok("ci", "a GitHub Actions workflow is set up"),
+        Ok(list) if !list.is_empty() => ok(CI, "a GitHub Actions workflow is set up"),
         Ok(_) => failed(
-            "ci",
+            CI,
             "the repository has no GitHub Actions workflow, so Paja would wait for CI that \
              never comes",
             format!(
@@ -765,21 +818,21 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             ),
         ),
         Err(err) => failed(
-            "ci",
+            CI,
             err,
             "check `gh auth status` and that `origin` is a GitHub repository you can reach",
         ),
     };
     checks.push(match mode {
         Err(err) => failed(
-            "ci",
+            CI,
             format!("reading {ci_file} on {rev}: {err}"),
             "check that the repository is intact (`git status`)",
         ),
-        Ok(Ok((crate::mestari::CiMode::None, _))) => ok("ci", format!("{ci_file} says none")),
+        Ok(Ok((crate::mestari::CiMode::None, _))) => ok(CI, format!("{ci_file} says none")),
         Ok(Ok((crate::mestari::CiMode::Required, _))) => required(),
         Ok(Err(why)) => failed(
-            "ci",
+            CI,
             format!("{ci_file} on {rev} {why}"),
             format!("fix {ci_file} on the default branch"),
         ),
@@ -794,40 +847,40 @@ fn sandbox(checks: &mut Vec<Check>) {
     match (&choice.program, choice.why) {
         (Some(program), Why::Detected) => {
             match crate::sandbox::probe_within(program, crate::sandbox::PROBE_LIMIT) {
-                Ok(()) => checks.push(ok("sandbox", said)),
+                Ok(()) => checks.push(ok(SANDBOX, said)),
                 Err(cause) => checks.push(failed(
-                    "sandbox",
+                    SANDBOX,
                     format!("{said}, but {cause}"),
                     crate::sandbox::probe_fix(program),
                 )),
             }
         }
         (Some(program), _) => match run(Command::new(program).arg("version")) {
-            Ok(out) if out.status.success() => checks.push(ok("sandbox", said)),
+            Ok(out) if out.status.success() => checks.push(ok(SANDBOX, said)),
             // It started but failed: a broken or wrong `sbx` must not look set up.
             Ok(out) => checks.push(failed(
-                "sandbox",
+                SANDBOX,
                 format!("{var} is {program}, and `{program} version` failed: {}", text(&out)),
                 format!("fix or reinstall `sbx` and point {var} at it, or set {var}=off to run without a sandbox"),
             )),
             Err(err) => checks.push(failed(
-                "sandbox",
+                SANDBOX,
                 format!("{var} is {program}, which did not run: {err}"),
                 format!("install `sbx` and point {var} at it, or set {var}=off to run without a sandbox"),
             )),
         },
         (None, Why::NotFound) if crate::sandbox::detected_earlier() => checks.push(failed(
-            "sandbox",
+            SANDBOX,
             format!("{said}, though this Paja ran agents in it earlier"),
             crate::sandbox::lost_sbx(),
         )),
         (None, Why::Off) => checks.push(warning(
-            "sandbox",
+            SANDBOX,
             format!("{said}, so agents and checks run as this user, with your files and sign-ins"),
             format!("unset {var} to use `sbx` when it is installed (see docs/setup.md)"),
         )),
         (None, _) => checks.push(warning(
-            "sandbox",
+            SANDBOX,
             format!("{said}, so agents and checks run as this user, with your files and sign-ins"),
             "install `sbx`, which Paja then uses (see docs/setup.md)".to_string(),
         )),

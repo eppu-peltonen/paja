@@ -233,48 +233,56 @@ code they are given, so without a sandbox the hook can't keep the agent from run
 `paja kaava` shows what every agent works from: the default branch's commit as last fetched, `CLAUDE.md` and each
 `.paja` file with how many entries it has (or `(default)` when it is missing), and the model of each agent role.
 
-`paja doctor` (with `--repo <path>`; the default is the current directory) checks that this machine and the repository
-are ready, so you find out what is missing before `paja run` fails partway. It changes nothing in the repository. Each
-check is `ok`, `warning` or `failed`, and each warning or failure says how to fix it:
+`paja run --check` (with `--repo <path>`; the default is the current directory) starts nothing: Mestari asks each part
+of Paja whether a run of the repository can start, so you find out what is missing before `paja run` fails partway.
+It changes nothing in the repository. Each check names its part and is `ok`, `warning` or `failed`, and each warning or
+failure says how to fix it. The report lists them part by part:
 
-- `git` runs; on Windows, Git for Windows' `sh` is found.
-- `gh` runs, is signed in (`gh auth status`), and the account can push and merge in the repository (`viewerPermission`
-  is `WRITE`, `MAINTAIN` or `ADMIN`).
-- `claude` runs and is signed in (`claude auth status`). It is a warning when Claude Code is older than the latest
-  release (`claude update` fixes it): agents get Anthropic's safety updates only through Claude Code updates. The
-  lookup takes a few seconds at most; when it fails (offline), the check says so and stays ok. `PAJA_CLAUDE_LATEST`
-  names another source: an `http(s)` URL or a file holding the version.
-- The deny-list hook passes its self-test, and Paja's home folder (`PAJA_HOME`) is private to your user (on
-  Windows: no account but yours, SYSTEM and Administrators can enter it, as with a folder in your profile).
-- No environment is left over from a closed item. A parked item keeps its environment (worktree and ports) until it is
-  answered; if its issue is closed on GitHub instead, `paja work sync` (and `paja run`) in the checkout that made it
-  removes it, keeping the branch. It is kept while the issue is still open (its label was removed, say) or `gh` can't
-  say, while a run holds the item, while the worktree has uncommitted changes or untracked files, isn't on its branch or
-  can't be read by git, and when its folder is already gone. The sync lists what it kept and why, and tries again each
-  time, so `paja run` repeats a kept line until the reason is gone. Ignored files in the worktree, such as a local
-  `.env`, go with it. Any environment of a closed item that is still there (kept that way, a queued or landed item's, or
-  one whose run crashed or was killed after its issue was closed) is a warning that names the environment and the
-  `paja env remove <name>` that frees it (the branch is kept). That includes an older release's `work-<n>` one made in
-  this checkout when the log shows the item last ran there (or the log names no repository).
-- Claude Code's results report the usage window. Paja reads the window from the `rate_limit_event` messages of
-  `claude -p --output-format stream-json`; when none of the latest five agent steps in the log reported one, this is a
-  warning, because a nearly used window then can't hold a build back. `claude update` fixes an old Claude Code; if it
-  is current, the warning names where to file an issue. Before any step has run, and when `claude auth status` says
-  you are signed in with an API key or through a cloud provider (no window), it is ok. Billed per token some other
-  way (a Console sign-in), there is no window either, and the warning doesn't apply.
-- The repository has an `origin` on GitHub, the work label (`.paja/labels`) exists, `.paja/checks` on the default
-  branch has commands, and CI is set up (a workflow exists) or `.paja/ci` says `none`. These read the default branch
-  as your checkout has it (`origin/main`, else `main`); push first, or `paja run` will not see what you changed.
-- `.paja/models` on the default branch parses. It is a warning when a line names a role this Paja doesn't know: that
-  line is skipped, so the role runs on the default model or turn cap. Install the newer Paja, or fix the typo.
-- The sandbox: which way agents run and why. With `sbx` on `PATH` (and `PAJA_SBX` unset), it checks that `sbx version`
-  and `sbx ls` work, and fails with the fix when they don't. A warning, not a failure, when there is no `sbx` or
-  `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the deny-list hook
-  only.
+- **Paja**: its home folder (`PAJA_HOME`) is private to your user (on Windows: no account but yours, SYSTEM and
+  Administrators can enter it, as with a folder in your profile).
+- **Jono**: `gh` runs and is signed in (`gh auth status`), and the work label (`.paja/labels`) exists in the
+  repository.
+- **Ahjo**: `git` runs; on Windows, Git for Windows' `sh` is found. The repository has an `origin` on GitHub and a
+  default branch Paja can read (`origin/HEAD` is a warning when something in the checkout moved it).
+  - No environment is left over from a closed item. A parked item keeps its environment (worktree and ports) until it
+    is answered; if its issue is closed on GitHub instead, `paja work sync` (and `paja run`) in the checkout that made
+    it removes it, keeping the branch. It is kept while the issue is still open (its label was removed, say) or `gh`
+    can't say, while a run holds the item, while the worktree has uncommitted changes or untracked files, isn't on its
+    branch or can't be read by git, and when its folder is already gone. The sync lists what it kept and why, and
+    tries again each time, so `paja run` repeats a kept line until the reason is gone. Ignored files in the worktree,
+    such as a local `.env`, go with it. Any environment of a closed item that is still there (kept that way, a queued
+    or landed item's, or one whose run crashed or was killed after its issue was closed) is a warning that names the
+    environment and the `paja env remove <name>` that frees it (the branch is kept). That includes an older release's
+    `work-<n>` one made in this checkout when the log shows the item last ran there (or the log names no repository).
+  - The sandbox: which way agents run and why. With `sbx` on `PATH` (and `PAJA_SBX` unset), it checks that
+    `sbx version` and `sbx ls` work, and fails with the fix when they don't. A warning, not a failure, when there is
+    no `sbx` or `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the
+    deny-list hook only.
+- **Mestari**:
+  - `claude` runs and is signed in (`claude auth status`). It is a warning when Claude Code is older than the latest
+    release (`claude update` fixes it): agents get Anthropic's safety updates only through Claude Code updates. The
+    lookup takes a few seconds at most; when it fails (offline), the check says so and stays ok. `PAJA_CLAUDE_LATEST`
+    names another source: an `http(s)` URL or a file holding the version.
+  - The deny-list hook passes its self-test.
+  - Claude Code's results report the usage window. Paja reads the window from the `rate_limit_event` messages of
+    `claude -p --output-format stream-json`; when none of the latest five agent steps in the log reported one, this is
+    a warning, because a nearly used window then can't hold a build back. `claude update` fixes an old Claude Code; if
+    it is current, the warning names where to file an issue. Before any step has run, and when `claude auth status`
+    says you are signed in with an API key or through a cloud provider (no window), it is ok. Billed per token some
+    other way (a Console sign-in), there is no window either, and the warning doesn't apply.
+  - The `gh` account can push and merge in the repository (`viewerPermission` is `WRITE`, `MAINTAIN` or `ADMIN`).
+  - `.paja/models` on the default branch parses. It is a warning when a line names a role this Paja doesn't know:
+    that line is skipped, so the role runs on the default model or turn cap. Install the newer Paja, or fix the typo.
+- **Vasara**: `.paja/checks` on the default branch has commands, and CI is set up (a workflow exists) or `.paja/ci`
+  says `none`.
 
-With `--json` it prints `{"checks": [{"name", "status", "detail", "fix"}], "ok": bool}`; `fix` is null for a passing
-check, and `ok` is false when any check failed (a warning doesn't count). The exit code is non-zero when any check
-failed. The MCP tool `doctor` returns the same JSON.
+The files on the default branch are read as your checkout has it (`origin/main`, else `main`); push first, or
+`paja run` will not see what you changed.
+
+With `--json` it prints `{"checks": [{"part", "name", "status", "detail", "fix"}], "ok": bool, "help": url}`; `part`
+is `Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, `fix` is null for a passing check, and `ok` is false when any check
+failed (a warning doesn't count). The exit code is non-zero when any check failed. The MCP tool `run_check` returns
+the same JSON. `paja doctor` is the old name of the same check and still works.
 
 ### How the safety layers fit
 
@@ -290,9 +298,9 @@ failed. The MCP tool `doctor` returns the same JSON.
 ## Using Paja from Claude Code
 
 The Claude Code plugin in `plugin/` starts `paja mcp`, so Paja's core shows up as MCP tools, and adds five skills:
-`/paja:init` (set up the repository, or start a new project, without the terminal: it runs `doctor`, then `init`, shows
-what was detected and the files, and links the pull request), `/paja:doctor` (check readiness and explain each failure
-with its fix), `/paja:status` (what is queued, active or waiting on you), `/paja:answer` (answer a question Paja asked
+`/paja:init` (set up the repository, or start a new project, without the terminal: it runs `run_check`, then `init`, shows
+what was detected and the files, and links the pull request), `/paja:check` (check that a run can start, part by part,
+and explain each failure with its fix), `/paja:status` (what is queued, active or waiting on you), `/paja:answer` (answer a question Paja asked
 on an issue and queue the item again) and `/paja:spec` (turn the conversation into an issue with the work label, shown
 to you to approve first). With `paja` installed on `PATH` as above, install the plugin with one command, the same on
 Windows, Linux and macOS:
@@ -346,7 +354,7 @@ version and the `paja` it found, and a line under the bar warns when the two dif
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:
 
-- **Check** shows `paja doctor`'s result with the fix for each problem. Desk won't start a run while a check fails.
+- **Check** shows `paja run --check`'s result, part by part, with the fix for each problem. Desk won't start a run while a check fails.
 - **Run one item** starts `paja run --once --yes` in the checkout, and **Keep running** starts `paja run --every 5`
   (the minutes are **Check for work every** in **Settings**).
   It is the installed `paja`, so the run is exactly the CLI's, with its own lock and hook. Its output shows under the

@@ -10,8 +10,8 @@
 //! records `status`, the used percent and the reset time on the step (`window_status`,
 //! `window_used_percent`, `window_resets_at`; see [`window_of`] for which window's). A Claude Code
 //! whose result has no `rate_limit_info` leaves all three `None`, and then nothing is held back:
-//! the window is only ever judged on what was reported, and `paja doctor` warns while none of the
-//! latest steps has a window.
+//! the window is only ever judged on what was reported, and `paja run --check` warns while none of
+//! the latest steps has a window.
 //!
 //! Every window the result names is kept too (`windows`: each one's used percent and reset time),
 //! because the session (five-hour) and weekly (seven-day) windows are judged apart.
@@ -131,7 +131,7 @@ pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse>
 /// top-level `utilization` when there is one. Otherwise it comes from `unifiedWindows`: while the
 /// status is a warning (or rejected), the binding window's (`rateLimitType`), with the top-level
 /// reset time (or, without one, the binding window's own); else the fullest window's, with its
-/// own reset time. These are what `paja doctor` shows; holds read the reset time
+/// own reset time. These are what `paja run --check` shows; holds read the reset time
 /// only for a `rejected` status, and the share only for a step recorded before each window was
 /// kept ([`windows_of`] serves the rest). Every window counts, whichever model it is for, and
 /// `isUsingOverage` (extra usage that keeps work going past a full window) is not read: both err

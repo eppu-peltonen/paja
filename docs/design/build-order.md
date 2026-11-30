@@ -41,7 +41,7 @@ Before Paja Desk's phone exit (step 6) and before step 7's full scope, v0.1 ship
 
 - any language, not only Rust;
 - many repositories, not one;
-- `paja init` to add Paja's files to a project and `paja doctor` to check the setup;
+- `paja init` to add Paja's files to a project and `paja run --check` to check the setup;
 - safe defaults, so a fresh install is fail-closed;
 - usage pacing inside the account's limits;
 - Paja Desk as a desktop app;

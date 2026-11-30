@@ -5,7 +5,7 @@
 # (`paja triage`), plan (the pool's planner) and init (`paja init`'s detection of the project's
 # stacks, checks and environment) and arbiter (the agent that settles an escalation before it
 # reaches the person; with no line it runs on the review model). A line naming another role is
-# skipped, and `paja doctor` warns about it.
+# skipped, and `paja run --check` warns about it.
 # A `fallback <model>` line names a model to use when the chosen one is busy.
 # A role with no line runs on the account's default model.
 build sonnet
