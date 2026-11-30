@@ -113,7 +113,10 @@ const WORKTREE_GITDIR_VAR: &str = "PAJA_WT_GITDIR";
 /// a hook as `GIT_WORK_TREE`, which a hook that runs git in another directory makes the
 /// caller's own. Paths are compared by identity (`-ef`: each directory from the target up to
 /// `/` against the root, and the git directories), not by spelling, so separators, case, short
-/// names (`RUNNER~1`), symlinks and mount spellings don't matter.
+/// names (`RUNNER~1`), symlinks and mount spellings don't matter. `clone` and `init` are never
+/// redirected: they make a repository where their arguments say, so a test that clones from
+/// inside the worktree gets a clone of its own, and an inherited worktree `GIT_DIR`,
+/// `GIT_WORK_TREE` or `GIT_INDEX_FILE` is cleared for them.
 const GIT_SHIM: &str = r#"#!/bin/sh
 # Every path below runs PAJA_REAL_GIT: never this shim itself, which would run forever.
 if [ -z "$PAJA_REAL_GIT" ] || [ "$PAJA_REAL_GIT" -ef "$0" ]; then
@@ -129,6 +132,7 @@ fgd=0
 fwt=0
 gdv=
 ix=none
+sub=
 for a in "$@"; do
   if [ "$want" = 2 ]; then
     gdv=$a
@@ -152,7 +156,7 @@ for a in "$@"; do
     --git-dir=*) fgd=1; gdv=${a#--git-dir=} ;;
     --work-tree=*) fwt=1 ;;
     -*) ;;
-    *) break ;;
+    *) sub=$a; break ;;
   esac
 done
 # Git reads a relative value after any `-C`.
@@ -164,6 +168,17 @@ if [ -n "${GIT_WORK_TREE:-}" ]; then
   if [ "$GIT_WORK_TREE" = "$PAJA_WT_ROOT" ] || [ "$(at "$GIT_WORK_TREE")" -ef "$PAJA_WT_ROOT" ]; then wt=inherited; else wt=own; fi
 fi
 if [ -n "${GIT_INDEX_FILE:-}" ] && [ "$(dirname "$(at "$GIT_INDEX_FILE")")" -ef "$PAJA_WT_GITDIR" ]; then ix=inherited; fi
+# `clone` and `init` make a repository where their arguments say, not the one the current
+# directory is in: the worktree's git directory and work tree must not reach them (a clone
+# would refuse, or check out into the worktree), unless the caller chose them.
+case "$sub" in
+  clone|init)
+    if [ "$fgd" = 0 ] && [ "$gd" = inherited ]; then unset GIT_DIR; fi
+    if [ "$fwt" = 0 ] && [ "$wt" = inherited ]; then unset GIT_WORK_TREE; fi
+    if [ "$ix" = inherited ]; then unset GIT_INDEX_FILE; fi
+    exec "$PAJA_REAL_GIT" "$@"
+    ;;
+esac
 if [ "$fgd" = 1 ] || [ "$gd" = own ]; then
   # The caller chose a repository: the worktree's inherited work tree and index belong to it
   # only when that is the worktree's own git directory.
@@ -1487,6 +1502,62 @@ mod tests {
             root.path(),
             &["--git-dir", "/x", "status"]
         )));
+    }
+
+    #[test]
+    fn the_git_shim_never_redirects_clone_or_init() {
+        let root = tempfile::tempdir().unwrap();
+        let sub = root.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let root_s = shell_path(root.path());
+        let sub_s = shell_path(&sub);
+        let miss = "dir= tree= env=";
+        // From inside the worktree, as a test's `git clone` runs in the crate directory.
+        for args in [
+            &["clone", "-q", "/src", "/dst"][..],
+            &["-c", "k=v", "clone", "/src", "/dst"],
+            &["-C", &sub_s, "init", "-q", "/new"],
+            &["init", "-q", "/new"],
+        ] {
+            assert_eq!(shim_sees(&root_s, &sub, args), miss, "{args:?}");
+        }
+        // The worktree's inherited git directory, work tree and index are cleared for them...
+        // A real directory: the index is known by its directory's identity.
+        let gitdir = tempfile::tempdir().unwrap();
+        let gitdir_owned = shell_path(gitdir.path());
+        let gitdir_s = gitdir_owned.as_str();
+        let index = format!("{gitdir_s}/index");
+        let inherited = [
+            ("GIT_DIR", gitdir_s),
+            ("GIT_WORK_TREE", root_s.as_str()),
+            ("GIT_INDEX_FILE", index.as_str()),
+        ];
+        assert_eq!(
+            shim_sees_in(
+                &root_s,
+                gitdir_s,
+                root.path(),
+                &["clone", "/s", "/d"],
+                &inherited
+            ),
+            miss
+        );
+        // ...and a caller's own are kept.
+        assert_eq!(
+            shim_sees_in(
+                &root_s,
+                gitdir_s,
+                root.path(),
+                &["clone", "/s", "/d"],
+                &[("GIT_DIR", "/x"), ("GIT_WORK_TREE", "/y")]
+            ),
+            "dir= tree= env=/x wt=/y"
+        );
+        // Only the subcommand counts: `clone` as an argument of another one is redirected.
+        assert_eq!(
+            shim_sees(&root_s, root.path(), &["log", "clone"]),
+            format!("dir=/gitdirs/w tree={root_s} env=")
+        );
     }
 
     #[test]

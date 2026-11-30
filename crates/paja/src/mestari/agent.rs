@@ -1251,9 +1251,13 @@ pub(super) fn without_credentials(
         .env("GIT_SSH_COMMAND", "false")
         // Configuration from the environment comes last, and an empty helper clears the list
         // so far, so no credential helper from the repository's own config runs either.
-        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_COUNT", "3")
         .env("GIT_CONFIG_KEY_0", "credential.helper")
         .env("GIT_CONFIG_VALUE_0", "")
+        // The graft file above is turned off on purpose: without this, every git command
+        // prints a deprecation hint about it, and a failing check's output is buried in them.
+        .env("GIT_CONFIG_KEY_2", "advice.graftFileDeprecated")
+        .env("GIT_CONFIG_VALUE_2", "false")
         // Without the global config, commits still need the owner's name and email.
         .envs(git_identity);
 }
