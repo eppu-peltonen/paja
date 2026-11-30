@@ -54,7 +54,7 @@ Steps 1 and 2 are done; step 3 is in progress.
 
 Open intent and open process ([overview.md](./overview.md)) are being built in pieces: the run record from the event
 log (#678), each step's own account and `.paja/open` (#679), and taking outside contributions as ideas and specs
-(#680). Publishing the record on the pull request and issue, and full session transcripts, follow them.
+(#680), then publishing the record on the pull request and issue (#681) and full session transcripts (#682).
 
 Step 1's exit test is `evals/step1-exit.py`: headless Claude Code, in a fresh environment made from
 `origin/main` and guided only by `CLAUDE.md`, must run fmt, clippy and the tests, each passing on its first command and
