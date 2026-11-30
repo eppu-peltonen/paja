@@ -380,10 +380,12 @@ from each lane's latest `run.merging`, `run.landing`, `run.round` or `run.landed
 `pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
 MCP tool and Paja Desk, which only draws it. Each lane has `round` (1 up to the five rounds a change gets: the review round, from `run.step` and the
 `next` of a `run.round` that goes on), `admitted_ms` (its `pool.admitted`), `tokens` (input, output and cache of the
-item's finished rounds, counted as `paja usage` does) next to `spent_usd`, `area` (the longest directory its `paths`
+item's finished rounds, counted as `paja usage` does, plus what its round under way spent so far) next to `spent_usd`
+and `uncosted_tokens` (the part of `tokens` whose cost isn't in `spent_usd` yet), `area` (the longest directory its `paths`
 share, else the first path's top folder, empty without paths) and, in `review`, `reviews`: one `pending`, `pass` or
 `block` per reviewer of the round, from the `reviewers` of the review's `run.step` and each `run.reviewed` (`round`,
-`reviewer`, `verdict`). A waiting item has an `area` too. The pool has `tokens` next to `spent_usd`, `out` (the latest
+`reviewer`, `verdict`). A waiting item has an `area` too. The pool has `tokens`, `spent_usd` and `uncosted_tokens`,
+counting its busy lanes' rounds under way too, `out` (the latest
 five items that left a lane, newest first: `number`, `title`, `outcome` and `ts_ms`; the outcome is `landed`, `held`
 for an escalation, `failed` for a run that errored, or `retired` for an item closed without landing, from the lane's
 `done`), `retired_since_start` (the `failed` and `retired` exits since the pool started), `landed_last_day` (the
@@ -635,7 +637,17 @@ commit in that round, or a later review in it that didn't approve, take the appr
 an error has no `noted`, and older events without these fields stay readable. Each `run.round` event also lists the
 round's agent steps under `steps`: which step (`build`, or `review` with its `reviewer` number), the models used (Claude
 Code's `modelUsage`), the input, output, cache-read and cache-creation tokens, the estimated `cost_usd`, `num_turns`,
-`duration_ms` and `session_id` from the `claude -p` result. A round that stops on an error still records the steps that
+`duration_ms` and `session_id` from the `claude -p` result. While a round runs, what its agents spent so far is
+recorded apart, so a lane's figures grow before the round ends: every 30 seconds, when it changed, each `claude`
+session of an item's step records a `usage.live` event (`repo`, `number`, `round`, `role`, `reviewer`, a `call` that
+names the session, its input, output and cache tokens so far, `cost_usd` and `done`). The tokens are added up from the
+`assistant` messages of the session's `stream-json` output, each model reply once at its latest figures; when the
+session ends, one more event holds its result's own totals and, for a session that didn't resume another, its cost
+(Claude Code says what a session cost only in its result, and a resumed one's result counts the earlier rounds too).
+Only an item's run records these (an agent outside a step, such as a planner or a spec draft, records none), and
+they aren't `run.` events, so they stay out of the activity Desk streams. `pool::status` counts, for each lane, the
+latest event of each session recorded after the item's latest `run.round`; that round's own figures replace them once
+it is recorded. A round that stops on an error still records the steps that
 already ran, as a `run.round` with verdict `error` and the error as its detail, before the item is parked. A field the
 result lacks is `null`, never zero, and rounds recorded before steps were kept have none. Replaying those events gives
 each work item a `usage` total (null until a step is recorded) in `paja work` JSON and the matching MCP tools; a step
@@ -1092,7 +1104,8 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   admitted for under it, or, for a failed plan, `files unknown, runs alone`), part (the factory part holding it), doing
   (what it goes through, in plain words: `builder writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`),
   round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in review, one mark each), step and active
-  (clocks for the step and the lane), tokens and cost, and a `−` that removes a lane. The lane holding the turn to land
+  (clocks for the step and the lane), tokens and cost (with a `+` while a running agent's cost isn't known yet), and a
+  `−` that removes a lane. The lane holding the turn to land
   and those waiting for it say `merging`. An idle lane, and every lane while the pool is stopped, says `idle`. Under the
   rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a running pool reads it on its next tick, a
   stopped one starts with it); busy lanes beyond the count finish their item first, and the box says the pool is

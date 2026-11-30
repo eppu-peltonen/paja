@@ -209,7 +209,8 @@ function renderBar() {
   byId("fig-lanes").textContent = status ? `${cards.filter((c) => c.kind === "busy").length}/${cards.length} busy` : "-";
   byId("fig-landed").textContent = String(status?.landed_since_start ?? 0);
   byId("fig-ready").textContent = String(status?.ready ?? 0);
-  byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.usd(status?.spent_usd)}`;
+  byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.spend(status?.spent_usd, status?.uncosted_tokens)}`;
+  byId("fig-spend").title = V.spendTitle(status?.uncosted_tokens);
 
   const held = status?.held ?? 0;
   byId("held-count").textContent = String(held);
@@ -376,7 +377,7 @@ function laneRow(card) {
     el("td", { className: "n" }, clock(lane.since_ms)),
     el("td", { className: "n" }, clock(lane.admitted_ms)),
     el("td", { className: "n" }, V.tokens(lane.tokens)),
-    el("td", { className: "n" }, V.usd(lane.spent_usd)),
+    el("td", { className: "n", title: V.spendTitle(lane.uncosted_tokens) }, V.spend(lane.spent_usd, lane.uncosted_tokens)),
     el("td", {}, minus),
   ]);
   row.addEventListener("click", (event) => {

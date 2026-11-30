@@ -395,3 +395,11 @@ test("a paused pool says until when and why", () => {
       "Paja checks the window again every 30 minutes, in case it resets early.",
   );
 });
+
+test("a cost still growing shows a plus and says why", () => {
+  assert.equal(v.spend(0.5, 1200), "$0.50+");
+  assert.equal(v.spend(0.5, 0), "$0.50");
+  assert.equal(v.spend(undefined, undefined), "$0.00");
+  assert.match(v.spendTitle(1200), /running agent/);
+  assert.equal(v.spendTitle(0), "");
+});

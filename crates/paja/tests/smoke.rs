@@ -10574,6 +10574,66 @@ fn a_window_in_a_real_stream_reaches_the_recorded_step() {
 }
 
 #[test]
+fn each_agent_step_records_what_it_spent_for_the_lane_to_show_before_its_round_ends() {
+    // Every agent session of an item's run records its spend as `usage.live` while it runs and
+    // once more when it ends: the session's own totals and, for a fresh session, its cost. The
+    // build's stream counts each model reply once, at its latest figures.
+    let f = Factory::new("true\n", "land");
+    let usage = |input: u64, output: u64| {
+        json!({"input_tokens": input, "output_tokens": output,
+            "cache_read_input_tokens": 10, "cache_creation_input_tokens": 5})
+    };
+    let stream = [
+        json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        json!({"type": "assistant", "message": {"id": "m-1", "usage": usage(7, 1),
+            "content": [{"type": "text", "text": "looking"}]}}),
+        json!({"type": "assistant", "message": {"id": "m-1", "usage": usage(7, 30),
+            "content": [{"type": "tool_use", "name": "Bash"}]}}),
+        json!({"type": "result", "subtype": "success", "is_error": false, "result": "done",
+            "session_id": "s-1", "total_cost_usd": 0.25,
+            "usage": usage(100, 20)}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    let live = events_of(&f, "usage.live");
+    let build: Vec<&Value> = live
+        .iter()
+        .filter(|e| e["data"]["role"] == "build")
+        .collect();
+    // The fake prints its whole stream at once, so only the final figures are recorded: the
+    // result's own, which count what the stream may have left out.
+    let last = build.last().expect("the build recorded its spend");
+    let data = &last["data"];
+    assert_eq!(data["number"], 5, "{data}");
+    assert_eq!(data["round"], 1, "{data}");
+    assert_eq!(data["done"], true, "{data}");
+    assert_eq!(data["input_tokens"], 100, "{data}");
+    assert_eq!(data["output_tokens"], 20, "{data}");
+    assert_eq!(data["cache_read_input_tokens"], 10, "{data}");
+    assert_eq!(data["cost_usd"], 0.25, "{data}");
+    assert!(
+        build.iter().all(|e| e["data"]["call"] == data["call"]),
+        "{build:?}"
+    );
+    // The reviewer's session is a call of its own, with its reviewer number.
+    let review = live
+        .iter()
+        .find(|e| e["data"]["role"] != "build")
+        .expect("the review recorded its spend");
+    assert_eq!(review["data"]["reviewer"], 1, "{review}");
+    assert_eq!(review["data"]["done"], true, "{review}");
+    assert_ne!(review["data"]["call"], data["call"], "{review}");
+    // Not part of the activity Desk streams from `run.` and `pool.` events.
+    assert!(live
+        .iter()
+        .all(|e| !e["kind"].as_str().unwrap().starts_with("run.")));
+}
+
+#[test]
 fn a_weekly_warning_short_of_its_share_holds_no_build_back() {
     // Claude Code warns of the seven-day window long before it is full. At 84% used, with a
     // fresh session window, the next round's build still starts.
