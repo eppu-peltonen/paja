@@ -888,21 +888,23 @@ locks, which a new sandbox holds while it starts.
   down, so it is treated the same way. `clone` and `init` are never redirected, since they make a repository where their
   arguments say: a test that runs `git clone` from inside the worktree gets a clone of its own, not one aimed at the
   worktree's git directory, and the worktree's inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE` are cleared for
-  them. Only the subcommand as written counts, so an alias of them is redirected like any other command. A directory
-  inside the worktree with a `.git` of its own (a repository a test made there) is not the worktree, as git's own search
-  stops there too, so git commands in it aren't redirected either. Git puts its own exec directory first on `PATH` for
-  hooks and `!` aliases, so a git called there usually runs the real git, not the shim. A relative value is read, as git
-  reads it, against the directory after any `-C`; git hands down absolute ones, except the `GIT_WORK_TREE=.` a hook
-  gets, which a hook that runs git in another directory makes its own. A wrapper started under the shim (a check whose
-  tests start the wrapper again, as Paja's own smoke tests do through a fake `sbx`) finds the shim first on `PATH`; it
-  recognises it by its last line, `exec "$PAJA_REAL_GIT" "$@"`, which every release's shim ends with, and keeps the real
-  git the outer shim runs. Only an absolute path counts as the real git. Before anything else, a shim whose real git is
-  unset or is itself stops with exit 127 and the reason instead of running itself forever. The `.git` file on the host
-  is never rewritten. Only the git found on `PATH` goes through the shim: a tool that calls git by absolute path, or
-  sets its own `GIT_DIR`, bypasses it. The unit tests run the shim against a fake git on the host; the check against
-  real `sbx` is manual. On Windows, in a sandboxed worktree, run through `sbx exec` the way Mestari does: `git status`
-  and `git -c k=v -C <worktree> log -1` must succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C
-  /tmp status` must not be redirected to the worktree.
+  them. Only the subcommand as written counts, so an alias of them is redirected like any other command. A repository of
+  its own inside the worktree (one a test made there: a `.git` file, a `.git` directory holding a `HEAD`, or a bare
+  repository) is not the worktree, so git commands in it aren't redirected either; an empty `.git` directory, which git
+  passes over, doesn't count. Cloning the worktree itself still fails in the sandbox, since git reads its `.git` file's
+  host path. Git puts its own exec directory first on `PATH` for hooks and `!` aliases, so a git called there usually
+  runs the real git, not the shim. A relative value is read, as git reads it, against the directory after any `-C`; git
+  hands down absolute ones, except the `GIT_WORK_TREE=.` a hook gets, which a hook that runs git in another directory
+  makes its own. A wrapper started under the shim (a check whose tests start the wrapper again, as Paja's own smoke
+  tests do through a fake `sbx`) finds the shim first on `PATH`; it recognises it by its last line, `exec
+  "$PAJA_REAL_GIT" "$@"`, which every release's shim ends with, and keeps the real git the outer shim runs. Only an
+  absolute path counts as the real git. Before anything else, a shim whose real git is unset or is itself stops with
+  exit 127 and the reason instead of running itself forever. The `.git` file on the host is never rewritten. Only the
+  git found on `PATH` goes through the shim: a tool that calls git by absolute path, or sets its own `GIT_DIR`, bypasses
+  it. The unit tests run the shim against a fake git on the host; the check against real `sbx` is manual. On Windows, in
+  a sandboxed worktree, run through `sbx exec` the way Mestari does: `git status` and `git -c k=v -C <worktree> log -1`
+  must succeed, `command -v git` must name `$HOME/.paja-shim/git`, and `git -C /tmp status` must not be redirected to
+  the worktree.
 - **Still open.** The sandbox covers only what Paja starts inside it: Paja's own git and `gh` run on the host with
   Mestari's credentials, so GitGuard still watches the shared git files, which the sandbox mounts read-write. The
   other worktrees under `envs/` are mounted too, so code in one worktree can reach another.

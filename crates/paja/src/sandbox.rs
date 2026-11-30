@@ -117,9 +117,10 @@ const WORKTREE_GITDIR_VAR: &str = "PAJA_WT_GITDIR";
 /// redirected: they make a repository where their arguments say, so a test that clones from
 /// inside the worktree gets a clone of its own, and an inherited worktree `GIT_DIR`,
 /// `GIT_WORK_TREE` or `GIT_INDEX_FILE` is cleared for them. Only the subcommand as written
-/// counts: an alias of them is redirected like any other command. A directory inside the
-/// worktree that has a `.git` of its own (a repository a test made there) is not the worktree,
-/// as git's own search stops there too: commands in it are not redirected either.
+/// counts: an alias of them is redirected like any other command. A repository of its own
+/// inside the worktree (one a test made there: a `.git` file, a `.git` directory holding a
+/// `HEAD`, or a bare repository) is not the worktree, and commands in it are not redirected
+/// either. An empty `.git` directory, which git passes over, doesn't count.
 const GIT_SHIM: &str = r#"#!/bin/sh
 # Every path below runs PAJA_REAL_GIT: never this shim itself, which would run forever.
 if [ -z "$PAJA_REAL_GIT" ] || [ "$PAJA_REAL_GIT" -ef "$0" ]; then
@@ -200,8 +201,12 @@ while [ -n "$p" ]; do
     fi
     exec "$PAJA_REAL_GIT" --git-dir="$PAJA_WT_GITDIR" --work-tree="$PAJA_WT_ROOT" "$@"
   fi
-  # A repository of its own inside the worktree (a test's clone): git stops here too.
-  [ -e "$p/.git" ] && break
+  # A repository of its own inside the worktree (a test's clone, or a bare one), found the way
+  # git's own search finds one: a `.git` file, a `.git` directory with a HEAD, or a git
+  # directory itself.
+  if [ -f "$p/.git" ] || [ -f "$p/.git/HEAD" ] || { [ -f "$p/HEAD" ] && [ -d "$p/objects" ] && [ -d "$p/refs" ]; }; then
+    break
+  fi
   [ "$p" = / ] && break
   p=$(dirname "$p")
 done
@@ -1563,6 +1568,12 @@ mod tests {
         // and the worktree's inherited git directory is cleared for them.
         let nested = sub.join("clone");
         std::fs::create_dir_all(nested.join(".git")).unwrap();
+        // An empty `.git` is no repository: git passes over it, and so does the shim.
+        assert_eq!(
+            shim_sees(&root_s, &nested, &["log"]),
+            format!("dir=/gitdirs/w tree={root_s} env=")
+        );
+        std::fs::write(nested.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         let deeper = nested.join("src");
         std::fs::create_dir(&deeper).unwrap();
         assert_eq!(shim_sees(&root_s, &nested, &["log"]), miss);
@@ -1575,6 +1586,17 @@ mod tests {
             shim_sees_in(&root_s, gitdir_s, &nested, &["log"], &inherited),
             miss
         );
+        // A worktree made with `git worktree add` or `clone --separate-git-dir` has a `.git`
+        // file, and a bare repository is a git directory itself.
+        let linked = sub.join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(linked.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        assert_eq!(shim_sees(&root_s, &linked, &["log"]), miss);
+        let bare = sub.join("b.git");
+        std::fs::create_dir_all(bare.join("objects")).unwrap();
+        std::fs::create_dir_all(bare.join("refs")).unwrap();
+        std::fs::write(bare.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(shim_sees(&root_s, &bare, &["config", "x.y", "1"]), miss);
         // Only the subcommand counts: `clone` as an argument of another one is redirected.
         assert_eq!(
             shim_sees(&root_s, root.path(), &["log", "clone"]),
