@@ -1808,7 +1808,7 @@ fn add_label(
         Ok(_) => Ok(()),
         // Only a label the repository lacks is created; any other failure (the network, a
         // deleted issue, no permission) is the error, not a reason to make a label.
-        Err(err) if label_missing(&err) => {
+        Err(err) if label_missing(&err, label) => {
             gh(
                 ok,
                 &[
@@ -1827,17 +1827,15 @@ fn add_label(
     }
 }
 
-/// Whether `gh issue edit --add-label` failed because the repository has no such label: gh
-/// says `could not add label: '<label>' not found`. Matched by that phrase, not by the words
-/// alone, so a checkout path or another error that happens to say "label" or "not found"
-/// isn't taken for it.
-fn label_missing(err: &anyhow::Error) -> bool {
+/// Whether `gh issue edit --add-label <label>` failed because the repository has no such
+/// label. Older gh says `could not add label: '<label>' not found`; newer gh says `failed to
+/// update <issue>: '<label>' not found` and then `failed to update 1 issue`. Matched by the
+/// label itself in quotes followed by `not found`, not by the words alone, so a checkout path
+/// or another error that happens to say "label" or "not found" isn't taken for it.
+fn label_missing(err: &anyhow::Error, label: &str) -> bool {
     let text = format!("{err:#}").to_lowercase();
-    text.split("could not add label: ").skip(1).any(|rest| {
-        rest.lines()
-            .next()
-            .is_some_and(|l| l.contains("' not found"))
-    })
+    let quoted = format!("'{}' not found", label.to_lowercase());
+    text.lines().any(|line| line.contains(&quoted))
 }
 
 fn remove_label(ok: &Untampered, number: u64, label: &str) -> Result<()> {
@@ -3460,16 +3458,24 @@ mod tests {
     #[test]
     fn only_a_missing_label_is_taken_for_one() {
         let missing = anyhow::anyhow!("`gh issue edit` failed: could not add label: 'x' not found");
-        assert!(label_missing(&missing));
+        assert!(label_missing(&missing, "x"));
+        // Newer gh names the issue it failed to update, then how many.
+        let newer = anyhow::anyhow!(
+            "`gh issue edit` failed: failed to update https://github.com/o/r/issues/35: \
+             'factory-claimed' not found\nfailed to update 1 issue"
+        );
+        assert!(label_missing(&newer, "factory-claimed"));
+        // Another label missing isn't this one.
+        assert!(!label_missing(&newer, "factory-needs-answer"));
         let down = anyhow::anyhow!("`gh issue edit` failed: HTTP 502: Bad Gateway");
-        assert!(!label_missing(&down));
+        assert!(!label_missing(&down, "x"));
         let elsewhere =
             anyhow::anyhow!("`gh issue edit` failed in /src/labeler: HTTP 404: Not Found");
-        assert!(!label_missing(&elsewhere));
+        assert!(!label_missing(&elsewhere, "x"));
         let gone = anyhow::anyhow!(
             "`gh issue edit` failed: GraphQL: Could not resolve to an issue or pull request"
         );
-        assert!(!label_missing(&gone));
+        assert!(!label_missing(&gone, "x"));
     }
 
     #[test]

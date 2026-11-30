@@ -2559,12 +2559,14 @@ impl Factory {
                  id=88; if [ -f {d}/comment-id ]; then id=$(cat {d}/comment-id); fi; echo $((id + 1)) > {d}/comment-id\n\
                  if [ ! -f {d}/claim-vanishes ]; then printf '{{\"body\": \"%s\", \"url\": \"https://example.com/acme/app/issues/%s#issuecomment-%s\"}}\\n' \"$5\" \"$3\" \"$id\" >> {d}/posted-$3; fi\n\
                  echo https://example.com/acme/app/issues/$3#issuecomment-$id ;; *) if [ -f {d}/gh-down ]; then exit 1; fi ;; esac ;;\n\
-                 \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'x' not found\" >&2; exit 1; fi\n\
+                 \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'factory-needs-answer' not found\" >&2; exit 1; fi\n\
+                 if [ -f {d}/no-claimed-label ] && case \"$*\" in *\"--add-label factory-claimed\"*) true ;; *) false ;; esac; then printf \"failed to update https://github.com/acme/app/issues/$3: 'factory-claimed' not found\\nfailed to update 1 issue\\n\" >&2; exit 1; fi\n\
                  if [ -f {d}/label-down ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  case \"$*\" in *\"--add-label factory-claimed\"*) touch {d}/labelled-$3 ;; *\"--remove-label factory-claimed\"*) rm -f {d}/labelled-$3 ;; esac\n\
                  case \"$*\" in *\"--add-label factory-needs-answer\"*) touch {d}/needs-answer-$3 ;; *\"--remove-label factory-needs-answer\"*) rm -f {d}/needs-answer-$3 ;; esac\n\
                  case \"$*\" in *\"--add-label factory-waiting\"*) touch {d}/waiting-$3 ;; *\"--remove-label factory-waiting\"*) rm -f {d}/waiting-$3 ;; esac ;;\n\
-                 \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi ;;\n\
+                 \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
+                 if [ \"$3\" = factory-claimed ]; then rm -f {d}/no-claimed-label; fi ;;\n\
                  \"api -X\") if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
@@ -7358,6 +7360,20 @@ fn another_homes_runner_leaves_an_item_labelled_waiting_alone() {
         "{}",
         f.gh_log()
     );
+}
+
+/// A repository without the claimed label gets it at the first claim, also when gh says so the
+/// way newer releases do (`failed to update <issue>: '<label>' not found`).
+#[test]
+fn a_run_creates_the_claimed_label_a_repository_lacks() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("no-claimed-label"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let gh = f.gh_log();
+    assert!(gh.contains("label create factory-claimed"), "{gh}");
+    assert!(!f.tmp.path().join("no-claimed-label").exists());
 }
 
 #[test]
