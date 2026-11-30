@@ -1085,10 +1085,12 @@ fn current_plans(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan
 }
 
 /// The running lanes' plans, by item, each widened by the files its change has touched: every
-/// path a `run.changed` of its item since `begun` (the lane's start) names that the plan
-/// doesn't already cover. A round records `run.changed` once its checks pass, so a lane holds
-/// the files of its latest checked round; landing's merge and checks stay the backstop. So a
-/// plan that guessed too few files still keeps out an item that would edit one its lane edits. A failed plan is left as it is: it overlaps everything anyway.
+/// path the plan doesn't already cover that a `run.changed` of its item since `begun` (the
+/// lane's start) names, or the latest one from before it, since a resumed item keeps its branch
+/// and its earlier rounds' files. A round records `run.changed` once its checks pass, so a lane
+/// holds the files of its latest checked round; landing's merge and checks stay the backstop.
+/// So a plan that guessed too few files still keeps out an item that would edit one its lane
+/// edits. A failed plan is left as it is: it overlaps everything anyway.
 fn lanes_now<'p>(
     events: &[Event],
     repo: &str,
@@ -1098,13 +1100,16 @@ fn lanes_now<'p>(
         .map(|(begun, plan)| {
             let mut plan = plan.clone();
             if plan.source != "failed" {
-                let changed = events.iter().filter(|e| {
-                    e.seq > begun
-                        && e.kind == EV_CHANGED
+                let of_item = |e: &&Event| {
+                    e.kind == EV_CHANGED
                         && e.data["repo"] == repo
                         && e.data["number"] == plan.number
-                });
-                for path in changed
+                };
+                let before = events.iter().rev().filter(|e| e.seq <= begun).find(of_item);
+                let since = events.iter().filter(|e| e.seq > begun).filter(of_item);
+                for path in before
+                    .into_iter()
+                    .chain(since)
                     .flat_map(|e| e.data["paths"].as_array().cloned().unwrap_or_default())
                     .filter_map(|path| path.as_str().map(str::to_string))
                 {
@@ -2597,7 +2602,9 @@ mod tests {
             )
         };
         let events = [
-            // Before the lane started: an earlier run of the item, which this lane doesn't hold.
+            // Before the lane started: an earlier run of the item, whose branch a resumed run
+            // keeps, so its latest is held too.
+            changed(2, "acme/app", 5, &["older.rs"]),
             changed(3, "acme/app", 5, &["old.rs"]),
             changed(11, "acme/app", 5, &["src/a.rs", "src/b.rs"]),
             changed(12, "acme/app", 5, &["src/c.rs"]),
@@ -2612,13 +2619,17 @@ mod tests {
             "acme/app",
             [(10, &lane), (10, &failed)].into_iter(),
         );
-        assert_eq!(now[&5].paths, ["src/a.rs", "src/b.rs", "src/c.rs"]);
+        assert_eq!(
+            now[&5].paths,
+            ["src/a.rs", "old.rs", "src/b.rs", "src/c.rs"]
+        );
         assert!(now[&7].paths.is_empty());
         // So an item whose plan names a file the lane went on to edit waits for it, and one
         // that touches none of them doesn't.
         let running: Vec<&Plan> = now.values().collect();
         assert!(blocked_by(&plan(8, &["src/c.rs"], "plan"), &[&now[&5]]).is_some());
-        assert!(blocked_by(&plan(8, &["y.rs", "old.rs"], "plan"), &[&now[&5]]).is_none());
+        assert!(blocked_by(&plan(8, &["y.rs", "older.rs"], "plan"), &[&now[&5]]).is_none());
+        assert!(blocked_by(&plan(8, &["old.rs"], "plan"), &[&now[&5]]).is_some());
         assert!(blocked_by(&plan(8, &["y.rs"], "plan"), &running).is_some());
     }
 

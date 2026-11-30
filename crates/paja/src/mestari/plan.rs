@@ -169,7 +169,8 @@ pub fn overlap(a: &str, b: &str) -> bool {
 
 /// Why `plan` can't run beside the `running` plans: the first one it overlaps, and how. A plan
 /// that failed touches everything. Two high-risk plans that touch different files run at once:
-/// each is reviewed on its own, and the land turn checks each again on the latest main.
+/// each is reviewed on its own, and the land turn re-runs Vasara's checks on each on the latest
+/// main; no reviewer reads the two together.
 pub fn blocked_by(plan: &Plan, running: &[&Plan]) -> Option<(u64, String)> {
     for other in running {
         let why = if plan.source == "failed" {
@@ -330,13 +331,13 @@ fn prompt(item: &WorkItem) -> String {
          checked out at the default branch. Don't change anything and don't plan the work in \
          detail: read only what you need to list the repository-relative paths of the files the \
          change will edit or create. Paja runs items side by side only when their files don't \
-         overlap, so every extra path holds other work back, while a file the change goes on to \
-         edit beyond your list is still kept off other items once it does. List a file only when \
-         the change must edit it to do what the item asks: the files the item names, and the \
-         ones holding the code it changes. Leave out files you only read to understand it, \
-         files that call or are called by that code, shared entry points or registries that \
-         might need a line, and anything that only might change. Name a test or doc file when \
-         the item asks for it or the repository's instructions require one for this kind of \
+         overlap, so every extra path holds other work back, and a missing one lets another \
+         item edit the same file at once. List a file when the change must edit it to do what \
+         the item asks: the files the item names, the ones holding the code it changes, an entry \
+         point or registry it must add to (say a new command or tool registered there), and the \
+         files the repository's instructions require for this kind of change (tests, docs, a \
+         second entry point). Leave out files you only read to understand it, files that call \
+         or are called by that code without needing a change, and anything that only might \
          change. Name files, not directories; name a directory, ending in `/`, only when the \
          change will create files in it whose names you can't know yet. Most items touch 1 to \
          8 files; past 15 you are listing what could change rather than what will. Never more \

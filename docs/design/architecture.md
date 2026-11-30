@@ -332,9 +332,10 @@ after a timed sync, which waits for a free lane. In a plan, the item's `Touches:
 (`source: spec`; the words `and`, `or`, `none` and `nothing` and a sentence's punctuation are skipped, though a bracket
 pair inside a path such as `src/app/(auth)/` stays, and `.` or a path with a `..` part is the whole repository, `./`),
 else a short read-only agent on the `plan` role, in an environment of the default branch under the deny-list hook, lists
-them (`source: plan`). It is told to list only the files the change must edit or create, not ones it reads or that only
-might change, since every extra path holds other work back while a file the change edits beyond the list is still kept
-off other items (below). That environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan
+them (`source: plan`). It is told to list the files the change must edit or create (an entry point it must add to, and
+what the repository's instructions require, included), not ones it only reads or that only might change, since every
+extra path holds other work back. That environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home
+never plan
 in one checkout; one of that name made from another repository stops the plan with the `paja env remove <name>` fix, and
 an older release's `plan-<issue>` of this repository, left by a killed plan, is removed with its branch. A plan holds an
 OS lock for its item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja pool plan` of the item while one runs
@@ -359,14 +360,16 @@ changed admits by the list as it is. Each list that differs from the one it read
 (`repo`, `base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool
 does. Two plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`). Being high risk (a
 path under `.paja/high-risk`, or a directory holding one) doesn't make two plans overlap: two high-risk items that touch
-different files run side by side, since each is reviewed on its own and the land turn runs Vasara's checks on each again
-on the latest main. A running lane also holds the files its change has touched: every path a `run.changed` of its item
-since the lane started names, which a round records once its checks pass. So an item whose plan names a file a lane went
+different files run side by side, since each is reviewed on its own and the land turn re-runs Vasara's checks on each on
+the latest main; no reviewer reads the two together, which is the price of running them at once. A running lane also
+holds the files its change has touched: every path a `run.changed` of its item since the lane started names, and the
+latest one from before it, since a resumed item keeps its branch. A round records `run.changed` once its checks pass, so
+a file the change edits beyond its plan is held from then on, not before. So an item whose plan names a file a lane went
 on to edit waits for that lane (`overlaps #5: src/b.rs`), in the pool and in `paja pool status`, whose lane `paths`
 include those files. A plan that failed (`source: failed`, with its `error`) overlaps everything, so its item runs only
 in an otherwise idle pool, unless it is planned again: after the next timed sync, once per pool run. The pool takes
-items in queue order and admits one
-only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
+items in queue order and admits one only once every item before it has a plan, so a plan that finishes first never puts
+a later item ahead; it skips one
 that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
 `pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's `error`). Each round
 records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as
