@@ -644,7 +644,8 @@ names the session, its input, output and cache tokens so far, `cost_usd` and `do
 `assistant` messages of the session's `stream-json` output, each model reply once at its latest figures; when the
 session ends, one more event holds its result's own totals and, for a session that didn't resume another, its cost
 (Claude Code says what a session cost only in its result, and a resumed one's result counts the earlier rounds too).
-Only an item's run records these (an agent outside a step, such as a planner or a spec draft, records none), and
+Only an item's run records these (an agent outside a step, such as a planner or a spec draft, records none, nor does
+the arbiter, whose spend `run.arbitrated` keeps rather than a `run.round`), and
 they aren't `run.` events, so they stay out of the activity Desk streams. `pool::status` counts, for each lane, the
 latest event of each session recorded after the item's latest `run.round`; that round's own figures replace them once
 it is recorded. A round that stops on an error still records the steps that
