@@ -22,7 +22,7 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   repository.
 - GitGuard also lists git's configuration files and includes from the main checkout, so an include that is active only
   there (`includeIf.onbranch:main`), the files it includes, and the hooks directory and attributes file it sets are
-  watched too.
+  watched too, as are the includes inside an included file whose condition holds nowhere yet.
 - `evals/grep-ignores.py` checks, with real Claude Code, that its `Grep` skips what git ignores and reads
   `RIPGREP_CONFIG_PATH`, which the deny-list hook's Grep skip relies on.
 

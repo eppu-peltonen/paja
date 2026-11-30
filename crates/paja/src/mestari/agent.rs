@@ -1395,6 +1395,48 @@ pub(super) struct GitGuard {
     others_snapshot: Vec<Option<Vec<u8>>>,
 }
 
+/// How deep [`GitGuard`] follows includes inside included files; git stops at 10.
+const MAX_INCLUDE_DEPTH: usize = 10;
+
+/// Every file the `include.path` and `includeIf.*.path` entries of the config file `file` name,
+/// conditions or not, resolved against `file`'s directory as git does. An entry git can't expand
+/// (`~nosuchuser/x`) fails rather than leaving its file unwatched.
+fn includes_in(file: &Path) -> Result<Vec<PathBuf>> {
+    let listed = git_command()
+        .args(["config", "--file"])
+        .arg(file)
+        .args([
+            "--path",
+            "--null",
+            "--get-regexp",
+            r"^include(if\..*)?\.path$",
+        ])
+        .output()
+        .context("running git config to list includes (is git installed?)")?;
+    let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
+    if !listed.status.success() && !none {
+        bail!(
+            "listing the includes in {} failed: {}; fix the include.path or includeIf.*.path \
+             entry it names, then run again",
+            file.display(),
+            String::from_utf8_lossy(&listed.stderr).trim()
+        );
+    }
+    let dir = file.parent().unwrap_or(Path::new("."));
+    Ok(String::from_utf8_lossy(&listed.stdout)
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\n'))
+        .map(|(_, path)| {
+            let path = PathBuf::from(path);
+            if path.is_absolute() {
+                path
+            } else {
+                dir.join(path)
+            }
+        })
+        .collect())
+}
+
 impl GitGuard {
     pub(super) fn new(worktree: &Path) -> Result<GitGuard> {
         let dir = |arg: &str| -> Result<PathBuf> {
@@ -1516,6 +1558,7 @@ impl GitGuard {
         // where that git runs.
         // Exit 1 with nothing on stderr is no include at all; any other failure (an include
         // `--path` can't expand) fails closed rather than watching none of them.
+        let mut included = Vec::new();
         for base in [worktree, main_checkout.as_path()] {
             let listed = git_command()
                 .arg("-C")
@@ -1555,9 +1598,29 @@ impl GitGuard {
                     origin.parent().unwrap_or(base).join(path)
                 };
                 if !guard.files.contains(&path) {
+                    included.push(path.clone());
                     guard.files.push(path);
                 }
             }
+        }
+        // The includes inside an included file, whether or not its condition holds anywhere
+        // now: a branch checked out later can make it hold. As deep as git follows them.
+        let mut depth = 0;
+        while !included.is_empty() && depth < MAX_INCLUDE_DEPTH {
+            depth += 1;
+            let mut next = Vec::new();
+            for file in std::mem::take(&mut included) {
+                if !file.is_file() {
+                    continue;
+                }
+                for path in includes_in(&file)? {
+                    if !guard.files.contains(&path) {
+                        next.push(path.clone());
+                        guard.files.push(path);
+                    }
+                }
+            }
+            included = next;
         }
         // A global attributes file the owner chose, wherever it is. After the includes, so one
         // that names an included configuration file is refused too.
@@ -2179,6 +2242,12 @@ mod tests {
         .unwrap();
         run(&["config", "include.path", "extra/one.inc"]);
         run(&["config", "includeIf.onbranch:nope.path", "three.inc"]);
+        // Inside `three.inc`, whose condition holds nowhere now: `four.inc` beside it.
+        std::fs::write(
+            main.join(".git/three.inc"),
+            "[include]\n\tpath = four.inc\n",
+        )
+        .unwrap();
         // Active only in the main checkout, on its branch, where gh runs git: what it includes
         // in turn is listed only from there.
         let branch = Command::new("git")
@@ -2211,6 +2280,7 @@ mod tests {
             main.join(".git/three.inc"),
             main.join(".git/main.inc"),
             main.join(".git/more.inc"),
+            main.join(".git/four.inc"),
         ] {
             let expected = canonical(&expected);
             assert!(
@@ -2219,6 +2289,37 @@ mod tests {
                 expected.display()
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guard_fails_closed_on_an_include_git_cannot_expand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", tail(&out));
+        };
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q"]);
+        // Inactive, so `git config --list` reads past it; only the path listing must expand it.
+        git(&[
+            "config",
+            "includeIf.onbranch:nope.path",
+            "~no-such-user-for-paja/x.inc",
+        ]);
+        let err = GitGuard::new(&repo)
+            .err()
+            .expect("an include git can't expand");
+        assert!(
+            format!("{err:#}").contains("fix the include.path"),
+            "{err:#}"
+        );
     }
 
     #[test]
