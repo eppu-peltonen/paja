@@ -463,12 +463,12 @@ naming a role this Paja doesn't know is skipped with a warning on stderr, so a r
 file keeps going, and `paja run --check` names each skipped role as a `models` warning, where an unattended runner's
 stderr would not. Posti tells of each skipped role once per repository (one `skipped_role` notice for the roles a pass
 finds new, each quoted and escaped, cut at 64 characters, ten at most and the rest counted), so an unattended runner's
-person hears of it without running `paja run --check`. A notice that was tried counts, delivered or not, and Posti's lock
-for the repository, held from reading the log until the notice is recorded, keeps a pool's lanes starting together from
-each sending it. An unknown effort or a malformed line stops the run with an error naming the line. Each recorded step
-names its `role` and `model`, and the `fallback` it was given; `fell_back: true` marks a step the fallback model spent
-something in (its name, or an alias such as `sonnet`, matches a model in `modelUsage`), so a report can tell when a role
-didn't run only on its model.
+person hears of it without running `paja run --check`. A notice that was tried counts, delivered or not, and Posti's
+lock for the repository, held from reading the log until the notice is recorded, keeps a pool's lanes starting together
+from each sending it. An unknown effort or a malformed line stops the run with an error naming the line. Each recorded
+step names its `role` and `model`, and the `fallback` it was given; `fell_back: true` marks a step the fallback model
+spent something in (its name, or an alias such as `sonnet`, matches a model in `modelUsage`), so a report can tell when
+a role didn't run only on its model.
 
 Every session also gets `--max-turns`, from `max-turns <role> <turns>` lines in the same file (80 for `build` and
 `fix`, 30 for the reviews when a role has no line), so an agent going in circles can't spend the account's usage
@@ -878,10 +878,10 @@ locks, which a new sandbox holds while it starts.
   `PAJA_SBX_PASSED` (the reason and the program; the child's `main` takes it out of its environment, so its agents and
   checks never see it, and `PAJA_SBX` stays as the person set it), so no lane runs on the host after another ran in the
   sandbox. The pool's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
-  run on the host, when a later step finds none on `PATH`, and its run check fails the sandbox check. The probe can't tell
-  whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk passes
-  its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the progress
-  line) and in its Check (the run check's sandbox check), and a failing check stops it starting a run.
+  run on the host, when a later step finds none on `PATH`, and its run check fails the sandbox check. The probe can't
+  tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk
+  passes its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the
+  progress line) and in its Check (the run check's sandbox check), and a failing check stops it starting a run.
 - **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If a sandbox was
   chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
   start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
@@ -1087,9 +1087,9 @@ person's text stays in the window across refreshes and errors. Desk's Tauri perm
 `https://github.com/` links, nothing else.
 
 Desk also starts and stops runs (`desk/src/runs.rs`). It lists every repository with a work item or a `work.checkout`,
-adds one by syncing in a checkout folder the person names, and shows `mestari::ready::check` for it. A run is the installed
-`paja` as a child process (`paja run --once --yes` or `paja run --every <check-every>`, the setting's minutes, 5 by
-default, with `--stop-on-stdin`) in the repository's
+adds one by syncing in a checkout folder the person names, and shows `mestari::ready::check` for it. A run is the
+installed `paja` as a child process (`paja run --once --yes` or `paja run --every <check-every>`, the setting's minutes,
+5 by default, with `--stop-on-stdin`) in the repository's
 checkout, so it is the CLI's run with its own lock and hook. "Stop after this step" and "Stop now" write `stop` and
 `stop now` to its stdin; after "Stop now" Desk ends a `paja` still going 15 seconds later, with every process it started
 (`platform::kill_with_descendants`: `taskkill /T` on Windows; on Unix it freezes the tree top down with `SIGSTOP`, found

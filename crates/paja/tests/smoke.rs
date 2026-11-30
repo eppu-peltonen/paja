@@ -14722,6 +14722,20 @@ fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
             .contains("was on PATH earlier"),
         "{check}"
     );
+    // `doctor`, the tool's old name, answers with the same checks.
+    let (_, old) = mcp.call("doctor", serde_json::json!({}));
+    let names = |report: &Value| -> Vec<(String, String, String)> {
+        report["checks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{report}"))
+            .iter()
+            .map(|c| {
+                let field = |k: &str| c[k].to_string();
+                (field("part"), field("name"), field("status"))
+            })
+            .collect()
+    };
+    assert_eq!(names(&old), names(&report), "{old}");
     mcp.finish();
 }
 

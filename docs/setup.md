@@ -302,8 +302,8 @@ The Claude Code plugin in `plugin/` starts `paja mcp`, so Paja's core shows up a
 shows what was detected and the files, and links the pull request), `/paja:check` (check that a run can start, part by
 part, and explain each failure with its fix), `/paja:status` (what is queued, active or waiting on you), `/paja:answer`
 (answer a question Paja asked on an issue and queue the item again) and `/paja:spec` (turn the conversation into an
-issue with the work label, shown to you to approve first). With `paja` installed on `PATH` as above, install the plugin with one command, the same on
-Windows, Linux and macOS:
+issue with the work label, shown to you to approve first). With `paja` installed on `PATH` as above, install the plugin
+with one command, the same on Windows, Linux and macOS:
 
 ```sh
 claude plugin install paja --marketplace eppu-peltonen/paja

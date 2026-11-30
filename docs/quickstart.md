@@ -52,8 +52,8 @@ paja run --check
 
 `claude` asks you to sign in the first time; quit it once you are in. `paja run --check` starts nothing: it checks
 Git, `gh`, `claude`, the deny-list hook and, inside a repository, its labels and `.paja` files, each under the part of
-Paja it is for. Every problem comes with its fix. Outside a
-repository the repository checks fail, which is expected until step 3.
+Paja it is for. Every problem comes with its fix. Outside a repository the repository checks fail, which is expected
+until step 3.
 
 ## 3. Set up the project
 
