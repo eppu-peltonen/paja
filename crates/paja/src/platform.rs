@@ -204,8 +204,8 @@ pub fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
 /// A command that runs `script` with a POSIX shell. On Windows that is Git for Windows' `sh`,
 /// which Claude Code on Windows needs anyway, so checks and agents' commands share one shell.
 pub fn shell(script: &str) -> Result<Command> {
-    let mut cmd = Command::new(posix_shell()?);
-    for_caller(&mut cmd).args(["-c", script]);
+    let mut cmd = command(posix_shell()?);
+    cmd.args(["-c", script]);
     Ok(cmd)
 }
 
@@ -214,8 +214,8 @@ pub fn shell(script: &str) -> Result<Command> {
 /// self-test reads the command exactly as Claude Code will; otherwise [`posix_shell`].
 pub fn hook_shell(script: &str) -> Result<Command> {
     let program = hook_shell_from(std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH"))?;
-    let mut cmd = Command::new(program);
-    for_caller(&mut cmd).args(["-c", script]);
+    let mut cmd = command(program);
+    cmd.args(["-c", script]);
     Ok(cmd)
 }
 
@@ -704,6 +704,17 @@ fn caller_group_flags(windowed: bool) -> u32 {
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// A command for `program`, made the way every program the core starts is: without a console
+/// window of its own when the caller is windowed ([`set_windowed`]), as Paja Desk is. Desk runs
+/// the core in its own process, so a console program started with a bare `Command::new` opens
+/// a console window on Windows; a test keeps `Command::new` out of the rest of the core.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(clippy::disallowed_methods)] // The one place the core makes a command.
+    let mut cmd = Command::new(program);
+    for_caller(&mut cmd);
+    cmd
+}
+
 /// Start `cmd` without a console window of its own when the caller is windowed
 /// ([`set_windowed`]); otherwise leave it as it is. For a command that keeps the caller's
 /// process group; call it before [`own_process_group`], whose flags replace these.
@@ -901,7 +912,7 @@ pub(crate) fn kill_tree(child: &mut std::process::Child) {
     }
     #[cfg(windows)]
     {
-        let _ = no_console(&mut Command::new("taskkill"))
+        let _ = no_console(&mut command("taskkill"))
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -960,7 +971,7 @@ pub fn kill_with_descendants(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
         // From a windowed program such as Paja Desk, without a console window of its own.
-        let mut cmd = Command::new("taskkill");
+        let mut cmd = command("taskkill");
         let _ = no_console(&mut cmd)
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(std::process::Stdio::null())
@@ -976,7 +987,7 @@ pub fn kill_with_descendants(child: &mut std::process::Child) {
 /// within a few seconds, so a hung `ps` never leaves the tree frozen.
 #[cfg(unix)]
 fn children_of(parents: &[u32]) -> Vec<u32> {
-    let mut ps = Command::new("ps");
+    let mut ps = command("ps");
     ps.args(["-A", "-o", "pid=", "-o", "ppid="]);
     let Ok(out) = output_within(
         own_process_group(&mut ps),
@@ -1009,13 +1020,13 @@ pub fn desktop_notification(title: &str, text: &str) -> Command {
             $x.Item(1).AppendChild($t.CreateTextNode($env:PAJA_TOAST_TEXT)) | Out-Null; \
             $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($t))";
-        let mut cmd = Command::new("powershell.exe");
+        let mut cmd = command("powershell.exe");
         cmd.args(["-NoProfile", "-NonInteractive", "-Command", TOAST])
             .env("PAJA_TOAST_TITLE", title)
             .env("PAJA_TOAST_TEXT", text);
         cmd
     } else if cfg!(target_os = "macos") {
-        let mut cmd = Command::new("osascript");
+        let mut cmd = command("osascript");
         cmd.args([
             "-e",
             "on run argv",
@@ -1028,7 +1039,7 @@ pub fn desktop_notification(title: &str, text: &str) -> Command {
         ]);
         cmd
     } else {
-        let mut cmd = Command::new("notify-send");
+        let mut cmd = command("notify-send");
         cmd.args(["--app-name=Paja", "--", title, text]);
         cmd
     }

@@ -1,3 +1,6 @@
+// Tests start programs directly; the CLI makes them with `platform::command` (clippy.toml).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 

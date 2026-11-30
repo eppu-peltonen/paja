@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -3160,7 +3159,7 @@ fn gh_output_within(
     limit: Option<std::time::Duration>,
 ) -> Result<std::process::Output> {
     let gh = gh_program();
-    let mut cmd = Command::new(&gh);
+    let mut cmd = crate::platform::command(&gh);
     crate::platform::own_process_group(cmd.env("GH_PROMPT_DISABLED", "1"))
         .current_dir(ok.path())
         .args(args);

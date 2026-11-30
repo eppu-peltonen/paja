@@ -306,7 +306,7 @@ fn local_notifier(
     if chosen == "desktop" {
         return Some(desktop());
     }
-    let mut cmd = std::process::Command::new(chosen);
+    let mut cmd = crate::platform::command(chosen);
     cmd.args([&notice.title, &notice.text]);
     Some(("PAJA_NOTIFIER", cmd))
 }
@@ -394,7 +394,7 @@ fn port_ok(port: &str) -> bool {
 /// and most Linux systems have.
 fn push(url: &str, notice: &Notice) -> Result<(), String> {
     let body = format!("{}\n{}", notice.title, notice.text);
-    let mut cmd = std::process::Command::new("curl");
+    let mut cmd = crate::platform::command("curl");
     // Plain http is only ever this machine: never through a proxy, where it would cross the
     // network in clear text.
     if url.starts_with("http://") {

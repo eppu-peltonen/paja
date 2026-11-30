@@ -64,7 +64,9 @@ the real repository, to the smoke tests.
   machine (usage limits, how often a kept-running Paja checks for work, notifications), kept as `settings.set` events.
 - `crates/paja/src/mcp.rs`: `paja mcp`, the same core functions as MCP tools over stdio.
 - `crates/paja/src/platform.rs`: what differs between Windows and Unix. Paja runs natively on both; keep
-  `std::os::unix`, `/`-only paths and `sh` assumptions out of the other modules' non-test code.
+  `std::os::unix`, `/`-only paths and `sh` assumptions out of the other modules' non-test code. Every program the
+  core or Desk starts is made with `platform::command`, which keeps Paja Desk from opening a console window for each
+  one on Windows; `clippy.toml` bans a bare `Command::new` outside tests.
 - `crates/paja/src/main.rs`: the `paja` CLI. Library code lives in the modules, not here.
 - `desk/`: Paja Desk, a Tauri 2 app (`paja-desk`) that calls the core in-process; `desk/ui/` is plain HTML, CSS and
   JavaScript. Not a default workspace member: build and test it with `-p paja-desk` (on Linux it needs WebKitGTK's
