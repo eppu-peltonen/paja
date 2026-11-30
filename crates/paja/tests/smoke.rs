@@ -763,6 +763,7 @@ fn the_mcp_server_serves_the_same_core() {
         "run_check",
         "doctor",
         "tamper_checked",
+        "pool_check_usage",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
@@ -15399,14 +15400,46 @@ fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early
     );
     let (paused, _) = f.run_with_stderr();
     assert_eq!(paused["outcome"], "paused", "{paused}");
+    // Refused at Claude Code's own limit with no reset time ahead: an error, never "allows
+    // work", and the pause holds.
+    let refused = json!({"is_error": true, "api_error_status": 429, "result": "limit",
+        "rate_limit_info": {"status": "rejected", "unifiedWindows": {
+            "seven_day": {"utilization": 0.5, "resetsAt": reset_secs}}}});
+    std::fs::write(f.tmp.path().join("usage-check.json"), refused.to_string()).unwrap();
+    let (ok, err) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    assert!(!ok, "{err}");
+    assert!(
+        err["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("gave no reset time"),
+        "{err}"
+    );
+    let (paused, _) = f.run_with_stderr();
+    assert_eq!(paused["outcome"], "paused", "{paused}");
     // Reset early: 1% used. The check releases the pause and the next run builds.
     usage_check_reply(&f, 0.01, reset_secs);
     let (ok, check) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
     assert!(ok, "{check}");
     assert!(check["hold"].is_null(), "{check}");
     let checks = events_of(&f, "usage.checked");
-    assert_eq!(checks.len(), 2, "{checks:?}");
-    assert_eq!(checks[1]["data"]["held"], false, "{checks:?}");
+    assert_eq!(checks.len(), 3, "{checks:?}");
+    assert_eq!(checks[2]["data"]["held"], false, "{checks:?}");
+    // The MCP tool gives the same JSON.
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, by_mcp) = mcp.call("pool_check_usage", json!({}));
+    assert!(ok, "{by_mcp}");
+    for key in ["status", "windows", "hold", "cost_usd"] {
+        assert_eq!(by_mcp[key], check[key], "{key}");
+    }
     // The session had no tools, one turn and the cheapest model.
     let asked = std::fs::read_to_string(f.tmp.path().join("usage-checks.log")).unwrap();
     for arg in [
@@ -15428,8 +15461,15 @@ fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early
 fn a_paused_pool_checks_the_window_again_and_goes_on_after_an_early_reset() {
     let f = pool_factory(false);
     let reset = epoch_secs_in(5 * 24 * 3600) * 1000;
-    // The 97% reading is an hour old, so the paused pool checks at once.
+    // An hour ago a build read 97%, and the next was held: the pool starts paused, and its
+    // reading is old enough to check at once.
     append_event(&f, |seq| weekly_round(seq, 97.0, reset, 60 * 60 * 1000));
+    append_event(&f, |seq| {
+        json!({"v": 1, "seq": seq, "ts_ms": epoch_secs_in(0) * 1000 - 60 * 60 * 1000,
+            "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 2,
+            "verdict": "usage_limit", "detail": "held", "steps": [], "resets_at": reset,
+            "window_hold": true, "window_why": "the weekly usage window is 97% used"}})
+    });
     usage_check_reply(&f, 0.01, reset / 1000);
     let pool = start_pool(&f, "1");
     wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
@@ -15794,7 +15834,19 @@ fn a_pool_starts_no_lane_or_planner_until_the_usage_window_resets() {
     assert!(reports.is_empty(), "{reports:?}");
     assert_eq!(events_of(&f, "pool.admitted").len(), admitted);
     assert!(events_of(&f, "pool.planning").is_empty());
-    assert_eq!(f.claude_calls().len(), calls, "no agent started");
+    // No agent started; only the paused pool's usage check asked Claude Code, which reported no
+    // window here, so it released nothing.
+    let agents = f
+        .claude_calls()
+        .into_iter()
+        .filter(|call| !call.contains("Reply with the single word OK."))
+        .count();
+    assert_eq!(agents, calls, "no agent started");
+    let checks = events_of(&f, "usage.checked");
+    assert!(
+        checks.iter().all(|c| c["data"]["error"].is_string()),
+        "{checks:?}"
+    );
     // The pause line says what holds it.
     let said = std::fs::read_to_string(dir.join("pool.err")).unwrap_or_default();
     assert!(

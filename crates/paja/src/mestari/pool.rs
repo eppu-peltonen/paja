@@ -180,6 +180,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         held_back: BTreeSet::new(),
         retry_failed_to: 0,
         retried: BTreeSet::new(),
+        checking: None,
+        check_started: None,
     };
     pool.read_high_risk();
     let outcome = pool.run();
@@ -233,6 +235,10 @@ struct Pool<'a> {
     /// The items planned again that way: once each per pool run, so a plan that keeps failing
     /// doesn't start a planner every sync.
     retried: BTreeSet<u64>,
+    /// The usage check running on its own thread, if one is.
+    checking: Option<std::thread::JoinHandle<Result<super::UsageCheck>>>,
+    /// When the latest usage check started.
+    check_started: Option<Instant>,
 }
 
 impl Pool<'_> {
@@ -312,10 +318,11 @@ impl Pool<'_> {
                 // Only a session tells Paja how much of the window is used, and a window can be
                 // reset early: while paused, check it now and then, so the pool goes on as soon as
                 // the window allows.
+                self.reap_usage_check();
                 if paused.is_some()
                     && super::usage::usage_check_due(&events, crate::events::now_ms())
                 {
-                    self.check_usage();
+                    self.start_usage_check();
                 }
                 if free > 0 && paused.is_none() {
                     let timed = last_sync.elapsed() >= every;
@@ -668,25 +675,37 @@ impl Pool<'_> {
         Ok(())
     }
 
-    /// Check the usage window with one tiny session ([`super::check_usage`]), by the shares
-    /// a lane's run would judge by, and say what it found. A failed check is recorded, so the
-    /// next waits its turn.
-    fn check_usage(&mut self) {
+    /// Start a usage check ([`check_usage_on`]) on a thread of its own, so the pool's ticks
+    /// (lanes, stops, Ctrl-C) go on while it runs, unless one is running or started in the last
+    /// minute (a backstop for a check that couldn't even be recorded).
+    fn start_usage_check(&mut self) {
+        let recent = self
+            .check_started
+            .is_some_and(|at| at.elapsed() < USAGE_CHECK_RETRY);
+        if self.checking.is_some() || recent {
+            return;
+        }
         progress("checking the usage window, which may have been reset early");
-        let shares = match super::shares_on(self.home, self.name, self.repo, &self.base) {
-            Ok(shares) => shares,
-            Err(err) => {
-                // Recorded, so the next check waits its turn instead of failing every tick.
-                let data = json!({ "error": format!("{err:#}") });
-                if let Err(err) = record(self.home, super::EV_USAGE_CHECKED, data) {
-                    self.say_error(&err);
-                }
-                self.say_error(&err.context("reading the usage limits to check the window by"));
-                return;
-            }
+        self.check_started = Some(Instant::now());
+        let (home, repo) = (self.home.clone(), self.repo.to_path_buf());
+        let (name, base) = (self.name.to_string(), self.base.clone());
+        self.checking = Some(std::thread::spawn(move || {
+            check_usage_on(&home, &name, &repo, &base)
+        }));
+    }
+
+    /// Say what a usage check that ended found.
+    fn reap_usage_check(&mut self) {
+        if !self.checking.as_ref().is_some_and(|c| c.is_finished()) {
+            return;
+        }
+        let Some(checking) = self.checking.take() else {
+            return;
         };
-        // A failed check records its error itself.
-        match super::check_usage(self.home, shares) {
+        let found = checking
+            .join()
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("the usage check's thread panicked")));
+        match found {
             Ok(check) => match check.hold {
                 Some(hold) => progress(&format!(
                     "the usage window still holds new work: {}",
@@ -694,7 +713,11 @@ impl Pool<'_> {
                 )),
                 None => progress("the usage window allows work again; starting the queue"),
             },
-            Err(err) => self.say_error(&err.context("checking the usage window")),
+            // Recorded in the log with its error; not the pool's error, which would stop
+            // nothing: the pause holds and the next check waits its turn.
+            Err(err) => progress(&format!(
+                "checking the usage window failed, so the pause holds: {err:#}"
+            )),
         }
     }
 
@@ -1452,7 +1475,31 @@ pub fn check_usage_now(home: &Home, repo: &Path) -> Result<super::UsageCheck> {
     let base = super::fetch_tip(&repo, &branch).with_context(|| {
         format!("fetching origin/{branch}; check the network and that `origin` is the GitHub repository")
     })?;
-    let shares = super::shares_on(home, &name, &repo, &base)?;
+    check_usage_on(home, &name, &repo, &base)
+}
+
+/// The shortest time between two usage checks a pool starts, whatever the log says.
+const USAGE_CHECK_RETRY: Duration = Duration::from_secs(60);
+
+/// [`super::check_usage`] for `repo` (named `name`, its default branch's tip at `base`): by the
+/// shares its runs judge by, and where its agents run, in the sandbox they use when there is
+/// one (which has its own sign-in). A failure before the check (the limits, the sandbox) is
+/// recorded too, so a paused pool's next check waits its turn.
+fn check_usage_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<super::UsageCheck> {
+    let ready = super::shares_on(home, name, repo, base)
+        .and_then(|shares| Ok((shares, super::agent::start_sandbox(home, repo, base)?)));
+    let (shares, sandbox) = match ready {
+        Ok(ready) => ready,
+        Err(err) => {
+            record(
+                home,
+                super::EV_USAGE_CHECKED,
+                json!({ "error": format!("{err:#}") }),
+            )?;
+            return Err(err);
+        }
+    };
+    let _sandbox = crate::sandbox::enter(sandbox);
     super::check_usage(home, shares)
 }
 

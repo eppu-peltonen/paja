@@ -282,7 +282,8 @@ fn window_steps(events: &[crate::events::Event]) -> impl Iterator<Item = (u64, S
     events.iter().flat_map(|e| {
         let steps: Vec<&Value> = match e.kind.as_str() {
             EV_ROUND => e.data["steps"].as_array().into_iter().flatten().collect(),
-            EV_USAGE_CHECKED => vec![&e.data["step"]],
+            // A failed check's step (a refusal without a reset time) is no reading.
+            EV_USAGE_CHECKED if e.data["error"].is_null() => vec![&e.data["step"]],
             _ => Vec::new(),
         };
         steps
@@ -303,7 +304,7 @@ pub const EV_USAGE_CHECKED: &str = "usage.checked";
 /// reset early, and only a session tells Paja so.
 pub const USAGE_CHECK_EVERY_MS: u64 = 30 * 60 * 1000;
 
-/// What a usage check found, as `paja usage check` prints it.
+/// What a usage check found, as `paja pool check-usage` prints it.
 #[derive(Debug, Clone, Serialize)]
 pub struct UsageCheck {
     /// When it was made, in milliseconds since the epoch.
@@ -323,9 +324,11 @@ pub struct UsageCheck {
 /// [`agent::usage_check_result`]), judged by `shares`, and record it as `usage.checked`. A
 /// check that finds no window over its share releases the holds recorded before it, so a
 /// window reset early (or a share raised) lets work go on before the recorded reset time. A
-/// check that fails is recorded with its error, and releases nothing.
+/// check that fails is recorded with its error, and releases nothing; so is one Claude Code
+/// refused at its own limit without a reset time ahead, which holds but can't say until when.
+/// It runs in the sandbox this thread uses, if any (see [`agent::usage_check_result`]).
 pub fn check_usage(home: &Home, shares: WindowShares) -> Result<UsageCheck> {
-    let result = match agent::usage_check_result() {
+    let result = match agent::usage_check_result(&home.envs_dir()) {
         Ok(result) => result,
         Err(err) => {
             record_check(home, json!({ "error": format!("{err:#}") }))?;
@@ -342,7 +345,8 @@ pub fn check_usage(home: &Home, shares: WindowShares) -> Result<UsageCheck> {
     if !step.reports_window() {
         let err = anyhow!(
             "Claude Code's result reported no usage window, so Paja can't tell how much is \
-             used; run `{} update`",
+             used; run `{} update`. Signed in with an API key or through a cloud provider \
+             there is no window, and nothing is ever paused on one",
             agent::claude_program()
         );
         record_check(
@@ -360,6 +364,19 @@ pub fn check_usage(home: &Home, shares: WindowShares) -> Result<UsageCheck> {
         data: json!({ "step": step }),
     };
     let hold = window_nearly_used(std::slice::from_ref(&probe), now, shares);
+    // Refused at Claude Code's own limit (which needn't be one of the windows it names) is
+    // never "allows work", even when no reset time ahead makes it a hold.
+    let refused = step.window_status.as_deref() == Some("rejected")
+        || result["api_error_status"].as_u64() == Some(429);
+    if hold.is_none() && refused {
+        let err = anyhow!(
+            "Claude Code refused the usage check at its usage limit and gave no reset time \
+             ahead, so the usage pause stays; Paja checks again in {} minutes",
+            USAGE_CHECK_EVERY_MS / 60_000
+        );
+        record_check(home, json!({ "error": format!("{err:#}"), "step": step }))?;
+        return Err(err);
+    }
     let mut data = json!({ "step": step, "held": hold.is_some() });
     if let Some(hold) = &hold {
         data["resets_at"] = json!(hold.resets_at);

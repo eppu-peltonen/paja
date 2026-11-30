@@ -50,8 +50,8 @@ pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
 pub use progress::progress;
 use progress::*;
 pub use usage::{
-    check_usage, shares_on, ModelUsage, StepUsage, UsageCheck, WindowHold, WindowShares,
-    EV_USAGE_CHECKED,
+    check_usage, cleared_at as usage_cleared_at, shares_on, ModelUsage, StepUsage, UsageCheck,
+    WindowHold, WindowShares, EV_USAGE_CHECKED,
 };
 
 /// Most build rounds before a run escalates instead of trying again.
@@ -710,7 +710,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     {
         progress(&format!(
             "nothing was started until a usage window resets: {why}. `paja run` can run again \
-             at {}",
+             at {} (`paja pool check-usage` checks the window now, in case it was reset early)",
             format_utc(resets_at)
         ));
         return Ok(RunReport::Paused { resets_at, why });
@@ -828,7 +828,8 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 .any(|i| wanted(i.number));
             if ready {
                 progress(&format!(
-                    "{why}, so no new item was started; `paja run` can run again at {}",
+                    "{why}, so no new item was started; `paja run` can run again at {} (`paja pool \
+                     check-usage` checks the window now, in case it was reset early)",
                     format_utc(resets_at)
                 ));
                 return Ok(RunReport::Paused { resets_at, why });

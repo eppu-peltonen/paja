@@ -826,10 +826,18 @@ fn run(cli: &Cli) -> Result<()> {
                     // first, so a change landing during the read below is still seen.
                     let log_size = || home.events().size();
                     let mut size_seen = log_size();
+                    // A usage check that found the window allows work (`paja pool check-usage`)
+                    // ends it too.
+                    let releases = |events: &[paja::events::Event]| {
+                        (
+                            paja::settings::limits_changed_at(events),
+                            mestari::usage_cleared_at(events),
+                        )
+                    };
                     let limits_seen = reset.map(|_| {
                         home.events()
                             .read_all()
-                            .map(|events| paja::settings::limits_changed_at(&events))
+                            .map(|events| releases(&events))
                             .unwrap_or_default()
                     });
                     let mut ticks = 0u32;
@@ -864,12 +872,14 @@ fn run(cli: &Cli) -> Result<()> {
                             let now = home
                                 .events()
                                 .read_all()
-                                .map(|events| paja::settings::limits_changed_at(&events))
+                                .map(|events| releases(&events))
                                 .unwrap_or(seen);
                             if now != seen {
-                                mestari::progress(
-                                    "a usage limit changed in the settings; checking again now",
-                                );
+                                mestari::progress(if now.0 != seen.0 {
+                                    "a usage limit changed in the settings; checking again now"
+                                } else {
+                                    "a usage check found the window allows work; checking again now"
+                                });
                                 break;
                             }
                         }
