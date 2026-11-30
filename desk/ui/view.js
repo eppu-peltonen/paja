@@ -473,6 +473,13 @@ function askedFor(body) {
   return words || null;
 }
 
+// The notice New work leaves once an issue is filed: "Filed <title>", linking to the issue's
+// url. The title is the form's, on one line and cut short; the url stands in when it is empty.
+function filedNotice(title, url) {
+  const name = short(firstLine(title)) || url;
+  return { text: `Filed ${name}`, url };
+}
+
 // The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
 // reset time as the person's clock shows it. Empty while nothing holds the pool back.
 function pauseLine(paused, now, at) {
@@ -506,7 +513,7 @@ const exported = {
   MAX_LANES, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
-  askedFor,
+  askedFor, filedNotice,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

@@ -15858,7 +15858,8 @@ fn a_pool_reuses_an_earlier_plan_and_plans_an_edited_item_again() {
 }
 
 /// Plans made before main listed their files in `.paja/high-risk` are judged by the list main
-/// has when the pool runs: the two items, high risk now, share one lane.
+/// has when the pool runs, and two high-risk items that touch different files still run side by
+/// side.
 #[cfg(unix)]
 #[test]
 fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
@@ -15876,25 +15877,9 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     }
     f.on_main(".paja/high-risk", "Alpha.txt\nBeta.txt\n");
     let pool = start_pool(&f, "2");
-    wait_until(&f, "Alpha and Gamma building", || {
-        holding(&f, "Alpha") && holding(&f, "Gamma")
+    wait_until(&f, "Alpha and Beta building side by side", || {
+        holding(&f, "Alpha") && holding(&f, "Beta")
     });
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(!holding(&f, "Beta"), "two high-risk items ran at once");
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
-    assert!(ok, "{status}");
-    let beta = status["waiting"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|w| w["number"] == 6)
-        .unwrap_or_else(|| panic!("{status}"))
-        .clone();
-    // Status judges the plans by the list the pool recorded reading, as the pool does.
-    assert_eq!(
-        beta["why"], "overlaps #5: both touch high-risk paths",
-        "{status}"
-    );
     let read = events_of(&f, "pool.high_risk");
     assert_eq!(read.len(), 1, "{read:?}");
     assert_eq!(
@@ -15902,10 +15887,10 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
         serde_json::json!(["Alpha.txt", "Beta.txt"])
     );
     release(&f, "Alpha");
-    wait_until(&f, "Beta starting once Alpha is done", || {
-        holding(&f, "Beta")
-    });
     release(&f, "Beta");
+    wait_until(&f, "Gamma starting in a freed lane", || {
+        holding(&f, "Gamma")
+    });
     release(&f, "Gamma");
     wait_until(&f, "all three landing", || landed(&f) == 3);
     assert_eq!(stop_pool(&f, pool).len(), 3);
@@ -15927,35 +15912,123 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     assert_eq!(planning, [7]);
 }
 
-/// main's `.paja/high-risk` changing while lanes run is read at the pool's next sync: a running
-/// lane whose file became high risk keeps a newly high-risk item out, and the next one runs.
+/// main's `.paja/high-risk` changing while lanes run is read at the pool's next sync, so an item
+/// admitted after it is recorded as high risk by the new list.
 #[cfg(unix)]
 #[test]
-fn a_pool_judges_its_running_lanes_by_the_high_risk_list_after_a_sync() {
-    let f = pool_factory(true);
+fn a_pool_reads_the_high_risk_list_again_after_a_sync() {
+    let f = pool_factory(false);
     let pool = start_pool(&f, "2");
     wait_until(&f, "Alpha and Beta building", || {
         holding(&f, "Alpha") && holding(&f, "Beta")
     });
-    // Alpha's lane was admitted as low risk; now its file and Gamma's are high risk.
-    f.on_main(".paja/high-risk", "Alpha.txt\nGamma.txt\n");
-    release(&f, "Beta");
-    wait_until(&f, "Delta taking Beta's lane", || holding(&f, "Delta"));
-    std::thread::sleep(std::time::Duration::from_millis(1500));
-    assert!(!holding(&f, "Gamma"), "Gamma ran beside high-risk Alpha");
-    release(&f, "Alpha");
-    wait_until(&f, "Gamma starting once Alpha is done", || {
-        holding(&f, "Gamma")
+    // Gamma is planned ahead before the list changes, so its plan says low risk.
+    wait_until(&f, "Gamma planned ahead", || {
+        events_of(&f, "pool.planned")
+            .iter()
+            .any(|e| e["data"]["number"] == 7 && e["data"]["high_risk"] == false)
     });
+    f.on_main(".paja/high-risk", "Gamma.txt\n");
+    release(&f, "Beta");
+    wait_until(&f, "Gamma taking Beta's lane", || holding(&f, "Gamma"));
+    release(&f, "Alpha");
     release(&f, "Gamma");
-    release(&f, "Delta");
-    wait_until(&f, "all four landing", || landed(&f) == 4);
-    assert_eq!(stop_pool(&f, pool).len(), 4);
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
     let gamma = events_of(&f, "pool.admitted")
         .into_iter()
         .find(|e| e["data"]["number"] == 7)
         .unwrap();
     assert_eq!(gamma["data"]["high_risk"], true, "{gamma}");
+    let read = events_of(&f, "pool.high_risk");
+    assert_eq!(
+        read.last().map(|e| e["data"]["paths"].clone()),
+        Some(serde_json::json!(["Gamma.txt"])),
+        "{read:?}"
+    );
+}
+
+/// A running lane holds the files its checked rounds have touched, not only the ones its plan
+/// named: an item whose plan names a file the lane went on to edit waits for that lane, even with
+/// a lane free.
+#[cfg(unix)]
+#[test]
+fn a_pool_keeps_an_item_off_a_file_a_running_lane_edited_beyond_its_plan() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    // #6 is titled so that its plan names `extra.txt`.
+    let issues = serde_json::json!([
+        {"number": 5, "title": "Alpha feature", "body": "Please.", "url": "https://example.com/5"},
+        {"number": 6, "title": "extra feature", "body": "Please.", "url": "https://example.com/6"},
+    ]);
+    std::fs::write(dir.join("issues.json"), issues.to_string()).unwrap();
+    std::fs::write(dir.join("titles"), "Alpha\nextra").unwrap();
+    std::fs::write(dir.join("own-files"), "").unwrap();
+    release(&f, "Alpha");
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", "5"], &vars);
+    assert!(ok, "{plan}");
+    assert_eq!(plan["paths"], serde_json::json!(["Alpha.txt"]), "{plan}");
+    // #6's plan waits until Alpha's change has gone past its plan: its first round also edits
+    // extra.txt, and it is sent back for a second round, which waits.
+    std::fs::write(dir.join("plan-hold"), "").unwrap();
+    std::fs::write(dir.join("verdict.txt"), "changes").unwrap();
+    std::fs::write(dir.join("then-land"), "").unwrap();
+    std::fs::write(
+        dir.join("build-extra.sh"),
+        format!(
+            "echo extra > extra.txt && git add extra.txt && : > {}\n",
+            dir.join("slow").display()
+        ),
+    )
+    .unwrap();
+    let pool = start_pool(&f, "2");
+    wait_until(&f, "Alpha's second round waiting", || {
+        dir.join("slowing").exists()
+    });
+    let changed = events_of(&f, "run.changed");
+    assert_eq!(
+        changed[0]["data"]["paths"],
+        serde_json::json!(["Alpha.txt", "extra.txt"]),
+        "{changed:?}"
+    );
+    std::fs::remove_file(dir.join("plan-hold")).unwrap();
+    let planned = || {
+        events_of(&f, "pool.planned")
+            .iter()
+            .any(|e| e["data"]["number"] == 6)
+    };
+    wait_until(&f, "#6 planned", planned);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let admitted = || {
+        events_of(&f, "pool.admitted")
+            .iter()
+            .any(|e| e["data"]["number"] == 6)
+    };
+    assert!(!admitted(), "#6 ran beside Alpha's edit of extra.txt");
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    let waiting = status["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["number"] == 6)
+        .unwrap_or_else(|| panic!("{status}"))
+        .clone();
+    assert_eq!(waiting["why"], "overlaps #5: extra.txt", "{status}");
+    assert_eq!(
+        status["lanes"][0]["paths"],
+        serde_json::json!(["Alpha.txt", "extra.txt"]),
+        "{status}"
+    );
+    std::fs::remove_file(dir.join("slow")).unwrap();
+    wait_until(&f, "both landing", || landed(&f) == 2);
+    assert_eq!(stop_pool(&f, pool).len(), 2);
 }
 
 #[cfg(unix)]

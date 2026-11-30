@@ -168,15 +168,15 @@ pub fn overlap(a: &str, b: &str) -> bool {
 }
 
 /// Why `plan` can't run beside the `running` plans: the first one it overlaps, and how. A plan
-/// that failed touches everything, and two high-risk plans never run at once.
+/// that failed touches everything. Two high-risk plans that touch different files run at once:
+/// each is reviewed on its own, and the land turn re-runs Vasara's checks on each on the latest
+/// main; no reviewer reads the two together.
 pub fn blocked_by(plan: &Plan, running: &[&Plan]) -> Option<(u64, String)> {
     for other in running {
         let why = if plan.source == "failed" {
             Some("its files are unknown".to_string())
         } else if other.source == "failed" {
             Some(format!("#{}'s files are unknown", other.number))
-        } else if plan.high_risk && other.high_risk {
-            Some("both touch high-risk paths".to_string())
         } else {
             plan.paths.iter().find_map(|a| {
                 other.paths.iter().find(|b| overlap(a, b)).map(|b| {
@@ -330,9 +330,18 @@ fn prompt(item: &WorkItem) -> String {
         "PAJA-PLAN. You are Paja's planner. Below is a work item for this repository, which is \
          checked out at the default branch. Don't change anything and don't plan the work in \
          detail: read only what you need to list the repository-relative paths of the files the \
-         change will most likely create or edit, tests and docs included. Name a directory, \
-         ending in `/`, only when the change could touch many files in it. Keep it short: a \
-         handful of paths, at most {MAX_PATHS}.\n\nWork item #{}: {}\n\n{}",
+         change will edit or create. Paja runs items side by side only when their files don't \
+         overlap, so every extra path holds other work back, and a missing one lets another \
+         item edit the same file at once. List a file when the change must edit it to do what \
+         the item asks: the files the item names, the ones holding the code it changes, an entry \
+         point or registry it must add to (say a new command or tool registered there), and the \
+         files the repository's instructions require for this kind of change (tests, docs, a \
+         second entry point). Leave out files you only read to understand it, files that call \
+         or are called by that code without needing a change, and anything that only might \
+         change. Name files, not directories; name a directory, ending in `/`, only when the \
+         change will create files in it whose names you can't know yet. Most items touch 1 to \
+         8 files; past 15 you are listing what could change rather than what will. Never more \
+         than {MAX_PATHS}.\n\nWork item #{}: {}\n\n{}",
         item.number, item.title, item.body
     )
 }
@@ -550,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_waits_for_an_overlapping_failed_or_second_high_risk_one() {
+    fn a_plan_waits_for_an_overlapping_or_failed_one_and_not_for_other_high_risk_files() {
         let plan = |number, paths: &[&str], source: &str, high_risk| Plan {
             repo: "acme/app".into(),
             number,
@@ -582,10 +591,8 @@ mod tests {
             plan(9, &["x"], "spec", true),
             plan(10, &["y"], "spec", true),
         );
-        assert_eq!(
-            blocked_by(&h2, &[&h1]),
-            Some((9, "both touch high-risk paths".into()))
-        );
-        assert_eq!(blocked_by(&h2, &[&c]), None);
+        assert_eq!(blocked_by(&h2, &[&h1]), None);
+        let h3 = plan(11, &["x"], "plan", true);
+        assert_eq!(blocked_by(&h3, &[&h1]), Some((9, "x".into())));
     }
 }
