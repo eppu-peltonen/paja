@@ -99,11 +99,21 @@ byId("error").addEventListener("click", () => {
   paintError();
 });
 
-// A message in the panel that stays until dismissed, whatever the queue does meanwhile.
+// A message in the panel that stays until dismissed, whatever the queue does meanwhile. With a
+// `url`, the text is a link that opens in the browser.
 const NOTICES = 20;
-function notice(text) {
+function notice(text, url) {
   const close = el("button", { type: "button", className: "quiet" }, "Dismiss");
-  const entry = el("li", {}, [el("span", {}, text), close]);
+  let shown = el("span", {}, text);
+  if (url) {
+    const link = el("a", { href: url }, text);
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      openUrl(url);
+    });
+    shown = el("span", {}, link);
+  }
+  const entry = el("li", {}, [shown, close]);
   close.addEventListener("click", () => entry.remove());
   const list = byId("notices");
   list.append(entry);
@@ -988,16 +998,16 @@ byId("file-send").addEventListener("click", async () => {
     showFiling("edit");
     return;
   }
+  // Filed: the dialog closes on an empty form, and a notice names the issue and links to it.
+  const filedAs = V.filedNotice(byId("file-title").value, filed.url);
   result.className = "";
-  const link = el("a", { href: filed.url }, filed.url);
-  link.addEventListener("click", (event) => {
-    event.preventDefault();
-    openUrl(filed.url);
-  });
-  result.replaceChildren("Filed ", link);
+  result.replaceChildren();
+  result.hidden = true;
   byId("file-title").value = "";
   byId("file-body").value = "";
   showFiling("edit");
+  byId("filing").close();
+  notice(filedAs.text, filedAs.url);
 });
 
 // Repositories and the runs Desk starts in them.
