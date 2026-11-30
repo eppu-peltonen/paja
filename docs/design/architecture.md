@@ -509,6 +509,15 @@ which releases it (see [Settings](#settings)); a hold with `window_rejected` (or
 hours of the step is judged on the session share even when it is a weekly window near its reset; such a hold lasts at
 most those five hours.
 
+A pass that finds a window used up to its share before it claims anything records nothing (no round), so a pool's
+lane that ends `paused` can't be told apart from a free queue by the log alone. The pool therefore copies the pass's
+`resets_at` and `why` onto that lane's `pool.lane` done event (`outcome: "paused"`), and starts no lane or planner
+while the repository's latest finished lane is such a pause and its reset is ahead, just as for a recorded hold. A
+later change of the `session-limit` or `weekly-limit` setting releases it, and so does a later lane of the repository
+that ended otherwise. `paja pool status` (and MCP's `pool_status`) carries the pause as `paused: {until_ms, why}`,
+null while nothing holds the pool back, and its queued items wait with "paused until a usage window resets at …";
+Paja Desk shows the pool as paused and the line under its bar says until when and why.
+
 **Usage limit.** When any agent step (a fresh or resumed build, either reviewer) fails on the usage window
 (`api_error_status` 429), nothing needs deciding: the window only has to reset. Mestari records the step's spend from
 the failed result and the round with the verdict `usage_limit`, adding `resets_at` (milliseconds since the epoch) when
