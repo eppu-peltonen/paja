@@ -694,10 +694,11 @@ whole line, with the sandbox's wrapping, under 30,000 characters, as Windows ref
 `--append-system-prompt-file` (a print-mode flag, which every agent's `-p` session is) instead, so it is still system
 prompt: a file Paja creates new for each session in the worktree's git directory, which the sandbox mounts too and the
 change never holds, and removes when the session ends. Code in the sandbox, or a program an agent ran on the host, could
-write there, so a file that changed or was replaced during the session makes its work untrusted, a reviewer's verdict
-included: it is discarded as when the hook never ran. The `paja init` agent is the exception: the repository it sets up
-isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never system-prompt instructions.
-The bounds are passed in rather than read from the tool call, because the reported `cwd` moves when the agent runs `cd`.
+write there, so a file that differs from what Paja wrote when the session ends makes its work untrusted, a reviewer's
+verdict included: it is discarded as when the hook never ran. The `paja init` agent is the exception: the repository it
+sets up isn't one Paja works in yet, so its `CLAUDE.md` is data the agent reads and judges, never system-prompt
+instructions. The bounds are passed in rather than read from the tool call, because the reported `cwd` moves when the
+agent runs `cd`.
 
 The hook adds to Claude Code's auto mode (always on, see Permissions below); it never replaces it. Auto mode is the
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only

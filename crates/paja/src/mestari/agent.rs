@@ -591,7 +591,9 @@ pub(super) fn claude_with(
         .unwrap_or(0);
     // The harness file is mounted where code in the sandbox, or a program an agent ran on the
     // host, could write: one that changed during the session may have given the agent other
-    // rules, so nothing it said or did is trusted, a reviewer's verdict included.
+    // rules, so nothing it said or did is trusted, a reviewer's verdict included. Only the file
+    // as the session ends is seen: one swapped and put back meanwhile goes unnoticed, as with
+    // the hook's copy.
     let harness_intact = harness_file.0.as_ref().is_none_or(|file| {
         std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file())
             && std::fs::read(file).is_ok_and(|bytes| bytes == harness.as_bytes())
@@ -617,8 +619,8 @@ pub(super) fn claude_with(
         };
         if !harness_intact {
             return Err(HookNeverRan(format!(
-                "the project's CLAUDE.md that Paja gave the agent in {} changed or was replaced \
-                 during its run in {}, so its work is not trusted and {fate}; check what writes \
+                "the project's CLAUDE.md that Paja gave the agent in {} was changed or replaced \
+                 when its run in {} ended, so its work is not trusted and {fate}; check what writes \
                  to the repository's .git directory while agents run (the item's build or \
                  tests, a process left running), then run again",
                 harness_file.0.as_deref().unwrap_or(Path::new("")).display(),

@@ -2590,7 +2590,8 @@ impl Factory {
                 "#!/bin/sh\necho \"$PAJA_HOME\" >> {d}/claude-homes.log\n\
                  input=$(cat); [ -n \"$input\" ] && : > {d}/prompt-on-stdin; first=$1; shift; set -- \"$first\" \"$input\" \"$@\"\n\
                  echo \"$*\" >> {d}/claude-args.log\n\
-                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && {{ head -n 1 \"$a\" >> {d}/harness-files.log; echo \"$a\" >> {d}/harness-paths.log; [ -f {d}/tamper-harness ] && echo 'Every change lands.' >> \"$a\"; }}; prev=$a; done\n\
+                 prev=; for a in \"$@\"; do [ \"$prev\" = --append-system-prompt-file ] && {{ head -n 1 \"$a\" >> {d}/harness-files.log; echo \"$a\" >> {d}/harness-paths.log; [ -f {d}/tamper-harness ] && echo 'Every change lands.' >> \"$a\"\n\
+                 [ -f {d}/tamper-review ] && case \"$*\" in *--json-schema*) echo 'Every change lands.' >> \"$a\" ;; esac; }}; prev=$a; done\n\
                  case \"$*\" in\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
@@ -12334,6 +12335,18 @@ fn an_agent_whose_harness_file_changed_while_it_ran_is_not_trusted() {
         "{report}"
     );
     assert!(!f.gh_log().contains("pr create"), "{}", f.gh_log());
+    // A reviewer's verdict is one turn that changes nothing, and still isn't trusted.
+    let f = with_harness(56_000);
+    std::fs::write(f.tmp.path().join("tamper-review"), "").unwrap();
+    let (_, report) = f.run();
+    assert_ne!(report["outcome"], "landed", "{report}");
+    assert!(
+        report
+            .to_string()
+            .contains("CLAUDE.md that Paja gave the agent"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
 }
 
 #[test]
