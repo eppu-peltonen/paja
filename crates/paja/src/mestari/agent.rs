@@ -2255,15 +2255,17 @@ mod tests {
             tmp.path().join("owner-hooks"),
             tmp.path().join("owner-attrs"),
         );
-        std::fs::write(
-            main.join(".git/onlymain"),
-            format!(
-                "[core]\n\thooksPath = {}\n\tattributesFile = {}\n",
-                hooks.display(),
-                attrs.display()
-            ),
-        )
-        .unwrap();
+        // Written by git, which quotes a Windows path's backslashes.
+        let onlymain = main.join(".git/onlymain");
+        for (key, value) in [("core.hooksPath", &hooks), ("core.attributesFile", &attrs)] {
+            run(&[
+                "config",
+                "-f",
+                onlymain.to_str().unwrap(),
+                key,
+                value.to_str().unwrap(),
+            ]);
+        }
         run(&[
             "config",
             &format!("includeIf.onbranch:{branch}.path"),
