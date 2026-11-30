@@ -15002,12 +15002,12 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
         .filter_map(|e| e["seq"].as_u64())
         .max()
         .unwrap_or(0);
-    let seven = epoch_secs_in(5 * 24 * 3600) * 1000;
+    let reset = epoch_secs_in(5 * 24 * 3600) * 1000;
     let round = json!({"v": 1, "seq": last + 1, "ts_ms": epoch_secs_in(0) * 1000,
         "kind": "run.round", "data": {"repo": "elsewhere/other", "number": 99, "round": 1,
         "verdict": "landed", "detail": "", "steps": [{"step": "build",
             "window_status": "allowed", "window_used_percent": 97.0,
-            "window_resets_at": seven}]}});
+            "window_resets_at": reset}]}});
     std::fs::create_dir_all(&f.home).unwrap();
     std::fs::write(&log, format!("{text}{round}\n")).unwrap();
     let pool = start_pool(&f, "1");
@@ -15019,7 +15019,7 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     };
     wait_until(&f, "a lane paused", || !paused().is_empty());
     let done = &paused()[0]["data"];
-    assert_eq!(done["resets_at"], seven, "{done}");
+    assert_eq!(done["resets_at"], reset, "{done}");
     assert!(
         done["why"]
             .as_str()
@@ -15033,7 +15033,7 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     assert!(!holding(&f, "Alpha"));
     let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
     assert!(ok, "{status}");
-    assert_eq!(status["paused"]["until_ms"], seven, "{status}");
+    assert_eq!(status["paused"]["until_ms"], reset, "{status}");
     assert!(
         status["paused"]["why"]
             .as_str()

@@ -1401,7 +1401,8 @@ pub struct PoolPause {
 /// Why `repo`'s pool starts nothing now, and until when: a usage limit a round stopped on (see
 /// [`super::usage_pause_why`]), or a lane's run that found a window used up to its share and so
 /// started nothing. The lane's hold lasts until its window resets, unless a later lane of the
-/// repository ended otherwise or the person changed the session or weekly limit since.
+/// repository ended otherwise or the person changed the session or weekly limit since that lane
+/// started. Like a recorded hold, it holds back an item left active too.
 pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, String)> {
     if let Some(pause) = super::usage_pause_why(events, now_ms) {
         return Some(pause);
@@ -1411,7 +1412,24 @@ pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, Stri
         .iter()
         .rev()
         .find(|e| e.kind == EV_POOL_LANE && e.data["repo"] == repo && e.data["stage"] == "done")?;
-    if last.data["outcome"] != "paused" || changed.is_some_and(|seq| seq > last.seq) {
+    if last.data["outcome"] != "paused" {
+        return None;
+    }
+    // The lane's run read the settings once it started, so a change since its `starting` event
+    // may not be the one it judged by: that change releases the hold too.
+    let started = events
+        .iter()
+        .rev()
+        .filter(|e| e.seq < last.seq)
+        .find(|e| {
+            e.kind == EV_POOL_LANE
+                && e.data["repo"] == repo
+                && e.data["lane"] == last.data["lane"]
+                && e.data["number"] == last.data["number"]
+                && e.data["stage"] == "starting"
+        })
+        .map_or(last.seq, |e| e.seq);
+    if changed.is_some_and(|seq| seq > started) {
         return None;
     }
     let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
@@ -2093,7 +2111,7 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
             status.held
         ));
     }
-    if let Some(pause) = &status.paused {
+    if let Some(pause) = status.paused.as_ref().filter(|_| status.state == "running") {
         out.push(format!(
             "paused until {}: {}",
             super::format_utc(pause.until_ms),
@@ -2890,8 +2908,18 @@ mod tests {
             json!({"key": "weekly-limit", "value": 99}),
         ));
         assert_eq!(pause_why(&events, "acme/app", 50_000), None);
+        // So does a change made while the lane's run was starting, before it ended paused.
+        events.truncate(2);
+        events.push(event(
+            3,
+            crate::settings::EV_SET,
+            json!({"key": "weekly-limit", "value": 99}),
+        ));
+        events.push(paused(4, "acme/app"));
+        assert_eq!(pause_why(&events, "acme/app", 50_000), None);
         // A lane that ends otherwise later releases it too.
-        events.truncate(3);
+        events.truncate(2);
+        events.push(paused(3, "acme/app"));
         let mut landed = record_lane_data("acme/app", 1, 6, "done", None);
         landed["outcome"] = json!("landed");
         events.push(event(5, EV_POOL_LANE, landed));

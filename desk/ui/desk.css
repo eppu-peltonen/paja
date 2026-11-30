@@ -80,6 +80,14 @@ pre { white-space: pre-wrap; margin: 4px 0; }
   max-height: 4.5em;
   overflow: auto;
 }
+/* A state the person should know of but that isn't an error, such as a usage-window pause. */
+.notice {
+  flex: none;
+  margin: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--label);
+  color: var(--label);
+}
 .warning {
   flex: none;
   margin: 0;
