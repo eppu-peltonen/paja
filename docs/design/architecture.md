@@ -814,8 +814,8 @@ so are the owner's `core.hooksPath` and `core.attributesFile`, which such an inc
 against the directory of the file that names it, as git reads it, and so are the includes inside an included file, ten
 deep as git follows them, whether or not their condition holds now, since a branch checked out later can make it hold.
 An include, `core.hooksPath` or `core.attributesFile` entry git can't expand (`~nosuchuser/x`) stops the run rather than
-going unwatched, as git itself would refuse it. An attributes file
-(`core.attributesFile`) that is a configuration file the guard watches is refused, since ordinary git work writes
+going unwatched, as git itself would refuse it, and so does a repository whose path has a line break. An attributes
+file (`core.attributesFile`) that is a configuration file the guard watches is refused, since ordinary git work writes
 `branch.*` entries there. A file reached by two spellings is watched under both, since a symlink between them could be
 swapped for a file later. The guardrail's limit stays: code that runs as the owner can still change things none of these
 checks look at, and only the sandbox closes that. Reviewers run the hook with `--read-only`: no file edits, no `cargo

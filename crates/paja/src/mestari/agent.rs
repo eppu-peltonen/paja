@@ -1474,7 +1474,14 @@ struct OwnerConfig {
 /// all; any other failure (a value `--path` can't expand, which git itself would refuse too)
 /// fails closed rather than watching none of them.
 fn owner_config(base: &Path) -> Result<OwnerConfig> {
-    let listed = Command::new("git")
+    // Not `git_command()`, whose `-c` overrides would show up here, but run the same way:
+    // in its own process group, so Ctrl-C stops the run between steps rather than failing
+    // this git, and never prompting.
+    let mut cmd = Command::new("git");
+    crate::platform::own_process_group(&mut cmd);
+    let listed = cmd
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
         .arg("-C")
         .arg(base)
         .args([
@@ -1913,6 +1920,7 @@ mod tests {
         run(&["config", "user.email", "x@example.com"]);
         run(&["config", "--add", "core.hooksPath", "one"]);
         run(&["config", "--add", "core.hooksPath", "two"]);
+        run(&["config", "core.attributesFile", "attrs"]);
         run(&["config", "include.path", "extra.cfg"]);
         // An email with no `=` at all is unset, as `git config user.email` reads it.
         let config = dir.path().join(".git/config");
@@ -1931,7 +1939,7 @@ mod tests {
 
         let owner = owner_config(dir.path()).unwrap();
         assert_eq!(owner.hooks_path.as_deref(), Some("two"));
-        assert_eq!(owner.attributes_file, None);
+        assert_eq!(owner.attributes_file.as_deref(), Some("attrs"));
         assert_eq!(owner.includes.len(), 1, "{:?}", owner.includes);
         assert_eq!(owner.includes[0].1, "extra.cfg");
         assert!(
@@ -2440,6 +2448,36 @@ mod tests {
             format!("{err:#}").contains("fix the include.path"),
             "{err:#}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guard_fails_closed_on_a_hooks_path_or_attributes_file_git_cannot_expand() {
+        for key in ["core.hooksPath", "core.attributesFile"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let repo = tmp.path().join("repo");
+            std::fs::create_dir_all(&repo).unwrap();
+            for args in [
+                &["init", "-q"][..],
+                &["config", key, "~no-such-user-for-paja/x"][..],
+            ] {
+                let out = Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(args)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "git {args:?}: {}", tail(&out));
+            }
+            let err = GitGuard::new(&repo)
+                .err()
+                .unwrap_or_else(|| panic!("a {key} git can't expand"));
+            // git itself refuses it, so the guard fails on its first git there.
+            assert!(
+                format!("{err:#}").contains("~no-such-user-for-paja/x"),
+                "{key}: {err:#}"
+            );
+        }
     }
 
     #[cfg(unix)]
