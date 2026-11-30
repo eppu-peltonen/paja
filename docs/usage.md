@@ -78,3 +78,7 @@ paja --json usage             # the same as JSON
 
 Per item you get the rounds, the steps by role and model, tokens, turns, wall time and outcome. Steps whose usage
 couldn't be read are counted as unknown, never as zero.
+
+`paja usage` counts finished rounds. While a round runs, `paja pool status` and Paja Desk's lanes and `Spend:` also
+count what its agents spent so far, updated every 30 seconds: the tokens as they come, and each agent's cost once it
+finishes, so the cost shows a `+` until then.

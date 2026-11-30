@@ -416,3 +416,11 @@ test("a busy button is disabled and says so until its call comes back, then is a
   assert.equal(button.textContent, "File issue");
   assert.equal(await v.busy(button, "Filing…", async () => 7), 7, "a failed call leaves the button usable");
 });
+
+test("a cost still growing shows a plus and says why", () => {
+  assert.equal(v.spend(0.5, 1200), "$0.50+");
+  assert.equal(v.spend(0.5, 0), "$0.50");
+  assert.equal(v.spend(undefined, undefined), "$0.00");
+  assert.match(v.spendTitle(1200), /running agent/);
+  assert.equal(v.spendTitle(0), "");
+});

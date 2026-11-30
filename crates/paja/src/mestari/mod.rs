@@ -50,8 +50,8 @@ pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
 pub use progress::progress;
 use progress::*;
 pub use usage::{
-    check_usage, cleared_at as usage_cleared_at, shares_on, ModelUsage, StepUsage, UsageCheck,
-    WindowHold, WindowShares, EV_USAGE_CHECKED,
+    check_usage, cleared_at as usage_cleared_at, live_spend, shares_on, LiveSpend, ModelUsage,
+    StepUsage, UsageCheck, WindowHold, WindowShares, EV_USAGE_CHECKED, EV_USAGE_LIVE,
 };
 
 /// Most build rounds before a run escalates instead of trying again.
@@ -1230,6 +1230,8 @@ fn run_item(
         commands,
         target,
     } = config;
+    // What this item's agents spend is recorded as they run.
+    let _live = live_scope();
     let (env, kept) = environment(home, repo, base, item)?;
     // The default branch the change is judged against: it moves forward when the branch is
     // brought up to date with it.
@@ -2725,6 +2727,13 @@ fn record_step(
     reviewers: Option<u32>,
 ) -> Result<()> {
     let model = models.and_then(|m| m.chosen(role)).map(|c| c.model.clone());
+    live_step((role != "arbiter").then(|| LiveStep {
+        repo: item.repo.clone(),
+        number: item.number,
+        round,
+        role: role.to_string(),
+        reviewer,
+    }));
     record(
         home,
         EV_STEP,
