@@ -901,7 +901,7 @@ function repoRow(repo) {
       const result = await call().catch((err) => ({ error: String(err) }));
       button.disabled = false;
       if (result && result.error) repoNotes.set(repo.repo, `error: ${result.error}`);
-      else if (result && result.checks) repoNotes.set(repo.repo, doctorText(result));
+      else if (result && result.checks) repoNotes.set(repo.repo, checkText(result));
       else repoNotes.delete(repo.repo);
       refresh().catch(showError);
     });
@@ -915,7 +915,7 @@ function repoRow(repo) {
     act("Run one item", () => invoke("run_start", { repo: repo.repo, every: false }));
     act("Keep running", () => invoke("run_start", { repo: repo.repo, every: true }));
   }
-  if (repo.checkout) act("Check", () => invoke("repo_doctor", { repo: repo.repo }), true);
+  if (repo.checkout) act("Check", () => invoke("repo_check", { repo: repo.repo }), true);
   const children = [
     el("div", { className: "row" }, [el("strong", {}, repo.repo), el("span", { className: "muted" }, repo.checkout ?? "checkout unknown: add it below")]),
     ...(repo.checkout_error ? [el("div", { className: "muted" }, "not confirmed with gh: " + repo.checkout_error)] : []),
@@ -928,8 +928,8 @@ function repoRow(repo) {
   return el("li", {}, children);
 }
 
-function doctorText(report) {
-  const lines = report.checks.map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`);
+function checkText(report) {
+  const lines = report.checks.map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${(c.part ?? "").padEnd(7)} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`);
   lines.unshift(report.ok ? "Ready to run." : "A check failed; runs won't start until it is fixed.");
   return lines.join("\n");
 }

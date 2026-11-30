@@ -47,8 +47,8 @@ repository's `window <percent>` and `window weekly <percent>` lines in `.paja/mo
 Code's warning alone holds nothing back, since it comes well before a weekly window is full; a `rejected` status (the
 limit itself) holds until its reset. A changed `window` line applies from the next hold; one already recorded lasts
 until its window resets. Changing a limit in **Settings** releases a hold Paja made, and the next build is judged by the
-new limit; Claude Code's own limit still holds until its reset. `paja doctor` warns when none of the latest five steps
-reported a window.
+new limit; Claude Code's own limit still holds until its reset. `paja run --check` warns when none of the latest five
+steps reported a window.
 
 ## Watching spend
 

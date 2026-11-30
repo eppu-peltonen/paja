@@ -35,7 +35,7 @@ flowchart TB
 | **Ahjo** (environments) | An isolated environment per chunk: git worktree, ports, database, services, seed data. Each one sandboxed and failing closed (no run if the sandbox can't start, hooks block when they fail), with a GitHub token that reaches only the repository being worked on | git worktrees, Docker Compose |
 | **Jono** (queue and scheduler) | Work items with dependencies (`Depends on #N`); lease each chunk to one worker; pick the next one with plain rules; enforce a diff-size budget per chunk; pace work to the account's usage limits | GitHub issues with the work label (`.paja/labels`, `paja` in this repository), event log |
 | **Kaava** (specs and harness) | Versioned specs with acceptance criteria and a risk tier; held-out scenarios the builder never sees; an eval suite of real chunks that tests the harness itself; the domain harness and canon rules, the `CLAUDE.md` and skills each environment reads from the project's default branch rather than from outside the repository | Markdown in the repo |
-| **Mestari** (orchestrator) | Run workflow graphs: spec, plan, build, verify, review, land, post-land verify. Fix loops are capped at three rounds, after which the builder rethinks the approach instead of patching. Planner, builder, reviewer and evaluator are separate roles. A learn step after landing drafts harness rules from failures | YAML graphs; `claude -p` subprocesses |
+| **Mestari** (orchestrator) | Run workflow graphs: spec, plan, build, verify, review, land, post-land verify. Fix loops are capped at three rounds, after which the builder rethinks the approach instead of patching. Planner, builder, reviewer and evaluator are separate roles. A learn step after landing drafts harness rules from failures. Before a run, `paja run --check` asks every part whether the run can start (Jono's `gh` and work label, Ahjo's git, checkout, environments and sandbox, Mestari's `claude`, hook, usage window and models, Vasara's checks and CI, Paja's home folder), each check tagged with its part and carrying its fix | YAML graphs; `claude -p` subprocesses |
 | **Vasara** (verifier) | Load rules and scenarios from the default branch, never from the branch under review; boot the environment and run deterministic and end-to-end checks; an independent, skeptical evaluator agent grades the running app against the acceptance criteria and held-out scenarios; after landing, re-run on `main` and revert on failure | The app's own test commands, Playwright |
 | **Posti** (inbox) | Collect every agent question and escalation; send one digest, each item with options and a recommendation; mirror status to the issue | Issue comments, event log |
 | Interface | One set of core functions exposed three ways, all reading from the event log | CLI (`paja ... --json`), MCP server (official Rust MCP SDK), HTTP API |
@@ -390,8 +390,8 @@ It gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paj
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
 `max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out). It only reads, and checks
-nothing: `paja doctor` and `paja run` do. Without a default branch every file is a default, unless the checkout has an
-origin remote, which is an error that says what to fetch.
+nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the checkout has
+an origin remote, which is an error that says what to fetch.
 
 Then, for at most five rounds:
 
@@ -460,15 +460,15 @@ what files on the default branch back up; it also runs from a checkout that is n
 and, when given, `--effort`; a role with no line passes neither and runs on the account's default. A `fallback <model>`
 line adds `--fallback-model` (left out where it is the role's own model), so a busy model doesn't fail the round. A line
 naming a role this Paja doesn't know is skipped with a warning on stderr, so a runner whose binary is older than main's
-file keeps going, and `paja doctor` names each skipped role as a `models` warning, where an unattended runner's stderr
-would not. Posti tells of each skipped role once per repository (one `skipped_role` notice for the roles a pass finds
-new, each quoted and escaped, cut at 64 characters, ten at most and the rest counted), so an unattended runner's person
-hears of it without running doctor. A notice that was tried counts, delivered or not, and Posti's lock for the
-repository, held from reading the log until the notice is recorded, keeps a pool's lanes starting together from each
-sending it. An unknown effort or a malformed line stops the run with an error naming the line. Each recorded step names
-its `role` and `model`, and the `fallback` it was given; `fell_back: true` marks a step the fallback model spent
-something in (its name, or an alias such as `sonnet`, matches a model in `modelUsage`), so a report can tell when a role
-didn't run only on its model.
+file keeps going, and `paja run --check` names each skipped role as a `models` warning, where an unattended runner's
+stderr would not. Posti tells of each skipped role once per repository (one `skipped_role` notice for the roles a pass
+finds new, each quoted and escaped, cut at 64 characters, ten at most and the rest counted), so an unattended runner's
+person hears of it without running `paja run --check`. A notice that was tried counts, delivered or not, and Posti's
+lock for the repository, held from reading the log until the notice is recorded, keeps a pool's lanes starting together
+from each sending it. An unknown effort or a malformed line stops the run with an error naming the line. Each recorded
+step names its `role` and `model`, and the `fallback` it was given; `fell_back: true` marks a step the fallback model
+spent something in (its name, or an alias such as `sonnet`, matches a model in `modelUsage`), so a report can tell when
+a role didn't run only on its model.
 
 Every session also gets `--max-turns`, from `max-turns <role> <turns>` lines in the same file (80 for `build` and
 `fix`, 30 for the reviews when a role has no line), so an agent going in circles can't spend the account's usage
@@ -486,8 +486,8 @@ binding limit's `status` and `resetsAt` (`rateLimitType`) and each window's `uti
 `window_resets_at` (the fullest window's share and reset, or while the status is a warning or rejected the binding
 window's, until the binding limit resets), and `windows`, each named window's `used_percent` and `resets_at` (a
 top-level `utilization` counts as one window named by `rateLimitType`). All are absent for a Claude Code that reports
-nothing, and `paja doctor` warns when none of the latest five steps has them. Before a `build` or `fix` session, and
-before a new item is claimed, Mestari reads the latest recorded state. It holds the step back when the status is
+nothing, and `paja run --check` warns when none of the latest five steps has them. Before a `build` or `fix` session,
+and before a new item is claimed, Mestari reads the latest recorded state. It holds the step back when the status is
 `rejected` (the limit is hit) and its reset is still ahead, or when a window that hasn't reset is used at least its
 share: the session share (the `session-limit` setting, else `window <percent>` in `.paja/models`, default 90) for
 `five_hour`, the weekly share (`weekly-limit`, else `window weekly <percent>`, default 95) for a `seven_day` window, and
@@ -529,8 +529,8 @@ it reports `paused` with `resets_at` and says on stderr when it can run again, a
 instead of polling the queue; `paja run --workers` likewise starts no lane and no planner until then. When no reset time
 is known the next run may try again, but a second stop in a row without one parks the item with a question to wait until
 the window resets, so a broken sign-in or account can't loop. The parked item keeps its environment, so the builder's
-uncommitted edits survive the question; nothing removes it when the issue is closed instead of answered, so `paja
-doctor` warns of an environment whose item is closed and names the command that frees it. A 401 or 403 stays an error
+uncommitted edits survive the question; nothing removes it when the issue is closed instead of answered, so `paja run
+--check` warns of an environment whose item is closed and names the command that frees it. A 401 or 403 stays an error
 that parks the item and asks the person to sign in again.
 
 Before Vasara's checks in every round, Mestari fetches the default branch and merges it into the environment's branch
@@ -637,7 +637,7 @@ the pushed review branch or make a local `main`. When `gh` can't say (it fails, 
 usable branch) it is `origin/HEAD`, else `origin/main`, else `main`, and an `origin/HEAD` that isn't a symbolic ref, or
 points outside `refs/remotes/origin/` or at one of Paja's own `paja/` branches, is refused with the fix,
 `git remote set-head origin -a`. A name from `gh` is reused for five minutes per repository, so a `work sync` asks once,
-and its failure to say for 30 seconds. `paja doctor` finds the branch the same way, and warns when it skipped an
+and its failure to say for 30 seconds. `paja run --check` finds the branch the same way, and warns when it skipped an
 `origin/HEAD` it wouldn't trust.
 
 Each attempt appends `notify.sent` or `notify.failed` (`repo`, `number`, `kind`: `escalated`, `left_findings`,
@@ -752,8 +752,8 @@ recommended; Paja uses it whenever `sbx` is installed.
   with a protected, owner-only ACL in one step (no window where the parent's applies), and the factory's hook
   directory is created that way or, if it exists, checked before every run to be owned by this user and closed to
   everyone else. Keep `PAJA_HOME` under the user profile (the default), so nobody else can rename the hook directory
-  away. `paja doctor` (and Paja Desk's Start, which runs it) checks the home itself less strictly: owned by this user
-  and open to no account but this user, SYSTEM, Administrators and CREATOR OWNER (which stands for whoever creates
+  away. `paja run --check` (and Paja Desk's Start, which runs it) checks the home itself less strictly: owned by this
+  user and open to no account but this user, SYSTEM, Administrators and CREATOR OWNER (which stands for whoever creates
   something in it), set on it or inherited, as a folder in the profile is. SYSTEM and Administrators can take any
   folder anyway. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for hooks on Windows, and Git Bash
   read them the same way. Agent prompts reach `claude` on stdin, because a review prompt holds the diff and Windows
@@ -872,16 +872,16 @@ locks, which a new sandbox holds while it starts.
   `PATH` (`sbx.exe` on Windows): found, it is used exactly as if `PAJA_SBX` named it (`detected`), after a probe (`sbx
   version`, then `sbx ls`, which needs the Docker engine, about 10 seconds in all, each in its own process group so a
   stuck daemon is killed with its children); not found, the host (`not_found`). The first progress line of the step says
-  which and why, `paja doctor` reports the same, and `run.started` records it as `backend` (`sandbox` or `host`) and
-  `backend_why` (`detected`, `set`, `off`, `not_found`), as the step chose, so the log shows which runs ran on the host.
-  A pool chooses once, before its first lane, and passes the choice to every lane and planner it starts, in
+  which and why, `paja run --check` reports the same, and `run.started` records it as `backend` (`sandbox` or `host`)
+  and `backend_why` (`detected`, `set`, `off`, `not_found`), as the step chose, so the log shows which runs ran on the
+  host. A pool chooses once, before its first lane, and passes the choice to every lane and planner it starts, in
   `PAJA_SBX_PASSED` (the reason and the program; the child's `main` takes it out of its environment, so its agents and
   checks never see it, and `PAJA_SBX` stays as the person set it), so no lane runs on the host after another ran in the
   sandbox. The pool's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
-  run on the host, when a later step finds none on `PATH`, and its doctor fails the sandbox check. The probe can't tell
-  whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk passes
-  its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the progress
-  line) and in its Check (the doctor's sandbox check), and a failing check stops it starting a run.
+  run on the host, when a later step finds none on `PATH`, and its run check fails the sandbox check. The probe can't
+  tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk
+  passes its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the
+  progress line) and in its Check (the run check's sandbox check), and a failing check stops it starting a run.
 - **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If a sandbox was
   chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
   start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
@@ -1087,21 +1087,21 @@ person's text stays in the window across refreshes and errors. Desk's Tauri perm
 `https://github.com/` links, nothing else.
 
 Desk also starts and stops runs (`desk/src/runs.rs`). It lists every repository with a work item or a `work.checkout`,
-adds one by syncing in a checkout folder the person names, and shows `doctor::run_checks` for it. A run is the installed
-`paja` as a child process (`paja run --once --yes` or `paja run --every <check-every>`, the setting's minutes, 5 by
-default, with `--stop-on-stdin`) in the repository's
+adds one by syncing in a checkout folder the person names, and shows `mestari::ready::check` for it. A run is the
+installed `paja` as a child process (`paja run --once --yes` or `paja run --every <check-every>`, the setting's minutes,
+5 by default, with `--stop-on-stdin`) in the repository's
 checkout, so it is the CLI's run with its own lock and hook. "Stop after this step" and "Stop now" write `stop` and
 `stop now` to its stdin; after "Stop now" Desk ends a `paja` still going 15 seconds later, with every process it started
 (`platform::kill_with_descendants`: `taskkill /T` on Windows; on Unix it freezes the tree top down with `SIGSTOP`, found
 with `ps`, and then kills it bottom up; a process already reparented away is out of reach), since a run's agents and
 checks are in process groups of their own. The run's output goes to `desk/<owner>@<name>.log` in the home, not to a
 pipe, so a run left going when Desk closes still has somewhere to write; Desk shows its end. Desk refuses to start a run
-while `paja doctor` has a failing check, while its own run of the repository is going, while the repository's run marker
-is held (a `paja run` started from a terminal, even one sleeping between items of `--every` or still starting, which
-holds no item's run lock), or while any active item's run lock is held, probing the item locks under the home lock as
-the run view does. Closing the window while Desk's runs are going asks whether to stop them or leave them running; stopping sends each `stop now` and waits
-for them to end before Desk exits, ending a `paja` still going after the same 15 seconds the same way, so none is left
-stuck. The log file holds output only, never state.
+while `paja run --check` has a failing check, while its own run of the repository is going, while the repository's run
+marker is held (a `paja run` started from a terminal, even one sleeping between items of `--every` or still starting,
+which holds no item's run lock), or while any active item's run lock is held, probing the item locks under the home lock
+as the run view does. Closing the window while Desk's runs are going asks whether to stop them or leave them running;
+stopping sends each `stop now` and waits for them to end before Desk exits, ending a `paja` still going after the same
+15 seconds the same way, so none is left stuck. The log file holds output only, never state.
 
 The lanes, panel and activity are the repository's pool, read from `pool::status` (lanes with their item, stage, step,
 round, reviewers' verdicts, time in step and on the lane, spend and admitted files; the lane landing and the merging

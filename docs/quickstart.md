@@ -47,12 +47,13 @@ paja --version
 ```sh
 gh auth login
 claude
-paja doctor
+paja run --check
 ```
 
-`claude` asks you to sign in the first time; quit it once you are in. `paja doctor` checks Git, `gh`, `claude`, the
-deny-list hook and, inside a repository, its labels and `.paja` files. Every problem comes with its fix. Outside a
-repository the repository checks fail, which is expected until step 3.
+`claude` asks you to sign in the first time; quit it once you are in. `paja run --check` starts nothing: it checks
+Git, `gh`, `claude`, the deny-list hook and, inside a repository, its labels and `.paja` files, each under the part of
+Paja it is for. Every problem comes with its fix. Outside a repository the repository checks fail, which is expected
+until step 3.
 
 ## 3. Set up the project
 
@@ -96,7 +97,7 @@ Either way the repository gets these files:
 | `.paja/ci` | `none` when the repository has no CI, so Paja lands on its checks and reviewers alone |
 | `CLAUDE.md` | What agents need to know to work in the repository, with a "Working with Paja" section |
 
-Run `paja doctor` again in the checkout; every check should now be ok.
+Run `paja run --check` again in the checkout; every check should now be ok.
 
 ## 4. Write the first issue
 

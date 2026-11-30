@@ -27,6 +27,7 @@ pub mod live;
 pub mod plan;
 pub mod pool;
 mod progress;
+pub mod ready;
 mod triage;
 mod usage;
 
@@ -235,7 +236,7 @@ pub struct Models {
     /// `window weekly <percent>`: the same for a weekly (seven-day) window.
     pub window_weekly: Option<u32>,
     /// The roles of the lines skipped because this Paja doesn't know them, each once, in file
-    /// order, so `paja doctor` can show them where an unattended runner's stderr would not.
+    /// order, so `paja run --check` can show them where an unattended runner's stderr would not.
     pub skipped: Vec<String>,
 }
 
@@ -957,7 +958,7 @@ fn synced(report: jono::SyncReport) -> String {
     report.repo
 }
 
-/// For `paja doctor`: the deny-list hook a builder would run under passes its self-test in
+/// For `paja run --check`: the deny-list hook a builder would run under passes its self-test in
 /// `root`. Changes nothing but the hook's binary copy in the home, as a run does.
 pub fn check_hook(home: &Home, root: &Path) -> Result<()> {
     let (_, stamp, _) = hook_settings(root, home, false, &[])?;
@@ -5116,7 +5117,6 @@ mod tests {
         // at standard risk by being forgotten.
         // Paths are relative to `crates/paja/src`, and every directory under it is read.
         const STANDARD: &[&str] = &[
-            "doctor.rs",
             "home.rs",
             "init.rs",
             // Checks the init agent proposes for another repository, kept only when files back
@@ -5133,6 +5133,7 @@ mod tests {
             "mestari/live.rs",
             "mestari/pool.rs",
             "mestari/progress.rs",
+            "mestari/ready.rs",
             "mestari/usage.rs",
             "posti.rs",
             "settings.rs",
