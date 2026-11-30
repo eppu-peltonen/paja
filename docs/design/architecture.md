@@ -281,21 +281,22 @@ count, the latest `pool.lanes` event (`repo`, `lanes`), and hands each free lane
 (`jono::runnable`: items a stopped run left active first, then ready ones, never one a live run holds). `paja pool
 lanes <N>` records a new count, which the running pool reads on its next tick: a higher one starts lanes then, and a
 lower one lets running items finish and starts none until the busy lanes are under it. An item whose lane ended on an
-error waits for the next timed sync, as `--every` waits after a failed pass; `paja pool status` gives that as the
-item's reason for waiting, and keeps giving it after the sync, since the log doesn't record the sync, so the item may
+error waits for the next timed sync or a new pool run, as `--every` waits after a failed pass; `paja pool status`
+gives that as the item's reason for waiting, with the run's error and what to do (fix it, `paja run --check`, then
+stop and start the pool), and keeps giving it after the sync, since the log doesn't record the sync, so the item may
 then be waiting only for a free lane. The pool records `pool.started` (`repo`, `lanes`, `pid`), `pool.lane` (`repo`,
 `lane`, `number`, `stage`, `step`) for every step a lane's run starts (`stage` is `starting`, `build`, `checks`,
-`review`, `land`, then `done` with the run's `outcome`) and `pool.stopped`; `paja pool status` and its MCP tool
-`pool_status` rebuild the pool from them and the lock alone: its `state` is `running` only while a live pool holds
-`runs/<repo>@pool.lock` and no `pool.stopped` follows the latest `pool.started`, so a pool that was killed, which
-records no `pool.stopped`, reads as stopped and shows no busy lanes. Ctrl-C or a `stop` line stops admitting and is
-passed on to every lane's run, which finishes its step as one run does; the pool stops when the lanes have. A tamper
-stop any lane's run records (`run.tampered` for the checkout) is seen on the next tick: every lane is told `stop
-now`, none starts, and the pool ends with the tamper error, as `--every` would. A pool that ends on any other error
-stops its lanes the same way first, and ends a lane's run still going 30 seconds after `stop now`, so a stuck run
-can't hang the pool. Lanes fetch in the same checkout at once, so a run reads the default branch's tip
-from a ref of its own fetch (`refs/paja/fetch/...`, deleted right after), never from `FETCH_HEAD` or
-`origin/<branch>`, which every fetch there writes; `origin/<branch>` is then moved to that tip, as a plain fetch
+`review`, `land`, then `done` with the run's `outcome`, and its `error` when the outcome is `error`) and
+`pool.stopped`; `paja pool status` and its MCP tool `pool_status` rebuild the pool from them and the lock alone: its
+`state` is `running` only while a live pool holds `runs/<repo>@pool.lock` and no `pool.stopped` follows the latest
+`pool.started`, so a pool that was killed, which records no `pool.stopped`, reads as stopped and shows no busy lanes.
+Ctrl-C or a `stop` line stops admitting and is passed on to every lane's run, which finishes its step as one run does;
+the pool stops when the lanes have. A tamper stop any lane's run records (`run.tampered` for the checkout) is seen on
+the next tick: every lane is told `stop now`, none starts, and the pool ends with the tamper error, as `--every` would.
+A pool that ends on any other error stops its lanes the same way first, and ends a lane's run still going 30 seconds
+after `stop now`, so a stuck run can't hang the pool. Lanes fetch in the same checkout at once, so a run reads the
+default branch's tip from a ref of its own fetch (`refs/paja/fetch/...`, deleted right after), never from `FETCH_HEAD`
+or `origin/<branch>`, which every fetch there writes; `origin/<branch>` is then moved to that tip, as a plain fetch
 would, also back after a force-push. The fetches in a checkout take turns (`paja-fetch.lock` in its git directory),
 so the last to move it is the newest; a fetch that waited a minute for the lock goes ahead without it, and then never
 moves it back onto a commit it holds. A fetch ref a killed run left behind is deleted by the first fetch in that
@@ -359,11 +360,11 @@ failed (`source: failed`, with its `error`) overlaps everything, so its item run
 it is planned again: after the next timed sync, once per pool run. The pool takes items in queue order and admits one
 only once every item before it has a plan, so a plan that finishes first never puts a later item ahead; it skips one
 that overlaps a busy lane's plan, or one admitted in the same tick, and admits the next that doesn't, recording
-`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`). Each round records the paths its change
-touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as `pool.drift` (`outside`,
-`admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it. `paja pool status` shows
-each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it
-touches`).
+`pool.admitted` (`repo`, `number`, `lane`, `paths`, `source`, `high_risk`, and the failed plan's `error`). Each round
+records the paths its change touches as `run.changed`; when a lane ends, the paths outside its plan are recorded as
+`pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured, and the lane is never stopped for it.
+`paja pool status` shows each lane's `paths` and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`,
+`planning which files it touches`).
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
@@ -1057,19 +1058,21 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
   the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A lane's part
   comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
-  `land` are Vasara. An event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round`
-  are Vasara, `run.escalated` is Posti, the rest Mestari.
+  `land` are Vasara. The events strip has a line for each `pool.admitted` (the lane and its files, or, for a failed
+  plan, that its files are unknown and why) and each lane that ended on an error (`failed`, with the error). An
+  event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
+  `run.escalated` is Posti, the rest Mestari.
 - **Lanes**, titled `lanes[busy/kept] + merging[n]`: a table row per lane the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the lane was
-  admitted for under it), part (the factory part holding it), doing (what it goes through, in plain words: `builder
-  writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the
-  reviewers' verdicts while in review, one mark each), step and active (clocks for the step and the lane), tokens and
-  cost, and a `−` that removes a lane. The lane holding the turn to land and those waiting for it say `merging`. An idle
-  lane, and every lane while the pool is stopped, says `idle`. Under the rows `+ add lane` adds one; both call
-  `pool_lanes` with one more or less (a running pool reads it on its next tick, a stopped one starts with it); busy
-  lanes beyond the count finish their item first, and the box says the pool is shrinking by that many (the core closes
-  whichever lane frees first, so no row is named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a
-  row opens the item's run view in the panel.
+  admitted for under it, or, for a failed plan, `files unknown, runs alone`), part (the factory part holding it), doing
+  (what it goes through, in plain words: `builder writes the change`, `reviewer 2 of 2 reads the diff`, `waits for CI`),
+  round (`first`, `rework 1`, ...), review (the reviewers' verdicts while in review, one mark each), step and active
+  (clocks for the step and the lane), tokens and cost, and a `−` that removes a lane. The lane holding the turn to land
+  and those waiting for it say `merging`. An idle lane, and every lane while the pool is stopped, says `idle`. Under the
+  rows `+ add lane` adds one; both call `pool_lanes` with one more or less (a running pool reads it on its next tick, a
+  stopped one starts with it); busy lanes beyond the count finish their item first, and the box says the pool is
+  shrinking by that many (the core closes whichever lane frees first, so no row is named). The core's refusal (0 to 32
+  lanes) shows under the bar. Clicking a row opens the item's run view in the panel.
 - **Next**, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with their files, then,
   dimmed, the items waiting for another reason and that reason, including items set `waiting` with what they wait for
   (from `pool status`; they never show under needs you).

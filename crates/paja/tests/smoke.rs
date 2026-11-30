@@ -15211,6 +15211,44 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     stop_pool(&f, pool);
 }
 
+/// A lane whose run fails records why, and the pool's status says it with what to do, so Paja
+/// Desk can show more than a held-back item.
+#[cfg(unix)]
+#[test]
+fn a_pool_records_why_a_lane_failed_and_its_status_says_what_to_do() {
+    let f = pool_factory(false);
+    // GitHub refuses the claim comment: the run stops before it builds anything.
+    std::fs::write(f.tmp.path().join("claim-down"), "").unwrap();
+    let pool = start_pool(&f, "1");
+    let failed = || {
+        events_of(&f, "pool.lane")
+            .into_iter()
+            .filter(|e| e["data"]["outcome"] == "error")
+            .collect::<Vec<Value>>()
+    };
+    wait_until(&f, "a lane failed", || !failed().is_empty());
+    let done = &failed()[0]["data"];
+    let error = done["error"].as_str().unwrap_or_default().to_string();
+    assert!(!error.is_empty(), "{done}");
+    let number = done["number"].as_u64().unwrap();
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    let item = status["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["number"] == number)
+        .cloned()
+        .unwrap_or_default();
+    let why = item["why"].as_str().unwrap_or_default();
+    assert!(
+        why.starts_with(&format!("its last run failed: {error}. Fix that"))
+            && why.contains("stop and start the pool"),
+        "{status}"
+    );
+    stop_pool(&f, pool);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_pool_of_two_lanes_works_two_items_at_once_and_lands_all_three() {
