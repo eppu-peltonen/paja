@@ -35,7 +35,7 @@ jobs:
           # git's own directory (`git --exec-path`, <prefix>\libexec\git-core) holds the real
           # git.exe; its DLLs are in <prefix>\bin (`ucrt64\bin` or `mingw64\bin`, depending on
           # the build), which also has a curl.exe that then comes first. Paja's shell lookup
-          # then finds Git's sh.exe through PATH (Git\bin), not next to this git.
+          # then finds Git's sh.exe on PATH (Git\bin or Git\usr\bin), not next to this git.
           $launcher = (Get-Command git).Source
           $real = (git --exec-path) -replace '/', '\'
           $prefix = Split-Path (Split-Path $real)
