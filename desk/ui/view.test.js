@@ -277,6 +277,8 @@ test("settings show what is set, their defaults and what they take", () => {
   assert.equal(session.kind, "number");
   assert.equal(session.value, "");
   assert.equal(session.placeholder, "90");
+  assert.equal(session.unset, "(empty: the repository's .paja/models, else 90)");
+  assert.equal(push.unset, "");
   assert.deepEqual([session.min, session.max], [1, 100]);
   assert.equal(weekly.value, "80");
   assert.equal(notifications.kind, "choice");
@@ -299,4 +301,11 @@ test("saving settings sends only what changed, and an emptied field goes back to
     { key: "notifications", value: "desktop" },
     { key: "push-url", value: "https://ntfy.sh/t" },
   ]);
+});
+
+test("a number field with text it can't take is refused, not saved as empty", () => {
+  const entered = { "session-limit": "8o", "weekly-limit": "85%", notifications: "desktop", "push-url": "x" };
+  assert.deepEqual(v.badNumbers(SETTINGS, entered), ["session-limit"]);
+  assert.deepEqual(v.badNumbers(SETTINGS, { "session-limit": "101", "weekly-limit": "" }), ["session-limit"]);
+  assert.deepEqual(v.badNumbers(SETTINGS, { "session-limit": " 90 ", "weekly-limit": "1" }), []);
 });

@@ -18,9 +18,9 @@
 //!
 //! Before a `build` or `fix` session, and before a new item is claimed, Mestari reads the latest
 //! recorded state ([`window_nearly_used`]): a `rejected` status (the limit is hit), or a window
-//! used at least its share. `window <percent>` in `.paja/models` on the default branch sets the
-//! share for the session window (default 90) and `window weekly <percent>` the share for the
-//! weekly ones (default 95). A warning status alone holds nothing back: Claude Code warns well
+//! used at least its share. The `session-limit` setting sets the share for the session window
+//! and `weekly-limit` the share for the weekly ones; unset, `window <percent>` and `window weekly
+//! <percent>` in `.paja/models` on the default branch do, else 90 and 95. A warning status alone holds nothing back: Claude Code warns well
 //! before a weekly window is full.
 
 use super::*;
@@ -271,9 +271,9 @@ pub fn window_nearly_used(
             (w.used_percent >= f64::from(share)).then(|| WindowHold {
                 resets_at: w.resets_at,
                 why: format!(
-                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; the \
-                     {kind} limit in Paja Desk's Settings, or `paja settings set {kind}-limit \
-                     <percent>`, changes it)",
+                    "the {kind} usage window is {:.0}% used (Paja stops at {share}%; changing \
+                     the {kind} limit in Paja Desk's Settings, or `paja settings set {kind}-limit \
+                     <percent>`, releases this hold)",
                     w.used_percent
                 ),
             })
@@ -468,8 +468,8 @@ mod tests {
         assert_eq!(models.roles["build"].model, "sonnet");
         assert_eq!(models.roles["fix"].model, "haiku");
         assert_eq!(models.max_turns["build"], 50);
-        assert_eq!(models.window_percent(), 80);
         let none = crate::settings::Settings::default();
+        assert_eq!(models.window_shares(&none).session, 80);
         assert_eq!(models.window_shares(&none).weekly, 90);
     }
 
@@ -612,8 +612,9 @@ mod tests {
             .why;
         assert_eq!(
             why,
-            "the weekly usage window is 96% used (Paja stops at 95%; the weekly limit in Paja \
-             Desk's Settings, or `paja settings set weekly-limit <percent>`, changes it)"
+            "the weekly usage window is 96% used (Paja stops at 95%; changing the weekly limit in \
+             Paja Desk's Settings, or `paja settings set weekly-limit <percent>`, releases this \
+             hold)"
         );
         // Without a reset time, or with nothing reported, nothing is held back.
         let unknown = step(serde_json::json!({"status": "allowed", "utilization": 0.99}));

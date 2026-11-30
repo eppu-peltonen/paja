@@ -967,8 +967,9 @@ function settingInput(field) {
     select.value = field.value || field.fallback;
     return select;
   }
-  const props = { id, "data-key": field.key, type: field.kind === "number" ? "number" : "text", placeholder: field.placeholder };
-  if (field.kind === "number") Object.assign(props, { min: String(field.min), max: String(field.max), step: "1" });
+  // Numbers are typed as text, so a typo reaches the check below instead of reading as empty.
+  const props = { id, "data-key": field.key, type: "text", placeholder: field.placeholder };
+  if (field.kind === "number") Object.assign(props, { inputmode: "numeric", className: "number" });
   const input = el("input", props);
   input.value = field.value;
   return input;
@@ -988,7 +989,7 @@ function renderSettings(report) {
         el("label", { for: `setting-${field.key}` }, field.label),
         el("span", { className: "field" }, [
           settingInput(field),
-          el("span", { className: "muted" }, [field.unit, field.fallback ? `(default ${field.fallback})` : ""].filter(Boolean).join(" ")),
+          el("span", { className: "muted" }, [field.unit, field.unset].filter(Boolean).join(" ")),
         ]),
         el("span", { className: "about muted" }, field.about),
       ]),
@@ -1020,6 +1021,12 @@ byId("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const entered = {};
   for (const input of byId("settings-fields").querySelectorAll("[data-key]")) entered[input.dataset.key] = input.value;
+  const bad = V.badNumbers(settingsShown, entered);
+  if (bad.length) {
+    const names = V.settingFields(settingsShown).filter((f) => bad.includes(f.key)).map((f) => `${f.label} (${f.min} to ${f.max})`);
+    settingsResult(`Not saved: ${names.join(", ")} takes a whole number. Leave it empty for its default.`, true);
+    return;
+  }
   const changes = V.settingsChanges(settingsShown, entered);
   if (!changes.length) {
     settingsResult("Nothing changed.", false);
@@ -1035,7 +1042,10 @@ byId("settings-form").addEventListener("submit", async (event) => {
     settingsShown = report;
   }
   renderSettings(settingsShown);
-  settingsResult("Saved. Runs already going use the new limits from their next build; Check for work every applies to the next run Desk starts.", false);
+  settingsResult(
+    "Saved. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
+    false,
+  );
 });
 
 // Closing while Desk's runs are going asks what happens to them.

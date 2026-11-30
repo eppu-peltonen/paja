@@ -247,13 +247,6 @@ impl Models {
         }
     }
 
-    /// The used share of the session usage window, in percent, from which Mestari starts no
-    /// build.
-    pub fn window_percent(&self) -> u32 {
-        self.window
-            .unwrap_or(crate::settings::DEFAULT_SESSION_LIMIT)
-    }
-
     /// The used shares of the session and weekly usage windows from which Mestari starts no
     /// build: the person's `session-limit` and `weekly-limit` settings, else this file's
     /// `window` lines, else 90% and 95%.
@@ -2168,16 +2161,21 @@ pub fn usage_pause(events: &[crate::events::Event], now_ms: u64) -> Option<u64> 
 }
 
 /// [`usage_pause`], with what holds the runs back, for the person: the window and share of a
-/// hold Mestari made, or Claude Code's own limit.
+/// hold Mestari made, or Claude Code's own limit. A hold Mestari made is released by a later
+/// change of the `session-limit` or `weekly-limit` setting, whose new share the next build is
+/// judged by; Claude Code's own limit isn't.
 pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(u64, String)> {
+    let limits_changed = crate::settings::limits_changed_at(events);
     events
         .iter()
         .filter(|e| e.kind == EV_ROUND && e.data["verdict"] == "usage_limit")
         .filter(|e| {
-            e.data["window_hold"] == true
-                || !e.data["detail"]
-                    .as_str()
-                    .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
+            if e.data["window_hold"] == true {
+                return limits_changed.is_none_or(|seq| seq < e.seq);
+            }
+            !e.data["detail"]
+                .as_str()
+                .is_some_and(|n| n.starts_with(OLD_HOLD_NOTE))
         })
         .filter_map(|e| Some((e.data["resets_at"].as_u64()?, e)))
         .max_by_key(|(resets, _)| *resets)
@@ -5314,5 +5312,32 @@ mod tests {
             super::usage_pause_why(&[round(hit, false)], now),
             Some((now + 5, "Claude Code's usage limit was hit".to_string()))
         );
+        // A limit changed in the settings after a hold releases it; one changed before it, or
+        // another setting, doesn't, and Claude Code's own stop is never released.
+        let setting = |seq: u64, key: &str| crate::events::Event {
+            v: 1,
+            seq,
+            ts_ms: now,
+            kind: crate::settings::EV_SET.to_string(),
+            data: serde_json::json!({"key": key, "value": 99}),
+        };
+        let mut hold = round(new, true);
+        hold.seq = 5;
+        let mut stop = round(hit, false);
+        stop.seq = 5;
+        for key in ["weekly-limit", "session-limit"] {
+            assert_eq!(
+                super::usage_pause(&[hold.clone(), setting(6, key)], now),
+                None
+            );
+            let before = [setting(4, key), hold.clone()];
+            assert_eq!(super::usage_pause(&before, now), Some(now + 5));
+            assert_eq!(
+                super::usage_pause(&[stop.clone(), setting(6, key)], now),
+                Some(now + 5)
+            );
+        }
+        let other = [hold.clone(), setting(6, "check-every")];
+        assert_eq!(super::usage_pause(&other, now), Some(now + 5));
     }
 }

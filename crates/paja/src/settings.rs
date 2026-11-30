@@ -6,13 +6,15 @@
 //! - `session-limit` and `weekly-limit`: how much of the Claude plan's session (five-hour) and
 //!   weekly (seven-day) usage windows may be used before Mestari starts no new build or claim.
 //!   Set, they win over `window` and `window weekly` in a repository's `.paja/models`; unset,
-//!   that file decides, else 90% and 95%.
+//!   that file decides, else 90% and 95%. Changing one releases a usage-window hold already
+//!   recorded, so the next build is judged by the new share.
 //! - `check-every`: how often, in minutes, a Paja that Desk keeps running checks for new work
 //!   while the queue is empty (`paja run --every`). 5 by default.
 //! - `notifications`: whether Posti shows desktop notifications: `auto` (only when `paja` runs
 //!   in a terminal), `desktop` (always, so runs Desk starts show them too) or `off`.
 //!   `PAJA_NOTIFIER`, when set, wins.
-//! - `push-url`: an `https://` URL, such as an ntfy topic, that Posti POSTs each notice to.
+//! - `push-url`: an `https://` URL, such as an ntfy topic, that Posti POSTs each notice to. It
+//!   is kept in the event log, so one with a name or password (`user:secret@`) is refused.
 //!   `PAJA_NOTIFY`, when set, wins; unset, `.paja/notify` on the default branch is used.
 //!
 //! The settings are the home's, not a repository's: they apply to every repository this home
@@ -63,14 +65,16 @@ const SPECS: &[Spec] = &[
     Spec {
         key: "session-limit",
         about: "Start no new build once the session (five-hour) usage window is this much used, \
-                in percent. Set, it wins over `window` in a repository's .paja/models.",
+                in percent. Unset, a repository's own `window` line in .paja/models decides, \
+                else 90. Changing it releases a hold already made.",
         kind: Kind::Number { min: 1, max: 100 },
         default: || json!(DEFAULT_SESSION_LIMIT),
     },
     Spec {
         key: "weekly-limit",
         about: "Start no new build once a weekly (seven-day) usage window is this much used, in \
-                percent. Set, it wins over `window weekly` in a repository's .paja/models.",
+                percent. Unset, a repository's own `window weekly` line in .paja/models decides, \
+                else 95. Changing it releases a hold already made.",
         kind: Kind::Number { min: 1, max: 100 },
         default: || json!(DEFAULT_WEEKLY_LIMIT),
     },
@@ -95,8 +99,8 @@ const SPECS: &[Spec] = &[
     Spec {
         key: "push-url",
         about: "An https:// URL, such as an ntfy topic, that each notice is POSTed to, for your \
-                phone. PAJA_NOTIFY, when set, wins; unset, .paja/notify on the default branch \
-                is used.",
+                phone. It is kept in Paja's event log, so it holds no password. PAJA_NOTIFY, when \
+                set, wins; unset, .paja/notify on the default branch is used.",
         kind: Kind::Url,
         default: || Value::Null,
     },
@@ -144,9 +148,23 @@ fn parse(spec: &Spec, value: &str) -> Result<Value> {
             }
             crate::posti::check_push_url(value)
                 .map_err(|e| anyhow::anyhow!("`{}`: {e}", spec.key))?;
+            if has_userinfo(value) {
+                bail!(
+                    "`{}` is kept in Paja's event log, which `paja log` prints, so it can't hold a \
+                     name or password (`user:secret@`); use a URL without one, or PAJA_NOTIFY",
+                    spec.key
+                );
+            }
             Ok(json!(value))
         }
     }
+}
+
+/// Whether `url` names a user or password before its host (`https://user:secret@host/`).
+fn has_userinfo(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    authority.contains('@')
 }
 
 /// Whether a value read back from the log still fits its setting (a newer or older Paja may
@@ -157,7 +175,9 @@ fn fits(spec: &Spec, value: &Value) -> bool {
             .as_u64()
             .is_some_and(|n| (u64::from(min)..=u64::from(max)).contains(&n)),
         (Kind::Choice(words), Value::String(s)) => words.contains(&s.as_str()),
-        (Kind::Url, Value::String(s)) => crate::posti::check_push_url(s).is_ok(),
+        (Kind::Url, Value::String(s)) => {
+            crate::posti::check_push_url(s).is_ok() && !has_userinfo(s)
+        }
         _ => false,
     }
 }
@@ -174,6 +194,22 @@ fn latest(events: &[Event]) -> std::collections::BTreeMap<&'static str, Value> {
     }
     values.retain(|key, value| spec(key).is_ok_and(|spec| fits(spec, value)));
     values
+}
+
+/// The sequence number of the latest change of `session-limit` or `weekly-limit`, if any: a
+/// usage-window hold recorded before it is released (see `mestari::usage_pause_why`).
+pub fn limits_changed_at(events: &[Event]) -> Option<u64> {
+    events
+        .iter()
+        .filter(|e| e.kind == EV_SET)
+        .filter(|e| {
+            matches!(
+                e.data["key"].as_str(),
+                Some("session-limit" | "weekly-limit")
+            )
+        })
+        .map(|e| e.seq)
+        .max()
 }
 
 /// Whether desktop notifications show ([`Settings::notifications`]).
@@ -427,6 +463,12 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("reset push-url"));
+        let secret = ["https://me:", "pw", "@ntfy.example/t"].concat();
+        assert!(parse(url, &secret)
+            .unwrap_err()
+            .to_string()
+            .contains("event log"));
+        assert!(parse(url, "https://ntfy.example/t?at=@x").is_ok());
         let err = spec("session").err().unwrap().to_string();
         assert!(err.contains("session-limit, weekly-limit"), "{err}");
     }

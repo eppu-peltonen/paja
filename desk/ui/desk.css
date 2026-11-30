@@ -306,8 +306,8 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #settings h3 { margin: 14px 0 4px; font-size: 13px; color: var(--head); }
 #settings .setting { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: 2px 12px; align-items: baseline; padding: 6px 0; }
 #settings .setting .field { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
-#settings .setting input[type="number"] { width: 8ch; margin: 0; }
 #settings .setting input[type="text"] { flex: 1; min-width: 0; margin: 0; }
+#settings .setting input.number { flex: none; width: 8ch; }
 #settings .setting select { margin: 0; width: auto; flex: none; }
 #settings .setting .about { grid-column: 2; font-size: 12px; }
 #settings-result.error { margin-top: 6px; padding: 8px 12px; }

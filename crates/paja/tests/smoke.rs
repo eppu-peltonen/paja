@@ -10246,7 +10246,7 @@ fn a_weekly_share_from_main_holds_the_next_build_back() {
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert_eq!(report["resets_at"], seven * 1000, "{report}");
     assert!(
-        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; the weekly limit"),
+        stderr.contains("the weekly usage window is 84% used (Paja stops at 80%; changing the"),
         "{stderr}"
     );
 }
@@ -10279,11 +10279,22 @@ fn a_weekly_limit_setting_wins_over_main_s_window_line() {
     assert_eq!(report["outcome"], "usage_limit", "{report}\n{stderr}");
     assert!(
         stderr.contains(
-            "the weekly usage window is 84% used (Paja stops at 80%; the weekly limit in Paja \
-             Desk's Settings, or `paja settings set weekly-limit <percent>`, changes it)"
+            "the weekly usage window is 84% used (Paja stops at 80%; changing the weekly limit in \
+             Paja Desk's Settings, or `paja settings set weekly-limit <percent>`, releases this \
+             hold)"
         ),
         "{stderr}"
     );
+    // Held, the next run starts nothing until the weekly reset...
+    let (paused, stderr) = f.run_with_stderr();
+    assert_eq!(paused["outcome"], "paused", "{paused}\n{stderr}");
+    // ...until the person raises the limit, which releases the hold: the item builds again.
+    let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "90"]);
+    assert!(ok, "{set}");
+    let builds = f.claude_calls().len();
+    let (resumed, stderr) = f.run_with_stderr();
+    assert_ne!(resumed["outcome"], "paused", "{resumed}\n{stderr}");
+    assert!(f.claude_calls().len() > builds, "{resumed}\n{stderr}");
 }
 
 #[test]

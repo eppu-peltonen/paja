@@ -354,8 +354,8 @@ syncs its issues there, as `paja work sync` does, and remembers the folder). For
 - **Stop after this step** and **Stop now** do what the first and second Ctrl-C do in a terminal.
 - A run started in a terminal shows as running too, and Desk won't start a second one in the same repository; stop it
   where it was started.
-- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the pool's lane count (and the same minutes). A pool started in a
-  terminal shows in the lanes too, and its lanes can be changed the same way.
+- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the pool's lane count (and the same minutes).
+  A pool started in a terminal shows in the lanes too, and its lanes can be changed the same way.
 
 Closing Desk while its runs are going asks whether to stop them or leave them running on their own. Stopping
 ends the agent or check each run is on, and ends a run still going after 15 seconds with everything it started.
@@ -367,10 +367,11 @@ runs started from Desk or a terminal. Leave a field empty for its default.
 
 - **Usage limits:** the session limit (default 90% of the five-hour window) and the weekly limit (default 95% of the
   seven-day window) from which Paja starts no new build until the window resets. Set, they win over a repository's
-  `window` lines in `.paja/models`.
+  `window` lines in `.paja/models`; left empty, those lines decide. Changing one releases a pause Paja made on it.
 - **Running:** how often a kept-running Paja checks for new work while the queue is empty (default 5 minutes).
 - **Notifications:** desktop notifications `auto` (only when `paja` runs in a terminal), `desktop` (always, so runs
-  Desk starts show them too) or `off`, and a push URL for your phone (see [Notifications](#notifications)).
+  Desk starts show them too) or `off`, and a push URL for your phone (see [Notifications](#notifications)). The push
+  URL is kept in Paja's event log, so it can't hold a password.
 
 The same settings from a terminal: `paja settings` lists them, `paja settings set <key> <value>` changes one (for
 example `paja settings set weekly-limit 90`) and `paja settings reset <key>` puts it back to its default.
@@ -406,19 +407,18 @@ On Linux it needs WebKitGTK's development packages first (on Debian or Ubuntu:
 
 ## Notifications
 
-Paja tells you when an item needs your answer, a pass of `paja run --every` fails, the loop stops, a change lands
-with review findings still open, listed in its pull request, or `.paja/models` names a role this Paja doesn't know
-(once per role). Run in a terminal, it shows a desktop notification. Set **Desktop notifications** in Paja Desk's
-**Settings** (`paja settings set notifications desktop`) to get one without a terminal, as for runs Desk starts, or
-`off` to turn them off; `PAJA_NOTIFIER` overrides it for one shell: `desktop`, `none`, or a program of your own, which
-gets the title and the text as two arguments. To hear about it on your phone, put an `https://` URL, such as an ntfy
-topic, in **Push URL** in **Settings** (`paja settings set push-url <url>`), in `PAJA_NOTIFY` (which wins), or as the
-one line of `.paja/notify` on the default branch (used when neither is set); Paja POSTs a short text there with `curl`: the repository,
-the issue's number and title (for a skipped role, the default branch and the role names from `.paja/models`, escaped
-and cut short), never the question or any local detail. A notice that can't be shown is reported once on stderr and
-the run carries on. An issue waiting for your answer also carries the
-`needs-answer` label of `.paja/labels` (`factory-needs-answer` by default) until you answer, so you can filter or
-subscribe to it on GitHub.
+Paja tells you when an item needs your answer, a pass of `paja run --every` fails, the loop stops, a change lands with
+review findings still open, listed in its pull request, or `.paja/models` names a role this Paja doesn't know (once per
+role). Run in a terminal, it shows a desktop notification. Set **Desktop notifications** in Paja Desk's **Settings**
+(`paja settings set notifications desktop`) to get one without a terminal, as for runs Desk starts, or `off` to turn
+them off; `PAJA_NOTIFIER` overrides it for one shell: `desktop`, `none`, or a program of your own, which gets the title
+and the text as two arguments. To hear about it on your phone, put an `https://` URL, such as an ntfy topic, in **Push
+URL** in **Settings** (`paja settings set push-url <url>`), in `PAJA_NOTIFY` (which wins), or as the one line of
+`.paja/notify` on the default branch (used when neither is set); Paja POSTs a short text there with `curl`: the
+repository, the issue's number and title (for a skipped role, the default branch and the role names from `.paja/models`,
+escaped and cut short), never the question or any local detail. A notice that can't be shown is reported once on stderr
+and the run carries on. An issue waiting for your answer also carries the `needs-answer` label of `.paja/labels`
+(`factory-needs-answer` by default) until you answer, so you can filter or subscribe to it on GitHub.
 
 ## What happens next
 
