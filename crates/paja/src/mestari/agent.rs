@@ -597,31 +597,47 @@ fn rejects_auto_mode(stderr: &[u8]) -> bool {
 /// The owner's commit name and email, and their global ignore file, which agents' git uses
 /// while git's global configuration is hidden from them.
 pub(super) fn git_identity(repo: &Path) -> Vec<(&'static str, String)> {
-    let get = |key: &str| {
+    let config = |args: &[&str]| {
         let out = git_command()
             .arg("-C")
             .arg(repo)
-            .args(["config"])
-            .args((key == "core.excludesFile").then_some("--path"))
-            .arg(key)
+            .arg("config")
+            .args(args)
             .output()
             .ok()?;
-        let value = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (out.status.success() && !value.is_empty()).then_some(value)
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
+    // The name and email from one git: `<key>\n<value>\0` for each entry, and the last one
+    // of a key is the value git uses, as `git config <key>` answers.
+    let (mut name, mut email) = (None, None);
+    let listed = config(&["--null", "--get-regexp", r"^user\.(name|email)$"]).unwrap_or_default();
+    for entry in listed.split('\0') {
+        let value = |v: &str| Some(v.trim().to_string()).filter(|v| !v.is_empty());
+        // A key with no `=` at all reads as empty, as `git config <key>` prints it.
+        match entry.split_once('\n').unwrap_or((entry, "")) {
+            ("user.name", v) => name = value(v),
+            ("user.email", v) => email = value(v),
+            _ => {}
+        }
+    }
     let mut vars = Vec::new();
-    if let Some(name) = get("user.name") {
+    if let Some(name) = name {
         vars.push(("GIT_AUTHOR_NAME", name.clone()));
         vars.push(("GIT_COMMITTER_NAME", name));
     }
-    if let Some(email) = get("user.email") {
+    if let Some(email) = email {
         vars.push(("GIT_AUTHOR_EMAIL", email.clone()));
         vars.push(("GIT_COMMITTER_EMAIL", email));
     }
     // Without it, editor and system files the owner ignores everywhere would be committed.
     // This is the second of the config entries `without_credentials` sets; when there is no
     // ignore file, it repeats the first, so git's own default ignore file still applies.
-    let (key, value) = match get("core.excludesFile") {
+    let excludes = config(&["--path", "core.excludesFile"])
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let (key, value) = match excludes {
         Some(file) => ("core.excludesFile", file),
         None => ("credential.helper", String::new()),
     };
@@ -1441,46 +1457,130 @@ fn includes_in(file: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+/// What the owner's git configuration sets, as git run in one directory reads it: the last
+/// `core.hooksPath` and `core.attributesFile` (the values git uses), and every
+/// `include.path` and `includeIf.*.path` entry with the origin that names it.
+struct OwnerConfig {
+    hooks_path: Option<String>,
+    attributes_file: Option<String>,
+    /// (origin, path): only includes read from a file, since one from the command line or the
+    /// environment names no file whose directory a relative path is read against.
+    includes: Vec<(String, String)>,
+}
+
+/// [`OwnerConfig`] for `base`, from one `git config` there. Asked without Paja's own
+/// overrides, which would answer `/dev/null` for `core.hooksPath`: gh runs git without them.
+/// Reading the configuration runs no hook. Exit 1 with nothing on stderr is nothing set at
+/// all; any other failure (a value `--path` can't expand, which git itself would refuse too)
+/// fails closed rather than watching none of them.
+fn owner_config(base: &Path) -> Result<OwnerConfig> {
+    // Not `git_command()`, whose `-c` overrides would show up here, but run the same way:
+    // in its own process group, so Ctrl-C stops the run between steps rather than failing
+    // this git, and never prompting.
+    let mut cmd = crate::platform::command("git");
+    crate::platform::own_process_group(&mut cmd);
+    let listed = cmd
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .arg("-C")
+        .arg(base)
+        .args([
+            "config",
+            "--path",
+            "--null",
+            "--show-origin",
+            "--get-regexp",
+            r"^(include(if\..*)?\.path|core\.hookspath|core\.attributesfile)$",
+        ])
+        .output()
+        .context("running git config to read the owner's configuration (is git installed?)")?;
+    let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
+    if !listed.status.success() && !none {
+        bail!(
+            "reading git's configuration in {} failed: {}; fix the include.path, \
+             includeIf.*.path, core.hooksPath or core.attributesFile entry it names, then run \
+             again",
+            base.display(),
+            String::from_utf8_lossy(&listed.stderr).trim()
+        );
+    }
+    let mut config = OwnerConfig {
+        hooks_path: None,
+        attributes_file: None,
+        includes: Vec::new(),
+    };
+    let listed = String::from_utf8_lossy(&listed.stdout).into_owned();
+    // `<origin>\0<key>\n<value>\0` for each entry, in the order git reads them.
+    let mut fields = listed.split('\0');
+    while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
+        let Some((key, value)) = entry.split_once('\n') else {
+            continue;
+        };
+        match key {
+            "core.hookspath" => config.hooks_path = Some(value.trim().to_string()),
+            "core.attributesfile" => config.attributes_file = Some(value.trim().to_string()),
+            _ => {
+                if let Some(origin) = origin.strip_prefix("file:") {
+                    config
+                        .includes
+                        .push((origin.to_string(), value.to_string()));
+                }
+            }
+        }
+    }
+    Ok(config)
+}
+
 impl GitGuard {
     pub(super) fn new(worktree: &Path) -> Result<GitGuard> {
-        let dir = |arg: &str| -> Result<PathBuf> {
-            let path = PathBuf::from(git(worktree, &["rev-parse", arg])?);
-            Ok(if path.is_absolute() {
-                path
-            } else {
-                worktree.join(path)
+        // Both directories from one git: `--absolute-git-dir`, then `--git-common-dir`.
+        let dirs = git(
+            worktree,
+            &["rev-parse", "--absolute-git-dir", "--git-common-dir"],
+        )?;
+        let dirs: Vec<PathBuf> = dirs
+            .lines()
+            .map(|line| {
+                let path = PathBuf::from(line);
+                if path.is_absolute() {
+                    path
+                } else {
+                    worktree.join(path)
+                }
             })
-        };
-        let (own, common) = (dir("--absolute-git-dir")?, dir("--git-common-dir")?);
+            .collect();
+        let [own, common] = <[PathBuf; 2]>::try_from(dirs).map_err(|dirs| {
+            anyhow::anyhow!(
+                "git rev-parse --absolute-git-dir --git-common-dir in {} printed {} lines, not 2; \
+                 move the repository to a path without line breaks and run again",
+                worktree.display(),
+                dirs.len()
+            )
+        })?;
         // The repository's hooks, and wherever the owner's `core.hooksPath` points: gh runs
         // git without Paja's overrides.
         let mut hooks = vec![common.join("hooks")];
         // A relative path in the configuration is relative to where git runs: gh runs it in the
         // main checkout, next to the shared git directory, not in this worktree.
         let main_checkout = common.parent().unwrap_or(&common).to_path_buf();
-        // Asked without Paja's own override, which would answer `/dev/null`. Reading the
-        // configuration runs no hook.
-        // Read in the worktree and in the main checkout: a conditional include active in only
-        // one of them can set it there alone.
-        let owner_setting = |key: &str| -> Vec<String> {
+        // The owner's `core.hooksPath` and `core.attributesFile`, and every include, from one
+        // git in the worktree and one in the main checkout (see [`owner_config`]): a
+        // conditional include active in only one of them can set a value or pull in a file
+        // there alone.
+        let owner = [worktree, main_checkout.as_path()]
+            .into_iter()
+            .map(owner_config)
+            .collect::<Result<Vec<_>>>()?;
+        let owner_setting = |key: fn(&OwnerConfig) -> &Option<String>| -> Vec<String> {
             let mut values = Vec::new();
-            for base in [worktree, main_checkout.as_path()] {
-                let value = crate::platform::command("git")
-                    .arg("-C")
-                    .arg(base)
-                    .args(["config", "--path", key])
-                    .output()
-                    .ok()
-                    .filter(|out| out.status.success())
-                    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
-                    .unwrap_or_default();
+            for value in owner.iter().filter_map(|config| key(config).clone()) {
                 if !value.is_empty() && !values.contains(&value) {
                     values.push(value);
                 }
             }
             values
         };
-        for owner_hooks in owner_setting("core.hooksPath") {
+        for owner_hooks in owner_setting(|config| &config.hooks_path) {
             hooks.push(main_checkout.join(owner_hooks));
         }
         // The owner's global configuration, which Mestari's own git reads.
@@ -1560,40 +1660,9 @@ impl GitGuard {
         // file's directory, whichever directory git runs in, so Mestari's git in the worktree
         // and gh's in the main checkout read the same files. A relative origin is relative to
         // where that git runs.
-        // Exit 1 with nothing on stderr is no include at all; any other failure (an include
-        // `--path` can't expand) fails closed rather than watching none of them.
         let mut included = Vec::new();
-        for base in [worktree, main_checkout.as_path()] {
-            let listed = git_command()
-                .arg("-C")
-                .arg(base)
-                .args([
-                    "config",
-                    "--path",
-                    "--null",
-                    "--show-origin",
-                    "--get-regexp",
-                    r"^include(if\..*)?\.path$",
-                ])
-                .output()
-                .context("running git config to list includes (is git installed?)")?;
-            let none = listed.status.code() == Some(1) && listed.stderr.is_empty();
-            if !listed.status.success() && !none {
-                bail!(
-                    "listing git's includes in {} failed: {}; fix the include.path or \
-                     includeIf.*.path entry it names, then run again",
-                    base.display(),
-                    String::from_utf8_lossy(&listed.stderr).trim()
-                );
-            }
-            let includes = String::from_utf8_lossy(&listed.stdout).into_owned();
-            let mut fields = includes.split('\0');
-            while let (Some(origin), Some(entry)) = (fields.next(), fields.next()) {
-                let (Some(origin), Some((_, file))) =
-                    (origin.strip_prefix("file:"), entry.split_once('\n'))
-                else {
-                    continue;
-                };
+        for (base, config) in [worktree, main_checkout.as_path()].into_iter().zip(&owner) {
+            for (origin, file) in &config.includes {
                 let path = PathBuf::from(file);
                 let path = if path.is_absolute() {
                     path
@@ -1628,7 +1697,7 @@ impl GitGuard {
         }
         // A global attributes file the owner chose, wherever it is. After the includes, so one
         // that names an included configuration file is refused too.
-        for attributes in owner_setting("core.attributesFile") {
+        for attributes in owner_setting(|config| &config.attributes_file) {
             // Mestari's own git reads a relative one here, gh's in the main checkout.
             // The directory resolved, the name as written: a symlink a branch committed at the
             // name doesn't make the owner's setting name the configuration.
@@ -1831,6 +1900,54 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "false");
+    }
+
+    #[test]
+    fn the_identity_and_owner_settings_are_the_last_values_git_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-q"]);
+        run(&["config", "--add", "user.name", "First"]);
+        run(&["config", "--add", "user.name", "Second"]);
+        run(&["config", "user.email", "x@example.com"]);
+        run(&["config", "--add", "core.hooksPath", "one"]);
+        run(&["config", "--add", "core.hooksPath", "two"]);
+        run(&["config", "core.attributesFile", "attrs"]);
+        run(&["config", "include.path", "extra.cfg"]);
+        // An email with no `=` at all is unset, as `git config user.email` reads it.
+        let config = dir.path().join(".git/config");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str("[user]\n\temail\n");
+        std::fs::write(&config, text).unwrap();
+
+        let identity = git_identity(dir.path());
+        let get = |key: &str| identity.iter().find(|(k, _)| *k == key).map(|(_, v)| v);
+        assert_eq!(get("GIT_AUTHOR_NAME").map(String::as_str), Some("Second"));
+        assert_eq!(
+            get("GIT_COMMITTER_NAME").map(String::as_str),
+            Some("Second")
+        );
+        assert_eq!(get("GIT_AUTHOR_EMAIL"), None);
+
+        let owner = owner_config(dir.path()).unwrap();
+        assert_eq!(owner.hooks_path.as_deref(), Some("two"));
+        assert_eq!(owner.attributes_file.as_deref(), Some("attrs"));
+        // Only the repository's own: the machine's global configuration may have includes too.
+        let own: Vec<_> = owner
+            .includes
+            .iter()
+            .filter(|(origin, _)| origin.ends_with(".git/config"))
+            .collect();
+        assert_eq!(own.len(), 1, "{:?}", owner.includes);
+        assert_eq!(own[0].1, "extra.cfg");
     }
 
     #[test]
@@ -2332,6 +2449,73 @@ mod tests {
             format!("{err:#}").contains("fix the include.path"),
             "{err:#}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guard_fails_closed_on_a_repository_path_with_a_line_break() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("two\nlines");
+        std::fs::create_dir_all(&repo).unwrap();
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["init", "-q"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git init: {}", tail(&out));
+        let err = GitGuard::new(&repo)
+            .err()
+            .expect("a path git prints on two lines");
+        assert!(format!("{err:#}").contains("not 2"), "{err:#}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guard_fails_closed_on_a_hooks_path_or_attributes_file_git_cannot_expand() {
+        for (section, name) in [("core", "hooksPath"), ("core", "attributesFile")] {
+            let tmp = tempfile::tempdir().unwrap();
+            let repo = tmp.path().join("repo");
+            let worktree = tmp.path().join("wt");
+            std::fs::create_dir_all(&repo).unwrap();
+            let git = |args: &[&str]| {
+                let out = Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                    .args(args)
+                    .output()
+                    .unwrap();
+                assert!(out.status.success(), "git {args:?}: {}", tail(&out));
+            };
+            git(&["init", "-q", "-b", "main"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "c"]);
+            git(&[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                worktree.to_str().unwrap(),
+            ]);
+            // Only the main checkout, on `main`, reads it: the worktree's own git, and so the
+            // guard's first `rev-parse` there, never does.
+            let included = tmp.path().join("main-only.inc");
+            let entry = format!("[{section}]\n\t{name} = ~no-such-user-for-paja/x\n");
+            std::fs::write(&included, entry).unwrap();
+            git(&[
+                "config",
+                "includeIf.onbranch:main.path",
+                included.to_str().unwrap(),
+            ]);
+            let err = GitGuard::new(&worktree)
+                .err()
+                .unwrap_or_else(|| panic!("a {name} git can't expand"));
+            assert!(
+                format!("{err:#}").contains("core.hooksPath or core.attributesFile entry"),
+                "{name}: {err:#}"
+            );
+        }
     }
 
     #[cfg(unix)]
