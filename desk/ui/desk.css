@@ -329,6 +329,19 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 #settings .setting select { margin: 0; width: auto; flex: none; }
 #settings .setting .about { grid-column: 2; font-size: 12px; }
 #settings-result.error { margin-top: 6px; padding: 8px 12px; }
+/* Save and Close, with a refused save's reason, stay at the bottom of the dialog; the form scrolls
+behind them. The dialog's bottom padding moves into the footer so nothing shows below it. */
+#settings { padding-bottom: 0; }
+#settings .settings-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-bottom: 14px;
+}
+#settings .settings-footer #settings-result { margin: 6px 0 0; }
 pre.output { max-height: 200px; overflow: auto; background: var(--bg); padding: 6px 8px; }
 #file-result.error { margin-top: 6px; padding: 8px 12px; }
 .box-body .talk { list-style: none; padding: 0; margin: 6px 0; }

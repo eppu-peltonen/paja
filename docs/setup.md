@@ -372,7 +372,9 @@ ends the agent or check each run is on, and ends a run still going after 15 seco
 ### Settings
 
 **Settings** in the top bar (or `s`) holds Paja's settings for this computer; they apply to every repository and to
-runs started from Desk or a terminal. Leave a field empty for its default.
+runs started from Desk or a terminal. Leave a field empty for its default. **Save** closes the dialog when everything
+is saved, with a notice saying when the change applies; when Paja refuses a value, the dialog stays open with the
+reason next to the buttons.
 
 - **Usage limits:** the session limit (default 90% of the five-hour window) and the weekly limit (default 95% of the
   seven-day window) from which Paja starts no new build until the window resets. Set, they win over a repository's
