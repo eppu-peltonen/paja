@@ -405,7 +405,7 @@ impl Pool<'_> {
             .map(|item| item.number)
             .filter(|n| !busy.contains(n) && !self.held_back.contains(n))
             .collect();
-        // A running lane holds the files its change has touched so far too, not only its plan's.
+        // A running lane also holds the files its checked rounds have touched, not only its plan's.
         let lane_plans = lanes_now(
             &events,
             self.name,
@@ -1084,10 +1084,11 @@ fn current_plans(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, Plan
         .collect()
 }
 
-/// The running lanes' plans, by item, each widened by the files its change has touched so far:
-/// every path a `run.changed` of its item since `begun` (the lane's start) names that the plan
-/// doesn't already cover. So a plan that guessed too few files still keeps out an item that would
-/// edit one its lane is editing. A failed plan is left as it is: it overlaps everything anyway.
+/// The running lanes' plans, by item, each widened by the files its change has touched: every
+/// path a `run.changed` of its item since `begun` (the lane's start) names that the plan
+/// doesn't already cover. A round records `run.changed` once its checks pass, so a lane holds
+/// the files of its latest checked round; landing's merge and checks stay the backstop. So a
+/// plan that guessed too few files still keeps out an item that would edit one its lane edits. A failed plan is left as it is: it overlaps everything anyway.
 fn lanes_now<'p>(
     events: &[Event],
     repo: &str,
@@ -1528,7 +1529,8 @@ pub struct LaneStatus {
     pub spent_usd: f64,
     /// What those rounds used in tokens (input, output and cache).
     pub tokens: u64,
-    /// The files the lane was admitted for, from its `pool.admitted`.
+    /// The files the lane holds: the ones it was admitted for, from its `pool.admitted`, and any
+    /// other its checked rounds have touched (`run.changed`), sorted.
     pub paths: Vec<String>,
     /// The item's main folder: the longest directory its paths share, else the first path's top
     /// folder; empty without paths.
@@ -1945,9 +1947,9 @@ pub fn from_events(
             Some(((lane, plan), begun))
         })
         .unzip();
-    let (lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes.into_iter().unzip();
+    let (mut lanes, lane_plans): (Vec<LaneStatus>, Vec<Option<Plan>>) = lanes.into_iter().unzip();
     let since = started.map_or(u64::MAX, |start| events[start].seq);
-    // As a pool admits them: each lane with the files its change has touched so far.
+    // As a pool admits them: each lane with the files its checked rounds have touched.
     let lane_plans = lanes_now(
         events,
         repo,
@@ -1956,6 +1958,13 @@ pub fn from_events(
             .zip(&lane_plans)
             .filter_map(|(begun, plan)| plan.as_ref().map(|plan| (*begun, plan))),
     );
+    // A lane shows those files too, so an item it keeps off one can be seen to overlap it.
+    for lane in &mut lanes {
+        if let Some(plan) = lane_plans.get(&lane.number) {
+            lane.paths.clone_from(&plan.paths);
+            lane.paths.sort();
+        }
+    }
     let lane_plans: Vec<&Plan> = lane_plans.values().collect();
     let mut plans = current_plans(events, repo, since);
     // Judged by main's `.paja/high-risk` as the pool last read it.

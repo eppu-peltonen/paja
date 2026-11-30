@@ -15598,7 +15598,7 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     assert_eq!(planning, [7]);
 }
 
-/// A running lane holds the files its change has touched so far, not only the ones its plan
+/// A running lane holds the files its checked rounds have touched, not only the ones its plan
 /// named: an item whose plan names a file the lane went on to edit waits for that lane, even with
 /// a lane free.
 #[cfg(unix)]
@@ -15671,6 +15671,11 @@ fn a_pool_keeps_an_item_off_a_file_a_running_lane_edited_beyond_its_plan() {
         .unwrap_or_else(|| panic!("{status}"))
         .clone();
     assert_eq!(waiting["why"], "overlaps #5: extra.txt", "{status}");
+    assert_eq!(
+        status["lanes"][0]["paths"],
+        serde_json::json!(["Alpha.txt", "extra.txt"]),
+        "{status}"
+    );
     std::fs::remove_file(dir.join("slow")).unwrap();
     wait_until(&f, "both landing", || landed(&f) == 2);
     assert_eq!(stop_pool(&f, pool).len(), 2);
