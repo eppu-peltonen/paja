@@ -379,6 +379,13 @@ test("a model row's dropdown offers the file, then Paja's models, and keeps a mo
   assert.equal(v.modelOptions(models, { model: "opus", file: "sonnet" }).length, 5);
 });
 
+test("a drafted spec is written again from the words it quotes, as edited", () => {
+  const body = "## Goal\n\nX.\n\n---\n\nAsked for as:\n\n> make buttons\n>\n> change when clicked, and blue\n";
+  assert.equal(v.askedFor(body), "make buttons\n\nchange when clicked, and blue");
+  assert.equal(v.askedFor("just words"), null);
+  assert.equal(v.askedFor("X\nAsked for as:\n\n>  \n"), null);
+});
+
 test("a paused pool says until when and why", () => {
   assert.equal(v.pauseLine(null, 0, "x"), "");
   const paused = { until_ms: 3900000, why: "the weekly usage window is 97% used (Paja stops at 95%)" };

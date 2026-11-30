@@ -4,7 +4,8 @@
 # re-review (normal-risk fix-only review), review-2 (second high-risk reviewer), triage
 # (`paja triage`), plan (the pool's planner) and init (`paja init`'s detection of the project's
 # stacks, checks and environment) and arbiter (the agent that settles an escalation before it
-# reaches the person; with no line it runs on the review model). A line naming another role is
+# reaches the person; with no line it runs on the review model) and spec (`paja work draft`, which
+# turns the person's few words into a spec issue). A line naming another role is
 # skipped, and `paja run --check` warns about it.
 # A `fallback <model>` line names a model to use when the chosen one is busy.
 # A role with no line runs on the account's default model.
@@ -26,6 +27,9 @@ plan sonnet
 init haiku
 # arbiter (settles an escalation an agent can decide) stands in for the person.
 arbiter opus
+# spec (`paja work draft`, Desk's Write spec) writes the issue the builder and reviewers judge
+# by, so it runs on a strong model.
+spec opus
 # The most turns one session of a role may take: `max-turns <role> <turns>`. A role with no
 # line gets 80 (build, fix) or 30 (the reviews); no session runs uncapped.
 max-turns build 80
@@ -34,6 +38,7 @@ max-turns review 30
 max-turns re-review 30
 max-turns review-2 30
 max-turns plan 15
+max-turns spec 30
 # Usage windows: start no build or claim once the session (five-hour) window is this share used, or a
 # weekly (seven-day) window this share. A warning from Claude Code alone holds nothing back.
 window 90

@@ -106,7 +106,8 @@ one in any of three ways:
 
 - In Claude Code, with the plugin installed (`claude plugin install paja --marketplace eppu-peltonen/paja`): talk
   through what you want, then `/paja:spec` writes the issue and shows it to you before filing it.
-- In Paja Desk: **New work**, then review and file.
+- In Paja Desk: **New work**: say what you want in a few words and press **Write spec**, edit the spec it drafts, then
+  review and file. From a terminal: `paja work draft "<what you want>"`, then `paja work file`.
 - On GitHub: a new issue with the `factory` label.
 
 A good issue names the goal, what done looks like, and what is out of scope, and is small enough for one pull

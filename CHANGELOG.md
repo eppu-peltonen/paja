@@ -5,6 +5,12 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- Specs before filing: Paja Desk's **New work** has **Write spec**. Say in a few words what you want, and an agent on
+  the new `spec` role reads the default branch and drafts the issue (goal, what to do, out of scope, a done-when
+  checklist, assumptions, a `Touches:` line, your words quoted last) for you to edit before you file it. From a
+  terminal: `paja work draft "<what you want>"` (MCP `work_draft`), then `paja work file`. Nothing is filed until you
+  file it. `spec` can be given a model in `.paja/models` and Desk's Settings like any other role.
+
 ## 0.4.0
 
 - Models per repository: Paja Desk's Settings has **Models for** the chosen repository, and `paja settings model
