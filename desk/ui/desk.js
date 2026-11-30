@@ -461,7 +461,7 @@ async function changeLanes(delta, button) {
     showError(`error: a pool runs 0 to ${V.MAX_LANES} lanes; there is no lane left to remove`);
     return;
   }
-  const result = await busyKeyed(button, delta > 0 ? "Adding…" : "…", () =>
+  const result = await busyKeyed(button, delta > 0 ? "Adding…" : "Removing…", () =>
     invoke("pool_lanes", { repo: ui.repo, lanes: next }).catch((err) => ({ error: String(err) })));
   if (result === undefined) return;
   if (result && !result.error && data.status) data.status.target = result.lanes;
