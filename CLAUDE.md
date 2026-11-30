@@ -49,7 +49,8 @@ the real repository, to the smoke tests.
   its sandbox and its checkout of the default branch, and the files an item will touch and whether it is high risk,
   which the pool admits it by). `usage.rs` (what a step spent), `progress.rs` (stderr text), `follow_ups.rs`,
   `builder.rs` (the builder's question and answers), `pool.rs` (`paja run --workers`: lanes, each a `paja run --item` of
-  its own), `live.rs` (where a run is, read from the log) and `ready.rs` (`paja run --check`: whether each part is ready
+  its own), `live.rs` (where a run is, read from the log), `board.rs` (`paja pool board`: each item as a card in
+  the column of its state, with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is ready
   for a run) are normal risk. Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent may
   run) is high risk too.
 - `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/labels`: Vasara's check commands, the

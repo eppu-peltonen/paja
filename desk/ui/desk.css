@@ -49,7 +49,6 @@ pre { white-space: pre-wrap; margin: 4px 0; }
   font-size: 12px;
   padding: 6px 14px;
 }
-#bar select { width: auto; margin: 0; max-width: 260px; padding: 2px 6px; }
 #state { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--stopped); }
 .dot.running { background: var(--ok); }
@@ -57,10 +56,19 @@ pre { white-space: pre-wrap; margin: 4px 0; }
 #figures div { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; }
 #figures dt { color: var(--label); }
 #figures dd { margin: 0; color: var(--fg); font-weight: 600; }
-#fig-up { min-width: 6ch; }
-#fig-landed, #fig-ready { min-width: 3ch; }
+#figures dd.num { min-width: 3ch; }
+#fig-up { min-width: 6ch; text-align: left; }
 #bar-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
-#held-button.hot { background: var(--label); border-color: var(--label); color: #161616; font-weight: 600; }
+/* Needs you: amber while anything waits on the person; a click opens the first. */
+#fig-needs-box { cursor: pointer; padding: 0 4px; border-radius: 2px; }
+#fig-needs-box.hot { background: var(--label); }
+#fig-needs-box.hot dt, #fig-needs-box.hot dd { color: #161616; }
+
+/* Nav: one button per view, the repository filter on the right. */
+#views { flex: none; display: flex; gap: 4px; align-items: center; padding: 0 14px 4px; }
+.view-tab { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 1px 10px; }
+.view-tab.active { color: var(--frame); border-color: var(--frame); }
+#repo-pick { margin: 0 0 0 auto; width: auto; max-width: 260px; padding: 2px 6px; }
 /* The core's error is laid over the top of the screen, under the bar, so it never moves a region. */
 #error {
   position: absolute;
@@ -115,18 +123,67 @@ input, textarea, select {
 textarea { resize: vertical; }
 .actions { display: flex; gap: 8px; margin-top: 8px; }
 
-/* The screen: framed boxes, the lanes across the top, next and the panel side by side, the
-events along the bottom. Each box scrolls inside itself. */
+/* The screen: the open view beside the side panel. Each box scrolls inside itself. */
 #screen {
   flex: 1;
   min-height: 0;
   display: grid;
-  gap: 16px 12px;
+  gap: 12px;
   padding: 10px 12px 12px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 34fr) minmax(0, 36fr) minmax(0, 30fr);
-  grid-template-areas: "factory factory" "lanes lanes" "next panel" "activity activity";
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 22%);
 }
+.view { min-width: 0; min-height: 0; display: grid; gap: 16px 12px; padding-top: 6px; }
+#view-board, #view-runs, #view-events { grid-template-rows: minmax(0, 1fr); }
+/* The factory view: the stations across the top, the lanes under them, then what runs next. */
+#view-factory { grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
+
+/* The board: five columns of cards. */
+#board { min-height: 0; display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.column .box-title .count { color: var(--muted); }
+.column .box-title .count.hot { color: var(--label); font-weight: 600; }
+.column.hot { border-color: var(--label); }
+.card {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--card);
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.card:hover { border-color: var(--head); }
+/* A title wraps to three lines at most; the card's detail shows all of it. */
+.card .card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.card .blocked { color: var(--label); }
+.box-body summary { margin-bottom: 4px; }
+/* A stage progress bar: one segment per stage of Mestari's loop. */
+.stages { display: flex; gap: 2px; margin: 4px 0 2px; }
+.seg { flex: 1; height: 5px; border-radius: 1px; background: var(--line); }
+.seg-done { background: var(--ok); }
+.seg-now { background: var(--accent); }
+.seg-failed { background: var(--error-fg); }
+
+/* The side panel: spend, runners and the activity feed. */
+#side { min-width: 0; min-height: 0; display: grid; gap: 16px; padding-top: 6px; grid-template-rows: auto auto minmax(0, 1fr); }
+#side .box-body { max-height: 34vh; }
+#feed-box .box-body { max-height: none; }
+#side .label { color: var(--label); width: 9ch; flex: none; }
+.window { margin: 4px 0; }
+.window.near .num { color: var(--label); font-weight: 600; }
+.meter { height: 5px; background: var(--line); border-radius: 1px; }
+.meter span { display: block; height: 100%; background: var(--accent); border-radius: 1px; }
+.window.near .meter span { background: var(--label); }
+.runner { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.runner.down { color: var(--muted); }
+.runner .lane-name { width: 7ch; flex: none; }
+.runner .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.activity { display: inline-flex; gap: 1px; flex: none; }
+.tick { width: 4px; height: 10px; background: var(--line); }
+.tick.busy { background: var(--ok); }
+.feed { display: flex; gap: 8px; align-items: baseline; font-size: 12px; line-height: 1.6; }
+.feed .when { color: var(--muted); }
+
+/* Notices stay over the corner of the screen until dismissed. */
+#notices { position: fixed; left: 12px; bottom: 12px; z-index: 20; max-width: 50vw; }
 .box {
   position: relative;
   min-width: 0;
@@ -154,8 +211,6 @@ events along the bottom. Each box scrolls inside itself. */
   align-items: baseline;
 }
 .box-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 10px 6px; }
-#lanes-region { grid-area: lanes; }
-#factory { grid-area: factory; }
 
 /* The factory strip: one station per part, in the order work flows, and Kaava under them. */
 #stations { display: flex; align-items: stretch; gap: 0; overflow-x: auto; }
@@ -185,9 +240,6 @@ events along the bottom. Each box scrolls inside itself. */
 }
 #kaava b { color: var(--label); letter-spacing: 1px; margin-right: 8px; }
 .part { color: var(--label); }
-#next { grid-area: next; }
-#panel { grid-area: panel; }
-#activity { grid-area: activity; }
 
 /* Lanes: one table row each. */
 table.lanes { width: 100%; border-collapse: collapse; }
@@ -266,7 +318,7 @@ table.lanes .files { color: var(--muted); font-size: 12px; }
 .box-body .sub { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .box-body summary { cursor: pointer; color: var(--muted); padding: 6px 0; }
 .box-body .question { white-space: pre-wrap; margin: 6px 0; }
-#notices { flex: none; max-height: 30%; overflow: auto; }
+#notices { max-height: 30%; overflow: auto; }
 #notices li { display: flex; gap: 8px; padding: 4px 10px; background: var(--error-bg); color: var(--error-fg); }
 #notices li span { flex: 1; white-space: pre-wrap; }
 #notices li button { padding: 0 8px; }
@@ -300,6 +352,7 @@ dialog {
   color: var(--fg);
 }
 dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+#card { width: min(820px, 92vw); }
 #repo-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
 #repo-list .row { display: flex; gap: 10px; align-items: baseline; }
 #repos .actions input { flex: 1; margin: 0; }

@@ -334,22 +334,33 @@ wait at once, and the next run resumes the item.
 
 ## Paja Desk
 
-Paja Desk opens big (1440×900, or the screen's size) on one repository's lanes, and follows the event log as it changes.
-The top bar shows whether the pool runs, how long, what it landed and spent, and has **Start**, **Stop after this
-step**, **Stop now**, **Needs you** (highlighted when something waits on your answer), **New work** and
-**Repositories**; a repository picker appears when Desk knows more than one. The **factory** box across the top shows
-each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and their ports), Mestari (agents
-building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you) and what landed in the last 24
-hours, with a Kaava line under them naming the commit, rules and models every agent works from. Each lane is a row in
-the **lanes** box with its item, the part holding it and what it is doing, round, reviewers' verdicts, clocks, spend and
-the files it was admitted for; click a row for the item's run. **+ add lane** adds a lane and each row's **−** removes
-one (as `paja pool lanes <N>` does: a running pool reads it on its next tick, and a stopped one starts with it). The
-**next** box lists the ready items, then those waiting and why, including items set `waiting` with what they wait for
-(they never show under needs you); beside it the panel has **needs you** (the items Paja stopped on until you decide:
-click one for its question and an answer box) and **out** (what left a lane, and how); the **events** box along the
-bottom shows the latest events. You can file new work with **New work** (it shows the issue for approval before filing
-it). Keys: `n` new work, `+` add a lane, `y` needs you, Escape closes the run view. The events box's border shows Desk's
-version and the `paja` it found, and a line under the bar warns when the two differ.
+Paja Desk opens big (1440×900, or the screen's size) on one repository's board, and follows the event log as it
+changes. The top bar counts what **Needs you** (amber when something waits on your answer; click it to open the first),
+what is **Running**, **Ready** and **Done**, the **Runners up**, and what was spent **Today** and **Yesterday**, and has
+**Start**, **Stop after this step**, **Stop now** and **New work**. Under it, nav buttons open the views: **Board**,
+**Factory**, **Runs / history**, **Events**, **Repositories** and **Settings**, with a repository filter on the right
+when Desk knows more than one.
+
+The **board** has five columns, **backlog**, **ready**, **needs you**, **running** and **done**, with a card per work
+item: its number and title, what holds it back, a stage bar (plan, then build or fix, checks, review and land per
+round: green done, cyan in progress, red failed, grey not started), where it runs, how long it took and what it spent.
+Click a card for its detail: an item that needs you shows its question, the options to choose, a talk box with Mestari
+and an answer box, and every card shows its run. `paja pool board` prints the same board. Beside every view the side
+panel shows the **spend** today and yesterday with the usage windows against the limits in Settings, the **runners**
+with what each is on and its last hour, and the **activity** feed of status changes.
+
+The **factory** view shows each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and
+their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you)
+and what landed in the last 24 hours, with a Kaava line under them naming the commit, rules and models every agent
+works from. Each lane is a row in the **lanes** box with its item, the part holding it and what it is doing, round,
+reviewers' verdicts, clocks, spend and the files it was admitted for; click a row for the item's card. **+ add lane**
+adds a lane and each row's **−** removes one (as `paja pool lanes <N>` does: a running pool reads it on its next tick,
+and a stopped one starts with it). The **next** box lists the ready items, then those waiting and why, including items
+set `waiting` with what they wait for (they never show under needs you). **Runs / history** shows what left a lane, and
+how, and what landed; **Events** shows the latest events. You can file new work with **New work** (it shows the issue
+for approval before filing it). Keys: `b`, `f`, `e` the board, factory and events, `n` new work, `s` settings, `+` add
+a lane, `y` the first item that needs you, Escape closes a card. The events view's border shows Desk's version and the
+`paja` it found, and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:

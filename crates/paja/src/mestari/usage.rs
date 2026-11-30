@@ -259,13 +259,7 @@ pub fn window_nearly_used(
         .into_iter()
         .filter(|(_, w)| w.resets_at > now_ms)
         .filter_map(|(name, w)| {
-            let session = if name.contains("five_hour") {
-                true
-            } else if name.contains("seven_day") {
-                false
-            } else {
-                w.resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
-            };
+            let session = window_is_session(&name, w.resets_at, recorded_at);
             let (share, kind) = if session {
                 (shares.session, "session")
             } else {
@@ -283,6 +277,18 @@ pub fn window_nearly_used(
             })
         })
         .max_by_key(|hold| hold.resets_at)
+}
+
+/// Whether a window a step recorded at `recorded_at` is a session (five-hour) window rather than
+/// a weekly one: by its name, else a window that resets within about five hours of the step.
+pub(super) fn window_is_session(name: &str, resets_at: u64, recorded_at: u64) -> bool {
+    if name.contains("five_hour") {
+        true
+    } else if name.contains("seven_day") {
+        false
+    } else {
+        resets_at <= recorded_at.saturating_add(SESSION_SPAN_MS)
+    }
 }
 
 /// Whether `fallback` spent anything in a step's `models`. Claude Code names models by their

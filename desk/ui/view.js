@@ -437,10 +437,109 @@ function modelChanges(models, entered) {
   return changes;
 }
 
+// ---- Board ------------------------------------------------------------------------------------
+
+// The board's columns, in the order work moves, from `pool_board`: each `{ key, title, count,
+// hot, cards }`. Done counts every landed item, though it holds only the newest; needs you is hot
+// while it holds any.
+const COLUMNS = [
+  ["backlog", "backlog"],
+  ["ready", "ready"],
+  ["needs_you", "needs you"],
+  ["running", "running"],
+  ["done", "done"],
+];
+function boardColumns(board) {
+  return COLUMNS.map(([key, title]) => {
+    const cards = board?.[key] || [];
+    const count = key === "done" ? board?.done_total ?? cards.length : cards.length;
+    return { key, title, count, hot: key === "needs_you" && count > 0, cards };
+  });
+}
+
+// The top bar's counts, from `pool_board`: `runners` is `up/kept`, the lanes a running pool
+// keeps of all it has.
+function barCounts(board) {
+  const runners = board?.runners || [];
+  return {
+    needs: (board?.needs_you || []).length,
+    running: (board?.running || []).length,
+    ready: (board?.ready || []).length,
+    done: board?.done_total ?? 0,
+    runners: `${runners.filter((r) => r.up).length}/${runners.length}`,
+    today: usd(board?.spend?.today?.cost_usd),
+    yesterday: usd(board?.spend?.yesterday?.cost_usd),
+  };
+}
+
+// How a stage's state reads, for its segment's tooltip.
+const STAGE_STATES = { done: "done", now: "in progress", failed: "failed", todo: "not started" };
+function stageTitle(stage) {
+  const round = stage.round != null && stage.name !== "plan" ? `, round ${stage.round}` : "";
+  return `${stage.name}${round}: ${STAGE_STATES[stage.state] ?? stage.state}`;
+}
+
+// The line under a card's title: for running, its stage and where it runs; for done, how long it
+// took; then what it spent.
+function cardFacts(card, column) {
+  const facts = [];
+  if (column === "running") {
+    const where = card.lane != null ? `lane ${card.lane}` : "its own run";
+    facts.push(card.stage ? `${card.stage} on ${where}` : `on ${where}`);
+  }
+  if (column === "done" && card.took_ms != null) facts.push(`took ${duration(card.took_ms)}`);
+  facts.push(`${usd(card.cost_usd)} · ${tokens(card.tokens)} tokens`);
+  return facts.join(" · ");
+}
+
+// A day of spend: `$1.23 · 1.2M in · 34.0k out`.
+function spendLine(day) {
+  return `${usd(day?.cost_usd)} · ${tokens(day?.input_tokens)} in · ${tokens(day?.output_tokens)} out`;
+}
+
+// The usage windows against the limits in Settings (`settings`'s report; null while unread):
+// each `{ label, used, limit, near, resets }`, `used` and `limit` whole percents (`limit` null
+// when unknown). An unset limit shows its default, which a repository's `.paja/models` line can
+// replace.
+function windowRows(windows, report, now) {
+  const limit = (key) => {
+    const s = (report?.settings || []).find((x) => x.key === key);
+    return s ? s.value ?? s.default ?? null : null;
+  };
+  return (windows || []).map((w) => {
+    const lim = limit(w.kind === "session" ? "session-limit" : "weekly-limit");
+    return {
+      label: `${w.kind} (${w.name})`,
+      used: Math.round(w.used_percent),
+      limit: lim,
+      near: lim != null && w.used_percent >= lim,
+      resets: `resets in ${duration(w.resets_at - now)}`,
+    };
+  });
+}
+
+// A status as the person reads it: the core's `escalated` needs them, `active` is running.
+const STATUS_WORDS = { escalated: "needs you", active: "running" };
+function statusWord(status) {
+  return STATUS_WORDS[status] ?? status;
+}
+
+// A feed line's change: `queued → running`, or `new → queued` for an imported item.
+function feedChange(line) {
+  return `${line.from ? statusWord(line.from) : "new"} → ${statusWord(line.to)}`;
+}
+
+// What a runner is doing: `#12 review`, `idle`, or `down` while no pool keeps it.
+function runnerText(runner) {
+  if (runner.number != null) return `#${runner.number} ${runner.stage ?? ""}`.trim();
+  return runner.up ? "idle" : "down";
+}
+
 const exported = {
   MAX_LANES, duration, tokens, usd, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   lanesAfter, laneCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
+  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, statusWord, feedChange, runnerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

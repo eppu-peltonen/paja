@@ -383,6 +383,30 @@ repository that never recorded a lane count, and `envs`: the repository's Ahjo e
 name is the one Paja gives that repository's environment of that kind. `run.checked` records `checks_passed` and
 `run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
 
+`paja pool board` (`mestari::board`, the `pool_board` MCP tool, Paja Desk's board) puts every work item of the
+repository on a card in the column of its state, replayed from the log with the pool rebuilt as `pool::status` does:
+`backlog` (open queued items held back by something other than a lane, with `blocked` saying what, from the waiting
+item's `why`, and items set `waiting`), `ready` (waiting only for a free lane, or for a pool to run them), `needs_you`
+(open escalated items), `running` (active items and those on a lane, by lane, with `lane` and `stage`: the lane's
+stage, or `fix` for its fix step, else the stage in progress) and `done` (landed items, newest landing first, the
+latest 30, with `done_total` counting them all). A card has `number`, `title`, `url`, `cost_usd` and `tokens` (the
+item's `usage`, every run), `started_ms` (its first `run.started`), `landed_ms`, `took_ms` (from one to the other) and
+`stages`, from the item's latest run: `plan` (`now` while its latest `pool.planning` has no `pool.planned` after it,
+else `done` once planned or run), then per round each segment a `run.step` opened (`build` or `fix`, `checks`, the
+round's reviewers as one `review`, `ci` and the merge as one `land`), each `done`, or `now` for an active item's step
+whose round isn't recorded yet. A `run.round` marks one `failed`: `review` for a verdict with `changes` or
+`escalate`, `checks` for `checks_failed`, `land` for `ci_failed` and for a `conflict` after the round was approved,
+otherwise the round's last segment (`stopped` and `usage_limit` leave it `todo`, as the step is taken up again). The
+rest of the round's `build`, `checks`, `review`, `land` follow as `todo` unless it failed; an item no run started has
+all five `todo`. Beside the columns: `spend.today` and `spend.yesterday` (UTC dates, as `paja usage`: `cost_usd`,
+`input_tokens` with cache reads and writes, `output_tokens` and `steps` of the repository's `run.round`,
+`run.arbitrated` and `work.discussed` steps that day), `windows` (the usage windows the latest step that named any
+reported, not yet reset, each `session` or `weekly` as the usage limits judge them), `runners` (one per lane up to the
+lane count or the highest busy lane: `up` while a running pool keeps it, the item and stage it is on, and `activity`,
+twelve five-minute slots of the last hour, oldest first, true where a `pool.lane` span from an item's start to its
+`done`, the pool's stop or its next start overlaps) and `feed` (the latest 40 `work.imported` and `work.status`
+changes, newest first, with `from`, the status before, null for an import, and `to`).
+
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item).
 It gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/models`,
@@ -1015,17 +1039,36 @@ phone, comes after v0.1.
 
 The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
 resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
-inside itself. It shows one repository at a time (a picker in the bar when Desk knows more than one). The look is one
-dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in the top border, column
-heads are dim cyan capitals, and the bar's labels are amber. Five boxes sit under the bar: the factory across the top,
-the lanes under it, `next` and the panel side by side, and the events along the bottom.
+inside itself. It shows one repository at a time (the repository filter on the right of the nav when Desk knows more
+than one). The look is one dark, monospace screen: each region below the bar is a box with a cyan frame and its name
+set in the top border, column heads are dim cyan capitals, and the bar's labels are amber. Under the bar a line of nav
+buttons opens one view at a time beside the side panel: **Board** (the default), **Factory** (the factory, lanes and
+next boxes), **Runs / history** and **Events**; **Repositories** and **Settings** open their dialogs.
 
-- **Top bar.** A line of figures, `Pool:` (a coloured dot and `running` or `stopped`), `Lanes:` (busy of kept), `Up:`,
-  `Spend:` (tokens and dollars), `Landed:` and `Ready:`, since the pool started, then the actions: `Needs you`
-  (highlighted when above 0; it opens the needs you tab), `Start` (or `Stop after this step` and `Stop now` while Desk's
-  own pool runs), `New work` and `Repositories`, which wrap under the figures when the window is narrow. The last two
-  open as dialogs; Escape or a click outside closes them. An error from the core shows as one line under the bar with
-  the text the CLI prints, laid over the top of the regions so it doesn't push them down.
+- **Top bar.** One line of counts, from `pool_board`: `Needs you:` (amber while above 0; a click opens the first such
+  card), `Running:`, `Ready:`, `Done:` (every landed item), `Runners up:` (the lanes a running pool keeps, of all it
+  has, `3/4`), and what the repository spent `Today:` and `Yesterday:`. Then the pool's dot, `running` or `stopped`
+  and how long it has been up, and the actions: `Start` (keep running, with the lanes the pool keeps; or `Stop after
+  this step` and `Stop now` while Desk's own pool runs) and `New work`, which wrap under the counts when the window is
+  narrow. Dialogs close on Escape or a click outside. An error from the core shows as one line under the bar with the
+  text the CLI prints, laid over the top of the regions so it doesn't push them down.
+- **Board**: five columns, `backlog`, `ready`, `needs you` (framed amber while it holds any), `running` and `done`,
+  each with its count in its border, holding the board's cards. A card shows the item's tag (linking to its issue) and
+  title, wrapped to three lines (the card's detail has all of it), what holds a backlog item back, the stage progress
+  bar (one segment per stage: green done, cyan in progress, red failed, grey not started, each named with its round in
+  its tooltip), and a line with, for running, the stage and the lane (or `its own run`), for done how long it took,
+  and what it spent in dollars and tokens. Done is a group that folds, newest first, saying how many of all it shows.
+  Clicking a card opens its detail in a dialog: the whole title, the stage bar, for an escalated item what it asks of
+  the person (below), and the item's run view.
+- **Side panel**, beside every view: **spend** (today and yesterday in dollars, tokens in and out, then each usage
+  window the latest step reported with how much is used, a bar, the limit Paja stops at from Settings (its value, else
+  its default; a repository's `.paja/models` line can replace the default), amber at or over it, and when it resets),
+  **runners**, titled `runners[up/all]` (each lane: up or down, the item and stage it is on, else `idle` or `down`,
+  and twelve marks of the last hour, green where it worked) and **activity** (the feed, one line each: time, the
+  item's tag and the change, `queued → running`, `running → needs you`, `new → queued`).
+- **Runs / history**: the latest items that left a lane with their outcome (`landed`, `needs your answer` for the
+  core's `held`, `failed`, `retired`) and time, then the landed cards with their stage bars, how long each took and
+  what it spent, and how long ago it landed.
 - **Factory**: one station per part, in the order work flows, each with its name, what it does in a few words, a count
   and the items it holds now, as tags with a line each: **Jono** (the queued items; items set `waiting` under them with
   what they wait for), **Ahjo** (the repository's environments from `pool_status`'s `envs`, with their port blocks),
@@ -1048,36 +1091,35 @@ the lanes under it, `next` and the panel side by side, and the events along the 
   `pool_lanes` with one more or less (a running pool reads it on its next tick, a stopped one starts with it); busy
   lanes beyond the count finish their item first, and the box says the pool is shrinking by that many (the core closes
   whichever lane frees first, so no row is named). The core's refusal (0 to 32 lanes) shows under the bar. Clicking a
-  row opens the item's run view in the panel.
-- **Next**, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with their files, then,
-  dimmed, the items waiting for another reason and that reason, including items set `waiting` with what they wait for
-  (from `pool status`; they never show under needs you).
-- **Panel**, beside it, with two tabs in its border. `needs you`: the escalated items, under a line that says Paja
-  stopped on them until the person decides; each shows its whole title, the start of the brief's decision (else the
-  question) and what to do (open it to answer); one opens its brief (what the item is, what happened, the decision, and
-  the options, each with a Choose button that sends it as the answer and the recommended one marked with why), the raw
-  question behind `show the raw question`, and the answer box for an answer of the person's own (the text survives
-  refreshes); an item with no brief shows its full question. Items whose issue is closed sit in a collapsed `closed
-  issues` group. `out`: the latest items that left a lane with their outcome
-  (`landed`, `needs your answer` for the core's `held`, `failed`, `retired`) and time. Titles wrap rather than being
-  cut. The needs you tab carries a count badge.
-- **Events**, along the bottom, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
+  row opens the item's card detail.
+- **Next**, in the factory view, titled `next[ready]`: the ready items (`ready`, waiting only for a free lane) with
+  their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
+  what they wait for (from `pool status`; they never show under needs you).
+- **Needs you**, in an escalated card's detail, under a line that says Paja needs the person's decision: the brief
+  (what the item is, what happened, the decision, and the options, each with a Choose button that sends it as the
+  answer and the recommended one marked with why), the raw question behind `show the raw question`, the talk with
+  Mestari, and the answer box for an answer of the person's own (the text survives refreshes); an item with no brief
+  shows its full question. Nothing the person needs to read is cut. After an answer the card stays open and shows the
+  item back in the queue.
+- **Events**, the events view, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
   events, newest at the bottom, with time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends
   rounds, `Posti` asks the person, `Mestari` the rest), what happened (`admitted`, `step`, `round`, `landed`, `needs
   you`, `lanes`), the item's tag and the detail.
 
-Everything comes from `pool_status`, `pool_events`, `work_list`, `repos`, `work_run` and `kaava`, read again every two
-seconds and whenever `events.jsonl` changes (polling its size and time); the commands run off the window's thread, and a
-refresh that finishes late never draws over a newer one. Desk holds only the picked repository, the open tab, run view
-and dialog, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
+Everything comes from `pool_status`, `pool_board`, `pool_events`, `work_list`, `repos`, `work_run` and `kaava` (and
+`settings`, every minute, for the limits), read again every two seconds and whenever `events.jsonl` changes (polling
+its size and time); only the open view is drawn. The commands run off the window's thread, and a refresh that finishes
+late never draws over a newer one. Desk holds only the picked repository, the open view, card and dialog, whether done
+is folded, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
 and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's
-theme. Keys `n` (new work), `+` (add a lane), `y` (needs you) and Escape (close the run view) do nothing while a text
-box has focus. What is computed from the core's JSON (durations, token counts, file lists, colour tags and glyphs, the
-lanes and counts, the activity lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under
-Node, which a test of `cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners
-have it).
+theme. Keys `b`, `f` and `e` (the board, factory and events views), `n` (new work), `s` (settings), `+` (add a lane)
+and `y` (the first card that needs the person) do nothing while a text box has focus or a dialog is open; Escape
+closes a card or dialog. What is computed from the core's JSON (durations, token counts, file lists, colour tags and
+glyphs, the lanes, columns and counts, the card and spend lines, the windows against the limits, the activity and
+feed lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of
+`cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
 
-A lane's run view, opened from its row, is filled by `mestari::live` from the item's latest `run.started` on: the run's
+A card's run view is filled by `mestari::live` from the item's latest `run.started` on: the run's
 environment, the round of three, the step it is in (role and model) with a clock since its `run.step`, each finished
 round's verdict and what every step spent (tokens, cost, turns, time, from `run.round`), and the pull request once
 `run.step` names it. The view is read again on every refresh, since a run that is killed writes no event. An active item that no `paja run` holds (its

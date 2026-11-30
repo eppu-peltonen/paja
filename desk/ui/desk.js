@@ -1,8 +1,9 @@
-// Paja Desk's window: one screen of framed boxes, the repository's lanes, what runs next, a
-// panel (needs you, out) and the events, all read from the core's commands (`work_list`, `repos`, `pool_status`,
-// `pool_events`, `work_run`) and the event log. It keeps nothing of its own beyond the picked
-// repository, the open tab, the open run view and the answers being typed; every refresh reads
-// the log again. What is computed from the core's JSON lives in view.js.
+// Paja Desk's window: a top bar of counts and controls, nav buttons for the views (the board of
+// work items, the factory, runs and history, the events), a side panel (spend, runners, the
+// activity feed) and a card's detail, all read from the core's commands (`work_list`, `repos`,
+// `pool_status`, `pool_board`, `pool_events`, `work_run`) and the event log. It keeps nothing of
+// its own beyond the picked repository, the open view, the open card and the answers being typed;
+// every refresh reads the log again. What is computed from the core's JSON lives in view.js.
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
@@ -28,10 +29,10 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
-// What Desk holds: the picked repository, the open tab, the held item and run view open in the
-// panel, and the last read of the core.
-const ui = { repo: null, tab: "held", held: null, run: null, closedOpen: false };
-let data = { repos: [], items: [], status: null, events: [] };
+// What Desk holds: the picked repository, the open view, the card whose detail is open, whether
+// the done column is open, and the last read of the core.
+const ui = { repo: null, view: "board", card: null, doneOpen: true };
+let data = { repos: [], items: [], status: null, board: null, events: [] };
 
 // ---- Errors -----------------------------------------------------------------------------------
 
@@ -136,35 +137,60 @@ async function refresh() {
   const names = [...new Set([...repos.map((r) => r.repo), ...items.map((i) => i.repo)])].filter(Boolean).sort();
   if (!names.includes(ui.repo)) ui.repo = names[0] ?? null;
   let status = null;
+  let board = null;
   let events = [];
   if (ui.repo) {
     const repo = ui.repo;
-    [status, events] = await Promise.all([
+    [status, board, events] = await Promise.all([
       invoke("pool_status", { repo }),
+      invoke("pool_board", { repo }),
       invoke("pool_events", { repo, limit: ACTIVITY_SHOWN }),
     ]);
     if (mine !== latest || repo !== ui.repo) return;
-    if (failed(status)) {
-      refreshError = `error: ${status.error}`;
+    const bad = failed(status) || failed(board);
+    if (bad) {
+      refreshError = `error: ${bad}`;
       paintError();
       return;
     }
     if (!Array.isArray(events)) events = [];
   }
   refreshError = null;
-  data = { repos, items, status, events, names };
+  data = { repos, items, status, board, events, names };
   paintError();
   render();
 }
 
 function render() {
   renderBar();
-  renderFactory();
-  renderLanes();
-  renderNext();
-  renderPanel(false);
-  renderActivity();
+  renderViews();
+  renderSide();
+  renderDetail(false);
   if (byId("repos").open) renderRepoList();
+}
+
+// Only the open view is drawn; the others are drawn when opened.
+function renderViews() {
+  for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
+    tab.classList.toggle("active", tab.dataset.view === ui.view);
+  }
+  for (const view of ["board", "factory", "runs", "events"]) byId(`view-${view}`).hidden = view !== ui.view;
+  if (ui.view === "board") renderBoard();
+  else if (ui.view === "factory") {
+    renderFactory();
+    renderLanes();
+    renderNext();
+  } else if (ui.view === "runs") renderRuns();
+  else renderActivity();
+}
+
+function showView(view) {
+  ui.view = view;
+  renderViews();
+}
+
+for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
+  tab.addEventListener("click", () => showView(tab.dataset.view));
 }
 
 // ---- Top bar ----------------------------------------------------------------------------------
@@ -195,21 +221,17 @@ function renderBar() {
     up.textContent = V.duration(Date.now() - status.started_ms);
   } else {
     delete up.dataset.since;
-    up.textContent = "-";
+    up.textContent = "";
   }
-  // The same busy and kept counts as the lanes box's title.
-  const cards = status ? V.laneCards(status) : [];
-  byId("fig-lanes").textContent = status ? `${cards.filter((c) => c.kind === "busy").length}/${cards.length} busy` : "-";
-  byId("fig-landed").textContent = String(status?.landed_since_start ?? 0);
-  byId("fig-ready").textContent = String(status?.ready ?? 0);
-  byId("fig-spend").textContent = `${V.tokens(status?.tokens)} · ${V.usd(status?.spent_usd)}`;
-
-  const held = status?.held ?? 0;
-  byId("held-count").textContent = String(held);
-  byId("held-button").classList.toggle("hot", held > 0);
-  const badge = byId("tab-held-count");
-  badge.textContent = String(held);
-  badge.hidden = held === 0;
+  const counts = V.barCounts(data.board);
+  byId("fig-needs").textContent = String(counts.needs);
+  byId("fig-needs-box").classList.toggle("hot", counts.needs > 0);
+  byId("fig-running").textContent = String(counts.running);
+  byId("fig-ready").textContent = String(counts.ready);
+  byId("fig-done").textContent = String(counts.done);
+  byId("fig-runners").textContent = data.board ? counts.runners : "-";
+  byId("fig-today").textContent = counts.today;
+  byId("fig-yesterday").textContent = counts.yesterday;
 
   const entry = repoEntry();
   const runs = (entry && entry.runs) || {};
@@ -221,8 +243,8 @@ function renderBar() {
 
 byId("repo-pick").addEventListener("change", () => {
   ui.repo = byId("repo-pick").value;
-  ui.held = null;
-  ui.run = null;
+  if (byId("card").open) byId("card").close();
+  ui.card = null;
   refresh().catch(showError);
 });
 
@@ -251,13 +273,13 @@ function settle(result) {
   refresh().catch(showError);
 }
 
-byId("held-button").addEventListener("click", showHeld);
+byId("fig-needs-box").addEventListener("click", showHeld);
 
+// The board, with the first item that needs the person open.
 function showHeld() {
-  ui.tab = "held";
-  ui.run = null;
-  ui.held = null;
-  renderPanel(true);
+  showView("board");
+  const first = data.board?.needs_you?.[0];
+  if (first) openCard(first.number);
 }
 
 // ---- Factory ----------------------------------------------------------------------------------
@@ -362,7 +384,7 @@ function laneRow(card) {
   ]);
   row.addEventListener("click", (event) => {
     if (event.target.closest("a, button")) return;
-    openRun(lane.number);
+    openCard(lane.number);
   });
   return row;
 }
@@ -409,16 +431,122 @@ async function changeLanes(delta) {
   if (data.status) renderLanes();
 }
 
-// ---- Side panel -------------------------------------------------------------------------------
+// ---- Board ------------------------------------------------------------------------------------
 
-for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => {
-    ui.tab = tab.dataset.tab;
-    ui.run = null;
-    ui.held = null;
-    renderPanel(true);
-  });
+// A card's stage progress bar: one segment per stage, coloured by its state.
+function stageBar(card) {
+  return el("div", { className: "stages" }, (card.stages || []).map((s) =>
+    el("span", { className: `seg seg-${s.state}`, title: V.stageTitle(s) }),
+  ));
 }
+
+function boardCard(card, column) {
+  const box = el("div", { className: "card clickable" }, [
+    el("div", { className: "line" }, [
+      tagLink(card.number, card.url),
+      el("span", { className: "grow card-title", title: card.title }, card.title),
+    ]),
+    card.blocked ? el("div", { className: "sub blocked" }, card.blocked) : "",
+    stageBar(card),
+    el("div", { className: "sub" }, V.cardFacts(card, column)),
+  ]);
+  box.addEventListener("click", (event) => {
+    if (event.target.closest("a")) return;
+    openCard(card.number);
+  });
+  return box;
+}
+
+function renderBoard() {
+  const board = byId("board");
+  if (!data.board) {
+    board.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
+    return;
+  }
+  board.replaceChildren(...V.boardColumns(data.board).map((col) => {
+    const cards = col.cards.map((c) => boardCard(c, col.key));
+    let body;
+    if (col.key === "done") {
+      const more = col.count > col.cards.length ? `newest ${col.cards.length} of ${col.count}` : `${col.count} landed`;
+      const group = el("details", {}, [el("summary", {}, more), ...cards]);
+      group.open = ui.doneOpen;
+      group.addEventListener("toggle", () => {
+        ui.doneOpen = group.open;
+      });
+      body = col.count ? [group] : [el("p", { className: "muted" }, "Nothing landed yet.")];
+    } else {
+      body = cards.length ? cards : [el("p", { className: "muted" }, "Empty.")];
+    }
+    const title = el("h2", { className: "box-title" }, [col.title, el("span", { className: col.hot ? "count hot" : "count" }, `[${col.count}]`)]);
+    return el("section", { className: col.hot ? "box column hot" : "box column" }, [title, el("div", { className: "box-body" }, body)]);
+  }));
+}
+
+// ---- Side panel: spend, runners and the activity feed -------------------------------------
+
+// Paja's settings, for the usage limits the spend box shows the windows against; read at the
+// start, after Settings saves, and every minute.
+let limits = null;
+async function readLimits() {
+  const report = await invoke("settings").catch(() => null);
+  limits = report && !report.error ? report : null;
+  renderSide();
+}
+setInterval(() => readLimits(), 60 * 1000);
+
+function renderSide() {
+  const board = data.board;
+  const spend = byId("spend-body");
+  const runners = byId("runners-body");
+  const feed = byId("feed-body");
+  if (!board) {
+    for (const box of [spend, runners, feed]) box.replaceChildren();
+    return;
+  }
+  const now = Date.now();
+  const day = (label, d) => el("div", { className: "line" }, [
+    el("span", { className: "label" }, label),
+    el("span", { className: "grow num" }, V.spendLine(d)),
+  ]);
+  const windows = V.windowRows(board.windows, limits, now).map((w) => {
+    // Set through the style object: the window's content security policy refuses style attributes.
+    const fill = el("span");
+    fill.style.width = `${Math.min(100, Math.max(0, w.used))}%`;
+    return el("div", { className: w.near ? "window near" : "window" }, [
+      el("div", { className: "line" }, [
+        el("span", { className: "grow" }, w.label),
+        el("span", { className: "num", title: "Paja stops at the limit in Settings; unset, a repository's .paja/models line, else the default" },
+          `${w.used}%${w.limit != null ? ` of ${w.limit}%` : ""}`),
+      ]),
+      el("div", { className: "meter" }, fill),
+      el("div", { className: "sub" }, w.resets),
+    ]);
+  });
+  spend.replaceChildren(
+    day("today", board.spend.today),
+    day("yesterday", board.spend.yesterday),
+    el("h3", {}, "usage windows"),
+    ...(windows.length ? windows : [el("p", { className: "muted" }, "No step has reported a usage window that is still open.")]),
+  );
+
+  const up = board.runners.filter((r) => r.up).length;
+  byId("runners-title").textContent = `runners[${up}/${board.runners.length}]`;
+  runners.replaceChildren(...(board.runners.length ? board.runners.map((r) => el("div", { className: r.up ? "runner" : "runner down" }, [
+    el("span", { className: r.up ? "dot running" : "dot" }),
+    el("span", { className: "lane-name" }, `lane ${r.lane}`),
+    el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : V.runnerText(r)),
+    el("span", { className: "activity", title: "the last hour, five minutes a mark" },
+      r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
+  ])) : [el("p", { className: "muted" }, "No lanes.")]));
+
+  feed.replaceChildren(...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
+    el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
+    tagText(line.number),
+    el("span", {}, V.feedChange(line)),
+  ])) : [el("p", { className: "muted" }, "Nothing yet.")]));
+}
+
+// ---- Factory view: what runs next -------------------------------------------------------------
 
 // What the person has typed, by item, so a refresh or an error never loses it.
 const drafts = new Map();
@@ -427,21 +555,6 @@ const answering = new Set();
 // What the person is typing to Mestari, by item, and the items whose reply is on its way.
 const talkDrafts = new Map();
 const talking = new Set();
-
-function renderPanel(force) {
-  const body = byId("panel-body");
-  // A refresh leaves the panel alone while an answer is being typed in it.
-  if (!force && document.activeElement?.tagName === "TEXTAREA" && body.contains(document.activeElement)) return;
-  for (const tab of document.querySelectorAll(".tab")) tab.classList.toggle("active", !ui.run && tab.dataset.tab === ui.tab);
-  const status = data.status;
-  if (!status) {
-    body.replaceChildren();
-    return;
-  }
-  if (ui.run != null) body.replaceChildren(...runPanel(ui.run));
-  else if (ui.tab === "held") body.replaceChildren(...heldPanel());
-  else body.replaceChildren(...outPanel(status));
-}
 
 // What runs next: the ready items, then those waiting for another reason.
 function renderNext() {
@@ -474,62 +587,50 @@ function nextPanel(status) {
   return parts;
 }
 
-function outPanel(status) {
-  if (!status.out.length) return [el("p", { className: "muted" }, "Nothing has left a lane yet.")];
+// ---- Runs / history view ----------------------------------------------------------------------
+
+// The items that landed, with how long each took and what it spent, then the latest items that
+// left a lane and how.
+function renderRuns() {
+  const body = byId("runs-body");
+  const board = data.board;
+  const status = data.status;
+  if (!board || !status) {
+    body.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
+    return;
+  }
   const now = Date.now();
-  return [
-    el("ul", {}, status.out.map((exit) => el("li", {}, [
-      el("div", { className: "line" }, [tagLink(exit.number), el("span", { className: "grow", title: exit.title }, exit.title)]),
-      el("div", { className: "sub" }, [`${V.outcomeLabel(exit.outcome, data.items.find((i) => i.repo === ui.repo && i.number === exit.number)?.status)} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
-    ]))),
-  ];
-}
-
-function heldRow(item) {
-  const row = el("li", { className: "clickable" }, [
-    el("div", { className: "line" }, [tagLink(item.number, item.url), el("span", { className: "grow" }, item.title)]),
-    el("div", { className: "sub preview" }, V.heldPreview(item)),
-    el("div", { className: "sub action" }, item.open ? "Open to read the question and answer it" : "Open to read the question"),
-  ]);
-  row.addEventListener("click", (event) => {
-    if (event.target.closest("a")) return;
-    ui.held = item.number;
-    renderPanel(true);
-  });
-  return row;
-}
-
-function heldPanel() {
-  const mine = data.items.filter((i) => i.repo === ui.repo);
-  const { open, closed } = V.heldItems(mine);
-  if (ui.held != null) {
-    const item = open.concat(closed).find((i) => i.number === ui.held);
-    if (item) return heldDetail(item);
-    ui.held = null;
-  }
-  const parts = [
-    el("p", { className: "explain" }, "Paja stopped on these items because it needs a decision from you. Open one, read the question, and send your answer: the item then goes back in the queue."),
-  ];
-  parts.push(el("ul", {}, open.length ? open.map(heldRow) : [el("li", { className: "muted" }, "Nothing needs you.")]));
-  if (closed.length) {
-    const group = el("details", {}, [el("summary", {}, `closed issues (${closed.length})`), el("ul", {}, closed.map(heldRow))]);
-    group.open = ui.closedOpen;
-    group.addEventListener("toggle", () => {
-      ui.closedOpen = group.open;
+  const landed = board.done.map((card) => {
+    const row = el("li", { className: "clickable" }, [
+      el("div", { className: "line" }, [tagLink(card.number, card.url), el("span", { className: "grow" }, card.title),
+        card.landed_ms != null ? el("span", { className: "num muted" }, `${V.duration(now - card.landed_ms)} ago`) : ""]),
+      stageBar(card),
+      el("div", { className: "sub" }, V.cardFacts(card, "done")),
+    ]);
+    row.addEventListener("click", (event) => {
+      if (!event.target.closest("a")) openCard(card.number);
     });
-    parts.push(group);
-  }
-  return parts;
+    return row;
+  });
+  const out = status.out.map((exit) => el("li", {}, [
+    el("div", { className: "line" }, [tagLink(exit.number), el("span", { className: "grow" }, exit.title)]),
+    el("div", { className: "sub" }, [`${V.outcomeLabel(exit.outcome, data.items.find((i) => i.repo === ui.repo && i.number === exit.number)?.status)} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
+  ]));
+  const landedHead = board.done_total > board.done.length ? `landed (newest ${board.done.length} of ${board.done_total})` : `landed (${board.done_total})`;
+  body.replaceChildren(
+    el("h3", {}, "left a lane"),
+    el("ul", {}, out.length ? out : [el("li", { className: "muted" }, "Nothing has left a lane yet.")]),
+    el("h3", {}, landedHead),
+    el("ul", {}, landed.length ? landed : [el("li", { className: "muted" }, "Nothing landed yet.")]),
+  );
 }
 
-function heldDetail(item) {
-  const back = el("button", { type: "button", className: "quiet" }, "Back");
-  back.addEventListener("click", () => {
-    ui.held = null;
-    renderPanel(true);
-  });
+// ---- A card's detail ------------------------------------------------------------------------
+
+// What an escalated item asks of the person: its brief with the options to choose, the talk with
+// Mestari and the answer box.
+function heldParts(item) {
   const parts = [
-    el("div", { className: "line" }, [back, tagLink(item.number, item.url), el("strong", { className: "grow" }, item.title)]),
     el("p", { className: "explain" }, "Paja needs your decision before it goes on with this item. Mestari looked at it first; read what it found, then choose an option or write your own answer."),
   ];
   if (!item.open) parts.push(el("p", { className: "muted" }, "Its issue is closed."));
@@ -605,17 +706,17 @@ async function sendTalk(item, text) {
   const key = `${item.repo}#${item.number}`;
   if (talking.has(key)) return;
   talking.add(key);
-  renderPanel(true);
+  renderDetail(true);
   const result = await invoke("work_discuss", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
   talking.delete(key);
   if (result && result.error) {
     notice(`${key}: error: ${result.error}`);
-    renderPanel(true);
+    renderDetail(true);
     return;
   }
   if (talkDrafts.get(key) === text) talkDrafts.delete(key);
   // Forced: a refresh skips redrawing while a box has focus, and the reply should show now.
-  refresh().then(() => renderPanel(true)).catch(showError);
+  refresh().then(() => renderDetail(true)).catch(showError);
 }
 
 // One option of a brief, with a Choose button that sends it as the answer.
@@ -640,13 +741,13 @@ async function sendAnswer(item, text) {
   // A refresh can redraw the buttons while the answer is on its way; the set outlives it.
   if (answering.has(key)) return false;
   answering.add(key);
-  const buttons = [...byId("panel").querySelectorAll("button.answers")];
+  const buttons = [...byId("card-body").querySelectorAll("button.answers")];
   for (const b of buttons) b.disabled = true;
   const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
   answering.delete(key);
   // A refresh may have drawn new buttons meanwhile, disabled because the answer was on its way;
   // a button of another item whose answer is still on its way stays disabled.
-  for (const b of [...buttons, ...byId("panel").querySelectorAll("button.answers")]) {
+  for (const b of [...buttons, ...byId("card-body").querySelectorAll("button.answers")]) {
     b.disabled = answering.has(b.dataset.key);
   }
   if (result && result.error) {
@@ -655,9 +756,8 @@ async function sendAnswer(item, text) {
     return false;
   }
   drafts.delete(key);
-  // Back to the list only if the person is still on this item.
-  if (ui.repo === item.repo && ui.held === item.number) ui.held = null;
-  refresh().catch(showError);
+  // The card stays open: the next refresh shows the item back in the queue.
+  refresh().then(() => renderDetail(true)).catch(showError);
   return true;
 }
 
@@ -683,20 +783,39 @@ function answerForm(item) {
   ]);
 }
 
-// ---- Run view (in place of the panel) ---------------------------------------------------------
+// ---- The card dialog: an item's whole title, what it asks of the person and its run ----------
 
-// What the open run view last read, so a refresh shows it until the new read arrives.
+// What the open card's run view last read, so a refresh shows it until the new read arrives.
 let lastRun = null;
 
-function openRun(number) {
-  ui.run = number;
+function openCard(number) {
+  ui.card = number;
   lastRun = null;
-  renderPanel(true);
+  renderDetail(true);
+  if (!byId("card").open) byId("card").showModal();
 }
 
-function closeRun() {
-  ui.run = null;
-  renderPanel(true);
+byId("card").addEventListener("close", () => {
+  ui.card = null;
+});
+
+function renderDetail(force) {
+  const body = byId("card-body");
+  if (ui.card == null || (!byId("card").open && !force)) return;
+  // A refresh leaves the card alone while an answer is being typed in it.
+  if (!force && document.activeElement?.tagName === "TEXTAREA" && body.contains(document.activeElement)) return;
+  const number = ui.card;
+  const item = data.items.find((i) => i.repo === ui.repo && i.number === number);
+  const close = el("button", { type: "button", className: "quiet" }, "Close");
+  close.addEventListener("click", () => byId("card").close());
+  const parts = [
+    el("div", { className: "line" }, [close, tagLink(number, item?.url), el("strong", { className: "grow" }, item ? item.title : "")]),
+  ];
+  const card = V.boardColumns(data.board).flatMap((c) => c.cards).find((c) => c.number === number);
+  if (card) parts.push(stageBar(card));
+  if (item?.status === "escalated") parts.push(...heldParts(item));
+  parts.push(el("h3", {}, "Run"), ...runPanel(number));
+  body.replaceChildren(...parts);
 }
 
 function stepName(step) {
@@ -717,9 +836,6 @@ function spent(step) {
 }
 
 function runPanel(number) {
-  const item = data.items.find((i) => i.repo === ui.repo && i.number === number);
-  const close = el("button", { type: "button", className: "quiet" }, "Close");
-  close.addEventListener("click", closeRun);
   const box = el("div", { className: "run" });
   if (lastRun) box.replaceChildren(...runParts(lastRun));
   else box.append(el("p", { className: "muted" }, "Reading the run..."));
@@ -727,15 +843,12 @@ function runPanel(number) {
   invoke("work_run", { repo, number })
     .then((run) => {
       if (run && run.error) throw new Error(run.error);
-      if (ui.run !== number || ui.repo !== repo) return;
+      if (ui.card !== number || ui.repo !== repo) return;
       lastRun = run;
       box.replaceChildren(...runParts(run));
     })
     .catch((err) => box.replaceChildren(el("p", { className: "error" }, `error: ${messageOf(err)}`)));
-  return [
-    el("div", { className: "line" }, [close, tagLink(number), el("strong", { className: "grow" }, item ? item.title : "")]),
-    box,
-  ];
+  return [box];
 }
 
 function runParts(run) {
@@ -807,7 +920,7 @@ function dialogOpen() {
 
 // Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
 // Escape or its Cancel.
-for (const id of ["repos", "filing", "settings"]) {
+for (const id of ["repos", "filing", "settings", "card"]) {
   const dialog = byId(id);
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
@@ -1112,6 +1225,9 @@ byId("settings-form").addEventListener("submit", async (event) => {
     modelsShown = report;
   }
   renderSettings(settingsShown);
+  // The spend box shows the usage windows against these limits.
+  limits = settingsShown;
+  renderSide();
   if (modelChanges.length) {
     // The factory strip's Kaava line names each role's model: read it again.
     kaava.at = 0;
@@ -1147,13 +1263,15 @@ byId("close-cancel").addEventListener("click", () => byId("closing").close());
 
 // ---- Keyboard ---------------------------------------------------------------------------------
 
-// n: new work, s: settings, +: add a lane, y: the items that need you, Escape: close the run view (a dialog closes itself). None
-// of them does anything while a text box has focus.
+// b, f, e: the board, factory and events views, n: new work, s: settings, +: add a lane, y: the
+// first item that needs you (Escape closes a card or a dialog itself). None of them does anything
+// while a text box has focus or a dialog is open.
+const VIEW_KEYS = { b: "board", f: "factory", e: "events" };
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const typing = event.target.matches?.("input, textarea, select, [contenteditable]");
   if (typing || dialogOpen()) return;
-  if (event.key === "Escape" && ui.run != null) closeRun();
+  if (VIEW_KEYS[event.key]) showView(VIEW_KEYS[event.key]);
   else if (event.key === "n") {
     event.preventDefault();
     openNewWork();
@@ -1185,4 +1303,5 @@ async function showAbout() {
 listen("paja://events-changed", () => refresh().catch(showError));
 setInterval(() => refresh().catch(showError), REFRESH_EVERY_MS);
 showAbout().catch(showError);
+readLimits();
 refresh().catch(showError);

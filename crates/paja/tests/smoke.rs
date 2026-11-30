@@ -762,6 +762,7 @@ fn the_mcp_server_serves_the_same_core() {
         "run_check",
         "doctor",
         "tamper_checked",
+        "pool_board",
     ] {
         assert!(names.contains(&want), "{want} missing from {names:?}");
     }
@@ -2758,6 +2759,72 @@ fn a_run_uses_the_labels_main_names() {
         "{log}"
     );
     assert!(!log.contains("factory"), "{log}");
+}
+
+#[test]
+fn pool_board_shows_a_landed_item_done_with_every_stage_and_the_mcp_tool_agrees() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    // Before the run: the item waits only for a pool, so it is ready, with nothing done.
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
+    assert!(ok, "{synced}");
+    let (ok, board) = paja_with(&f.home, &f.repo, &["pool", "board"], &vars);
+    assert!(ok, "{board}");
+    assert_eq!(board["ready"][0]["number"], 5, "{board}");
+    assert_eq!(board["ready"][0]["stages"][0]["state"], "todo", "{board}");
+
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let (ok, board) = paja_with(&f.home, &f.repo, &["pool", "board"], &vars);
+    assert!(ok, "{board}");
+    assert_eq!(board["repo"], "acme/app");
+    for column in ["backlog", "ready", "needs_you", "running"] {
+        assert_eq!(board[column], serde_json::json!([]), "{column}: {board}");
+    }
+    assert_eq!(board["done_total"], 1, "{board}");
+    let card = &board["done"][0];
+    assert_eq!(card["number"], 5);
+    assert_eq!(card["title"], "Add a feature file");
+    assert!(card["took_ms"].is_u64(), "{card}");
+    let stages: Vec<(&str, &str)> = card["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["state"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        stages,
+        [
+            ("plan", "done"),
+            ("build", "done"),
+            ("checks", "done"),
+            ("review", "done"),
+            ("land", "done")
+        ],
+        "{card}"
+    );
+    let feed: Vec<&str> = board["feed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["to"].as_str().unwrap())
+        .collect();
+    assert_eq!(feed.first(), Some(&"landed"), "{board}");
+    assert!(board["spend"]["today"]["date"].is_string(), "{board}");
+
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, via_mcp) = mcp.call("pool_board", serde_json::json!({}));
+    assert!(ok, "{via_mcp}");
+    // The runners' recent activity moves with the clock; the rest is the same JSON.
+    let (mut a, mut b) = (board.clone(), via_mcp.clone());
+    a["runners"] = Value::Null;
+    b["runners"] = Value::Null;
+    assert_eq!(a, b, "both doors give the same board");
 }
 
 #[test]

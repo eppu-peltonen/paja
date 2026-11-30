@@ -369,3 +369,65 @@ test("a model row's dropdown offers the file, then Paja's models, and keeps a mo
   assert.equal(full.at(-1).value, "claude-opus-5-5");
   assert.equal(v.modelOptions(models, { model: "opus", file: "sonnet" }).length, 5);
 });
+
+const BOARD = {
+  backlog: [{ number: 2 }],
+  ready: [{ number: 3 }, { number: 4 }],
+  needs_you: [{ number: 5 }],
+  running: [{ number: 6 }],
+  done: [{ number: 7 }],
+  done_total: 40,
+  runners: [{ lane: 1, up: true }, { lane: 2, up: true }, { lane: 3, up: false }],
+  spend: { today: { cost_usd: 1.5, input_tokens: 1200000, output_tokens: 34000 }, yesterday: { cost_usd: 0.25 } },
+};
+
+test("the board has five columns in the order work moves, needs you hot while it holds any", () => {
+  const cols = v.boardColumns(BOARD);
+  assert.deepEqual(cols.map((c) => c.title), ["backlog", "ready", "needs you", "running", "done"]);
+  assert.deepEqual(cols.map((c) => c.count), [1, 2, 1, 1, 40]);
+  assert.deepEqual(cols.map((c) => c.hot), [false, false, true, false, false]);
+  assert.equal(v.boardColumns({ needs_you: [] })[2].hot, false);
+  assert.deepEqual(v.boardColumns(null).map((c) => c.count), [0, 0, 0, 0, 0]);
+});
+
+test("the top bar counts the columns, the runners up and the spend", () => {
+  assert.deepEqual(v.barCounts(BOARD), {
+    needs: 1, running: 1, ready: 2, done: 40, runners: "2/3", today: "$1.50", yesterday: "$0.25",
+  });
+  assert.equal(v.barCounts(null).runners, "0/0");
+  assert.equal(v.spendLine(BOARD.spend.today), "$1.50 · 1.2M in · 34.0k out");
+});
+
+test("a card says where it runs, how long it took and what it spent", () => {
+  const card = { stage: "review", lane: 2, cost_usd: 0.5, tokens: 12345, took_ms: 433000 };
+  assert.equal(v.cardFacts(card, "running"), "review on lane 2 · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts({ ...card, lane: null, stage: null }, "running"), "on its own run · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts(card, "done"), "took 7m 13s · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts(card, "ready"), "$0.50 · 12.3k tokens");
+  assert.equal(v.stageTitle({ name: "review", round: 2, state: "failed" }), "review, round 2: failed");
+  assert.equal(v.stageTitle({ name: "plan", round: null, state: "now" }), "plan: in progress");
+});
+
+test("usage windows read against the limits in Settings", () => {
+  const report = { settings: [
+    { key: "session-limit", value: null, default: 90 },
+    { key: "weekly-limit", value: 80, default: 95 },
+  ] };
+  const windows = [
+    { name: "five_hour", kind: "session", used_percent: 40.4, resets_at: 3600000 },
+    { name: "seven_day", kind: "weekly", used_percent: 85, resets_at: 7200000 },
+  ];
+  assert.deepEqual(v.windowRows(windows, report, 0), [
+    { label: "session (five_hour)", used: 40, limit: 90, near: false, resets: "resets in 1h 0m" },
+    { label: "weekly (seven_day)", used: 85, limit: 80, near: true, resets: "resets in 2h 0m" },
+  ]);
+  assert.equal(v.windowRows(windows, null, 0)[0].limit, null);
+});
+
+test("the feed and the runners name things by what they mean to the person", () => {
+  assert.equal(v.feedChange({ from: "active", to: "escalated" }), "running → needs you");
+  assert.equal(v.feedChange({ from: null, to: "queued" }), "new → queued");
+  assert.equal(v.runnerText({ up: true, number: 12, stage: "review" }), "#12 review");
+  assert.equal(v.runnerText({ up: true }), "idle");
+  assert.equal(v.runnerText({ up: false }), "down");
+});
