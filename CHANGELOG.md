@@ -9,6 +9,22 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   made there, works in the Docker sandbox (on Windows, where the git shim is used); the shim used to aim them at the
   worktree's own repository. Checks no longer print git's graft-file hint on every git command, so a failing check's
   output shows the failing test.
+- A builder that hides files behind `git update-index --assume-unchanged` or `--skip-worktree` gets the round back at
+  once (verdict `index_flags`), naming the files, since their uncommitted edits never reach the checks. In a sparse
+  checkout, a file a check writes outside the cone is removed again, and a change touching files outside the cone is
+  warned about on stderr and in the round's `checks` step (`outside_cone`).
+- A `core.attributesFile` that names one of git's configuration files stops the run with a message saying to point it
+  at a file of its own. Tamper stops show fewer values: only settings known to hold plain flags and numbers, and
+  subsections only in `extensions`, `gc`, `index` and `feature` (`remote.(hidden).url`); a long list ends with "and N
+  more".
+- `paja tamper-checked` (MCP `tamper_checked`) clears a tamper stop without starting a run, as `paja run
+  --tamper-checked` does before it runs. It says `was_locked: false`, and records nothing, when no stop held the
+  repository.
+- GitGuard also lists git's configuration files and includes from the main checkout, so an include that is active only
+  there (`includeIf.onbranch:main`), the files it includes, and the hooks directory and attributes file it sets are
+  watched too, as are the includes inside an included file whose condition holds nowhere yet.
+- `evals/grep-ignores.py` checks, with real Claude Code, that its `Grep` skips what git ignores and reads
+  `RIPGREP_CONFIG_PATH`, which the deny-list hook's Grep skip relies on.
 
 ## 0.3.0
 

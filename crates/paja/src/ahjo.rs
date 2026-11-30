@@ -467,7 +467,7 @@ fn untampered_in(events: &[Event], path: &Path) -> Result<Untampered> {
         return Err(Tampered(format!(
             "Paja stopped on {key} because git's configuration changed during a run ({}); it \
              runs no git or gh there until a person has checked and restored those files and \
-             runs `paja run --tamper-checked`",
+             runs `paja tamper-checked --repo <a checkout of it>` (or `paja run --tamper-checked`)",
             event.data["error"].as_str().unwrap_or("see the event log")
         ))
         .into());
@@ -486,6 +486,34 @@ pub fn clear_tampered(home: &Home, path: &Path) -> Result<String> {
     home.events()
         .append(&lock, EV_TAMPER_CHECKED, serde_json::json!({ "repo": key }))?;
     Ok(key)
+}
+
+/// What [`tamper_checked`] found and did.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TamperChecked {
+    /// The repository's key, as tamper events name it.
+    pub repo: String,
+    /// Whether a tamper stop held the repository, so the check was recorded. `false` changes
+    /// nothing: the repository wasn't locked.
+    pub was_locked: bool,
+}
+
+/// `paja tamper-checked`: a person has checked and restored the repository at `path` after a
+/// tamper stop. Records [`EV_TAMPER_CHECKED`] when a stop holds it, under the home lock, without
+/// starting a run, and leaves the log alone when none does.
+pub fn tamper_checked(home: &Home, path: &Path) -> Result<TamperChecked> {
+    let key = repo_key(path)?;
+    let lock = home.lock()?;
+    let events = home.events().read_all()?;
+    let was_locked = untampered_in(&events, path).is_err();
+    if was_locked {
+        home.events()
+            .append(&lock, EV_TAMPER_CHECKED, serde_json::json!({ "repo": key }))?;
+    }
+    Ok(TamperChecked {
+        repo: key,
+        was_locked,
+    })
 }
 
 /// The top of the checkout `ok` proved safe (it may have been named by a folder inside it).
@@ -1124,11 +1152,45 @@ fn branch_like(name: &str) -> bool {
             .any(|c| c.is_whitespace() || c.is_control() || "~^:?*[\\".contains(c))
 }
 
-/// Run git in `dir`, a path in the repository the tamper lock allowed (`_ok`), and return
+/// Run git in `dir`, a path in the repository the tamper lock allowed (`ok`), and return
 /// trimmed stdout, or an error carrying git's stderr. Taking the proof means no command can
-/// run git here without the check.
-fn git(_ok: &Untampered, dir: &Path, args: &[&str]) -> Result<String> {
+/// run git here without the check. In debug builds (the tests) a `dir` in another repository
+/// than the proof's is a bug and panics, so a proof for one repository can't stand in for
+/// another's.
+fn git(ok: &Untampered, dir: &Path, args: &[&str]) -> Result<String> {
+    #[cfg(debug_assertions)]
+    same_repository(ok, dir);
     git_unchecked(dir, args)
+}
+
+/// [`git`]'s debug check: `dir`'s repository key is the proof's. Each directory's key is asked
+/// once per process; one that is not (yet) in a repository is not checked.
+#[cfg(debug_assertions)]
+fn same_repository(ok: &Untampered, dir: &Path) {
+    type Keys = std::collections::HashMap<PathBuf, Option<String>>;
+    static KEYS: std::sync::OnceLock<std::sync::Mutex<Keys>> = std::sync::OnceLock::new();
+    let keys = KEYS.get_or_init(Default::default);
+    let known = keys
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(dir)
+        .cloned();
+    let key = known.flatten().or_else(|| {
+        let key = repo_key(dir).ok()?;
+        // Only a found key is kept: a directory that becomes a repository later is checked then.
+        keys.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(dir.to_path_buf(), Some(key.clone()));
+        Some(key)
+    });
+    if let Some(key) = key {
+        assert_eq!(
+            key,
+            ok.key(),
+            "git in {} with the tamper proof for another repository",
+            dir.display()
+        );
+    }
 }
 
 /// [`git`] without the tamper lock: only for [`repo_key`], whose rev-parse the check itself
@@ -1165,6 +1227,22 @@ mod tests {
             port_count: PORT_BLOCK,
             created_ms: 0,
         }
+    }
+
+    // The check is a debug assertion, so the test means nothing in a release build.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_tamper_proof_runs_git_only_in_its_own_repository() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for dir in [one.path(), two.path()] {
+            git_unchecked(dir, &["init", "-q"]).unwrap();
+        }
+        std::fs::create_dir(one.path().join("sub")).unwrap();
+        let ok = untampered_in(&[], one.path()).unwrap();
+        // Anywhere in its repository is fine.
+        git(&ok, &one.path().join("sub"), &["rev-parse", "--git-dir"]).unwrap();
+        let other = std::panic::catch_unwind(|| git(&ok, two.path(), &["status"]));
+        assert!(other.is_err(), "git ran in another repository");
     }
 
     #[test]
