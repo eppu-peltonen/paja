@@ -1378,6 +1378,18 @@ mod tests {
         assert_ne!(tag, head);
         let tree = git_unchecked(repo, &["rev-parse", "HEAD^{tree}"]).unwrap();
         let unknown = "0123456789abcdef0123456789abcdef01234567";
+        // A branch whose name merely looks like an id (64 hex in this SHA-1 repository) is
+        // resolved again every time, so moving it moves what is read.
+        let lookalike = "ab".repeat(32);
+        git_unchecked(repo, &["branch", &lookalike, "HEAD~1"]).unwrap();
+        assert_eq!(show_at(repo, &lookalike, ".paja/checks").unwrap(), None);
+        git_unchecked(repo, &["branch", "-f", &lookalike, "HEAD"]).unwrap();
+        assert_eq!(
+            show_at(repo, &lookalike, ".paja/checks")
+                .unwrap()
+                .as_deref(),
+            Some("cargo test\n")
+        );
         for _ in 0..2 {
             let latest = git_unchecked(repo, &["rev-parse", "HEAD"]).unwrap();
             assert_eq!(
