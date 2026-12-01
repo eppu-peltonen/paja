@@ -1373,7 +1373,12 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
   `land` are Vasara. The events strip has a line for each `pool.admitted` (the worker and its files, or, for a failed
   plan, that its files are unknown and why) and each worker that ended on an error (`failed`, with the error). An
   event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
-  `run.escalated` is Posti, the rest Mestari.
+  `run.escalated` is Posti, the rest Mestari. The factory box is as tall as its stations up to 40% of the view; past
+  that its stations scroll inside it and the Kaava line stays under them. The rest of the view is split equally
+  between the workers and next boxes. A handle on each border between the view's three boxes can be dragged to move
+  height between the two boxes beside it, moved with Up and Down when it has focus, or double-clicked to put back the
+  default layout; no box goes below its title and about two lines, and the boxes keep their shares when the window
+  is resized.
 - **Workers**, titled `workers[busy/kept] + merging[n]`: a table row per worker the pool keeps, with the columns item (the
   item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the worker
   holds under it: its plan's, and any its checked rounds edited, or, for a failed plan, `files unknown, runs alone`),
@@ -1405,7 +1410,8 @@ Everything comes from `pool_status`, `pool_board`, `pool_events`, `work_list`, `
 `settings`, every minute, for the limits), read again every two seconds and whenever `events.jsonl` changes (polling
 its size and time); only the open view is drawn. The commands run off the window's thread, and a refresh that finishes
 late never draws over a newer one. Desk holds only the picked repository, the open view, card and dialog, whether done
-is folded, and the answers being typed. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
+is folded, the answers being typed, and the factory view's box sizes once the person drags them, only while the
+window is open (never on disk or in `localStorage`). Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
 and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's
 theme. Keys `b`, `f` and `e` (the board, factory and events views), `n` (new work), `s` (settings), `+` (add a worker)
 and `y` (the first card that needs the person) do nothing while a text box has focus or a dialog is open; Escape

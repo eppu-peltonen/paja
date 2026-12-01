@@ -657,11 +657,46 @@ async function busy(button, label, call) {
   }
 }
 
+// The fewest pixels any of the factory view's stacked boxes (factory, workers, next) keeps when
+// the person drags the handles between them: its title and about two lines. Their default
+// layout, the factory box capped at 40% of the view, is desk.css's.
+const BOX_MIN = 60;
+
+// `sizes` made to fill `total` with every box at least `min`: scaled to the total, then any
+// box under the minimum raised to it, taken from the largest. A view too short for every
+// minimum is shared equally.
+function fitBoxes(total, sizes, min = BOX_MIN) {
+  const count = sizes.length;
+  if (total <= min * count) return sizes.map(() => total / count);
+  const sum = sizes.reduce((a, b) => a + Math.max(0, b), 0);
+  const fitted = sizes.map((s) => (sum > 0 ? (Math.max(0, s) * total) / sum : total / count));
+  for (let i = 0; i < count; i += 1) {
+    if (fitted[i] >= min) continue;
+    const largest = fitted.indexOf(Math.max(...fitted));
+    fitted[largest] -= min - fitted[i];
+    fitted[i] = min;
+  }
+  return fitted;
+}
+
+// The boxes' heights after handle `handle` (0: between the first box and the second, 1:
+// between the second and the third) moved `delta` pixels (down is positive) in a view `total`
+// pixels high. Only the two boxes beside the handle change, and neither goes below `min`.
+function dragBoxes(total, sizes, handle, delta, min = BOX_MIN) {
+  const next = fitBoxes(total, sizes, min);
+  const pair = next[handle] + next[handle + 1];
+  if (pair < min * 2) return next;
+  const above = Math.max(min, Math.min(pair - min, next[handle] + delta));
+  next[handle] = above;
+  next[handle + 1] = pair - above;
+  return next;
+}
+
 const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
-  askedFor, filedNotice, recordText,
+  askedFor, filedNotice, recordText, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

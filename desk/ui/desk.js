@@ -709,6 +709,59 @@ function nextPanel(status) {
   return parts;
 }
 
+// ---- Factory view: the handles between its boxes ----------------------------------------------
+
+// The heights the person gave the factory view's three boxes by dragging a handle, used as the
+// rows' shares of the view (so they keep their shares when the window is resized); null while
+// the view has its default layout. Kept only while the window is open: Desk remembers nothing.
+let factoryBoxes = null;
+const HANDLE_STEP = 16;
+const FACTORY_BOXES = ["factory", "workers-region", "next"];
+
+function applyFactoryBoxes() {
+  const rows = factoryBoxes && factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" 16px ");
+  byId("view-factory").style.gridTemplateRows = rows || "";
+}
+
+// Move `handle` by `delta` pixels from the boxes' heights `from` (as drawn, when not given).
+function moveFactoryHandle(handle, delta, from) {
+  const sizes = from || FACTORY_BOXES.map((id) => byId(id).getBoundingClientRect().height);
+  const total = sizes.reduce((a, b) => a + b, 0);
+  factoryBoxes = V.dragBoxes(total, sizes, handle, delta);
+  applyFactoryBoxes();
+}
+
+for (const handle of document.querySelectorAll("#view-factory .box-handle")) {
+  const which = Number(handle.dataset.handle);
+  let start = null;
+  handle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    handle.focus();
+    handle.setPointerCapture(event.pointerId);
+    handle.classList.add("dragging");
+    start = { y: event.clientY, sizes: FACTORY_BOXES.map((id) => byId(id).getBoundingClientRect().height) };
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (start) moveFactoryHandle(which, event.clientY - start.y, start.sizes);
+  });
+  const stop = () => {
+    start = null;
+    handle.classList.remove("dragging");
+  };
+  handle.addEventListener("pointerup", stop);
+  handle.addEventListener("pointercancel", stop);
+  handle.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    moveFactoryHandle(which, event.key === "ArrowUp" ? -HANDLE_STEP : HANDLE_STEP);
+  });
+  handle.addEventListener("dblclick", () => {
+    factoryBoxes = null;
+    applyFactoryBoxes();
+  });
+}
+
 // ---- Runs / history view ----------------------------------------------------------------------
 
 // The items that landed, with how long each took and what it spent, then the latest items that
