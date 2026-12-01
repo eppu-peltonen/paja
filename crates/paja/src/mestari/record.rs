@@ -609,8 +609,8 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                                 findings: findings(&approved["findings"]),
                             });
                         }
-                        let verdict = round.verdict.as_deref().map(RoundVerdict::of);
-                        if matches!(verdict, Some(RoundVerdict::Error | RoundVerdict::Stopped)) {
+                        let failed = round.verdict.as_deref().map(RoundVerdict::of);
+                        if failed.is_some_and(|v| v.is_error_or_stopped()) {
                             record.failures.push(Failure {
                                 kind: "round".to_string(),
                                 round: Some(round.round),

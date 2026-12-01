@@ -133,7 +133,7 @@ pub const EV_CHANGED: &str = "run.changed";
 pub const EV_ESCALATED: &str = "run.escalated";
 /// The arbiter agent looked at an escalation before it reached the person: `{repo, number,
 /// round, verdict, model}`, its [`RulingVerdict`], with the `answer` or the `question`, and
-/// `overruled` when Mestari turned an `answer` into `escalate`.
+/// `overruled` when Mestari overruled a [`RulingVerdict::Answer`].
 pub const EV_ARBITRATED: &str = "run.arbitrated";
 /// A review finding the change landed without (`not filed: ...`). No issue is filed for it; older
 /// logs hold ones that were.
@@ -227,10 +227,10 @@ fn stop_point() -> Result<()> {
 pub struct Review {
     pub verdict: ReviewVerdict,
     pub summary: String,
-    /// What to change, when the verdict is `changes`.
+    /// What to change, when the verdict is [`ReviewVerdict::Changes`].
     #[serde(default)]
     pub comments: String,
-    /// The intent question for a person, when the verdict is `escalate`.
+    /// The intent question for a person, when the verdict is [`ReviewVerdict::Escalate`].
     #[serde(default)]
     pub question: String,
     /// Findings that aren't blockers, each marked `bug`, `risk`, `nit` or `outside`. Mestari
@@ -433,8 +433,7 @@ fn review_account(review: &Review) -> String {
         text.push_str(&format!("\n\n## Comments\n\n{comments}"));
     }
     let question = review.question.trim();
-    let asks = review.verdict == ReviewVerdict::Escalate;
-    if asks && !question.is_empty() && question != review.summary.trim() {
+    if review.verdict.asks() && !question.is_empty() && question != review.summary.trim() {
         text.push_str(&format!("\n\n## Question\n\n{question}"));
     }
     if !review.follow_ups.is_empty() {
@@ -2075,7 +2074,7 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<E
                 format!("{what} failed. Fix the cause, not the check:\n\n{failure}")
             };
             state.blockers_too();
-            end_with_shape(&mut state.feedback, verdict == RoundVerdict::Structure);
+            end_with_shape(&mut state.feedback, verdict.is_structure());
             progress(&format!(
                 "{what} failed; sending the failure back to the builder"
             ));
@@ -2312,9 +2311,9 @@ fn judge_reviews(
     }
     // Every finding in the change is fixed in it: a clean `land` with some still open goes
     // back to the builder, until the last round, which lands with them listed.
-    let (land, escalate) = (ReviewVerdict::Land, ReviewVerdict::Escalate);
     let reviewed = || RoundVerdict::Reviewed(verdicts.clone());
-    let all_land = verdicts.iter().all(|v| *v == land);
+    let any = |f: fn(&ReviewVerdict) -> bool| verdicts.iter().any(f);
+    let all_land = verdicts.iter().all(ReviewVerdict::lands);
     let fixes = to_fix(&state.follow_ups);
     if !approved_before && all_land && !fixes.is_empty() && round < MAX_ROUNDS {
         let list = fixes
@@ -2335,7 +2334,7 @@ fn judge_reviews(
         return Ok(Ended::back(reviewed(), summaries(reviews)));
     }
     // A round that goes on is recorded with what the next one starts from.
-    let ends = all_land || verdicts.contains(&escalate) || (now.risky && verdicts.contains(&land));
+    let ends = all_land || any(ReviewVerdict::asks) || (now.risky && any(ReviewVerdict::lands));
     let scene = ctx.scene(&state.base);
     if ends && !approved_before {
         // The approved review's findings go in the log too: a run stopped at the turn to
@@ -2355,13 +2354,13 @@ fn judge_reviews(
             }),
         )?;
     }
-    if let Some(esc) = reviews.iter().find(|r| r.verdict == escalate) {
+    if let Some(esc) = reviews.iter().find(|r| r.verdict.asks()) {
         return settle(&scene, &esc.question, "", &summaries(reviews), round).map(Ended::Over);
     }
     if all_land {
         return Ok(Ended::Go);
     }
-    if now.risky && verdicts.contains(&land) {
+    if now.risky && any(ReviewVerdict::lands) {
         // High-risk reviewers must agree; a split is a question, not another round.
         let said = summaries(reviews);
         let question = format!("The two reviewers disagree on this high-risk change.\n\n{said}");
@@ -2376,7 +2375,7 @@ fn changes_asked(state: &mut RunState, now: &Round, reviews: &[Review]) -> Ended
     // A `changes` verdict without comments still names something: its summary.
     let blockers = reviews
         .iter()
-        .filter(|r| r.verdict == ReviewVerdict::Changes)
+        .filter(|r| r.verdict.wants_changes())
         .map(|r| {
             if r.comments.trim().is_empty() {
                 r.summary.as_str()
@@ -2499,7 +2498,7 @@ fn merge_at_landing(
                 "{branch} moved on after the review, and with it merged in {what} \
                  fail. Fix the cause, not the check:\n\n{failure}"
             );
-            end_with_shape(&mut state.feedback, verdict == RoundVerdict::Structure);
+            end_with_shape(&mut state.feedback, verdict.is_structure());
             // The next review reads all of it: the fix comes after a merge.
             state.prior = None;
             progress(&format!(
@@ -2613,7 +2612,7 @@ pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(
         .iter()
         .filter(|e| cleared.is_none_or(|seq| seq < e.seq))
         .filter(|e| {
-            e.kind == EV_ROUND && RoundVerdict::read(&e.data) == Some(RoundVerdict::UsageLimit)
+            e.kind == EV_ROUND && RoundVerdict::read(&e.data).is_some_and(|v| v.is_usage_limit())
                 || e.kind == EV_USAGE_CHECKED && e.data["held"] == true
         })
         .filter(|e| {
@@ -2652,7 +2651,7 @@ fn limit_without_reset(events: &[crate::events::Event], repo: &str, number: u64)
     for event in jono::item_events(events, repo, number) {
         match event.kind.as_str() {
             EV_ROUND => {
-                last = RoundVerdict::read(&event.data) == Some(RoundVerdict::UsageLimit)
+                last = RoundVerdict::read(&event.data).is_some_and(|v| v.is_usage_limit())
                     && event.data["resets_at"].is_null()
             }
             jono::EV_STATUS | jono::EV_ANSWERED | jono::EV_REOPENED | EV_LANDED | EV_ESCALATED => {
@@ -3666,7 +3665,7 @@ enum Judged {
 
 /// How the builder's feedback and progress name what failed: the commands or the structure check.
 fn failed_check(verdict: &RoundVerdict) -> &'static str {
-    if *verdict == RoundVerdict::Structure {
+    if verdict.is_structure() {
         "Vasara's structure check"
     } else {
         "Vasara's checks"

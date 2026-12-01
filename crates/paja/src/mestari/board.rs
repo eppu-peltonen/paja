@@ -398,16 +398,14 @@ fn stages(mine: &[&Event], status: Status) -> Vec<Stage> {
                     Some(V::Other(_)) | None => (None, "failed"),
                 };
                 let at = |s: &&mut Stage| s.round == Some(round);
-                match failed {
-                    Some(name) => match out.iter_mut().rev().find(|s| at(s) && s.name == name) {
+                match (failed, out.last_mut().filter(at)) {
+                    (Some(name), _) => match out.iter_mut().rev().find(|s| at(s) && s.name == name)
+                    {
                         Some(s) => s.state = "failed".to_string(),
                         None => out.push(stage(name, Some(round), "failed")),
                     },
-                    None => {
-                        if let Some(s) = out.last_mut().filter(at) {
-                            s.state = last.to_string();
-                        }
-                    }
+                    (None, Some(s)) => s.state = last.to_string(),
+                    (None, None) => {}
                 }
             }
             EV_LANDED => {

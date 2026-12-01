@@ -2,6 +2,7 @@
 //! log as the same lowercase words it always was; each enum's doc comment is the one place that
 //! says what its verdicts mean.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -44,6 +45,38 @@ impl ReviewVerdict {
         }
     }
 
+    /// The review approves the change for landing.
+    pub fn lands(&self) -> bool {
+        match self {
+            Self::Land => true,
+            Self::Changes | Self::Escalate | Self::Unknown(_) => false,
+        }
+    }
+
+    /// The review asks for an intent decision.
+    pub fn asks(&self) -> bool {
+        match self {
+            Self::Escalate => true,
+            Self::Land | Self::Changes | Self::Unknown(_) => false,
+        }
+    }
+
+    /// The review's comments are blockers the builder must fix.
+    pub fn wants_changes(&self) -> bool {
+        match self {
+            Self::Changes => true,
+            Self::Land | Self::Escalate | Self::Unknown(_) => false,
+        }
+    }
+
+    /// The word is one the reviewer's schema allows.
+    fn is_known(&self) -> bool {
+        match self {
+            Self::Land | Self::Changes | Self::Escalate => true,
+            Self::Unknown(_) => false,
+        }
+    }
+
     fn of(word: &str) -> Self {
         Self::SCHEMA
             .into_iter()
@@ -68,6 +101,14 @@ pub enum RulingVerdict {
 impl RulingVerdict {
     /// The verdicts the arbiter's schema allows, in its order.
     pub const SCHEMA: [RulingVerdict; 2] = [Self::Answer, Self::Escalate];
+
+    /// The arbiter answers the escalation itself.
+    pub fn answers(self) -> bool {
+        match self {
+            Self::Answer => true,
+            Self::Escalate => false,
+        }
+    }
 
     /// The word the log and the schema use.
     pub fn as_str(self) -> &'static str {
@@ -123,7 +164,96 @@ impl RoundVerdict {
 
     /// Every reviewer said `land`: the review approved the change for landing.
     pub fn approved(&self) -> bool {
-        matches!(self, Self::Reviewed(v) if !v.is_empty() && v.iter().all(|v| *v == ReviewVerdict::Land))
+        match self {
+            Self::Reviewed(v) => !v.is_empty() && v.iter().all(ReviewVerdict::lands),
+            Self::ChecksFailed
+            | Self::Structure
+            | Self::CiFailed
+            | Self::Conflict
+            | Self::NoChange
+            | Self::IndexFlags
+            | Self::TurnLimit
+            | Self::UsageLimit
+            | Self::Question
+            | Self::Stopped
+            | Self::Error
+            | Self::Other(_) => false,
+        }
+    }
+
+    /// Vasara's structure check failed.
+    pub fn is_structure(&self) -> bool {
+        match self {
+            Self::Structure => true,
+            Self::Reviewed(_)
+            | Self::ChecksFailed
+            | Self::CiFailed
+            | Self::Conflict
+            | Self::NoChange
+            | Self::IndexFlags
+            | Self::TurnLimit
+            | Self::UsageLimit
+            | Self::Question
+            | Self::Stopped
+            | Self::Error
+            | Self::Other(_) => false,
+        }
+    }
+
+    /// The round stopped at the usage limit.
+    pub fn is_usage_limit(&self) -> bool {
+        match self {
+            Self::UsageLimit => true,
+            Self::Reviewed(_)
+            | Self::ChecksFailed
+            | Self::Structure
+            | Self::CiFailed
+            | Self::Conflict
+            | Self::NoChange
+            | Self::IndexFlags
+            | Self::TurnLimit
+            | Self::Question
+            | Self::Stopped
+            | Self::Error
+            | Self::Other(_) => false,
+        }
+    }
+
+    /// The run failed with an error: `paja usage` counts the item failed.
+    pub fn is_error(&self) -> bool {
+        match self {
+            Self::Error => true,
+            Self::Reviewed(_)
+            | Self::ChecksFailed
+            | Self::Structure
+            | Self::CiFailed
+            | Self::Conflict
+            | Self::NoChange
+            | Self::IndexFlags
+            | Self::TurnLimit
+            | Self::UsageLimit
+            | Self::Question
+            | Self::Stopped
+            | Self::Other(_) => false,
+        }
+    }
+
+    /// The round ended in an error or was stopped: the run record lists it as a failure.
+    pub fn is_error_or_stopped(&self) -> bool {
+        match self {
+            Self::Error | Self::Stopped => true,
+            Self::Reviewed(_)
+            | Self::ChecksFailed
+            | Self::Structure
+            | Self::CiFailed
+            | Self::Conflict
+            | Self::NoChange
+            | Self::IndexFlags
+            | Self::TurnLimit
+            | Self::UsageLimit
+            | Self::Question
+            | Self::Other(_) => false,
+        }
     }
 
     /// The verdict a word in the log names.
@@ -143,10 +273,8 @@ impl RoundVerdict {
             // Anything else is the reviewers' verdicts, or a word a newer Paja wrote.
             _ => {
                 let reviews: Vec<ReviewVerdict> = word.split(',').map(ReviewVerdict::of).collect();
-                if reviews
-                    .iter()
-                    .any(|r| matches!(r, ReviewVerdict::Unknown(_)))
-                {
+                // An empty word is one `Unknown` review, so it is `Other`, never an approval.
+                if !reviews.iter().all(ReviewVerdict::is_known) {
                     Self::Other(word.to_string())
                 } else {
                     Self::Reviewed(reviews)
@@ -156,7 +284,7 @@ impl RoundVerdict {
     }
 
     /// The word the log uses.
-    pub fn as_str(&self) -> std::borrow::Cow<'_, str> {
+    pub fn as_str(&self) -> Cow<'_, str> {
         let word = match self {
             Self::Reviewed(reviews) => {
                 let words: Vec<&str> = reviews.iter().map(ReviewVerdict::as_str).collect();

@@ -228,7 +228,7 @@ pub fn summarise(
                 if event.kind == EV_ROUND {
                     acc.rounds = acc.rounds.max(event.data["round"].as_u64().unwrap_or(0));
                     acc.last_verdict_error =
-                        RoundVerdict::read(&event.data) == Some(RoundVerdict::Error);
+                        RoundVerdict::read(&event.data).is_some_and(|v| v.is_error());
                     // A round after an outcome is the item running again.
                     acc.outcome = None;
                 }

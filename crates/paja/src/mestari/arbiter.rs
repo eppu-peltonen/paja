@@ -9,13 +9,13 @@ use super::*;
 #[derive(Debug, Deserialize)]
 struct Ruling {
     verdict: RulingVerdict,
-    /// The decision, when the verdict is `answer`.
+    /// The decision, when the verdict is [`RulingVerdict::Answer`].
     #[serde(default)]
     answer: String,
     /// Why it decided so.
     #[serde(default)]
     reason: String,
-    /// The question for the person, when the verdict is `escalate`.
+    /// The question for the person, when the verdict is [`RulingVerdict::Escalate`].
     #[serde(default)]
     question: String,
     /// Two to four options for the person to choose from.
@@ -294,10 +294,10 @@ fn reviewer_prefix(text: &str) -> Option<&str> {
     let rest = text.strip_prefix("reviewer ")?;
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     let rest = rest[digits..].strip_prefix(": ").filter(|_| digits > 0)?;
-    ReviewVerdict::SCHEMA.iter().find_map(|verdict| {
-        rest.strip_prefix(verdict.as_str())?
-            .strip_prefix(" \u{2014} ")
-    })
+    let dash = " \u{2014} ";
+    ReviewVerdict::SCHEMA
+        .iter()
+        .find_map(|v| rest.strip_prefix(v.as_str())?.strip_prefix(dash))
 }
 
 /// `text` cut into sentences, each keeping its closing mark: after a `.`, `!` or `?` that is
@@ -768,7 +768,6 @@ fn consult(
     let ruling = out
         .get("structured_output")
         .cloned()
-        // A verdict outside its schema doesn't parse: no usable verdict, as for no ruling.
         .and_then(|v| serde_json::from_value::<Ruling>(v).ok());
     if ruling.is_none() {
         progress("the arbiter gave no usable verdict; asking the person directly");
@@ -799,7 +798,7 @@ fn arbiter_account(
         text.push_str(&format!("\n\n## Reasoning\n\n{reason}"));
     }
     let answer = ruling.answer.trim();
-    if ruling.verdict == RulingVerdict::Answer && !answer.is_empty() {
+    if ruling.verdict.answers() && !answer.is_empty() {
         text.push_str(&format!("\n\n## Answer\n\n{answer}"));
     }
     if let Some(why) = overruled {
@@ -862,19 +861,17 @@ pub(super) fn settle(
     };
     let Some(ruling) = ruling else {
         account(None, None, None)?;
-        event(
-            RulingVerdict::Escalate,
-            json!({ "question": clip(question) }),
-        )?;
+        let asked = json!({ "question": clip(question) });
+        event(RulingVerdict::Escalate, asked)?;
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
     };
-    let refusal = if ruling.verdict == RulingVerdict::Answer {
+    let refusal = if ruling.verdict.answers() {
         overruled(scene, question, quoted, context, &ruling)
     } else {
         None
     };
-    if ruling.verdict == RulingVerdict::Answer && refusal.is_none() {
+    if ruling.verdict.answers() && refusal.is_none() {
         let answer = ruling.answer.trim().to_string();
         account(Some(&ruling), None, None)?;
         event(
