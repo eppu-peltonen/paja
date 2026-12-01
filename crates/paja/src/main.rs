@@ -288,7 +288,7 @@ enum SettingsCommand {
         repo: PathBuf,
     },
     /// Choose the model a role runs on in this repository, over its `.paja/models` line:
-    /// build, fix, review, re-review, review-2, triage, plan or arbiter.
+    /// build, fix, review, re-review, review-2, triage, plan, arbiter, spec or survey.
     Model {
         /// The role.
         role: String,

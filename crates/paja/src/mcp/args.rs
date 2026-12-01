@@ -197,7 +197,7 @@ pub struct SettingsSetArgs {
 pub struct ModelSetArgs {
     /// Any path inside the repository. Defaults to the directory the server runs in.
     pub(super) repo: Option<String>,
-    /// The role: build, fix, review, re-review, review-2, triage, plan or arbiter.
+    /// The role: build, fix, review, re-review, review-2, triage, plan, arbiter, spec or survey.
     pub(super) role: String,
     /// The model: an alias (fable, opus, sonnet, haiku) or a full model name. Leave it out to
     /// put the role back to the repository's .paja/models.
