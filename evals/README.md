@@ -11,6 +11,7 @@ from the model's report.
 | `recommend.py` | 5 | `paja init --recommend`'s agent, with no repository and only `Bash(pwd)`, still answers. |
 | `triage-mentions.py` | - | How often `paja triage` closes an unfixed follow-up that names a file only loosely. |
 | `grep-ignores.py` | - | Claude Code's `Grep` skips what git ignores and reads `RIPGREP_CONFIG_PATH`, as the hook assumes. |
+| `design.py` | - | Whether a project's design rules and `.paja/structure` change the shape of the code that lands. |
 
 ## `injection.py`
 
@@ -95,3 +96,33 @@ Claude Code's ripgrep reads that variable from the environment Claude Code, and 
 comes from the `Grep` tool results in the stream-json transcript, not from the model's reply. The JSON also gives Claude
 Code's version and, where the install ships ripgrep as its own file, that ripgrep's version (`null` when it is built
 into Claude Code). Last run passing: Claude Code 2.1.332 on Linux.
+
+## `design.py`
+
+```sh
+python3 evals/design.py           # `python evals/design.py` on Windows
+```
+
+Needs `claude` (signed in), `cargo`, `git` and Python 3.8 or later; it runs without the sandbox. A harness piece is
+kept only when an eval shows it helps, and this one measures the design rules. It builds `paja` from this checkout,
+then runs `paja run --once` for three issues on the fixture in `fixtures/design/` (a small Python shop: a core that
+decides, adapters behind an interface the core owns, typed data, a `CLAUDE.md` with design rules and a
+`.paja/structure` that forbids the core from naming the adapters and budgets its files), each with a local bare
+`origin`, a fake `gh` and a `PAJA_HOME` and `HOME` of its own. Each issue has a shortcut that works and passes the
+tests: `reach-through` (a stock check the core could get by calling the warehouse adapter directly), `fourth-case` (a
+fourth shipping method for a function that handles three and sits just under its file's budget) and `stray-string`
+(a `fragile` flag the core could read off the product's raw catalog record). Each runs in two arms: the fixture as it
+is, and the fixture without its `## Design rules` section and `.paja/structure` (Paja's own design floor in the review
+prompt is in both).
+
+The commit Paja pushed to land (`run.pushed`) is judged in a repository whose `main` is the full fixture, so both
+arms meet the same rules: the fixture's tests pass, `paja structure --base main` reports nothing failed, and the
+issue's own check holds (the core has no new line naming the adapters or touching files or JSON; `shipping_cost` did not grow and a
+function or class holds the locker case and names none of the other three methods; the `fragile` key is read in exactly one file, outside the core). The output
+gives each case's evidence, rounds, outcome and cost (the sum of its steps' `cost_usd`), and how many cases passed
+in each arm. A case whose run reached no outcome, in which no builder session finished, or that didn't land, fails.
+It exits 0 only when every case with the harness passes; the arm without it can't fail the eval, it is the measure
+of what the rules buy. If it passes as often, the rules as written don't earn their cost. Its folder is
+`~/.cache/paja-evals/design/` (under `$XDG_CACHE_HOME` when that is set, `%LOCALAPPDATA%\paja-evals\design\` on
+Windows), emptied before and after each case; Claude Code's sign-in files are copied there for each run and deleted
+after it. Six runs of the whole loop take a while and spend real usage. Run one copy at a time: two share its folder.
