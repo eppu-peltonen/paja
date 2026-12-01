@@ -373,8 +373,8 @@ enum WorkCommand {
     },
     /// One item's run record, from the event log: its spec, plan, every round with its checks,
     /// reviews and spend, arbiter decisions, escalations, failures, reverts and landing, as
-    /// Markdown (the fields and `markdown` with --json, plus `published`: the Markdown as Paja
-    /// publishes it on the item's pull request or issue, redacted and cut to fit).
+    /// Markdown as Paja publishes it on the item's pull request or issue (redacted, cut to fit);
+    /// with --json the fields, the whole local `markdown` and that text as `published`.
     Record {
         number: u64,
         /// Any path inside the repository (default: current directory).
@@ -989,7 +989,7 @@ fn run(cli: &Cli) -> Result<()> {
                 let name = jono::repo_name(&home, &checkout)?;
                 let shown = mestari::publish::shown(&home, &checkout, &name, *number)?;
                 emit(cli, shown.clone(), || {
-                    shown["markdown"]
+                    shown["published"]
                         .as_str()
                         .unwrap_or_default()
                         .trim_end()
