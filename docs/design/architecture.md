@@ -226,8 +226,9 @@ follow-ups (`follow_ups.rs`), the builder's question and answers (`builder.rs`),
 neither on the list nor named as normal risk on purpose.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
-`gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/high-risk`, `.paja/models`
-and `.paja/ci` from the default branch and checks them (`.paja/ci` is `required`, the default, with an optional
+`gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/high-risk`, `.paja/models`,
+`.paja/ci` and `.paja/open` (see [What a step publishes](#what-a-step-publishes-pajaopen)) from the default branch and
+checks them (`.paja/ci` is `required`, the default, with an optional
 `wait <minutes>` for CI, or `none` for a repository without CI; with `required` a repository with no GitHub Actions workflow stops the run before it claims
 anything, once an item is ready to take, so nothing is claimed on GitHub (with the usage window nearly used, only an
 item left active to resume counts, so a pass that pauses with only new items ready skips the check); with `none` landing
@@ -714,14 +715,15 @@ queue every five minutes.
 - the spec: the issue's text as Jono last imported or changed it, and whether a `work.drafted` of its title shows `paja
   work draft` drafted it;
 - the plan: the latest `pool.planned`, each `pool.admitted` and `pool.drift`, or "no plan" for an item that ran without
-  a pool;
+  a pool, with the planning agent's `account` when one was published;
 - every run (`run.started`) with its rounds. A round lists its `run.step` roles and models, its `run.checked` commits
   and checks passed, the files `run.changed` names and each `run.reviewed` verdict. From `run.round` it takes the
   verdict, the detail, the findings (`next.feedback`, `next.prior.blockers` and `follow_ups`, `noted`, `approved`) and
-  each step's spend;
+  each step's spend, and from `run.account` each agent step's own account (`accounts: [{round, role, reviewer, text,
+  cut, transcript}]`, in the order the steps ended);
 - whether the next round settled a round's blockers: `settled` when the next round's review approved or no longer lists
   them, `open` when it lists one again, and `not recorded` when no round after it ran a review;
-- the arbiter's `run.arbitrated` decisions;
+- the arbiter's `run.arbitrated` decisions, each with the arbiter's `account` when one was published;
 - the escalations (`work.status` escalated, with `run.escalated`'s round), each with its brief, the person's
   `work.discussed` talk and `work.answered` answer;
 - the discarded steps (`run.step_discarded`) and the failures: rounds ending `error` or `stopped`, and pool workers done
@@ -734,6 +736,39 @@ The same fields are rendered as `markdown`, which is what the command prints wit
 comes from the clock, so the same log always renders the same Markdown. A part an older log lacks, or holds in a shape
 Paja can't read, is left out and doesn't fail the record. An unknown item fails as `paja work show` does, naming `paja
 work sync`.
+
+#### What a step publishes: `.paja/open`
+
+`.paja/open`, read from the default branch's commit like `.paja/models` and never from the branch under review, says
+how much of each agent session behind a change is published. It holds one `sessions = <value>` line (whitespace around
+`=` allowed, blank lines and `#` comment lines ignored):
+
+- `summary`, the default (also with no file or no `sessions` line): each agent step's own final account goes in the run
+  record;
+- `full`: as `summary` for now, and each account says `transcript: not published`. Publishing each session's transcript
+  comes later; until then no step claims a transcript that doesn't exist, and nothing is pushed for it;
+- `off`: no account is recorded, and the run record carries none.
+
+An unknown key or value, a line without `=` or a second `sessions` line stops `paja run` before it claims anything, with
+an error naming the file, the line and the accepted values; `paja run --check` reports the same as a failed Mestari
+`open` check with the fix, and a readable file as ok with its mode. `paja pool plan` reads it before it starts a
+planning agent.
+
+When a step ends, Mestari records its account as `run.account` (`repo`, `number`, `round`, `role`, `reviewer`, `text`,
+`cut`, and `transcript: "not published"` with `full`), under the home lock like every write. Each role's account is:
+
+- `plan` (round 0): the paths the planning agent chose and its own explanation (the `why` its schema asks for, else its
+  closing text). Recorded with `pool.planned`, under the same lock, and only when the agent ran: a plan taken from a
+  `Touches:` line records none;
+- `build` or `fix`: the session's closing result text under `## Result`, and its question under `## Question` when it
+  asked one;
+- `review`, `re-review` or `review-2`: the whole review it returned (verdict, summary, comments, the question of an
+  `escalate`, every finding), with `reviewer` 1 or 2 as in `run.reviewed`;
+- `arbiter`: its verdict, its reasoning, and its answer or the question the person is asked (with why Mestari overruled
+  an answer), recorded just before its `run.arbitrated`; without a usable verdict, what it said.
+
+Every `text` is redacted as a public comment is (see `landing.md`), with the checkout the agent ran in named
+`<repository>`, then cut at 20,000 characters with `cut` true. Logs from before `run.account` replay with no accounts.
 
 ### Posti
 

@@ -80,6 +80,8 @@ const USAGE_WINDOW: Name = (Part::Mestari, "usage window");
 /// Mestari pushes branches and merges pull requests.
 const GH_ACCESS: Name = (Part::Mestari, "gh access");
 const MODELS: Name = (Part::Mestari, "models");
+/// How much of each agent session is published (`.paja/open`).
+const OPEN: Name = (Part::Mestari, "open");
 const CHECKS: Name = (Part::Vasara, "checks");
 const CI: Name = (Part::Vasara, "ci");
 
@@ -801,6 +803,40 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         Err(err) => checks.push(failed(
             MODELS,
             format!("reading {models_file} on {rev}: {err}"),
+            "check that the repository is intact (`git status`)",
+        )),
+    }
+    // How much of each agent session a run publishes: a malformed file stops every run.
+    let open_file = crate::mestari::OPEN_FILE;
+    match show(proof.path(), &commit, open_file) {
+        Ok(text) => {
+            let missing = text.is_none();
+            match crate::mestari::Sessions::parse_on(&text.unwrap_or_default(), &rev) {
+                Err(err) => checks.push(failed(
+                    OPEN,
+                    format!("{err:#}"),
+                    format!(
+                        "fix {open_file} on {rev}: one `sessions = summary`, `sessions = full` \
+                         or `sessions = off` line"
+                    ),
+                )),
+                Ok(mode) if missing => checks.push(ok(
+                    OPEN,
+                    format!(
+                        "no {open_file} on {rev}: sessions = {}, each step's account goes in \
+                         the run record",
+                        mode.as_str()
+                    ),
+                )),
+                Ok(mode) => checks.push(ok(
+                    OPEN,
+                    format!("{open_file} on {rev}: sessions = {}", mode.as_str()),
+                )),
+            }
+        }
+        Err(err) => checks.push(failed(
+            OPEN,
+            format!("reading {open_file} on {rev}: {err}"),
             "check that the repository is intact (`git status`)",
         )),
     }

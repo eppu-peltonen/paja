@@ -14,6 +14,8 @@ pub(super) struct Scene<'a> {
     pub base: &'a str,
     pub item: &'a WorkItem,
     pub models: &'a Models,
+    /// How much of the arbiter's session is published (`.paja/open`).
+    pub open: Sessions,
 }
 
 /// The arbiter's own verdict, as its schema shapes it.
@@ -707,7 +709,7 @@ fn consult(
     question: &str,
     context: &str,
     round: u32,
-) -> Result<Option<(Option<Ruling>, StepUsage)>> {
+) -> Result<Option<(Option<Ruling>, StepUsage, String)>> {
     let stat = git(
         &scene.env.path,
         &[
@@ -776,7 +778,44 @@ fn consult(
     if ruling.is_none() {
         progress("the arbiter gave no usable verdict; asking the person directly");
     }
-    Ok(Some((ruling, used)))
+    let said = out["result"].as_str().unwrap_or_default().to_string();
+    Ok(Some((ruling, used, said)))
+}
+
+/// The arbiter's own account: its verdict, its reasoning, and its answer or the question it put
+/// to the person, with why Mestari overruled an answer. Without a usable verdict, what it said.
+fn arbiter_account(
+    ruling: Option<&Ruling>,
+    said: &str,
+    asked: Option<&str>,
+    overruled: Option<&str>,
+) -> String {
+    let Some(ruling) = ruling else {
+        let said = said.trim();
+        return if said.is_empty() {
+            "The arbiter gave no usable verdict.".to_string()
+        } else {
+            format!("The arbiter gave no usable verdict. It said:\n\n{said}")
+        };
+    };
+    let mut text = format!("Verdict: {}", ruling.verdict);
+    let reason = ruling.reason.trim();
+    if !reason.is_empty() {
+        text.push_str(&format!("\n\n## Reasoning\n\n{reason}"));
+    }
+    let answer = ruling.answer.trim();
+    if ruling.verdict == "answer" && !answer.is_empty() {
+        text.push_str(&format!("\n\n## Answer\n\n{answer}"));
+    }
+    if let Some(why) = overruled {
+        text.push_str(&format!(
+            "\n\n## Overruled\n\nMestari overruled the answer: {why}."
+        ));
+    }
+    if let Some(asked) = asked.map(str::trim).filter(|a| !a.is_empty()) {
+        text.push_str(&format!("\n\n## Question\n\n{asked}"));
+    }
+    text
 }
 
 /// Settle an escalation of the item, or take it to the person. `question` is what the person
@@ -805,7 +844,7 @@ pub(super) fn settle(
         return escalated(home, repo, env, item, question, Some(&brief), round);
     }
     progress("the arbiter is reading the escalation");
-    let Some((ruling, used)) = consult(scene, question, context, round)? else {
+    let Some((ruling, used, said)) = consult(scene, question, context, round)? else {
         // The arbiter didn't run: nothing to record, the person is asked as before.
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
@@ -821,7 +860,14 @@ pub(super) fn settle(
         }
         record(home, EV_ARBITRATED, data)
     };
+    let account = |ruling: Option<&Ruling>, asked: Option<&str>, overruled: Option<&str>| {
+        let text = arbiter_account(ruling, &said, asked, overruled);
+        record_account(
+            home, item, scene.open, &env.path, round, "arbiter", None, &text,
+        )
+    };
     let Some(ruling) = ruling else {
+        account(None, None, None)?;
         event("escalate", json!({ "question": clip(question) }))?;
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
@@ -833,6 +879,7 @@ pub(super) fn settle(
     };
     if ruling.verdict == "answer" && refusal.is_none() {
         let answer = ruling.answer.trim().to_string();
+        account(Some(&ruling), None, None)?;
         event(
             "answer",
             json!({ "answer": answer, "reason": clip(&ruling.reason) }),
@@ -876,6 +923,7 @@ pub(super) fn settle(
             })
         }
     };
+    account(Some(&ruling), Some(&asked), refusal.as_deref())?;
     event(
         "escalate",
         json!({
