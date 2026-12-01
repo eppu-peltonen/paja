@@ -122,6 +122,7 @@ pub fn live_of(home: &Home, events: &[Event], item: &WorkItem) -> Result<Option<
 
 /// [`live`] over events already read; `held` says whether a live run holds the item, and
 /// `env` looks an environment up by name.
+#[expect(clippy::too_many_lines, reason = "split: find the run, fold its steps")]
 pub fn from_events(
     events: &[Event],
     item: &WorkItem,

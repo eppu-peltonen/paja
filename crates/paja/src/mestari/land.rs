@@ -234,7 +234,8 @@ pub(super) enum Landing {
 /// and the reviewers saw, or that commit with the latest default branch merged in, which the
 /// checks saw again; not whatever the branch points at now, since code run in the worktree could
 /// have moved it. The caller holds the repository's turn to land.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for what was judged")]
+#[expect(clippy::too_many_lines, reason = "split: push, PR, CI, merge")]
 pub(super) fn land(
     home: &Home,
     repo: &Path,

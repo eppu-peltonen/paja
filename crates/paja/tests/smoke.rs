@@ -2,6 +2,8 @@
 
 // A test runs programs directly; only the core must use `platform::command` (clippy.toml).
 #![allow(clippy::disallowed_methods)]
+// The function budgets (Cargo.toml, clippy.toml) hold Paja's code, not its tests.
+#![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
 use std::path::Path;
 use std::process::{Command, Stdio};

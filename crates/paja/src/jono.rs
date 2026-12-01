@@ -883,6 +883,7 @@ pub fn replay(events: &[Event], fallback: &str) -> Result<BTreeMap<Key, WorkItem
 
 /// [`replay`], and the closed items whose last close was a follow-up hidden by
 /// `follow-ups = off` rather than closed on GitHub.
+#[expect(clippy::too_many_lines, reason = "split: one fn per event kind")]
 fn replay_with_hidden(
     events: &[Event],
     fallback: &str,

@@ -407,6 +407,8 @@ fn usages(v: &Value) -> Vec<StepUsage> {
 }
 
 /// [`record`] over events already read, for `item` as replayed from them.
+#[expect(clippy::too_many_lines, reason = "one fn per section")]
+#[expect(clippy::cognitive_complexity, reason = "one fn per section")]
 pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     let mine: Vec<&Event> = jono::item_events(events, &item.repo, item.number).collect();
     let first_title = mine
@@ -936,6 +938,8 @@ fn account_lines(out: &mut Vec<String>, heading: &str, account: &Account) {
 }
 
 /// The record as Markdown.
+#[expect(clippy::too_many_lines, reason = "one fn per section")]
+#[expect(clippy::cognitive_complexity, reason = "one fn per section")]
 fn markdown(record: &Record) -> String {
     let mut out: Vec<String> = Vec::new();
     out.push(format!(

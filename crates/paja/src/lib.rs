@@ -2,6 +2,8 @@
 
 // Tests start programs directly; the core makes them with `platform::command` (clippy.toml).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+// The function budgets (Cargo.toml, clippy.toml) hold the core's code, not its tests.
+#![cfg_attr(test, allow(clippy::too_many_lines, clippy::cognitive_complexity))]
 
 pub mod ahjo;
 pub mod compat;

@@ -278,6 +278,7 @@ fn generated(
 }
 
 /// Create the repository on GitHub, clone it, write the skeleton, and push the first commit.
+#[expect(clippy::too_many_lines, reason = "split: create, skeleton, push")]
 pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport> {
     let NewOptions {
         name,

@@ -438,6 +438,8 @@ fn scalar(value: &Value) -> Option<String> {
 /// a safe directory that exists and a manifest file that exists; a check needs a file and a
 /// program that is in the proposal's `commands`; every other item needs its file. What fails is
 /// listed in `dropped`, with the reason.
+#[expect(clippy::too_many_lines, reason = "one fn per kind of item")]
+#[expect(clippy::cognitive_complexity, reason = "one fn per kind of item")]
 pub fn validate(proposal: Proposal, kind: &dyn Fn(&str) -> Option<Kind>) -> Accepted {
     let mut judge = Judge {
         kind,
