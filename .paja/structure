@@ -1,7 +1,23 @@
 # Vasara's structure rules for Paja. Mestari reads this file from main, never from the branch
-# under review. A file over its budget fails a change that adds it, takes it past the budget or
-# makes it longer; one already over on main passes while it doesn't grow, so the budget is a
-# ratchet. Split a file over budget by responsibility (docs/design/canon.md, rule 6).
+# under review. Each rule is a ratchet: what is already so on main passes while it doesn't get
+# worse, and a change that makes it worse fails.
 #
 # file-lines <most lines> <path glob> [<path glob>...]   (the first matching glob decides)
+# A file over its budget fails a change that adds it, takes it past the budget or makes it
+# longer. Split a file over budget by responsibility (docs/design/canon.md, rule 6).
 file-lines 600 crates/paja/src/**
+
+# forbid <path glob> [!<path glob>...] <regex> -- <what to do instead>
+# Counts the lines the regex matches, a line at a time, in the files the first glob matches and
+# no `!` glob does; a change fails when the count over the whole tree rises. The text after
+# `--` is what the builder is told to do instead. These start at main's count; refactors bring
+# them to zero.
+forbid crates/paja/src/** !crates/paja/src/platform.rs !crates/paja/src/home.rs !crates/paja/src/main.rs std::env::var -- read the environment in platform.rs, home.rs or main.rs and pass the value in
+forbid crates/paja/src/mestari/** ^\s*use super::\*; -- import what you use by name
+forbid crates/paja/src/jono.rs crate::mestari -- Jono is below Mestari; move what both need down
+forbid crates/paja/src/usage.rs crate::mestari -- usage.rs is below Mestari; move what both need down
+forbid crates/paja/src/events.rs crate::home -- the event log is below the home; pass in what it needs from there
+forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read
+
+# Lines from the first match to the end of a file are not judged by `forbid` (a file's own tests).
+skip-from ^#\[cfg\(test\)\]

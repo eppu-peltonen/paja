@@ -2637,6 +2637,7 @@ dependencies = [
  "anyhow",
  "clap",
  "libc",
+ "regex",
  "rmcp",
  "serde",
  "serde_json",
