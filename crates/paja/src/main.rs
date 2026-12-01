@@ -1007,7 +1007,7 @@ fn run(cli: &Cli) -> Result<()> {
             }
             WorkCommand::Show { number, repo } => {
                 let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
-                let shown = jono::show(&home, &name, *number)?;
+                let shown = paja::mestari::live::show(&home, &name, *number)?;
                 let item: jono::WorkItem = serde_json::from_value(shown.clone())?;
                 emit(cli, shown.clone(), || {
                     let run = describe_live(&shown["run"])
@@ -1213,9 +1213,9 @@ fn run(cli: &Cli) -> Result<()> {
 }
 
 /// Print `value` with `--json`, with the old keys of renamed fields beside the new ones
-/// ([`paja::compat::with_old_keys`]), else `text`.
+/// ([`paja::events::compat::with_old_keys`]), else `text`.
 fn emit(cli: &Cli, value: Value, text: impl FnOnce() -> String) {
-    emit_as_is(cli, paja::compat::with_old_keys(value), text);
+    emit_as_is(cli, paja::events::compat::with_old_keys(value), text);
 }
 
 /// [`emit`] without the old keys: for `paja log`, which prints events as written.

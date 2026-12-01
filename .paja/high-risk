@@ -3,6 +3,8 @@
 # An entry that is a single name (`.cargo/`, `CLAUDE.md`) also matches at any depth, in any
 # letter case.
 crates/paja/src/events.rs
+crates/paja/src/redact.rs
+crates/paja/src/run.rs
 crates/paja/src/mestari/mod.rs
 crates/paja/src/mestari/agent.rs
 crates/paja/src/mestari/arbiter.rs

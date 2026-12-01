@@ -215,7 +215,7 @@ fn models_roles(text: &str) -> Vec<Role> {
         let (Some(role), Some(model)) = (words.next(), words.next()) else {
             continue;
         };
-        if crate::mestari::ROLES.contains(&role) && !roles.iter().any(|r| r.role == role) {
+        if crate::settings::ROLES.contains(&role) && !roles.iter().any(|r| r.role == role) {
             roles.push(Role {
                 role: role.to_string(),
                 model: model.to_string(),

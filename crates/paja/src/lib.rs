@@ -4,9 +4,9 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod ahjo;
-pub mod compat;
 pub mod describe;
 pub mod events;
+mod gh;
 pub mod home;
 pub mod hook;
 pub mod init;
@@ -16,6 +16,8 @@ pub mod mcp;
 pub mod mestari;
 pub mod platform;
 pub mod posti;
+mod redact;
+pub mod run;
 pub mod sandbox;
 pub mod settings;
 pub mod structure;

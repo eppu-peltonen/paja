@@ -9,9 +9,11 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
     // Paths are relative to `crates/paja/src`, and every directory under it is read.
     const STANDARD: &[&str] = &[
         // Old names read as new ones, and old JSON keys printed beside new ones; no state.
-        "compat.rs",
+        "events/compat.rs",
         // Terminal text of reports that `--json` prints in full; decides nothing.
         "describe.rs",
+        // Runs `gh` in a checkout its callers proved untampered.
+        "gh.rs",
         "home.rs",
         "init.rs",
         // The `CLAUDE.md` section, the built-in stack table and the `.paja/structure` that
@@ -43,6 +45,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/usage.rs",
         "posti.rs",
         "settings.rs",
+        "settings/models.rs",
         "usage.rs",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

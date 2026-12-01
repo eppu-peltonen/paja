@@ -191,7 +191,7 @@ fn render(template: &str, name: &str) -> String {
 
 /// `gh` in `dir`, trimmed stdout, or an error carrying its stderr.
 fn gh(dir: &Path, args: &[&str]) -> Result<String> {
-    let gh = jono::gh_program();
+    let gh = crate::gh::program();
     let output = crate::platform::own_process_group(
         crate::platform::command(&gh).env("GH_PROMPT_DISABLED", "1"),
     )

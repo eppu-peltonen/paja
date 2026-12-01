@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 
 use crate::events::EventLog;
+/// The home lock belongs to the event log it guards; the home only says where its file is.
+pub use crate::events::HomeLock;
 
 /// How long to wait for another `paja` process to release the home lock. Generous, because a
 /// writer may hold it through a full checkout of a large repository.
@@ -67,32 +69,7 @@ impl Home {
     /// Take the home lock as [`Home::lock`] does, but give up after `limit`: for a write that
     /// matters less than not holding up the caller, such as a Posti notice's record.
     pub fn lock_within(&self, limit: Duration) -> Result<HomeLock> {
-        let path = self.root.join("lock");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
-        let started = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(HomeLock { _file: file }),
-                Err(TryLockError::WouldBlock) => {
-                    if started.elapsed() > limit {
-                        bail!(
-                            "timed out after {}s waiting for another paja process to release {}",
-                            limit.as_secs(),
-                            path.display()
-                        );
-                    }
-                    thread::sleep(Duration::from_millis(25));
-                }
-                Err(TryLockError::Error(err)) => {
-                    return Err(err).with_context(|| format!("locking {}", path.display()))
-                }
-            }
-        }
+        HomeLock::take(&self.root.join("lock"), limit)
     }
 }
 
@@ -318,19 +295,6 @@ pub struct RunLock {
 /// the handle is closed, and a child that another thread is starting holds a copy until it
 /// runs its program, so a released lock could still look held for a moment.
 impl Drop for RunLock {
-    fn drop(&mut self) {
-        let _ = self._file.unlock();
-    }
-}
-
-/// Held while writing; the lock is released when this is dropped or the process exits.
-#[derive(Debug)]
-pub struct HomeLock {
-    _file: File,
-}
-
-/// Unlocks explicitly, as [`RunLock`] does.
-impl Drop for HomeLock {
     fn drop(&mut self) {
         let _ = self._file.unlock();
     }

@@ -32,29 +32,18 @@ use serde_json::{json, Value};
 use crate::events::Event;
 use crate::home::Home;
 
+mod models;
+pub use models::{
+    describe_models, model_choices, plain_word, set_model, show_models, ModelChoice, ModelsReport,
+    RoleModel, EFFORTS, MODEL_ROLES, ROLES,
+};
+
 /// A setting changed: `{key, value}`, with `value` null for back to the default.
 pub const EV_SET: &str = "settings.set";
 /// The person chose the model a role runs on in a repository: `{repo, role, model, effort}`,
 /// with `model` null for back to the repository's `.paja/models` (and `effort` null for the
 /// model's default effort).
 pub const EV_MODEL: &str = "settings.model";
-
-/// The roles whose model can be chosen per repository: every `.paja/models` role but `init`,
-/// which runs before Paja knows the repository by name.
-pub const MODEL_ROLES: [&str; 10] = [
-    "build",
-    "fix",
-    "review",
-    "re-review",
-    "review-2",
-    "triage",
-    "plan",
-    "arbiter",
-    "spec",
-    "survey",
-];
-/// The longest model name a choice may hold.
-const MAX_MODEL_LEN: usize = 100;
 
 /// The used share of the session usage window from which Mestari starts no build, in percent,
 /// when neither the settings nor `.paja/models` say otherwise.
@@ -73,7 +62,7 @@ enum Kind {
     Number { min: u32, max: u32 },
     /// One of these words.
     Choice(&'static [&'static str]),
-    /// A push URL ([`crate::posti::check_push_url`]).
+    /// A push URL ([`check_push_url`]).
     Url,
 }
 
@@ -172,8 +161,7 @@ fn parse(spec: &Spec, value: &str) -> Result<Value> {
                     spec.key
                 );
             }
-            crate::posti::check_push_url(value)
-                .map_err(|e| anyhow::anyhow!("`{}`: {e}", spec.key))?;
+            check_push_url(value).map_err(|e| anyhow::anyhow!("`{}`: {e}", spec.key))?;
             if has_userinfo(value) {
                 bail!(
                     "`{}` is kept in Paja's event log, which `paja log` prints, so it can't hold a \
@@ -201,10 +189,54 @@ fn fits(spec: &Spec, value: &Value) -> bool {
             .as_u64()
             .is_some_and(|n| (u64::from(min)..=u64::from(max)).contains(&n)),
         (Kind::Choice(words), Value::String(s)) => words.contains(&s.as_str()),
-        (Kind::Url, Value::String(s)) => {
-            crate::posti::check_push_url(s).is_ok() && !has_userinfo(s)
-        }
+        (Kind::Url, Value::String(s)) => check_push_url(s).is_ok() && !has_userinfo(s),
         _ => false,
+    }
+}
+
+/// Whether `url` may be a push URL: `https://`, or `http://` only for this machine, since a
+/// notice crosses the network. The error says what it must be.
+pub fn check_push_url(url: &str) -> Result<(), String> {
+    if url.starts_with("https://") || url.strip_prefix("http://").is_some_and(loopback) {
+        return Ok(());
+    }
+    Err(
+        "must start with https:// (http:// only for this machine: localhost, 127.x.x.x or \
+         [::1]), since a notice crosses the network"
+            .to_string(),
+    )
+}
+
+/// Whether the rest of an `http://` URL names this machine: `localhost`, `127.x.x.x` or
+/// `[::1]`, with or without a port.
+fn loopback(rest: &str) -> bool {
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    // Credentials before an `@` don't name the host.
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((addr, port)) if port.is_empty() || port.starts_with(':') => {
+                return addr == "::1" && port_ok(port);
+            }
+            _ => return false,
+        },
+        None => host,
+    };
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, format!(":{port}")),
+        None => (host, String::new()),
+    };
+    let ipv4 = name
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_loopback());
+    (name.eq_ignore_ascii_case("localhost") || ipv4) && port_ok(&port)
+}
+
+/// An empty port part, or `:` and digits.
+fn port_ok(port: &str) -> bool {
+    match port.strip_prefix(':') {
+        None => port.is_empty(),
+        Some(digits) => !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()),
     }
 }
 
@@ -362,192 +394,39 @@ pub fn set(home: &Home, key: &str, value: Option<&str>) -> Result<Report> {
     show(home)
 }
 
-/// What each role decides, for `paja settings models` and Paja Desk's Settings.
-fn role_about(role: &str) -> &'static str {
-    match role {
-        "build" => "Builds the change in its first round, so it decides how the change is made.",
-        "fix" => "Later build rounds: fixes what the reviewers named.",
-        "review" => "The first full review of each round: decides whether the change lands.",
-        "re-review" => "A normal-risk review of only the fix, against the earlier findings.",
-        "review-2" => "The second reviewer of a high-risk change; both must agree.",
-        "triage" => "`paja triage`: closes duplicate and already-fixed follow-ups.",
-        "plan" => "The pool's planner: which files an item will touch, so workers don't collide.",
-        "arbiter" => "Settles an escalation before it reaches you, when an agent can decide it.",
-        "spec" => "Turns a few words from New work into a spec issue for you to edit and file.",
-        "survey" => "`paja survey`: reads the whole codebase and drafts refactor specs to file.",
-        _ => "",
-    }
-}
-
-/// The model the person chose for a role in a repository, or None for the repository's
-/// `.paja/models`.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct ModelChoice {
-    pub role: &'static str,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub about: &'static str,
-}
-
-/// `paja settings models`: the model chosen for each role of one repository.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct ModelsReport {
-    /// The repository, `owner/name`.
-    pub repo: String,
-    /// Every role that can be chosen, in [`MODEL_ROLES`] order.
-    pub roles: Vec<ModelChoice>,
-    /// The model names Paja Desk offers; any other plain model name is taken too.
-    pub suggested: Vec<&'static str>,
-    /// The efforts a choice may name.
-    pub efforts: Vec<&'static str>,
-}
-
-/// The models the person chose for `repo`'s roles in `events`: the latest `settings.model` of
-/// each role, when it still fits (a known role, a plain model name, a known effort). A role
-/// set back to its file, or never chosen, is missing. Repository names match in any case.
-pub fn model_choices(
-    events: &[Event],
-    repo: &str,
-) -> std::collections::BTreeMap<String, crate::mestari::RoleModel> {
-    let mut chosen = std::collections::BTreeMap::new();
-    for event in events.iter().filter(|e| e.kind == EV_MODEL) {
-        let same = event.data["repo"]
-            .as_str()
-            .is_some_and(|r| r.eq_ignore_ascii_case(repo));
-        let Some(role) = event.data["role"].as_str().filter(|_| same) else {
-            continue;
-        };
-        chosen.insert(role.to_string(), event.data.clone());
-    }
-    chosen
-        .into_iter()
-        .filter_map(|(role, data)| {
-            let model = data["model"].as_str().filter(|m| model_fits(m))?;
-            let effort = match &data["effort"] {
-                Value::Null => None,
-                Value::String(e) if crate::mestari::EFFORTS.contains(&e.as_str()) => {
-                    Some(e.clone())
-                }
-                _ => return None,
-            };
-            MODEL_ROLES.contains(&role.as_str()).then(|| {
-                (
-                    role,
-                    crate::mestari::RoleModel {
-                        model: model.to_string(),
-                        effort,
-                    },
-                )
-            })
-        })
-        .collect()
-}
-
-fn model_fits(model: &str) -> bool {
-    model.len() <= MAX_MODEL_LEN && crate::mestari::plain_word(model)
-}
-
-/// The models chosen for `repo` in the home.
-pub fn show_models(home: &Home, repo: &str) -> Result<ModelsReport> {
-    Ok(models_report(&home.events().read_all()?, repo))
-}
-
-fn models_report(events: &[Event], repo: &str) -> ModelsReport {
-    let chosen = model_choices(events, repo);
-    ModelsReport {
-        repo: repo.to_string(),
-        roles: MODEL_ROLES
-            .iter()
-            .map(|role| {
-                let choice = chosen.get(*role);
-                ModelChoice {
-                    role,
-                    model: choice.map(|c| c.model.clone()),
-                    effort: choice.and_then(|c| c.effort.clone()),
-                    about: role_about(role),
-                }
-            })
-            .collect(),
-        suggested: vec!["fable", "opus", "sonnet", "haiku"],
-        efforts: crate::mestari::EFFORTS.to_vec(),
-    }
-}
-
-/// Choose the model (and optionally the effort) `role` runs on in `repo`, or with no model put
-/// it back to the repository's `.paja/models`, and return the repository's choices. The
-/// choice is checked first, so a bad one changes nothing.
-pub fn set_model(
-    home: &Home,
-    repo: &str,
-    role: &str,
-    model: Option<&str>,
-    effort: Option<&str>,
-) -> Result<ModelsReport> {
-    let repo = repo.trim();
-    let parts: Vec<&str> = repo.split('/').collect();
-    if parts.len() != 2
-        || parts
-            .iter()
-            .any(|p| p.is_empty() || p.chars().any(char::is_whitespace))
-    {
-        bail!("`{repo}` is not a repository name; name it as owner/name, as `paja work list` shows it");
-    }
-    let Some(role) = MODEL_ROLES.iter().find(|r| **r == role.trim()) else {
-        bail!(
-            "`{role}` is not a role whose model can be chosen here; the roles are {} (init \
-             follows the repository's .paja/models)",
-            MODEL_ROLES.join(", ")
-        );
-    };
-    let model = model.map(str::trim).filter(|m| !m.is_empty());
-    let effort = effort.map(str::trim).filter(|e| !e.is_empty());
-    if let Some(model) = model {
-        if !model_fits(model) {
-            bail!(
-                "`{model}` is not a plain model name; use an alias such as fable, opus or sonnet, \
-                 or a full name such as claude-opus-5-5 (letters, digits, `.`, `-`, `_`, `[`, `]`)"
-            );
-        }
-    } else if effort.is_some() {
-        bail!("an effort needs a model; choose the model too, or leave both out for the repository's .paja/models");
-    }
-    if let Some(effort) = effort {
-        if !crate::mestari::EFFORTS.contains(&effort) {
-            bail!(
-                "unknown effort `{effort}`; use one of {}, or leave it out for the model's default",
-                crate::mestari::EFFORTS.join(", ")
-            );
-        }
-    }
-    {
-        let lock = home.lock()?;
-        home.events().append(
-            &lock,
-            EV_MODEL,
-            json!({ "repo": repo, "role": role, "model": model, "effort": effort }),
-        )?;
-    }
-    show_models(home, repo)
-}
-
-/// The text `paja settings models` prints: one line per role.
-pub fn describe_models(report: &ModelsReport) -> String {
-    let width = report.roles.iter().map(|r| r.role.len()).max().unwrap_or(0);
-    let mut lines = vec![format!("models for {}:", report.repo)];
-    lines.extend(report.roles.iter().map(|r| {
-        let chosen = match (&r.model, &r.effort) {
-            (Some(model), Some(effort)) => format!("{model} {effort}"),
-            (Some(model), None) => model.clone(),
-            (None, _) => "(.paja/models)".to_string(),
-        };
-        format!("  {:width$}  {chosen}", r.role)
-    }));
-    lines.join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_http_is_only_for_this_machine() {
+        for ok in [
+            "localhost",
+            "localhost:8080/paja",
+            "LOCALHOST/x",
+            "127.0.0.1:80",
+            "127.1.2.3/t",
+            "[::1]:2586/t",
+            "[::1]",
+            "me:pw@localhost/t",
+        ] {
+            assert!(loopback(ok), "{ok}");
+        }
+        for bad in [
+            "ntfy.example/paja",
+            "localhost.example/t",
+            "127.0.0.1.example/t",
+            "localhost@ntfy.example/t",
+            "[::2]/t",
+            "[::1]x/t",
+            "localhost:/t",
+            "localhost:80x",
+            "10.0.0.1/t",
+            "",
+        ] {
+            assert!(!loopback(bad), "{bad}");
+        }
+    }
 
     fn set_event(seq: u64, key: &str, value: Value) -> Event {
         Event {
@@ -558,117 +437,6 @@ mod tests {
             data: json!({ "key": key, "value": value }),
         }
     }
-
-    fn model_event(seq: u64, repo: &str, role: &str, model: Value, effort: Value) -> Event {
-        Event {
-            v: crate::events::EVENT_VERSION,
-            seq,
-            ts_ms: seq,
-            kind: EV_MODEL.to_string(),
-            data: json!({ "repo": repo, "role": role, "model": model, "effort": effort }),
-        }
-    }
-
-    #[test]
-    fn a_repositorys_latest_model_choice_per_role_wins_and_null_hands_it_back() {
-        let events = [
-            model_event(1, "acme/app", "build", json!("fable"), Value::Null),
-            model_event(2, "acme/app", "plan", json!("opus"), json!("high")),
-            model_event(3, "ACME/App", "plan", json!("sonnet"), Value::Null),
-            model_event(4, "acme/app", "review", json!("opus"), Value::Null),
-            model_event(5, "acme/app", "review", Value::Null, Value::Null),
-            model_event(6, "acme/lib", "fix", json!("haiku"), Value::Null),
-            // From another Paja: a role or effort this one doesn't take, a model with a flag.
-            model_event(7, "acme/app", "init", json!("opus"), Value::Null),
-            model_event(8, "acme/app", "fix", json!("opus"), json!("huge")),
-            model_event(9, "acme/app", "triage", json!("--x"), Value::Null),
-        ];
-        let chosen = model_choices(&events, "acme/app");
-        let shown: Vec<(&str, &str, Option<&str>)> = chosen
-            .iter()
-            .map(|(role, c)| (role.as_str(), c.model.as_str(), c.effort.as_deref()))
-            .collect();
-        assert_eq!(shown, [("build", "fable", None), ("plan", "sonnet", None)]);
-        let report = models_report(&events, "acme/app");
-        assert_eq!(report.roles.len(), MODEL_ROLES.len());
-        assert!(report.roles.iter().all(|r| !r.about.is_empty()));
-        let models = crate::mestari::Models::parse("build sonnet\nreview opus\n")
-            .unwrap()
-            .with_choices(chosen);
-        assert_eq!(models.chosen("build").unwrap().model, "fable");
-        assert_eq!(models.chosen("review").unwrap().model, "opus");
-        assert_eq!(models.chosen_in_settings, ["build", "plan"]);
-        assert!(describe_models(&report).contains("build      fable"));
-    }
-
-    #[test]
-    fn every_models_role_but_init_can_be_chosen() {
-        let roles: Vec<&str> = crate::mestari::ROLES
-            .into_iter()
-            .filter(|r| *r != "init")
-            .collect();
-        assert_eq!(roles, MODEL_ROLES);
-    }
-
-    #[test]
-    fn a_model_choice_is_checked_before_it_is_recorded() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        for (repo, role, model, effort, says) in [
-            ("acme", "build", Some("opus"), None, "owner/name"),
-            ("acme/app", "init", Some("opus"), None, "init follows"),
-            (
-                "acme/app",
-                "builder",
-                Some("opus"),
-                None,
-                "the roles are build",
-            ),
-            ("acme/app", "build", Some("-p"), None, "plain model name"),
-            (
-                "acme/app",
-                "build",
-                Some("opus x"),
-                None,
-                "plain model name",
-            ),
-            (
-                "acme/app",
-                "build",
-                Some("opus"),
-                Some("huge"),
-                "unknown effort",
-            ),
-            (
-                "acme/app",
-                "build",
-                None,
-                Some("high"),
-                "an effort needs a model",
-            ),
-        ] {
-            let err = set_model(&home, repo, role, model, effort)
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains(says), "{role} {model:?} {effort:?}: {err}");
-        }
-        for repo in ["a//b", "acme/my app", "/acme"] {
-            assert!(
-                set_model(&home, repo, "build", Some("opus"), None).is_err(),
-                "{repo}"
-            );
-        }
-        assert!(home.events().read_all().unwrap().is_empty());
-        let set = set_model(&home, "acme/app", " plan ", Some(" fable "), Some("max")).unwrap();
-        let plan = set.roles.iter().find(|r| r.role == "plan").unwrap();
-        assert_eq!(
-            (plan.model.as_deref(), plan.effort.as_deref()),
-            (Some("fable"), Some("max"))
-        );
-        let reset = set_model(&home, "acme/app", "plan", None, None).unwrap();
-        assert!(reset.roles.iter().all(|r| r.model.is_none()));
-    }
-
     #[test]
     fn unset_settings_fall_back_to_the_file_and_then_the_defaults() {
         let none = Settings::default();

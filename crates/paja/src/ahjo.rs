@@ -1152,8 +1152,8 @@ fn github_default_branch(ok: &Untampered) -> Option<String> {
             return name.clone();
         }
     }
-    let name = crate::jono::gh_within(
-        ok,
+    let name = crate::gh::run_within(
+        ok.path(),
         &["repo", "view", "--json", "defaultBranchRef"],
         Some(std::time::Duration::from_secs(15)),
     )

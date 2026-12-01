@@ -138,9 +138,6 @@ rule again.
 - **`run_item` in `mestari/mod.rs`** (rules 3, 5, 6): one function of about a thousand lines that runs a whole item,
   deciding the next step while starting the processes, steering by flags and mutable locals.
 - **`use super::*` in `mestari/`** (rule 2): the submodules of `mestari/` import their parent's insides wholesale.
-- **The `jono` and `mestari` cycle** (rule 3): `jono.rs` uses `mestari`'s event kinds, step usage, live view and
-  comment helpers, and `mestari` uses `jono`'s work items.
-- **The `home` and `events` cycle** (rule 3): `home.rs` uses `events::EventLog` and `events.rs` uses `home::HomeLock`.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.
 - **`verdict: String`** (rule 4): a review's verdict, a closed set, is kept as a string in `mestari/mod.rs`,

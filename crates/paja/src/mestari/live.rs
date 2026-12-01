@@ -104,6 +104,18 @@ pub fn live(home: &Home, repo: &str, number: u64) -> Result<Option<Live>> {
     live_of(home, &events, &item)
 }
 
+/// One item as `paja work show` and its MCP tool print it: Jono's item, plus `run` (its latest
+/// run's round, step and finished rounds, see [`live`]) while it is active.
+pub fn show(home: &Home, repo: &str, number: u64) -> Result<Value> {
+    let events = home.events().read_all()?;
+    let item = jono::item_in(&events, repo, number)?;
+    let mut shown = serde_json::to_value(&item)?;
+    if item.status == Status::Active {
+        shown["run"] = serde_json::to_value(live_of(home, &events, &item)?)?;
+    }
+    Ok(shown)
+}
+
 /// [`live`] for an item already replayed from `events`.
 pub fn live_of(home: &Home, events: &[Event], item: &WorkItem) -> Result<Option<Live>> {
     let held = item.status == Status::Active && {

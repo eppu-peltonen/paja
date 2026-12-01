@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::redact::{redact, redact_tokens, user_homes};
 
 /// The branch transcripts are committed to, in the item's own repository.
 pub const RECORDS_BRANCH: &str = "paja-records";

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::ahjo::Untampered;
 use crate::events::Event;
 use crate::home::{Home, RunLock};
-use crate::mestari::{StepUsage, EV_ARBITRATED, EV_ROUND};
+use crate::run::{StepUsage, EV_ARBITRATED, EV_ROUND};
 
 /// Most issues one sync reads. A sync that hits it refuses to close anything.
 pub const FETCH_LIMIT: usize = 1000;
@@ -827,9 +827,9 @@ pub(crate) fn ran_in_work_n(events: &[Event], repo: &str, number: u64) -> bool {
         item_events(events, repo, number).map(|e| e.seq).collect();
     let mut ours = false;
     for e in events {
-        if e.kind == crate::mestari::EV_STARTED && e.data["env"].as_str() == Some(plain.as_str()) {
+        if e.kind == crate::run::EV_STARTED && e.data["env"].as_str() == Some(plain.as_str()) {
             ours = mine.contains(&e.seq);
-        } else if e.kind == crate::mestari::EV_LANDED && mine.contains(&e.seq) {
+        } else if e.kind == crate::run::EV_LANDED && mine.contains(&e.seq) {
             ours = false;
         }
     }
@@ -1108,7 +1108,7 @@ fn name_of(ok: &Untampered, limit: Option<std::time::Duration>) -> Result<String
         format!(
             "`{} repo view` did not name the repository of {}; check `gh auth status` and that \
              this checkout has a GitHub remote",
-            gh_program(),
+            crate::gh::program(),
             ok.path().display()
         )
     })
@@ -1158,23 +1158,14 @@ pub fn list_all_from(home: &Home, checkout: &Path) -> Result<Vec<WorkItem>> {
 }
 
 pub fn get(home: &Home, repo: &str, number: u64) -> Result<WorkItem> {
-    replay_repo(&home.events().read_all()?, repo)?
-        .remove(&number)
-        .with_context(|| no_item(repo, number))
+    item_in(&home.events().read_all()?, repo, number)
 }
 
-/// One item as `paja work show` and its MCP tool print it: the item, plus `run` (its latest
-/// run's round, step and finished rounds, see [`crate::mestari::live`]) while it is active.
-pub fn show(home: &Home, repo: &str, number: u64) -> Result<Value> {
-    let events = home.events().read_all()?;
-    let item = replay_repo(&events, repo)?
+/// Item `number` of `repo` as `events` leave it, or an error that says how to import it.
+pub fn item_in(events: &[Event], repo: &str, number: u64) -> Result<WorkItem> {
+    replay_repo(events, repo)?
         .remove(&number)
-        .with_context(|| no_item(repo, number))?;
-    let mut shown = serde_json::to_value(&item)?;
-    if item.status == Status::Active {
-        shown["run"] = serde_json::to_value(crate::mestari::live::live_of(home, &events, &item)?)?;
-    }
-    Ok(shown)
+        .with_context(|| no_item(repo, number))
 }
 
 fn no_item(repo: &str, number: u64) -> String {
@@ -1619,7 +1610,7 @@ fn view_issue(ok: &Untampered, number: u64) -> Result<View> {
         format!(
             "`{} issue view {number}` printed something that is not an issue's labels and \
              comments; check `gh auth status`",
-            gh_program()
+            crate::gh::program()
         )
     })
 }
@@ -2364,7 +2355,7 @@ fn free_closed(home: &Home, ok: &Untampered, repo: &str, top: &Path) -> (Vec<Str
             Ok(false) => None,
             Ok(true) => Some(format!(
                 "issue #{number} is still open on GitHub (or `{} api` couldn't say)",
-                gh_program()
+                crate::gh::program()
             )),
             Err(err) => Some(format!("couldn't ask GitHub about issue #{number}: {err}")),
         };
@@ -2992,10 +2983,10 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     // From a file: a long answer would not fit a Windows command line.
     let top = crate::ahjo::top_level(&ok).unwrap_or_else(|_| ok.path().to_path_buf());
     let text =
-        crate::mestari::redact_for_comment(text, &top, home.root(), crate::mestari::QUOTED_CHARS);
+        crate::redact::redact_for_comment(text, &top, home.root(), crate::redact::QUOTED_CHARS);
     let body = format!("**Answer to Paja's question.**\n\n{text}");
     let posted =
-        crate::mestari::body_file(home, &format!("answer-{number}"), &body).and_then(|file| {
+        crate::redact::body_file(home, &format!("answer-{number}"), &body).and_then(|file| {
             let posted = gh(
                 &ok,
                 &[
@@ -3213,13 +3204,13 @@ pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Out
         format!(
             "`{} issue view {number}` printed something that is not an issue; check `gh auth \
              status` and the issue number",
-            gh_program()
+            crate::gh::program()
         )
     })?;
     if issue.number != number {
         bail!(
             "`{} issue view {number}` printed issue #{}; check the issue number",
-            gh_program(),
+            crate::gh::program(),
             issue.number
         );
     }
@@ -3236,69 +3227,20 @@ pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Out
 /// Run gh in the checkout the tamper lock allowed (`ok`). Every gh Jono runs goes through
 /// here, and taking the proof means no command can run it without the check.
 fn gh_output(ok: &Untampered, args: &[&str]) -> Result<std::process::Output> {
-    gh_output_within(ok, args, None)
-}
-
-/// `gh args` in the checkout. With a `limit`, gh is stopped once it has run that long, and
-/// that is an error.
-fn gh_output_within(
-    ok: &Untampered,
-    args: &[&str],
-    limit: Option<std::time::Duration>,
-) -> Result<std::process::Output> {
-    let gh = gh_program();
-    let mut cmd = crate::platform::command(&gh);
-    crate::platform::own_process_group(cmd.env("GH_PROMPT_DISABLED", "1"))
-        .current_dir(ok.path())
-        .args(args);
-    match limit {
-        None => cmd.output().with_context(|| {
-            format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)")
-        }),
-        Some(limit) => crate::platform::output_within(&mut cmd, limit).with_context(|| {
-            format!(
-                "running `{gh} {}` (if it didn't start, install the GitHub CLI and run `gh \
-                     auth login`)",
-                args.join(" ")
-            )
-        }),
-    }
+    crate::gh::output_within(ok.path(), args, None)
 }
 
 pub(crate) fn gh(ok: &Untampered, args: &[&str]) -> Result<String> {
     gh_within(ok, args, None)
 }
 
+/// [`gh`], stopped once it has run `limit`.
 pub(crate) fn gh_within(
     ok: &Untampered,
     args: &[&str],
     limit: Option<std::time::Duration>,
 ) -> Result<String> {
-    let repo = ok.path();
-    if !repo.is_dir() {
-        bail!(
-            "{} is not a directory; pass --repo with a path inside the checkout",
-            repo.display()
-        );
-    }
-    let gh = gh_program();
-    let output = gh_output_within(ok, args, limit)?;
-    if !output.status.success() {
-        bail!(
-            "`{gh} {} {}` failed in {}: {}; check `gh auth status` and that this checkout has a \
-             GitHub remote",
-            args[0],
-            args[1],
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// `gh`, or the program named by `PAJA_GH` (tests point it at a fake).
-pub(crate) fn gh_program() -> String {
-    std::env::var("PAJA_GH").unwrap_or_else(|_| "gh".to_string())
+    crate::gh::run_within(ok.path(), args, limit)
 }
 
 /// An issue with the labels it carries, as `gh issue list --json` prints it.
@@ -3312,7 +3254,7 @@ struct Listed {
 
 fn fetch_issues(ok: &Untampered, label: &str) -> Result<Vec<Listed>> {
     let repo = ok.path();
-    let gh = gh_program();
+    let gh = crate::gh::program();
     let output = gh_output(
         ok,
         &[
