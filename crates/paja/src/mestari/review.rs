@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::{answers, programs_prose, Finding, Prior};
+use super::{answers, programs_prose, Finding, Reviewing};
 use crate::jono::WorkItem;
 
 /// The design rules a reviewer judges by when the project's CLAUDE.md has none of its own.
@@ -27,19 +27,17 @@ fn has_design_section(body: &str) -> bool {
     body.lines().any(|line| line.trim() == "## Design")
 }
 
-/// What a reviewer is asked. `checked` is the commit Vasara's checks passed at, which is the
-/// commit the reviewer judges.
-#[expect(clippy::too_many_arguments, reason = "a type for what it is shown")]
+/// What a reviewer is asked. The commit it judges is `reviewing.checked`, where Vasara's checks
+/// passed.
 pub(super) fn review_prompt(
     item: &WorkItem,
     base: &str,
-    checked: &str,
-    prior: Option<&Prior>,
-    noted: &[Finding],
+    reviewing: &Reviewing,
     diff: &str,
     checks: &[String],
     programs: &[String],
 ) -> String {
+    let (checked, prior, noted) = (reviewing.checked, reviewing.prior, reviewing.noted);
     // A first review reads the whole change, and the interface around it; a later one judges
     // only the fix for the blockers an earlier review named, so review rounds converge instead
     // of starting over.
@@ -175,7 +173,7 @@ pub(super) fn review_schema() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::super::FindingKind;
+    use super::super::{FindingKind, Prior};
     use super::*;
 
     fn item() -> WorkItem {
@@ -198,8 +196,17 @@ mod tests {
         }
     }
 
+    /// A review of `checked`, after `prior` when there is one, with nothing noted outside it.
+    fn judging<'a>(checked: &'a str, prior: Option<&'a Prior>) -> Reviewing<'a> {
+        Reviewing {
+            checked,
+            prior,
+            noted: &[],
+        }
+    }
+
     fn first_review() -> String {
-        review_prompt(&item(), "base1", "abc123", None, &[], "DIFF", &[], &[])
+        review_prompt(&item(), "base1", &judging("abc123", None), "DIFF", &[], &[])
     }
 
     #[test]
@@ -240,10 +247,10 @@ mod tests {
         assert!(!first_review().contains(rule));
         let mut spec = item();
         spec.body = "## Goal\n\nG.\n\n## Design-ish notes\n\nN.\n".into();
-        let prompt = review_prompt(&spec, "b", "c", None, &[], "D", &[], &[]);
+        let prompt = review_prompt(&spec, "b", &judging("c", None), "D", &[], &[]);
         assert!(!prompt.contains(rule), "{prompt}");
         spec.body = "## Goal\n\nG.\n\n## Design\n\nThe board owns it.\n".into();
-        let prompt = review_prompt(&spec, "b", "c", None, &[], "D", &[], &[]);
+        let prompt = review_prompt(&spec, "b", &judging("c", None), "D", &[], &[]);
         assert!(prompt.contains(DEPARTURE), "{prompt}");
         assert!(prompt.contains("is a blocker, unless the pull request's commits"));
         assert!(prompt.contains("say why the spec's design was wrong; then judge that reason"));
@@ -259,7 +266,7 @@ mod tests {
             blockers: "Fix the parser.".into(),
             follow_ups: Vec::new(),
         };
-        let again = review_prompt(&item(), "b", "c", Some(&prior), &[], "D", &[], &[]);
+        let again = review_prompt(&item(), "b", &judging("c", Some(&prior)), "D", &[], &[]);
         assert!(!again.contains(interface), "{again}");
         assert!(again.contains("Judge only the fix"), "{again}");
     }
@@ -275,7 +282,7 @@ mod tests {
         };
         for prompt in [
             first_review(),
-            review_prompt(&item, "b", "c", Some(&prior), &[], "DIFF", &[], &[]),
+            review_prompt(&item, "b", &judging("c", Some(&prior)), "DIFF", &[], &[]),
         ] {
             let role = prompt.find("You are an independent reviewer").unwrap();
             assert_eq!(&prompt[..role], prefix);

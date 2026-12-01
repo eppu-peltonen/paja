@@ -51,18 +51,14 @@ pub fn init_agent(
     ];
     // The repository's CLAUDE.md is data the agent reads and judges, not its rules, so it
     // isn't put in the system prompt (where a large one could also overrun the command line).
-    let out = claude_with(
-        home,
-        &env,
-        base,
+    let session = Session {
         prompt,
-        &tools,
-        Some(schema),
-        true,
-        &models.args("init"),
-        None,
-        Harness::Omitted,
-    )?;
+        tools: &tools,
+        schema: Some(schema),
+        read_only: true,
+        model_args: &models.args("init"),
+    };
+    let out = claude_with(home, &env, base, &session, None, Harness::Omitted)?;
     out.get("structured_output")
         .cloned()
         .context("the init agent returned no answer")
@@ -124,15 +120,18 @@ pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str
             "Bash(wc *)",
             "Bash(pwd)",
         ]);
+        let session = Session {
+            prompt,
+            tools: &tools,
+            schema: None,
+            read_only: false,
+            model_args: &Models::default().args("init"),
+        };
         claude_with(
             home,
             &env,
             &base,
-            prompt,
-            &tools,
-            None,
-            false,
-            &Models::default().args("init"),
+            &session,
             Some(programs),
             Harness::DefaultBranch,
         )
@@ -217,18 +216,16 @@ pub fn recommend_agent(home: &Home, prompt: &str, schema: &Value) -> Result<Valu
             created_ms: 0,
         };
         let sandbox = crate::sandbox::enter(start_sandbox(home, &dir, &base)?);
-        let out = claude(
-            home,
-            &env,
-            &base,
+        let session = Session {
             prompt,
             // Nothing is pre-approved but a command that prints the folder: no file to read, no
             // other command.
-            &["Bash(pwd)"],
-            Some(schema),
-            true,
-            &Models::default().args("init"),
-        );
+            tools: &["Bash(pwd)"],
+            schema: Some(schema),
+            read_only: true,
+            model_args: &Models::default().args("init"),
+        };
+        let out = claude(home, &env, &base, &session);
         drop(sandbox);
         out?.get("structured_output")
             .cloned()

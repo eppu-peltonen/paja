@@ -150,7 +150,9 @@ rule again.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
   (`mestari/`) and `init/` start the tools themselves instead of asking an edge interface. Jono asks GitHub through
   `forge::Forge` and starts no `gh`.
-- **The `#[expect(clippy::too_many_lines | too_many_arguments | cognitive_complexity)]`** (rule 6): the functions over
-  clippy's budgets when the budgets were switched on, each with the split it needs as its reason. `#[expect]` fails
+- **The `#[expect(clippy::too_many_lines | cognitive_complexity)]`** (rule 6): the functions over
+  clippy's budgets when the budgets were switched on, each with the split it needs as its reason. No function in
+  `mestari/` is over the argument budget: a step takes the run's `Scene` first, and what else travels together is a
+  named type (`Session`, `Account`, `Reviewing`, `Allowed`, `Resumable`). `#[expect]` fails
   once its lint no longer fires, so fixing a function removes its attribute, and `.paja/structure` keeps the count of
   suppressions from rising.

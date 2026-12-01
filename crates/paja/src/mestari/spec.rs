@@ -327,16 +327,14 @@ fn session(
             },
             "required": ["title", "body"]
         });
-        claude(
-            home,
-            &env,
-            base,
+        let session = Session {
             prompt,
-            &arbiter::READ_ONLY_TOOLS,
-            Some(&schema),
-            true,
-            &models.args("spec"),
-        )
+            tools: &arbiter::READ_ONLY_TOOLS,
+            schema: Some(&schema),
+            read_only: true,
+            model_args: &models.args("spec"),
+        };
+        claude(home, &env, base, &session)
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The draft's checkout holds nothing: removed, so the next draft starts fresh.

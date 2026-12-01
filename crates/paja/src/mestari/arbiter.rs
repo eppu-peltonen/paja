@@ -5,19 +5,6 @@
 
 use super::*;
 
-/// What the arbiter is shown about a run and what it needs to start: the checkout of the item,
-/// the default branch's commit its diff is read against, and the models.
-pub(super) struct Scene<'a> {
-    pub home: &'a Home,
-    pub repo: &'a Path,
-    pub env: &'a Env,
-    pub base: &'a str,
-    pub item: &'a WorkItem,
-    pub models: &'a Models,
-    /// How much of the arbiter's session is published (`.paja/open`).
-    pub open: Sessions,
-}
-
 /// The arbiter's own verdict, as its schema shapes it.
 #[derive(Debug, Deserialize)]
 struct Ruling {
@@ -738,25 +725,15 @@ fn consult(
         "required": ["verdict", "weakens_a_check"]
     });
     let tools = READ_ONLY_TOOLS;
-    record_step(
-        scene.home,
-        scene.item,
-        round,
-        "arbiter",
-        Some(scene.models),
-        None,
-        None,
-    )?;
-    let out = claude(
-        scene.home,
-        scene.env,
-        scene.base,
-        &prompt,
-        &tools,
-        Some(&schema),
-        true,
-        &scene.models.args("arbiter"),
-    );
+    record_step(scene, round, "arbiter", None, None)?;
+    let session = Session {
+        prompt: &prompt,
+        tools: &tools,
+        schema: Some(&schema),
+        read_only: true,
+        model_args: &scene.models.args("arbiter"),
+    };
+    let out = claude(scene.home, scene.env, scene.base, &session);
     // With `sessions = full`, the arbiter's session is published like any other step's, however
     // it ended.
     if scene.open == Sessions::Full {
@@ -881,9 +858,7 @@ pub(super) fn settle(
     };
     let account = |ruling: Option<&Ruling>, asked: Option<&str>, overruled: Option<&str>| {
         let text = arbiter_account(ruling, &said, asked, overruled);
-        record_account(
-            home, item, scene.open, &env.path, round, "arbiter", None, &text,
-        )
+        record_account(scene, &Account::of(round, "arbiter", &text))
     };
     let Some(ruling) = ruling else {
         account(None, None, None)?;
@@ -1270,16 +1245,14 @@ fn talk_session(
             },
             "required": ["reply"]
         });
-        claude(
-            home,
-            &env,
-            base,
+        let session = Session {
             prompt,
-            &READ_ONLY_TOOLS,
-            Some(&schema),
-            true,
-            &models.args("arbiter"),
-        )
+            tools: &READ_ONLY_TOOLS,
+            schema: Some(&schema),
+            read_only: true,
+            model_args: &models.args("arbiter"),
+        };
+        claude(home, &env, base, &session)
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The talk's checkout holds nothing: removed, so the next message starts fresh.

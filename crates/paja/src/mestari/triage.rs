@@ -1102,16 +1102,14 @@ fn ask(
             "Bash(wc *)",
             "Bash(pwd)",
         ];
-        let out = claude(
-            home,
-            &env,
-            base,
-            &prompt,
-            &tools,
-            Some(&schema()),
-            true,
-            &models.args("triage"),
-        )?;
+        let session = Session {
+            prompt: &prompt,
+            tools: &tools,
+            schema: Some(&schema()),
+            read_only: true,
+            model_args: &models.args("triage"),
+        };
+        let out = claude(home, &env, base, &session)?;
         let structured = out
             .get("structured_output")
             .cloned()
