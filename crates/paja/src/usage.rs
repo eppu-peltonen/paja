@@ -187,6 +187,7 @@ fn percentiles(mut values: Vec<u64>) -> Option<Percentiles> {
 
 /// What `repo`'s recorded steps spent, from `events`. `item` keeps one work item; `since_ms`
 /// keeps the rounds recorded at or after that time (the outcome is still the item's latest).
+#[expect(clippy::too_many_lines, reason = "accumulator type, fold per event")]
 pub fn summarise(
     events: &[Event],
     repo: &str,

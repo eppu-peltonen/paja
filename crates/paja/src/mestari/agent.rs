@@ -534,7 +534,7 @@ pub(super) const COMMAND_LINE_BUDGET: usize = 30_000;
 
 /// Run headless Claude Code in the environment and return its JSON result. The programs it may
 /// run besides local git are the ones `.paja/commands` on `base` lists.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the session settings")]
 pub(super) fn claude(
     home: &Home,
     env: &Env,
@@ -626,7 +626,8 @@ impl Drop for RemoveOnDrop {
 /// [`claude`], with `programs` (when given) as the programs the hook lets it run instead of
 /// `.paja/commands`: for a repository that has no such file yet; and `harness`, whether the
 /// default branch's `CLAUDE.md` goes in the system prompt.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the session settings")]
+#[expect(clippy::too_many_lines, reason = "split: command, session, trust")]
 pub(super) fn claude_with(
     home: &Home,
     env: &Env,
@@ -1390,6 +1391,7 @@ fn parsed_config(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
 /// `name added (value)` or `name removed`. Values show only in sections that hold no URLs or
 /// credentials (`core.`, `extensions.` and the like), never when they look like a URL with a user
 /// or a header, and are cut when long; a name with a URL in it shows only its section and key.
+#[expect(clippy::too_many_lines, reason = "move nested `entries`, `shown` out")]
 pub(super) fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
     if before.starts_with(UNPARSED) || after.starts_with(UNPARSED) {
         return Vec::new();
@@ -1914,6 +1916,8 @@ fn owner_config(base: &Path) -> Result<OwnerConfig> {
 }
 
 impl GitGuard {
+    #[expect(clippy::too_many_lines, reason = "split: dirs, hooks, config files")]
+    #[expect(clippy::cognitive_complexity, reason = "dirs, hooks, config files")]
     pub(super) fn new(worktree: &Path) -> Result<GitGuard> {
         // Both directories from one git: `--absolute-git-dir`, then `--git-common-dir`.
         let dirs = git(

@@ -823,6 +823,7 @@ pub fn triage(home: &Home, repo: &Path) -> Result<TriageReport> {
 }
 
 /// [`triage`], holding `repo`'s triage lock.
+#[expect(clippy::too_many_lines, reason = "split: gather, ask the agent, close")]
 fn triage_holding(
     home: &Home,
     repo: &Path,

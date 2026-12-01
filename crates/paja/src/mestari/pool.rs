@@ -242,6 +242,7 @@ struct Pool<'a> {
 }
 
 impl Pool<'_> {
+    #[expect(clippy::too_many_lines, reason = "split: stops, reap, sync, admit")]
     fn run(&mut self) -> Result<()> {
         let every = Duration::from_secs(self.opts.every.saturating_mul(60));
         // The first sync was the one that named the repository.
@@ -377,6 +378,7 @@ impl Pool<'_> {
     /// Hand up to `free` workers the next items a run could take whose files don't overlap a
     /// running item's, planning each first, and plan ahead for a pool of `target` workers.
     /// Returns how many started.
+    #[expect(clippy::too_many_lines, reason = "split: choose, plan, start workers")]
     fn admit(&mut self, free: usize, target: usize) -> Result<usize> {
         let busy: BTreeSet<u64> = self.workers.values().map(|worker| worker.number).collect();
         let next: Vec<WorkItem> = match jono::runnable(self.home, self.name) {
@@ -2012,6 +2014,7 @@ const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 /// `items` are the repository's work items in queue order.
 /// `now_ms` is the clock `landed_last_day` is counted back from. `envs` is left empty:
 /// [`status`] fills it from Ahjo's replay, which can fail.
+#[expect(clippy::too_many_lines, reason = "split: workers, files, queue")]
 pub fn from_events(
     events: &[Event],
     repo: &str,

@@ -1,5 +1,6 @@
 // Tests start programs directly; the CLI makes them with `platform::command` (clippy.toml).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::too_many_lines, clippy::cognitive_complexity))] // as in lib.rs
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -564,6 +565,8 @@ fn main() -> ExitCode {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "one fn per command group")]
+#[expect(clippy::cognitive_complexity, reason = "one fn per command group")]
 fn run(cli: &Cli) -> Result<()> {
     let home = Home::from_env()?;
     match &cli.command {

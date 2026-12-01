@@ -386,6 +386,7 @@ const HARMLESS_TOOLS: &[&str] = &[
 ];
 
 /// Decide one tool call. `Ok(None)` allows it, `Ok(Some(reason))` blocks it.
+#[expect(clippy::too_many_lines, reason = "shared path checks, fn per tool")]
 pub fn check(input: &HookInput, bounds: &Bounds) -> Result<Option<String>> {
     let cwd = resolve(&input.cwd);
     let t = &input.tool_input;

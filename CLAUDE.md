@@ -142,7 +142,11 @@ to break them again.
 4. **Outside data is parsed once, at the edge.** Typed values where data enters; a closed set is an enum, not a string.
 5. **State is named.** Stages are named states and transitions, not flags and mutable locals in one long function.
 6. **Units stay small enough to hold in the head.** Functions, parameter lists and files keep their budgets; split by
-   responsibility, and values that travel together become one type.
+   responsibility, and values that travel together become one type. Clippy holds a function to 100 code lines
+   (`too_many_lines`), 7 parameters (`too_many_arguments`) and its `cognitive_complexity` limit (`clippy.toml`; test
+   code is exempt). A function already over a limit on `main` carries `#[expect(clippy::<lint>, reason = "<its
+   split>")]`; a new function over a limit is split, never given an expectation, and an expectation goes only by
+   fixing the function, which removes the attribute in the same change (clippy fails on one no longer met).
 7. **An abstraction pays for itself.** An interface needs a second implementation, a volatile dependency or a decision
    to hide; no pass-through layers.
 8. **Make room first.** Reshape with behaviour unchanged, then change; never append to a unit already over budget.

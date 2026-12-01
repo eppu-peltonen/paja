@@ -144,5 +144,7 @@ rule again.
   `live.rs`, `record.rs`, `arbiter.rs` and `triage.rs`.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
   starts the tools itself instead of asking an edge interface.
-- **The `#[allow(clippy::too_many_arguments)]`** (rules 6, 9): ten of them, in `mestari/mod.rs`, `mestari/agent.rs`,
-  `mestari/land.rs` and `mestari/review.rs`, each a parameter list over budget with the check suppressed.
+- **The `#[expect(clippy::too_many_lines | too_many_arguments | cognitive_complexity)]`** (rule 6): the functions over
+  clippy's budgets when the budgets were switched on, each with the split it needs as its reason. `#[expect]` fails
+  once its lint no longer fires, so fixing a function removes its attribute, and `.paja/structure` keeps the count of
+  suppressions from rising.

@@ -137,6 +137,7 @@ pub(crate) fn same_repo(a: &Path, b: &Path) -> bool {
     }
 }
 
+#[expect(clippy::too_many_lines, reason = "split: start, worktree, record")]
 pub fn create(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
     validate_name(opts.name)?;
     // Under the lock, so a tamper stop recorded meanwhile is seen before any more git runs.

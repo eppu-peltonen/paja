@@ -535,6 +535,7 @@ fn open_pull_request(ok: &ahjo::Untampered) -> Option<String> {
     list.get(0)?.get("url")?.as_str().map(str::to_string)
 }
 
+#[expect(clippy::too_many_lines, reason = "split: files, labels, push, PR")]
 fn prepare_and_open(
     home: &Home,
     ok: &ahjo::Untampered,
