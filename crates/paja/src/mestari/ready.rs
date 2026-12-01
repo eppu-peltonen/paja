@@ -15,6 +15,8 @@ use crate::ahjo;
 use crate::home::Home;
 use crate::jono;
 
+mod vasara;
+
 /// How one check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,7 +84,6 @@ const GH_ACCESS: Name = (Part::Mestari, "gh access");
 const MODELS: Name = (Part::Mestari, "models");
 /// How much of each agent session is published (`.paja/open`).
 const OPEN: Name = (Part::Mestari, "open");
-const CHECKS: Name = (Part::Vasara, "checks");
 const CI: Name = (Part::Vasara, "ci");
 
 #[derive(Debug, Clone, Serialize)]
@@ -732,33 +733,8 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             }
         }
     }
-    // Vasara's checks.
-    match show(proof.path(), &commit, crate::mestari::CHECKS_FILE) {
-        Ok(Some(t)) if !lines(&t).is_empty() => checks.push(ok(
-            CHECKS,
-            format!(
-                "{} command(s) in {} on {rev}",
-                lines(&t).len(),
-                crate::mestari::CHECKS_FILE
-            ),
-        )),
-        Ok(Some(_)) => checks.push(failed(
-            CHECKS,
-            format!("{} on {rev} has no commands", crate::mestari::CHECKS_FILE),
-            "put one check command per line in it (for example `cargo test`), commit and push",
-        )),
-        Ok(None) => checks.push(failed(
-            CHECKS,
-            format!("{} is missing on {rev}", crate::mestari::CHECKS_FILE),
-            "add it with one check command per line (for example `cargo test`), commit and push \
-             it to the default branch",
-        )),
-        Err(err) => checks.push(failed(
-            CHECKS,
-            format!("reading {} on {rev}: {err}", crate::mestari::CHECKS_FILE),
-            "check that the repository is intact (`git status`)",
-        )),
-    }
+    checks.push(vasara::checks(proof.path(), &commit, &rev));
+    checks.push(vasara::structure(proof.path(), &commit, &rev));
     // The model per role: a role this Paja doesn't know is skipped on every pass, which only
     // stderr would otherwise say.
     let models_file = crate::mestari::MODELS_FILE;

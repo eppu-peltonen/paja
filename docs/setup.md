@@ -146,8 +146,9 @@ and none of the agent's toolchains or services are kept.
   and `paja init` says to fill in the checks in the pull request.
 - `.paja/models` with Paja's defaults, and `.paja/high-risk` listing `.paja/`, `CLAUDE.md`, `.github/`, `.claude/` and
   the stack's build configuration.
-- `CLAUDE.md`: a starter with the project's commands and the rules for agents, or, when the repository has one, a
-  "Working with Paja" section appended to it, the rest untouched.
+- `.paja/structure`, Vasara's structure rules (see [Structure rules](#structure-rules)).
+- `CLAUDE.md`: a starter with the project's commands, the rules for agents and the ten design rules, or, when the
+  repository has one, a "Working with Paja" section appended to it, the rest untouched.
 - With `--ci` and no workflow in `.github/workflows`, a workflow that runs the checks on pull requests; without
   `--ci`, `.paja/ci` containing `none`, which says the repository has no CI (see [CI](#ci)).
 
@@ -156,11 +157,46 @@ repository lacks them. It works in a temporary worktree, so your checkout is unt
 never the default branch. Read the pull request, change what is wrong, and merge it: Paja starts working once it is
 merged, on issues with the work label.
 
-If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` writes the files again on the branch.
+If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
+default branch lacks: an older setup gets `.paja/structure` and the design rules in its "Working with Paja" section,
+and every file already there is left alone.
 `--json` prints what it detected, the files it wrote and the pull request, and the MCP tool `init` (which takes
 `no_agent`) returns the same. `detected` holds `stacks`, `checks` (each `{command, source, file}`, `source` being
 `agent` or `table`), `commands`, `environment` (`stacks` with each one's `dir`, `toolchains`, `services`), `dropped` (each
-`{item, reason}`) and `fallback`.
+`{item, reason}`) and `fallback`. `structure` is `{over_budget, suppressions}`, the debt the new `.paja/structure`
+starts with, or null when the default branch already had the file.
+
+### Structure rules
+
+`.paja/structure` holds Vasara's structure rules, read from the default branch like `.paja/checks`. `paja init` writes
+one from the stacks it found:
+
+- a `file-lines` budget for each stack's source files (`file-lines 1000 **/*.rs`; `apps/web/**/*.ts` for a stack in a
+  folder);
+- a `forbid` rule for each of the stack's suppression comments, with what to do instead: Rust `#[allow(` and
+  `#[expect(`, JavaScript and TypeScript `eslint-disable` and `@ts-ignore`, Python `# noqa` and `# type: ignore`, Go
+  `//nolint`;
+- `skip-from ^#\[cfg\(test\)\]` for Rust, which keeps tests in the source file, so a file's own tests aren't counted.
+
+A repository with no stack Paja knows gets `file-lines 1000 src/**` and a comment saying to point it at the source
+files and to add a `forbid` rule for the linter's suppression comments.
+
+Every rule is a ratchet: what is already so on the default branch passes while it doesn't get worse, so an existing
+project starts green. `paja init` judges its own commit by the rules it wrote before it pushes, and the pull request
+says how many files are over budget and how many suppression comments there are, the debt the project starts with.
+The budget is loose on purpose; tighten it as the code allows:
+
+- lower the number in a `file-lines` line once the files over it are split, or add a stricter line before it for one
+  folder (`file-lines 400 src/core/**`; the first matching glob decides);
+- add `forbid <path glob> [!<path glob>...] <regex> -- <what to do instead>` for anything else that may not grow, such
+  as a module referring to one it must not (`forbid src/model/** import.*ui -- move what both need down`).
+
+`paja structure` judges the checkout against the default branch's rules, and `paja run --check` warns under Vasara
+when the default branch has no `.paja/structure`. The skeletons of `paja init --new` also set the linter's limits on
+function length, parameter count and complexity (Rust: `clippy.toml` thresholds with `too_many_lines` and
+`cognitive_complexity` turned on in `Cargo.toml`; Node: ESLint's `max-lines-per-function`, `max-params` and
+`complexity`; Python: Ruff's `PLR0915`, `PLR0913` and `C901`). On an existing project `paja init` changes no linter
+configuration: the pull request names the limits it would add.
 
 ## Starting a new project
 
@@ -188,7 +224,8 @@ otherwise (see below). The MCP tool `init_recommend` (`building`, `prefer`) retu
 directory (`--dir <path>` to clone elsewhere), and pushes one first commit holding a walking skeleton:
 
 - a minimal app with one passing test, with a formatter and a linter configured (Rust: `rustfmt` and `clippy`; Node:
-  Prettier and ESLint, run by `npm run lint`; Python: `ruff` for both, with `pytest` for the test);
+  Prettier and ESLint, run by `npm run lint`; Python: `ruff` for both, with `pytest` for the test), the linter with its
+  limits on function length, parameter count and complexity;
 - a workflow in `.github/workflows/paja.yml` that runs the checks on pull requests;
 - the `.paja/` files and `CLAUDE.md` that `paja init` writes for the stack, and `.paja/labels` naming the work label
   `paja` and the follow-up label `paja-follow-up`, which it creates in the repository.

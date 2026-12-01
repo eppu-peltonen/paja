@@ -19,13 +19,21 @@ use crate::ahjo::{self, git_command};
 use crate::home::Home;
 use crate::jono::{self, Labels, LABELS_FILE};
 
+use crate::structure::STRUCTURE_FILE;
+
+mod claude;
 mod detect;
 mod generate;
 mod recommend;
 mod scaffold;
+mod shape;
+mod table;
+use claude::{claude_file, new_claude_file, CLAUDE_FILE};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
 pub use recommend::{choose_stack, recommend, Recommendation, Recommendations};
 pub use scaffold::{run_new, NewOptions, NewReport, STACKS};
+pub use shape::Debt;
+use table::{detect_stacks, Stack};
 
 /// The branch the pull request comes from.
 pub const BRANCH: &str = "paja/init";
@@ -36,8 +44,6 @@ const MODELS_FILE: &str = ".paja/models";
 const HIGH_RISK_FILE: &str = ".paja/high-risk";
 const CI_FILE: &str = ".paja/ci";
 const WORKFLOW_FILE: &str = ".github/workflows/paja.yml";
-const CLAUDE_FILE: &str = "CLAUDE.md";
-const SECTION: &str = "## Working with Paja";
 
 const MODELS: &str = "\
 # The model, and optionally the effort, each agent role runs on: `role model [effort]`.
@@ -66,7 +72,8 @@ max-turns review-2 30
 pub struct Options {
     /// Write a GitHub Actions workflow that runs the checks, when the repository has none.
     pub ci: bool,
-    /// Write the files again on the branch although `.paja/checks` is on the default branch.
+    /// Run although `.paja/checks` is on the default branch: add the files, and the parts of the
+    /// `CLAUDE.md` section, missing there, and leave the rest alone.
     pub force: bool,
     /// Don't run the detection agent: use the built-in table of known files.
     pub no_agent: bool,
@@ -99,175 +106,27 @@ pub struct Report {
     pub detected: Detected,
     /// The files the pull request adds or changes, relative to the repository.
     pub files: Vec<String>,
-    /// `workflow` (written), `existing` (the repository has workflows) or `none` (`.paja/ci`).
+    /// How the repository is set up for CI, not what this run wrote (`files` says that; with
+    /// `--force` a file already on the default branch is left out): `workflow` (a workflow that
+    /// runs the checks), `existing` (the repository has workflows) or `none` (`.paja/ci`).
     pub ci: String,
     /// The labels created; one the repository already had is not listed.
     pub labels_created: Vec<String>,
     pub pull_request: String,
+    /// What is already over the `.paja/structure` rules written; null when the default branch
+    /// had the file, which is left alone.
+    pub structure: Option<Debt>,
     /// Said to the person when the checks need filling in.
     pub note: Option<String>,
 }
 
-/// One stack to set up, from the agent or from the table.
-struct Stack {
-    name: String,
-    /// Relative to the repository root; `.` for the root.
-    dir: String,
-    /// The manifest that shows the stack.
-    file: String,
-    checks: Vec<Check>,
-    commands: Vec<String>,
-    high_risk: Vec<String>,
-    /// GitHub Actions steps (YAML, indented for a step list) that prepare the checks' tools.
-    setup: String,
-}
-
-/// Table checks: the manifest backs them all.
-fn table_checks(file: &str, commands: &[String]) -> Vec<Check> {
-    commands
+/// The text of `.paja/structure` for `stacks`, each judged by its shape where it lives.
+fn structure_file(stacks: &[Stack]) -> String {
+    let shaped: Vec<(&str, &shape::Shape)> = stacks
         .iter()
-        .map(|command| Check {
-            command: command.clone(),
-            source: Source::Table,
-            file: Some(file.to_string()),
-        })
-        .collect()
-}
-
-fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|s| s.to_string()).collect()
-}
-
-/// The built-in table: the stacks whose manifest files are in `root`. The agent is not limited
-/// to these; this is the fallback, and what the built-in `--new` skeletons use.
-fn detect_stacks(root: &Path) -> Vec<Stack> {
-    let has = |name: &str| root.join(name).is_file();
-    let mut stacks = Vec::new();
-    if has("Cargo.toml") {
-        stacks.push(Stack {
-            name: "rust".into(),
-            dir: ".".into(),
-            file: "Cargo.toml".into(),
-            checks: table_checks(
-                "Cargo.toml",
-                &strings(&[
-                    "cargo fmt --all --check",
-                    "cargo clippy --all-targets -- -D warnings",
-                    "cargo test",
-                ]),
-            ),
-            commands: vec!["cargo".into()],
-            high_risk: strings(&[
-                "Cargo.toml",
-                "Cargo.lock",
-                ".cargo/",
-                "rust-toolchain",
-                "rustfmt.toml",
-                ".rustfmt.toml",
-                "clippy.toml",
-                ".clippy.toml",
-                "build.rs",
-            ]),
-            setup: String::new(),
-        });
-    }
-    if has("package.json") {
-        let (pm, install) = if has("pnpm-lock.yaml") {
-            (
-                "pnpm",
-                "      - run: corepack enable\n      - run: pnpm install --frozen-lockfile\n",
-            )
-        } else if has("yarn.lock") {
-            ("yarn", "      - run: yarn install --frozen-lockfile\n")
-        } else if has("package-lock.json") {
-            ("npm", "      - run: npm ci\n")
-        } else {
-            ("npm", "      - run: npm install\n")
-        };
-        let text = std::fs::read_to_string(root.join("package.json")).unwrap_or_default();
-        let scripts = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|v| v.get("scripts").cloned())
-            .unwrap_or_default();
-        let script = |name: &str| scripts.get(name).and_then(|s| s.as_str());
-        let mut checks = Vec::new();
-        if script("test").is_some_and(|s| !s.contains("no test specified")) {
-            checks.push(format!("{pm} test"));
-        }
-        if script("lint").is_some() {
-            checks.push(format!("{pm} run lint"));
-        }
-        stacks.push(Stack {
-            name: format!("node ({pm})"),
-            dir: ".".into(),
-            file: "package.json".into(),
-            checks: table_checks("package.json", &checks),
-            commands: vec![pm.into()],
-            high_risk: strings(&[
-                "package.json",
-                "package-lock.json",
-                "pnpm-lock.yaml",
-                "yarn.lock",
-                ".npmrc",
-            ]),
-            setup: format!(
-                "      - uses: actions/setup-node@v4\n        with:\n          node-version: lts/*\n{install}"
-            ),
-        });
-    }
-    if has("pyproject.toml") || has("requirements.txt") {
-        let ruff = has("ruff.toml")
-            || std::fs::read_to_string(root.join("pyproject.toml"))
-                .is_ok_and(|t| t.contains("[tool.ruff"));
-        let mut checks = vec!["python -m pytest".to_string()];
-        let mut commands = vec!["python".to_string()];
-        if ruff {
-            checks.push("ruff check .".into());
-            commands.push("ruff".into());
-        }
-        let install = if has("requirements.txt") {
-            "pip install -r requirements.txt"
-        } else {
-            "pip install ."
-        };
-        let file = if has("pyproject.toml") {
-            "pyproject.toml"
-        } else {
-            "requirements.txt"
-        };
-        stacks.push(Stack {
-            name: "python".into(),
-            dir: ".".into(),
-            file: file.into(),
-            checks: table_checks(file, &checks),
-            commands,
-            high_risk: strings(&[
-                "pyproject.toml",
-                "requirements.txt",
-                "setup.py",
-                "setup.cfg",
-                "tox.ini",
-            ]),
-            setup: format!(
-                "      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.x\"\n      \
-                 - run: {install} pytest{}\n",
-                if ruff { " ruff" } else { "" }
-            ),
-        });
-    }
-    if has("go.mod") {
-        stacks.push(Stack {
-            name: "go".into(),
-            dir: ".".into(),
-            file: "go.mod".into(),
-            checks: table_checks("go.mod", &strings(&["go vet ./...", "go test ./..."])),
-            commands: vec!["go".into()],
-            high_risk: strings(&["go.mod", "go.sum"]),
-            setup: "      - uses: actions/setup-go@v5\n        with:\n          go-version-file: go.mod\n"
-                .into(),
-        });
-    }
-    stacks
+        .filter_map(|s| Some((s.dir.as_str(), table::shape_of(&s.file)?)))
+        .collect();
+    shape::structure_file(&shaped)
 }
 
 fn detected(stacks: &[Stack]) -> Detected {
@@ -342,58 +201,6 @@ fn high_risk_file(stacks: &[Stack]) -> String {
         }
     }
     text
-}
-
-/// The "Working with Paja" section: the project's commands and the rules for agents.
-fn section(d: &Detected, labels: &Labels) -> String {
-    let mut text = format!(
-        "{SECTION}\n\n\
-         Paja builds changes here from GitHub issues labelled `{}`: an agent writes the change, \
-         Vasara runs the commands in `.paja/checks`, and independent reviewer agents decide whether it \
-         lands.\n\n",
-        labels.work
-    );
-    if d.checks.is_empty() {
-        text.push_str("Run the project's checks (listed in `.paja/checks`) before saying a change is done.\n\n");
-    } else {
-        text.push_str("Run these before saying a change is done:\n\n```sh\n");
-        for check in &d.checks {
-            text.push_str(&check.command);
-            text.push('\n');
-        }
-        text.push_str("```\n\n");
-    }
-    text.push_str(
-        "Rules for agents:\n\n\
-         - Keep changes small: one concern per pull request, and only what the issue asks for.\n\
-         - A change that fixes a failing test must not edit that test. Do not change `.paja/` or `.github/` \
-         to make a change pass.\n\
-         - Never commit secrets, private links or personal details.\n\
-         - Errors you add say what to do next.\n\
-         - If the issue leaves a decision only a person can make, ask instead of guessing.\n",
-    );
-    text
-}
-
-fn claude_file(root: &Path, existing: Option<String>, d: &Detected, labels: &Labels) -> String {
-    let section = section(d, labels);
-    match existing {
-        Some(mut text) => {
-            if !text.ends_with('\n') {
-                text.push('\n');
-            }
-            text.push('\n');
-            text.push_str(&section);
-            text
-        }
-        None => {
-            let name = root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "Project".into());
-            format!("# {name}\n\n{section}")
-        }
-    }
 }
 
 fn workflow_file(stacks: &[Stack], d: &Detected) -> String {
@@ -507,7 +314,8 @@ pub fn run(home: &Home, repo: &Path, options: Options) -> Result<Report> {
         {
             bail!(
                 "{CHECKS_FILE} is already on {branch} in {}, so Paja is set up; edit the files in \
-                 `.paja/` there, or run `paja init --force` to write them again on the branch {BRANCH}",
+                 `.paja/` there, or run `paja init --force` to add what is missing there (such as \
+                 {STRUCTURE_FILE} or the design rules) on the branch {BRANCH}",
                 top.display()
             );
         }
@@ -747,14 +555,11 @@ fn prepare_and_open(
         (COMMANDS_FILE, commands_file(&d)),
         (MODELS_FILE, MODELS.to_string()),
         (HIGH_RISK_FILE, high_risk_file(&stacks)),
+        (STRUCTURE_FILE, structure_file(&stacks)),
     ];
     let existing_claude = std::fs::read_to_string(work.join(CLAUDE_FILE)).ok();
-    // `--force` on a repository that already has the section must not add it a second time.
-    if !existing_claude
-        .as_deref()
-        .is_some_and(|t| t.contains(SECTION))
-    {
-        files.push((CLAUDE_FILE, claude_file(work, existing_claude, &d, &labels)));
+    if let Some(text) = claude_file(work, existing_claude, &d, &labels) {
+        files.push((CLAUDE_FILE, text));
     }
     let has_workflows = std::fs::read_dir(work.join(".github/workflows")).is_ok_and(|entries| {
         entries.flatten().any(|e| {
@@ -773,6 +578,13 @@ fn prepare_and_open(
         files.push((CI_FILE, "none\n".to_string()));
         "none"
     };
+    // On a repository already set up (`--force`), only what is missing is added; `CLAUDE.md`
+    // is only ever added to.
+    files.retain(|(path, _)| *path == CLAUDE_FILE || !work.join(path).exists());
+    let structure = files
+        .iter()
+        .find(|(path, _)| *path == STRUCTURE_FILE)
+        .map(|(_, text)| text.clone());
     for (path, text) in &files {
         let target = work.join(path);
         if let Some(dir) = target.parent() {
@@ -808,6 +620,10 @@ fn prepare_and_open(
         work,
         &["commit", "-q", "-m", "Set this repository up for Paja"],
     )?;
+    let debt = match &structure {
+        Some(text) => Some(shape::check(work, text, base, "HEAD")?),
+        None => None,
+    };
     let mut push = vec!["push", "-q", "-u", "origin", BRANCH];
     // A bare lease compares against the local remote-tracking ref, which a fresh clone may lack; name
     // the value the remote has right now instead (no lease when the branch is not there).
@@ -826,21 +642,22 @@ fn prepare_and_open(
              earlier {BRANCH} is on it (if its pull request was never opened, open one by hand)"
         ))
     })?;
+    let shapes: Vec<&shape::Shape> = stacks
+        .iter()
+        .filter_map(|s| table::shape_of(&s.file))
+        .collect();
+    let written: Vec<String> = files.iter().map(|(p, _)| format!("`{p}`")).collect();
     let body = format!(
-        "Sets this repository up for Paja: `.paja/checks`, `.paja/commands`, `.paja/models`, \
-         `.paja/high-risk`, a `CLAUDE.md` for agents{}.\n\nDetected: {}.{}\n\nPaja starts working once \
-         this is merged: queue work by labelling an issue `{}`.",
-        match ci {
-            "workflow" => " and a workflow that runs the checks",
-            "none" => " and `.paja/ci` saying the repository has no CI",
-            _ => "",
-        },
+        "Sets this repository up for Paja: {}.\n\nDetected: {}.{}{}\n\n\
+         Paja starts working once this is merged: queue work by labelling an issue `{}`.",
+        written.join(", "),
         if d.stacks.is_empty() {
             "no stack Paja knows; fill in `.paja/checks`".to_string()
         } else {
             d.stacks.join(", ")
         },
         review_section(&d),
+        shape::summary(debt, &shapes),
         labels.work
     );
     let created = jono::gh(
@@ -892,6 +709,7 @@ fn prepare_and_open(
         ci: ci.to_string(),
         labels_created,
         pull_request: out.lines().last().unwrap_or_default().trim().to_string(),
+        structure: debt,
         note,
     })
 }

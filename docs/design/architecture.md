@@ -229,8 +229,9 @@ planning agent's read-only tools, its sandbox and its checkout of the default br
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
-(`pool.rs`) and the rest of `init/` are normal risk. A unit test walks every source file and fails on one that is
-neither on the list nor named as normal risk on purpose.
+(`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
+normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
+named as normal risk on purpose.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
 `gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`,
@@ -553,6 +554,21 @@ Then, for at most five rounds:
    for a new file) and each `forbid` rule that counts lines `{rule, fix, base_count, count, added: [{path, line}]}`,
    `rule` as `forbid <glob> [!<glob>...] <regex>`; the command exits non-zero when `failed` isn't empty, so CI can run
    it.
+
+   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/models`,
+   `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
+   (`init/claude.rs`), which carries the ten design rules of `canon.md` in words that fit any project. Its
+   `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
+   detection data in the built-in table (`init/table.rs`) and found by the stack's manifest whether the agent or the
+   table proposed the stack, gives a loose `file-lines` budget for its source files, a `forbid` rule per suppression
+   comment and extension, and a `skip-from` where the stack keeps tests in the source file; with no known stack, a
+   `file-lines 1000 src/**` line and a comment saying what to fill in. Before pushing, `paja init` judges its own
+   commit by those rules against the default branch, as Mestari will: every rule must pass by the ratchet, and what
+   they inherit (files over budget, suppression lines counted) goes in the pull request and the report's `structure`.
+   The `--new` skeletons also set the linter's limits on function length, parameter count and complexity; on an
+   existing project the pull request names those limits and changes no linter configuration. `--force` on a project
+   already set up adds only the files and the section parts the default branch lacks. `paja run --check` warns under
+   Vasara (`structure`) when the default branch has no `.paja/structure`.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is
    on the default branch, and
    answers `land`, `changes` (blockers) or `escalate`, plus other findings that Mestari sends back to the builder as the

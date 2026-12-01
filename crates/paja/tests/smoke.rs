@@ -3654,6 +3654,45 @@ fn run_check_reads_a_default_branch_that_is_not_main() {
         label["detail"].as_str().unwrap().contains("`game`"),
         "{report}"
     );
+
+    // No `.paja/structure` on the default branch: a warning under Vasara, with its fix.
+    let structure = checks.iter().find(|c| c["name"] == "structure").unwrap();
+    assert_eq!(structure["part"], "Vasara", "{report}");
+    assert_eq!(structure["status"], "warning", "{report}");
+    assert!(
+        structure["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no .paja/structure on origin/HEAD"),
+        "{report}"
+    );
+    assert!(
+        structure["fix"]
+            .as_str()
+            .unwrap()
+            .contains("paja init --force"),
+        "{report}"
+    );
+
+    // With the file there, the check counts its rules.
+    std::fs::write(repo.join(".paja/structure"), "file-lines 500 src/**\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "structure"]);
+    git(&repo, &["push", "-q", "origin", "trunk"]);
+    let output = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_GH", &gh)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "run", "--check"])
+        .output()
+        .unwrap();
+    let report: Value =
+        serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    let checks = report["checks"].as_array().unwrap();
+    let structure = checks.iter().find(|c| c["name"] == "structure").unwrap();
+    assert_eq!(structure["status"], "ok", "{report}");
+    assert!(structure["fix"].is_null(), "{report}");
 }
 
 #[test]
@@ -14582,9 +14621,11 @@ fn init_force_rewrites_the_branch_without_a_tracking_ref_and_adds_no_second_sect
         "{workflow}"
     );
     assert!(workflow.contains("run: ruff check ."), "{workflow}");
+    // The section is already there: only its design rules are added.
+    let claude = show(&repo, "paja/init", "CLAUDE.md");
     assert!(
-        !out["files"].to_string().contains("CLAUDE.md"),
-        "the section is already there: {out}"
+        claude.starts_with("# App\n\n## Working with Paja\n\nAlready here.\n\n### Design rules\n"),
+        "{claude}"
     );
 
     // Without --force the second run fails at the push, and says what to do.
@@ -14617,6 +14658,7 @@ fn init_force_rewrites_the_branch_without_a_tracking_ref_and_adds_no_second_sect
     assert_eq!(String::from_utf8_lossy(&tip.stdout).trim(), "1");
     let claude = show(&repo, "paja/init", "CLAUDE.md");
     assert_eq!(claude.matches("## Working with Paja").count(), 1);
+    assert_eq!(claude.matches("### Design rules").count(), 1);
 }
 
 #[test]
@@ -14715,12 +14757,40 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
             ".paja/models",
             ".paja/high-risk",
             ".paja/labels",
+            ".paja/structure",
             "CLAUDE.md",
             ".github/workflows/paja.yml",
             ".gitignore",
         ] {
             assert!(files.contains(&file), "{file} missing from {files:?}");
             assert!(dir.join(file).is_file(), "{file} not written");
+        }
+        // The linter's limits on function length, parameter count and complexity.
+        let (file, limits) = match stack {
+            "rust" => (
+                "clippy.toml",
+                ["too-many-lines", "too-many-arguments", "cognitive"],
+            ),
+            "node" => (
+                "eslint.config.js",
+                ["max-lines-per-function", "max-params", "complexity"],
+            ),
+            _ => ("pyproject.toml", ["PLR0915", "PLR0913", "C901"]),
+        };
+        let config = std::fs::read_to_string(dir.join(file)).unwrap();
+        for limit in limits {
+            assert!(
+                config.contains(limit),
+                "{stack}: {limit} missing from {file}"
+            );
+        }
+        let (ok, judged) = paja_with(&home, &dir, &["structure"], &identity);
+        assert!(ok, "{stack}: {judged}");
+        assert!(judged["rules"].as_array().unwrap().len() > 1, "{judged}");
+        assert!(show(&origin, "main", "CLAUDE.md").contains("### Design rules"));
+        // The linter's limits must be ones its linter accepts: run the checks with them in place.
+        if stack != "rust" {
+            run_skeleton_checks(&dir, stack);
         }
         // The first commit reached the default branch of origin.
         let pushed = show(&origin, "main", ".paja/checks");
@@ -14859,40 +14929,48 @@ fn init_new_node_and_python_skeletons_pass_their_own_checks_when_the_tools_are_i
         assert!(ok, "{out}");
         let dir = work.join(name);
 
-        // The tools and packages the checks need; without them the test has nothing to run.
-        if stack == "node" {
-            match try_run(&dir, "npm", &["install", "--no-audit", "--no-fund"]) {
-                Some(o) if o.status.success() => {}
-                _ => {
-                    eprintln!("skipping the node skeleton's checks: `npm install` is unavailable");
-                    continue;
-                }
-            }
-        } else if !try_run(&dir, "ruff", &["--version"]).is_some_and(|o| o.status.success())
-            || !try_run(&dir, "pytest", &["--version"]).is_some_and(|o| o.status.success())
-        {
-            eprintln!("skipping the python skeleton's checks: ruff or pytest is not installed");
-            continue;
-        }
+        run_skeleton_checks(&dir, stack);
+    }
+}
 
-        let checks = std::fs::read_to_string(dir.join(".paja/checks")).unwrap();
-        for check in checks
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        {
-            let mut words = check.split_whitespace();
-            let program = words.next().unwrap();
-            let args: Vec<&str> = words.collect();
-            let output = try_run(&dir, program, &args).unwrap_or_else(|| {
-                panic!("`{check}` could not be started in the {stack} skeleton")
-            });
-            assert!(
-                output.status.success(),
-                "`{check}` failed in the {stack} skeleton: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+/// Run the `.paja/checks` of the skeleton of `stack` in `dir`, as Rust's are run. Node and
+/// Python need their tools: with none installed, it says so on stderr and runs nothing.
+fn run_skeleton_checks(dir: &Path, stack: &str) {
+    // The tools and packages the checks need; without them there is nothing to run.
+    match stack {
+        "node" => match try_run(dir, "npm", &["install", "--no-audit", "--no-fund"]) {
+            Some(o) if o.status.success() => {}
+            _ => {
+                eprintln!("skipping the node skeleton's checks: `npm install` is unavailable");
+                return;
+            }
+        },
+        "python" => {
+            let has =
+                |tool: &str| try_run(dir, tool, &["--version"]).is_some_and(|o| o.status.success());
+            if !has("ruff") || !has("pytest") {
+                eprintln!("skipping the python skeleton's checks: ruff or pytest is not installed");
+                return;
+            }
         }
+        _ => {}
+    }
+    let checks = std::fs::read_to_string(dir.join(".paja/checks")).unwrap();
+    for check in checks
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
+        let mut words = check.split_whitespace();
+        let program = words.next().unwrap();
+        let args: Vec<&str> = words.collect();
+        let output = try_run(dir, program, &args)
+            .unwrap_or_else(|| panic!("`{check}` could not be started in the {stack} skeleton"));
+        assert!(
+            output.status.success(),
+            "`{check}` failed in the {stack} skeleton: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 
@@ -15419,6 +15497,111 @@ fn init_keeps_the_repositorys_own_claude_md_and_adds_one_section() {
     assert!(claude.contains("go test ./..."));
 }
 
+/// On a repository with a file over the budget and a lint switched off, `paja init` writes
+/// `.paja/structure`, the design rules and no linter configuration; the rules pass on the default
+/// branch once merged, and the pull request names the debt and the limits it would add.
+#[test]
+fn init_starts_an_existing_repository_green_and_names_its_debt() {
+    let big = "fn f() {}\n".repeat(1001);
+    let (tmp, repo, home, gh) = init_fixture(&[
+        ("Cargo.toml", "[package]\nname = \"app\"\n"),
+        ("src/big.rs", &big),
+        (
+            "src/main.rs",
+            "#[allow(dead_code)]\nfn main() {}\n#[cfg(test)]\nmod tests {\n#[allow(unused)]\nfn t() {}\n}\n",
+        ),
+    ]);
+    let vars = [("PAJA_GH", gh.as_path())];
+    let (ok, out) = paja_with(&home, &repo, &["init", "--no-agent"], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out["structure"],
+        serde_json::json!({"over_budget": 1, "suppressions": 1}),
+        "the test's own allow is not counted: {out}"
+    );
+    assert!(
+        out["files"].to_string().contains(".paja/structure"),
+        "{out}"
+    );
+    let structure = show(&repo, "paja/init", ".paja/structure");
+    assert!(
+        structure.contains("file-lines 1000 **/*.rs\n"),
+        "{structure}"
+    );
+    assert!(
+        structure.contains("skip-from ^#\\[cfg\\(test\\)\\]\n"),
+        "{structure}"
+    );
+    let claude = show(&repo, "paja/init", "CLAUDE.md");
+    assert!(claude.contains("### Design rules"), "{claude}");
+    assert!(
+        claude.contains("10. **Tests go through the interface.**"),
+        "{claude}"
+    );
+    // No linter configuration changes; the pull request names the limits instead.
+    let changed = git_out(&repo, &["diff", "--name-only", "main", "paja/init"]);
+    assert!(
+        !changed.contains("clippy.toml") && !changed.contains("Cargo.toml"),
+        "{changed}"
+    );
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert!(
+        log.contains("1 file(s) over the line budget and 1 suppression comment(s)"),
+        "{log}"
+    );
+    assert!(log.contains("too-many-lines-threshold"), "{log}");
+
+    // Merged, the rules pass on the default branch: what was there is inherited.
+    git(&repo, &["merge", "-q", "--ff-only", "paja/init"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let (ok, judged) = paja_with(&home, &repo, &["structure"], &vars);
+    assert!(ok, "{judged}");
+    assert_eq!(judged["failed"], serde_json::json!([]), "{judged}");
+    assert_eq!(judged["inherited"].as_array().unwrap().len(), 2, "{judged}");
+}
+
+/// `--force` on an older setup adds `.paja/structure` and the design rules, and leaves the files
+/// already on the default branch alone.
+#[test]
+fn init_force_on_an_older_setup_adds_only_what_is_missing() {
+    let (_tmp, repo, home, gh) = init_fixture(&[
+        ("go.mod", "module x\n"),
+        (".paja/checks", "make check\n"),
+        (".paja/commands", "make\n"),
+        (".paja/models", "build sonnet\n"),
+        (".paja/high-risk", ".paja/\n"),
+        (".paja/ci", "none\n"),
+        (
+            "CLAUDE.md",
+            "# App\n\n## Working with Paja\n\nOld rules.\n\n## Notes\n\nKept.\n",
+        ),
+    ]);
+    let vars = [("PAJA_GH", gh.as_path())];
+    let (ok, out) = paja_with(&home, &repo, &["init", "--no-agent", "--force"], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out["files"],
+        serde_json::json!([".paja/structure", "CLAUDE.md"]),
+        "{out}"
+    );
+    assert_eq!(show(&repo, "paja/init", ".paja/checks"), "make check\n");
+    // The pull request names only the files it touches.
+    let log = std::fs::read_to_string(_tmp.path().join("gh.log")).unwrap();
+    let create = log.lines().find(|l| l.starts_with("pr create")).unwrap();
+    assert!(
+        create.contains("`.paja/structure`, `CLAUDE.md`."),
+        "{create}"
+    );
+    assert!(!create.contains("`.paja/checks`"), "{create}");
+    assert!(show(&repo, "paja/init", ".paja/structure").contains("//\\s*nolint -- "));
+    let claude = show(&repo, "paja/init", "CLAUDE.md");
+    assert!(
+        claude.starts_with("# App\n\n## Working with Paja\n\nOld rules.\n\n### Design rules\n"),
+        "{claude}"
+    );
+    assert!(claude.ends_with("\n## Notes\n\nKept.\n"), "{claude}");
+}
+
 #[test]
 fn init_without_a_known_stack_writes_templates_and_says_to_fill_them_in() {
     let (_tmp, repo, home, gh) = init_fixture(&[("README.md", "# app\n")]);
@@ -15431,6 +15614,15 @@ fn init_without_a_known_stack_writes_templates_and_says_to_fill_them_in() {
     assert!(ok, "{out}");
     assert!(out["note"].as_str().unwrap().contains("fill in"), "{out}");
     assert!(show(&repo, "paja/init", ".paja/checks").contains("# make test"));
+    let structure = show(&repo, "paja/init", ".paja/structure");
+    assert!(
+        structure.contains("\nfile-lines 1000 src/**\n"),
+        "{structure}"
+    );
+    assert!(
+        structure.contains("Change `src/**` to where"),
+        "{structure}"
+    );
 }
 
 /// `paja init` with the given `files` committed and a fake `claude` that answers with `answer`

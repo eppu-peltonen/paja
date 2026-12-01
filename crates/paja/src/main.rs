@@ -124,7 +124,7 @@ enum Command {
         /// pull requests. Without it, `.paja/ci` says `none`.
         #[arg(long, conflicts_with = "new")]
         ci: bool,
-        /// Write the files again on the branch although `.paja/checks` is on the default branch.
+        /// Run although Paja is set up: add only the files and `CLAUDE.md` parts that are missing.
         #[arg(long, conflicts_with = "new")]
         force: bool,
         /// Don't run the detection agent: use the built-in table of known files (Rust, Node,
