@@ -176,8 +176,15 @@ works, as a deliberate escape hatch for an item that needs no answer; it drops t
 `paja work draft <text>` (and `work_draft`) is the "agent drafts spec" step before filing: one fresh read-only agent
 session on the `spec` role (`mestari::draft`) reads the default branch in its own Ahjo checkout (`<repo>-<hash>-draft`,
 one draft per repository at a time, removed after) and turns the person's few words into a spec issue: a title and a
-body with Goal, What to do, Out of scope, a Done when checklist, Assumptions where the words can be read more than one
-way, and a `Touches:` line the pool plans by. The person's words are quoted at the end, so the builder and reviewers can
+body with Goal, What to do, Design, Out of scope, a Done when checklist, Assumptions where the words can be read more
+than one way, and a `Touches:` line the pool plans by. Design, grounded in the code and the project's design rules
+(`CLAUDE.md`, `.paja/structure`), says which module owns the change, what its interface gains or loses in the caller's
+terms, what stays hidden, any new dependency between modules and its direction, and what the deciding code must not
+touch directly; a change with no design in it (a doc fix, a version bump) has one line saying so instead. When the code
+the change lands in is over its budget or lacks the seam it needs, the spec is the preparation (behaviour unchanged)
+and the change itself is named under Out of scope. A reviewer holds a change to its issue's `## Design` section: a
+departure is a blocker unless the pull request's commits say why the spec's design was wrong, and then the reviewer
+judges the reason. The person's words are quoted at the end, so the builder and reviewers can
 check the spec against what was asked. Nothing is filed: the person edits the draft and files it with `paja work file`,
 which is their approval of the spec. Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or
 `failed` with what a draft that gave no spec spent); no state is derived from it.

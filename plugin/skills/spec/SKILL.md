@@ -11,6 +11,7 @@ Use only the `paja` MCP tools to file it; don't run shell commands.
    - **Title**: verb first, says what changes, under about 70 characters.
    - **Body** with these sections:
      - `## What to build`: the behaviour wanted and why, in plain sentences. Name the files or parts of Paja involved when the conversation did.
+     - `## Design`: which module owns the change; what its interface gains or loses, in the caller's terms; what stays hidden; any new dependency between modules and the direction it points; and what the change must not touch directly (processes, files, network, raw outside data) from the code that decides. Ground it in the project's design rules in `CLAUDE.md`, its `.paja/structure` and the code as it is. For a change with no design in it (a doc fix, a version bump), write one line saying why instead. When the code the change lands in is already over its budget, or the seam it needs is missing, spec the preparation (behaviour unchanged) as this issue and name the change itself under Out of scope.
      - `## Acceptance criteria`: a checklist a reviewer can verify, including the tests that should exist.
      - `## Out of scope`, when the conversation ruled something out.
    - Keep it to one concern; Paja lands one small change per issue. If the conversation holds several, propose one issue each.
