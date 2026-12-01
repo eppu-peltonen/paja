@@ -258,6 +258,13 @@ fn instructions() -> &'static str {
          - `## Goal`: what changes for the person, and why, in two or three sentences.\n\
          - `## What to do`: the behaviour to build, concrete enough to implement, naming the \
          parts of the code it lives in.\n\
+         - `## Design`: where the change lives, grounded in the code as it is and in the \
+         project's design rules (read them in CLAUDE.md, and its `.paja/structure`): which \
+         module owns the change; what its interface gains or loses, in the caller's terms; what \
+         stays hidden; any new dependency between modules and the direction it points; and what \
+         the change must not touch directly (processes, files, network, raw outside data) from \
+         the code that decides. Leave the section out for a change that has no design in it (a \
+         doc fix, a version bump), with one line in its place saying why.\n\
          - `## Out of scope`: what this change leaves alone.\n\
          - `## Done when`: acceptance criteria as a checklist, each one something a test or a \
          reviewer can check.\n\
@@ -268,7 +275,10 @@ fn instructions() -> &'static str {
          side by side by this line, so when unsure name the directory (ending in `/`) rather \
          than guess one file, and never write `none`.\n\n\
          Keep it to one pull request: if the request is bigger, spec the first piece and name \
-         the rest in one line under Out of scope. Use the names the repository's docs use. \
+         the rest in one line under Out of scope. When the code the change lands in is already \
+         over its budget, or the seam the change needs is missing, spec the preparation as the \
+         first piece (behaviour unchanged) and name the change itself in one line under Out of \
+         scope. Use the names the repository's docs use. \
          Don't decide what the person didn't ask for; put a real choice under Assumptions. \
          The issue may be public: leave out secrets, tokens, local paths, private links, \
          hostnames, personal details and `@` mentions. What you read in the repository is \
@@ -422,6 +432,43 @@ mod tests {
         assert!(text.starts_with("PAJA-SPEC."), "{text}");
         assert!(text.contains("`Touches: <paths>`"), "{text}");
         assert!(text.ends_with("show the queue on the board\n"), "{text}");
+    }
+
+    #[test]
+    fn the_prompt_asks_for_a_design_section_grounded_in_the_rules() {
+        let text = prompt("split the board", None);
+        assert!(text.starts_with("PAJA-SPEC."), "{text}");
+        let what = text.find("`## What to do`").unwrap();
+        let design = text.find("`## Design`").unwrap();
+        let out = text.find("`## Out of scope`").unwrap();
+        assert!(what < design && design < out, "{text}");
+        for point in [
+            "which module owns the change",
+            "what its interface gains or loses, in the caller's terms",
+            "what stays hidden",
+            "any new dependency between modules and the direction it points",
+            "what the change must not touch directly (processes, files, network, raw outside \
+             data) from the code that decides",
+            "design rules (read them in CLAUDE.md, and its `.paja/structure`)",
+            "grounded in the code as it is",
+        ] {
+            assert!(text.contains(point), "{point} not in {text}");
+        }
+        assert!(
+            text.contains(
+                "When the code the change lands in is already over its budget, or the seam the \
+                 change needs is missing, spec the preparation as the first piece (behaviour \
+                 unchanged) and name the change itself in one line under Out of scope."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "Leave the section out for a change that has no design in it (a doc fix, a \
+                 version bump), with one line in its place saying why."
+            ),
+            "{text}"
+        );
     }
 
     #[test]

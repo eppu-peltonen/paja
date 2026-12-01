@@ -14,6 +14,19 @@ const DESIGN_FLOOR: &str = "- One owner per decision.\n\
      - No check is switched off to pass.\n\
      - An abstraction with one implementation that hides nothing is not added.";
 
+/// How a reviewer holds a change to the design its issue's `## Design` section settled.
+const DEPARTURE: &str = "The issue has a `## Design` section: the design the person approved \
+     with the spec. A change that departs from it (another module owns it, its interface or \
+     what it hides differs, a dependency points another way) is a blocker, unless the pull \
+     request's commits (read their messages with `git log`) say why the spec's design was wrong; \
+     then judge that reason, and the \
+     departure is a blocker only when the reason doesn't hold.\n\n";
+
+/// Whether an issue's body has a `## Design` section, a line that is that heading alone.
+fn has_design_section(body: &str) -> bool {
+    body.lines().any(|line| line.trim() == "## Design")
+}
+
 /// What a reviewer is asked. `checked` is the commit Vasara's checks passed at, which is the
 /// commit the reviewer judges.
 #[allow(clippy::too_many_arguments)]
@@ -87,7 +100,7 @@ pub(super) fn review_prompt(
          interface nothing else implements, a layer that only passes calls on, an option \
          nobody asked for. Judge only the code the change adds or edits: code already there \
          that breaks a rule is `outside`, unless the change makes it worse (adds a case to a \
-         function already too long, adds a caller to a leak).\n\n\
+         function already too long, adds a caller to a leak).\n\n{departure}\
          The design rules when CLAUDE.md has none:\n{floor}\n\n\
          Anything else goes in \
          `follow_ups`, one finding each, starting with a short title line, at most five, each \
@@ -105,6 +118,11 @@ pub(super) fn review_prompt(
          {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
          is fine; you can't change files.\n",
         floor = DESIGN_FLOOR,
+        departure = if has_design_section(&item.body) {
+            DEPARTURE
+        } else {
+            ""
+        },
         probe = if programs.is_empty() {
             "Bash is limited to local git, so read the code to judge a behaviour. ".to_string()
         } else {
@@ -214,6 +232,21 @@ mod tests {
             "Too much structure breaks the rules as surely as too little: an interface nothing \
              else implements, a layer that only passes calls on, an option nobody asked for."
         ));
+    }
+
+    #[test]
+    fn a_departure_from_the_issues_design_is_judged_only_when_it_has_one() {
+        let rule = "A change that departs from it";
+        assert!(!first_review().contains(rule));
+        let mut spec = item();
+        spec.body = "## Goal\n\nG.\n\n## Design-ish notes\n\nN.\n".into();
+        let prompt = review_prompt(&spec, "b", "c", None, &[], "D", &[], &[]);
+        assert!(!prompt.contains(rule), "{prompt}");
+        spec.body = "## Goal\n\nG.\n\n## Design\n\nThe board owns it.\n".into();
+        let prompt = review_prompt(&spec, "b", "c", None, &[], "D", &[], &[]);
+        assert!(prompt.contains(DEPARTURE), "{prompt}");
+        assert!(prompt.contains("is a blocker, unless the pull request's commits"));
+        assert!(prompt.contains("say why the spec's design was wrong; then judge that reason"));
     }
 
     #[test]
