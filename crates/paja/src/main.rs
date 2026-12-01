@@ -190,8 +190,8 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Vasara's structure check: the checkout's HEAD judged by the size budgets in
-    /// `.paja/structure` on the base. Exits non-zero when a file fails its budget.
+    /// Vasara's structure check: the checkout's HEAD judged by the size budgets and `forbid`
+    /// rules in `.paja/structure` on the base. Exits non-zero when one fails.
     Structure {
         /// The ref or commit to read the rules from and compare with (default: the default
         /// branch as last fetched).

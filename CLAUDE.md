@@ -57,11 +57,13 @@ the real repository, to the smoke tests.
   item's run record, read from the log), `board.rs` (`paja pool board`: each item as a card in the column of its state,
   with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is ready for a run) are normal risk.
   Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent may run) is high risk too.
-- `crates/paja/src/structure.rs`: Vasara's structure check (`paja structure`), high risk. The size budgets in
-  `.paja/structure` judged as a ratchet: a file over budget fails when it is new, was within the budget on the default
-  branch or grew; one already over there that didn't grow is `inherited`.
+- `crates/paja/src/structure.rs` and `structure/`: Vasara's structure check (`paja structure`), high risk. The rules
+  in `.paja/structure` judged as a ratchet: a file over budget fails when it is new, was within the budget on the
+  default branch or grew; a `forbid` rule fails when the lines its regex matches rise in number over the tree. What
+  was already so there and didn't get worse is `inherited`.
 - `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/labels`,
-  `.paja/open`: Vasara's check commands, its size budgets (`file-lines <most lines> <path glob>...`), the high-risk
+  `.paja/open`: Vasara's check commands, its structure rules (`file-lines <most lines> <path glob>...`, `forbid <path
+  glob> [!<path glob>...] <regex> -- <fix>`, `skip-from <regex>`), the high-risk
   path prefixes, the model per agent role, the programs agents may run besides local git
   (`review <program>` for reviewers too; `cargo` when missing), the repository's `work`, `follow-up` and
   `needs-answer` issue labels (`factory`, `factory-follow-up` and `factory-needs-answer` when missing) and how much of

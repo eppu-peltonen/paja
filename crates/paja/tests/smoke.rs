@@ -7151,6 +7151,56 @@ fn a_change_over_its_structure_budget_goes_back_and_lands_once_split() {
     );
 }
 
+/// A builder that switches a lint off where main's `.paja/structure` forbids it is sent back
+/// with the rule's fix and the line it added, and the round that drops the suppression lands.
+#[test]
+fn a_change_that_adds_a_forbidden_suppression_goes_back_and_lands_once_gone() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(
+        ".paja/structure",
+        "forbid src/** #\\[(allow|expect)\\( -- fix what the lint found; don't switch it off\n\
+         skip-from ^#\\[cfg\\(test\\)\\]\n",
+    );
+    let dir = f.tmp.path();
+    std::fs::write(
+        dir.join("build-extra.sh"),
+        "mkdir -p src && printf 'fn a() {}\\n#[allow(dead_code)]\\nfn b() {}\\n#[cfg(test)]\\n#[allow(x)]\\n' \
+         > src/lib.rs && git add src\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("build-next.sh"),
+        "printf 'fn a() {}\\nfn b() {}\\n' > src/lib.rs && git add src\n",
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let rounds = events_of(&f, "run.round");
+    assert_eq!(rounds[0]["data"]["verdict"], "structure", "{rounds:?}");
+    let feedback = rounds[0]["data"]["next"]["feedback"].as_str().unwrap();
+    assert!(
+        feedback.contains(
+            "- `forbid src/** #\\[(allow|expect)\\(`: 0 on main; 1 now. Fix: fix what the lint \
+             found; don't switch it off\n  - src/lib.rs:2"
+        ),
+        "{feedback}"
+    );
+    assert!(!feedback.contains("src/lib.rs:5"), "{feedback}");
+    let fix = f
+        .claude_calls()
+        .into_iter()
+        .find(|c| c.contains("another round"))
+        .unwrap_or_else(|| panic!("no fix round: {stderr}"));
+    assert!(fix.contains("don't switch it off"), "{fix}");
+    assert_eq!(review_prompts(&f).len(), 1, "{stderr}");
+    let checked = events_of(&f, "run.checked");
+    assert_eq!(
+        checked.last().unwrap()["data"]["structure"],
+        serde_json::json!({"over": 0, "inherited": 0}),
+        "{checked:?}"
+    );
+}
+
 /// `paja structure` judges the checkout by main's `.paja/structure`, even on a branch that
 /// loosens it, lists files already over on main as inherited, gives the MCP tool's JSON, and
 /// names a line it can't read.
@@ -7158,18 +7208,29 @@ fn a_change_over_its_structure_budget_goes_back_and_lands_once_split() {
 fn paja_structure_judges_the_checkout_by_the_default_branchs_rules() {
     let f = Factory::new("true\n", "land");
     std::fs::write(f.repo.join("old.txt"), "1\n2\n3\n4\n5\n").unwrap();
-    f.on_main(".paja/structure", "file-lines 3 *.txt\n");
+    f.on_main(
+        ".paja/structure",
+        "file-lines 3 *.txt\nforbid *.txt ^4$ -- count to three\n",
+    );
     let vars = [("PAJA_GH", f.gh.as_path())];
     let (ok, clean) = paja_with(&f.home, &f.repo, &["structure"], &vars);
     assert!(ok, "{clean}");
     assert_eq!(
         clean["rules"],
-        serde_json::json!([{"rule": "file-lines", "budget": 3, "globs": ["*.txt"]}])
+        serde_json::json!([
+            {"rule": "file-lines", "budget": 3, "globs": ["*.txt"]},
+            {"rule": "forbid", "glob": "*.txt", "except": [], "pattern": "^4$",
+             "fix": "count to three"}
+        ])
     );
     assert_eq!(clean["failed"], serde_json::json!([]), "{clean}");
     assert_eq!(
         clean["inherited"],
-        serde_json::json!([{"path": "old.txt", "budget": 3, "base_lines": 5, "lines": 5}])
+        serde_json::json!([
+            {"path": "old.txt", "budget": 3, "base_lines": 5, "lines": 5},
+            {"rule": "forbid *.txt ^4$", "fix": "count to three", "base_count": 1, "count": 1,
+             "added": []}
+        ])
     );
     let main = git_out(&f.repo, &["rev-parse", "origin/main"]);
     assert_eq!(clean["base"], main.trim(), "{clean}");
@@ -7183,7 +7244,11 @@ fn paja_structure_judges_the_checkout_by_the_default_branchs_rules() {
     assert!(!ok, "a failed file exits non-zero: {judged}");
     assert_eq!(
         judged["failed"],
-        serde_json::json!([{"path": "new.txt", "budget": 3, "base_lines": null, "lines": 4}])
+        serde_json::json!([
+            {"path": "new.txt", "budget": 3, "base_lines": null, "lines": 4},
+            {"rule": "forbid *.txt ^4$", "fix": "count to three", "base_count": 1, "count": 2,
+             "added": [{"path": "new.txt", "line": 4}]}
+        ])
     );
     let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
     mcp.initialize();
