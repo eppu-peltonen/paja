@@ -141,6 +141,8 @@ rule again.
 - **The `jono` and `mestari` cycle** (rule 3): `jono.rs` uses `mestari`'s event kinds, step usage, live view and
   comment helpers, and `mestari` uses `jono`'s work items.
 - **The `home` and `events` cycle** (rule 3): `home.rs` uses `events::EventLog` and `events.rs` uses `home::HomeLock`.
+- **The `ahjo` and `forge` cycle** (rule 3): `forge.rs` takes Ahjo's `Untampered` proof, and `ahjo::github_default_branch`
+  runs `gh` through `forge::gh_within`. Fixed by a `Forge::default_branch` method that Ahjo's lookup asks through.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.
 - **`verdict: String`** (rule 4): a review's verdict, a closed set, is kept as a string in `mestari/mod.rs`,
