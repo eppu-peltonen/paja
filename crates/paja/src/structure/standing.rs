@@ -66,6 +66,56 @@ fn longest_files(files: &BTreeMap<String, String>, n: usize) -> Vec<FileSize> {
 mod tests {
     use super::*;
 
+    fn git_in(dir: &Path, args: &[&str]) {
+        let out = crate::ahjo::git_command()
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    #[test]
+    fn an_over_budget_file_and_a_matching_forbid_rule_on_the_commit_are_inherited() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            ".paja/structure",
+            "file-lines 3 src/**\nforbid src/** TODO -- do it now\n",
+        );
+        write("src/big.rs", "// TODO\na\nb\nc\nd\n");
+        write("src/small.rs", "a\n");
+        git_in(dir.path(), &["init", "-q"]);
+        git_in(dir.path(), &["add", "-A"]);
+        git_in(dir.path(), &["commit", "-q", "-m", "seed"]);
+        let found = standing(dir.path(), "HEAD", "main", 5).unwrap();
+        assert_eq!(found.inherited.len(), 2, "{:?}", found.inherited);
+        assert!(
+            found.inherited.iter().any(|f| matches!(
+                f,
+                Finding::File(o) if o.path == "src/big.rs" && o.lines == 5 && o.budget == 3
+            )),
+            "{:?}",
+            found.inherited
+        );
+        assert!(
+            found.inherited.iter().any(|f| matches!(
+                f,
+                Finding::Forbid(r) if r.rule.contains("TODO") && r.count == 1 && r.fix == "do it now"
+            )),
+            "{:?}",
+            found.inherited
+        );
+        let paths: Vec<&str> = found.longest.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["src/big.rs", "src/small.rs"]);
+    }
+
     #[test]
     fn the_longest_files_come_first_and_ties_in_path_order() {
         let files: BTreeMap<String, String> = [("b.rs", 3), ("a.rs", 3), ("c.rs", 9), ("d.rs", 1)]
