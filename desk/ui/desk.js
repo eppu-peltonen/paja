@@ -947,7 +947,25 @@ function renderDetail(force) {
   if (card) parts.push(stageBar(card));
   if (item?.status === "escalated") parts.push(...heldParts(item));
   parts.push(el("h3", {}, "Run"), ...runPanel(number, repo));
+  parts.push(el("h3", {}, "Run record"), recordPanel(number, repo));
   body.replaceChildren(...parts);
+}
+
+// The item's run record as Paja publishes it, read-only: plain text, set with `textContent`, so
+// nothing in it is read as HTML. Shown even when `.paja/open` turns publishing off.
+function recordPanel(number, repo) {
+  const box = el("pre", { className: "record muted" });
+  box.textContent = "Reading the run record...";
+  const show = (shown) => {
+    if (ui.card !== number || (ui.cardRepo ?? ui.repo) !== repo) return;
+    const { text, kind } = V.recordText(shown);
+    box.className = `record ${kind}`;
+    box.textContent = text;
+  };
+  invoke("work_record", { repo, number })
+    .then(show)
+    .catch((err) => show({ error: messageOf(err) }));
+  return box;
 }
 
 function stepName(step) {

@@ -274,7 +274,9 @@ failure says how to fix it. The report lists them part by part:
   - `.paja/models` on the default branch parses. It is a warning when a line names a role this Paja doesn't know:
     that line is skipped, so the role runs on the default model or turn cap. Install the newer Paja, or fix the typo.
   - `.paja/open` on the default branch parses (one `sessions = summary`, `full` or `off` line; `summary` without the
-    file), and the check names the mode. A malformed one fails, since it stops every run.
+    file), and the check names the mode. A malformed one fails, since it stops every run. `record = off` in the same
+    file turns off publishing each item's run record as a comment on its pull request or issue (see
+    `design/architecture.md`); any other value, or no line, leaves it on.
 - **Vasara**: `.paja/checks` on the default branch has commands, and CI is set up (a workflow exists) or `.paja/ci`
   says `none`.
 

@@ -48,9 +48,10 @@ the real repository, to the smoke tests.
   (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
   sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by, and
   whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
-  a spec issue before filing, its tools and its checkout) and `records.rs` (with `sessions = full`: each agent step's
-  transcript, rendered from its stream, redacted failing closed, capped, and pushed under a lease to the orphan branch
-  `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),
+  a spec issue before filing, its tools and its checkout), `publish.rs` (the run record as one redacted comment on the
+  item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs` (with
+  `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and pushed
+  under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),
   `follow_ups.rs`, `builder.rs` (the builder's question and answers), `pool.rs` (`paja run --workers`: workers, each a
   `paja run --item` of its own), `live.rs` (where a run is, read from the log), `record.rs` (`paja work record`: an
   item's run record, read from the log), `board.rs` (`paja pool board`: each item as a card in the column of its state,

@@ -499,6 +499,26 @@ test("a filed issue's notice names it and links to it", () => {
   assert.equal(v.filedNotice("   ", url).text, `Filed ${url}`);
 });
 
+test("the run record section shows the published Markdown as plain text", () => {
+  const published = "# Run record: #5 Add <b>it</b>\n\n## Rounds\n\n> <script>x()</script>\n\n";
+  assert.deepEqual(v.recordText({ number: 5, markdown: "raw", published }), {
+    text: "# Run record: #5 Add <b>it</b>\n\n## Rounds\n\n> <script>x()</script>",
+    kind: "record",
+  });
+  assert.deepEqual(v.recordText({ error: "no work item #5" }), { text: "error: no work item #5", kind: "error" });
+  assert.equal(v.recordText(null).kind, "muted");
+  assert.equal(v.recordText({ published: "  \n" }).text, "No run record yet.");
+  // desk.js puts it in with textContent, read-only: no innerHTML, no editing controls.
+  const desk = require("node:fs").readFileSync(require("node:path").join(__dirname, "desk.js"), "utf8").replace(/\r\n/g, "\n");
+  const panel = desk.slice(desk.indexOf("function recordPanel("), desk.indexOf("\n}\n", desk.indexOf("function recordPanel(")));
+  assert.ok(panel.includes("box.textContent = text"), panel);
+  assert.ok(panel.includes("V.recordText(shown)"), panel);
+  for (const bad of ["innerHTML", "contenteditable", "textarea", "input", "button"]) {
+    assert.ok(!panel.includes(bad), bad);
+  }
+  assert.ok(desk.includes('el("h3", {}, "Run record"), recordPanel(number, repo)'));
+});
+
 test("a paused pool says until when and why", () => {
   assert.equal(v.pauseLine(null, 0, "x"), "");
   const paused = { until_ms: 3900000, why: "the weekly usage window is 97% used (Paja stops at 95%)" };

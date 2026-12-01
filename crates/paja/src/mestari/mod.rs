@@ -28,6 +28,7 @@ pub mod live;
 pub mod plan;
 pub mod pool;
 mod progress;
+pub mod publish;
 pub mod ready;
 pub mod record;
 mod records;
@@ -246,23 +247,27 @@ pub enum Sessions {
 
 /// What `.paja/open` accepts, said in its errors.
 const OPEN_ACCEPTED: &str =
-    "write it as `sessions = summary` (the default), `sessions = full` or `sessions = off`";
+    "write it as `sessions = summary` (the default), `sessions = full` or `sessions = off`, \
+     and `record = off` to publish no run record on pull requests and issues";
 
-impl Sessions {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Sessions::Summary => "summary",
-            Sessions::Full => "full",
-            Sessions::Off => "off",
-        }
-    }
+/// `.paja/open` as one branch has it: how much of the sessions is published, and whether the
+/// run record is published on the item's pull request or issue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpenFile {
+    pub sessions: Sessions,
+    /// False only with `record = off`.
+    pub record: bool,
+}
 
-    /// `.paja/open`'s text as `branch` has it: one `sessions = <value>` line, blank lines and
-    /// `#` comment lines ignored. No file, or no `sessions` line, is `summary`. An unknown key or
-    /// value, a line without `=`, or a second `sessions` line is an error naming the line and
-    /// the accepted values.
-    pub fn parse_on(text: &str, branch: &str) -> Result<Self> {
-        let mut found: Option<(Sessions, usize)> = None;
+impl OpenFile {
+    /// `.paja/open`'s text as `branch` has it: `key = value` lines, blank lines and `#` comment
+    /// lines ignored. The keys are `sessions` (`summary`, `full` or `off`; `summary` when
+    /// missing) and `record` (`off` turns publishing off; any other value leaves it on). An
+    /// unknown key or `sessions` value, a line without `=`, or a key named twice is an error
+    /// naming the line and the accepted values.
+    pub(crate) fn parse_on(text: &str, branch: &str) -> Result<Self> {
+        let mut sessions: Option<(Sessions, usize)> = None;
+        let mut record: Option<(bool, usize)> = None;
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -273,27 +278,52 @@ impl Sessions {
                 bail!("{}: not a `key = value` line; {OPEN_ACCEPTED}", at());
             };
             let (key, value) = (key.trim(), value.trim());
-            if key != "sessions" {
-                bail!(
-                    "{}: unknown key {key:?}; the only key is `sessions`: {OPEN_ACCEPTED}",
+            let first = match key {
+                "sessions" => {
+                    let mode = match value {
+                        "summary" => Sessions::Summary,
+                        "full" => Sessions::Full,
+                        "off" => Sessions::Off,
+                        _ => bail!("{}: unknown value {value:?}; {OPEN_ACCEPTED}", at()),
+                    };
+                    sessions.replace((mode, i + 1)).map(|(_, first)| first)
+                }
+                "record" => record
+                    .replace((value != "off", i + 1))
+                    .map(|(_, first)| first),
+                _ => bail!(
+                    "{}: unknown key {key:?}; the keys are `sessions` and `record`: \
+                     {OPEN_ACCEPTED}",
                     at()
-                );
-            }
-            let mode = match value {
-                "summary" => Sessions::Summary,
-                "full" => Sessions::Full,
-                "off" => Sessions::Off,
-                _ => bail!("{}: unknown value {value:?}; {OPEN_ACCEPTED}", at()),
+                ),
             };
-            if let Some((_, first)) = found {
+            if let Some(first) = first {
                 bail!(
-                    "{}: `sessions` is named twice (first on line {first}); keep one line",
+                    "{}: `{key}` is named twice (first on line {first}); keep one line",
                     at()
                 );
             }
-            found = Some((mode, i + 1));
         }
-        Ok(found.map(|(mode, _)| mode).unwrap_or_default())
+        Ok(OpenFile {
+            sessions: sessions.map(|(mode, _)| mode).unwrap_or_default(),
+            record: record.is_none_or(|(on, _)| on),
+        })
+    }
+}
+
+impl Sessions {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Sessions::Summary => "summary",
+            Sessions::Full => "full",
+            Sessions::Off => "off",
+        }
+    }
+
+    /// The `sessions` key of `.paja/open`'s text as `branch` has it (see [`OpenFile::parse_on`]).
+    /// No file, or no `sessions` line, is `summary`.
+    pub fn parse_on(text: &str, branch: &str) -> Result<Self> {
+        OpenFile::parse_on(text, branch).map(|open| open.sessions)
     }
 }
 
@@ -1126,6 +1156,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 return Err(err);
             }
             let asked = comment(home, &repo, &item, &question);
+            publish::parked(home, &repo, &item);
             tell(home, &repo, &item);
             progress(&parked_line(
                 &format!("#{} stopped on an error and was parked", item.number),
@@ -4540,6 +4571,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_open_files_record_key_turns_publishing_off_only_when_off() {
+        use super::{OpenFile, Sessions};
+        let parse = |text: &str| OpenFile::parse_on(text, "main").unwrap();
+        assert!(parse("").record);
+        assert!(parse("# nothing\nsessions = off\n").record);
+        assert!(parse("record = on").record);
+        assert!(parse("record = whatever").record);
+        let off = parse("# No run record comments.\nrecord = off\nsessions = full\n");
+        assert_eq!((off.record, off.sessions), (false, Sessions::Full));
+        assert_eq!(
+            Sessions::parse_on("record=off", "main").unwrap(),
+            Sessions::Summary
+        );
+        let err = format!(
+            "{:#}",
+            OpenFile::parse_on("record = off\nrecord = on", "main").unwrap_err()
+        );
+        assert!(
+            err.contains("line 2") && err.contains("`record` is named twice"),
+            "{err}"
+        );
+        let err = format!(
+            "{:#}",
+            OpenFile::parse_on("publish = off", "main").unwrap_err()
+        );
+        assert!(err.contains("`record = off`"), "{err}");
     }
 
     #[test]

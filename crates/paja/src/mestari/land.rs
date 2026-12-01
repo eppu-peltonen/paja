@@ -288,11 +288,12 @@ pub(super) fn land(
         json!({ "repo": item.repo, "number": item.number, "commit": judged }),
     )?;
     let title = format!("{} (#{})", item.title, item.number);
-    let mut body = format!(
+    let head = format!(
         "Closes #{}.\n\nBuilt and landed by Paja: Vasara's checks passed and an independent \
          reviewer agent approved it.",
         item.number
     );
+    let mut body = String::new();
     if !unsettled.is_empty() {
         body.push_str(
             "\n\nReviewers left these findings: ones outside this change, or still open at the \
@@ -308,13 +309,25 @@ pub(super) fn land(
              Vasara's checks and the reviewers alone."
         ));
     }
-    // The body goes in a file: with ten findings of up to 4000 characters it is past Windows'
-    // command-line limit.
-    let body = cut_short(body, PR_BODY_CHARS);
-    let body_path = super::body_file(home, &format!("pr-{}", item.number), &body)?;
-    let body_arg = body_path.to_string_lossy().into_owned();
+    // The body with the link to the run record's comment, when there is one. It goes in a
+    // file: with ten findings of up to 4000 characters it is past Windows' command-line limit.
+    let body_with = |link: Option<&str>| {
+        let link = link
+            .map(|url| format!("\n\nHow Paja built it, round by round: [the run record]({url})."))
+            .unwrap_or_default();
+        cut_short(format!("{head}{link}{body}"), PR_BODY_CHARS)
+    };
+    let edit_body = |url: &str, text: &str| -> Result<()> {
+        let path = super::body_file(home, &format!("pr-{}", item.number), text)?;
+        let edited = run_gh(
+            repo,
+            &["pr", "edit", url, "--body-file", &path.to_string_lossy()],
+        );
+        let _ = std::fs::remove_file(&path);
+        edited.map(|_| ())
+    };
     // Reuse this branch's pull request only while it is still open, with this round's body.
-    let pr = match run_gh(
+    let reused = run_gh(
         repo,
         &[
             "pr",
@@ -325,36 +338,32 @@ pub(super) fn land(
             "--jq",
             "select(.state == \"OPEN\") | .url",
         ],
-    ) {
-        // The description is only for people: a failed edit leaves last round's and the
-        // landing carries on.
-        Ok(url) if !url.is_empty() => {
-            if let Err(err) = run_gh(repo, &["pr", "edit", &url, "--body-file", &body_arg]) {
-                progress(&format!(
-                    "couldn't update {url}'s description, so it lists last round's findings: \
-                     {err:#}"
-                ));
-            }
-            Ok(url)
+    )
+    .ok()
+    .filter(|url| !url.is_empty());
+    let pr = match &reused {
+        Some(url) => url.clone(),
+        None => {
+            let path = super::body_file(home, &format!("pr-{}", item.number), &body_with(None))?;
+            let created = run_gh(
+                repo,
+                &[
+                    "pr",
+                    "create",
+                    "--base",
+                    &target.branch,
+                    "--head",
+                    branch,
+                    "--title",
+                    &title,
+                    "--body-file",
+                    &path.to_string_lossy(),
+                ],
+            );
+            let _ = std::fs::remove_file(&path);
+            created?
         }
-        _ => run_gh(
-            repo,
-            &[
-                "pr",
-                "create",
-                "--base",
-                &target.branch,
-                "--head",
-                branch,
-                "--title",
-                &title,
-                "--body-file",
-                &body_arg,
-            ],
-        ),
     };
-    let _ = std::fs::remove_file(&body_path);
-    let pr = pr?;
     // Someone following the run sees the pull request from here on.
     record(
         home,
@@ -364,6 +373,33 @@ pub(super) fn land(
             "role": if ci == CiMode::None { "land" } else { "ci" }, "pr": pr,
         }),
     )?;
+    // The run record goes on the pull request, and its body links to it. Neither stops the
+    // landing when it fails.
+    let link = super::publish::on_pr(home, repo, item, &pr);
+    // A reused pull request keeps the link an earlier round added when this round's
+    // publishing failed: the comment is probably still there.
+    let link_in_body = link.clone().or_else(|| {
+        reused
+            .as_ref()
+            .and_then(|_| super::publish::kept_link(home, item))
+    });
+    if reused.is_some() {
+        // The description is only for people: a failed edit leaves last round's and the
+        // landing carries on.
+        if let Err(err) = edit_body(&pr, &body_with(link_in_body.as_deref())) {
+            progress(&format!(
+                "couldn't update {pr}'s description, so it lists last round's findings: {err:#}"
+            ));
+            if link.is_some() {
+                super::publish::link_failed(home, repo, item, &err);
+            }
+        }
+    } else if link.is_some() {
+        // A new pull request's body is edited once, now that the comment it links to exists.
+        if let Err(err) = edit_body(&pr, &body_with(link.as_deref())) {
+            super::publish::link_failed(home, repo, item, &err);
+        }
+    }
     // CI must be green before landing; a red CI is a failed check, not a merge.
     if ci == CiMode::None {
         progress(&format!("opened {pr}; the repository has no CI, landing"));
@@ -502,6 +538,8 @@ pub(super) fn land(
         }),
     );
     progress(&format!("landed #{} ({pr})", item.number));
+    // The record's last edit shows the landing.
+    let _ = super::publish::on_pr(home, repo, item, &pr);
     Ok(Landing::Done(RunReport::Landed {
         number: item.number,
         pr,
@@ -656,6 +694,8 @@ pub(super) fn escalate(
     // The item is parked either way; a failed comment must not escalate it a second time.
     // The caller reports it, cleaned for the terminal.
     let asked = comment(home, repo, item, question).err();
+    // The run record goes with it: on the pull request once there is one, else on the issue.
+    super::publish::parked(home, repo, item);
     tell(home, repo, item);
     Ok(asked)
 }

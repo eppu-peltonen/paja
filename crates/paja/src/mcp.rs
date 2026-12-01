@@ -350,7 +350,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: one work item's run record, rebuilt from the event log alone (no gh, no git): the spec issue and whether paja work draft drafted it, the plan and how the pool admitted it (and any drift), every run's rounds (each step's role and model, Vasara's checks, the files changed, each reviewer's verdict, the round's verdict, findings and whether the next round settled them, what each step spent), arbiter decisions, escalations with their briefs, talk and the person's answers, discarded steps, failures, reverts, the landing and the spend per role and model, plus all of it as `markdown`. The same JSON as `paja --json work record`."
+        description = "Mestari: one work item's run record, rebuilt from the event log alone (no gh, no git): the spec issue and whether paja work draft drafted it, the plan and how the pool admitted it (and any drift), every run's rounds (each step's role and model, Vasara's checks, the files changed, each reviewer's verdict, the round's verdict, findings and whether the next round settled them, what each step spent), arbiter decisions, escalations with their briefs, talk and the person's answers, discarded steps, failures, reverts, the landing and the spend per role and model, plus all of it as `markdown`, and `published`: that Markdown as Paja publishes it in one comment on the item's pull request or issue (redacted, oldest rounds cut to fit GitHub's comment limit). The same JSON as `paja --json work record`."
     )]
     async fn work_record(
         &self,
@@ -358,12 +358,9 @@ impl PajaMcp {
     ) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
-            let name = jono::repo_name(&home, &checkout(args.repo)?)?;
-            Ok(serde_json::to_value(crate::mestari::record::record(
-                &home,
-                &name,
-                args.number,
-            )?)?)
+            let path = checkout(args.repo)?;
+            let name = jono::repo_name(&home, &path)?;
+            crate::mestari::publish::shown(&home, &path, &name, args.number)
         })
         .await
     }
