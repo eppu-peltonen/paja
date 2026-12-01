@@ -335,8 +335,11 @@ mod tests {
                 .iter()
                 .find(|(f, _)| *f == file)
                 .unwrap();
+            // A Windows checkout may embed the templates with CRLF.
             assert!(
-                template.replace("\r\n", "\n").contains(lines),
+                template
+                    .replace("\r\n", "\n")
+                    .contains(&lines.replace("\r\n", "\n")),
                 "{file}'s template lacks:\n{lines}"
             );
         }

@@ -172,6 +172,8 @@ pub(super) fn summary(debt: Option<Debt>, shapes: &[&Shape]) -> String {
              (add them when the code is ready for them):\n",
         );
         for (file, lines) in limits {
+            // Embedded templates may have CRLF endings (a Windows checkout).
+            let lines = lines.replace("\r\n", "\n");
             text.push_str(&format!("\n`{file}`:\n\n```\n{lines}```\n"));
         }
     }
