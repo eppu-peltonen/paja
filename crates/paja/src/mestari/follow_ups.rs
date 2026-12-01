@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use crate::forge::body_file;
 
 /// What kind of finding a reviewer reports beside its verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
