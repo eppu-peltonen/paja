@@ -453,6 +453,63 @@ fn current_live_step() -> Option<LiveStep> {
     LIVE.with(|slot| slot.borrow().clone().flatten())
 }
 
+/// The raw stream-json one agent session printed, kept for its transcript (see
+/// [`keep_streams`]), and the throwaway `PAJA_HOME` it ran with on the host, which the
+/// transcript names instead of showing.
+#[derive(Debug, Clone, Default)]
+pub(super) struct KeptStream {
+    pub(super) stdout: Vec<u8>,
+    pub(super) scratch: Option<PathBuf>,
+}
+
+thread_local! {
+    // `None` while no transcript is published; `Some(None)` before this thread's next session
+    // ends, `Some(Some(_))` once one has.
+    static STREAM: std::cell::RefCell<Option<Option<KeptStream>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// While the returned guard lives, each agent session this thread runs keeps its raw stream for
+/// [`take_stream`], besides the folded result every caller gets as before. Only a run whose
+/// default branch publishes transcripts (`sessions = full`) asks for it.
+#[must_use = "streams are kept only while the guard lives"]
+pub(super) fn keep_streams() -> KeepStreams {
+    KeepStreams {
+        before: STREAM.with(|slot| slot.replace(Some(None))),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+/// What [`keep_streams`] returns; dropping it puts back what this thread kept before.
+pub(super) struct KeepStreams {
+    before: Option<Option<KeptStream>>,
+    // Not `Send`: dropped on another thread, it would set that thread's slot instead.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for KeepStreams {
+    fn drop(&mut self) {
+        STREAM.with(|slot| *slot.borrow_mut() = self.before.take());
+    }
+}
+
+/// The stream of the last session this thread ran since the last call, if streams are kept.
+pub(super) fn take_stream() -> Option<KeptStream> {
+    STREAM.with(|slot| slot.borrow_mut().as_mut().and_then(Option::take))
+}
+
+/// Keep `stdout` as this thread's last stream, when streams are kept.
+fn keep_stream(stdout: &[u8], scratch: Option<&Path>) {
+    STREAM.with(|slot| {
+        if let Some(kept) = slot.borrow_mut().as_mut() {
+            *kept = Some(KeptStream {
+                stdout: stdout.to_vec(),
+                scratch: scratch.map(Path::to_path_buf),
+            });
+        }
+    });
+}
+
 /// A host scratch directory (if any) that is removed when this is dropped.
 struct Scratch(Option<PathBuf>);
 
@@ -729,6 +786,9 @@ pub(super) fn claude_with(
         },
     )
     .map(|mut out| {
+        // The raw stream is kept beside the result only when a transcript is published; the
+        // result, and all Mestari decides from it, is the same either way.
+        keep_stream(&out.stdout, scratch.0.as_deref());
         out.stdout = fold_stream(&out.stdout);
         out
     });

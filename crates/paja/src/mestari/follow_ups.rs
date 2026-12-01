@@ -104,7 +104,7 @@ pub(super) fn unsettled(
 
 /// The user's home folders (`HOME`, and `USERPROFILE` on Windows), which a public text names
 /// as `<home>`.
-fn user_homes() -> Vec<PathBuf> {
+pub(super) fn user_homes() -> Vec<PathBuf> {
     ["HOME", "USERPROFILE"]
         .iter()
         .filter_map(std::env::var_os)
@@ -470,7 +470,7 @@ fn language_tag(word: &str) -> bool {
 /// The scan visits each word once, so its cost is linear in the text. A redacted value runs on
 /// through `.`, `+`, `/` and `=`, so a dotted token (a JWT) or a base64 secret goes whole; after
 /// a lead it runs to the next space, quote, backtick, comma or backslash, so symbols stay inside.
-fn redact_tokens(text: &str) -> String {
+pub(super) fn redact_tokens(text: &str) -> String {
     let token_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     let value_char = |c: char| token_char(c) || matches!(c, '.' | '+' | '/' | '=');
     let gap_char =

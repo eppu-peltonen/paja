@@ -51,6 +51,33 @@ pub struct LiveStep {
     pub reviewer: Option<u32>,
     /// When it started, in milliseconds since the Unix epoch.
     pub started_ms: u64,
+    /// Whether the step's transcript was published to `paja-records` (`run.transcript`), once
+    /// the step ended; None while it runs, for a step with no agent, or without `sessions = full`.
+    pub transcript: Option<StepTranscript>,
+}
+
+/// Whether an agent step's transcript was published (`run.transcript`): where it is, or why not.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct StepTranscript {
+    pub published: bool,
+    /// The file on `paja-records`, at `commit`.
+    pub path: Option<String>,
+    pub commit: Option<String>,
+    /// Why it was not published.
+    pub reason: Option<String>,
+}
+
+impl StepTranscript {
+    /// A `run.transcript`'s data.
+    pub fn of(data: &Value) -> Self {
+        let text = |v: &Value| v.as_str().map(str::to_string);
+        StepTranscript {
+            published: data["published"] == true,
+            path: text(&data["path"]),
+            commit: text(&data["commit"]),
+            reason: text(&data["reason"]),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -149,6 +176,7 @@ pub fn from_events(
                     model: data["model"].as_str().map(str::to_string),
                     reviewer: number(&data["reviewer"]),
                     started_ms: event.ts_ms,
+                    transcript: None,
                 };
                 if let Some(pr) = data["pr"].as_str() {
                     live.pr = Some(pr.to_string());
@@ -196,6 +224,23 @@ pub fn from_events(
                     live.pr = Some(pr.to_string());
                 }
                 live.step = None;
+            }
+            super::EV_TRANSCRIPT => {
+                // The latest step it is of; the step itself goes on until its round ends.
+                let (round, reviewer) = (number(&data["round"]), number(&data["reviewer"]));
+                let role = data["role"].as_str();
+                let of = |s: &LiveStep| {
+                    Some(s.round) == round
+                        && Some(s.role.as_str()) == role
+                        && s.reviewer == reviewer
+                };
+                let transcript = StepTranscript::of(data);
+                if let Some(step) = live.steps.iter_mut().rev().find(|s| of(s)) {
+                    step.transcript = Some(transcript.clone());
+                }
+                if let Some(step) = live.step.as_mut().filter(|s| of(s)) {
+                    step.transcript = Some(transcript);
+                }
             }
             super::EV_ESCALATED => live.step = None,
             _ => {}
@@ -287,6 +332,73 @@ mod tests {
         assert_eq!(live.rounds.len(), 1);
         assert_eq!(live.rounds[0].verdict, "changes");
         assert_eq!(live.rounds[0].steps[0].input_tokens, Some(10));
+        assert!(live.steps.iter().all(|s| s.transcript.is_none()));
+    }
+
+    #[test]
+    fn each_agent_step_shows_whether_its_transcript_was_published() {
+        let transcript = |seq: u64, round: u64, role: &str, reviewer: Option<u64>, extra: Value| {
+            let mut data = json!({"repo": "acme/app", "number": 7, "round": round, "role": role,
+                "reviewer": reviewer});
+            for (k, v) in extra.as_object().unwrap() {
+                data[k] = v.clone();
+            }
+            event(seq, super::super::EV_TRANSCRIPT, data)
+        };
+        let mut events = run();
+        events.insert(
+            2,
+            transcript(
+                20,
+                1,
+                "build",
+                None,
+                json!({"published": true, "path": "records/7/1-build.md", "commit": "abc"}),
+            ),
+        );
+        events.insert(
+            5,
+            transcript(
+                21,
+                1,
+                "review",
+                Some(1),
+                json!({"published": false, "reason": "pushing failed"}),
+            ),
+        );
+        events.push(transcript(
+            22,
+            2,
+            "fix",
+            None,
+            json!({"published": true, "path": "records/7/2-fix.md", "commit": "def"}),
+        ));
+        let live = from_events(&events, &item(Status::Active), true, |_| None).unwrap();
+        let shown: Vec<(&str, Option<bool>)> = live
+            .steps
+            .iter()
+            .map(|s| (s.role.as_str(), s.transcript.as_ref().map(|t| t.published)))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("build", Some(true)),
+                ("checks", None),
+                ("review", Some(false)),
+                ("fix", Some(true)),
+            ]
+        );
+        let build = live.steps[0].transcript.as_ref().unwrap();
+        assert_eq!(build.path.as_deref(), Some("records/7/1-build.md"));
+        assert_eq!(build.commit.as_deref(), Some("abc"));
+        let review = live.steps[2].transcript.as_ref().unwrap();
+        assert_eq!(review.reason.as_deref(), Some("pushing failed"));
+        // The current step has it too.
+        let step = live.step.unwrap();
+        assert_eq!(
+            step.transcript.unwrap().path.as_deref(),
+            Some("records/7/2-fix.md")
+        );
     }
 
     #[test]

@@ -60,6 +60,12 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   the pull request. Its text goes through the same redaction as escalation questions and the pull request's description
   (credential-shaped values, the factory home, the checkout the agent ran in as `<repository>`, and the user's home,
   mentions made inert, code fences made plain text) before it is recorded, and is then cut at 20,000 characters.
+- **Published transcripts fail closed.** With `sessions = full`, each agent step's whole transcript is pushed to the
+  `paja-records` branch, never to the default branch or the item's branch. Beyond the redaction above it names the
+  worktree and the agent's own home, replaces the values of the agent's environment and whole private-key blocks, and
+  leaves out the input and result of every call the deny-list hook blocked. It is scanned again afterwards: a
+  credential shape still in it, a stream Paja can't read or a path it can't tell keeps it unpublished, with the reason
+  in the run record (see `architecture.md`).
 - **A re-review judges the fix.** After a round of changes, the next reviewer gets the earlier blockers and reads only
   the diff since the commit that was reviewed, not the whole change again. A round that commits no fix goes back to the
   builder without a review. High-risk changes are the exception: both

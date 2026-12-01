@@ -20,7 +20,7 @@ use super::pool::{EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_WORKER};
 use super::{
     Finding, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_DRAFTED,
     EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
-    EV_STEP_DISCARDED,
+    EV_STEP_DISCARDED, EV_TRANSCRIPT,
 };
 use crate::events::Event;
 use crate::home::Home;
@@ -86,9 +86,62 @@ pub struct Account {
     pub text: String,
     /// The text was cut to fit.
     pub cut: bool,
-    /// `not published` when `.paja/open` said `full`: no transcript of the step is published
-    /// yet. None otherwise.
+    /// With `.paja/open`'s `full`, the step's transcript ([`Transcript::shown`]): a link to it
+    /// on `paja-records`, or `not published (<reason>)`; older logs say `not published`. None
+    /// otherwise.
     pub transcript: Option<String>,
+}
+
+/// Whether an agent step's transcript was published to `paja-records` (`run.transcript`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Transcript {
+    pub round: u32,
+    pub role: String,
+    pub reviewer: Option<u32>,
+    pub published: bool,
+    /// The file on `paja-records`, at `commit`.
+    pub path: Option<String>,
+    pub commit: Option<String>,
+    /// Why it was not published.
+    pub reason: Option<String>,
+    /// The file at its commit on the item's repository host, when the item's URL tells where
+    /// that is.
+    pub link: Option<String>,
+}
+
+impl Transcript {
+    /// What the run record says of it: a link to the file, or why it is not published.
+    fn shown(&self) -> String {
+        match (&self.path, &self.commit, &self.link) {
+            (Some(path), _, Some(link)) if self.published => format!("[{path}]({link})"),
+            (Some(path), Some(commit), None) if self.published => format!(
+                "`{path}` at `{}` on `{}`",
+                short(commit),
+                super::records::RECORDS_BRANCH
+            ),
+            _ => format!(
+                "not published ({})",
+                inline(self.reason.as_deref().unwrap_or("no reason recorded"))
+            ),
+        }
+    }
+
+    fn is_of(&self, account: &Account) -> bool {
+        self.role == account.role && self.reviewer == account.reviewer
+    }
+}
+
+/// The page of `path` at `commit` in the repository an issue at `url` is in: GitHub's
+/// `<repository>/blob/<commit>/<path>`, from an issue URL `<repository>/issues/<n>`.
+fn blob_link(url: &str, commit: &str, path: &str) -> Option<String> {
+    let (repository, _) = url.split_once("/issues/")?;
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+    };
+    (repository.starts_with("https://") && safe(commit) && safe(path))
+        .then(|| format!("{repository}/blob/{commit}/{path}"))
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -135,6 +188,8 @@ pub struct Round {
     pub spent: Vec<StepUsage>,
     /// Each agent step's own account, in the order the steps ended.
     pub accounts: Vec<Account>,
+    /// Whether each agent step's transcript was published, with `.paja/open`'s `full`.
+    pub transcripts: Vec<Transcript>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -428,10 +483,39 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                         }
                     }
                     "arbiter" => arbiter_account = Some(account),
-                    _ => round_of(&mut record.runs, account.round)
-                        .accounts
-                        .push(account),
+                    _ => {
+                        let round = round_of(&mut record.runs, account.round);
+                        // A step's transcript is recorded just before its account.
+                        let transcript = round.transcripts.iter().rev().find(|t| t.is_of(&account));
+                        let account = Account {
+                            transcript: transcript.map(Transcript::shown).or(account.transcript),
+                            ..account
+                        };
+                        round.accounts.push(account);
+                    }
                 }
+            }
+            EV_TRANSCRIPT => {
+                let round = small(&data["round"]).unwrap_or(0);
+                let path = text(&data["path"]);
+                let commit = text(&data["commit"]);
+                let published = data["published"] == true;
+                let link = match (&path, &commit) {
+                    (Some(path), Some(commit)) if published => blob_link(&item.url, commit, path),
+                    _ => None,
+                };
+                round_of(&mut record.runs, round)
+                    .transcripts
+                    .push(Transcript {
+                        round,
+                        role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
+                        reviewer: small(&data["reviewer"]),
+                        published,
+                        path,
+                        commit,
+                        reason: text(&data["reason"]),
+                        link,
+                    });
             }
             EV_POOL_ADMITTED => record.admitted.push(Admission {
                 worker: data["worker"].as_u64(),
@@ -673,6 +757,7 @@ fn round_of(runs: &mut Vec<Run>, number: u32) -> &mut Round {
                 settled: None,
                 spent: Vec::new(),
                 accounts: Vec::new(),
+                transcripts: Vec::new(),
             });
             run.rounds.len() - 1
         }
@@ -1040,6 +1125,26 @@ fn markdown(record: &Record) -> String {
             }
             for account in &round.accounts {
                 account_lines(&mut out, "#####", account);
+            }
+            // A step with a transcript and no account (it gave no text) still shows it.
+            for transcript in &round.transcripts {
+                if round.accounts.iter().any(|a| transcript.is_of(a)) {
+                    continue;
+                }
+                out.push(String::new());
+                out.push(format!(
+                    "##### Transcript of {}",
+                    account_title(&Account {
+                        round: transcript.round,
+                        role: transcript.role.clone(),
+                        reviewer: transcript.reviewer,
+                        text: String::new(),
+                        cut: false,
+                        transcript: None,
+                    })
+                ));
+                out.push(String::new());
+                out.push(format!("Transcript: {}", transcript.shown()));
             }
         }
     }
@@ -1659,6 +1764,74 @@ mod tests {
             .iter()
             .all(|r| r.rounds.iter().all(|r| r.accounts.is_empty())));
         assert!(!bare.markdown.contains("Account of"));
+    }
+
+    #[test]
+    fn each_steps_transcript_is_linked_or_says_why_it_is_not_published() {
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let mut events = log();
+        let seq = events.len() as u64 + 100;
+        events.extend([
+            event(
+                seq,
+                EV_TRANSCRIPT,
+                json!({"round": 9, "role": "build", "reviewer": null, "published": true,
+                    "path": "records/7/9-build.md", "commit": commit}),
+            ),
+            event(
+                seq + 1,
+                EV_ACCOUNT,
+                json!({"round": 9, "role": "build", "reviewer": null, "text": "Built it.",
+                    "cut": false}),
+            ),
+            // A reviewer whose transcript wasn't published, and that gave no account.
+            event(
+                seq + 2,
+                EV_TRANSCRIPT,
+                json!({"round": 9, "role": "review", "reviewer": 1, "published": false,
+                    "reason": "pushing paja-records to origin failed: refused"}),
+            ),
+        ]);
+        let record = from_events(&events, &item(Status::Active));
+        let round = record
+            .runs
+            .iter()
+            .flat_map(|r| &r.rounds)
+            .find(|r| r.round == 9)
+            .unwrap();
+        let link = format!("https://github.com/acme/app/blob/{commit}/records/7/9-build.md");
+        assert_eq!(round.transcripts.len(), 2);
+        assert_eq!(round.transcripts[0].link.as_deref(), Some(link.as_str()));
+        assert!(!round.transcripts[1].published);
+        assert_eq!(
+            round.accounts[0].transcript.as_deref(),
+            Some(format!("[records/7/9-build.md]({link})").as_str())
+        );
+        let md = &record.markdown;
+        for part in [
+            "##### Account of the builder (build)".to_string(),
+            format!("Transcript: [records/7/9-build.md]({link})"),
+            "##### Transcript of reviewer 1 (review)".to_string(),
+            "Transcript: not published (pushing paja-records to origin failed: refused)"
+                .to_string(),
+        ] {
+            assert!(md.contains(&part), "{part:?} missing from:\n{md}");
+        }
+        // Without an issue URL that names the repository, the file and commit are named.
+        let mut elsewhere = item(Status::Active);
+        elsewhere.url = "https://example.com/7".to_string();
+        let record = from_events(&events, &elsewhere);
+        assert!(
+            record
+                .markdown
+                .contains("Transcript: `records/7/9-build.md` at `0123456789ab` on `paja-records`"),
+            "{}",
+            record.markdown
+        );
+        assert_eq!(
+            blob_link("https://github.com/a/b/issues/1", "abc", "x y.md"),
+            None
+        );
     }
 
     #[test]

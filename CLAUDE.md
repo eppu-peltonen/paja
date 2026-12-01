@@ -47,8 +47,10 @@ the real repository, to the smoke tests.
   for CI, escalation), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs`
   (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
   sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by, and
-  whether it is high risk) and `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
-  a spec issue before filing, its tools and its checkout). `usage.rs` (what a step spent), `progress.rs` (stderr text),
+  whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
+  a spec issue before filing, its tools and its checkout) and `records.rs` (with `sessions = full`: each agent step's
+  transcript, rendered from its stream, redacted failing closed, capped, and pushed under a lease to the orphan branch
+  `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),
   `follow_ups.rs`, `builder.rs` (the builder's question and answers), `pool.rs` (`paja run --workers`: workers, each a
   `paja run --item` of its own), `live.rs` (where a run is, read from the log), `record.rs` (`paja work record`: an
   item's run record, read from the log), `board.rs` (`paja pool board`: each item as a card in the column of its state,
@@ -58,7 +60,8 @@ the real repository, to the smoke tests.
   commands, the high-risk path prefixes, the model per agent role, the programs agents may run besides local git
   (`review <program>` for reviewers too; `cargo` when missing), the repository's `work`, `follow-up` and
   `needs-answer` issue labels (`factory`, `factory-follow-up` and `factory-needs-answer` when missing) and how much of
-  each agent session is published in the run record (`sessions = summary`, `full` or `off`; `summary` when missing).
+  each agent session is published (`sessions = summary`, an account in the run record; `full`, also a transcript on
+  `paja-records`; or `off`; `summary` when missing).
   `paja run` reads them from `main`, never from the branch under review.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
   Windows, no automatic `git maintenance`).

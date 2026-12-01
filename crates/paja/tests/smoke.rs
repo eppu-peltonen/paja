@@ -6046,37 +6046,232 @@ fn a_branch_that_turns_sessions_off_still_has_its_accounts_published() {
     assert_eq!(roles, ["build", "review"], "{roles:?}");
 }
 
+/// Whether origin has a `paja-records` branch.
+fn has_records_branch(f: &Factory) -> bool {
+    let origin = f.tmp.path().join("origin.git");
+    git_out(
+        &origin,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    )
+    .lines()
+    .any(|r| r == "refs/heads/paja-records")
+}
+
+/// Have the fake builder print a stream-json session that names the factory home and holds a
+/// token, a call the deny-list hook blocked, and a call with its result.
+fn build_prints_a_stream(f: &Factory) -> String {
+    let token = fake_token();
+    let home = slash(&f.home);
+    let stream = [
+        serde_json::json!({"type": "system", "subtype": "init", "session_id": "s-1"}),
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text",
+            "text": format!("Working with {token} next to {home}/events.jsonl")}]}}),
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+            "id": "t-1", "name": "Bash", "input": {"command": format!("cat {home}/events.jsonl")}}]}}),
+        serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "t-1", "content": format!("token {token} in {home}")}]}}),
+        serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+            "id": "t-2", "name": "Bash", "input": {"command": "git push origin hidden-branch"}}]}}),
+        serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "t-2", "is_error": true,
+            "content": "Blocked by Paja's deny-list: `git push` is Mestari's job"}]}}),
+        serde_json::json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed"}}),
+        serde_json::json!({"type": "result", "subtype": "success", "is_error": false,
+            "result": "done", "num_turns": 3, "session_id": "s-1", "total_cost_usd": 0.25}),
+    ]
+    .iter()
+    .map(|m| format!("{m}\n"))
+    .collect::<String>();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), stream).unwrap();
+    token
+}
+
 #[test]
-fn sessions_full_publishes_accounts_and_says_no_transcript_is_published() {
+fn without_sessions_full_no_transcript_is_published() {
+    for open in [None, Some("sessions = summary\n"), Some("sessions = off\n")] {
+        let f = Factory::new("true\n", "land");
+        if let Some(open) = open {
+            f.on_main(".paja/open", open);
+        }
+        build_prints_a_stream(&f);
+        let (ok, report) = f.run();
+        assert!(ok, "{report}");
+        assert_eq!(report["outcome"], "landed", "{report}");
+        assert!(events_of(&f, "run.transcript").is_empty(), "{open:?}");
+        assert!(!has_records_branch(&f), "{open:?}");
+        let record = record_of(&f, 5);
+        assert!(!record["markdown"].as_str().unwrap().contains("Transcript"));
+    }
+}
+
+#[test]
+fn sessions_full_publishes_each_steps_redacted_transcript_to_paja_records() {
     let f = Factory::new("true\n", "land");
     f.on_main(".paja/open", "sessions=full\n");
-    let (ok, report) = f.run();
-    assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "landed", "{report}");
-    let accounts = events_of(&f, "run.account");
-    assert_eq!(accounts.len(), 2, "{accounts:?}");
-    for account in &accounts {
-        assert_eq!(account["data"]["transcript"], "not published", "{account}");
+    let token = build_prints_a_stream(&f);
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(
+        stderr.contains("published the transcript of build as records/5/1-build.md"),
+        "{stderr}"
+    );
+
+    let origin = f.tmp.path().join("origin.git");
+    let tip = git_out(&origin, &["rev-parse", "refs/heads/paja-records"]);
+    let files = git_out(&origin, &["ls-tree", "-r", "--name-only", &tip]);
+    assert_eq!(
+        files.lines().collect::<Vec<_>>(),
+        ["records/5/1-build.md", "records/5/1-review.md"],
+        "{files}"
+    );
+    // Two commits, one per step, the first with no parent: the branch is orphan.
+    let commits = git_out(&origin, &["rev-list", "--parents", &tip]);
+    let commits: Vec<Vec<&str>> = commits
+        .lines()
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    assert_eq!(commits.len(), 2, "{commits:?}");
+    assert_eq!(commits[0][1], commits[1][0], "{commits:?}");
+    assert_eq!(commits[1].len(), 1, "{commits:?}");
+    let build = git_out(&origin, &["show", &format!("{tip}:records/5/1-build.md")]);
+    assert!(
+        build.starts_with("# Transcript of #5, round 1: build"),
+        "{build}"
+    );
+    assert!(build.contains("### Tool call: Bash"), "{build}");
+    assert!(build.contains("cat <paja-home>/events.jsonl"), "{build}");
+    assert!(
+        build.contains("Paja's deny-list hook blocked this call"),
+        "{build}"
+    );
+    assert!(build.contains("## Final result\n\ndone"), "{build}");
+    for gone in [
+        token.as_str(),
+        &slash(&f.home),
+        &f.home.display().to_string(),
+        "hidden-branch",
+        "rate_limit",
+    ] {
+        assert!(!build.contains(gone), "{gone:?} in {build}");
+    }
+    let review = git_out(&origin, &["show", &format!("{tip}:records/5/1-review.md")]);
+    assert!(review.contains("- Reviewer: 1"), "{review}");
+    assert!(review.contains("\"verdict\": \"land\""), "{review}");
+    // Neither the default branch nor the item's branch holds a transcript.
+    for branch in git_out(
+        &origin,
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    )
+    .lines()
+    {
+        if branch == "refs/heads/paja-records" {
+            continue;
+        }
+        let tree = git_out(&origin, &["ls-tree", "-r", "--name-only", branch]);
+        assert!(!tree.contains("records/"), "{branch}: {tree}");
+    }
+    assert!(!git_out(&f.repo, &["ls-files"]).contains("records/"));
+
+    let transcripts = events_of(&f, "run.transcript");
+    let seen: Vec<(&str, &Value, &Value, &str)> = transcripts
+        .iter()
+        .map(|e| {
+            let d = &e["data"];
+            (
+                d["role"].as_str().unwrap(),
+                &d["reviewer"],
+                &d["published"],
+                d["path"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (
+                "build",
+                &Value::Null,
+                &Value::Bool(true),
+                "records/5/1-build.md"
+            ),
+            (
+                "review",
+                &serde_json::json!(1),
+                &Value::Bool(true),
+                "records/5/1-review.md"
+            ),
+        ],
+        "{transcripts:?}"
+    );
+    assert_eq!(transcripts[1]["data"]["commit"], tip.as_str());
+    // The accounts no longer say their transcript is not published.
+    let record = record_of(&f, 5);
+    let round = &record["runs"][0]["rounds"][0];
+    assert_eq!(
+        round["transcripts"].as_array().unwrap().len(),
+        2,
+        "{record}"
+    );
+    assert!(
+        round["accounts"][0]["transcript"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("`records/5/1-build.md` at `")),
+        "{record}"
+    );
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("Transcript: `records/5/1-review.md` at `"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains("not published"), "{markdown}");
+}
+
+#[test]
+fn a_transcript_origin_refuses_is_not_published_and_the_item_still_lands() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "sessions = full\n");
+    build_prints_a_stream(&f);
+    // Origin takes every push but one to `paja-records`.
+    let hook = f
+        .tmp
+        .path()
+        .join("origin.git")
+        .join("hooks")
+        .join("pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\nwhile read old new ref; do if [ \"$ref\" = refs/heads/paja-records ]; then \
+         echo 'records are closed here' >&2; exit 1; fi; done\nexit 0\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(
+        stderr.contains("the transcript of build was not published"),
+        "{stderr}"
+    );
+    assert!(!has_records_branch(&f));
+    let transcripts = events_of(&f, "run.transcript");
+    assert_eq!(transcripts.len(), 2, "{transcripts:?}");
+    for t in &transcripts {
+        assert_eq!(t["data"]["published"], false, "{t}");
+        assert!(t["data"].get("commit").is_none(), "{t}");
+        let reason = t["data"]["reason"].as_str().unwrap();
+        assert!(reason.contains("records are closed here"), "{reason}");
+        assert!(!reason.contains(&slash(f.tmp.path())), "{reason}");
     }
     let record = record_of(&f, 5);
-    for account in record["runs"][0]["rounds"][0]["accounts"]
-        .as_array()
-        .unwrap()
-    {
-        assert_eq!(account["transcript"], "not published", "{record}");
-    }
-    assert!(record["markdown"]
-        .as_str()
-        .unwrap()
-        .contains("Transcript: not published"));
-    // Nothing is pushed for transcripts.
-    let origin = f.tmp.path().join("origin.git");
-    let output = Command::new("git")
-        .args(["-C", origin.to_str().unwrap(), "branch", "--list"])
-        .output()
-        .unwrap();
-    let branches = String::from_utf8_lossy(&output.stdout);
-    assert!(!branches.contains("paja-records"), "{branches}");
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("Transcript: not published (pushing paja-records to origin failed"),
+        "{markdown}"
+    );
 }
 
 #[test]
