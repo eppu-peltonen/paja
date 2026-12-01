@@ -36,12 +36,14 @@ mod review;
 #[cfg(test)]
 mod risk_tiers;
 mod spec;
+mod survey;
 mod triage;
 mod usage;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
+pub use survey::{survey, Churn, Survey, SurveyFinding, EV_SURVEYED};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
 };
@@ -55,8 +57,8 @@ use review::{review_prompt, review_schema};
 use usage::*;
 
 pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
-pub use progress::progress;
 use progress::*;
+pub use progress::{format_utc, progress};
 pub use usage::{
     check_usage, cleared_at as usage_cleared_at, live_spend, shares_on, LiveSpend, ModelUsage,
     StepUsage, UsageCheck, WindowHold, WindowShares, EV_USAGE_CHECKED, EV_USAGE_LIVE,
@@ -83,7 +85,7 @@ const SQUASH: &str = "--squash";
 const REBASE: &str = "--rebase";
 const MERGE: &str = "--merge";
 /// The roles `.paja/models` may name, besides `fallback`.
-pub const ROLES: [&str; 10] = [
+pub const ROLES: [&str; 11] = [
     "build",
     "fix",
     "review",
@@ -94,6 +96,7 @@ pub const ROLES: [&str; 10] = [
     "init",
     "arbiter",
     "spec",
+    "survey",
 ];
 /// The effort levels Claude Code takes.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -2680,27 +2683,6 @@ fn usage_stopped(
         rounds: round,
         resets_at,
     })
-}
-
-/// A time in milliseconds since the epoch as `2026-11-27 18:30 UTC`.
-pub fn format_utc(ms: u64) -> String {
-    let secs = ms / 1000;
-    let (days, rest) = (secs / 86_400, secs % 86_400);
-    // Days since 1970-01-01 to a calendar date (proleptic Gregorian).
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
-        rest / 3600,
-        rest % 3600 / 60
-    )
 }
 
 /// The same kind of step hit its turn limit a second time in this run: ask a person rather

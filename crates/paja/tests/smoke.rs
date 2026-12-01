@@ -2617,6 +2617,7 @@ impl Factory {
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
+                 *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"findings\": []}}}}' ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -9494,6 +9495,195 @@ fn one_spec_per_repository_is_drafted_at_a_time() {
     assert_eq!(events_of(&f, "work.drafted").len(), 1);
 }
 
+/// `paja survey` with the fake `gh`, `claude` and notifier.
+fn survey(f: &Factory, notifier: &std::path::Path) -> (bool, Value) {
+    paja_with(
+        &f.home,
+        &f.repo,
+        &["survey"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+            ("PAJA_NOTIFIER", notifier),
+        ],
+    )
+}
+
+#[test]
+fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
+    let f = Factory::new("true\n", "approve");
+    let (notifier, notices) = fake_notifier(&f);
+    let finding = |title: &str| {
+        serde_json::json!({
+            "rule": "6. Units stay small enough to hold in the head.",
+            "title": title,
+            "paths": ["feature.txt"],
+            "evidence": "one function of 1,017 lines",
+            "cost": "every change to a round",
+            "spec": format!("## Goal\n\n{title}.\n\nTouches: feature.txt\n"),
+        })
+    };
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        serde_json::json!({
+            "is_error": false, "total_cost_usd": 0.06,
+            "structured_output": {"findings": [
+                finding("Split the round loop"), finding("Name the stages"),
+                finding("Parse events once"), finding("A fourth one"),
+            ]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, found) = survey(&f, &notifier);
+    assert!(ok, "{found}");
+    assert_eq!(found["repo"], "acme/app", "{found}");
+    assert_eq!(found["base"].as_str().unwrap().len(), 40, "{found}");
+    let findings = found["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 3, "at most three: {found}");
+    assert_eq!(findings[0]["title"], "Split the round loop", "{found}");
+    assert_eq!(
+        findings[0]["spec"],
+        "## Goal\n\nSplit the round loop.\n\nTouches: feature.txt"
+    );
+    for key in ["rule", "paths", "evidence", "cost"] {
+        assert!(!findings[0][key].is_null(), "{key} missing from {found}");
+    }
+    // The agent read the default branch read-only, given what Paja measured there.
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    let last = &args[args.rfind("PAJA-SURVEY").unwrap()..];
+    for part in [
+        "The project's design rules, from CLAUDE.md",
+        "The 20 longest source files:\n- ",
+        "among the last 50 commits:\n- ",
+        " landings",
+        "Return at most 3 findings, worst first.",
+        "Nothing worth doing is a good answer",
+        "--tools Read,Glob,Grep,Bash ",
+        "--read-only",
+        "--permission-mode auto",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    // Recorded with what the session spent, and told in one notice.
+    let ran = events_of(&f, "survey.ran");
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    let data = &ran[0]["data"];
+    assert_eq!(data["repo"], "acme/app", "{data}");
+    assert_eq!(data["base"], found["base"], "{data}");
+    assert_eq!(data["findings"].as_array().unwrap().len(), 3, "{data}");
+    assert_eq!(data["findings"][0]["title"], "Split the round loop");
+    assert_eq!(data["findings"][0]["paths"][0], "feature.txt");
+    assert!(data["findings"][0]["spec"].is_null(), "{data}");
+    assert_eq!(data["steps"][0]["role"], "survey", "{data}");
+    assert_eq!(data["steps"][0]["cost_usd"], 0.06, "{data}");
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(
+        told.starts_with("Paja: a survey of acme/app has 3 refactor specs to read|"),
+        "{told}"
+    );
+    let sent = events_of(&f, "notify.sent");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["data"]["kind"], "surveyed");
+    // Nothing was filed, and the checkout is gone.
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    for write in [
+        "issue create",
+        "issue edit",
+        "issue comment",
+        "label create",
+    ] {
+        assert!(!gh.contains(write), "{write} in {gh}");
+    }
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    assert_eq!(envs, serde_json::json!([]), "{envs}");
+    let branches = git_out(&f.repo, &["branch", "--list", "paja/*-survey"]);
+    assert!(branches.trim().is_empty(), "{branches}");
+
+    // The MCP door gives the same JSON.
+    let mut mcp = Mcp::start(
+        &f.home,
+        &f.repo,
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+            ("PAJA_NOTIFIER", notifier.as_path()),
+        ],
+    );
+    mcp.initialize();
+    let (ok, door) = mcp.call("survey", serde_json::json!({}));
+    assert!(ok, "{door}");
+    assert_eq!(door, found, "both doors give the same JSON");
+
+    // Nothing worth doing is an answer, and no notice.
+    std::fs::remove_file(f.tmp.path().join("survey.json")).unwrap();
+    let before = std::fs::read_to_string(&notices).unwrap().lines().count();
+    let (ok, none) = survey(&f, &notifier);
+    assert!(ok, "{none}");
+    assert_eq!(none["findings"], serde_json::json!([]), "{none}");
+    let after = std::fs::read_to_string(&notices).unwrap().lines().count();
+    assert_eq!(before, after, "no notice without specs");
+
+    // An agent that gives no list is an error that says what to do, and its spend is kept.
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        r#"{"is_error": false, "total_cost_usd": 0.01, "structured_output": {"title": "x"}}"#,
+    )
+    .unwrap();
+    let (ok, broken) = survey(&f, &notifier);
+    assert!(!ok, "{broken}");
+    let err = broken["error"].as_str().unwrap();
+    assert!(err.contains("try `paja survey` again"), "{err}");
+    let ran = events_of(&f, "survey.ran");
+    assert_eq!(ran.last().unwrap()["data"]["failed"], true, "{ran:?}");
+    assert_eq!(ran.last().unwrap()["data"]["steps"][0]["cost_usd"], 0.01);
+}
+
+// Unix only: the wait for the held survey uses the fake's marker file, as the draft's test does.
+#[cfg(unix)]
+#[test]
+fn one_survey_per_repository_runs_at_a_time() {
+    let f = Factory::new("true\n", "approve");
+    let (notifier, _) = fake_notifier(&f);
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("survey-hold"), "").unwrap();
+    let first = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_NOTIFIER", &notifier)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "survey"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(first.id());
+    wait_until(&f, "the first survey running", || {
+        dir.join("survey-alive").exists()
+    });
+    let (ok, second) = survey(&f, &notifier);
+    assert!(!ok, "{second}");
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("a survey of acme/app is already running"),
+        "{second}"
+    );
+    std::fs::remove_file(dir.join("survey-hold")).unwrap();
+    std::mem::forget(guard);
+    let output = output_within(first, std::time::Duration::from_secs(30));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+}
+
 #[test]
 fn a_talk_without_a_reply_says_so_and_keeps_nothing() {
     let f = Factory::new("true\n", "escalate");
@@ -10506,7 +10696,7 @@ fn env_create_refuses_the_names_paja_gives_its_own_environments() {
     let tmp = tempfile::tempdir().unwrap();
     let (home, repo) = (tmp.path().join("home"), tmp.path().join("repo"));
     init_repo(&repo);
-    let paja_names = ["triage", "work-5", "plan-5"]
+    let paja_names = ["triage", "survey", "work-5", "plan-5"]
         .map(|what| paja::jono::env_name_for("acme/app", what))
         .into_iter()
         .chain(["work-5".to_string(), "plan-5".to_string()]);

@@ -5,233 +5,31 @@
 //! as the matching `paja --json` command; a failure is a tool error whose text is
 //! `{"error": "..."}`, so an agent reads both the same way.
 
+mod args;
+
 use std::path::PathBuf;
 
 use anyhow::Result;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Implementation, ServerCapabilities, ServerConfig};
-use rmcp::{schemars, tool, tool_handler, tool_router, ServerHandler, ServiceExt};
-use serde::Deserialize;
+use rmcp::{tool, tool_handler, tool_router, ServerHandler, ServiceExt};
 use serde_json::{json, Value};
 
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono;
+pub use args::{
+    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, InitArgs, ListArgs, LogArgs,
+    ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs,
+    SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
+};
 
 #[derive(Clone)]
 pub struct PajaMcp {
     home: Home,
     #[allow(dead_code)] // read by the code #[tool_handler] generates
     tool_router: ToolRouter<Self>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct CreateArgs {
-    /// Environment name: 1-40 characters of a-z, 0-9 and '-'. The branch is `paja/<name>`.
-    name: String,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-    /// Commit, branch or tag to start from. Defaults to the repository's HEAD.
-    base: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct NameArgs {
-    /// Environment name.
-    name: String,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct RemoveArgs {
-    /// Environment name.
-    name: String,
-    /// Discard uncommitted changes in the worktree.
-    #[serde(default)]
-    force: bool,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct RepoArgs {
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct StructureArgs {
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-    /// The ref or commit to read the rules from and compare with. Defaults to the default
-    /// branch as last fetched.
-    base: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct UsageArgs {
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-    /// Only this work item.
-    item: Option<u64>,
-    /// Only steps recorded on or after this UTC date (YYYY-MM-DD).
-    since: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ListArgs {
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-    /// List the work items of every repository, each with its repository.
-    #[serde(default)]
-    all: bool,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct NumberArgs {
-    /// The GitHub issue number, in the repository of the checkout.
-    number: u64,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct SetArgs {
-    /// The GitHub issue number, in the repository of the checkout.
-    number: u64,
-    /// queued, active, landed, escalated or waiting.
-    status: String,
-    /// Why, for example the question an escalation asks or what a waiting item waits for
-    /// (required for waiting).
-    note: Option<String>,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct AnswerArgs {
-    /// The GitHub issue number of an escalated item.
-    number: u64,
-    /// The answer: recorded for the next run and posted as a comment on the issue.
-    text: String,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct DiscussArgs {
-    /// The GitHub issue number of an escalated item.
-    number: u64,
-    /// A question about the item, or what Paja should do.
-    text: String,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct DraftArgs {
-    /// What the person wants built, in their own words. Optional when `from` is given, where it
-    /// steers the draft.
-    #[serde(default)]
-    text: Option<String>,
-    /// Draft from this open issue of the repository (an outside idea): its title and body
-    /// reach the agent as data, and the draft links it and credits its author.
-    #[serde(default)]
-    from: Option<u64>,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct FileArgs {
-    /// The issue's title.
-    title: String,
-    /// The issue's body: what to build and the acceptance criteria.
-    #[serde(default)]
-    body: String,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct RecommendArgs {
-    /// What the person is building, in their words.
-    building: String,
-    /// Languages or frameworks the person prefers, if any. They win unless one is a poor fit.
-    #[serde(default)]
-    prefer: Vec<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct InitArgs {
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-    /// When the repository has no workflow, write one that runs the checks on pull requests.
-    #[serde(default)]
-    ci: bool,
-    /// Write the files again on the branch although .paja/checks is on the default branch.
-    #[serde(default)]
-    force: bool,
-    /// Don't run the detection agent: use the built-in table of known files (Rust, Node, Python,
-    /// Go).
-    #[serde(default)]
-    no_agent: bool,
-    /// Start a new project instead: the name of a GitHub repository to create under the
-    /// signed-in account. Needs `stack` (call `init_recommend` first to choose one); `repo`, `ci`,
-    /// `force` and `no_agent` are not used.
-    new: Option<String>,
-    /// With `new`: any language or framework; rust, node and python have a built-in skeleton.
-    stack: Option<String>,
-    /// With `new`: make the repository public (default: private).
-    #[serde(default)]
-    public: bool,
-    /// With `new`: the directory to clone into (default: the name, in the server's directory).
-    dir: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct WorkersArgs {
-    /// The number of workers, 0 to 32 (0 lets the busy workers finish and starts none). Leave
-    /// it out to show the current number.
-    workers: Option<u32>,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-/// The arguments of `pool_lanes`, the deprecated old name of `pool_workers`.
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct OldWorkersArgs {
-    /// The number of workers, as `pool_workers`'s `workers` (its name before the rename).
-    lanes: Option<u32>,
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct SettingsSetArgs {
-    /// The setting's name: session-limit, weekly-limit, check-every, notifications or push-url.
-    key: String,
-    /// Its new value as text (a number for the limits and check-every; auto, desktop or off for
-    /// notifications; an https:// URL for push-url). Leave it out to put the setting back to
-    /// its default.
-    value: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct ModelSetArgs {
-    /// Any path inside the repository. Defaults to the directory the server runs in.
-    repo: Option<String>,
-    /// The role: build, fix, review, re-review, review-2, triage, plan or arbiter.
-    role: String,
-    /// The model: an alias (fable, opus, sonnet, haiku) or a full model name. Leave it out to
-    /// put the role back to the repository's .paja/models.
-    model: Option<String>,
-    /// The effort: low, medium, high, xhigh or max. Leave it out for the model's own.
-    effort: Option<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub struct LogArgs {
-    /// Only the last N events.
-    limit: Option<usize>,
 }
 
 /// The checkout a tool acts on: `repo`, or the server's directory. Absolute, so errors name the
@@ -273,7 +71,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Ahjo: create an isolated environment, a git worktree on branch paja/<name> with its own block of 100 ports. A branch kept from an earlier environment of the same name is resumed. Names shaped like the ones Paja gives its own environments (`<repo>-<hash>-work-<n>`, `<repo>-<hash>-plan-<n>`, `<repo>-<hash>-talk-<n>`, `<repo>-<hash>-triage`, `<repo>-<hash>-draft`, `work-<n>`, `plan-<n>`) are refused."
+        description = "Ahjo: create an isolated environment, a git worktree on branch paja/<name> with its own block of 100 ports. A branch kept from an earlier environment of the same name is resumed. Names shaped like the ones Paja gives its own environments (`<repo>-<hash>-work-<n>`, `<repo>-<hash>-plan-<n>`, `<repo>-<hash>-talk-<n>`, `<repo>-<hash>-triage`, `<repo>-<hash>-draft`, `<repo>-<hash>-survey`, `work-<n>`, `plan-<n>`) are refused."
     )]
     async fn env_create(&self, Parameters(args): Parameters<CreateArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -736,6 +534,20 @@ impl PajaMcp {
         let home = self.home.clone();
         call(move || {
             Ok(serde_json::to_value(crate::mestari::triage(
+                &home,
+                &checkout(args.repo)?,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Survey the codebase (paja survey): one read-only agent on the survey role reads the whole default branch against the project's design rules from CLAUDE.md, given the structure report (every inherited finding of .paja/structure and the twenty longest source files) and churn (the files changed by the most landings among the last fifty commits), and drafts at most three refactors worth doing, worst first; an empty list means nothing is worth doing. Each finding is {rule, title, paths, evidence, cost, spec}, spec being a drafted spec's body (behaviour unchanged, one pull request, ending with a Touches: line). Files nothing: show them to the person, who files the ones they want with work_file. Records survey.ran and sends one notice when there are specs to read; a second survey of the repository while one runs is refused. Returns {repo, base, findings}."
+    )]
+    async fn survey(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(crate::mestari::survey(
                 &home,
                 &checkout(args.repo)?,
             )?)?)

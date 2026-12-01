@@ -31,7 +31,7 @@ pub struct Notice {
     pub repo: Option<String>,
     /// The work item, when the notice is about one.
     pub number: Option<u64>,
-    /// `escalated`, `left_findings`, `pass_failed`, `stopped` or `skipped_role`.
+    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role` or `surveyed`.
     pub kind: &'static str,
     /// What the notice is about beyond the item, recorded with it: the roles a `skipped_role`
     /// notice names, so each role is told once.
@@ -100,6 +100,22 @@ impl Notice {
             subject: None,
             title: format!("Paja: a pass failed in {place}"),
             text: text.to_string(),
+        }
+    }
+
+    /// `paja survey` drafted `count` refactor specs for the person to read; nothing was filed.
+    pub fn surveyed(repo: &str, count: usize) -> Self {
+        let specs = if count == 1 { "spec" } else { "specs" };
+        Self {
+            repo: Some(repo.to_string()),
+            number: None,
+            kind: "surveyed",
+            subject: None,
+            title: format!("Paja: a survey of {repo} has {count} refactor {specs} to read"),
+            text: format!(
+                "paja survey read the default branch and drafted {count} refactor {specs}; \
+                 nothing was filed. File the ones you want with paja work file."
+            ),
         }
     }
 

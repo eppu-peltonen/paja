@@ -1,0 +1,213 @@
+//! The arguments each MCP tool takes. Their doc comments are the tools' parameter
+//! descriptions.
+
+use rmcp::schemars;
+use serde::Deserialize;
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CreateArgs {
+    /// Environment name: 1-40 characters of a-z, 0-9 and '-'. The branch is `paja/<name>`.
+    pub(super) name: String,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// Commit, branch or tag to start from. Defaults to the repository's HEAD.
+    pub(super) base: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct NameArgs {
+    /// Environment name.
+    pub(super) name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RemoveArgs {
+    /// Environment name.
+    pub(super) name: String,
+    /// Discard uncommitted changes in the worktree.
+    #[serde(default)]
+    pub(super) force: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RepoArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct StructureArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// The ref or commit to read the rules from and compare with. Defaults to the default
+    /// branch as last fetched.
+    pub(super) base: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct UsageArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// Only this work item.
+    pub(super) item: Option<u64>,
+    /// Only steps recorded on or after this UTC date (YYYY-MM-DD).
+    pub(super) since: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ListArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// List the work items of every repository, each with its repository.
+    #[serde(default)]
+    pub(super) all: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct NumberArgs {
+    /// The GitHub issue number, in the repository of the checkout.
+    pub(super) number: u64,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SetArgs {
+    /// The GitHub issue number, in the repository of the checkout.
+    pub(super) number: u64,
+    /// queued, active, landed, escalated or waiting.
+    pub(super) status: String,
+    /// Why, for example the question an escalation asks or what a waiting item waits for
+    /// (required for waiting).
+    pub(super) note: Option<String>,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct AnswerArgs {
+    /// The GitHub issue number of an escalated item.
+    pub(super) number: u64,
+    /// The answer: recorded for the next run and posted as a comment on the issue.
+    pub(super) text: String,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DiscussArgs {
+    /// The GitHub issue number of an escalated item.
+    pub(super) number: u64,
+    /// A question about the item, or what Paja should do.
+    pub(super) text: String,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct DraftArgs {
+    /// What the person wants built, in their own words. Optional when `from` is given, where it
+    /// steers the draft.
+    #[serde(default)]
+    pub(super) text: Option<String>,
+    /// Draft from this open issue of the repository (an outside idea): its title and body
+    /// reach the agent as data, and the draft links it and credits its author.
+    #[serde(default)]
+    pub(super) from: Option<u64>,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct FileArgs {
+    /// The issue's title.
+    pub(super) title: String,
+    /// The issue's body: what to build and the acceptance criteria.
+    #[serde(default)]
+    pub(super) body: String,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct RecommendArgs {
+    /// What the person is building, in their words.
+    pub(super) building: String,
+    /// Languages or frameworks the person prefers, if any. They win unless one is a poor fit.
+    #[serde(default)]
+    pub(super) prefer: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct InitArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// When the repository has no workflow, write one that runs the checks on pull requests.
+    #[serde(default)]
+    pub(super) ci: bool,
+    /// Write the files again on the branch although .paja/checks is on the default branch.
+    #[serde(default)]
+    pub(super) force: bool,
+    /// Don't run the detection agent: use the built-in table of known files (Rust, Node, Python,
+    /// Go).
+    #[serde(default)]
+    pub(super) no_agent: bool,
+    /// Start a new project instead: the name of a GitHub repository to create under the
+    /// signed-in account. Needs `stack` (call `init_recommend` first to choose one); `repo`, `ci`,
+    /// `force` and `no_agent` are not used.
+    pub(super) new: Option<String>,
+    /// With `new`: any language or framework; rust, node and python have a built-in skeleton.
+    pub(super) stack: Option<String>,
+    /// With `new`: make the repository public (default: private).
+    #[serde(default)]
+    pub(super) public: bool,
+    /// With `new`: the directory to clone into (default: the name, in the server's directory).
+    pub(super) dir: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct WorkersArgs {
+    /// The number of workers, 0 to 32 (0 lets the busy workers finish and starts none). Leave
+    /// it out to show the current number.
+    pub(super) workers: Option<u32>,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+/// The arguments of `pool_lanes`, the deprecated old name of `pool_workers`.
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct OldWorkersArgs {
+    /// The number of workers, as `pool_workers`'s `workers` (its name before the rename).
+    pub(super) lanes: Option<u32>,
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct SettingsSetArgs {
+    /// The setting's name: session-limit, weekly-limit, check-every, notifications or push-url.
+    pub(super) key: String,
+    /// Its new value as text (a number for the limits and check-every; auto, desktop or off for
+    /// notifications; an https:// URL for push-url). Leave it out to put the setting back to
+    /// its default.
+    pub(super) value: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ModelSetArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// The role: build, fix, review, re-review, review-2, triage, plan, arbiter, spec or survey.
+    pub(super) role: String,
+    /// The model: an alias (fable, opus, sonnet, haiku) or a full model name. Leave it out to
+    /// put the role back to the repository's .paja/models.
+    pub(super) model: Option<String>,
+    /// The effort: low, medium, high, xhigh or max. Leave it out for the model's own.
+    pub(super) effort: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct LogArgs {
+    /// Only the last N events.
+    pub(super) limit: Option<usize>,
+}

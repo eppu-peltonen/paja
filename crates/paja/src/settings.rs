@@ -41,7 +41,7 @@ pub const EV_MODEL: &str = "settings.model";
 
 /// The roles whose model can be chosen per repository: every `.paja/models` role but `init`,
 /// which runs before Paja knows the repository by name.
-pub const MODEL_ROLES: [&str; 9] = [
+pub const MODEL_ROLES: [&str; 10] = [
     "build",
     "fix",
     "review",
@@ -51,6 +51,7 @@ pub const MODEL_ROLES: [&str; 9] = [
     "plan",
     "arbiter",
     "spec",
+    "survey",
 ];
 /// The longest model name a choice may hold.
 const MAX_MODEL_LEN: usize = 100;
@@ -361,34 +362,6 @@ pub fn set(home: &Home, key: &str, value: Option<&str>) -> Result<Report> {
     show(home)
 }
 
-/// The text `paja settings` prints: one line per setting.
-pub fn describe(report: &Report) -> String {
-    let width = report
-        .settings
-        .iter()
-        .map(|s| s.key.len())
-        .max()
-        .unwrap_or(0);
-    let shown = |v: &Value| match v {
-        Value::String(s) => s.clone(),
-        Value::Null => "none".to_string(),
-        other => other.to_string(),
-    };
-    report
-        .settings
-        .iter()
-        .map(|s| {
-            let value = if s.value.is_null() {
-                format!("{} (default)", shown(&s.default))
-            } else {
-                shown(&s.value)
-            };
-            format!("{:width$}  {value}", s.key)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// What each role decides, for `paja settings models` and Paja Desk's Settings.
 fn role_about(role: &str) -> &'static str {
     match role {
@@ -401,6 +374,7 @@ fn role_about(role: &str) -> &'static str {
         "plan" => "The pool's planner: which files an item will touch, so workers don't collide.",
         "arbiter" => "Settles an escalation before it reaches you, when an agent can decide it.",
         "spec" => "Turns a few words from New work into a spec issue for you to edit and file.",
+        "survey" => "`paja survey`: reads the whole codebase and drafts refactor specs to file.",
         _ => "",
     }
 }

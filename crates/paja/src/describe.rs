@@ -1,0 +1,117 @@
+//! The text `paja settings`, `paja triage` and `paja survey` print without `--json`.
+
+use serde_json::Value;
+
+use crate::mestari::{Survey, TriageReport, Verdict};
+use crate::settings::Report;
+
+/// `paja settings`: one line per setting.
+pub fn settings(report: &Report) -> String {
+    let width = report
+        .settings
+        .iter()
+        .map(|s| s.key.len())
+        .max()
+        .unwrap_or(0);
+    let shown = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "none".to_string(),
+        other => other.to_string(),
+    };
+    report
+        .settings
+        .iter()
+        .map(|s| {
+            let value = if s.value.is_null() {
+                format!("{} (default)", shown(&s.default))
+            } else {
+                shown(&s.value)
+            };
+            format!("{:width$}  {value}", s.key)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `paja triage`: each follow-up's verdict and reason, then what is left for the person.
+pub fn triage(report: &TriageReport) -> String {
+    let notes = report.retried_notes.iter().map(|note| match &note.error {
+        None => format!(
+            "noted on #{} that #{} was closed as its duplicate",
+            note.on, note.number
+        ),
+        Some(error) => format!(
+            "noting on #{} that #{} was closed as its duplicate failed again: {error}",
+            note.on, note.number
+        ),
+    });
+    if report.items.is_empty() {
+        let mut lines = vec!["no open follow-up issues to triage".to_string()];
+        lines.extend(notes);
+        return lines.join("\n");
+    }
+    let mut lines: Vec<String> = report
+        .items
+        .iter()
+        .map(|item| {
+            let what = match (item.verdict, item.duplicate_of) {
+                (Verdict::Keep, _) => "keep".to_string(),
+                (Verdict::Duplicate, Some(of)) => format!("duplicate of #{of}"),
+                (Verdict::Duplicate, None) => "duplicate".to_string(),
+                (Verdict::AlreadyFixed, _) => "already fixed".to_string(),
+                (Verdict::NotWorthDoing, _) => "not worth doing".to_string(),
+            };
+            let state = match (&item.error, item.closed) {
+                // A closed item's error is its note's, which says it was closed.
+                (Some(error), true) => format!(" ({error})"),
+                (Some(error), false) => format!(" (not closed: {error})"),
+                (None, true) => " (closed)".to_string(),
+                (None, false) => String::new(),
+            };
+            format!(
+                "#{} {}: {what}{state}\n    {}",
+                item.number, item.title, item.reason
+            )
+        })
+        .collect();
+    if !report.not_worth_doing.is_empty() {
+        lines.push(format!(
+            "left open for you to decide (not worth doing): {}",
+            report
+                .not_worth_doing
+                .iter()
+                .map(|n| format!("#{n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    lines.extend(notes);
+    lines.join("\n")
+}
+
+/// `paja survey`: each finding with its spec, worst first, and how to file one.
+pub fn survey(survey: &Survey) -> String {
+    let base = &survey.base[..survey.base.len().min(7)];
+    if survey.findings.is_empty() {
+        return format!("survey of {} at {base}: nothing worth doing", survey.repo);
+    }
+    let mut text = format!(
+        "survey of {} at {base}: {} refactor spec(s), worst first; nothing was filed\n",
+        survey.repo,
+        survey.findings.len()
+    );
+    for (i, f) in survey.findings.iter().enumerate() {
+        text.push_str(&format!(
+            "\n{}. {}\n   rule: {}\n   paths: {}\n   evidence: {}\n   cost: {}\n\n{}\n",
+            i + 1,
+            f.title,
+            f.rule,
+            f.paths.join(", "),
+            f.evidence,
+            f.cost,
+            f.spec
+        ));
+    }
+    text.push_str("\nFile the ones you want: paja work file --title \"<title>\" --body \"<spec>\"");
+    text
+}

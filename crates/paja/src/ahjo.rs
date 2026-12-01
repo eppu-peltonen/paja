@@ -91,9 +91,9 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
         bail!(
             "environment name {:?} has the shape Paja gives its own environments \
              (`<repo>-<hash>-work-<n>`, `<repo>-<hash>-plan-<n>`, `<repo>-<hash>-talk-<n>`, \
-             `<repo>-<hash>-triage`, `<repo>-<hash>-draft`, `work-<n>`, `plan-<n>`, where \
-             `<hash>` is any six hex digits), and Paja would reuse, reset and remove it; pick \
-             another name",
+             `<repo>-<hash>-triage`, `<repo>-<hash>-draft`, `<repo>-<hash>-survey`, \
+             `work-<n>`, `plan-<n>`, where `<hash>` is any six hex digits), and Paja would \
+             reuse, reset and remove it; pick another name",
             opts.name
         );
     }
@@ -102,9 +102,9 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
 
 /// Whether `name` has the shape of a name Paja gives its own environments: what
 /// [`crate::jono::env_name_for`] makes (an optional `<repo>-`, six hex digits, then `-triage`,
-/// a spec draft's `-draft`, `-work-<n>`, a plan's `-plan-<n>` or a talk with Mestari's
-/// `-talk-<n>`), or the `work-<n>` and `plan-<n>` of releases before names carried the
-/// repository.
+/// a spec draft's `-draft`, a survey's `-survey`, `-work-<n>`, a plan's `-plan-<n>` or a talk
+/// with Mestari's `-talk-<n>`), or the `work-<n>` and `plan-<n>` of releases before names
+/// carried the repository.
 pub fn is_paja_name(name: &str) -> bool {
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     if ["work-", "plan-"]
@@ -119,7 +119,7 @@ pub fn is_paja_name(name: &str) -> bool {
         let hash = head.rsplit('-').next().unwrap_or(head);
         hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit())
     };
-    ["-triage", "-draft"]
+    ["-triage", "-draft", "-survey"]
         .iter()
         .any(|what| name.strip_suffix(what).is_some_and(hashed))
         || ["-work-", "-plan-", "-talk-"].iter().any(|what| {
