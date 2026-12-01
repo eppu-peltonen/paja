@@ -39,6 +39,9 @@ the real repository, to the smoke tests.
 - `crates/paja/src/ahjo.rs`: environments, i.e. git worktrees with their own port blocks.
 - `crates/paja/src/jono.rs`: the work queue, imported from GitHub issues with the work label (`paja` here; `gh`,
   or `$PAJA_GH`).
+- `crates/paja/src/forge.rs`: the `Forge` trait Jono asks GitHub through, in Jono's terms, and `GhForge`, the only
+  code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's tests use the in-memory forge
+  in `jono/fake_forge.rs`.
 - `crates/paja/src/mestari/`: `paja run`, the build, check, review and land loop for one work item. Only the high-risk
   parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
   verdicts), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),

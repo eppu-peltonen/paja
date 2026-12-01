@@ -7,6 +7,7 @@ pub mod ahjo;
 pub mod compat;
 pub mod describe;
 pub mod events;
+pub mod forge;
 pub mod home;
 pub mod hook;
 pub mod init;

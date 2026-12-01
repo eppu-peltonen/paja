@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::ahjo::{self, git_command};
 use crate::home::Home;
-use crate::jono::{self, Labels, LABELS_FILE};
+use crate::jono::{Labels, LABELS_FILE};
 
 use crate::structure::STRUCTURE_FILE;
 
@@ -524,7 +524,7 @@ fn review_section(d: &Detected) -> String {
 
 /// The URL of an open pull request from `paja/init`, if there is one.
 fn open_pull_request(ok: &ahjo::Untampered) -> Option<String> {
-    let out = jono::gh(
+    let out = crate::forge::gh(
         ok,
         &[
             "pr", "list", "--head", BRANCH, "--state", "open", "--json", "url",
@@ -599,7 +599,7 @@ fn prepare_and_open(
         (&labels.work, "Work for Paja"),
         (&labels.follow_up, "A non-blocking finding Paja filed"),
     ] {
-        match jono::gh(
+        match crate::forge::gh(
             ok,
             &["label", "create", label, "--description", description],
         ) {
@@ -660,7 +660,7 @@ fn prepare_and_open(
         shape::summary(debt, &shapes),
         labels.work
     );
-    let created = jono::gh(
+    let created = crate::forge::gh(
         ok,
         &[
             "pr",

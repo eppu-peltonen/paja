@@ -15,6 +15,7 @@ file-lines 600 crates/paja/src/**
 forbid crates/paja/src/** !crates/paja/src/platform.rs !crates/paja/src/home.rs !crates/paja/src/main.rs std::env::var -- read the environment in platform.rs, home.rs or main.rs and pass the value in
 forbid crates/paja/src/mestari/** ^\s*use super::\*; -- import what you use by name
 forbid crates/paja/src/jono.rs crate::mestari -- Jono is below Mestari; move what both need down
+forbid crates/paja/src/jono.rs gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Jono needs one
 forbid crates/paja/src/usage.rs crate::mestari -- usage.rs is below Mestari; move what both need down
 forbid crates/paja/src/events.rs crate::home -- the event log is below the home; pass in what it needs from there
 forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read

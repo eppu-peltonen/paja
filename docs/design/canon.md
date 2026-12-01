@@ -146,6 +146,7 @@ rule again.
 - **`verdict: String`** (rule 4): a review's verdict, a closed set, is kept as a string in `mestari/mod.rs`,
   `live.rs`, `record.rs`, `arbiter.rs` and `triage.rs`.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
-  starts the tools itself instead of asking an edge interface.
+  (`mestari/`) and `init/` start the tools themselves instead of asking an edge interface. Jono asks GitHub through
+  `forge::Forge` and starts no `gh`.
 - **The `#[allow(clippy::too_many_arguments)]`** (rules 6, 9): ten of them, in `mestari/mod.rs`, `mestari/agent.rs`,
   `mestari/land.rs` and `mestari/review.rs`, each a parameter list over budget with the check suppressed.
