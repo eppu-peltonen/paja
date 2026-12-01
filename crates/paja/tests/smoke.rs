@@ -6154,12 +6154,13 @@ fn a_malformed_open_file_stops_the_run_and_fails_its_check() {
     );
 }
 
-/// The run record comments the fake `gh` wrote, in order: `POST <path>` or `PATCH <path>`.
+/// The run record comments the fake `gh` wrote, in order: `POST <path>` or `PATCH <path>`, with
+/// `{` and `}` left out, since the shell running the fake on Windows may expand them.
 fn record_writes(f: &Factory) -> Vec<String> {
     std::fs::read_to_string(f.tmp.path().join("record-writes"))
         .unwrap_or_default()
         .lines()
-        .map(str::to_string)
+        .map(|l| l.replace(['{', '}'], ""))
         .collect()
 }
 
@@ -6183,9 +6184,9 @@ fn a_run_keeps_one_record_comment_on_its_pull_request_and_links_it_from_the_body
     assert_eq!(
         writes,
         [
-            "POST repos/{owner}/{repo}/issues/1/comments",
-            "PATCH repos/{owner}/{repo}/issues/comments/501",
-            "PATCH repos/{owner}/{repo}/issues/comments/501",
+            "POST repos/owner/repo/issues/1/comments",
+            "PATCH repos/owner/repo/issues/comments/501",
+            "PATCH repos/owner/repo/issues/comments/501",
         ],
         "{stderr}"
     );
@@ -6264,7 +6265,7 @@ fn an_item_parked_before_a_pull_request_has_one_redacted_record_comment_on_its_i
     assert_eq!(report["outcome"], "escalated", "{report}");
     assert_eq!(
         record_writes(&f),
-        ["POST repos/{owner}/{repo}/issues/5/comments"]
+        ["POST repos/owner/repo/issues/5/comments"]
     );
     let body = last_record_body(&f);
     assert!(body.starts_with("<!-- paja-run-record #5 -->\n"), "{body}");
@@ -6302,8 +6303,8 @@ fn an_item_parked_before_a_pull_request_has_one_redacted_record_comment_on_its_i
     assert_eq!(
         record_writes(&f),
         [
-            "POST repos/{owner}/{repo}/issues/5/comments",
-            "PATCH repos/{owner}/{repo}/issues/comments/501",
+            "POST repos/owner/repo/issues/5/comments",
+            "PATCH repos/owner/repo/issues/comments/501",
         ]
     );
     let on_issue = std::fs::read_to_string(f.tmp.path().join("records-5")).unwrap();
