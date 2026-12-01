@@ -4,6 +4,84 @@ use super::*;
 /// this, followed by the question.
 pub(super) const ASK: &str = "PAJA-QUESTION:";
 
+/// What the builder is asked. `programs` are the ones `.paja/commands` lets it run; `structure`
+/// is whether the default branch has structure rules (`.paja/structure`).
+pub(super) fn builder_prompt(
+    item: &WorkItem,
+    programs: &[String],
+    checks: &[String],
+    structure: bool,
+) -> String {
+    let checks = checks
+        .iter()
+        .map(|c| format!("`{c}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "You are Paja's builder. Implement this GitHub issue in the current checkout, following \
+         CLAUDE.md.\n\n{design}\n\nKeep the change small and focused on the issue. Run the checks \
+         CLAUDE.md lists (Vasara's checks, every command in `.paja/checks` on the default \
+         branch: {checks}), \
+         and commit your work on the current branch (never push, never switch branches). Commit \
+         with `git add -A && git commit -m '<message>'`, the message one single-quoted argument \
+         that ends with `Closes #{number}`. Read and change files with the file tools; Bash is \
+         only for {programs}, and Paja's deny-list hook blocks anything else (no `$(`, \
+         heredocs or redirects). When output is long, pipe it through `tail -n 80` or `grep`. If the \
+         issue leaves a decision only the person can make (what to build or what is out of scope, \
+         not how to build it), don't put the question in code, tests or commits: commit nothing, \
+         and end your final message with a line that starts with `{ASK}` followed by the \
+         question, the options and your recommendation. Paja then asks the person on the \
+         issue.\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
+        design = design_step(structure),
+        number = item.number,
+        programs = programs_prose(programs),
+        title = item.title,
+        body = item.body,
+        answers = answers(item)
+    )
+}
+
+/// The builder's design step: where the change belongs, and making room for it first.
+fn design_step(structure: bool) -> String {
+    let rules = if structure {
+        "Vasara also checks the project's structure rules (`.paja/structure` on the default \
+         branch), and switching a lint off is never the fix."
+    } else {
+        "Switching a lint off is never the fix."
+    };
+    format!(
+        "Before writing, find the module that owns what the issue changes. Put the change there, \
+         behind that module's interface, and keep private what callers don't need. Keep code \
+         that decides apart from code that starts processes or touches files, network or the \
+         clock. If the change doesn't fit (the function is already long, the data it needs is \
+         read raw somewhere else, the seam it needs isn't there), make room first: one or more \
+         commits that reshape the code with behaviour unchanged and the checks passing, then the \
+         change. Don't append a case to a unit that is already too big. Don't add structure the \
+         change doesn't need: no interface with one implementation that hides nothing, no \
+         option nobody asked for. {rules} If making room is bigger than the change itself, \
+         commit nothing and ask with `{ASK}`, recommending a preparatory issue this one should \
+         depend on: that is a question of scope, which is the person's."
+    )
+}
+
+/// The line that ends a fix round's feedback about the change's shape.
+pub(super) const FIX_THE_SHAPE: &str = "Fix the shape, not the symptom: split by responsibility, \
+     don't trim lines or move code to hide it.";
+
+/// Ends `feedback` with [`FIX_THE_SHAPE`] when what it sends back is about the change's shape:
+/// a failed structure check, or a design blocker.
+pub(super) fn end_with_shape(feedback: &mut String, about_shape: bool) {
+    if about_shape {
+        feedback.push_str(&format!("\n\n{FIX_THE_SHAPE}"));
+    }
+}
+
+/// Whether a review's blockers hold a design blocker. A reviewer names the design rule a
+/// change breaks in free text, so this reads the phrase the review prompt asks for.
+pub(super) fn names_a_design_rule(blockers: &str) -> bool {
+    blockers.to_lowercase().contains("design rule")
+}
+
 /// The question the builder asked in its final message, if it asked one.
 pub(super) fn builder_question(out: &Value) -> Option<String> {
     let text = out["result"].as_str()?;
@@ -78,6 +156,97 @@ pub(super) fn show_answer(answer: &jono::Answer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item() -> WorkItem {
+        WorkItem {
+            repo: "acme/app".into(),
+            number: 9,
+            title: "T".into(),
+            body: "B".into(),
+            url: String::new(),
+            open: true,
+            status: crate::jono::Status::Active,
+            note: None,
+            usage: None,
+            answers: Vec::new(),
+            waiting_on: Vec::new(),
+            priority: Default::default(),
+            claim: None,
+            brief: None,
+            talk: Vec::new(),
+        }
+    }
+
+    fn prompt(structure: bool) -> String {
+        builder_prompt(&item(), &[], &["make test".to_string()], structure)
+    }
+
+    #[test]
+    fn the_builder_decides_where_the_change_belongs_before_writing_it() {
+        let prompt = prompt(true);
+        let design = prompt.find("Before writing").unwrap();
+        assert!(
+            prompt.find("following CLAUDE.md").unwrap() < design,
+            "{prompt}"
+        );
+        assert!(design < prompt.find("Issue #9").unwrap(), "{prompt}");
+        for point in [
+            // The owner, behind its interface.
+            "find the module that owns what the issue changes. Put the change there, behind \
+             that module's interface, and keep private what callers don't need.",
+            // Deciding apart from mechanisms.
+            "Keep code that decides apart from code that starts processes or touches files, \
+             network or the clock.",
+            // Make room first.
+            "If the change doesn't fit (the function is already long, the data it needs is read \
+             raw somewhere else, the seam it needs isn't there), make room first: one or more \
+             commits that reshape the code with behaviour unchanged and the checks passing, then \
+             the change. Don't append a case to a unit that is already too big.",
+            // No structure the change doesn't need.
+            "no interface with one implementation that hides nothing, no option nobody asked for",
+            // The structure rules, and no lint switched off.
+            "Vasara also checks the project's structure rules (`.paja/structure` on the default \
+             branch), and switching a lint off is never the fix.",
+            // Room bigger than the change is a question of scope.
+            "If making room is bigger than the change itself, commit nothing and ask with \
+             `PAJA-QUESTION:`, recommending a preparatory issue this one should depend on: that \
+             is a question of scope, which is the person's.",
+        ] {
+            assert!(prompt.contains(point), "{point}\n\n{prompt}");
+        }
+    }
+
+    #[test]
+    fn a_project_without_structure_rules_is_not_told_about_them() {
+        let prompt = prompt(false);
+        assert!(!prompt.contains(".paja/structure"), "{prompt}");
+        assert!(!prompt.contains("structure rules"), "{prompt}");
+        assert!(prompt.contains("Switching a lint off is never the fix."));
+        assert!(prompt.contains("make room first"), "{prompt}");
+    }
+
+    #[test]
+    fn feedback_about_shape_ends_with_the_line_that_asks_for_a_new_shape() {
+        let mut feedback = "Vasara's structure check failed.".to_string();
+        end_with_shape(&mut feedback, true);
+        assert_eq!(
+            feedback.lines().last(),
+            Some(
+                "Fix the shape, not the symptom: split by responsibility, don't trim lines or \
+                 move code to hide it."
+            )
+        );
+        let mut feedback = "The checks failed.".to_string();
+        end_with_shape(&mut feedback, false);
+        assert_eq!(feedback, "The checks failed.");
+        assert!(names_a_design_rule(
+            "Design rule 6: `run` is too long; split it."
+        ));
+        assert!(!names_a_design_rule("The parser drops the last line."));
+        assert!(!names_a_design_rule(
+            "`docs/design/architecture.md` isn't updated for the new step."
+        ));
+    }
 
     #[test]
     fn the_builder_asks_only_on_a_line_of_its_own() {
