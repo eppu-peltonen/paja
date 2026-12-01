@@ -113,6 +113,28 @@ the real repository, to the smoke tests.
 - **Docs describe Paja, nothing else.** `docs/` and other Markdown cover only how the system works and what agents
   need to work in it. Leave out references to other projects, research, and notes on inspiration or lineage.
 
+## Design rules
+
+How code is shaped; each rule's reason and test are in [`docs/design/canon.md`](docs/design/canon.md). A change keeps
+them in the code it adds or edits. Code already on `main` that breaks them is listed in the canon and is not a reason
+to break them again.
+
+1. **One owner per decision.** A file format, a tool's output, a wire shape or a policy number is known to one module.
+2. **An interface is narrower than what it hides.** Private unless a caller needs it; no `use super::*` of another
+   module's insides.
+3. **Decisions don't depend on mechanisms.** Deciding code takes and returns data; processes, files, network, clock
+   and environment sit at the edge. No module cycles.
+4. **Outside data is parsed once, at the edge.** Typed values where data enters; a closed set is an enum, not a string.
+5. **State is named.** Stages are named states and transitions, not flags and mutable locals in one long function.
+6. **Units stay small enough to hold in the head.** Functions, parameter lists and files keep their budgets; split by
+   responsibility, and values that travel together become one type.
+7. **An abstraction pays for itself.** An interface needs a second implementation, a volatile dependency or a decision
+   to hide; no pass-through layers.
+8. **Make room first.** Reshape with behaviour unchanged, then change; never append to a unit already over budget.
+9. **What a machine can check, a machine checks.** Mechanical rules live in `.paja/structure` or the linter; never
+   suppress a check to pass it.
+10. **Tests go through the interface.** Test the public surface; decisions without the world; end-to-end proves wiring.
+
 ## How changes land
 
 No human reviews pull requests. The person sets intent, approves specs and answers escalations; agents review and land
