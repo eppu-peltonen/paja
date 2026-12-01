@@ -840,6 +840,7 @@ fn arbiter_account(
 /// would be asked, and `quoted` the part of it that reviewers or a check wrote (their summaries
 /// or the last feedback), searched as `context` is; `context` is what led to it (the reviewers'
 /// verdicts, say).
+#[expect(clippy::too_many_lines, reason = "split: arbiter, overrule, ask")]
 pub(super) fn settle(
     scene: &Scene,
     question: &str,
@@ -989,6 +990,7 @@ struct Reply {
 /// agent session that sees the item, its brief, its rounds, the change on its branch and the
 /// talk so far, and replies to `text`. When `text` gives a direction, the reply carries the
 /// answer it makes of it, which `paja work answer` sends. Recorded as `work.discussed`.
+#[expect(clippy::too_many_lines, reason = "split: read, ask, record reply")]
 pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Discussion> {
     let said = text.trim();
     if said.is_empty() {

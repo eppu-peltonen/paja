@@ -9,3 +9,9 @@ default-members = ["crates/paja"]
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.89"
+
+# Function budgets (clippy.toml sets the numbers). A function over one carries an
+# `#[expect(..., reason = "...")]` naming its split, which fails once the function is fixed.
+[workspace.lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"

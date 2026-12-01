@@ -183,6 +183,7 @@ pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "split: one fn per program checked")]
 fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     // git
     match run(ahjo::git_command().arg("--version")) {
@@ -586,6 +587,7 @@ fn show(repo: &Path, rev: &str, path: &str) -> std::result::Result<Option<String
     ahjo::show_at(repo, rev, path).map_err(|e| format!("{e:#}"))
 }
 
+#[expect(clippy::too_many_lines, reason = "split: one fn per part checked")]
 fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     let proof = match ahjo::untampered(home, repo) {
         Ok(proof) => proof,

@@ -876,6 +876,7 @@ pub fn replay(events: &[Event], fallback: &str) -> Result<BTreeMap<Key, WorkItem
 
 /// [`replay`], and the closed items whose last close was a follow-up hidden by
 /// `follow-ups = off` rather than closed on GitHub.
+#[expect(clippy::too_many_lines, reason = "split: one fn per event kind")]
 fn replay_with_hidden(
     events: &[Event],
     fallback: &str,
@@ -2889,6 +2890,7 @@ pub fn discussed(
 /// Answer an escalated item: record the person's answer in the event log and queue the item
 /// again, in one step under the home lock, then post the answer on the issue so it is visible
 /// there too. The next run passes every recorded answer to its agents.
+#[expect(clippy::too_many_lines, reason = "split: record, then GitHub")]
 pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkItem> {
     if text.trim().is_empty() {
         bail!("the answer for #{number} is empty; say what Paja should do");

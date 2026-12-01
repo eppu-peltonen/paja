@@ -4,3 +4,8 @@
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "use `platform::command`, which keeps Paja Desk from opening a console window on Windows" },
 ]
+
+# Function budgets (CLAUDE.md, design rule 6). The lints are switched on in the workspace's
+# `Cargo.toml`; a function over a budget is split, never given a new expectation.
+too-many-lines-threshold = 100
+too-many-arguments-threshold = 7
