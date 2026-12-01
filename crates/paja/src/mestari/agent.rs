@@ -453,6 +453,70 @@ fn current_live_step() -> Option<LiveStep> {
     LIVE.with(|slot| slot.borrow().clone().flatten())
 }
 
+/// The raw stream-json one agent session printed, kept for its transcript (see
+/// [`keep_streams`]), and the throwaway `PAJA_HOME` it ran with on the host, which the
+/// transcript names instead of showing.
+#[derive(Debug, Clone, Default)]
+pub(super) struct KeptStream {
+    pub(super) stdout: Vec<u8>,
+    pub(super) scratch: Option<PathBuf>,
+}
+
+thread_local! {
+    // `None` while no transcript is published; else every session this thread ran since the
+    // last [`take_streams`], oldest first (a step can run more than one: a resume that failed
+    // and a fresh session after it, say).
+    static STREAM: std::cell::RefCell<Option<Vec<KeptStream>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// While the returned guard lives, each agent session this thread runs keeps its raw stream for
+/// [`take_streams`], besides the folded result every caller gets as before. Only a run whose
+/// default branch publishes transcripts (`sessions = full`) asks for it.
+#[must_use = "streams are kept only while the guard lives"]
+pub(super) fn keep_streams() -> KeepStreams {
+    KeepStreams {
+        before: STREAM.with(|slot| slot.replace(Some(Vec::new()))),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+/// What [`keep_streams`] returns; dropping it puts back what this thread kept before.
+pub(super) struct KeepStreams {
+    before: Option<Vec<KeptStream>>,
+    // Not `Send`: dropped on another thread, it would set that thread's slot instead.
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for KeepStreams {
+    fn drop(&mut self) {
+        STREAM.with(|slot| *slot.borrow_mut() = self.before.take());
+    }
+}
+
+/// The streams of the sessions this thread ran since the last call, oldest first; empty when
+/// streams aren't kept.
+pub(super) fn take_streams() -> Vec<KeptStream> {
+    STREAM.with(|slot| {
+        slot.borrow_mut()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    })
+}
+
+/// Keep `stdout` as another of this thread's streams, when streams are kept.
+fn keep_stream(stdout: &[u8], scratch: Option<&Path>) {
+    STREAM.with(|slot| {
+        if let Some(kept) = slot.borrow_mut().as_mut() {
+            kept.push(KeptStream {
+                stdout: stdout.to_vec(),
+                scratch: scratch.map(Path::to_path_buf),
+            });
+        }
+    });
+}
+
 /// A host scratch directory (if any) that is removed when this is dropped.
 struct Scratch(Option<PathBuf>);
 
@@ -729,9 +793,17 @@ pub(super) fn claude_with(
         },
     )
     .map(|mut out| {
-        out.stdout = fold_stream(&out.stdout);
-        out
+        // Held until the git guard has passed (below): a session that changed git's
+        // configuration leaves no stream for a transcript, whose publishing runs git.
+        let raw = std::mem::take(&mut out.stdout);
+        out.stdout = fold_stream(&raw);
+        (out, raw)
     });
+    let (output, raw) = match output {
+        Ok((out, raw)) => (Ok(out), Some(raw)),
+        Err(err) => (Err(err), None),
+    };
+    let scratch_path = scratch.0.clone();
     if let Some((step, call)) = &live {
         // The session's own totals once it ended, and its cost, unless it resumed one whose
         // result counts the earlier rounds too.
@@ -764,6 +836,11 @@ pub(super) fn claude_with(
         let _ = std::fs::remove_dir(dir);
     }
     guard.check("the agent")?;
+    // The raw stream is kept beside the result only when a transcript is published; the result,
+    // and all Mestari decides from it, is the same either way.
+    if let Some(raw) = &raw {
+        keep_stream(raw, scratch_path.as_deref());
+    }
     // Code the agent ran could also have swapped the hook's copy during the session.
     let hooked = sbx.is_some() || hooked && hook_copy_intact(&exe);
     if let (Some(sbx), Ok(out)) = (&sbx, &output) {

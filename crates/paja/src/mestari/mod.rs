@@ -30,6 +30,7 @@ pub mod pool;
 mod progress;
 pub mod ready;
 pub mod record;
+mod records;
 mod spec;
 mod triage;
 mod usage;
@@ -127,12 +128,16 @@ pub const EV_ARBITRATED: &str = "run.arbitrated";
 pub const EV_FOLLOW_UP: &str = "run.follow_up";
 /// An agent step's own final account, published in the run record unless `.paja/open` on the
 /// default branch says `sessions = off`: `{repo, number, round, role, reviewer, text, cut}`,
-/// plus `transcript: "not published"` with `sessions = full`. The role is `plan` (round 0: the
+/// (older logs hold `transcript: "not published"` with `sessions = full`). The role is `plan` (round 0: the
 /// paths the planning agent chose and why), `build` or `fix` (the session's closing result, and
 /// its question when it asked one), `review`, `re-review` or `review-2` (the whole review, with
 /// `reviewer` as in `run.reviewed`) or `arbiter` (its reasoning, and its answer or question).
 /// `text` went through [`redact_for_comment`] and was cut at [`QUOTED_CHARS`] when `cut`.
 pub const EV_ACCOUNT: &str = "run.account";
+/// Whether an agent step's transcript was published to `paja-records`, recorded when the step
+/// ends and only with `sessions = full`: `{repo, number, round, role, reviewer, published}`, plus
+/// `path` and `commit` when it was, or `reason` when it was not.
+pub const EV_TRANSCRIPT: &str = "run.transcript";
 /// The tamper lock lives in Ahjo, next to the git every command runs.
 pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
 
@@ -232,7 +237,8 @@ pub enum Sessions {
     /// Each step's own final account goes in the run record (`run.account`).
     #[default]
     Summary,
-    /// As `summary`; each step's transcript is not published yet, and the record says so.
+    /// As `summary`, and each agent step of `paja run` also publishes its redacted transcript to
+    /// the `paja-records` branch ([`records`]), recorded as `run.transcript`.
     Full,
     /// Nothing of the sessions is published: no `run.account` is recorded.
     Off,
@@ -241,10 +247,6 @@ pub enum Sessions {
 /// What `.paja/open` accepts, said in its errors.
 const OPEN_ACCEPTED: &str =
     "write it as `sessions = summary` (the default), `sessions = full` or `sessions = off`";
-
-/// What a step's record says of its transcript with `sessions = full`, until transcripts are
-/// published.
-pub const TRANSCRIPT_NOT_PUBLISHED: &str = "not published";
 
 impl Sessions {
     pub fn as_str(self) -> &'static str {
@@ -327,14 +329,11 @@ fn account_data(
     } else {
         whole
     };
-    let mut data = json!({
+    // With `full`, whether the step's transcript was published is its own `run.transcript`.
+    Some(json!({
         "repo": item.repo, "number": item.number, "round": round, "role": role,
         "reviewer": reviewer, "text": text, "cut": cut,
-    });
-    if open == Sessions::Full {
-        data["transcript"] = json!(TRANSCRIPT_NOT_PUBLISHED);
-    }
-    Some(data)
+    }))
 }
 
 /// Record a step's own account as `run.account` (see [`account_data`]).
@@ -1415,6 +1414,8 @@ fn run_item(
     } = config;
     // What this item's agents spend is recorded as they run.
     let _live = live_scope();
+    // With `sessions = full`, each agent step's raw stream is kept for its transcript.
+    let _streams = (open == Sessions::Full).then(keep_streams);
     let (env, kept) = environment(home, repo, base, item)?;
     // The default branch the change is judged against: it moves forward when the branch is
     // brought up to date with it.
@@ -1603,6 +1604,24 @@ fn run_item(
                 &checks,
             )
         });
+        if !skip_build && open == Sessions::Full {
+            records::publish_step(
+                home,
+                repo,
+                &env.path,
+                &records::Step {
+                    item,
+                    round,
+                    role,
+                    reviewer: None,
+                    reviewers: None,
+                    model: models.chosen(role).map(|c| c.model.clone()),
+                },
+                built
+                    .as_ref()
+                    .is_some_and(|b| b.as_ref().err().is_some_and(is_tampered)),
+            );
+        }
         let built = match built {
             None => None,
             Some(Ok(built)) => Some(built),
@@ -1986,6 +2005,22 @@ fn run_item(
                 &checks,
                 &commands.reviewer,
             );
+            if open == Sessions::Full {
+                records::publish_step(
+                    home,
+                    repo,
+                    &env.path,
+                    &records::Step {
+                        item,
+                        round,
+                        role,
+                        reviewer: Some(reviewer),
+                        reviewers: Some(reviewers as u32),
+                        model: models.chosen(role).map(|c| c.model.clone()),
+                    },
+                    reviewed.as_ref().err().is_some_and(is_tampered),
+                );
+            }
             match reviewed {
                 Ok((review, used)) => {
                     steps.push(used);
@@ -2930,6 +2965,8 @@ fn record_step(
     reviewers: Option<u32>,
 ) -> Result<()> {
     let model = models.and_then(|m| m.chosen(role)).map(|c| c.model.clone());
+    // A stream kept from an earlier session is never taken for this step's.
+    let _ = take_streams();
     live_step((role != "arbiter").then(|| LiveStep {
         repo: item.repo.clone(),
         number: item.number,
@@ -4546,7 +4583,8 @@ mod tests {
         .unwrap();
         assert_eq!(data["cut"], true);
         assert_eq!(data["reviewer"], 2);
-        assert_eq!(data["transcript"], "not published");
+        // Whether its transcript was published is a `run.transcript` of its own.
+        assert!(data.get("transcript").is_none());
         assert!(data["text"].as_str().unwrap().chars().count() <= QUOTED_CHARS + 20);
         assert!(account_data(
             &factory,
