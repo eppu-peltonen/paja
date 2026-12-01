@@ -12,6 +12,7 @@ crates/paja/src/mestari/detect.rs
 crates/paja/src/mestari/plan.rs
 crates/paja/src/mestari/spec.rs
 crates/paja/src/mestari/publish.rs
+crates/paja/src/mestari/records.rs
 crates/paja/src/init/generate.rs
 crates/paja/src/hook.rs
 crates/paja/src/main.rs

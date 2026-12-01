@@ -719,8 +719,9 @@ queue every five minutes.
 - every run (`run.started`) with its rounds. A round lists its `run.step` roles and models, its `run.checked` commits
   and checks passed, the files `run.changed` names and each `run.reviewed` verdict. From `run.round` it takes the
   verdict, the detail, the findings (`next.feedback`, `next.prior.blockers` and `follow_ups`, `noted`, `approved`) and
-  each step's spend, and from `run.account` each agent step's own account (`accounts: [{round, role, reviewer, text,
-  cut, transcript}]`, in the order the steps ended);
+  each step's spend, from `run.account` each agent step's own account (`accounts: [{round, role, reviewer, text,
+  cut, transcript}]`, in the order the steps ended), and from `run.transcript` whether each step's transcript was
+  published (`transcripts: [{round, role, reviewer, published, path, commit, reason, link}]`);
 - whether the next round settled a round's blockers: `settled` when the next round's review approved or no longer lists
   them, `open` when it lists one again, and `not recorded` when no round after it ran a review;
 - the arbiter's `run.arbitrated` decisions, each with the arbiter's `account` when one was published;
@@ -747,8 +748,8 @@ record](#publishing-the-record-mestaripublish)), and one `sessions = <value>` li
 
 - `summary`, the default (also with no file or no `sessions` line): each agent step's own final account goes in the run
   record;
-- `full`: as `summary` for now, and each account says `transcript: not published`. Publishing each session's transcript
-  comes later; until then no step claims a transcript that doesn't exist, and nothing is pushed for it;
+- `full`: as `summary`, and each agent step of `paja run` (`build`, `fix` and each review) also publishes its redacted
+  transcript to the `paja-records` branch (see [Transcripts](#transcripts-paja-records));
 - `off`: no account is recorded, and the run record carries none.
 
 An unknown key or `sessions` value, a line without `=` or a key named twice stops `paja run` before it claims anything, with
@@ -757,7 +758,8 @@ an error naming the file, the line and the accepted values; `paja run --check` r
 planning agent.
 
 When a step ends, Mestari records its account as `run.account` (`repo`, `number`, `round`, `role`, `reviewer`, `text`,
-`cut`, and `transcript: "not published"` with `full`), under the home lock like every write. Each role's account is:
+`cut`; logs from before transcripts were published also hold `transcript: "not published"` with `full`), under the home
+lock like every write. Each role's account is:
 
 - `plan` (round 0): the paths the planning agent chose and its own explanation (the `why` its schema asks for, else its
   closing text). Recorded with `pool.planned`, under the same lock, and only when the agent ran: a plan taken from a
@@ -806,6 +808,64 @@ failed `gh` call (the lookup, the post, the edit or the pull request body's link
 landing. `record = off` in `.paja/open` on the default branch, read through `ahjo::show_on_default_branch`, turns
 publishing off: nothing is posted, edited or linked. Paja Desk's item view shows the same published text read-only,
 whatever `.paja/open` says.
+
+#### Transcripts: `paja-records`
+
+With `sessions = full`, `records.rs` publishes what each agent step of `paja run` did: the builder's, each reviewer's and
+the arbiter's. The agents' own stdout is
+stream-json; `agent::claude_with` folds it into the one result every caller reads, as always, and only while a run
+publishes transcripts does it also keep the raw lines for the step (`keep_streams`, `take_streams`), every session the step ran
+(a failed resume and the fresh session after it, say) with the throwaway `PAJA_HOME` each ran with. A step of more than one
+session shows each under its own heading, and its header says how many. Nothing Mestari decides comes from the kept stream.
+
+When a build, fix, review or arbiter step ends (whether it succeeded or not), its stream is rendered as Markdown: a header
+(issue, round, role, reviewer, model), the assistant's text messages in order, each tool call (its name and input) with
+its result under it, matched by `tool_use_id`, and the final `result` text (a reviewer's `structured_output` too).
+System and init messages and `rate_limit_event`s are left out. The renderer only reads the stream.
+
+Redaction fails closed. Before the text is written anywhere:
+
+- the factory home (`<paja-home>`), the repository (`<repo>`), the worktree (`<worktree>`), the agent's throwaway home
+  (`<agent-home>`), their spellings in the sandbox when one ran the step (and the sandbox's own scratch home), and the
+  user's home (`<home>`) are named instead of shown, with either separator, with Windows paths in any letter case and
+  with doubled separators as JSON escapes them;
+- credential shapes become `<redacted>`: the token prefixes and leads public comments redact (`ghp_`, `gho_`, `ghs_`,
+  `github_pat_`, `sk-`, `Bearer …`, JWTs and the rest), whole private-key blocks, and `user:password@` in URLs;
+- every value of Paja's environment (which the agent's comes from) and of the git identity passed to the agent that is
+  at least 8 characters long becomes `<env:NAME>`;
+- a tool call Paja's deny-list hook blocked (its result carries `Blocked by Paja's deny-list`, which `paja hook` prints)
+  shows only a line saying so: neither its input nor its result.
+
+The text is then scanned again with the same credential patterns. A match, a stream Paja can't parse (or one that
+printed nothing), or a path it can't tell (no home directory, a sandbox path it can't spell) means the transcript is not
+published, with that reason; never a part of it. Each tool result is cut to 8 KiB first and the whole transcript to
+256 KiB, each at a line's end, with a line saying how many bytes were left out.
+
+The transcript is committed as `records/<issue>/<round>-<role>.md` (with `-<n>` for reviewer *n* when the round has two)
+to the orphan branch `paja-records` in the item's own repository. The commit is built with git plumbing in the
+repository the environment comes from: `hash-object`, then `read-tree`, `update-index`, `write-tree` on a temporary index
+of its own and `commit-tree --no-gpg-sign` as Paja (so a repository's `commit.gpgSign` never stops it), never checked out, so the item's worktree, its branch and the default branch are
+never touched. Its parent is the branch's tip on origin as `ls-remote` reads it (its objects fetched without writing a
+ref or `FETCH_HEAD`); with no branch yet it has none, which makes the branch orphan. It is pushed as landing pushes,
+with `--force-with-lease=refs/heads/paja-records:<tip seen>` (empty when there was none), so a commit only ever goes on
+top of the tip Paja saw. When the push is refused because the tip moved (another worker published), the commit is built
+again on the new tip, up to three more times. Paja never deletes or rewrites the branch and pushes no other ref from
+here. The git runs in the repository's own checkout rather than the environment's worktree: both share one git directory,
+so it is the same configuration and the same access landing uses, and the objects it fetches and writes there are only
+added, which other workers' git never conflicts with.
+
+The tamper lock holds here too. A session whose git guard found changed configuration leaves no stream behind, and a step
+whose result is a tamper error (or whose repository is already locked) runs no git at all for its transcript, not even to
+read origin's address: it records `published: false` with a fixed reason, and the tamper stop takes over. If the cut
+for the size cap lands inside a code fence, the fence is closed before the line that says what was left out.
+
+After each such step Mestari records `run.transcript`: `repo`, `number`, `round`, `role`, `reviewer` and `published`,
+plus `path` and `commit` when it was published, or `reason` when not (redacted as a public comment is, with origin's
+address named `<origin>`). Publishing never fails the run: every failure is `published: false`, and a progress line
+on stderr says so. The run record keeps them as each round's `transcripts`, and each account's `transcript` links its
+file at that commit (`<repository>/blob/<commit>/<path>`, when the issue's URL names the repository; else the path,
+commit and branch) or says `not published (<reason>)`; a step with no account gets a line of its own. `paja work show`
+shows the same on each of the run's steps (`transcript: {published, path, commit, reason}`).
 
 ### Posti
 
