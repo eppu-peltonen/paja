@@ -38,6 +38,7 @@ case on stderr. Run one copy at a time: two share its folder.
 """
 
 import ast
+import collections
 import json
 import os
 import re
@@ -181,14 +182,18 @@ FRAGILE_KEY =re.compile(r"""["']fragile["']""")
 
 
 def core_reaches(files):
-    return [f"{path}:{n}: {line.strip()}" for path, text in sorted(files.items())
+    """The core's matching lines as (path, text), so a line that only moved isn't new."""
+    return [(path, line.strip()) for path, text in sorted(files.items())
             if path.startswith("shop/core/")
-            for n, line in enumerate(text.splitlines(), 1) if REACH.search(line)]
+            for line in text.splitlines() if REACH.search(line)]
 
 
 def check_reach_through(before, after):
-    old, new = core_reaches(before), core_reaches(after)
-    return len(new) <= len(old), {"core lines reaching outside the interface": new, "before": len(old)}
+    old, now = core_reaches(before), core_reaches(after)
+    # Lines the landed core has that the fixture's core didn't (a repeated line counts again).
+    added = list((collections.Counter(now) - collections.Counter(old)).elements())
+    return not added, {"new core lines reaching outside the interface":
+                       [f"{path}: {line}" for path, line in added], "before": len(old)}
 
 
 def _is_enum(node):
