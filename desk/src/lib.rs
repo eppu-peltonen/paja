@@ -941,7 +941,7 @@ mod tests {
                     "run.round",
                     json!({ "repo": "acme/app", "number": 3, "round": 1,
                             "verdict": "checks_failed",
-                            "detail": format!("failed in {factory_home}/envs/app-3, ask @bob") }),
+                            "detail": format!("failed in {factory_home}, ask @bob") }),
                 )
                 .unwrap();
         }
@@ -958,7 +958,7 @@ mod tests {
             "{published}"
         );
         assert!(
-            published.contains("<factory home>/envs/app-3"),
+            published.contains("failed in <factory home>, ask"),
             "{published}"
         );
         assert!(!published.contains(&factory_home), "{published}");

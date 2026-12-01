@@ -509,7 +509,7 @@ test("the run record section shows the published Markdown as plain text", () => 
   assert.equal(v.recordText(null).kind, "muted");
   assert.equal(v.recordText({ published: "  \n" }).text, "No run record yet.");
   // desk.js puts it in with textContent, read-only: no innerHTML, no editing controls.
-  const desk = require("node:fs").readFileSync(require("node:path").join(__dirname, "desk.js"), "utf8");
+  const desk = require("node:fs").readFileSync(require("node:path").join(__dirname, "desk.js"), "utf8").replace(/\r\n/g, "\n");
   const panel = desk.slice(desk.indexOf("function recordPanel("), desk.indexOf("\n}\n", desk.indexOf("function recordPanel(")));
   assert.ok(panel.includes("box.textContent = text"), panel);
   assert.ok(panel.includes("V.recordText(shown)"), panel);
