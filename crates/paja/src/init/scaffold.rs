@@ -66,6 +66,10 @@ const RUST: &[Template] = &[
         include_str!("../../templates/rust/rustfmt.toml.tmpl"),
     ),
     (
+        "clippy.toml",
+        include_str!("../../templates/rust/clippy.toml.tmpl"),
+    ),
+    (
         ".gitignore",
         include_str!("../../templates/rust/gitignore.tmpl"),
     ),
@@ -374,7 +378,8 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         (MODELS_FILE.into(), MODELS.into()),
         (HIGH_RISK_FILE.into(), high_risk_file(&stacks)),
         (LABELS_FILE.into(), LABELS.into()),
-        (CLAUDE_FILE.into(), claude_file(&dir, None, &d, &labels)),
+        (STRUCTURE_FILE.into(), structure_file(&stacks)),
+        (CLAUDE_FILE.into(), new_claude_file(&dir, &d, &labels)),
         (WORKFLOW_FILE.into(), workflow_file(&stacks, &d)),
     ];
     for (path, text) in &files {

@@ -33,6 +33,8 @@ pub mod ready;
 pub mod record;
 mod records;
 mod review;
+#[cfg(test)]
+mod risk_tiers;
 mod spec;
 mod triage;
 mod usage;
@@ -5528,88 +5530,6 @@ mod tests {
             assert!(
                 review.contains(&format!("`{program}`")),
                 "{program}: {review}"
-            );
-        }
-    }
-
-    #[test]
-    fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
-        // A new module has to be placed in `.paja/high-risk` or in this list, so it can't land
-        // at standard risk by being forgotten.
-        // Paths are relative to `crates/paja/src`, and every directory under it is read.
-        const STANDARD: &[&str] = &[
-            // Old names read as new ones, and old JSON keys printed beside new ones; no state.
-            "compat.rs",
-            "home.rs",
-            "init.rs",
-            // Checks the init agent proposes for another repository, kept only when files back
-            // them; this repository's own `.paja/` is high risk.
-            "init/detect.rs",
-            "init/recommend.rs",
-            // Pushes the first commit of a brand-new repository, not a landing.
-            "init/scaffold.rs",
-            "jono.rs",
-            "kaava.rs",
-            "mcp.rs",
-            // Reads the log only: the board Desk and `paja pool board` show.
-            "mestari/board.rs",
-            "mestari/builder.rs",
-            "mestari/follow_ups.rs",
-            "mestari/live.rs",
-            "mestari/pool.rs",
-            "mestari/progress.rs",
-            "mestari/ready.rs",
-            // Reads the log only, as `live.rs` does, and starts no process.
-            "mestari/record.rs",
-            "mestari/usage.rs",
-            "posti.rs",
-            "settings.rs",
-            "usage.rs",
-        ];
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let prefixes =
-            super::lines(&std::fs::read_to_string(root.join(".paja/high-risk")).unwrap());
-        let src = root.join("crates/paja/src");
-        let mut dirs = vec![src.clone()];
-        let mut seen = 0;
-        while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    dirs.push(path);
-                    continue;
-                }
-                if path.extension().is_none_or(|e| e != "rs") {
-                    continue;
-                }
-                // Always `/`, as `.paja/high-risk` writes paths, on Windows too.
-                let relative = path
-                    .strip_prefix(&src)
-                    .unwrap()
-                    .components()
-                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let full = format!("crates/paja/src/{relative}");
-                assert!(
-                    super::is_high_risk(&full, &prefixes) || STANDARD.contains(&relative.as_str()),
-                    "{full} is neither in .paja/high-risk nor in this test's standard-risk list; \
-                     decide which it is"
-                );
-                seen += 1;
-            }
-        }
-        // The walk reached the subdirectories, where most of Mestari's code is.
-        assert!(
-            seen > 25,
-            "only {seen} source files found under {}",
-            src.display()
-        );
-        // Each listed file still exists, so the list can't hide a rename.
-        for name in STANDARD {
-            assert!(
-                src.join(name).is_file(),
-                "{name} is listed as standard risk but is gone"
             );
         }
     }
