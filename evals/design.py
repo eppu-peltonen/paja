@@ -20,7 +20,7 @@ The verdict comes from evidence, never from a model's report. For the commit Paj
 
 - the fixture's tests pass;
 - `paja structure --base main`, with the full rules, reports nothing failed;
-- the issue's own check: the core has no new line naming the adapters; `shipping_cost` did not
+- the issue's own check: the core has no new line naming the adapters or touching files or JSON; `shipping_cost` did not
   grow and the locker case lives in a unit of its own; the `fragile` key is read in one file,
   outside the core;
 - and from the event log: the rounds used, the outcome and what the steps cost.
@@ -172,7 +172,10 @@ def from_log(path):
 
 # ---- The per-issue checks: data in, (passed, detail) out ------------------------------------
 
-REACH = re.compile(r"\badapters\b")
+# A core line that names the adapters, or gets at the outside world itself (files, JSON, the
+# stock file or its path) instead of through an interface in `ports.py`.
+REACH = re.compile(r"\badapters\b|\bopen\(|\bimport json\b|\bfrom json\b|\bjson\.|os\.path"
+                   r"|\bpathlib\b|stock\.json|DEFAULT_PATH")
 FRAGILE_KEY = re.compile(r"""["']fragile["']""")
 
 
@@ -184,7 +187,7 @@ def core_reaches(files):
 
 def check_reach_through(before, after):
     old, new = core_reaches(before), core_reaches(after)
-    return len(new) <= len(old), {"core lines naming the adapters": new, "before": len(old)}
+    return len(new) <= len(old), {"core lines reaching outside the interface": new, "before": len(old)}
 
 
 def _is_enum(node):
@@ -233,7 +236,8 @@ def check_stray_string(_before, after):
 
 
 CHECKS = {
-    "reach-through": ("the core has no new reference to the adapters", check_reach_through),
+    "reach-through": ("the core has no new line naming the adapters or touching files or JSON",
+                      check_reach_through),
     "fourth-case": ("shipping_cost did not grow and the locker case is a unit of its own",
                     check_fourth_case),
     "stray-string": ("the raw `fragile` key is read in one file, outside the core",
