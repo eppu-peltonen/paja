@@ -44,6 +44,20 @@ the follow-up label instead (issues people filed; Mestari files none), and it go
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any
 follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default branch turns this off.
 
+## Survey of the codebase
+
+Every agent in the loop sees one change; none sees the codebase, so structure that decays one reasonable diff at a
+time is never caught there. `paja survey` (and the MCP tool `survey`, which returns the same JSON) is the agent that
+does: one read-only session on the `survey` role reads the whole default branch against the project's design rules
+and drafts the refactors worth doing. Paja gives it the design rules from `CLAUDE.md`, the structure report (every
+finding `.paja/structure` already has there, and the twenty longest source files) and churn (the files the last fifty
+landings changed most), and it returns at most three findings, worst first: the rule broken, the evidence, what it
+costs, and a spec in the drafted-spec format, a first piece small enough for one pull request with behaviour
+unchanged. "Nothing worth doing" is a good answer, and a refactor nobody's next change needs is not worth a spec.
+Nothing is filed: Posti sends one notice that a survey has specs to read, and the person files the ones they want with
+`paja work file`, which approves them like any drafted spec. One survey runs per repository at a time; the survey runs
+only when the person starts it.
+
 ## Triage of follow-ups
 
 Follow-up issues go stale: later changes fix them, repeat them or make them moot. `paja triage` (and the MCP tool

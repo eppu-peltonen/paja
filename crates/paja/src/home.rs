@@ -148,6 +148,12 @@ impl Home {
         self.try_runs_lock(repo, "draft")
     }
 
+    /// Take the lock a `paja survey` of `repo` holds while its agent runs, without waiting. None
+    /// when another survey holds it, so two never share the survey's checkout.
+    pub fn try_survey_lock(&self, repo: &str) -> Result<Option<RunLock>> {
+        self.try_runs_lock(repo, "survey")
+    }
+
     /// Take the lock a talk with Mestari about item `number` of `repo` holds while Mestari
     /// replies, without waiting. None when another reply about the item is on its way, so two
     /// never share the talk's checkout or answer the same talk so far.

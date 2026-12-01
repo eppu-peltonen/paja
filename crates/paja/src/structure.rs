@@ -3,11 +3,12 @@
 //! allows, nor raise the number of lines a `forbid` rule counts; what was already so on the
 //! default branch passes as long as it doesn't get worse.
 //!
-//! The rules and the judgement take and return data; only [`check_commit`] and [`report`] run
-//! git, to read the files git tracks at two commits.
+//! The rules and the judgement take and return data; only [`check_commit`], [`report`] and
+//! [`standing`] run git, to read the files git tracks at one commit or two.
 
 mod forbid;
 mod glob;
+mod standing;
 mod tree;
 
 use std::collections::BTreeMap;
@@ -17,6 +18,8 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 pub use forbid::{Forbid, ForbidFinding, Pattern, Place};
+pub(crate) use standing::standing;
+pub use standing::{FileSize, Standing};
 
 use crate::ahjo;
 use crate::home::Home;

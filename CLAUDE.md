@@ -49,7 +49,9 @@ the real repository, to the smoke tests.
   (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
   sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by, and
   whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
-  a spec issue before filing, its tools and its checkout), `publish.rs` (the run record as one redacted comment on the
+  a spec issue before filing, its tools and its checkout), `survey.rs` (`paja survey`: the read-only agent that reads
+  the whole default branch against the design rules, given the structure report and churn, and drafts at most three
+  refactor specs for the person to file, its tools and its checkout), `publish.rs` (the run record as one redacted comment on the
   item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs` (with
   `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and pushed
   under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),
@@ -80,7 +82,9 @@ the real repository, to the smoke tests.
 - `crates/paja/src/settings.rs`: Paja's settings (`paja settings`, Desk's Settings), the person's choices for the
   machine (usage limits, how often a kept-running Paja checks for work, notifications), kept as `settings.set` events,
   and per repository the model each agent role runs on over `.paja/models` (`settings.model` events).
-- `crates/paja/src/mcp.rs`: `paja mcp`, the same core functions as MCP tools over stdio.
+- `crates/paja/src/mcp.rs`: `paja mcp`, the same core functions as MCP tools over stdio; `mcp/args.rs` holds each
+  tool's arguments.
+- `crates/paja/src/describe.rs`: the text `paja settings`, `paja triage` and `paja survey` print without `--json`.
 - `crates/paja/src/platform.rs`: what differs between Windows and Unix. Paja runs natively on both; keep
   `std::os::unix`, `/`-only paths and `sh` assumptions out of the other modules' non-test code. Every program the
   core or Desk starts is made with `platform::command`, which keeps Paja Desk from opening a console window for each

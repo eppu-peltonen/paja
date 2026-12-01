@@ -7,7 +7,7 @@ use super::{answers, programs_prose, Finding, Prior};
 use crate::jono::WorkItem;
 
 /// The design rules a reviewer judges by when the project's CLAUDE.md has none of its own.
-const DESIGN_FLOOR: &str = "- One owner per decision.\n\
+pub(super) const DESIGN_FLOOR: &str = "- One owner per decision.\n\
      - Code that decides doesn't start processes or touch files, network or clock.\n\
      - Outside data is parsed once, where it enters.\n\
      - A new case is not appended to a unit already too long.\n\

@@ -1,0 +1,84 @@
+//! Where one commit stands by its own rules, with no change to judge: what `paja survey` is
+//! given about the default branch.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use serde::Serialize;
+
+use super::{count_lines, judge, judged, parse, tree, Finding, Judgement, Rule, STRUCTURE_FILE};
+use crate::ahjo;
+
+/// A file and its lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileSize {
+    pub path: String,
+    pub lines: usize,
+}
+
+/// One commit judged against itself: every finding is one it already had.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Standing {
+    /// What the rules find on the commit: files over their budget and `forbid` rules that
+    /// count lines, each of which a change may keep but not make worse.
+    pub inherited: Vec<Finding>,
+    /// The longest source files, longest first: the files a `file-lines` or `forbid` rule
+    /// reads, or every file when no rule reads any.
+    pub longest: Vec<FileSize>,
+}
+
+/// Judge `commit` (read from `branch`) of the repository at `repo` by the rules in its own
+/// [`STRUCTURE_FILE`], and list its `longest` longest source files.
+pub(crate) fn standing(
+    repo: &Path,
+    commit: &str,
+    branch: &str,
+    longest: usize,
+) -> Result<Standing> {
+    let text = ahjo::show_at(repo, commit, STRUCTURE_FILE)
+        .with_context(|| format!("reading {STRUCTURE_FILE} from {branch}"))?;
+    let rules = parse(text.as_deref().unwrap_or_default(), branch)?;
+    let reads_files = rules.iter().any(|r| !matches!(r, Rule::SkipFrom { .. }));
+    let files = tree::files_at(repo, commit, |path| !reads_files || judged(&rules, path))?;
+    let Judgement { inherited, .. } = judge(&rules, &files, &files);
+    Ok(Standing {
+        inherited,
+        longest: longest_files(&files, longest),
+    })
+}
+
+/// The `n` longest of `files`, longest first; files of the same length in path order.
+fn longest_files(files: &BTreeMap<String, String>, n: usize) -> Vec<FileSize> {
+    let mut sizes: Vec<FileSize> = files
+        .iter()
+        .map(|(path, text)| FileSize {
+            path: path.clone(),
+            lines: count_lines(text.as_bytes()),
+        })
+        .collect();
+    sizes.sort_by(|a, b| b.lines.cmp(&a.lines).then_with(|| a.path.cmp(&b.path)));
+    sizes.truncate(n);
+    sizes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_files_come_first_and_ties_in_path_order() {
+        let files: BTreeMap<String, String> = [("b.rs", 3), ("a.rs", 3), ("c.rs", 9), ("d.rs", 1)]
+            .iter()
+            .map(|(p, n)| (p.to_string(), "x\n".repeat(*n)))
+            .collect();
+        let shown: Vec<(String, usize)> = longest_files(&files, 3)
+            .into_iter()
+            .map(|f| (f.path, f.lines))
+            .collect();
+        assert_eq!(
+            shown,
+            [("c.rs".into(), 9), ("a.rs".into(), 3), ("b.rs".into(), 3)]
+        );
+    }
+}

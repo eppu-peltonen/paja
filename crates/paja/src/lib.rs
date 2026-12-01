@@ -5,6 +5,7 @@
 
 pub mod ahjo;
 pub mod compat;
+pub mod describe;
 pub mod events;
 pub mod home;
 pub mod hook;

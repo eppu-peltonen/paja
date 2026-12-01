@@ -109,6 +109,14 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Read the whole default branch against the design rules and draft at most three refactor
+    /// specs, worst first: one read-only agent, given the structure report and which files the
+    /// last landings changed most. Files nothing; file the ones you want with `work file`.
+    Survey {
+        /// Any path inside the repository's checkout (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// Set an existing repository up for Paja in one pull request.
     ///
     /// An agent detects the stacks, checks and environment (any language); Paja keeps what the
@@ -642,7 +650,14 @@ fn run(cli: &Cli) -> Result<()> {
             paja::platform::catch_interrupts()?;
             let report = mestari::triage(&home, repo)?;
             emit(cli, serde_json::to_value(&report)?, || {
-                describe_triage(&report)
+                paja::describe::triage(&report)
+            });
+        }
+        Command::Survey { repo } => {
+            paja::platform::catch_interrupts()?;
+            let survey = mestari::survey(&home, repo)?;
+            emit(cli, serde_json::to_value(&survey)?, || {
+                paja::describe::survey(&survey)
             });
         }
         Command::Doctor { repo } => check_run(cli, &home, repo)?,
@@ -857,7 +872,7 @@ fn run(cli: &Cli) -> Result<()> {
                         Ok(Some(report)) => emit(
                             cli,
                             json!({ "outcome": "triage", "triage": report }),
-                            || describe_triage(&report),
+                            || paja::describe::triage(&report),
                         ),
                         Ok(None) => {}
                         Err(err) if mestari::is_fatal(&err) => {
@@ -1180,7 +1195,7 @@ fn run(cli: &Cli) -> Result<()> {
                 }
             };
             emit(cli, serde_json::to_value(&report)?, || {
-                paja::settings::describe(&report)
+                paja::describe::settings(&report)
             });
         }
         Command::Log { limit } => {
@@ -1257,62 +1272,6 @@ fn describe_check(report: &mestari::ready::Report) -> String {
     });
     out.push(format!("more on errors and fixes: {}", report.help));
     out.join("\n")
-}
-
-fn describe_triage(report: &mestari::TriageReport) -> String {
-    use mestari::Verdict;
-    let notes = report.retried_notes.iter().map(|note| match &note.error {
-        None => format!(
-            "noted on #{} that #{} was closed as its duplicate",
-            note.on, note.number
-        ),
-        Some(error) => format!(
-            "noting on #{} that #{} was closed as its duplicate failed again: {error}",
-            note.on, note.number
-        ),
-    });
-    if report.items.is_empty() {
-        let mut lines = vec!["no open follow-up issues to triage".to_string()];
-        lines.extend(notes);
-        return lines.join("\n");
-    }
-    let mut lines: Vec<String> = report
-        .items
-        .iter()
-        .map(|item| {
-            let what = match (item.verdict, item.duplicate_of) {
-                (Verdict::Keep, _) => "keep".to_string(),
-                (Verdict::Duplicate, Some(of)) => format!("duplicate of #{of}"),
-                (Verdict::Duplicate, None) => "duplicate".to_string(),
-                (Verdict::AlreadyFixed, _) => "already fixed".to_string(),
-                (Verdict::NotWorthDoing, _) => "not worth doing".to_string(),
-            };
-            let state = match (&item.error, item.closed) {
-                // A closed item's error is its note's, which says it was closed.
-                (Some(error), true) => format!(" ({error})"),
-                (Some(error), false) => format!(" (not closed: {error})"),
-                (None, true) => " (closed)".to_string(),
-                (None, false) => String::new(),
-            };
-            format!(
-                "#{} {}: {what}{state}\n    {}",
-                item.number, item.title, item.reason
-            )
-        })
-        .collect();
-    if !report.not_worth_doing.is_empty() {
-        lines.push(format!(
-            "left open for you to decide (not worth doing): {}",
-            report
-                .not_worth_doing
-                .iter()
-                .map(|n| format!("#{n}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    lines.extend(notes);
-    lines.join("\n")
 }
 
 fn describe_run(report: &mestari::RunReport) -> String {

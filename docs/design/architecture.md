@@ -199,6 +199,20 @@ instructions as one `<issue number="n">` block of data, never as the request: it
 (a link GitHub renders, the login without `@` so nobody is notified) and then the person's words, if any; the issue's
 text is not quoted. The draft's JSON has `from` (null without `--from`), and `work.drafted` carries `from`, failed
 drafts included.
+`paja survey` (and the MCP tool `survey`, `mestari::survey`) is the one agent that reads the whole codebase rather than
+one change, so structure that decays one reasonable diff at a time is caught somewhere. One fresh read-only session on
+the `survey` role reads the default branch in its own Ahjo checkout (`<repo>-<hash>-survey`, one survey per repository
+at a time under a lock in the home, removed after), under the deny-list hook with the read-only tools. Paja computes
+what it is given, the agent doesn't: the design rules (the section of `CLAUDE.md` on the default branch whose heading
+names them, else the reviewers' floor), the structure report (`structure::standing`: every finding of `.paja/structure`
+already on the default branch, and the twenty longest source files) and churn (the files changed by the most of the
+last fifty commits there, with their counts; a file both long and often changed is where bad structure costs most).
+It returns at most three findings, worst first, each with the rule broken, the evidence, what it costs and a spec in
+the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an empty
+list, "nothing worth doing", is a good answer. Nothing is filed: the person files the specs they want with `paja work
+file`, which is their approval. Each survey is recorded as `survey.ran` (`{repo, base, findings: [{rule, title,
+paths}], model, steps}`, or `failed` with what a survey without an answer spent), and Posti sends one `surveyed`
+notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
@@ -224,7 +238,8 @@ Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/hi
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
-escalation), `triage.rs` (`paja triage`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
+escalation), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
+checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
@@ -254,7 +269,8 @@ changes, since an older release's park may have kept the builder's edits there; 
 is never taken, and a hashed name found to belong to another repository stops the run with the `paja env remove <name>`
 fix. `paja env create` and the MCP tool refuse names of that shape (and the triage pass's `<repo>-<hash>-triage`, a
 plan's `<repo>-<hash>-plan-<issue>`, a talk with Mestari's `<repo>-<hash>-talk-<issue>`, a spec draft's
-`<repo>-<hash>-draft`, and the old `work-<issue>` and `plan-<issue>`), so Paja never reuses, resets or removes an
+`<repo>-<hash>-draft`, a survey's `<repo>-<hash>-survey`, and the old `work-<issue>` and `plan-<issue>`), so Paja
+never reuses, resets or removes an
 environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
@@ -584,8 +600,8 @@ Then, for at most five rounds:
 Each agent runs on the model `.paja/models` names for its role, read from the default branch like the checks, so a
 change can't pick the models that judge it. One line per role, `role model [effort]`, with `#` comment lines: `build`
 (the first build round), `fix` (later build rounds), `review` (the first full review), `re-review` (a normal-risk review
-of only the fix), `review-2` (the second high-risk reviewer), `triage` (`paja triage`), `plan` (the
-pool's planner), `arbiter` (the read-only agent that settles an escalation before it reaches the person, on the `review`
+of only the fix), `review-2` (the second high-risk reviewer), `triage` (`paja triage`), `survey` (`paja survey`),
+`plan` (the pool's planner), `arbiter` (the read-only agent that settles an escalation before it reaches the person, on the `review`
 model when it has no line; see `landing.md`) and `init` (`paja init`'s detection agent: it reads the default branch
 under the read-only deny-list hook and proposes the stacks, checks, commands and environment, and `paja init` keeps only
 what files on the default branch back up; it also runs from a checkout that is not yet set up, so it reads
