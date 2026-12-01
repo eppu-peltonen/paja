@@ -7196,6 +7196,84 @@ fn an_approved_change_whose_checks_fail_after_main_moved_goes_back_and_is_review
     );
 }
 
+/// One item through every kind of round: a build whose checks fail, a fix the review sends back,
+/// and a fix that lands. The events it records, in order, and each round's verdict are the run
+/// loop's whole observable behaviour, so a change to the loop's shape keeps them as they are.
+#[test]
+fn a_run_through_failed_checks_and_a_changes_review_records_its_rounds_in_order() {
+    let f = Factory::new("true\n", "changes");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("verdict-second.txt"), "land").unwrap();
+    let block = dir.join("block");
+    std::fs::write(&block, "").unwrap();
+    // Fails once, then passes.
+    let b = slash(&block);
+    f.on_main(
+        ".paja/checks",
+        &format!("test ! -f {b} || {{ rm {b}; false; }}\n"),
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let (_, log) = paja(&f.home, &f.repo, &["log"]);
+    let log = log.as_array().unwrap();
+    let start = log
+        .iter()
+        .position(|e| e["kind"] == "run.started")
+        .unwrap_or_else(|| panic!("{log:?}"));
+    let kinds: Vec<&str> = log[start..]
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    // A build or a fix: the step, its spend as it runs and its account.
+    let build = ["run.step", "run.step_started", "usage.live", "run.account"];
+    // Vasara's checks passing, and the review that follows them.
+    let reviewed = [
+        "run.step",
+        "run.checked",
+        "run.changed",
+        "run.step",
+        "usage.live",
+        "run.reviewed",
+        "run.account",
+        "run.round",
+    ];
+    let mut expected = vec!["run.started"];
+    expected.extend(build);
+    expected.extend(["run.step", "run.round", "work.claim"]);
+    expected.extend(build);
+    expected.extend(reviewed);
+    expected.push("work.claim");
+    expected.extend(build);
+    expected.extend(reviewed);
+    expected.extend([
+        "run.landing",
+        "run.pushed",
+        "run.step",
+        "record.posted",
+        "env.removed",
+        "work.status",
+        "run.landed",
+        "record.posted",
+    ]);
+    assert_eq!(kinds, expected, "{stderr}");
+    let verdicts: Vec<(u64, &str)> = log
+        .iter()
+        .filter(|e| e["kind"] == "run.round")
+        .map(|e| {
+            let data = &e["data"];
+            (
+                data["round"].as_u64().unwrap(),
+                data["verdict"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        verdicts,
+        [(1, "checks_failed"), (2, "changes"), (3, "land")],
+        "{log:?}"
+    );
+}
+
 /// A change that grows a file past its budget in main's `.paja/structure` goes back to the
 /// builder like failed checks, with verdict `structure`, and the round that splits it lands.
 #[test]

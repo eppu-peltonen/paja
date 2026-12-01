@@ -6,6 +6,7 @@
 //! from the base commit on the default branch, never from the branch under review, so a change can't
 //! loosen the checks that judge it.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -32,6 +33,7 @@ pub mod publish;
 pub mod ready;
 pub mod record;
 mod records;
+mod resume;
 mod review;
 #[cfg(test)]
 mod risk_tiers;
@@ -53,6 +55,7 @@ use arbiter::*;
 use builder::*;
 use follow_ups::*;
 use land::*;
+use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
 use usage::*;
 
@@ -346,8 +349,9 @@ pub(crate) fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions>
 /// The run of an item, which each of its steps is given: the factory's home, the repository,
 /// the item's environment, the item, its models, how much of each session is published, and
 /// `base`, the default branch's commit the change is judged against. `base` moves during a run
-/// (when the default branch is merged in), so a scene only borrows it: `run_item` makes the
-/// scene again after each move, and the borrow keeps a scene from outliving one.
+/// (when the default branch is merged in), so a scene only borrows it: each phase makes its
+/// scene from the run's state (`ItemRun::scene`), and the borrow keeps a scene from outliving
+/// a move.
 #[derive(Clone, Copy)]
 struct Scene<'a> {
     home: &'a Home,
@@ -1463,8 +1467,159 @@ fn read_config(
     })
 }
 
-#[expect(clippy::too_many_lines, reason = "a named state per round stage")]
-#[expect(clippy::cognitive_complexity, reason = "a named state per round stage")]
+/// What every phase of an item's run is given, the same in every round: the factory's home, the
+/// repository, the item and its environment, and the default branch's configuration with
+/// Vasara's gate and what each kind of agent may run.
+struct ItemRun<'a> {
+    home: &'a Home,
+    repo: &'a Path,
+    env: &'a Env,
+    item: &'a WorkItem,
+    config: &'a Config,
+    gate: &'a Gate<'a>,
+    to_build: &'a Allowed<'a>,
+    to_review: &'a Allowed<'a>,
+    /// The environment is the one an earlier run left, not made again from the default branch.
+    kept: bool,
+    /// The run goes on with an item an earlier run left active.
+    resumed: bool,
+}
+
+impl ItemRun<'_> {
+    /// The scene of the run's steps, with the default branch at `base`.
+    fn scene<'s>(&'s self, base: &'s str) -> Scene<'s> {
+        Scene {
+            home: self.home,
+            repo: self.repo,
+            env: self.env,
+            base,
+            item: self.item,
+            models: &self.config.models,
+            open: self.config.open,
+        }
+    }
+}
+
+/// What an item's run carries from round to round.
+struct RunState {
+    /// The default branch the change is judged against: it moves forward when the branch is
+    /// brought up to date with it.
+    base: String,
+    feedback: String,
+    prior: Option<Prior>,
+    follow_ups: Vec<Finding>,
+    /// A resumed item goes on in the round that was cut off, with what that round was given.
+    start: u32,
+    reuse: Option<(String, String)>,
+    /// The findings of a review that approved the cut-off round's change, which goes on to land
+    /// without being reviewed again while it is still that change.
+    approved: Option<Approval>,
+    /// An earlier run's builder session is resumed only for work still on its branch: an
+    /// environment made again from the default branch starts a fresh one.
+    carried: Option<Carried>,
+    /// The builder's last result in this run: its session is resumed for a fix round, and its
+    /// running totals come off the next step's. Not kept across runs: an earlier run's session
+    /// comes from the event log instead (`carried`).
+    builder: Option<StepUsage>,
+    /// How often each kind of step hit its turn limit in this run: a second hit escalates.
+    builder_limits: u32,
+    review_limits: u32,
+    /// Whether the last round ended on a red CI, whose feedback holds a CI log.
+    ci_red: bool,
+}
+
+impl RunState {
+    /// What the round after this one starts from.
+    fn next(&self) -> Next<'_> {
+        Next {
+            feedback: &self.feedback,
+            prior: self.prior.as_ref(),
+            noted: outside(&self.follow_ups),
+        }
+    }
+
+    /// Remind the builder of the review's blockers, when a review named some.
+    fn blockers_too(&mut self) {
+        if let Some(p) = &self.prior {
+            self.feedback.push_str(&format!(
+                "\n\nThe review's blockers still need fixing too:\n\n{}",
+                p.blockers
+            ));
+        }
+    }
+}
+
+/// The round under way.
+struct Round<'r> {
+    number: u32,
+    /// The steps that ran in it but are not yet in a `run.round` event.
+    steps: &'r mut Vec<StepUsage>,
+    /// What the cut-off round had, which only that round may reuse: the commit its checks
+    /// passed on and the default branch's tip they ran against.
+    reused: Option<(String, String)>,
+    /// The cut-off round's build is committed and untouched since, so it isn't built again.
+    skip_build: bool,
+    /// The approval of the run that stopped, which holds only while the build is skipped.
+    approval: Option<Approval>,
+    /// The commit Vasara's checks judge, once the build is done.
+    checked: String,
+    /// The change touches a high-risk path, so two reviewers must agree on it.
+    risky: bool,
+}
+
+impl Round<'_> {
+    fn reviewers(&self) -> usize {
+        if self.risky {
+            2
+        } else {
+            1
+        }
+    }
+}
+
+/// How a phase of a round ended. Every way a round ends is one of these.
+enum Ended {
+    /// Go on to the round's next phase.
+    Go,
+    /// Back to the builder: the next round starts from the run's state.
+    Back(Back),
+    /// The run is over: the change landed, the run escalated (a question the builder asked is
+    /// one) or the arbiter settled it, the person stopped it, or a usage limit paused it.
+    Over(RunReport),
+}
+
+/// A round that goes back to the builder, with the verdict and detail its `run.round` records.
+struct Back {
+    verdict: String,
+    detail: String,
+    /// What the change would have landed without, kept in the log once the round is recorded:
+    /// at the round limit no round follows, and the run escalates.
+    unlanded: Vec<String>,
+}
+
+impl Ended {
+    fn back(verdict: &str, detail: String) -> Self {
+        Ended::Back(Back {
+            verdict: verdict.to_string(),
+            detail,
+            unlanded: Vec::new(),
+        })
+    }
+}
+
+/// A phase of a round.
+type Phase = fn(&ItemRun, &mut RunState, &mut Round) -> Result<Ended>;
+
+/// The phases of a round, in order: the build, the catch-up with the default branch, Vasara's
+/// checks, the review and the landing.
+const PHASES: [Phase; 5] = [
+    build_phase,
+    catch_up_phase,
+    check_phase,
+    review_phase,
+    land_phase,
+];
+
 fn run_item(
     home: &Home,
     repo: &Path,
@@ -1474,41 +1629,25 @@ fn run_item(
     resumed: bool,
     run: &mut Unrecorded,
 ) -> Result<RunReport> {
-    let Config {
-        ci,
-        ci_wait,
-        checks,
-        structure,
-        high_risk,
-        models,
-        commands,
-        target,
-        open,
-    } = config;
     let gate = Gate {
-        checks: &checks,
-        structure: &structure,
-        branch: &target.branch,
+        checks: &config.checks,
+        structure: &config.structure,
+        branch: &config.target.branch,
     };
     let to_build = Allowed {
-        programs: &commands.builder,
+        programs: &config.commands.builder,
         gate: &gate,
     };
     let to_review = Allowed {
-        programs: &commands.reviewer,
+        programs: &config.commands.reviewer,
         gate: &gate,
     };
     // What this item's agents spend is recorded as they run.
     let _live = live_scope();
     // With `sessions = full`, each agent step's raw stream is kept for its transcript.
-    let _streams = (open == Sessions::Full).then(keep_streams);
+    let _streams = (config.open == Sessions::Full).then(keep_streams);
     let (env, kept) = environment(home, repo, base, item)?;
-    // The default branch the change is judged against: it moves forward when the branch is
-    // brought up to date with it.
-    let mut base = base.to_string();
-    // An earlier run's builder session is resumed only for work still on its branch: an
-    // environment made again from the default branch starts a fresh one.
-    let mut carried = if kept && (resumed || !item.answers.is_empty()) {
+    let carried = if kept && (resumed || !item.answers.is_empty()) {
         carried_session(home, item, &env.branch)?
     } else {
         None
@@ -1525,956 +1664,924 @@ fn run_item(
             "backend_why": crate::sandbox::backend_why().as_str(),
         }),
     )?;
-
-    let mut feedback = String::new();
-    let mut prior: Option<Prior> = None;
-    let mut follow_ups: Vec<Finding> = Vec::new();
-    // A resumed item goes on in the round that was cut off, with what that round was given.
-    let mut start = 1;
-    let mut reuse: Option<(String, String)> = None;
-    // The findings of a review that approved the cut-off round's change, which goes on to land
-    // without being reviewed again while it is still that change.
-    let mut approved: Option<Approval> = None;
-    if resumed && kept {
-        let point = resume_point(&home.events().read_all()?, &item.repo, item.number);
-        start = point.round;
-        feedback = point.feedback;
-        // With a prior, the earlier outside findings are its `follow_ups`; without, `noted`. They
-        // go in `follow_ups` either way: a round that drops the prior and ends before a review
-        // (a turn limit, say) records its `next.noted` from there.
-        follow_ups = match &point.prior {
-            Some(p) => p.follow_ups.clone(),
-            None => point.noted,
-        };
-        prior = point.prior;
-        reuse = point.checked;
-        // The approval holds only for the very commit it approved, untouched since.
-        if let (Some(approval), Some((commit, _))) = (point.approved, &reuse) {
-            if approval.commit == *commit && untouched_at(&env, commit)? {
-                follow_ups = approval.findings.clone();
-                // The approval settled the blockers of the rounds before it: a fix after the
-                // default branch is merged in reads the whole change, as at the turn to land.
-                prior = None;
-                approved = Some(approval);
-            }
-        }
-        let was = match (&reuse, &prior, &approved) {
-            (_, _, Some(approval)) => format!(
-                "the review approved {}, which was waiting to land",
-                short(&approval.reviewed)
-            ),
-            (Some((commit, _)), _, _) => {
-                format!("the review of {} was interrupted", short(commit))
-            }
-            (None, Some(p), _) => format!(
-                "the fix for the review of {} was interrupted",
-                short(&p.reviewed)
-            ),
-            (None, None, _) if start > 1 => format!("{} before it", point.stopped_in),
-            (None, None, _) => "the build was interrupted".to_string(),
-        };
-        progress(&format!(
-            "resuming #{} in round {start}: {was}",
-            item.number
-        ));
-    } else if resumed {
-        // The branch is made again, so nothing an earlier round had carries over, but the
-        // rounds it spent still count: the cap holds across runs that lose their environment.
-        let point = resume_point(&home.events().read_all()?, &item.repo, item.number);
-        start = point.round;
-        // Past the cap, no round runs: the escalation quotes the last round's feedback.
-        if start > MAX_ROUNDS {
-            feedback = point.feedback;
-        }
-        if start > 1 {
-            progress(&format!(
-                "resuming #{} in round {start} on a new branch: the earlier rounds' work wasn't \
-                 kept, but they count toward the cap of {MAX_ROUNDS} rounds",
-                item.number
-            ));
-        }
-    }
-    // The builder's last result in this run: its session is resumed for a fix round, and its
-    // running totals come off the next step's. Not kept across runs: an earlier run's session
-    // comes from the event log instead (`carried`).
-    let mut builder: Option<StepUsage> = None;
-    // How often each kind of step hit its turn limit in this run: a second hit escalates.
-    let (mut builder_limits, mut review_limits) = (0u32, 0u32);
-    // Whether the last round ended on a red CI, whose feedback holds a CI log.
-    let mut ci_red = false;
+    let ctx = ItemRun {
+        home,
+        repo,
+        env: &env,
+        item,
+        config: &config,
+        gate: &gate,
+        to_build: &to_build,
+        to_review: &to_review,
+        kept,
+        resumed,
+    };
+    let point = match resumed {
+        true => Some(resume_point(
+            &home.events().read_all()?,
+            &item.repo,
+            item.number,
+        )),
+        false => None,
+    };
+    let mut state = resume(point, &ctx, base, carried)?;
     progress(&format!("working in {}", env.path.display()));
-    for round in start..=MAX_ROUNDS {
+    for round in state.start..=MAX_ROUNDS {
         run.round = round;
-        stop_point()?;
-        // The claim on GitHub goes stale after six hours without this. Round 1 of a new run
-        // has just made it.
-        if round > 1 || resumed {
-            if let Err(err) = jono::renew_claim(home, repo, item.number) {
-                progress(&format!(
-                    "couldn't renew #{}'s claim on GitHub: {err:#}",
-                    item.number
-                ));
-            }
-        }
-        // Made again below wherever `base` moves; the borrow keeps the old one from being used.
-        let scene = Scene {
-            home,
-            repo,
-            env: &env,
-            base: &base,
-            item,
-            models: &models,
-            open,
-        };
-        let steps = &mut run.steps;
-        steps.clear();
-        ci_red = false;
-        // Only the round that was cut off may reuse what it had: the build, and the checks if
-        // nothing has changed since they passed.
-        let reused = if round == start { reuse.take() } else { None };
-        let approval = if round == start {
-            approved.take()
-        } else {
-            None
-        };
-        let skip_build = match &reused {
-            Some((commit, _)) => untouched_at(&env, commit)?,
-            None => false,
-        };
-        // An approval holds only while the build is skipped. Merging the default branch in
-        // below, which is Paja's own merge, is checked again as at the turn to land.
-        let mut approval = approval.filter(|_| skip_build);
-        if skip_build {
-            progress(&format!(
-                "round {round} of {MAX_ROUNDS}: the build is already committed; skipping it"
-            ));
-        } else {
-            progress(&format!(
-                "round {round} of {MAX_ROUNDS}: Claude is building the change (often 5 to 30 minutes)"
-            ));
-        }
-        // A new branch starts with a build, whatever the round.
-        let role = if round == 1 || (round == start && !kept) {
-            "build"
-        } else {
-            "fix"
-        };
-        // A build the window can't finish buys nothing: keep the work and wait for the reset.
-        // Reviews still start, so a built change isn't left unreviewed for a whole window.
-        if !skip_build {
-            let events = home.events().read_all()?;
-            if let Some(hold) = window_nearly_used(
-                &events,
-                crate::events::now_ms(),
-                models.window_shares(&crate::settings::Settings::from_events(&events)),
-            ) {
-                let limit = UsageLimit {
-                    result: None,
-                    error: None,
-                    resets_at: Some(hold.resets_at),
-                    nearly: Some(hold.why),
-                    nearly_rejected: hold.rejected,
-                };
-                return usage_stopped(home, repo, item, round, &limit, steps);
-            }
-        }
-        // An earlier run's session is offered to the first build only.
-        let earlier = if skip_build { None } else { carried.take() };
-        if !skip_build {
-            record_step(&scene, round, role, None, None)?;
-        }
-        let built = (!skip_build).then(|| {
-            let resumable = Resumable {
-                last: builder.as_ref(),
-                carried: earlier.as_ref(),
-            };
-            build(&scene, round, role, &feedback, &resumable, steps, &to_build)
-        });
-        if !skip_build && open == Sessions::Full {
-            records::publish_step(
-                home,
-                repo,
-                &env.path,
-                &records::Step {
-                    item,
-                    round,
-                    role,
-                    reviewer: None,
-                    reviewers: None,
-                    model: models.chosen(role).map(|c| c.model.clone()),
-                },
-                built
-                    .as_ref()
-                    .is_some_and(|b| b.as_ref().err().is_some_and(is_tampered)),
-            );
-        }
-        let built = match built {
-            None => None,
-            Some(Ok(built)) => Some(built),
-            Some(Err(err)) => {
-                // The window, not the change: keep the worktree and resume after the reset.
-                if let Some(limit) = usage_limit(&err) {
-                    return usage_stopped(home, repo, item, round, &limit, steps);
+        let mut now = begin_round(&ctx, &mut state, round, &mut run.steps)?;
+        for phase in PHASES {
+            match phase(&ctx, &mut state, &mut now)? {
+                Ended::Go => {}
+                Ended::Back(back) => {
+                    record_back(&ctx, &state, &mut now, &back)?;
+                    break;
                 }
-                let Some(limit) = turn_limit(&err) else {
-                    return Err(err);
-                };
-                let raw = StepUsage::from_result("build", None, &models, role, &limit.0);
-                // A resumed session's totals include its earlier rounds.
-                let basis = builder
-                    .as_ref()
-                    .or(earlier.as_ref().and_then(|c| c.totals.as_ref()));
-                let step = match basis {
-                    Some(before)
-                        if before.session_id.is_some() && before.session_id == raw.session_id =>
-                    {
-                        raw.since(before)
-                    }
-                    _ => raw.clone(),
-                };
-                builder = Some(raw);
-                let note = format!(
-                    "the builder hit the turn limit of {}",
-                    models.max_turns(role)
-                );
-                builder_limits += 1;
-                steps.push(step);
-                if builder_limits > 1 {
-                    record_round(home, item, round, "turn_limit", &note, steps)?;
-                    return turn_limit_twice(&scene, &note, round);
-                }
-                progress(&format!("{note}; asking it to finish smaller"));
-                feedback = format!(
-                    "Your last session stopped because {note}. Finish smaller: do only what the \
-                     issue needs, avoid long explorations, commit what works, and keep outputs \
-                     short (pipe long ones through `tail` or `grep`)."
-                );
-                // A merge it was finishing still has conflicts: name them, or the next round
-                // starts without knowing. One resolved but not committed is committed with the
-                // next round's leftovers.
-                if let Some(merge) = unfinished_merge(&env, &target.branch)? {
-                    feedback.push_str(&format!("\n\n{merge}"));
-                }
-                if let Some(p) = &prior {
-                    feedback.push_str(&format!(
-                        "\n\nThe review's blockers still need fixing too:\n\n{}",
-                        p.blockers
-                    ));
-                }
-                let next = Next {
-                    feedback: &feedback,
-                    prior: prior.as_ref(),
-                    noted: &outside(&follow_ups),
-                };
-                record_round_next(&scene, round, "turn_limit", &note, steps, Some(next))?;
-                continue;
-            }
-        };
-        if let Some(built) = built {
-            builder = Some(built.totals);
-            steps.push(built.step);
-            if let Some(text) = &built.account {
-                record_account(&scene, &Account::of(round, role, text))?;
-            }
-            // A question goes to the person at once: no checks run and no rounds are spent on it.
-            if let Some(asked) = built.question {
-                progress("the builder asked for a decision");
-                record_round(home, item, round, "question", &asked, steps)?;
-                let question =
-                    format!("Paja's builder needs a decision before it can go on:\n\n{asked}");
-                return settle(&scene, &question, "", "", round);
+                Ended::Over(report) => return Ok(report),
             }
         }
-        // A merge Paja handed over must be finished, not committed with its conflicts. It stays
-        // in progress, so the next round sees the files that still conflict.
-        if unfinished_merge(&env, &target.branch)?.is_some() {
-            // The next round starts from the conflicts again: restart the merge, so the files
-            // hold markers for the builder to resolve.
-            git(&env.path, &["merge", "--abort"])?;
-            feedback = match catch_up(repo, &env, &target.branch)? {
-                CatchUp::Conflict(files) => format!(
-                    "The merge of {} isn't finished: these files still have conflicts: {}. \
-                     Paja started the merge again, so they hold conflict markers. Resolve each \
-                     one, keeping what both sides meant, then `git add` the files and `git \
-                     commit -m '<message>'` to finish the merge.",
-                    target.branch,
-                    files.join(", ")
-                ),
-                // The default branch moved so the merge is clean now, or the branch already
-                // holds it: nothing is left to resolve.
-                _ => format!(
-                    "The merge of {} wasn't finished and Paja has started it again. Make the \
-                     change and commit it.",
-                    target.branch
-                ),
-            };
-            if let Some(p) = &prior {
-                feedback.push_str(&format!(
-                    "\n\nThe review's blockers still need fixing too:\n\n{}",
-                    p.blockers
-                ));
-            }
-            progress("the builder left the merge unfinished; asking again");
-            let next = Next {
-                feedback: &feedback,
-                prior: prior.as_ref(),
-                noted: &outside(&follow_ups),
-            };
-            record_round_next(&scene, round, "conflict", &feedback, steps, Some(next))?;
-            continue;
-        }
-        commit_leftovers(&env, item)?;
-        if git(
-            &env.path,
-            &["rev-list", "--count", &format!("{base}..HEAD")],
-        )? == "0"
-        {
-            feedback = "The previous round made no commits. Make the change and commit it.".into();
-            progress("the builder committed nothing; asking again");
-            let next = Next {
-                feedback: &feedback,
-                prior: prior.as_ref(),
-                noted: &outside(&follow_ups),
-            };
-            record_round_next(&scene, round, "no_change", &feedback, steps, Some(next))?;
-            continue;
-        }
-        // A round after a review must commit a fix; an empty fix is never reviewed.
-        if let Some(prior) = &prior {
-            if git(&env.path, &["rev-parse", "HEAD"])? == prior.reviewed {
-                feedback = format!(
-                    "The previous round made no new commits. Fix these blockers and commit:\n\n{}",
-                    prior.blockers
-                );
-                progress("the builder committed no fix; asking again");
-                let next = Next {
-                    feedback: &feedback,
-                    prior: Some(prior),
-                    noted: &outside(&follow_ups),
-                };
-                record_round_next(&scene, round, "no_change", &feedback, steps, Some(next))?;
-                continue;
-            }
-        }
-        // Judge the change as it would land: on the latest default branch.
-        match catch_up(repo, &env, &target.branch)? {
-            // The builder may have finished a merge Paja handed over: diffs start from there.
-            CatchUp::Current(tip) => base = tip,
-            CatchUp::Merged(tip) => {
-                progress(&format!(
-                    "{} moved on; merged it into the branch",
-                    target.branch
-                ));
-                base = tip;
-            }
-            CatchUp::Conflict(files) => {
-                let branch = &target.branch;
-                // An approved change from the run that stopped meets main as at the turn to land.
-                feedback = conflict_feedback(branch, approval.is_some(), &files, prior.as_ref());
-                progress(&format!(
-                    "the branch conflicts with {branch}; sending the merge to the builder"
-                ));
-                let next = Next {
-                    feedback: &feedback,
-                    prior: prior.as_ref(),
-                    noted: &outside(&follow_ups),
-                };
-                let detail = files.join(", ");
-                record_round_next(&scene, round, "conflict", &detail, steps, Some(next))?;
-                continue;
-            }
-        }
-        let scene = Scene {
-            home,
-            repo,
-            env: &env,
-            base: &base,
-            item,
-            models: &models,
-            open,
-        };
-        let checked = git(&env.path, &["rev-parse", "HEAD"])?;
-        // The checks passed on this very commit, against this very default branch tip, in the
-        // run that stopped, and nothing in the worktree has changed since: not run again.
-        let skip_checks = match &reused {
-            Some((commit, at)) => {
-                *commit == checked && *at == base && untouched_at(&env, &checked)?
-            }
-            None => false,
-        };
-        if skip_checks {
-            progress("Vasara's checks already passed on this commit; skipping them");
-        }
-        if !skip_checks {
-            let (hidden, fresh) = hidden_index_flags(&env, &checked)?;
-            if let Some(hidden) = hidden {
-                feedback = hidden.clone();
-                if let Some(prior) = &prior {
-                    feedback.push_str(&format!(
-                        "\n\nThe review's blockers still need fixing too:\n\n{}",
-                        prior.blockers
-                    ));
-                }
-                let next = Next {
-                    feedback: &feedback,
-                    prior: prior.as_ref(),
-                    noted: &outside(&follow_ups),
-                };
-                record_round_next(&scene, round, "index_flags", &hidden, steps, Some(next))?;
-                continue;
-            }
-            let judged = vasara(&scene, round, &gate, &checked, Some(fresh))?;
-            let passed = match judged {
-                Judged::Passed(passed) => passed,
-                Judged::Failed { verdict, failure } => {
-                    let what = failed_check(verdict);
-                    feedback = if approval.is_some() {
-                        format!(
-                            "{} moved on after the review, and with it merged in {what} \
-                             fail. Fix the cause, not the check:\n\n{failure}",
-                            target.branch
-                        )
-                    } else {
-                        format!("{what} failed. Fix the cause, not the check:\n\n{failure}")
-                    };
-                    if let Some(prior) = &prior {
-                        feedback.push_str(&format!(
-                            "\n\nThe review's blockers still need fixing too:\n\n{}",
-                            prior.blockers
-                        ));
-                    }
-                    end_with_shape(&mut feedback, verdict == "structure");
-                    progress(&format!(
-                        "{what} failed; sending the failure back to the builder"
-                    ));
-                    let next = Next {
-                        feedback: &feedback,
-                        prior: prior.as_ref(),
-                        noted: &outside(&follow_ups),
-                    };
-                    record_round_next(&scene, round, verdict, &failure, steps, Some(next))?;
-                    continue;
-                }
-            };
-            record_checked(&scene, round, &checked, &passed, approval.is_some())?;
-        }
-        // --no-renames lists both sides of a rename, so moving a high-risk file keeps it high risk.
-        let changed = git(
-            &env.path,
-            &[
-                "diff",
-                "--name-only",
-                "--no-renames",
-                // NUL-separated paths are never quoted, whatever characters they hold.
-                "-z",
-                &format!("{base}...HEAD"),
-            ],
-        )?;
-        let paths: Vec<&str> = changed
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .collect();
-        // What the change touches, which a pool compares with the files it admitted it for.
-        record(
-            home,
-            EV_CHANGED,
-            json!({ "repo": item.repo, "number": item.number, "round": round, "paths": paths }),
-        )?;
-        let risky = paths.iter().any(|path| is_high_risk(path, &high_risk));
-        let reviewers = if risky { 2 } else { 1 };
-        // `.paja/high-risk` on the default branch may have changed since the approval.
-        if let Some(fewer) = approval.as_ref().filter(|a| a.reviewers < reviewers) {
-            progress(&format!(
-                "the change is high risk now and needs {reviewers} reviewers, but {} approved it; \
-                 reviewing it again",
-                fewer.reviewers
-            ));
-            approval = None;
-        }
-        // A review that reads the whole change (high risk, a fix that isn't a plain diff, or the
-        // round after a conflict or failed checks at the turn to land) still hears what earlier
-        // reviews noted outside the change, so those findings aren't lost.
-        let noted: Vec<Finding> = match &prior {
-            Some(p) => p.follow_ups.clone(),
-            None => outside(&follow_ups),
-        };
-        // A fix that merged or rewrote history isn't a plain diff on what was reviewed: read it all.
-        if let Some(p) = &prior {
-            let plain = git(
-                &env.path,
-                &["merge-base", "--is-ancestor", &p.reviewed, "HEAD"],
-            )
-            .is_ok()
-                && git(
-                    &env.path,
-                    &["rev-list", "--merges", &format!("{}..HEAD", p.reviewed)],
-                )?
-                .is_empty();
-            if !plain {
-                prior = None;
-            }
-        }
-        let mut reviews: Vec<Review> = Vec::new();
-        let mut limited = None;
-        // A reviewer at its turn limit gets one more, focused try in the round, and the other
-        // reviewer's finished verdict is kept: only the capped review runs again.
-        let mut retried = false;
-        let mut i = 0;
-        progress("Vasara's checks passed");
-        stop_point()?;
-        let approved_before = approval.is_some();
-        if approved_before {
-            progress("the review already approved this change; skipping it");
-        }
-        while i < reviewers && !approved_before {
-            // High-risk reviewers read the whole change every round: the two must agree on all
-            // of it, not only on the fix.
-            progress(&format!(
-                "reviewer {} of {reviewers} is reading the change{}",
-                i + 1,
-                if risky {
-                    " (high risk: two must agree)"
-                } else {
-                    ""
-                }
-            ));
-            let role = review_role(risky, i, prior.is_some());
-            let reviewer = i as u32 + 1;
-            record_step(&scene, round, role, Some(reviewer), Some(reviewers as u32))?;
-            let reviewing = Reviewing {
-                checked: &checked,
-                prior: prior.as_ref().filter(|_| !risky),
-                noted: &noted,
-            };
-            let reviewed = review(&scene, &reviewing, reviewer, role, retried, &to_review);
-            if open == Sessions::Full {
-                records::publish_step(
-                    home,
-                    repo,
-                    &env.path,
-                    &records::Step {
-                        item,
-                        round,
-                        role,
-                        reviewer: Some(reviewer),
-                        reviewers: Some(reviewers as u32),
-                        model: models.chosen(role).map(|c| c.model.clone()),
-                    },
-                    reviewed.as_ref().err().is_some_and(is_tampered),
-                );
-            }
-            match reviewed {
-                Ok((review, used)) => {
-                    steps.push(used);
-                    record_reviewed(&scene, round, reviewer, &review.verdict)?;
-                    let account = Account {
-                        round,
-                        role,
-                        reviewer: Some(reviewer),
-                        text: &review_account(&review),
-                    };
-                    record_account(&scene, &account)?;
-                    reviews.push(review);
-                    i += 1;
-                }
-                // The review already put the worktree back. Its spend still counts.
-                Err(err) => match turn_limit(&err) {
-                    Some(limit) => {
-                        let used = StepUsage::from_result(
-                            "review",
-                            Some(reviewer),
-                            &models,
-                            role,
-                            &limit.0,
-                        );
-                        steps.push(used);
-                        let note = format!(
-                            "reviewer {reviewer} hit the turn limit of {}",
-                            models.max_turns(role)
-                        );
-                        if !retried {
-                            retried = true;
-                            progress(&format!("{note}; asking it again to stay focused"));
-                            continue;
-                        }
-                        limited = Some(note);
-                        break;
-                    }
-                    None => {
-                        if let Some(limit) = usage_limit(&err) {
-                            if let Some(result) = &limit.result {
-                                steps.push(StepUsage::from_result(
-                                    "review",
-                                    Some(reviewer),
-                                    &models,
-                                    role,
-                                    result,
-                                ));
-                            }
-                            return usage_stopped(home, repo, item, round, &limit, steps);
-                        }
-                        return Err(err);
-                    }
-                },
-            }
-        }
-        if let Some(note) = limited {
-            review_limits += 1;
-            if review_limits > 1 {
-                record_round(home, item, round, "turn_limit", &note, steps)?;
-                return turn_limit_twice(&scene, &note, round);
-            }
-            progress(&format!(
-                "{note}; asking the builder to make the change easier to review"
-            ));
-            feedback = format!(
-                "The change was not reviewed: {note} reading it. Make it smaller and easier to \
-                 review: drop anything the issue doesn't need, and commit."
-            );
-            if let Some(p) = &prior {
-                feedback.push_str(&format!(
-                    "\n\nThe review's blockers still need fixing too:\n\n{}",
-                    p.blockers
-                ));
-            }
-            let next = Next {
-                feedback: &feedback,
-                prior: prior.as_ref(),
-                noted: &outside(&follow_ups),
-            };
-            record_round_next(&scene, round, "turn_limit", &note, steps, Some(next))?;
-            continue;
-        }
-        // Only the latest review's findings count: an earlier round's may be about code the fix
-        // has since changed. An approval from the run that stopped brings its own.
-        match approval {
-            Some(approval) => follow_ups = approval.findings,
-            None => {
-                follow_ups.clear();
-                for review in &reviews {
-                    for finding in &review.follow_ups {
-                        if !finding.text.trim().is_empty() && !follow_ups.contains(finding) {
-                            follow_ups.push(finding.clone());
-                        }
-                    }
-                }
-            }
-        }
-        // No reviews ran after an approval: it stands for every reviewer's `land`.
-        let verdicts: Vec<&str> = reviews.iter().map(|r| r.verdict.as_str()).collect();
-        if !approved_before {
-            progress(&format!("review verdict: {}", verdicts.join(", ")));
-        }
-        // Every finding in the change is fixed in it: a clean `land` with some still open goes
-        // back to the builder, until the last round, which lands with them listed.
-        let all_land = verdicts.iter().all(|v| *v == "land");
-        let fixes = to_fix(&follow_ups);
-        if !approved_before && all_land && !fixes.is_empty() && round < MAX_ROUNDS {
-            let list = fixes
-                .iter()
-                .map(|f| f.shown())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            progress("review left findings; sending them back to the builder");
-            feedback = format!(
-                "The reviewers would land this once these findings are fixed. Fix each one, or \
-                 leave one only when it is plainly wrong, and commit:\n\n{list}"
-            );
-            prior = Some(Prior {
-                reviewed: checked,
-                blockers: list,
-                follow_ups: outside(&follow_ups),
-            });
-            let next = Next {
-                feedback: &feedback,
-                prior: prior.as_ref(),
-                noted: &outside(&follow_ups),
-            };
-            record_round_next(
-                &scene,
-                round,
-                &verdicts.join(","),
-                &summaries(&reviews),
-                steps,
-                Some(next),
-            )?;
-            continue;
-        }
-        // A round that goes on is recorded below, with what the next one starts from.
-        let ends =
-            all_land || verdicts.contains(&"escalate") || (risky && verdicts.contains(&"land"));
-        if ends && !approved_before {
-            // The approved review's findings go in the log too: a run stopped at the turn to
-            // land, or in the CI wait, resumes with them and without reviewing again.
-            record_round_noted(
-                &scene,
-                round,
-                &verdicts.join(","),
-                &summaries(&reviews),
-                steps,
-                &outside(&follow_ups),
-                all_land.then(|| Approval {
-                    reviewed: checked.clone(),
-                    commit: checked.clone(),
-                    reviewers,
-                    findings: follow_ups.clone(),
-                }),
-            )?;
-        }
-
-        if let Some(esc) = reviews.iter().find(|r| r.verdict == "escalate") {
-            return settle(&scene, &esc.question, "", &summaries(&reviews), round);
-        }
-        if verdicts.iter().all(|v| *v == "land") {
-            // One change lands at a time per repository, each on the latest default branch: a
-            // worker that waited while another landed merges that landing in and is checked again.
-            let landing = land_turn(home, item, round)?;
-            let mut judged = checked.clone();
-            let caught = catch_up(repo, &env, &target.branch)?;
-            if let CatchUp::Merged(tip) = &caught {
-                base = tip.clone();
-            }
-            let scene = Scene {
-                home,
-                repo,
-                env: &env,
-                base: &base,
-                item,
-                models: &models,
-                open,
-            };
-            match caught {
-                CatchUp::Current(_) => {}
-                CatchUp::Merged(_) => {
-                    progress(&format!(
-                        "{} moved on while this change waited to land; merged it in, checking again",
-                        target.branch
-                    ));
-                    judged = git(&env.path, &["rev-parse", "HEAD"])?;
-                    let verdict = vasara(&scene, round, &gate, &judged, None)?;
-                    let passed = match verdict {
-                        Judged::Passed(passed) => passed,
-                        Judged::Failed { verdict, failure } => {
-                            drop(landing);
-                            let what = failed_check(verdict);
-                            feedback = format!(
-                                "{} moved on after the review, and with it merged in {what} \
-                                 fail. Fix the cause, not the check:\n\n{failure}",
-                                target.branch
-                            );
-                            end_with_shape(&mut feedback, verdict == "structure");
-                            // The next review reads all of it: the fix comes after a merge.
-                            prior = None;
-                            progress(&format!(
-                                "{what} failed on the latest default branch; sending the failure back to the builder"
-                            ));
-                            let next = Next {
-                                feedback: &feedback,
-                                prior: None,
-                                noted: &outside(&follow_ups),
-                            };
-                            record_round_next(&scene, round, verdict, &failure, steps, Some(next))?;
-                            continue;
-                        }
-                    };
-                    record_checked(&scene, round, &judged, &passed, true)?;
-                }
-                CatchUp::Conflict(files) => {
-                    drop(landing);
-                    let branch = &target.branch;
-                    feedback = conflict_feedback(branch, true, &files, None);
-                    prior = None;
-                    progress(&format!(
-                        "{branch} moved on after the review and conflicts with the branch; sending the merge to the builder"
-                    ));
-                    let next = Next {
-                        feedback: &feedback,
-                        prior: None,
-                        noted: &outside(&follow_ups),
-                    };
-                    let detail = files.join(", ");
-                    record_round_next(&scene, round, "conflict", &detail, steps, Some(next))?;
-                    continue;
-                }
-            }
-            // What the change lands without: findings outside it, and at the round limit the
-            // ones still open. No issue is filed; the pull request lists them.
-            let left = unsettled(home, repo, &follow_ups);
-            let notes: Vec<String> = left.iter().map(|(text, _)| text.clone()).collect();
-            let landed = land(&scene, round, &judged, ci, ci_wait, &target, &notes);
-            drop(landing);
-            let report = match landed {
-                Ok(Landing::Retry(why)) => {
-                    progress("CI failed; sending the failure back to the builder");
-                    ci_red = true;
-                    feedback = why.clone();
-                    // Every finding in the change was fixed before landing, so only those outside
-                    // it are left for the re-reviewer to keep or drop.
-                    prior = Some(Prior {
-                        reviewed: judged,
-                        blockers: why.clone(),
-                        follow_ups: outside(&follow_ups),
-                    });
-                    let next = Next {
-                        feedback: &feedback,
-                        prior: prior.as_ref(),
-                        noted: &outside(&follow_ups),
-                    };
-                    record_round_next(&scene, round, "ci_failed", &why, steps, Some(next))?;
-                    // At the round limit no round follows and the run escalates: keep what it
-                    // would have landed without in the log, after the round is recorded so a
-                    // resumed run does not log them twice.
-                    if round == MAX_ROUNDS {
-                        for (text, _) in &left {
-                            record_follow_up(
-                                home,
-                                item,
-                                text,
-                                None,
-                                "not filed: the change did not land",
-                            );
-                        }
-                    }
-                    continue;
-                }
-                Ok(Landing::Done(report)) => Ok(report),
-                // A CI or merge problem: the arbiter reads it before the person does.
-                Ok(Landing::Escalate(question)) => settle(&scene, &question, &question, "", round),
-                Ok(Landing::Ask {
-                    question,
-                    happened,
-                    option,
-                }) => {
-                    let mut brief = arbiter::own_brief(item, &question, &happened, round);
-                    if let Some(option) = option {
-                        brief.options = vec![option];
-                        brief.recommended = Some(0);
-                    }
-                    land::escalated(home, repo, &env, item, &question, Some(&brief), round)
-                }
-                Err(err) => Err(err),
-            };
-            match &report {
-                Ok(RunReport::Landed { pr, .. }) => {
-                    for (text, why) in &left {
-                        record_follow_up(home, item, text, None, why);
-                    }
-                    // Findings in the change left at the round limit are for a person to read:
-                    // Posti tells them, since no issue holds them.
-                    let open = left.iter().filter(|(_, why)| *why == ROUND_LIMIT).count();
-                    if open > 0 {
-                        let notice = crate::posti::Notice::left_findings(
-                            &item.repo,
-                            item.number,
-                            &item.title,
-                            pr,
-                            open,
-                        );
-                        crate::posti::send(home, repo, &notice);
-                    }
-                }
-                // Stopped (`stop now` in the CI wait): the run that resumes the item records
-                // them, once.
-                Err(_) if crate::platform::interrupts() > 0 => {}
-                // Not landed after all: keep the findings in the log, for later.
-                _ => {
-                    for (text, _) in &left {
-                        record_follow_up(
-                            home,
-                            item,
-                            text,
-                            None,
-                            "not filed: the change did not land",
-                        );
-                    }
-                }
-            }
-            return report;
-        }
-        if risky && verdicts.contains(&"land") {
-            // High-risk reviewers must agree; a split is a question, not another round.
-            let said = summaries(&reviews);
-            let question =
-                format!("The two reviewers disagree on this high-risk change.\n\n{said}");
-            return settle(&scene, &question, &said, "", round);
-        }
-        // A `changes` verdict without comments still names something: its summary.
-        let blockers = reviews
-            .iter()
-            .filter(|r| r.verdict == "changes")
-            .map(|r| {
-                if r.comments.trim().is_empty() {
-                    r.summary.as_str()
-                } else {
-                    r.comments.as_str()
-                }
-            })
-            .filter(|text| !text.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        feedback = format!("A reviewer asked for changes:\n\n{blockers}");
-        // Every other finding in the change is fixed in it too. A nit that needs more than a
-        // rename or a comment may be left.
-        let others: Vec<String> = to_fix(&follow_ups).iter().map(|f| f.shown()).collect();
-        if !others.is_empty() {
-            feedback.push_str(&format!(
-                "\n\nThe reviewers also noted these findings. Fix each one; a nit that needs \
-                 more than a rename or a comment may be left:\n\n{}",
-                others.join("\n\n")
-            ));
-        }
-        end_with_shape(&mut feedback, names_a_design_rule(&blockers));
-        // Without named blockers there is nothing to narrow the next review to. The other
-        // findings in the change join the fixes it checks; only those outside it are kept or
-        // dropped.
-        prior = (!blockers.is_empty()).then(|| {
-            let mut asked = blockers;
-            if !others.is_empty() {
-                asked.push_str(&format!("\n\n{}", others.join("\n\n")));
-            }
-            Prior {
-                reviewed: checked,
-                blockers: asked,
-                follow_ups: outside(&follow_ups),
-            }
-        });
-        let next = Next {
-            feedback: &feedback,
-            prior: prior.as_ref(),
-            noted: &outside(&follow_ups),
-        };
-        record_round_next(
-            &scene,
-            round,
-            &verdicts.join(","),
-            &summaries(&reviews),
-            steps,
-            Some(next),
-        )?;
     }
+    out_of_rounds(&ctx, &state)
+}
+
+/// Begin round `round`: renew the claim, and take what the cut-off round may reuse.
+fn begin_round<'r>(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    round: u32,
+    steps: &'r mut Vec<StepUsage>,
+) -> Result<Round<'r>> {
+    stop_point()?;
+    // The claim on GitHub goes stale after six hours without this. Round 1 of a new run
+    // has just made it.
+    if round > 1 || ctx.resumed {
+        if let Err(err) = jono::renew_claim(ctx.home, ctx.repo, ctx.item.number) {
+            progress(&format!(
+                "couldn't renew #{}'s claim on GitHub: {err:#}",
+                ctx.item.number
+            ));
+        }
+    }
+    steps.clear();
+    state.ci_red = false;
+    // Only the round that was cut off may reuse what it had: the build, and the checks if
+    // nothing has changed since they passed.
+    let cut_off = round == state.start;
+    let reused = if cut_off { state.reuse.take() } else { None };
+    let approval = if cut_off { state.approved.take() } else { None };
+    let skip_build = match &reused {
+        Some((commit, _)) => untouched_at(ctx.env, commit)?,
+        None => false,
+    };
+    // An approval holds only while the build is skipped. Merging the default branch in
+    // at the catch-up, which is Paja's own merge, is checked again as at the turn to land.
+    let approval = approval.filter(|_| skip_build);
+    Ok(Round {
+        number: round,
+        steps,
+        reused,
+        skip_build,
+        approval,
+        checked: String::new(),
+        risky: false,
+    })
+}
+
+/// Record a round that goes back to the builder, with what the next round starts from.
+fn record_back(ctx: &ItemRun, state: &RunState, now: &mut Round, back: &Back) -> Result<()> {
+    let scene = ctx.scene(&state.base);
+    let (verdict, detail) = (&back.verdict, &back.detail);
+    record_round_next(
+        &scene,
+        now.number,
+        verdict,
+        detail,
+        now.steps,
+        Some(state.next()),
+    )?;
+    // At the round limit no round follows and the run escalates: keep what it would have
+    // landed without in the log, after the round is recorded so a resumed run does not log
+    // them twice.
+    for text in &back.unlanded {
+        let why = "not filed: the change did not land";
+        record_follow_up(ctx.home, ctx.item, text, None, why);
+    }
+    Ok(())
+}
+
+/// Every round was spent and the change still isn't landed: the arbiter, then the person, is
+/// asked what should change.
+fn out_of_rounds(ctx: &ItemRun, state: &RunState) -> Result<RunReport> {
+    let (home, repo) = (ctx.home, ctx.repo);
     // A CI log can hold anything the build printed, and the question goes to a public issue.
-    let (reason, feedback) = if ci_red {
-        (
-            "CI still failed",
-            follow_ups::redact_for_comment(&feedback, repo, home.root(), follow_ups::QUOTED_CHARS),
-        )
+    let (reason, feedback) = if state.ci_red {
+        let quoted = follow_ups::QUOTED_CHARS;
+        let redacted = follow_ups::redact_for_comment(&state.feedback, repo, home.root(), quoted);
+        ("CI still failed", redacted)
     } else {
-        ("the change still isn't ready", feedback)
+        ("the change still isn't ready", state.feedback.clone())
     };
     let question = format!(
         "Paja tried {MAX_ROUNDS} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
          Answer with what should change, or what is out of scope."
     );
-    let scene = Scene {
-        home,
-        repo,
-        env: &env,
-        base: &base,
-        item,
-        models: &models,
-        open,
+    settle(
+        &ctx.scene(&state.base),
+        &question,
+        &feedback,
+        "",
+        MAX_ROUNDS,
+    )
+}
+
+/// With `sessions = full`, publish a step's transcript; `reviewer` is a reviewer's number and
+/// how many review the round.
+fn publish(ctx: &ItemRun, round: u32, role: &str, reviewer: Option<(u32, u32)>, tampered: bool) {
+    if ctx.config.open != Sessions::Full {
+        return;
+    }
+    let step = records::Step {
+        item: ctx.item,
+        round,
+        role,
+        reviewer: reviewer.map(|(number, _)| number),
+        reviewers: reviewer.map(|(_, of)| of),
+        model: ctx.config.models.chosen(role).map(|c| c.model.clone()),
     };
-    settle(&scene, &question, &feedback, "", MAX_ROUNDS)
+    records::publish_step(ctx.home, ctx.repo, &ctx.env.path, &step, tampered);
+}
+
+/// The build: the builder makes the change, or fixes it, unless the cut-off round already
+/// committed it. What the round leaves must be a finished change with commits of its own.
+fn build_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Ended> {
+    let round = now.number;
+    if now.skip_build {
+        progress(&format!(
+            "round {round} of {MAX_ROUNDS}: the build is already committed; skipping it"
+        ));
+    } else {
+        progress(&format!(
+            "round {round} of {MAX_ROUNDS}: Claude is building the change (often 5 to 30 minutes)"
+        ));
+        match run_builder(ctx, state, now)? {
+            Ended::Go => {}
+            ended => return Ok(ended),
+        }
+    }
+    committed(ctx, state)
+}
+
+/// Run the builder for the round, unless the usage window can't hold a build.
+fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Ended> {
+    let (home, round, models) = (ctx.home, now.number, &ctx.config.models);
+    // A new branch starts with a build, whatever the round.
+    let role = if round == 1 || (round == state.start && !ctx.kept) {
+        "build"
+    } else {
+        "fix"
+    };
+    // A build the window can't finish buys nothing: keep the work and wait for the reset.
+    // Reviews still start, so a built change isn't left unreviewed for a whole window.
+    let events = home.events().read_all()?;
+    if let Some(hold) = window_nearly_used(
+        &events,
+        crate::events::now_ms(),
+        models.window_shares(&crate::settings::Settings::from_events(&events)),
+    ) {
+        let limit = UsageLimit {
+            result: None,
+            error: None,
+            resets_at: Some(hold.resets_at),
+            nearly: Some(hold.why),
+            nearly_rejected: hold.rejected,
+        };
+        return usage_stopped(home, ctx.repo, ctx.item, round, &limit, now.steps).map(Ended::Over);
+    }
+    // An earlier run's session is offered to the first build only.
+    let earlier = state.carried.take();
+    let scene = ctx.scene(&state.base);
+    record_step(&scene, round, role, None, None)?;
+    let resumable = Resumable {
+        last: state.builder.as_ref(),
+        carried: earlier.as_ref(),
+    };
+    let built = build(
+        &scene,
+        round,
+        role,
+        &state.feedback,
+        &resumable,
+        now.steps,
+        ctx.to_build,
+    );
+    let tampered = built.as_ref().err().is_some_and(is_tampered);
+    publish(ctx, round, role, None, tampered);
+    match built {
+        Ok(built) => builder_done(ctx, state, now, role, built),
+        Err(err) => builder_stopped(ctx, state, now, role, (err, earlier.as_ref())),
+    }
+}
+
+/// The builder finished: its spend and account are kept, and a question it asked goes to the
+/// person at once: no checks run and no rounds are spent on it.
+fn builder_done(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    now: &mut Round,
+    role: &str,
+    built: Built,
+) -> Result<Ended> {
+    let round = now.number;
+    state.builder = Some(built.totals);
+    now.steps.push(built.step);
+    let scene = ctx.scene(&state.base);
+    if let Some(text) = &built.account {
+        record_account(&scene, &Account::of(round, role, text))?;
+    }
+    if let Some(asked) = built.question {
+        progress("the builder asked for a decision");
+        record_round(ctx.home, ctx.item, round, "question", &asked, now.steps)?;
+        let question = format!("Paja's builder needs a decision before it can go on:\n\n{asked}");
+        return settle(&scene, &question, "", "", round).map(Ended::Over);
+    }
+    Ok(Ended::Go)
+}
+
+/// The builder stopped short (`failed`, with the earlier run's session it may have resumed):
+/// at the usage window, which keeps the worktree and resumes after the reset, or at its turn
+/// limit, which sends it back to finish smaller once and escalates the second time.
+fn builder_stopped(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    now: &mut Round,
+    role: &str,
+    failed: (anyhow::Error, Option<&Carried>),
+) -> Result<Ended> {
+    let (round, models) = (now.number, &ctx.config.models);
+    let (err, earlier) = failed;
+    if let Some(limit) = usage_limit(&err) {
+        let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
+        return usage_stopped(home, repo, item, round, &limit, now.steps).map(Ended::Over);
+    }
+    let Some(limit) = turn_limit(&err) else {
+        return Err(err);
+    };
+    let raw = StepUsage::from_result("build", None, models, role, &limit.0);
+    // A resumed session's totals include its earlier rounds.
+    let basis = state
+        .builder
+        .as_ref()
+        .or(earlier.and_then(|c| c.totals.as_ref()));
+    let step = match basis {
+        Some(before) if before.session_id.is_some() && before.session_id == raw.session_id => {
+            raw.since(before)
+        }
+        _ => raw.clone(),
+    };
+    state.builder = Some(raw);
+    let note = format!(
+        "the builder hit the turn limit of {}",
+        models.max_turns(role)
+    );
+    state.builder_limits += 1;
+    now.steps.push(step);
+    if state.builder_limits > 1 {
+        record_round(ctx.home, ctx.item, round, "turn_limit", &note, now.steps)?;
+        return turn_limit_twice(&ctx.scene(&state.base), &note, round).map(Ended::Over);
+    }
+    progress(&format!("{note}; asking it to finish smaller"));
+    state.feedback = format!(
+        "Your last session stopped because {note}. Finish smaller: do only what the \
+         issue needs, avoid long explorations, commit what works, and keep outputs \
+         short (pipe long ones through `tail` or `grep`)."
+    );
+    // A merge it was finishing still has conflicts: name them, or the next round
+    // starts without knowing. One resolved but not committed is committed with the
+    // next round's leftovers.
+    if let Some(merge) = unfinished_merge(ctx.env, &ctx.config.target.branch)? {
+        state.feedback.push_str(&format!("\n\n{merge}"));
+    }
+    state.blockers_too();
+    Ok(Ended::back("turn_limit", note))
+}
+
+/// What the round leaves must be a finished change: a merge Paja handed over is finished, the
+/// round committed something, and after a review it committed a fix.
+fn committed(ctx: &ItemRun, state: &mut RunState) -> Result<Ended> {
+    let (env, branch) = (ctx.env, &ctx.config.target.branch);
+    // A merge Paja handed over must be finished, not committed with its conflicts. It stays
+    // in progress, so the next round sees the files that still conflict.
+    if unfinished_merge(env, branch)?.is_some() {
+        // The next round starts from the conflicts again: restart the merge, so the files
+        // hold markers for the builder to resolve.
+        git(&env.path, &["merge", "--abort"])?;
+        state.feedback = match catch_up(ctx.repo, env, branch)? {
+            CatchUp::Conflict(files) => format!(
+                "The merge of {} isn't finished: these files still have conflicts: {}. \
+                 Paja started the merge again, so they hold conflict markers. Resolve each \
+                 one, keeping what both sides meant, then `git add` the files and `git \
+                 commit -m '<message>'` to finish the merge.",
+                branch,
+                files.join(", ")
+            ),
+            // The default branch moved so the merge is clean now, or the branch already
+            // holds it: nothing is left to resolve.
+            _ => format!(
+                "The merge of {} wasn't finished and Paja has started it again. Make the \
+                 change and commit it.",
+                branch
+            ),
+        };
+        state.blockers_too();
+        progress("the builder left the merge unfinished; asking again");
+        return Ok(Ended::back("conflict", state.feedback.clone()));
+    }
+    commit_leftovers(env, ctx.item)?;
+    let range = format!("{}..HEAD", state.base);
+    if git(&env.path, &["rev-list", "--count", &range])? == "0" {
+        state.feedback =
+            "The previous round made no commits. Make the change and commit it.".into();
+        progress("the builder committed nothing; asking again");
+        return Ok(Ended::back("no_change", state.feedback.clone()));
+    }
+    // A round after a review must commit a fix; an empty fix is never reviewed.
+    if let Some(prior) = &state.prior {
+        if git(&env.path, &["rev-parse", "HEAD"])? == prior.reviewed {
+            state.feedback = format!(
+                "The previous round made no new commits. Fix these blockers and commit:\n\n{}",
+                prior.blockers
+            );
+            progress("the builder committed no fix; asking again");
+            return Ok(Ended::back("no_change", state.feedback.clone()));
+        }
+    }
+    Ok(Ended::Go)
+}
+
+/// The catch-up: the branch is brought up to date with the default branch, so the change is
+/// judged as it would land. A conflict goes to the builder.
+fn catch_up_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Ended> {
+    let branch = &ctx.config.target.branch;
+    match catch_up(ctx.repo, ctx.env, branch)? {
+        // The builder may have finished a merge Paja handed over: diffs start from there.
+        CatchUp::Current(tip) => state.base = tip,
+        CatchUp::Merged(tip) => {
+            progress(&format!("{branch} moved on; merged it into the branch"));
+            state.base = tip;
+        }
+        CatchUp::Conflict(files) => {
+            // An approved change from the run that stopped meets main as at the turn to land.
+            let approved = now.approval.is_some();
+            state.feedback = conflict_feedback(branch, approved, &files, state.prior.as_ref());
+            progress(&format!(
+                "the branch conflicts with {branch}; sending the merge to the builder"
+            ));
+            return Ok(Ended::back("conflict", files.join(", ")));
+        }
+    }
+    Ok(Ended::Go)
+}
+
+/// Vasara's checks on the round's commit, unless they already passed on it, against this very
+/// default branch tip, in the run that stopped, and nothing in the worktree changed since.
+fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Ended> {
+    let (env, round) = (ctx.env, now.number);
+    now.checked = git(&env.path, &["rev-parse", "HEAD"])?;
+    let checked = &now.checked;
+    let skip_checks = match &now.reused {
+        Some((commit, at)) => commit == checked && *at == state.base && untouched_at(env, checked)?,
+        None => false,
+    };
+    if skip_checks {
+        progress("Vasara's checks already passed on this commit; skipping them");
+        return Ok(Ended::Go);
+    }
+    let (hidden, fresh) = hidden_index_flags(env, checked)?;
+    if let Some(hidden) = hidden {
+        state.feedback = hidden.clone();
+        state.blockers_too();
+        return Ok(Ended::back("index_flags", hidden));
+    }
+    let scene = ctx.scene(&state.base);
+    let passed = match vasara(&scene, round, ctx.gate, checked, Some(fresh))? {
+        Judged::Passed(passed) => passed,
+        Judged::Failed { verdict, failure } => {
+            let what = failed_check(verdict);
+            state.feedback = if now.approval.is_some() {
+                format!(
+                    "{} moved on after the review, and with it merged in {what} \
+                     fail. Fix the cause, not the check:\n\n{failure}",
+                    ctx.config.target.branch
+                )
+            } else {
+                format!("{what} failed. Fix the cause, not the check:\n\n{failure}")
+            };
+            state.blockers_too();
+            end_with_shape(&mut state.feedback, verdict == "structure");
+            progress(&format!(
+                "{what} failed; sending the failure back to the builder"
+            ));
+            return Ok(Ended::back(verdict, failure));
+        }
+    };
+    record_checked(&scene, round, checked, &passed, now.approval.is_some())?;
+    Ok(Ended::Go)
+}
+
+/// The review: one reviewer reads the change, or two that must agree when it is high risk,
+/// unless the run that stopped already approved it.
+fn review_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Ended> {
+    let env = ctx.env;
+    // --no-renames lists both sides of a rename, so moving a high-risk file keeps it high risk.
+    let changed = git(
+        &env.path,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            // NUL-separated paths are never quoted, whatever characters they hold.
+            "-z",
+            &format!("{}...HEAD", state.base),
+        ],
+    )?;
+    let paths: Vec<&str> = changed
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .collect();
+    // What the change touches, which a pool compares with the files it admitted it for.
+    let item = ctx.item;
+    record(
+        ctx.home,
+        EV_CHANGED,
+        json!({ "repo": item.repo, "number": item.number, "round": now.number, "paths": paths }),
+    )?;
+    now.risky = paths
+        .iter()
+        .any(|path| is_high_risk(path, &ctx.config.high_risk));
+    let reviewers = now.reviewers();
+    // `.paja/high-risk` on the default branch may have changed since the approval.
+    if let Some(fewer) = now.approval.as_ref().filter(|a| a.reviewers < reviewers) {
+        progress(&format!(
+            "the change is high risk now and needs {reviewers} reviewers, but {} approved it; \
+             reviewing it again",
+            fewer.reviewers
+        ));
+        now.approval = None;
+    }
+    // A review that reads the whole change (high risk, a fix that isn't a plain diff, or the
+    // round after a conflict or failed checks at the turn to land) still hears what earlier
+    // reviews noted outside the change, so those findings aren't lost.
+    let noted: Vec<Finding> = match &state.prior {
+        Some(p) => p.follow_ups.clone(),
+        None => outside(&state.follow_ups),
+    };
+    // A fix that merged or rewrote history isn't a plain diff on what was reviewed: read it all.
+    if let Some(p) = &state.prior {
+        let plain = git(
+            &env.path,
+            &["merge-base", "--is-ancestor", &p.reviewed, "HEAD"],
+        )
+        .is_ok()
+            && git(
+                &env.path,
+                &["rev-list", "--merges", &format!("{}..HEAD", p.reviewed)],
+            )?
+            .is_empty();
+        if !plain {
+            state.prior = None;
+        }
+    }
+    progress("Vasara's checks passed");
+    stop_point()?;
+    let approved_before = now.approval.is_some();
+    let reviews = if approved_before {
+        progress("the review already approved this change; skipping it");
+        Vec::new()
+    } else {
+        match read_change(ctx, state, now, &noted)? {
+            ControlFlow::Continue(reviews) => reviews,
+            ControlFlow::Break(ended) => return Ok(ended),
+        }
+    };
+    judge_reviews(ctx, state, now, &reviews, approved_before)
+}
+
+/// Run the round's reviewers, each on what earlier reviews `noted` outside the change. A
+/// reviewer at its turn limit gets one more, focused try in the round, and the other
+/// reviewer's finished verdict is kept: only the capped review runs again.
+fn read_change(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    now: &mut Round,
+    noted: &[Finding],
+) -> Result<ControlFlow<Ended, Vec<Review>>> {
+    let (round, models, reviewers) = (now.number, &ctx.config.models, now.reviewers());
+    let mut reviews: Vec<Review> = Vec::new();
+    let mut retried = false;
+    let mut i = 0;
+    while i < reviewers {
+        // High-risk reviewers read the whole change every round: the two must agree on all
+        // of it, not only on the fix.
+        let two = if now.risky {
+            " (high risk: two must agree)"
+        } else {
+            ""
+        };
+        progress(&format!(
+            "reviewer {} of {reviewers} is reading the change{two}",
+            i + 1
+        ));
+        let role = review_role(now.risky, i, state.prior.is_some());
+        let of = (i as u32 + 1, reviewers as u32);
+        let reviewer = of.0;
+        let scene = ctx.scene(&state.base);
+        record_step(&scene, round, role, Some(reviewer), Some(of.1))?;
+        let reviewing = Reviewing {
+            checked: &now.checked,
+            prior: state.prior.as_ref().filter(|_| !now.risky),
+            noted,
+        };
+        let reviewed = review(&scene, &reviewing, reviewer, role, retried, ctx.to_review);
+        let tampered = reviewed.as_ref().err().is_some_and(is_tampered);
+        publish(ctx, round, role, Some(of), tampered);
+        let err = match reviewed {
+            Ok((review, used)) => {
+                now.steps.push(used);
+                record_reviewed(&scene, round, reviewer, &review.verdict)?;
+                let text = review_account(&review);
+                let reviewer = Some(reviewer);
+                record_account(
+                    &scene,
+                    &Account {
+                        round,
+                        role,
+                        reviewer,
+                        text: &text,
+                    },
+                )?;
+                reviews.push(review);
+                i += 1;
+                continue;
+            }
+            Err(err) => err,
+        };
+        // The review already put the worktree back. Its spend still counts.
+        let Some(limit) = turn_limit(&err) else {
+            if let Some(limit) = usage_limit(&err) {
+                if let Some(result) = &limit.result {
+                    let spent =
+                        StepUsage::from_result("review", Some(reviewer), models, role, result);
+                    now.steps.push(spent);
+                }
+                let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
+                let stopped = usage_stopped(home, repo, item, round, &limit, now.steps)?;
+                return Ok(ControlFlow::Break(Ended::Over(stopped)));
+            }
+            return Err(err);
+        };
+        let used = StepUsage::from_result("review", Some(reviewer), models, role, &limit.0);
+        now.steps.push(used);
+        let note = format!(
+            "reviewer {reviewer} hit the turn limit of {}",
+            models.max_turns(role)
+        );
+        if !retried {
+            retried = true;
+            progress(&format!("{note}; asking it again to stay focused"));
+            continue;
+        }
+        return reviewers_limited(ctx, state, now, note).map(ControlFlow::Break);
+    }
+    Ok(ControlFlow::Continue(reviews))
+}
+
+/// A reviewer hit its turn limit twice in the round: the builder is asked to make the change
+/// easier to review, or, the second time in the run, the run escalates.
+fn reviewers_limited(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    now: &mut Round,
+    note: String,
+) -> Result<Ended> {
+    let round = now.number;
+    state.review_limits += 1;
+    if state.review_limits > 1 {
+        record_round(ctx.home, ctx.item, round, "turn_limit", &note, now.steps)?;
+        return turn_limit_twice(&ctx.scene(&state.base), &note, round).map(Ended::Over);
+    }
+    progress(&format!(
+        "{note}; asking the builder to make the change easier to review"
+    ));
+    state.feedback = format!(
+        "The change was not reviewed: {note} reading it. Make it smaller and easier to \
+         review: drop anything the issue doesn't need, and commit."
+    );
+    state.blockers_too();
+    Ok(Ended::back("turn_limit", note))
+}
+
+/// What the reviews decide: findings left in an approved change go back to the builder, an
+/// approval goes on to the landing, an escalation or a split on a high-risk change goes to the
+/// arbiter, and a reviewer's `changes` go back to the builder.
+fn judge_reviews(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    now: &mut Round,
+    reviews: &[Review],
+    approved_before: bool,
+) -> Result<Ended> {
+    let round = now.number;
+    // Only the latest review's findings count: an earlier round's may be about code the fix
+    // has since changed. An approval from the run that stopped brings its own.
+    match now.approval.take() {
+        Some(approval) => state.follow_ups = approval.findings,
+        None => {
+            state.follow_ups.clear();
+            for review in reviews {
+                for finding in &review.follow_ups {
+                    if !finding.text.trim().is_empty() && !state.follow_ups.contains(finding) {
+                        state.follow_ups.push(finding.clone());
+                    }
+                }
+            }
+        }
+    }
+    // No reviews ran after an approval: it stands for every reviewer's `land`.
+    let verdicts: Vec<&str> = reviews.iter().map(|r| r.verdict.as_str()).collect();
+    if !approved_before {
+        progress(&format!("review verdict: {}", verdicts.join(", ")));
+    }
+    // Every finding in the change is fixed in it: a clean `land` with some still open goes
+    // back to the builder, until the last round, which lands with them listed.
+    let all_land = verdicts.iter().all(|v| *v == "land");
+    let fixes = to_fix(&state.follow_ups);
+    if !approved_before && all_land && !fixes.is_empty() && round < MAX_ROUNDS {
+        let list = fixes
+            .iter()
+            .map(|f| f.shown())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        progress("review left findings; sending them back to the builder");
+        state.feedback = format!(
+            "The reviewers would land this once these findings are fixed. Fix each one, or \
+             leave one only when it is plainly wrong, and commit:\n\n{list}"
+        );
+        state.prior = Some(Prior {
+            reviewed: now.checked.clone(),
+            blockers: list,
+            follow_ups: outside(&state.follow_ups),
+        });
+        return Ok(Ended::back(&verdicts.join(","), summaries(reviews)));
+    }
+    // A round that goes on is recorded with what the next one starts from.
+    let ends =
+        all_land || verdicts.contains(&"escalate") || (now.risky && verdicts.contains(&"land"));
+    let scene = ctx.scene(&state.base);
+    if ends && !approved_before {
+        // The approved review's findings go in the log too: a run stopped at the turn to
+        // land, or in the CI wait, resumes with them and without reviewing again.
+        record_round_noted(
+            &scene,
+            round,
+            &verdicts.join(","),
+            &summaries(reviews),
+            now.steps,
+            &outside(&state.follow_ups),
+            all_land.then(|| Approval {
+                reviewed: now.checked.clone(),
+                commit: now.checked.clone(),
+                reviewers: now.reviewers(),
+                findings: state.follow_ups.clone(),
+            }),
+        )?;
+    }
+    if let Some(esc) = reviews.iter().find(|r| r.verdict == "escalate") {
+        return settle(&scene, &esc.question, "", &summaries(reviews), round).map(Ended::Over);
+    }
+    if all_land {
+        return Ok(Ended::Go);
+    }
+    if now.risky && verdicts.contains(&"land") {
+        // High-risk reviewers must agree; a split is a question, not another round.
+        let said = summaries(reviews);
+        let question = format!("The two reviewers disagree on this high-risk change.\n\n{said}");
+        return settle(&scene, &question, &said, "", round).map(Ended::Over);
+    }
+    Ok(changes_asked(state, now, reviews, verdicts.join(",")))
+}
+
+/// A reviewer asked for changes: its blockers, and every other finding in the change, go back
+/// to the builder, and the next review narrows itself to them.
+fn changes_asked(state: &mut RunState, now: &Round, reviews: &[Review], verdict: String) -> Ended {
+    // A `changes` verdict without comments still names something: its summary.
+    let blockers = reviews
+        .iter()
+        .filter(|r| r.verdict == "changes")
+        .map(|r| {
+            if r.comments.trim().is_empty() {
+                r.summary.as_str()
+            } else {
+                r.comments.as_str()
+            }
+        })
+        .filter(|text| !text.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    state.feedback = format!("A reviewer asked for changes:\n\n{blockers}");
+    // Every other finding in the change is fixed in it too. A nit that needs more than a
+    // rename or a comment may be left.
+    let others: Vec<String> = to_fix(&state.follow_ups)
+        .iter()
+        .map(|f| f.shown())
+        .collect();
+    if !others.is_empty() {
+        state.feedback.push_str(&format!(
+            "\n\nThe reviewers also noted these findings. Fix each one; a nit that needs \
+             more than a rename or a comment may be left:\n\n{}",
+            others.join("\n\n")
+        ));
+    }
+    end_with_shape(&mut state.feedback, names_a_design_rule(&blockers));
+    // Without named blockers there is nothing to narrow the next review to. The other
+    // findings in the change join the fixes it checks; only those outside it are kept or
+    // dropped.
+    let follow_ups = outside(&state.follow_ups);
+    state.prior = (!blockers.is_empty()).then(|| {
+        let mut asked = blockers;
+        if !others.is_empty() {
+            asked.push_str(&format!("\n\n{}", others.join("\n\n")));
+        }
+        Prior {
+            reviewed: now.checked.clone(),
+            blockers: asked,
+            follow_ups,
+        }
+    });
+    Ended::Back(Back {
+        verdict,
+        detail: summaries(reviews),
+        unlanded: Vec::new(),
+    })
+}
+
+/// The landing: one change lands at a time per repository, each on the latest default branch: a
+/// worker that waited while another landed merges that landing in and is checked again. Then
+/// the change is pushed, waits for CI and is merged.
+fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Ended> {
+    let round = now.number;
+    let landing = land_turn(ctx.home, ctx.item, round)?;
+    let judged = match merge_at_landing(ctx, state, now)? {
+        ControlFlow::Continue(judged) => judged,
+        ControlFlow::Break(ended) => return Ok(ended),
+    };
+    // What the change lands without: findings outside it, and at the round limit the
+    // ones still open. No issue is filed; the pull request lists them.
+    let left = unsettled(ctx.home, ctx.repo, &state.follow_ups);
+    let notes: Vec<String> = left.iter().map(|(text, _)| text.clone()).collect();
+    let (config, scene) = (ctx.config, ctx.scene(&state.base));
+    let (ci, ci_wait, target) = (config.ci, config.ci_wait, &config.target);
+    let landed = land(&scene, round, &judged, ci, ci_wait, target, &notes);
+    drop(landing);
+    let report = match landed {
+        Ok(Landing::Retry(why)) => return Ok(ci_failed(state, now, judged, why, left)),
+        Ok(Landing::Done(report)) => Ok(report),
+        // A CI or merge problem: the arbiter reads it before the person does.
+        Ok(Landing::Escalate(question)) => settle(&scene, &question, &question, "", round),
+        Ok(Landing::Ask {
+            question,
+            happened,
+            option,
+        }) => {
+            let mut brief = arbiter::own_brief(ctx.item, &question, &happened, round);
+            if let Some(option) = option {
+                brief.options = vec![option];
+                brief.recommended = Some(0);
+            }
+            let (home, repo, env, item) = (ctx.home, ctx.repo, ctx.env, ctx.item);
+            land::escalated(home, repo, env, item, &question, Some(&brief), round)
+        }
+        Err(err) => Err(err),
+    };
+    record_left(ctx, &report, &left);
+    report.map(Ended::Over)
+}
+
+/// At the turn to land, bring the branch up to date with the default branch once more: what
+/// was merged in is checked again, and a failure or a conflict goes back to the builder.
+/// Continues with the commit to land.
+fn merge_at_landing(
+    ctx: &ItemRun,
+    state: &mut RunState,
+    now: &mut Round,
+) -> Result<ControlFlow<Ended, String>> {
+    let (round, branch) = (now.number, &ctx.config.target.branch);
+    let caught = catch_up(ctx.repo, ctx.env, branch)?;
+    if let CatchUp::Merged(tip) = &caught {
+        state.base = tip.clone();
+    }
+    let files = match caught {
+        CatchUp::Current(_) => return Ok(ControlFlow::Continue(now.checked.clone())),
+        CatchUp::Merged(_) => {
+            progress(&format!(
+                "{branch} moved on while this change waited to land; merged it in, checking again"
+            ));
+            let judged = git(&ctx.env.path, &["rev-parse", "HEAD"])?;
+            let scene = ctx.scene(&state.base);
+            let (verdict, failure) = match vasara(&scene, round, ctx.gate, &judged, None)? {
+                Judged::Passed(passed) => {
+                    record_checked(&scene, round, &judged, &passed, true)?;
+                    return Ok(ControlFlow::Continue(judged));
+                }
+                Judged::Failed { verdict, failure } => (verdict, failure),
+            };
+            let what = failed_check(verdict);
+            state.feedback = format!(
+                "{branch} moved on after the review, and with it merged in {what} \
+                 fail. Fix the cause, not the check:\n\n{failure}"
+            );
+            end_with_shape(&mut state.feedback, verdict == "structure");
+            // The next review reads all of it: the fix comes after a merge.
+            state.prior = None;
+            progress(&format!(
+                "{what} failed on the latest default branch; sending the failure back to the builder"
+            ));
+            return Ok(ControlFlow::Break(Ended::back(verdict, failure)));
+        }
+        CatchUp::Conflict(files) => files,
+    };
+    state.feedback = conflict_feedback(branch, true, &files, None);
+    state.prior = None;
+    progress(&format!(
+        "{branch} moved on after the review and conflicts with the branch; sending the merge to the builder"
+    ));
+    Ok(ControlFlow::Break(Ended::back(
+        "conflict",
+        files.join(", "),
+    )))
+}
+
+/// CI failed on the pull request: the failure goes back to the builder. `left` is what the
+/// change would have landed without.
+fn ci_failed(
+    state: &mut RunState,
+    now: &Round,
+    judged: String,
+    why: String,
+    left: Vec<(String, &str)>,
+) -> Ended {
+    progress("CI failed; sending the failure back to the builder");
+    state.ci_red = true;
+    state.feedback = why.clone();
+    // Every finding in the change was fixed before landing, so only those outside
+    // it are left for the re-reviewer to keep or drop.
+    state.prior = Some(Prior {
+        reviewed: judged,
+        blockers: why.clone(),
+        follow_ups: outside(&state.follow_ups),
+    });
+    let unlanded = match now.number {
+        MAX_ROUNDS => left.into_iter().map(|(text, _)| text).collect(),
+        _ => Vec::new(),
+    };
+    Ended::Back(Back {
+        verdict: "ci_failed".to_string(),
+        detail: why,
+        unlanded,
+    })
+}
+
+/// Record what the change landed without (`left`, each with why it wasn't filed), or, when it
+/// didn't land, keep it in the log for later.
+fn record_left(ctx: &ItemRun, report: &Result<RunReport>, left: &[(String, &str)]) {
+    let (home, item) = (ctx.home, ctx.item);
+    match report {
+        Ok(RunReport::Landed { pr, .. }) => {
+            for (text, why) in left {
+                record_follow_up(home, item, text, None, why);
+            }
+            // Findings in the change left at the round limit are for a person to read:
+            // Posti tells them, since no issue holds them.
+            let open = left.iter().filter(|(_, why)| *why == ROUND_LIMIT).count();
+            if open > 0 {
+                let notice = crate::posti::Notice::left_findings(
+                    &item.repo,
+                    item.number,
+                    &item.title,
+                    pr,
+                    open,
+                );
+                crate::posti::send(home, ctx.repo, &notice);
+            }
+        }
+        // Stopped (`stop now` in the CI wait): the run that resumes the item records
+        // them, once.
+        Err(_) if crate::platform::interrupts() > 0 => {}
+        // Not landed after all: keep the findings in the log, for later.
+        _ => {
+            for (text, _) in left {
+                record_follow_up(home, item, text, None, "not filed: the change did not land");
+            }
+        }
+    }
 }
 
 /// The `window_why` of a hold on Claude Code's own `rejected` status, which a Paja before
@@ -3723,7 +3830,7 @@ struct Next<'a> {
     prior: Option<&'a Prior>,
     /// The findings outside the change the latest review noted, kept for the next review to
     /// keep or drop; recorded only with no `prior`, whose `follow_ups` hold them otherwise.
-    noted: &'a [Finding],
+    noted: Vec<Finding>,
 }
 
 /// A round that ended without a next round: a question, a landing, an error or a stop.
@@ -3860,119 +3967,6 @@ struct Approval {
     reviewers: usize,
     /// The findings it lands with, in the change and outside it.
     findings: Vec<Finding>,
-}
-
-/// Where a run that stopped left an item, rebuilt from the item's events.
-struct ResumePoint {
-    /// The round to go on in: the one that was cut off.
-    round: u32,
-    /// What the builder is asked to address in it.
-    feedback: String,
-    prior: Option<Prior>,
-    /// With no `prior`, the findings outside the change an earlier review noted.
-    noted: Vec<Finding>,
-    /// The commit the checks passed on in that round, and the default branch's tip they ran
-    /// against.
-    checked: Option<(String, String)>,
-    /// The round's review approved the change, as [`Approval::commit`] stands.
-    approved: Option<Approval>,
-    /// Where the run left off, in words.
-    stopped_in: String,
-}
-
-/// The resume point of an item whose run stopped: every run event of the item since it was
-/// last queued, claimed or answered counts, not only the last run's, so an item that is
-/// interrupted again before it records a round keeps its round count and its blockers.
-fn resume_point(events: &[crate::events::Event], repo: &str, number: u64) -> ResumePoint {
-    let mut point = ResumePoint {
-        round: 1,
-        feedback: String::new(),
-        prior: None,
-        noted: Vec::new(),
-        checked: None,
-        approved: None,
-        stopped_in: String::new(),
-    };
-    for event in jono::item_events(events, repo, number) {
-        let data = &event.data;
-        match event.kind.as_str() {
-            jono::EV_STATUS | jono::EV_ANSWERED | jono::EV_REOPENED | EV_LANDED | EV_ESCALATED => {
-                point = ResumePoint {
-                    round: 1,
-                    feedback: String::new(),
-                    prior: None,
-                    noted: Vec::new(),
-                    checked: None,
-                    approved: None,
-                    stopped_in: String::new(),
-                };
-            }
-            EV_ROUND => {
-                let round = data["round"].as_u64().unwrap_or(0) as u32;
-                match data.get("next").filter(|n| n.is_object()) {
-                    Some(next) => {
-                        point.round = round + 1;
-                        point.feedback = next["feedback"].as_str().unwrap_or_default().to_string();
-                        point.prior = serde_json::from_value(next["prior"].clone()).ok();
-                        point.noted =
-                            serde_json::from_value(next["noted"].clone()).unwrap_or_default();
-                        point.checked = None;
-                        point.approved = None;
-                        point.stopped_in = format!(
-                            "round {round} ended with {}",
-                            data["verdict"].as_str().unwrap_or("no verdict")
-                        );
-                    }
-                    None => {
-                        point.round = point.round.max(round);
-                        // A review that ended the round (it records `noted`) says whether
-                        // every reviewer approved: a later one that didn't (a split, an
-                        // escalation) takes back an earlier approval. A stop or an error records
-                        // no `noted` and leaves it; a new round, a fresh start or checks on
-                        // another commit take it back too.
-                        if data["noted"].is_array() {
-                            point.approved = serde_json::from_value(data["approved"].clone()).ok();
-                        }
-                        // A round that ended approved names the latest outside findings, newer
-                        // than what the round before it handed on, even when there are none. A
-                        // round recorded without the field (a stop, an error, an older log)
-                        // leaves the earlier ones.
-                        if let Ok(noted) =
-                            serde_json::from_value::<Vec<Finding>>(data["noted"].clone())
-                        {
-                            if let Some(prior) = &mut point.prior {
-                                prior.follow_ups = noted.clone();
-                            }
-                            point.noted = noted;
-                        }
-                    }
-                }
-            }
-            EV_CHECKED if data["round"].as_u64() == Some(point.round as u64) => {
-                if let (Some(commit), Some(base)) = (data["commit"].as_str(), data["base"].as_str())
-                {
-                    point.checked = Some((commit.to_string(), base.to_string()));
-                    // Checks on Paja's own merge of the approved change (`landing`) move the
-                    // approval to it; checks on any other commit mean the approved one was
-                    // built on, so it no longer holds.
-                    if let Some(approval) = &mut point.approved {
-                        if data["landing"] == true {
-                            approval.commit = commit.to_string();
-                        } else if approval.commit != commit {
-                            point.approved = None;
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    point
-}
-
-/// The first characters of a commit id, to name it in a progress line.
-fn short(commit: &str) -> &str {
-    commit.get(..7).unwrap_or(commit)
 }
 
 /// Whether the worktree is exactly `commit`: that commit checked out, nothing changed or
