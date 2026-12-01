@@ -152,8 +152,23 @@ textarea { resize: vertical; }
 }
 .view { min-width: 0; min-height: 0; display: grid; gap: 16px 12px; padding-top: 6px; }
 #view-board, #view-runs, #view-events { grid-template-rows: minmax(0, 1fr); }
-/* The factory view: the stations across the top, the workers under them, then what runs next. */
-#view-factory { grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
+/* The factory view: the stations across the top, the workers under them, then what runs next,
+   a handle between each two. The factory box is as tall as its content up to 40% of the view,
+   the rest split equally; once the person drags a handle, desk.js sets the rows instead. */
+#view-factory { row-gap: 0; grid-template-rows: fit-content(40%) 16px minmax(0, 1fr) 16px minmax(0, 1fr); }
+.box-handle { position: relative; cursor: row-resize; touch-action: none; }
+.box-handle::after {
+  content: "";
+  position: absolute;
+  left: 30%;
+  right: 30%;
+  top: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+.box-handle:hover::after, .box-handle:focus-visible::after, .box-handle.dragging::after { background: var(--head); }
+.box-handle:focus-visible { outline: none; }
 
 /* The board: five columns of cards. */
 #board { min-height: 0; display: grid; gap: 12px; grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -231,7 +246,7 @@ textarea { resize: vertical; }
 .box-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 10px 6px; }
 
 /* The factory strip: one station per part, in the order work flows, and Kaava under them. */
-#stations { display: flex; align-items: stretch; gap: 0; overflow-x: auto; }
+#stations { display: flex; align-items: stretch; gap: 0; overflow: auto; }
 .station {
   flex: 1 1 0;
   min-width: 15ch;
@@ -249,6 +264,7 @@ textarea { resize: vertical; }
 .station .row .tag { margin-right: 4px; }
 .flow { align-self: center; color: var(--muted); padding: 0 4px; flex: none; }
 #kaava {
+  flex: none;
   margin: 2px 10px 6px;
   padding: 2px 8px;
   border: 1px dashed var(--head);
