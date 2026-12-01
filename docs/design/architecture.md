@@ -430,7 +430,7 @@ item's `usage`, every run), `started_ms` (its first `run.started`), `landed_ms`,
 else `done` once planned or run), then per round each segment a `run.step` opened (`build` or `fix`, `checks`, the
 round's reviewers as one `review`, `ci` and the merge as one `land`), each `done`, or `now` for an active item's step
 whose round isn't recorded yet. A `run.round` marks one `failed`: `review` for a verdict with `changes` or
-`escalate`, `checks` for `checks_failed`, `land` for `ci_failed` and for a `conflict` after the round was approved,
+`escalate`, `checks` for `checks_failed` and `structure`, `land` for `ci_failed` and for a `conflict` after the round was approved,
 otherwise the round's last segment (`stopped` and `usage_limit` leave it `todo`, as the step is taken up again). The
 rest of the round's `build`, `checks`, `review`, `land` follow as `todo` unless it failed; an item no run started has
 all five `todo`. Beside the columns: `spend.today` and `spend.yesterday` (UTC dates, as `paja usage`: `cost_usd`,

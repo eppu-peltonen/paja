@@ -392,7 +392,7 @@ fn stages(mine: &[&Event], status: Status) -> Vec<Stage> {
                     approved = Some(round);
                 } else if verdict.contains("changes") || verdict.contains("escalate") {
                     fail("review");
-                } else if verdict == "checks_failed" {
+                } else if matches!(verdict, "checks_failed" | "structure") {
                     fail("checks");
                 } else if verdict == "ci_failed"
                     || (approved == Some(round) && verdict == "conflict")
@@ -747,6 +747,20 @@ mod tests {
                 "land2:todo"
             ]
         );
+    }
+
+    #[test]
+    fn a_structure_failure_fails_the_checks_stage() {
+        let events = [
+            started(1),
+            step(2, 1, "build"),
+            step(3, 1, "checks"),
+            round(4, 1, "structure"),
+        ];
+        let mine: Vec<&Event> = events.iter().collect();
+        let shown = states(&stages(&mine, Status::Active));
+        assert!(shown.contains(&"checks1:failed".to_string()), "{shown:?}");
+        assert!(!shown.contains(&"build1:failed".to_string()), "{shown:?}");
     }
 
     #[test]

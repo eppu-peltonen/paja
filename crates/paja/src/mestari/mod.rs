@@ -1893,16 +1893,15 @@ fn run_item(
             let passed = match judged {
                 Judged::Passed(passed) => passed,
                 Judged::Failed { verdict, failure } => {
+                    let what = failed_check(verdict);
                     feedback = if approval.is_some() {
                         format!(
-                            "{} moved on after the review, and with it merged in Vasara's checks \
-                         fail. Fix the cause, not the check:\n\n{failure}",
+                            "{} moved on after the review, and with it merged in {what} \
+                             fail. Fix the cause, not the check:\n\n{failure}",
                             target.branch
                         )
                     } else {
-                        format!(
-                            "Vasara's checks failed. Fix the cause, not the check:\n\n{failure}"
-                        )
+                        format!("{what} failed. Fix the cause, not the check:\n\n{failure}")
                     };
                     if let Some(prior) = &prior {
                         feedback.push_str(&format!(
@@ -1910,7 +1909,9 @@ fn run_item(
                             prior.blockers
                         ));
                     }
-                    progress("the checks failed; sending the failure back to the builder");
+                    progress(&format!(
+                        "{what} failed; sending the failure back to the builder"
+                    ));
                     let next = Next {
                         feedback: &feedback,
                         prior: prior.as_ref(),
@@ -2256,14 +2257,17 @@ fn run_item(
                         Judged::Passed(passed) => passed,
                         Judged::Failed { verdict, failure } => {
                             drop(landing);
+                            let what = failed_check(verdict);
                             feedback = format!(
-                            "{} moved on after the review, and with it merged in Vasara's checks \
-                             fail. Fix the cause, not the check:\n\n{failure}",
-                            target.branch
-                        );
+                                "{} moved on after the review, and with it merged in {what} \
+                                 fail. Fix the cause, not the check:\n\n{failure}",
+                                target.branch
+                            );
                             // The next review reads all of it: the fix comes after a merge.
                             prior = None;
-                            progress("the checks failed on the latest default branch; sending the failure back to the builder");
+                            progress(&format!(
+                                "{what} failed on the latest default branch; sending the failure back to the builder"
+                            ));
                             let next = Next {
                                 feedback: &feedback,
                                 prior: None,
@@ -3711,6 +3715,15 @@ enum Judged {
         verdict: &'static str,
         failure: String,
     },
+}
+
+/// How the builder's feedback and progress name what failed: the commands or the structure check.
+fn failed_check(verdict: &str) -> &'static str {
+    if verdict == "structure" {
+        "Vasara's structure check"
+    } else {
+        "Vasara's checks"
+    }
 }
 
 /// What passed, as `run.checked` records it.
