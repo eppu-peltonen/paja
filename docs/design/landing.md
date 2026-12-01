@@ -28,7 +28,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   behaviour that could break), `design` (a real design improvement in the change that breaks no rule), `nit` (style,
   naming, comment wording, a small refactor) or `outside` (a real bug in code the change doesn't touch); anything
   that is none of these is left out, and so is a nit not worth a round. Every finding except `outside` goes
-  back to the builder as the next round's feedback, even when the verdict is `land`; the change lands when a round
+  back to the builder as the next round's feedback, even when the verdict is `ReviewVerdict::Land`; the change lands when a round
   has nothing left to fix, CI is green and, for a high-risk change, both reviewers agree. A re-review reads the fix
   and checks the earlier findings are settled (high risk: the whole change). Mestari files no follow-up issue.
 - **A broken design rule is a blocker.** The rules are the project's design rules in `CLAUDE.md`, or, when it has
@@ -171,7 +171,7 @@ returns `answer` or `escalate`.
   would hit the same limit); its brief offers the one answer, that the window has reset. An error Mestari can't fix
   fails the run rather than escalating.
 
-Each pass is recorded as `run.arbitrated` (`number`, `verdict`, `answer` or `question`, `model`, `overruled` when
+Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict`), `answer` or `question`, `model`, `overruled` when
 Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own role).
 
 The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the

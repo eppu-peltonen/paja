@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::{answers, programs_prose, Finding, Reviewing};
+use super::{answers, programs_prose, Finding, ReviewVerdict, Reviewing};
 use crate::jono::WorkItem;
 
 /// The design rules a reviewer judges by when the project's CLAUDE.md has none of its own.
@@ -148,7 +148,7 @@ pub(super) fn review_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "verdict": {"type": "string", "enum": ["land", "changes", "escalate"]},
+            "verdict": {"type": "string", "enum": ReviewVerdict::SCHEMA},
             "summary": {"type": "string"},
             "comments": {"type": "string"},
             "question": {"type": "string"},

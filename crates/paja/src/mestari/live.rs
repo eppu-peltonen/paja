@@ -83,7 +83,7 @@ impl StepTranscript {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct LiveRound {
     pub round: u32,
-    /// How the round ended, as `run.round` records it (`approved`, `changes`, ...).
+    /// How the round ended: its [`super::RoundVerdict`], as `run.round` wrote it.
     pub verdict: String,
     pub detail: String,
     /// What each agent step spent; a step whose record can't be read is left out.
@@ -334,6 +334,19 @@ mod tests {
         assert_eq!(live.rounds[0].verdict, "changes");
         assert_eq!(live.rounds[0].steps[0].input_tokens, Some(10));
         assert!(live.steps.iter().all(|s| s.transcript.is_none()));
+    }
+
+    #[test]
+    fn a_round_verdict_a_newer_paja_wrote_shows_as_written() {
+        let mut events = run();
+        events[4].data["verdict"] = json!("a_newer_verdict");
+        let live = from_events(&events, &item(Status::Active), true, |_| None).unwrap();
+        let rounds = serde_json::to_value(&live.rounds).unwrap();
+        assert_eq!(rounds[0]["verdict"], "a_newer_verdict");
+        assert_eq!(rounds[0]["detail"], "fix the test");
+        assert_eq!(live.state, "running");
+        assert_eq!(live.round, 2);
+        assert_eq!(live.step.unwrap().role, "fix");
     }
 
     #[test]

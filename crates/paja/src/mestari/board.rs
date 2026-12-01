@@ -15,7 +15,7 @@ use super::pool::{
     self, PoolStatus, EV_POOL_PLANNING, EV_POOL_STARTED, EV_POOL_STOPPED, EV_POOL_WORKER,
 };
 use super::usage::{window_is_session, window_steps};
-use super::{StepUsage, EV_ARBITRATED, EV_LANDED, EV_ROUND, EV_STARTED, EV_STEP};
+use super::{RoundVerdict, StepUsage, EV_ARBITRATED, EV_LANDED, EV_ROUND, EV_STARTED, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -380,33 +380,34 @@ fn stages(mine: &[&Event], status: Status) -> Vec<Stage> {
             }
             EV_ROUND => {
                 open = false;
-                let verdict = data["verdict"].as_str().unwrap_or_default();
-                let mut fail = |name: &str| match out
-                    .iter_mut()
-                    .rev()
-                    .find(|s| s.round == Some(round) && s.name == name)
-                {
-                    Some(s) => s.state = "failed".to_string(),
-                    None => out.push(stage(name, Some(round), "failed")),
-                };
-                if verdict.split(',').all(|v| v == "land") && !verdict.is_empty() {
-                    approved = Some(round);
-                } else if verdict.contains("changes") || verdict.contains("escalate") {
-                    fail("review");
-                } else if matches!(verdict, "checks_failed" | "structure") {
-                    fail("checks");
-                } else if verdict == "ci_failed"
-                    || (approved == Some(round) && verdict == "conflict")
-                {
-                    fail("land");
-                } else if let Some(last) = out.last_mut().filter(|s| s.round == Some(round)) {
-                    // A run stopped by hand or by a usage limit takes the step up again later.
-                    last.state = if matches!(verdict, "stopped" | "usage_limit") {
-                        "todo"
-                    } else {
-                        "failed"
+                use RoundVerdict as V;
+                // The stage the round failed in, or else the state the last stage shown takes.
+                let (failed, last) = match RoundVerdict::read(data) {
+                    Some(verdict) if verdict.approved() => {
+                        approved = Some(round);
+                        continue;
                     }
-                    .to_string();
+                    Some(V::Reviewed(_)) => (Some("review"), ""),
+                    Some(V::ChecksFailed | V::Structure) => (Some("checks"), ""),
+                    Some(V::CiFailed) => (Some("land"), ""),
+                    Some(V::Conflict) if approved == Some(round) => (Some("land"), ""),
+                    // A run stopped by hand or by a usage limit takes the step up again later.
+                    Some(V::Stopped | V::UsageLimit) => (None, "todo"),
+                    Some(V::Conflict | V::NoChange | V::IndexFlags) => (None, "failed"),
+                    Some(V::TurnLimit | V::Question | V::Error) => (None, "failed"),
+                    Some(V::Other(_)) | None => (None, "failed"),
+                };
+                let at = |s: &&mut Stage| s.round == Some(round);
+                match failed {
+                    Some(name) => match out.iter_mut().rev().find(|s| at(s) && s.name == name) {
+                        Some(s) => s.state = "failed".to_string(),
+                        None => out.push(stage(name, Some(round), "failed")),
+                    },
+                    None => {
+                        if let Some(s) = out.last_mut().filter(at) {
+                            s.state = last.to_string();
+                        }
+                    }
                 }
             }
             EV_LANDED => {
