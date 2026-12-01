@@ -21,8 +21,7 @@ use serde_json::{json, Value};
 
 use super::land::{turn_kind, EV_LANDING, EV_MERGING};
 use super::plan::{blocked_by, judge_high_risk, overlap, text_basis, Plan, EV_POOL_PLANNED};
-use super::EV_CHANGED;
-use super::{progress, EV_LANDED, EV_ROUND, EV_STEP};
+use super::{progress, ReviewVerdict, EV_CHANGED, EV_LANDED, EV_ROUND, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -1828,9 +1827,10 @@ fn worker_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
             super::EV_REVIEWED => {
                 let reviewer = e.data["reviewer"].as_u64().unwrap_or(0) as usize;
                 if (1..=reviews.len()).contains(&reviewer) {
-                    reviews[reviewer - 1] = match e.data["verdict"].as_str() {
-                        Some("land") => "pass",
-                        _ => "block",
+                    reviews[reviewer - 1] = match ReviewVerdict::read(&e.data) {
+                        Some(ReviewVerdict::Land) => "pass",
+                        Some(ReviewVerdict::Changes | ReviewVerdict::Escalate) => "block",
+                        Some(ReviewVerdict::Unknown(_)) | None => "block",
                     }
                     .to_string();
                 }

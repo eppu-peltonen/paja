@@ -41,6 +41,7 @@ mod spec;
 mod survey;
 mod triage;
 mod usage;
+mod verdict;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
@@ -58,6 +59,7 @@ use land::*;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
 use usage::*;
+pub use verdict::{ReviewVerdict, RoundVerdict, RulingVerdict};
 
 pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
 use progress::*;
@@ -111,8 +113,7 @@ pub const EV_ROUND: &str = "run.round";
 /// CI) or `land` (no CI) once the pull request `pr` is open. What a finished step spent is
 /// still in `run.round`. A review step also has `reviewers`, how many reviewers the round has.
 pub const EV_STEP: &str = "run.step";
-/// A reviewer's verdict (`land`, `changes` or `escalate`) is in: `{repo, number, round,
-/// reviewer, verdict}`.
+/// A reviewer's [`ReviewVerdict`] is in: `{repo, number, round, reviewer, verdict}`.
 pub const EV_REVIEWED: &str = "run.reviewed";
 /// A builder session is about to start: its session id, recorded before it runs, so a run
 /// that is killed mid-session can resume it.
@@ -131,9 +132,8 @@ pub const EV_PUSHED: &str = "run.pushed";
 pub const EV_CHANGED: &str = "run.changed";
 pub const EV_ESCALATED: &str = "run.escalated";
 /// The arbiter agent looked at an escalation before it reached the person: `{repo, number,
-/// round, verdict, model}` with the `answer` (verdict `answer`: the item is queued again with it
-/// recorded) or the `question` (verdict `escalate`: the person is asked it), and `overruled`
-/// when Mestari turned an `answer` into `escalate`.
+/// round, verdict, model}`, its [`RulingVerdict`], with the `answer` or the `question`, and
+/// `overruled` when Mestari overruled a [`RulingVerdict::Answer`].
 pub const EV_ARBITRATED: &str = "run.arbitrated";
 /// A review finding the change landed without (`not filed: ...`). No issue is filed for it; older
 /// logs hold ones that were.
@@ -225,13 +225,12 @@ fn stop_point() -> Result<()> {
 /// What a reviewer agent decides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Review {
-    /// `land`, `changes` or `escalate`.
-    pub verdict: String,
+    pub verdict: ReviewVerdict,
     pub summary: String,
-    /// What to change, when the verdict is `changes`.
+    /// What to change, when the verdict is [`ReviewVerdict::Changes`].
     #[serde(default)]
     pub comments: String,
-    /// The intent question for a person, when the verdict is `escalate`.
+    /// The intent question for a person, when the verdict is [`ReviewVerdict::Escalate`].
     #[serde(default)]
     pub question: String,
     /// Findings that aren't blockers, each marked `bug`, `risk`, `nit` or `outside`. Mestari
@@ -434,7 +433,7 @@ fn review_account(review: &Review) -> String {
         text.push_str(&format!("\n\n## Comments\n\n{comments}"));
     }
     let question = review.question.trim();
-    if review.verdict == "escalate" && !question.is_empty() && question != review.summary.trim() {
+    if review.verdict.asks() && !question.is_empty() && question != review.summary.trim() {
         text.push_str(&format!("\n\n## Question\n\n{question}"));
     }
     if !review.follow_ups.is_empty() {
@@ -1132,8 +1131,8 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         Err(err) if !is_tampered(&err) && crate::platform::interrupts() > 0 => {
             let rounds = run.round;
             if !run.steps.is_empty() {
-                let note = format!("{err:#}");
-                record_round(home, &item, rounds, "stopped", &note, &mut run.steps)?;
+                let (stopped, note) = (RoundVerdict::Stopped, format!("{err:#}"));
+                record_round(home, &item, rounds, stopped, &note, &mut run.steps)?;
             }
             progress(&format!(
                 "stopped; #{} stays active and the next `paja run` resumes it",
@@ -1165,7 +1164,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 home,
                 &item,
                 rounds,
-                "error",
+                RoundVerdict::Error,
                 &error,
                 &mut run.steps,
                 claude_result(&err).map(|r| ("claude_result", kept_result(&r))),
@@ -1590,7 +1589,7 @@ enum Ended {
 
 /// A round that goes back to the builder, with the verdict and detail its `run.round` records.
 struct Back {
-    verdict: String,
+    verdict: RoundVerdict,
     detail: String,
     /// What the change would have landed without, kept in the log once the round is recorded:
     /// at the round limit no round follows, and the run escalates.
@@ -1598,9 +1597,9 @@ struct Back {
 }
 
 impl Ended {
-    fn back(verdict: &str, detail: String) -> Self {
+    fn back(verdict: RoundVerdict, detail: String) -> Self {
         Ended::Back(Back {
-            verdict: verdict.to_string(),
+            verdict,
             detail,
             unlanded: Vec::new(),
         })
@@ -1749,7 +1748,7 @@ fn begin_round<'r>(
 /// Record a round that goes back to the builder, with what the next round starts from.
 fn record_back(ctx: &ItemRun, state: &RunState, now: &mut Round, back: &Back) -> Result<()> {
     let scene = ctx.scene(&state.base);
-    let (verdict, detail) = (&back.verdict, &back.detail);
+    let (verdict, detail) = (back.verdict.clone(), &back.detail);
     record_round_next(
         &scene,
         now.number,
@@ -1890,7 +1889,7 @@ fn builder_done(
     role: &str,
     built: Built,
 ) -> Result<Ended> {
-    let round = now.number;
+    let (round, home, item) = (now.number, ctx.home, ctx.item);
     state.builder = Some(built.totals);
     now.steps.push(built.step);
     let scene = ctx.scene(&state.base);
@@ -1899,7 +1898,7 @@ fn builder_done(
     }
     if let Some(asked) = built.question {
         progress("the builder asked for a decision");
-        record_round(ctx.home, ctx.item, round, "question", &asked, now.steps)?;
+        record_round(home, item, round, RoundVerdict::Question, &asked, now.steps)?;
         let question = format!("Paja's builder needs a decision before it can go on:\n\n{asked}");
         return settle(&scene, &question, "", "", round).map(Ended::Over);
     }
@@ -1916,11 +1915,10 @@ fn builder_stopped(
     role: &str,
     failed: (anyhow::Error, Option<&Carried>),
 ) -> Result<Ended> {
-    let (round, models) = (now.number, &ctx.config.models);
+    let (round, models, home, item) = (now.number, &ctx.config.models, ctx.home, ctx.item);
     let (err, earlier) = failed;
     if let Some(limit) = usage_limit(&err) {
-        let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
-        return usage_stopped(home, repo, item, round, &limit, now.steps).map(Ended::Over);
+        return usage_stopped(home, ctx.repo, item, round, &limit, now.steps).map(Ended::Over);
     }
     let Some(limit) = turn_limit(&err) else {
         return Err(err);
@@ -1945,7 +1943,7 @@ fn builder_stopped(
     state.builder_limits += 1;
     now.steps.push(step);
     if state.builder_limits > 1 {
-        record_round(ctx.home, ctx.item, round, "turn_limit", &note, now.steps)?;
+        record_round(home, item, round, RoundVerdict::TurnLimit, &note, now.steps)?;
         return turn_limit_twice(&ctx.scene(&state.base), &note, round).map(Ended::Over);
     }
     progress(&format!("{note}; asking it to finish smaller"));
@@ -1961,7 +1959,7 @@ fn builder_stopped(
         state.feedback.push_str(&format!("\n\n{merge}"));
     }
     state.blockers_too();
-    Ok(Ended::back("turn_limit", note))
+    Ok(Ended::back(RoundVerdict::TurnLimit, note))
 }
 
 /// What the round leaves must be a finished change: a merge Paja handed over is finished, the
@@ -1993,7 +1991,7 @@ fn committed(ctx: &ItemRun, state: &mut RunState) -> Result<Ended> {
         };
         state.blockers_too();
         progress("the builder left the merge unfinished; asking again");
-        return Ok(Ended::back("conflict", state.feedback.clone()));
+        return Ok(Ended::back(RoundVerdict::Conflict, state.feedback.clone()));
     }
     commit_leftovers(env, ctx.item)?;
     let range = format!("{}..HEAD", state.base);
@@ -2001,7 +1999,7 @@ fn committed(ctx: &ItemRun, state: &mut RunState) -> Result<Ended> {
         state.feedback =
             "The previous round made no commits. Make the change and commit it.".into();
         progress("the builder committed nothing; asking again");
-        return Ok(Ended::back("no_change", state.feedback.clone()));
+        return Ok(Ended::back(RoundVerdict::NoChange, state.feedback.clone()));
     }
     // A round after a review must commit a fix; an empty fix is never reviewed.
     if let Some(prior) = &state.prior {
@@ -2011,7 +2009,7 @@ fn committed(ctx: &ItemRun, state: &mut RunState) -> Result<Ended> {
                 prior.blockers
             );
             progress("the builder committed no fix; asking again");
-            return Ok(Ended::back("no_change", state.feedback.clone()));
+            return Ok(Ended::back(RoundVerdict::NoChange, state.feedback.clone()));
         }
     }
     Ok(Ended::Go)
@@ -2035,7 +2033,7 @@ fn catch_up_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Resul
             progress(&format!(
                 "the branch conflicts with {branch}; sending the merge to the builder"
             ));
-            return Ok(Ended::back("conflict", files.join(", ")));
+            return Ok(Ended::back(RoundVerdict::Conflict, files.join(", ")));
         }
     }
     Ok(Ended::Go)
@@ -2059,13 +2057,13 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<E
     if let Some(hidden) = hidden {
         state.feedback = hidden.clone();
         state.blockers_too();
-        return Ok(Ended::back("index_flags", hidden));
+        return Ok(Ended::back(RoundVerdict::IndexFlags, hidden));
     }
     let scene = ctx.scene(&state.base);
     let passed = match vasara(&scene, round, ctx.gate, checked, Some(fresh))? {
         Judged::Passed(passed) => passed,
         Judged::Failed { verdict, failure } => {
-            let what = failed_check(verdict);
+            let what = failed_check(&verdict);
             state.feedback = if now.approval.is_some() {
                 format!(
                     "{} moved on after the review, and with it merged in {what} \
@@ -2076,7 +2074,7 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<E
                 format!("{what} failed. Fix the cause, not the check:\n\n{failure}")
             };
             state.blockers_too();
-            end_with_shape(&mut state.feedback, verdict == "structure");
+            end_with_shape(&mut state.feedback, verdict.is_structure());
             progress(&format!(
                 "{what} failed; sending the failure back to the builder"
             ));
@@ -2206,7 +2204,7 @@ fn read_change(
         let err = match reviewed {
             Ok((review, used)) => {
                 now.steps.push(used);
-                record_reviewed(&scene, round, reviewer, &review.verdict)?;
+                record_reviewed(&scene, round, reviewer, &review)?;
                 let text = review_account(&review);
                 let reviewer = Some(reviewer);
                 record_account(
@@ -2262,10 +2260,10 @@ fn reviewers_limited(
     now: &mut Round,
     note: String,
 ) -> Result<Ended> {
-    let round = now.number;
+    let (round, home, item) = (now.number, ctx.home, ctx.item);
     state.review_limits += 1;
     if state.review_limits > 1 {
-        record_round(ctx.home, ctx.item, round, "turn_limit", &note, now.steps)?;
+        record_round(home, item, round, RoundVerdict::TurnLimit, &note, now.steps)?;
         return turn_limit_twice(&ctx.scene(&state.base), &note, round).map(Ended::Over);
     }
     progress(&format!(
@@ -2276,7 +2274,7 @@ fn reviewers_limited(
          review: drop anything the issue doesn't need, and commit."
     );
     state.blockers_too();
-    Ok(Ended::back("turn_limit", note))
+    Ok(Ended::back(RoundVerdict::TurnLimit, note))
 }
 
 /// What the reviews decide: findings left in an approved change go back to the builder, an
@@ -2306,13 +2304,16 @@ fn judge_reviews(
         }
     }
     // No reviews ran after an approval: it stands for every reviewer's `land`.
-    let verdicts: Vec<&str> = reviews.iter().map(|r| r.verdict.as_str()).collect();
+    let verdicts: Vec<ReviewVerdict> = reviews.iter().map(|r| r.verdict.clone()).collect();
     if !approved_before {
-        progress(&format!("review verdict: {}", verdicts.join(", ")));
+        let words: Vec<&str> = verdicts.iter().map(ReviewVerdict::as_str).collect();
+        progress(&format!("review verdict: {}", words.join(", ")));
     }
     // Every finding in the change is fixed in it: a clean `land` with some still open goes
     // back to the builder, until the last round, which lands with them listed.
-    let all_land = verdicts.iter().all(|v| *v == "land");
+    let reviewed = || RoundVerdict::Reviewed(verdicts.clone());
+    let any = |f: fn(&ReviewVerdict) -> bool| verdicts.iter().any(f);
+    let all_land = verdicts.iter().all(ReviewVerdict::lands);
     let fixes = to_fix(&state.follow_ups);
     if !approved_before && all_land && !fixes.is_empty() && round < MAX_ROUNDS {
         let list = fixes
@@ -2330,11 +2331,10 @@ fn judge_reviews(
             blockers: list,
             follow_ups: outside(&state.follow_ups),
         });
-        return Ok(Ended::back(&verdicts.join(","), summaries(reviews)));
+        return Ok(Ended::back(reviewed(), summaries(reviews)));
     }
     // A round that goes on is recorded with what the next one starts from.
-    let ends =
-        all_land || verdicts.contains(&"escalate") || (now.risky && verdicts.contains(&"land"));
+    let ends = all_land || any(ReviewVerdict::asks) || (now.risky && any(ReviewVerdict::lands));
     let scene = ctx.scene(&state.base);
     if ends && !approved_before {
         // The approved review's findings go in the log too: a run stopped at the turn to
@@ -2342,7 +2342,7 @@ fn judge_reviews(
         record_round_noted(
             &scene,
             round,
-            &verdicts.join(","),
+            reviewed(),
             &summaries(reviews),
             now.steps,
             &outside(&state.follow_ups),
@@ -2354,28 +2354,28 @@ fn judge_reviews(
             }),
         )?;
     }
-    if let Some(esc) = reviews.iter().find(|r| r.verdict == "escalate") {
+    if let Some(esc) = reviews.iter().find(|r| r.verdict.asks()) {
         return settle(&scene, &esc.question, "", &summaries(reviews), round).map(Ended::Over);
     }
     if all_land {
         return Ok(Ended::Go);
     }
-    if now.risky && verdicts.contains(&"land") {
+    if now.risky && any(ReviewVerdict::lands) {
         // High-risk reviewers must agree; a split is a question, not another round.
         let said = summaries(reviews);
         let question = format!("The two reviewers disagree on this high-risk change.\n\n{said}");
         return settle(&scene, &question, &said, "", round).map(Ended::Over);
     }
-    Ok(changes_asked(state, now, reviews, verdicts.join(",")))
+    Ok(changes_asked(state, now, reviews))
 }
 
 /// A reviewer asked for changes: its blockers, and every other finding in the change, go back
 /// to the builder, and the next review narrows itself to them.
-fn changes_asked(state: &mut RunState, now: &Round, reviews: &[Review], verdict: String) -> Ended {
+fn changes_asked(state: &mut RunState, now: &Round, reviews: &[Review]) -> Ended {
     // A `changes` verdict without comments still names something: its summary.
     let blockers = reviews
         .iter()
-        .filter(|r| r.verdict == "changes")
+        .filter(|r| r.verdict.wants_changes())
         .map(|r| {
             if r.comments.trim().is_empty() {
                 r.summary.as_str()
@@ -2417,7 +2417,7 @@ fn changes_asked(state: &mut RunState, now: &Round, reviews: &[Review], verdict:
         }
     });
     Ended::Back(Back {
-        verdict,
+        verdict: RoundVerdict::Reviewed(reviews.iter().map(|r| r.verdict.clone()).collect()),
         detail: summaries(reviews),
         unlanded: Vec::new(),
     })
@@ -2493,12 +2493,12 @@ fn merge_at_landing(
                 }
                 Judged::Failed { verdict, failure } => (verdict, failure),
             };
-            let what = failed_check(verdict);
+            let what = failed_check(&verdict);
             state.feedback = format!(
                 "{branch} moved on after the review, and with it merged in {what} \
                  fail. Fix the cause, not the check:\n\n{failure}"
             );
-            end_with_shape(&mut state.feedback, verdict == "structure");
+            end_with_shape(&mut state.feedback, verdict.is_structure());
             // The next review reads all of it: the fix comes after a merge.
             state.prior = None;
             progress(&format!(
@@ -2513,10 +2513,8 @@ fn merge_at_landing(
     progress(&format!(
         "{branch} moved on after the review and conflicts with the branch; sending the merge to the builder"
     ));
-    Ok(ControlFlow::Break(Ended::back(
-        "conflict",
-        files.join(", "),
-    )))
+    let conflict = Ended::back(RoundVerdict::Conflict, files.join(", "));
+    Ok(ControlFlow::Break(conflict))
 }
 
 /// CI failed on the pull request: the failure goes back to the builder. `left` is what the
@@ -2543,7 +2541,7 @@ fn ci_failed(
         _ => Vec::new(),
     };
     Ended::Back(Back {
-        verdict: "ci_failed".to_string(),
+        verdict: RoundVerdict::CiFailed,
         detail: why,
         unlanded,
     })
@@ -2614,7 +2612,7 @@ pub fn usage_pause_why(events: &[crate::events::Event], now_ms: u64) -> Option<(
         .iter()
         .filter(|e| cleared.is_none_or(|seq| seq < e.seq))
         .filter(|e| {
-            e.kind == EV_ROUND && e.data["verdict"] == "usage_limit"
+            e.kind == EV_ROUND && RoundVerdict::read(&e.data).is_some_and(|v| v.is_usage_limit())
                 || e.kind == EV_USAGE_CHECKED && e.data["held"] == true
         })
         .filter(|e| {
@@ -2653,7 +2651,8 @@ fn limit_without_reset(events: &[crate::events::Event], repo: &str, number: u64)
     for event in jono::item_events(events, repo, number) {
         match event.kind.as_str() {
             EV_ROUND => {
-                last = event.data["verdict"] == "usage_limit" && event.data["resets_at"].is_null()
+                last = RoundVerdict::read(&event.data).is_some_and(|v| v.is_usage_limit())
+                    && event.data["resets_at"].is_null()
             }
             jono::EV_STATUS | jono::EV_ANSWERED | jono::EV_REOPENED | EV_LANDED | EV_ESCALATED => {
                 last = false
@@ -2696,7 +2695,7 @@ fn usage_stopped(
         ),
         (None, _) => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
-    let mut data = round_data(item, round, "usage_limit", &note, steps);
+    let mut data = round_data(item, round, RoundVerdict::UsageLimit, &note, steps);
     data["resets_at"] = json!(resets_at);
     // A hold Paja made itself, before any step: see `usage_pause`.
     if let Some(why) = &limit.nearly {
@@ -3090,14 +3089,14 @@ fn step_data(
 
 /// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
 /// reviews of the round are still out.
-fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, verdict: &str) -> Result<()> {
+fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, review: &Review) -> Result<()> {
     let item = scene.item;
     record(
         scene.home,
         EV_REVIEWED,
         json!({
             "repo": item.repo, "number": item.number, "round": round,
-            "reviewer": reviewer, "verdict": verdict,
+            "reviewer": reviewer, "verdict": review.verdict,
         }),
     )
 }
@@ -3657,16 +3656,16 @@ struct Gate<'a> {
 /// Vasara's judgement of a commit.
 enum Judged {
     Passed(Passed),
-    /// The round's verdict (`checks_failed` or `structure`) and the failure to send the builder.
+    /// The round's verdict (the checks' or the structure check's) and the failure to send back.
     Failed {
-        verdict: &'static str,
+        verdict: RoundVerdict,
         failure: String,
     },
 }
 
 /// How the builder's feedback and progress name what failed: the commands or the structure check.
-fn failed_check(verdict: &str) -> &'static str {
-    if verdict == "structure" {
+fn failed_check(verdict: &RoundVerdict) -> &'static str {
+    if verdict.is_structure() {
         "Vasara's structure check"
     } else {
         "Vasara's checks"
@@ -3759,14 +3758,14 @@ fn vasara(
         }
     }
     if let Some(failure) = failed? {
-        let verdict = "checks_failed";
+        let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
     // Judged by the commit's tracked files, read from git, so no code of the branch runs.
     let judgement = crate::structure::check_commit(&env.path, gate.structure, base, checked)?;
     if !judgement.failed.is_empty() {
         let failure = crate::structure::feedback(&judgement, gate.branch);
-        let verdict = "structure";
+        let verdict = RoundVerdict::Structure;
         return Ok(Judged::Failed { verdict, failure });
     }
     Ok(Judged::Passed(Passed {
@@ -3838,7 +3837,7 @@ fn record_round(
     home: &Home,
     item: &WorkItem,
     round: u32,
-    verdict: &str,
+    verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
 ) -> Result<()> {
@@ -3850,7 +3849,7 @@ fn record_round_with(
     home: &Home,
     item: &WorkItem,
     round: u32,
-    verdict: &str,
+    verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
     extra: Option<(&str, Value)>,
@@ -3866,7 +3865,7 @@ fn record_round_with(
 fn round_data(
     item: &WorkItem,
     round: u32,
-    verdict: &str,
+    verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
 ) -> Value {
@@ -3889,7 +3888,7 @@ fn round_data(
 fn record_round_noted(
     scene: &Scene,
     round: u32,
-    verdict: &str,
+    verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
     noted: &[Finding],
@@ -3909,7 +3908,7 @@ fn record_round_noted(
 fn record_round_next(
     scene: &Scene,
     round: u32,
-    verdict: &str,
+    verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
     next: Option<Next>,
@@ -4540,7 +4539,7 @@ mod tests {
     #[test]
     fn a_review_account_holds_the_whole_review() {
         let review = super::Review {
-            verdict: "changes".into(),
+            verdict: ReviewVerdict::Changes,
             summary: "It drops a line.".into(),
             comments: "Keep the last line.".into(),
             question: "It drops a line.".into(),

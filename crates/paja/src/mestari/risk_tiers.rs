@@ -43,6 +43,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Reads the log only, as `live.rs` does, and starts no process.
         "mestari/record.rs",
         "mestari/usage.rs",
+        "mestari/verdict.rs",
         "posti.rs",
         "settings.rs",
         "usage.rs",

@@ -18,7 +18,7 @@ use serde_json::Value;
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono;
-use crate::mestari::{StepUsage, EV_ARBITRATED, EV_ESCALATED, EV_LANDED, EV_ROUND};
+use crate::mestari::{RoundVerdict, StepUsage, EV_ARBITRATED, EV_ESCALATED, EV_LANDED, EV_ROUND};
 
 const DAY_MS: u64 = 86_400_000;
 
@@ -227,7 +227,8 @@ pub fn summarise(
             EV_ROUND | EV_ARBITRATED | jono::EV_DISCUSSED => {
                 if event.kind == EV_ROUND {
                     acc.rounds = acc.rounds.max(event.data["round"].as_u64().unwrap_or(0));
-                    acc.last_verdict_error = event.data["verdict"] == "error";
+                    acc.last_verdict_error =
+                        RoundVerdict::read(&event.data).is_some_and(|v| v.is_error());
                     // A round after an outcome is the item running again.
                     acc.outcome = None;
                 }
@@ -455,5 +456,39 @@ mod tests {
         let p = percentiles(vec![5, 1, 3, 2, 4, 6, 7, 8, 9, 10]).unwrap();
         assert_eq!((p.median, p.p90), (5, 9));
         assert_eq!(percentiles(vec![]), None);
+    }
+
+    #[test]
+    fn a_round_verdict_a_newer_paja_wrote_counts_as_before() {
+        let event = |seq: u64, kind: &str, data: Value| Event {
+            v: 1,
+            seq,
+            ts_ms: seq * 1_000,
+            kind: kind.to_string(),
+            data,
+        };
+        let round = |seq, number: u64, verdict: &str| {
+            let data = serde_json::json!({"repo": "acme/app", "number": number, "round": 1,
+                "verdict": verdict, "steps": [{"step": "build"}]});
+            event(seq, EV_ROUND, data)
+        };
+        let escalated = |seq, number: u64| {
+            let data = serde_json::json!({"repo": "acme/app", "number": number, "rounds": 1});
+            event(seq, EV_ESCALATED, data)
+        };
+        let events = [
+            round(1, 7, "a_newer_verdict"),
+            escalated(2, 7),
+            round(3, 8, "error"),
+            escalated(4, 8),
+        ];
+        let report = summarise(&events, "acme/app", &BTreeMap::new(), None, None);
+        let items: Vec<(u64, &str, u64, u64)> = report
+            .items
+            .iter()
+            .map(|i| (i.number, i.outcome.as_str(), i.rounds, i.spend.steps))
+            .collect();
+        // Only an `error` round makes the escalation a failure; a word Paja doesn't know doesn't.
+        assert_eq!(items, [(7, "escalated", 1, 1), (8, "failed", 1, 1)]);
     }
 }
