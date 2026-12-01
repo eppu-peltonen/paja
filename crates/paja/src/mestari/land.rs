@@ -376,10 +376,17 @@ pub(super) fn land(
     // The run record goes on the pull request, and its body links to it. Neither stops the
     // landing when it fails.
     let link = super::publish::on_pr(home, repo, item, &pr);
+    // A reused pull request keeps the link an earlier round added when this round's
+    // publishing failed: the comment is probably still there.
+    let link_in_body = link.clone().or_else(|| {
+        reused
+            .as_ref()
+            .and_then(|_| super::publish::kept_link(home, item))
+    });
     if reused.is_some() {
         // The description is only for people: a failed edit leaves last round's and the
         // landing carries on.
-        if let Err(err) = edit_body(&pr, &body_with(link.as_deref())) {
+        if let Err(err) = edit_body(&pr, &body_with(link_in_body.as_deref())) {
             progress(&format!(
                 "couldn't update {pr}'s description, so it lists last round's findings: {err:#}"
             ));

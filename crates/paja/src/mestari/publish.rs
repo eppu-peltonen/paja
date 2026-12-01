@@ -60,6 +60,28 @@ pub(super) fn on_pr(home: &Home, repo: &Path, item: &WorkItem, pr: &str) -> Opti
     publish(home, repo, item, Some(pr))
 }
 
+/// The comment link an earlier round put in the pull request's body, for a round whose
+/// publishing just failed: the latest `record.posted` URL for the item on a pull request, only
+/// when the latest `record.*` event of the item is a failure. With `record = off` nothing is
+/// recorded, so no link is kept.
+pub(super) fn kept_link(home: &Home, item: &WorkItem) -> Option<String> {
+    let events = home.events().read_all().ok()?;
+    let mut url = None;
+    let mut failed = false;
+    for event in jono::item_events(&events, &item.repo, item.number) {
+        match event.kind.as_str() {
+            EV_RECORD_POSTED if event.data["target"] == "pr" => {
+                url = event.data["url"].as_str().map(str::to_string);
+                failed = false;
+            }
+            EV_RECORD_POSTED => failed = false,
+            EV_RECORD_FAILED => failed = true,
+            _ => {}
+        }
+    }
+    url.filter(|_| failed)
+}
+
 /// Publish the record of an item just parked (escalated): on its pull request once one exists,
 /// else on its issue.
 pub(super) fn parked(home: &Home, repo: &Path, item: &WorkItem) {

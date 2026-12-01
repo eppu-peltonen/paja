@@ -2581,7 +2581,7 @@ impl Factory {
                  \"api user\") echo paja-bot ;;\n\
                  \"api repos/\"*/comments) n=$(echo \"$2\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ -f {d}/records-$n ]; then cat {d}/records-$n; fi ;;\n\
                  \"api -X\") body=; for a in \"$@\"; do case \"$a\" in body=@*) body=${{a#body=@}} ;; esac; done\n\
-                 if [ -n \"$body\" ]; then if [ -f {d}/record-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cp \"$body\" {d}/record-body; echo \"$3 $4\" >> {d}/record-writes\n\
+                 if [ -n \"$body\" ]; then if [ -f {d}/record-down ] || {{ [ -f {d}/record-down-later ] && [ -f {d}/record-writes ]; }}; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cp \"$body\" {d}/record-body; echo \"$3 $4\" >> {d}/record-writes\n\
                  id=$((500 + $(wc -l < {d}/record-writes))); if [ \"$3\" = PATCH ]; then id=${{4##*/}}; fi\n\
                  n=$(echo \"$4\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ \"$3\" = POST ]; then echo \"[$id, \\\"paja-bot\\\", \\\"$(head -n 1 {d}/record-body)\\\"]\" >> {d}/records-$n; echo $n > {d}/record-on-$id; else n=$(cat {d}/record-on-$id 2>/dev/null); fi\n\
                  echo https://example.com/acme/app/issues/$n#issuecomment-$id; exit 0; fi\n\
@@ -6521,6 +6521,22 @@ fn a_run_keeps_one_record_comment_on_its_pull_request_and_links_it_from_the_body
         body,
         "{record}"
     );
+}
+
+#[test]
+fn a_reused_pull_requests_body_keeps_its_record_link_when_a_later_round_fails_to_publish() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("ci-red-once"), "").unwrap();
+    std::fs::write(f.tmp.path().join("reuse-prs"), "").unwrap();
+    // Round 1 posts; every later write fails.
+    std::fs::write(f.tmp.path().join("record-down-later"), "").unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(!events_of(&f, "record.failed").is_empty(), "{stderr}");
+    let log = f.gh_log();
+    let link = "[the run record](https://example.com/acme/app/issues/1#issuecomment-501)";
+    let last = log.rfind("pr edit").unwrap_or_else(|| panic!("{log}"));
+    assert!(log[last..].contains(link), "{log}");
 }
 
 #[test]
