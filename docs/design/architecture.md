@@ -790,8 +790,7 @@ threads stay short:
 What is published is the record's Markdown (`paja work record`'s `published`, which is cut the same way, so only `paja --json work record`'s `markdown` has the whole record): the head, each round and the tail are
 each redacted whole with `redact_for_comment` (factory home, checkout and home paths named, tokens redacted, mentions
 and code fences made inert), and then cut so the comment, marker included, fits GitHub's 65,536-character limit. The
-oldest rounds go first; a line where they were says which (`Rounds 1–2 were cut to fit GitHub's comment limit; `paja
---json work record <n>` has the whole record in `markdown`.`), and a run whose rounds are all cut loses its heading too. When the newest
+oldest rounds go first; a line where they were says which (``Rounds 1–2 were cut to fit GitHub's comment limit; `paja --json work record <n>` has the whole record in `markdown`.``), and a run whose rounds are all cut loses its heading too. When the newest
 round alone is too long, only its last part is kept, from a line's start, and the line says so. A record too long even
 without rounds keeps its start and says it was cut.
 

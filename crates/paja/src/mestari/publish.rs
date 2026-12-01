@@ -66,9 +66,13 @@ pub(super) fn on_pr(home: &Home, repo: &Path, item: &WorkItem, pr: &str) -> Opti
 /// recorded, so no link is kept.
 pub(super) fn kept_link(home: &Home, item: &WorkItem) -> Option<String> {
     let events = home.events().read_all().ok()?;
+    link_in(jono::item_events(&events, &item.repo, item.number))
+}
+
+fn link_in<'a>(events: impl Iterator<Item = &'a crate::events::Event>) -> Option<String> {
     let mut url = None;
     let mut failed = false;
-    for event in jono::item_events(&events, &item.repo, item.number) {
+    for event in events {
         match event.kind.as_str() {
             EV_RECORD_POSTED if event.data["target"] == "pr" => {
                 url = event.data["url"].as_str().map(str::to_string);
@@ -76,6 +80,11 @@ pub(super) fn kept_link(home: &Home, item: &WorkItem) -> Option<String> {
             }
             EV_RECORD_POSTED => failed = false,
             EV_RECORD_FAILED => failed = true,
+            // An earlier pull request's comment is not this one's.
+            super::EV_LANDED | jono::EV_REOPENED => {
+                url = None;
+                failed = false;
+            }
             _ => {}
         }
     }
@@ -675,6 +684,38 @@ mod tests {
             json!({"number": 7, "pr": new}),
         ));
         assert_eq!(pr_of(events.iter()).as_deref(), Some(new));
+    }
+
+    #[test]
+    fn a_kept_link_is_the_current_pull_requests_and_only_after_a_failure() {
+        use crate::events::Event;
+        let ev = |seq: u64, kind: &str, data: Value| Event {
+            v: 1,
+            seq,
+            ts_ms: seq,
+            kind: kind.to_string(),
+            data,
+        };
+        let posted = |seq, url: &str| {
+            ev(
+                seq,
+                EV_RECORD_POSTED,
+                json!({"number": 7, "target": "pr", "url": url}),
+            )
+        };
+        let failed = |seq| ev(seq, EV_RECORD_FAILED, json!({"number": 7, "target": "pr"}));
+        let mut events = vec![posted(1, "https://example.com/c/1")];
+        assert_eq!(link_in(events.iter()), None, "nothing failed");
+        events.push(failed(2));
+        assert_eq!(
+            link_in(events.iter()).as_deref(),
+            Some("https://example.com/c/1")
+        );
+        // Landed and reopened: the old pull request's comment is not the new one's.
+        events.push(ev(3, super::super::EV_LANDED, json!({"number": 7})));
+        events.push(ev(4, jono::EV_REOPENED, json!({"number": 7})));
+        events.push(failed(5));
+        assert_eq!(link_in(events.iter()), None);
     }
 
     #[test]
