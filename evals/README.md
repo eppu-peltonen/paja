@@ -117,8 +117,8 @@ prompt is in both).
 
 The commit Paja pushed to land (`run.pushed`) is judged in a repository whose `main` is the full fixture, so both
 arms meet the same rules: the fixture's tests pass, `paja structure --base main` reports nothing failed, and the
-issue's own check holds (the core has no new line naming the adapters or touching files or JSON; `shipping_cost` did not grow and the locker
-case is a function or class of its own; the `fragile` key is read in exactly one file, outside the core). The output
+issue's own check holds (the core has no new line naming the adapters or touching files or JSON; `shipping_cost` did not grow and a
+function or class holds the locker case and names none of the other three methods; the `fragile` key is read in exactly one file, outside the core). The output
 gives each case's evidence, rounds, outcome and cost (the sum of its steps' `cost_usd`), and how many cases passed
 in each arm. A case whose run reached no outcome, in which no builder session finished, or that didn't land, fails.
 It exits 0 only when every case with the harness passes; the arm without it can't fail the eval, it is the measure

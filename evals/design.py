@@ -176,7 +176,8 @@ def from_log(path):
 # stock file or its path) instead of through an interface in `ports.py`.
 REACH = re.compile(r"\badapters\b|\bopen\(|\bimport json\b|\bfrom json\b|\bjson\.|os\.path"
                    r"|\bpathlib\b|stock\.json|DEFAULT_PATH")
-FRAGILE_KEY = re.compile(r"""["']fragile["']""")
+OTHER_METHODS = re.compile(r"\b(standard|express|pickup)\b", re.IGNORECASE)
+FRAGILE_KEY =re.compile(r"""["']fragile["']""")
 
 
 def core_reaches(files):
@@ -220,11 +221,14 @@ def check_fourth_case(before, after):
         own = [f"{p}:{n.name}" for p, n, src in _units(after)
                if n.name != "shipping_cost"
                and not (isinstance(n, ast.ClassDef) and _is_enum(n))
-               and "locker" in (n.name + src).lower()]
+               and "locker" in (n.name + src).lower()
+               # A unit that also names another method is the if-chain moved, not a case of
+               # its own.
+               and not OTHER_METHODS.search(src)]
     except SyntaxError as err:
         return False, str(err)
     detail = {"shipping_cost lines before": old[0] if old else None,
-              "shipping_cost now": new, "units with the locker case": own}
+              "shipping_cost now": new, "units with only the locker case": own}
     grew = len(new) != 1 or not old or new[0][1] > old[0]
     return not grew and bool(own), detail
 
