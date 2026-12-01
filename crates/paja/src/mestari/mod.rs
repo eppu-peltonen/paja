@@ -56,7 +56,8 @@ use land::*;
 use review::{review_prompt, review_schema};
 use usage::*;
 
-pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
+pub(crate) use crate::forge::body_file;
+pub(crate) use follow_ups::{redact_for_comment, QUOTED_CHARS};
 use progress::*;
 pub use progress::{format_utc, progress};
 pub use usage::{

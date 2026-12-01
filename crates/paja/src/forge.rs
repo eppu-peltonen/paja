@@ -137,8 +137,32 @@ pub struct Author {
 pub struct GhForge<'a> {
     ok: &'a Untampered,
     /// Where a body too long for a command line is written for `--body-file`.
-    scratch: PathBuf,
+    home: &'a Home,
     limit: Option<Duration>,
+}
+
+/// Write `body` to a new file of its own in the factory home's `tmp`, out of the way of its
+/// state, for a `gh ... --body-file`: a long body would not fit a Windows command line. The name
+/// is unique to this call (the process id and a counter), and the file is created new, so two
+/// posts at once, in one process or two, never share one. The caller removes it.
+pub(crate) fn body_file(home: &Home, stem: &str, body: &str) -> Result<PathBuf> {
+    use std::io::Write as _;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = home.root().join("tmp");
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(format!("{stem}-{}-{n}.md", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| format!("creating {}", path.display()))?;
+    if let Err(err) = file.write_all(body.as_bytes()) {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(err).with_context(|| format!("writing {}", path.display()));
+    }
+    Ok(path)
 }
 
 /// A body longer than this, or with a line break, goes to `gh` in a file: a long one would not
@@ -147,10 +171,10 @@ const INLINE_BODY_CHARS: usize = 1000;
 
 impl<'a> GhForge<'a> {
     /// `gh` in the checkout `ok`, writing long bodies under `home`.
-    pub fn new(home: &Home, ok: &'a Untampered) -> Self {
+    pub fn new(home: &'a Home, ok: &'a Untampered) -> Self {
         GhForge {
             ok,
-            scratch: home.root().join("tmp"),
+            home,
             limit: None,
         }
     }
@@ -169,31 +193,11 @@ impl<'a> GhForge<'a> {
         if body.len() <= INLINE_BODY_CHARS && !body.contains('\n') {
             return self.gh(&[args, &["--body", body]].concat());
         }
-        let file = self.body_file(stem, body)?;
+        let file = body_file(self.home, stem, body)?;
         let file_arg = file.to_string_lossy();
         let out = self.gh(&[args, &["--body-file", &file_arg]].concat());
         let _ = std::fs::remove_file(&file);
         out
-    }
-
-    fn body_file(&self, stem: &str, body: &str) -> Result<PathBuf> {
-        use std::io::Write as _;
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let dir = &self.scratch;
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = dir.join(format!("{stem}-{}-{n}.md", std::process::id()));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .with_context(|| format!("creating {}", path.display()))?;
-        if let Err(err) = file.write_all(body.as_bytes()) {
-            drop(file);
-            let _ = std::fs::remove_file(&path);
-            return Err(err).with_context(|| format!("writing {}", path.display()));
-        }
-        Ok(path)
     }
 
     fn edit(&self, number: u64, flag: &str, label: &str) -> Result<String> {

@@ -174,30 +174,6 @@ fn without_fences(text: &str) -> String {
 /// fit GitHub's limit with the frame around them.
 pub(crate) const QUOTED_CHARS: usize = 20_000;
 
-/// Write `body` to a new file of its own in the factory home's `tmp`, out of the way of its
-/// state, for a `gh ... --body-file`: a long body would not fit a Windows command line. The name
-/// is unique to this call (the process id and a counter), and the file is created new, so two
-/// posts at once, in one process or two, never share one. The caller removes it.
-pub(crate) fn body_file(home: &Home, stem: &str, body: &str) -> Result<PathBuf> {
-    use std::io::Write as _;
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = home.root().join("tmp");
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = dir.join(format!("{stem}-{}-{n}.md", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    if let Err(err) = file.write_all(body.as_bytes()) {
-        drop(file);
-        let _ = std::fs::remove_file(&path);
-        return Err(err).with_context(|| format!("writing {}", path.display()));
-    }
-    Ok(path)
-}
-
 /// GitHub's limit for a comment, in characters.
 pub(super) const GITHUB_COMMENT_CHARS: usize = 65_536;
 
