@@ -581,8 +581,10 @@ fn prepare_and_open(
     // On a repository already set up (`--force`), only what is missing is added; `CLAUDE.md`
     // is only ever added to.
     files.retain(|(path, _)| *path == CLAUDE_FILE || !work.join(path).exists());
-    let structure = files.iter().find(|(path, _)| *path == STRUCTURE_FILE);
-    let structure = structure.map(|(_, text)| text.clone());
+    let structure = files
+        .iter()
+        .find(|(path, _)| *path == STRUCTURE_FILE)
+        .map(|(_, text)| text.clone());
     for (path, text) in &files {
         let target = work.join(path);
         if let Some(dir) = target.parent() {

@@ -14788,6 +14788,10 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
         assert!(ok, "{stack}: {judged}");
         assert!(judged["rules"].as_array().unwrap().len() > 1, "{judged}");
         assert!(show(&origin, "main", "CLAUDE.md").contains("### Design rules"));
+        // The linter's limits must be ones its linter accepts: run the checks with them in place.
+        if stack != "rust" {
+            run_skeleton_checks(&dir, stack);
+        }
         // The first commit reached the default branch of origin.
         let pushed = show(&origin, "main", ".paja/checks");
         assert_eq!(
@@ -14925,40 +14929,48 @@ fn init_new_node_and_python_skeletons_pass_their_own_checks_when_the_tools_are_i
         assert!(ok, "{out}");
         let dir = work.join(name);
 
-        // The tools and packages the checks need; without them the test has nothing to run.
-        if stack == "node" {
-            match try_run(&dir, "npm", &["install", "--no-audit", "--no-fund"]) {
-                Some(o) if o.status.success() => {}
-                _ => {
-                    eprintln!("skipping the node skeleton's checks: `npm install` is unavailable");
-                    continue;
-                }
-            }
-        } else if !try_run(&dir, "ruff", &["--version"]).is_some_and(|o| o.status.success())
-            || !try_run(&dir, "pytest", &["--version"]).is_some_and(|o| o.status.success())
-        {
-            eprintln!("skipping the python skeleton's checks: ruff or pytest is not installed");
-            continue;
-        }
+        run_skeleton_checks(&dir, stack);
+    }
+}
 
-        let checks = std::fs::read_to_string(dir.join(".paja/checks")).unwrap();
-        for check in checks
-            .lines()
-            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        {
-            let mut words = check.split_whitespace();
-            let program = words.next().unwrap();
-            let args: Vec<&str> = words.collect();
-            let output = try_run(&dir, program, &args).unwrap_or_else(|| {
-                panic!("`{check}` could not be started in the {stack} skeleton")
-            });
-            assert!(
-                output.status.success(),
-                "`{check}` failed in the {stack} skeleton: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+/// Run the `.paja/checks` of the skeleton of `stack` in `dir`, as Rust's are run. Node and
+/// Python need their tools: with none installed, it says so on stderr and runs nothing.
+fn run_skeleton_checks(dir: &Path, stack: &str) {
+    // The tools and packages the checks need; without them there is nothing to run.
+    match stack {
+        "node" => match try_run(dir, "npm", &["install", "--no-audit", "--no-fund"]) {
+            Some(o) if o.status.success() => {}
+            _ => {
+                eprintln!("skipping the node skeleton's checks: `npm install` is unavailable");
+                return;
+            }
+        },
+        "python" => {
+            let has =
+                |tool: &str| try_run(dir, tool, &["--version"]).is_some_and(|o| o.status.success());
+            if !has("ruff") || !has("pytest") {
+                eprintln!("skipping the python skeleton's checks: ruff or pytest is not installed");
+                return;
+            }
         }
+        _ => {}
+    }
+    let checks = std::fs::read_to_string(dir.join(".paja/checks")).unwrap();
+    for check in checks
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+    {
+        let mut words = check.split_whitespace();
+        let program = words.next().unwrap();
+        let args: Vec<&str> = words.collect();
+        let output = try_run(dir, program, &args)
+            .unwrap_or_else(|| panic!("`{check}` could not be started in the {stack} skeleton"));
+        assert!(
+            output.status.success(),
+            "`{check}` failed in the {stack} skeleton: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 
