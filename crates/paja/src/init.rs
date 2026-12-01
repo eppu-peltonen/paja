@@ -642,15 +642,11 @@ fn prepare_and_open(
         .iter()
         .filter_map(|s| table::shape_of(&s.file))
         .collect();
+    let written: Vec<String> = files.iter().map(|(p, _)| format!("`{p}`")).collect();
     let body = format!(
-        "Sets this repository up for Paja: `.paja/checks`, `.paja/commands`, `.paja/models`, \
-         `.paja/high-risk`, `.paja/structure`, a `CLAUDE.md` for agents{}.\n\nDetected: {}.{}{}\n\n\
+        "Sets this repository up for Paja: {}.\n\nDetected: {}.{}{}\n\n\
          Paja starts working once this is merged: queue work by labelling an issue `{}`.",
-        match ci {
-            "workflow" => " and a workflow that runs the checks",
-            "none" => " and `.paja/ci` saying the repository has no CI",
-            _ => "",
-        },
+        written.join(", "),
         if d.stacks.is_empty() {
             "no stack Paja knows; fill in `.paja/checks`".to_string()
         } else {

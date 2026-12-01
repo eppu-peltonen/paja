@@ -15573,6 +15573,14 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
         "{out}"
     );
     assert_eq!(show(&repo, "paja/init", ".paja/checks"), "make check\n");
+    // The pull request names only the files it touches.
+    let log = std::fs::read_to_string(_tmp.path().join("gh.log")).unwrap();
+    let create = log.lines().find(|l| l.starts_with("pr create")).unwrap();
+    assert!(
+        create.contains("`.paja/structure`, `CLAUDE.md`."),
+        "{create}"
+    );
+    assert!(!create.contains("`.paja/checks`"), "{create}");
     assert!(show(&repo, "paja/init", ".paja/structure").contains("//\\s*nolint -- "));
     let claude = show(&repo, "paja/init", "CLAUDE.md");
     assert!(
