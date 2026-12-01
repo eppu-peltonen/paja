@@ -256,7 +256,8 @@ impl RoundVerdict {
         }
     }
 
-    /// The verdict a word in the log names.
+    /// The verdict a word in the log names. Reviewers' verdicts are split on a bare comma, as Paja
+    /// writes them: a space around one (`land, land`) makes the word [`Self::Other`].
     pub fn of(word: &str) -> Self {
         match word {
             "checks_failed" => Self::ChecksFailed,
