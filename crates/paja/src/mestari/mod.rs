@@ -1330,7 +1330,7 @@ struct RepoSettings {
 
 impl RepoSettings {
     fn read(repo: &Path) -> Result<Self> {
-        let gh = jono::gh_program();
+        let gh = crate::forge::gh_program();
         let out = run_gh(
             repo,
             &[
@@ -4211,7 +4211,7 @@ fn unmerged(dir: &Path) -> Result<Vec<String>> {
 }
 
 fn run_gh(repo: &Path, args: &[&str]) -> Result<String> {
-    let gh = jono::gh_program();
+    let gh = crate::forge::gh_program();
     let output = crate::platform::own_process_group(
         crate::platform::command(&gh).env("GH_PROMPT_DISABLED", "1"),
     )

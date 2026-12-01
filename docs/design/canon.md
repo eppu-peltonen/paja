@@ -141,12 +141,15 @@ rule again.
 - **The `jono` and `mestari` cycle** (rule 3): `jono.rs` uses `mestari`'s event kinds, step usage, live view and
   comment helpers, and `mestari` uses `jono`'s work items.
 - **The `home` and `events` cycle** (rule 3): `home.rs` uses `events::EventLog` and `events.rs` uses `home::HomeLock`.
+- **The `ahjo` and `forge` cycle** (rule 3): `forge.rs` takes Ahjo's `Untampered` proof, and `ahjo::github_default_branch`
+  runs `gh` through `forge::gh_within`. Fixed by a `Forge::default_branch` method that Ahjo's lookup asks through.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.
 - **`verdict: String`** (rule 4): a review's verdict, a closed set, is kept as a string in `mestari/mod.rs`,
   `live.rs`, `record.rs`, `arbiter.rs` and `triage.rs`.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
-  starts the tools itself instead of asking an edge interface.
+  (`mestari/`) and `init/` start the tools themselves instead of asking an edge interface. Jono asks GitHub through
+  `forge::Forge` and starts no `gh`.
 - **The `#[expect(clippy::too_many_lines | too_many_arguments | cognitive_complexity)]`** (rule 6): the functions over
   clippy's budgets when the budgets were switched on, each with the split it needs as its reason. `#[expect]` fails
   once its lint no longer fires, so fixing a function removes its attribute, and `.paja/structure` keeps the count of

@@ -206,7 +206,7 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         }
     }
     // gh
-    let gh = jono::gh_program();
+    let gh = crate::forge::gh_program();
     match run(crate::platform::command(&gh).arg("--version")) {
         Ok(out) if out.status.success() => {
             checks.push(ok(
@@ -623,7 +623,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         )),
     }
     // gh's view of the repository.
-    let gh = jono::gh_program();
+    let gh = crate::forge::gh_program();
     let gh_in_repo = |args: &[&str]| {
         run(crate::platform::command(&gh)
             .current_dir(proof.path())

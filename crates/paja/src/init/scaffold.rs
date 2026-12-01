@@ -191,7 +191,7 @@ fn render(template: &str, name: &str) -> String {
 
 /// `gh` in `dir`, trimmed stdout, or an error carrying its stderr.
 fn gh(dir: &Path, args: &[&str]) -> Result<String> {
-    let gh = jono::gh_program();
+    let gh = crate::forge::gh_program();
     let output = crate::platform::own_process_group(
         crate::platform::command(&gh).env("GH_PROMPT_DISABLED", "1"),
     )
@@ -421,7 +421,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         (&labels.work, "Work for Paja"),
         (&labels.follow_up, "A non-blocking finding Paja filed"),
     ] {
-        match jono::gh(
+        match crate::forge::gh(
             &ok,
             &["label", "create", label, "--description", description],
         ) {

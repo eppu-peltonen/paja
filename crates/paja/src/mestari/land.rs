@@ -248,7 +248,7 @@ pub(super) fn land(
     target: &RepoSettings,
     unsettled: &[String],
 ) -> Result<Landing> {
-    let gh = jono::gh_program();
+    let gh = crate::forge::gh_program();
     let branch = env.branch.as_str();
     let Some(merge_flag) = target.merge_flag() else {
         return Ok(Landing::Ask {
@@ -782,7 +782,7 @@ pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
         );
     let start = std::time::Instant::now();
     let deadline = start + limit;
-    let gh = jono::gh_program();
+    let gh = crate::forge::gh_program();
     let args = ["pr", "checks", pr, "--watch", "--fail-fast"];
     loop {
         let mut cmd = crate::platform::command(&gh);

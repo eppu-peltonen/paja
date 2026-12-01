@@ -11,6 +11,8 @@ use serde_json::{json, Value};
 
 use crate::ahjo::Untampered;
 use crate::events::Event;
+pub(crate) use crate::forge::Outside;
+use crate::forge::{Forge, GhForge, IssueState, NewLabel, OpenIssue, Thread as View};
 use crate::home::{Home, RunLock};
 use crate::mestari::{StepUsage, EV_ARBITRATED, EV_ROUND};
 
@@ -409,14 +411,19 @@ fn parse_claim_comment(body: &str, url: &str) -> Option<ClaimComment> {
     {
         return None;
     }
-    let id = url
-        .rsplit_once("issuecomment-")
-        .and_then(|(_, id)| id.parse().ok());
     Some(ClaimComment {
         factory: factory.to_string(),
         stale_after: stale_after.trim().to_string(),
-        id,
+        id: crate::forge::comment_id(url),
     })
+}
+
+/// An issue's claim comments, oldest first.
+fn claims(view: &View) -> Vec<ClaimComment> {
+    view.comments
+        .iter()
+        .filter_map(|c| parse_claim_comment(&c.body, &c.url))
+        .collect()
 }
 
 /// An item's identity: its repository (`owner/name`) and its issue number.
@@ -674,7 +681,7 @@ impl Usage {
     }
 }
 
-/// An issue as `gh issue list --json number,title,body,url` prints it.
+/// An open issue as a sync imports it, and as its events record it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Issue {
     pub number: u64,
@@ -682,8 +689,8 @@ pub struct Issue {
     #[serde(default)]
     pub body: String,
     pub url: String,
-    /// Not in `gh`'s output: a sync sets it from the label it listed the issue by. Events
-    /// record it only for follow-ups.
+    /// A sync sets it from the label it listed the issue by. Events record it only for
+    /// follow-ups.
     #[serde(default, skip_serializing_if = "Priority::is_work")]
     pub priority: Priority,
 }
@@ -1081,7 +1088,7 @@ pub fn repo_name_within(
         );
     }
     match crate::ahjo::untampered(home, path) {
-        Ok(ok) => name_of(&ok, limit),
+        Ok(ok) => GhForge::new(home, &ok).within(limit).repo_name(),
         // gh runs git, which a tampered configuration could abuse, so Paja asks it nothing
         // there. The queue stays readable (and an item can still be set) under the repository
         // the stop recorded.
@@ -1097,22 +1104,6 @@ pub fn repo_name_within(
         }
         Err(err) => Err(err),
     }
-}
-
-fn name_of(ok: &Untampered, limit: Option<std::time::Duration>) -> Result<String> {
-    let out = gh_within(ok, &["repo", "view", "--json", "nameWithOwner"], limit)?;
-    let name = serde_json::from_str::<Value>(&out)
-        .ok()
-        .and_then(|v| v["nameWithOwner"].as_str().map(str::to_string))
-        .filter(|name| !name.is_empty());
-    name.with_context(|| {
-        format!(
-            "`{} repo view` did not name the repository of {}; check `gh auth status` and that \
-             this checkout has a GitHub remote",
-            gh_program(),
-            ok.path().display()
-        )
-    })
 }
 
 /// The work items of `repo` in the order Jono starts them: work items oldest first, then
@@ -1491,6 +1482,7 @@ pub fn claim_for_run_on(
     let wanted = |item: &WorkItem| only.is_none_or(|n| n == item.number);
     let ok = crate::ahjo::untampered(home, checkout)?;
     let labels = Labels::of_default_branch(&ok)?;
+    let forge = GhForge::new(home, &ok);
     let (me, ready) = {
         let lock = home.lock()?;
         let log = home.events();
@@ -1518,7 +1510,7 @@ pub fn claim_for_run_on(
         let Some(run_lock) = run_lock else {
             continue;
         };
-        let race = claim_on_github(&ok, &labels, item.number, &me)?;
+        let race = claim_on_github(&forge, &labels, item.number, &me)?;
         let lock = home.lock()?;
         let log = home.events();
         match race {
@@ -1569,62 +1561,6 @@ fn claim_event(repo: &str, number: u64, claim: Option<&Claim>) -> Value {
     })
 }
 
-/// An issue as `gh issue view --json labels,comments` prints it.
-#[derive(Deserialize)]
-struct View {
-    #[serde(default)]
-    labels: Vec<LabelName>,
-    #[serde(default)]
-    comments: Vec<ViewComment>,
-}
-
-#[derive(Deserialize)]
-struct LabelName {
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct ViewComment {
-    #[serde(default)]
-    body: String,
-    #[serde(default)]
-    url: String,
-}
-
-impl View {
-    fn has_label(&self, label: &str) -> bool {
-        self.labels.iter().any(|l| l.name == label)
-    }
-
-    /// The claim comments, oldest first.
-    fn claims(&self) -> Vec<ClaimComment> {
-        self.comments
-            .iter()
-            .filter_map(|c| parse_claim_comment(&c.body, &c.url))
-            .collect()
-    }
-}
-
-fn view_issue(ok: &Untampered, number: u64) -> Result<View> {
-    let out = gh(
-        ok,
-        &[
-            "issue",
-            "view",
-            &number.to_string(),
-            "--json",
-            "labels,comments",
-        ],
-    )?;
-    serde_json::from_str(&out).with_context(|| {
-        format!(
-            "`{} issue view {number}` printed something that is not an issue's labels and \
-             comments; check `gh auth status`",
-            gh_program()
-        )
-    })
-}
-
 /// The holder sync records for an issue with the waiting label and no claim, so no factory takes
 /// it while it waits.
 pub const WAITING_HOLDER: &str = "none (labelled waiting)";
@@ -1638,7 +1574,7 @@ fn holder(view: &View, labels: &Labels) -> Option<Claim> {
         return None;
     }
     let escalated = labels.parked(view);
-    let claims = view.claims();
+    let claims = claims(view);
     let chosen = race_winner(&claims, now_secs()).or(claims.last());
     Some(match chosen {
         Some(c) => held(c, escalated),
@@ -1698,48 +1634,34 @@ fn race_result(claims: &[ClaimComment], me: &str, own: Option<u64>, now: u64) ->
 /// marks, so taking it off would make the item look free until the winner's next renewal. When
 /// this factory's own comment is gone, or a step fails, the claim is taken back (see
 /// `take_back`); a failure's error says the item was not taken.
-fn claim_on_github(ok: &Untampered, labels: &Labels, number: u64, me: &str) -> Result<Race> {
+fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) -> Result<Race> {
     let claimed = labels.claimed();
-    add_label(
-        ok,
+    forge.add_label(
         number,
-        &claimed,
-        "fbca04",
-        "A Paja factory holds this item; the claim comment says who and until when",
+        &NewLabel {
+            name: &claimed,
+            color: CLAIMED_COLOR,
+            description:
+                "A Paja factory holds this item; the claim comment says who and until when",
+        },
     )?;
     let now = now_secs();
-    let posted = gh(
-        ok,
-        &[
-            "issue",
-            "comment",
-            &number.to_string(),
-            "--body",
-            &claim_text(me, now),
-        ],
-    );
     let not_taken = |err: anyhow::Error| {
         err.context(format!(
             "claiming #{number} on GitHub failed, so it was not taken"
         ))
     };
-    let own = match posted {
-        Ok(out) => out
-            .lines()
-            .last()
-            .unwrap_or_default()
-            .trim()
-            .rsplit_once("issuecomment-")
-            .and_then(|(_, id)| id.parse::<u64>().ok()),
+    let own = match forge.post_comment(number, &claim_text(me, now)) {
+        Ok(own) => own,
         Err(err) => {
-            take_back(ok, &claimed, number, me, None);
+            take_back(forge, &claimed, number, me, None);
             return Err(not_taken(err));
         }
     };
-    let view = match view_issue(ok, number) {
+    let view = match forge.thread(number) {
         Ok(view) => view,
         Err(err) => {
-            take_back(ok, &claimed, number, me, own);
+            take_back(forge, &claimed, number, me, own);
             return Err(not_taken(err));
         }
     };
@@ -1748,55 +1670,53 @@ fn claim_on_github(ok: &Untampered, labels: &Labels, number: u64, me: &str) -> R
     // a waiting item's claim stays however old it is.
     if view.has_label(&labels.waiting()) {
         // Every comment of this factory's, also when gh printed no id for the one just posted.
-        let mine = view
-            .claims()
+        let mine = claims(&view)
             .into_iter()
             .filter(|c| c.factory == me)
             .filter_map(|c| c.id);
         for id in own.into_iter().chain(mine).collect::<BTreeSet<u64>>() {
-            let _ = delete_comment(ok, id);
+            let _ = forge.delete_comment(id);
         }
-        let others = view.claims().iter().any(|c| c.factory != me);
+        let others = claims(&view).iter().any(|c| c.factory != me);
         if !others {
-            let _ = remove_label(ok, number, &claimed);
+            let _ = forge.remove_label(number, &claimed);
         }
         return Ok(Race::LostTo(Claim {
             factory: WAITING_HOLDER.into(),
             stale_after: None,
         }));
     }
-    let race = race_result(&view.claims(), me, own, now);
+    let race = race_result(&claims(&view), me, own, now);
     match (&race, own) {
         (Race::LostTo(_), Some(id)) => {
-            let _ = delete_comment(ok, id);
+            let _ = forge.delete_comment(id);
         }
         // The factory that deleted this one's comment also took the label off when nobody
         // else held the item; make sure, so the item isn't left labelled with no claim.
-        (Race::Gone, _) => take_back(ok, &claimed, number, me, None),
+        (Race::Gone, _) => take_back(forge, &claimed, number, me, None),
         _ => {}
     }
     Ok(race)
 }
 
-fn delete_comment(ok: &Untampered, id: u64) -> Result<()> {
-    let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
-    gh(ok, &["api", "-X", "DELETE", &path]).map(drop)
-}
+/// The colour of the claimed label, when Paja creates it.
+const CLAIMED_COLOR: &str = "fbca04";
 
 /// Undo a claim that failed part way: delete this factory's comment (`own`, when it was posted),
 /// then take the shared claimed label off unless another factory's live claim is on the issue,
 /// whose label it is (see `label_is_another_factories`). When the issue can't be read the label
 /// comes off, so a failure never leaves an item looking claimed by nobody in particular. Best
 /// effort: the caller reports the failure that brought it here.
-fn take_back(ok: &Untampered, claimed: &str, number: u64, me: &str, own: Option<u64>) {
+fn take_back(forge: &dyn Forge, claimed: &str, number: u64, me: &str, own: Option<u64>) {
     if let Some(id) = own {
-        let _ = delete_comment(ok, id);
+        let _ = forge.delete_comment(id);
     }
     let now = now_secs();
-    let other = view_issue(ok, number)
-        .is_ok_and(|view| label_is_another_factories(&view.claims(), me, own, now));
+    let other = forge
+        .thread(number)
+        .is_ok_and(|view| label_is_another_factories(&claims(&view), me, own, now));
     if !other {
-        let _ = remove_label(ok, number, claimed);
+        let _ = forge.remove_label(number, claimed);
     }
 }
 
@@ -1815,67 +1735,6 @@ fn label_is_another_factories(
     })
 }
 
-fn add_label(
-    ok: &Untampered,
-    number: u64,
-    label: &str,
-    color: &str,
-    description: &str,
-) -> Result<()> {
-    let add = |ok: &Untampered| {
-        gh(
-            ok,
-            &["issue", "edit", &number.to_string(), "--add-label", label],
-        )
-    };
-    match add(ok) {
-        Ok(_) => Ok(()),
-        // Only a label the repository lacks is created; any other failure (the network, a
-        // deleted issue, no permission) is the error, not a reason to make a label.
-        Err(err) if label_missing(&err, label) => {
-            gh(
-                ok,
-                &[
-                    "label",
-                    "create",
-                    label,
-                    "--color",
-                    color,
-                    "--description",
-                    description,
-                ],
-            )?;
-            add(ok).map(drop)
-        }
-        Err(err) => Err(err),
-    }
-}
-
-/// Whether `gh issue edit --add-label <label>` failed because the repository has no such
-/// label. Older gh says `could not add label: '<label>' not found`; newer gh says `failed to
-/// update <issue>: '<label>' not found` and then `failed to update 1 issue`. Matched by the
-/// label itself in quotes followed by `not found`, not by the words alone, so a checkout path
-/// or another error that happens to say "label" or "not found" isn't taken for it.
-fn label_missing(err: &anyhow::Error, label: &str) -> bool {
-    let text = format!("{err:#}").to_lowercase();
-    let quoted = format!("'{}' not found", label.to_lowercase());
-    text.lines().any(|line| line.contains(&quoted))
-}
-
-fn remove_label(ok: &Untampered, number: u64, label: &str) -> Result<()> {
-    gh(
-        ok,
-        &[
-            "issue",
-            "edit",
-            &number.to_string(),
-            "--remove-label",
-            label,
-        ],
-    )
-    .map(drop)
-}
-
 /// Renew this factory's claim on `number`: move its live claim comment's times on (a stale one is
 /// posted again, then deleted), and put the claimed label back if it was taken off. A claim that
 /// went stale while another factory claimed the item is not renewed: that factory holds it, and
@@ -1886,15 +1745,16 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
     let ok = crate::ahjo::untampered(home, checkout)?;
     let labels = Labels::of_default_branch(&ok)?;
     let claimed = labels.claimed();
-    let view = view_issue(&ok, number)?;
+    let forge = GhForge::new(home, &ok);
+    let view = forge.thread(number)?;
     let now = now_secs();
     let text = claim_text(&me, now);
-    let mine = view.claims().into_iter().rev().find(|c| c.factory == me);
+    let mine = claims(&view).into_iter().rev().find(|c| c.factory == me);
     // A stale claim is posted again rather than edited: edited, it would keep its old place
     // in comment order and win the race against a claim posted while it was stale.
     let stale = mine.as_ref().filter(|c| c.is_stale(now)).and_then(|c| c.id);
     let live_mine = mine.as_ref().is_some_and(|c| !c.is_stale(now));
-    let claims = view.claims();
+    let claims = claims(&view);
     if let Some(other) = race_winner(&claims, now).filter(|w| w.factory != me && !live_mine) {
         bail!(
             "#{number}'s claim lapsed and factory {} claimed it on GitHub since, so it holds the \
@@ -1904,38 +1764,30 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
         );
     }
     match mine.filter(|c| !c.is_stale(now)).and_then(|c| c.id) {
-        Some(id) => {
-            let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
-            gh(
-                &ok,
-                &["api", "-X", "PATCH", &path, "-f", &format!("body={text}")],
-            )?;
-        }
+        Some(id) => forge.edit_comment(id, &text)?,
         None => {
-            gh(
-                &ok,
-                &["issue", "comment", &number.to_string(), "--body", &text],
-            )?;
+            forge.post_comment(number, &text)?;
             // The stale one goes once the new one is up; left, it is only noise.
             if let Some(id) = stale {
-                let _ = delete_comment(&ok, id);
+                let _ = forge.delete_comment(id);
             }
         }
     }
     if !view.has_label(&claimed) {
-        add_label(
-            &ok,
+        forge.add_label(
             number,
-            &claimed,
-            "fbca04",
-            "A Paja factory holds this item",
+            &NewLabel {
+                name: &claimed,
+                color: CLAIMED_COLOR,
+                description: "A Paja factory holds this item",
+            },
         )?;
     }
     let mine = Claim {
         factory: me,
         stale_after: Some(format_utc(now + CLAIM_SECS)),
     };
-    let name = name_of(&ok, None)?;
+    let name = forge.repo_name()?;
     let lock = home.lock()?;
     home.events()
         .append(&lock, EV_CLAIM, claim_event(&name, number, Some(&mine)))?;
@@ -2001,29 +1853,28 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
         };
         // Looked at first: the label may be gone already, or this repository may never have
         // had it, and removing a label that doesn't exist is an error.
-        let view = view_issue(&ok, number)?;
+        let forge = GhForge::new(home, &ok);
+        let view = forge.thread(number)?;
         // The live claim comments go too: left behind, one would win every other factory's race
         // check until it went stale.
         let now = now_secs();
-        let live: Vec<ClaimComment> = view
-            .claims()
+        let live: Vec<ClaimComment> = claims(&view)
             .into_iter()
             .filter(|c| !c.is_stale(now))
             .collect();
         let escalated = labels.parked(&view);
         let (delete, stays) = to_free(&live, me.as_deref(), escalated);
         for id in delete {
-            let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
             // Carry on past a delete that fails (another account's comment answers 403), so
             // the label still comes off and the rest still go.
-            if let Err(err) = gh(&ok, &["api", "-X", "DELETE", &path]) {
+            if let Err(err) = forge.delete_comment(id) {
                 failures.push(format!("deleting claim comment {id}: {err:#}"));
             }
         }
-        let name = name_of(&ok, None)?;
+        let name = forge.repo_name()?;
         let labelled = view.has_label(&labels.claimed());
         if stays.is_none() && labelled {
-            remove_label(&ok, number, &labels.claimed())?;
+            forge.remove_label(number, &labels.claimed())?;
         }
         // Recorded as a sync would read it: an issue without the label holds nothing.
         let stays = stays.filter(|_| labelled);
@@ -2206,31 +2057,41 @@ pub fn sync_with(
         Some(rules) => *rules,
         None => QueueRules::of_default_branch(&ok)?,
     };
-    let name = name_of(&ok, None)?;
-    let mut listed = fetch_issues(&ok, &labels.work)?;
+    let forge = GhForge::new(home, &ok);
+    let mut report = sync_on(home, &forge, &labels, &rules)?;
+    let top = checkout_top(repo)?;
+    record_checkout(home, &report.repo, &top)?;
+    (report.freed, report.kept) = free_closed(home, &forge, &report.repo, &top);
+    Ok(report)
+}
+
+/// What a sync asks the forge and records, all but the checkout's part: the items imported,
+/// changed, closed and reopened, their dependencies and their claims.
+fn sync_on(
+    home: &Home,
+    forge: &dyn Forge,
+    labels: &Labels,
+    rules: &QueueRules,
+) -> Result<SyncReport> {
+    let name = forge.repo_name()?;
+    let mut listed = fetch_issues(forge, &labels.work, Priority::Work)?;
     if rules.follow_ups {
         // An issue with both labels is a work item.
-        let mut follow_ups = fetch_issues(&ok, &labels.follow_up)?;
-        follow_ups.retain(|f| !listed.iter().any(|i| i.issue.number == f.issue.number));
-        for f in &mut follow_ups {
-            f.issue.priority = Priority::FollowUp;
-        }
+        let mut follow_ups = fetch_issues(forge, &labels.follow_up, Priority::FollowUp)?;
+        follow_ups.retain(|(f, _)| !listed.iter().any(|(i, _)| i.number == f.number));
         listed.extend(follow_ups);
     }
     // Who holds each item on GitHub: asked of the issues that carry the claimed label only. An
     // issue with the waiting label and no claim is held all the same: some home set it waiting.
-    let claimed = labels.claimed();
-    let waiting = labels.waiting();
     let mut held: BTreeMap<u64, Claim> = BTreeMap::new();
-    for l in &listed {
-        let has = |name: &str| l.labels.iter().any(|label| label.name == name);
-        if has(&claimed) {
-            if let Some(claim) = holder(&view_issue(&ok, l.issue.number)?, &labels) {
-                held.insert(l.issue.number, claim);
+    for (issue, carries) in &listed {
+        if carries.contains(&labels.claimed()) {
+            if let Some(claim) = holder(&forge.thread(issue.number)?, labels) {
+                held.insert(issue.number, claim);
             }
-        } else if has(&waiting) {
+        } else if carries.contains(&labels.waiting()) {
             held.insert(
-                l.issue.number,
+                issue.number,
                 Claim {
                     factory: WAITING_HOLDER.into(),
                     stale_after: None,
@@ -2238,8 +2099,8 @@ pub fn sync_with(
             );
         }
     }
-    let seen: BTreeSet<u64> = listed.iter().map(|l| l.issue.number).collect();
-    let issues: Vec<Issue> = listed.into_iter().map(|l| l.issue).collect();
+    let issues: Vec<Issue> = listed.into_iter().map(|(issue, _)| issue).collect();
+    let seen: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
     // A dependency outside the queue (another label, or already closed) is asked about once
     // per sync; one in the queue is open by definition.
     let queued: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
@@ -2250,7 +2111,7 @@ pub fn sync_with(
         .collect();
     let mut open_outside = BTreeSet::new();
     for number in outside {
-        if issue_is_open(&ok, number)? {
+        if issue_is_open(forge, number)? {
             open_outside.insert(number);
         }
     }
@@ -2262,7 +2123,7 @@ pub fn sync_with(
             if item.open
                 && item.priority == Priority::FollowUp
                 && !queued.contains(&item.number)
-                && issue_is_open(&ok, item.number)?
+                && issue_is_open(forge, item.number)?
             {
                 hidden.insert(item.number);
             }
@@ -2276,7 +2137,7 @@ pub fn sync_with(
     if rules.follow_ups {
         for (number, hidden_at) in landed_hidden(&events, &name)? {
             let what = format!("follow-up #{number}, hidden while follow-ups were off,");
-            if queued.contains(&number) && reopened_since(&ok, number, hidden_at, &what)? {
+            if queued.contains(&number) && reopened_since(forge, number, hidden_at, &what)? {
                 reopened.insert(number);
             }
         }
@@ -2289,15 +2150,12 @@ pub fn sync_with(
     for (number, landed_at) in landed_open(&events, &name)? {
         let what = format!("issue #{number}, marked landed while still open,");
         let since = landed_reopen_since(landed_at);
-        if queued.contains(&number) && reopened_since(&ok, number, since, &what)? {
+        if queued.contains(&number) && reopened_since(forge, number, since, &what)? {
             reopened.insert(number);
         }
     }
-    let mut report = apply_listed(home, &name, &issues, &open_outside, &hidden, &reopened)?;
+    let report = apply_listed(home, &name, &issues, &open_outside, &hidden, &reopened)?;
     apply_claims(home, &name, &seen, &held)?;
-    let top = checkout_top(repo)?;
-    record_checkout(home, &name, &top)?;
-    (report.freed, report.kept) = free_closed(home, &ok, &name, &top);
     Ok(report)
 }
 
@@ -2323,7 +2181,7 @@ pub fn sync_with(
 ///
 /// Both lists are what the sync reports; `paja run --check` names a kept one until it is removed.
 /// A log that can't be read frees nothing and says so on stderr.
-fn free_closed(home: &Home, ok: &Untampered, repo: &str, top: &Path) -> (Vec<String>, Vec<Kept>) {
+fn free_closed(home: &Home, forge: &dyn Forge, repo: &str, top: &Path) -> (Vec<String>, Vec<Kept>) {
     let (mut freed, mut kept) = (Vec::new(), Vec::new());
     let found = (|| -> Result<Vec<(u64, String)>> {
         let events = home.events().read_all()?;
@@ -2359,13 +2217,12 @@ fn free_closed(home: &Home, ok: &Untampered, repo: &str, top: &Path) -> (Vec<Str
     for (number, name) in found {
         let state = asked
             .entry(number)
-            .or_insert_with(|| issue_is_open(ok, number).map_err(|err| format!("{err:#}")))
+            .or_insert_with(|| issue_is_open(forge, number).map_err(|err| format!("{err:#}")))
             .clone();
         let why = match state {
             Ok(false) => None,
             Ok(true) => Some(format!(
-                "issue #{number} is still open on GitHub (or `{} api` couldn't say)",
-                gh_program()
+                "issue #{number} is still open on GitHub (or GitHub couldn't say)"
             )),
             Err(err) => Some(format!("couldn't ask GitHub about issue #{number}: {err}")),
         };
@@ -2604,25 +2461,14 @@ fn landed_open(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
 /// a reopen after that needs a close first. For a landed item the close comes with the landing,
 /// so the caller passes a `since` a minute early. `what` names the issue and why it is asked
 /// about, for the error, which reads "asking GitHub whether {what} was reopened since then".
-fn reopened_since(ok: &Untampered, number: u64, since: u64, what: &str) -> Result<bool> {
-    let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/events");
-    let listed = gh(
-        ok,
-        &[
-            "api",
-            &path,
-            "--paginate",
-            "--jq",
-            ".[] | select(.event == \"reopened\") | .created_at",
-        ],
-    )
-    .with_context(|| {
+fn reopened_since(forge: &dyn Forge, number: u64, since: u64, what: &str) -> Result<bool> {
+    let listed = forge.reopened(number).with_context(|| {
         format!(
             "asking GitHub whether {what} was reopened since then; the next `paja work sync` \
              asks again"
         )
     })?;
-    Ok(reopened_at_or_after(&listed, since))
+    Ok(reopened_at_or_after(&listed.join("\n"), since))
 }
 
 /// Whether any of the reopen times `listed` (one GitHub timestamp per line) is at or after
@@ -2890,14 +2736,14 @@ pub fn discussed(
 /// Answer an escalated item: record the person's answer in the event log and queue the item
 /// again, in one step under the home lock, then post the answer on the issue so it is visible
 /// there too. The next run passes every recorded answer to its agents.
-#[expect(clippy::too_many_lines, reason = "split: record, then GitHub")]
 pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkItem> {
     if text.trim().is_empty() {
         bail!("the answer for #{number} is empty; say what Paja should do");
     }
     // gh runs git in the checkout to find its GitHub repository.
     let ok = crate::ahjo::untampered(home, repo)?;
-    let name = name_of(&ok, None)?;
+    let forge = GhForge::new(home, &ok);
+    let name = forge.repo_name()?;
     let item = {
         let lock = home.lock()?;
         let log = home.events();
@@ -2960,16 +2806,7 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
             );
             fallback
         });
-    if let Err(err) = gh(
-        &ok,
-        &[
-            "issue",
-            "edit",
-            &number.to_string(),
-            "--remove-label",
-            &needs_answer,
-        ],
-    ) {
+    if let Err(err) = forge.remove_label(number, &needs_answer) {
         // Not `eprintln!`: a closed stderr (Paja Desk, `paja mcp`) must not abort the answer.
         use std::io::Write as _;
         let _ = writeln!(
@@ -2991,27 +2828,11 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     }
     // Redacted like Paja's own comments: an agent can write the answer (`/paja:answer`, the
     // MCP tool), so tokens and local paths stay off the public issue and mentions are inert.
-    // From a file: a long answer would not fit a Windows command line.
     let top = crate::ahjo::top_level(&ok).unwrap_or_else(|_| ok.path().to_path_buf());
     let text =
         crate::mestari::redact_for_comment(text, &top, home.root(), crate::mestari::QUOTED_CHARS);
     let body = format!("**Answer to Paja's question.**\n\n{text}");
-    let posted =
-        crate::mestari::body_file(home, &format!("answer-{number}"), &body).and_then(|file| {
-            let posted = gh(
-                &ok,
-                &[
-                    "issue",
-                    "comment",
-                    &number.to_string(),
-                    "--body-file",
-                    &file.to_string_lossy(),
-                ],
-            );
-            let _ = std::fs::remove_file(&file);
-            posted
-        });
-    posted.with_context(|| {
+    forge.post_comment(number, &body).with_context(|| {
         format!(
             "the answer is recorded and #{number} is queued, so the next run uses it, but posting \
              it on the issue failed; post it there by hand if others should see it"
@@ -3023,55 +2844,89 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
 /// Take the needs-answer label off `number`'s issue when it carries it: the item no longer
 /// waits on the person. Returns the label.
 pub fn clear_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
-    let ok = crate::ahjo::untampered(home, repo)?;
-    let label = Labels::of_default_branch(&ok)?.needs_answer;
-    // Looked at first: removing a label the issue doesn't carry is an error.
-    if view_issue(&ok, number)?.has_label(&label) {
-        remove_label(&ok, number, &label)?;
-    }
-    Ok(label)
+    relabel(
+        home,
+        repo,
+        |labels| labels.needs_answer,
+        |forge, label| clear_label(forge, number, label),
+    )
 }
 
 /// Put the repository's waiting label on item `number`'s issue, creating the label first when
 /// the repository doesn't have it yet. Returns the label.
 pub fn mark_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
-    let ok = crate::ahjo::untampered(home, repo)?;
-    let label = Labels::of_default_branch(&ok)?.waiting();
-    add_label(
-        &ok,
-        number,
-        &label,
-        "c5def5",
-        "Paja waits on something outside the factory: paja work set <number> queued",
-    )?;
-    Ok(label)
+    relabel(
+        home,
+        repo,
+        |labels| labels.waiting(),
+        |forge, name| {
+            let description =
+                "Paja waits on something outside the factory: paja work set <number> queued";
+            forge.add_label(
+                number,
+                &NewLabel {
+                    name,
+                    color: "c5def5",
+                    description,
+                },
+            )
+        },
+    )
 }
 
 /// Take the waiting label off `number`'s issue when it carries it, whichever home set it: the
 /// item no longer waits. Returns the label.
 pub fn clear_waiting(home: &Home, repo: &Path, number: u64) -> Result<String> {
-    let ok = crate::ahjo::untampered(home, repo)?;
-    let label = Labels::of_default_branch(&ok)?.waiting();
-    // Looked at first: removing a label the issue doesn't carry is an error.
-    if view_issue(&ok, number)?.has_label(&label) {
-        remove_label(&ok, number, &label)?;
-    }
-    Ok(label)
+    relabel(
+        home,
+        repo,
+        |labels| labels.waiting(),
+        |forge, label| clear_label(forge, number, label),
+    )
 }
 
 /// Put the repository's `needs-answer` label on escalated item `number`'s issue, creating the
 /// label first when the repository doesn't have it yet. Returns the label.
 pub fn mark_needs_answer(home: &Home, repo: &Path, number: u64) -> Result<String> {
+    relabel(
+        home,
+        repo,
+        |labels| labels.needs_answer,
+        |forge, name| {
+            let description =
+                "Paja is waiting for an answer: paja work answer <number> \"<answer>\"";
+            forge.add_label(
+                number,
+                &NewLabel {
+                    name,
+                    color: "d93f0b",
+                    description,
+                },
+            )
+        },
+    )
+}
+
+/// Do `change` with the label `pick` chooses from the checkout's `.paja/labels`: the label.
+fn relabel(
+    home: &Home,
+    repo: &Path,
+    pick: impl FnOnce(Labels) -> String,
+    change: impl FnOnce(&dyn Forge, &str) -> Result<()>,
+) -> Result<String> {
     let ok = crate::ahjo::untampered(home, repo)?;
-    let label = Labels::of_default_branch(&ok)?.needs_answer;
-    add_label(
-        &ok,
-        number,
-        &label,
-        "d93f0b",
-        "Paja is waiting for an answer: paja work answer <number> \"<answer>\"",
-    )?;
+    let label = pick(Labels::of_default_branch(&ok)?);
+    change(&GhForge::new(home, &ok), &label)?;
     Ok(label)
+}
+
+/// Take `label` off issue `number` when it carries it. Looked at first: removing a label the
+/// issue doesn't carry is an error.
+fn clear_label(forge: &dyn Forge, number: u64, label: &str) -> Result<()> {
+    if forge.thread(number)?.has_label(label) {
+        forge.remove_label(number, label)?;
+    }
+    Ok(())
 }
 
 /// The local checkout of `repo` (`owner/name`) that Paja last worked in: the checkout it last
@@ -3157,37 +3012,8 @@ pub fn file(home: &Home, repo: &Path, title: &str, body: &str) -> Result<Filed> 
     }
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.work;
-    let url = gh(
-        &ok,
-        &[
-            "issue", "create", "--label", &label, "--title", title, "--body", body,
-        ],
-    )?;
-    Ok(Filed {
-        url: url.lines().last().unwrap_or_default().trim().to_string(),
-    })
-}
-
-/// An issue `paja work draft --from` starts from, as `gh issue view --json` prints it. Its
-/// title and body are an outside contributor's text: data for the spec agent, never
-/// instructions.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct Outside {
-    pub number: u64,
-    pub title: String,
-    #[serde(default)]
-    pub body: String,
-    pub author: Author,
-    #[serde(default)]
-    pub url: String,
-    #[serde(default)]
-    pub state: String,
-}
-
-/// An issue's author, as gh prints it.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct Author {
-    pub login: String,
+    let url = GhForge::new(home, &ok).open_issue(&label, title, body)?;
+    Ok(Filed { url })
 }
 
 /// Read open issue `number` of the repository checked out at `repo`, for `paja work draft
@@ -3195,37 +3021,13 @@ pub(crate) struct Author {
 /// that fails and a closed issue are errors that name the issue and what to do.
 pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Outside> {
     let ok = crate::ahjo::untampered(home, repo)?;
-    let out = gh(
-        &ok,
-        &[
-            "issue",
-            "view",
-            &number.to_string(),
-            "--json",
-            "number,title,body,author,url,state",
-        ],
-    )
-    .with_context(|| {
+    let issue = GhForge::new(home, &ok).issue(number).with_context(|| {
         format!(
             "reading issue #{number} to draft a spec from it; check that #{number} is an issue \
              of this repository and that `gh auth status` is signed in"
         )
     })?;
-    let issue: Outside = serde_json::from_str(&out).with_context(|| {
-        format!(
-            "`{} issue view {number}` printed something that is not an issue; check `gh auth \
-             status` and the issue number",
-            gh_program()
-        )
-    })?;
-    if issue.number != number {
-        bail!(
-            "`{} issue view {number}` printed issue #{}; check the issue number",
-            gh_program(),
-            issue.number
-        );
-    }
-    if issue.state.eq_ignore_ascii_case("closed") {
+    if issue.is_closed() {
         bail!(
             "issue #{number} is closed, so its idea was already decided; reopen it on GitHub \
              to draft a spec from it, or draft from your own words with `paja work draft \
@@ -3235,132 +3037,49 @@ pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Out
     Ok(issue)
 }
 
-/// Run gh in the checkout the tamper lock allowed (`ok`). Every gh Jono runs goes through
-/// here, and taking the proof means no command can run it without the check.
-fn gh_output(ok: &Untampered, args: &[&str]) -> Result<std::process::Output> {
-    gh_output_within(ok, args, None)
-}
-
-/// `gh args` in the checkout. With a `limit`, gh is stopped once it has run that long, and
-/// that is an error.
-fn gh_output_within(
-    ok: &Untampered,
-    args: &[&str],
-    limit: Option<std::time::Duration>,
-) -> Result<std::process::Output> {
-    let gh = gh_program();
-    let mut cmd = crate::platform::command(&gh);
-    crate::platform::own_process_group(cmd.env("GH_PROMPT_DISABLED", "1"))
-        .current_dir(ok.path())
-        .args(args);
-    match limit {
-        None => cmd.output().with_context(|| {
-            format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)")
-        }),
-        Some(limit) => crate::platform::output_within(&mut cmd, limit).with_context(|| {
-            format!(
-                "running `{gh} {}` (if it didn't start, install the GitHub CLI and run `gh \
-                     auth login`)",
-                args.join(" ")
-            )
-        }),
-    }
-}
-
-pub(crate) fn gh(ok: &Untampered, args: &[&str]) -> Result<String> {
-    gh_within(ok, args, None)
-}
-
-pub(crate) fn gh_within(
-    ok: &Untampered,
-    args: &[&str],
-    limit: Option<std::time::Duration>,
-) -> Result<String> {
-    let repo = ok.path();
-    if !repo.is_dir() {
-        bail!(
-            "{} is not a directory; pass --repo with a path inside the checkout",
-            repo.display()
-        );
-    }
-    let gh = gh_program();
-    let output = gh_output_within(ok, args, limit)?;
-    if !output.status.success() {
-        bail!(
-            "`{gh} {} {}` failed in {}: {}; check `gh auth status` and that this checkout has a \
-             GitHub remote",
-            args[0],
-            args[1],
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// `gh`, or the program named by `PAJA_GH` (tests point it at a fake).
-pub(crate) fn gh_program() -> String {
-    std::env::var("PAJA_GH").unwrap_or_else(|_| "gh".to_string())
-}
-
-/// An issue with the labels it carries, as `gh issue list --json` prints it.
-#[derive(Deserialize)]
-struct Listed {
-    #[serde(flatten)]
-    issue: Issue,
-    #[serde(default)]
-    labels: Vec<LabelName>,
-}
-
-fn fetch_issues(ok: &Untampered, label: &str) -> Result<Vec<Listed>> {
-    let repo = ok.path();
-    let gh = gh_program();
-    let output = gh_output(
-        ok,
-        &[
-            "issue",
-            "list",
-            "--label",
-            label,
-            "--state",
-            "open",
-            "--limit",
-            &FETCH_LIMIT.to_string(),
-            "--json",
-            "number,title,body,url,labels",
-        ],
-    )?;
-    if !output.status.success() {
-        bail!(
-            "`{gh} issue list` failed in {}: {}; check `gh auth status` and that this checkout has a GitHub remote",
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    let issues: Vec<Listed> = serde_json::from_slice(&output.stdout).with_context(|| {
-        format!("`{gh} issue list` printed something that is not a list of issues")
-    })?;
-    if issues.len() >= FETCH_LIMIT {
-        // A full page may be cut short, and closing what is missing would drop real work.
+/// The open issues with `label`, as items of `priority`, each with the labels it carries. As
+/// many as [`FETCH_LIMIT`] is an error: a full page may be cut short, and closing what is
+/// missing would drop real work.
+fn fetch_issues(
+    forge: &dyn Forge,
+    label: &str,
+    priority: Priority,
+) -> Result<Vec<(Issue, Vec<String>)>> {
+    let listed = forge.open_issues(label, FETCH_LIMIT)?;
+    if listed.len() >= FETCH_LIMIT {
         bail!(
             "{FETCH_LIMIT} or more open issues are labelled `{label}`, more than one sync reads; \
              close or unlabel some, then rerun"
         );
     }
-    Ok(issues)
+    Ok(listed
+        .into_iter()
+        .map(|i: OpenIssue| {
+            let labels = i.labels.into_iter().map(|l| l.name).collect();
+            let (number, title, body, url) = (i.number, i.title, i.body, i.url);
+            (
+                Issue {
+                    number,
+                    title,
+                    body,
+                    url,
+                    priority,
+                },
+                labels,
+            )
+        })
+        .collect())
 }
 
-/// Whether issue or pull request `number` of the checkout's GitHub repository is open (a
-/// merged pull request is closed). One that can't be read (a typo, a deleted issue) counts as
-/// open, so the item waits and `paja work list` shows why.
-fn issue_is_open(ok: &Untampered, number: u64) -> Result<bool> {
-    let path = format!("repos/{{owner}}/{{repo}}/issues/{number}");
-    let output = gh_output(ok, &["api", &path, "--jq", ".state"])?;
-    let state = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .to_ascii_lowercase();
-    Ok(!(output.status.success() && state == "closed"))
+/// Whether issue or pull request `number` is open (a merged pull request is closed). One that
+/// can't be read (a typo, a deleted issue) counts as open, so the item waits and `paja work
+/// list` shows why.
+fn issue_is_open(forge: &dyn Forge, number: u64) -> Result<bool> {
+    Ok(forge.state(number)? != IssueState::Closed)
 }
+
+#[cfg(test)]
+mod fake_forge;
 
 #[cfg(test)]
 mod tests {
@@ -3567,32 +3286,6 @@ mod tests {
             None,
             now
         ));
-    }
-
-    #[test]
-    fn only_a_missing_label_is_taken_for_one() {
-        let missing = anyhow::anyhow!("`gh issue edit` failed: could not add label: 'x' not found");
-        assert!(label_missing(&missing, "x"));
-        // Newer gh names the issue it failed to update, then how many.
-        let newer = anyhow::anyhow!(
-            "`gh issue edit` failed: failed to update https://github.com/o/r/issues/35: \
-             'factory-claimed' not found\nfailed to update 1 issue"
-        );
-        assert!(label_missing(&newer, "factory-claimed"));
-        // Another label missing isn't this one.
-        assert!(!label_missing(&newer, "factory-needs-answer"));
-        // GitHub's label names ignore case, and so does the match.
-        let cased = anyhow::anyhow!("`gh issue edit` failed: 'Factory-Claimed' not found");
-        assert!(label_missing(&cased, "factory-claimed"));
-        let down = anyhow::anyhow!("`gh issue edit` failed: HTTP 502: Bad Gateway");
-        assert!(!label_missing(&down, "x"));
-        let elsewhere =
-            anyhow::anyhow!("`gh issue edit` failed in /src/labeler: HTTP 404: Not Found");
-        assert!(!label_missing(&elsewhere, "x"));
-        let gone = anyhow::anyhow!(
-            "`gh issue edit` failed: GraphQL: Could not resolve to an issue or pull request"
-        );
-        assert!(!label_missing(&gone, "x"));
     }
 
     #[test]
