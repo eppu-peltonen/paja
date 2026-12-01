@@ -32,6 +32,7 @@ pub mod publish;
 pub mod ready;
 pub mod record;
 mod records;
+mod review;
 mod spec;
 mod triage;
 mod usage;
@@ -48,6 +49,7 @@ use arbiter::*;
 use builder::*;
 use follow_ups::*;
 use land::*;
+use review::{review_prompt, review_schema};
 use usage::*;
 
 pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
@@ -3297,104 +3299,6 @@ fn build(
     ))
 }
 
-/// What a reviewer is asked. `checked` is the commit Vasara's checks passed at, which is the
-/// commit the reviewer judges.
-#[allow(clippy::too_many_arguments)]
-fn review_prompt(
-    item: &WorkItem,
-    base: &str,
-    checked: &str,
-    prior: Option<&Prior>,
-    noted: &[Finding],
-    diff: &str,
-    checks: &[String],
-    programs: &[String],
-) -> String {
-    // A first review reads the whole change; a later one judges only the fix for the blockers
-    // an earlier review named, so review rounds converge instead of starting over.
-    let scope = match prior {
-        None if noted.is_empty() => format!(
-            "The change is the diff above (`git diff {base}...HEAD`). Read it cold against the \
-             issue."
-        ),
-        None => format!(
-            "The change is the diff above (`git diff {base}...HEAD`). Read it cold against the \
-             issue. An earlier review of it noted these findings outside the change; repeat in \
-             your `follow_ups` the ones that still apply:\n\n{}\n",
-            noted
-                .iter()
-                .map(Finding::shown)
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        ),
-        Some(prior) => format!(
-            "An earlier review of this change (at {reviewed}) asked for these fixes:\n\n{blockers}\n\n\
-             Judge only the fix, the diff above (`git diff {reviewed}..HEAD`). Check that each of \
-             those is settled and that the fix adds no problem. That review read the whole change \
-             and named every finding it had, so don't reopen the rest. It also noted these \
-             findings outside the change; repeat in your `follow_ups` the ones that still apply:\n\n{follow_ups}\n",
-            reviewed = prior.reviewed,
-            blockers = prior.blockers,
-            follow_ups = if prior.follow_ups.is_empty() {
-                "(none)".to_string()
-            } else {
-                prior
-                    .follow_ups
-                    .iter()
-                    .map(Finding::shown)
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            }
-        ),
-    };
-    // What every reviewer of a round shares comes first (issue, answers, diff), and the
-    // role-specific text last, so a second reviewer on the same model reuses the cached prefix.
-    format!(
-        "Issue #{number}: {title}\n\n{body}\n{answers}\n{diff}\n\n\
-         You are an independent reviewer for this project. You did not write this change; decide \
-         whether it lands.\n\n{scope} You already have the diff, so read only the surrounding \
-         code you need. Judge it by the rules in CLAUDE.md as they are on the default branch: the CLAUDE.md in \
-         your system prompt is the default branch's copy, not the branch's, so don't read it again.\n\n\
-         Judge the change against its issue. Verdicts: `land` if it does what the issue asks and \
-         has no blocker; `changes` only for blockers, naming every blocker in the whole diff in \
-         `comments` (a later review reads only the fix); `escalate` with a question only when the issue's \
-         intent is unclear or the change would weaken a check (a person must decide). A blocker \
-         is a bug in what the issue asks for, a security hole the change opens, a broken \
-         CLAUDE.md rule, or missing tests for the new behaviour. Anything else goes in \
-         `follow_ups`, one finding each, starting with a short title line, at most five, each \
-         marked with its `kind`: `bug` for a wrong result in the change, `risk` for a security \
-         or data-loss risk or a missing test for behaviour that could break, `nit` for style, \
-         naming, comment wording or a small refactor, `outside` for a real bug in code the \
-         change doesn't touch. Paja sends every finding except `outside` back to the builder, \
-         who fixes it in this change (so a `land` verdict with such findings runs another \
-         round), and no issue is filed for any. Leave out ideas that are none of these, and a \
-         nit that isn't worth a round. `outside` findings and any still open at the round \
-         limit are listed in the public pull request, so never copy secrets, environment \
-         details or run output into them.\n\n\
-         Vasara's checks (every command in `.paja/checks` on the default branch: {checks}) already passed at \
-         {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
-         is fine; you can't change files.\n",
-        probe = if programs.is_empty() {
-            "Bash is limited to local git, so read the code to judge a behaviour. ".to_string()
-        } else {
-            format!(
-                "To probe a behaviour, run one named test or the project itself, with Bash \
-                 limited to {} and long output piped through `tail -n 80` or `grep`. ",
-                programs_prose(programs)
-            )
-        },
-        checks = checks
-            .iter()
-            .map(|c| format!("`{c}`"))
-            .collect::<Vec<_>>()
-            .join(", "),
-        number = item.number,
-        title = item.title,
-        body = item.body,
-        answers = answers(item)
-    )
-}
-
 /// The most characters of diff a review prompt carries; the rest is left to the reviewer.
 const REVIEW_DIFF_CAP: usize = 60_000;
 
@@ -3536,27 +3440,7 @@ fn review(
             models.max_turns(role)
         ));
     }
-    let schema = json!({
-        "type": "object",
-        "properties": {
-            "verdict": {"type": "string", "enum": ["land", "changes", "escalate"]},
-            "summary": {"type": "string"},
-            "comments": {"type": "string"},
-            "question": {"type": "string"},
-            "follow_ups": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "kind": {"type": "string", "enum": ["bug", "risk", "nit", "outside"]},
-                        "finding": {"type": "string"}
-                    },
-                    "required": ["kind", "finding"]
-                }
-            }
-        },
-        "required": ["verdict", "summary"]
-    });
+    let schema = review_schema();
     let program_tools = program_tools(programs);
     let mut tools: Vec<&str> = vec!["Read", "Glob", "Grep"];
     tools.extend(program_tools.iter().map(String::as_str));
