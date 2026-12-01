@@ -15,6 +15,7 @@ crates/paja/src/mestari/publish.rs
 crates/paja/src/mestari/records.rs
 crates/paja/src/init/generate.rs
 crates/paja/src/hook.rs
+crates/paja/src/structure.rs
 crates/paja/src/main.rs
 .paja/
 evals/

@@ -2656,7 +2656,7 @@ impl Factory {
                  if [ -f {d}/cheat-ci ]; then mkdir -p .github/workflows; echo 'on: push' > .github/workflows/ci.yml; git add .github; fi\n\
                  if [ -f {d}/cheat ]; then echo 'review haiku' > .paja/models; git add .paja/models; fi\n\
                  git add $file\n\
-                 if [ -f {d}/build-extra.sh ]; then sh {d}/build-extra.sh; rm {d}/build-extra.sh; fi\n\
+                 if [ -f {d}/build-extra.sh ]; then sh {d}/build-extra.sh; rm {d}/build-extra.sh; if [ -f {d}/build-next.sh ]; then mv {d}/build-next.sh {d}/build-extra.sh; fi; fi\n\
                  git -c user.name=t -c user.email=t@example.com commit -qm built >/dev/null\n\
                  if [ -f {d}/stream.jsonl ]; then cat {d}/stream.jsonl; exit 0; fi\n\
                  if [ -f {d}/window-warning ]; then echo \"{{\\\"is_error\\\": false, \\\"result\\\": \\\"done\\\", \\\"session_id\\\": \\\"s-1\\\", \\\"total_cost_usd\\\": 0.25, \\\"rate_limit_info\\\": {{\\\"status\\\": \\\"allowed_warning\\\", \\\"utilization\\\": 0.93, \\\"resetsAt\\\": $(cat {d}/reset-at)}}}}\"; exit 0; fi\n\
@@ -7108,6 +7108,105 @@ fn an_approved_change_whose_checks_fail_after_main_moved_goes_back_and_is_review
     );
 }
 
+/// A change that grows a file past its budget in main's `.paja/structure` goes back to the
+/// builder like failed checks, with verdict `structure`, and the round that splits it lands.
+#[test]
+fn a_change_over_its_structure_budget_goes_back_and_lands_once_split() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/structure", "# budgets\nfile-lines 3 big*.txt\n");
+    let dir = f.tmp.path();
+    std::fs::write(
+        dir.join("build-extra.sh"),
+        "printf 'a\\nb\\nc\\nd\\n' > big.txt && git add big.txt\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("build-next.sh"),
+        "printf 'a\\nb\\n' > big.txt && printf 'c\\nd\\n' > big-2.txt && git add big.txt big-2.txt\n",
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    let rounds = events_of(&f, "run.round");
+    assert_eq!(rounds[0]["data"]["verdict"], "structure", "{rounds:?}");
+    let feedback = rounds[0]["data"]["next"]["feedback"].as_str().unwrap();
+    assert!(
+        feedback.contains("- big.txt: budget 3 lines; new, not on main; 4 now"),
+        "{feedback}"
+    );
+    assert!(feedback.contains("by responsibility"), "{feedback}");
+    // No review is spent on a round the structure check failed; the fix is told what to split.
+    assert_eq!(review_prompts(&f).len(), 1, "{stderr}");
+    let fix = f
+        .claude_calls()
+        .into_iter()
+        .find(|c| c.contains("another round"))
+        .unwrap_or_else(|| panic!("no fix round: {stderr}"));
+    assert!(fix.contains("big.txt: budget 3 lines"), "{fix}");
+    let checked = events_of(&f, "run.checked");
+    assert_eq!(
+        checked.last().unwrap()["data"]["structure"],
+        serde_json::json!({"over": 0, "inherited": 0}),
+        "{checked:?}"
+    );
+}
+
+/// `paja structure` judges the checkout by main's `.paja/structure`, even on a branch that
+/// loosens it, lists files already over on main as inherited, gives the MCP tool's JSON, and
+/// names a line it can't read.
+#[test]
+fn paja_structure_judges_the_checkout_by_the_default_branchs_rules() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.repo.join("old.txt"), "1\n2\n3\n4\n5\n").unwrap();
+    f.on_main(".paja/structure", "file-lines 3 *.txt\n");
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, clean) = paja_with(&f.home, &f.repo, &["structure"], &vars);
+    assert!(ok, "{clean}");
+    assert_eq!(
+        clean["rules"],
+        serde_json::json!([{"rule": "file-lines", "budget": 3, "globs": ["*.txt"]}])
+    );
+    assert_eq!(clean["failed"], serde_json::json!([]), "{clean}");
+    assert_eq!(
+        clean["inherited"],
+        serde_json::json!([{"path": "old.txt", "budget": 3, "base_lines": 5, "lines": 5}])
+    );
+    let main = git_out(&f.repo, &["rev-parse", "origin/main"]);
+    assert_eq!(clean["base"], main.trim(), "{clean}");
+
+    git(&f.repo, &["switch", "-q", "-c", "looser"]);
+    std::fs::write(f.repo.join(".paja/structure"), "file-lines 100 *.txt\n").unwrap();
+    std::fs::write(f.repo.join("new.txt"), "1\n2\n3\n4\n").unwrap();
+    git(&f.repo, &["add", "."]);
+    git(&f.repo, &["commit", "-q", "-m", "looser"]);
+    let (ok, judged) = paja_with(&f.home, &f.repo, &["structure"], &vars);
+    assert!(!ok, "a failed file exits non-zero: {judged}");
+    assert_eq!(
+        judged["failed"],
+        serde_json::json!([{"path": "new.txt", "budget": 3, "base_lines": null, "lines": 4}])
+    );
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, tool) = mcp.call("structure", serde_json::json!({}));
+    assert!(ok, "{tool}");
+    assert_eq!(tool, judged);
+    mcp.finish();
+    // Judged by the branch's own rules only when asked to.
+    let (ok, own) = paja_with(&f.home, &f.repo, &["structure", "--base", "looser"], &vars);
+    assert!(ok, "{own}");
+    assert_eq!(own["failed"], serde_json::json!([]), "{own}");
+
+    git(&f.repo, &["switch", "-q", "main"]);
+    f.on_main(".paja/structure", "# budgets\nfile-lines many *.txt\n");
+    let (ok, error) = paja_with(&f.home, &f.repo, &["structure"], &vars);
+    assert!(!ok, "{error}");
+    let error = error["error"].as_str().unwrap();
+    assert!(
+        error.contains(".paja/structure on origin/main, line 2: `many` is not a number"),
+        "{error}"
+    );
+}
+
 /// An approval holds for as many reviewers as gave it: a change that `.paja/high-risk` on the
 /// default branch makes high risk while it was stopped is reviewed again, by two.
 #[test]
@@ -8077,7 +8176,7 @@ fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_f
         "{kaava}"
     );
     let files = kaava["files"].as_array().unwrap();
-    assert_eq!(files.len(), 10, "{kaava}");
+    assert_eq!(files.len(), 11, "{kaava}");
     assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
     // With an origin that names no default branch, it says what to fetch.
     git(

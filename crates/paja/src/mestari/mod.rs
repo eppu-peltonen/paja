@@ -107,7 +107,8 @@ pub const EV_REVIEWED: &str = "run.reviewed";
 /// A builder session is about to start: its session id, recorded before it runs, so a run
 /// that is killed mid-session can resume it.
 pub const EV_STEP_STARTED: &str = "run.step_started";
-/// Vasara's checks passed on a commit: `{repo, number, round, commit, base, checks_passed}`.
+/// Vasara's checks passed on a commit: `{repo, number, round, commit, base, checks_passed,
+/// structure: {over, inherited}}` (`structure` on new events only).
 pub const EV_CHECKED: &str = "run.checked";
 /// A builder session's work was thrown away (the hook never ran), so it is never resumed.
 pub const EV_STEP_DISCARDED: &str = "run.step_discarded";
@@ -1378,6 +1379,8 @@ struct Config {
     /// How long to wait for a pull request's CI, in minutes.
     ci_wait: u64,
     checks: Vec<String>,
+    /// Vasara's structure rules (`.paja/structure`), none when the file is missing.
+    structure: Vec<crate::structure::Rule>,
     high_risk: Vec<String>,
     models: Models,
     commands: crate::hook::Commands,
@@ -1405,6 +1408,8 @@ fn read_config(
         // An empty gate would pass everything; that is never what the branch meant.
         bail!("{CHECKS_FILE} on {branch} has no commands; add the check commands there");
     }
+    let structure = read_from_base(repo, base, crate::structure::STRUCTURE_FILE)?;
+    let structure = crate::structure::parse(structure.as_deref().unwrap_or_default(), branch)?;
     let high_risk = lines(&read_from_base(repo, base, HIGH_RISK_FILE)?.unwrap_or_default());
     let models = models_on(home, name, repo, base, branch)?;
     let commands = crate::hook::Commands::parse(
@@ -1416,6 +1421,7 @@ fn read_config(
         ci,
         ci_wait,
         checks,
+        structure,
         high_risk,
         models,
         commands,
@@ -1437,12 +1443,18 @@ fn run_item(
         ci,
         ci_wait,
         checks,
+        structure,
         high_risk,
         models,
         commands,
         target,
         open,
     } = config;
+    let gate = Gate {
+        checks: &checks,
+        structure: &structure,
+        branch: &target.branch,
+    };
     // What this item's agents spend is recorded as they run.
     let _live = live_scope();
     // With `sessions = full`, each agent step's raw stream is kept for its transcript.
@@ -1877,56 +1889,44 @@ fn run_item(
                 record_round_next(home, item, round, "index_flags", &hidden, steps, Some(next))?;
                 continue;
             }
-            let failed = vasara(
-                home,
-                &env,
-                item,
-                round,
-                &checks,
-                &base,
-                &checked,
-                Some(fresh),
-            )?;
-            if let Some(failure) = failed {
-                feedback = if approval.is_some() {
-                    format!(
-                        "{} moved on after the review, and with it merged in Vasara's checks \
+            let judged = vasara(home, &env, item, round, &gate, &base, &checked, Some(fresh))?;
+            let passed = match judged {
+                Judged::Passed(passed) => passed,
+                Judged::Failed { verdict, failure } => {
+                    feedback = if approval.is_some() {
+                        format!(
+                            "{} moved on after the review, and with it merged in Vasara's checks \
                          fail. Fix the cause, not the check:\n\n{failure}",
-                        target.branch
-                    )
-                } else {
-                    format!("Vasara's checks failed. Fix the cause, not the check:\n\n{failure}")
-                };
-                if let Some(prior) = &prior {
-                    feedback.push_str(&format!(
-                        "\n\nThe review's blockers still need fixing too:\n\n{}",
-                        prior.blockers
-                    ));
+                            target.branch
+                        )
+                    } else {
+                        format!(
+                            "Vasara's checks failed. Fix the cause, not the check:\n\n{failure}"
+                        )
+                    };
+                    if let Some(prior) = &prior {
+                        feedback.push_str(&format!(
+                            "\n\nThe review's blockers still need fixing too:\n\n{}",
+                            prior.blockers
+                        ));
+                    }
+                    progress("the checks failed; sending the failure back to the builder");
+                    let next = Next {
+                        feedback: &feedback,
+                        prior: prior.as_ref(),
+                        noted: &outside(&follow_ups),
+                    };
+                    record_round_next(home, item, round, verdict, &failure, steps, Some(next))?;
+                    continue;
                 }
-                progress("the checks failed; sending the failure back to the builder");
-                let next = Next {
-                    feedback: &feedback,
-                    prior: prior.as_ref(),
-                    noted: &outside(&follow_ups),
-                };
-                record_round_next(
-                    home,
-                    item,
-                    round,
-                    "checks_failed",
-                    &failure,
-                    steps,
-                    Some(next),
-                )?;
-                continue;
-            }
+            };
             record_checked(
                 home,
                 item,
                 round,
                 &checked,
                 &base,
-                checks.len(),
+                &passed,
                 approval.is_some(),
             )?;
         }
@@ -2251,35 +2251,37 @@ fn run_item(
                     ));
                     base = tip;
                     judged = git(&env.path, &["rev-parse", "HEAD"])?;
-                    if let Some(failure) =
-                        vasara(home, &env, item, round, &checks, &base, &judged, None)?
-                    {
-                        drop(landing);
-                        feedback = format!(
+                    let verdict = vasara(home, &env, item, round, &gate, &base, &judged, None)?;
+                    let passed = match verdict {
+                        Judged::Passed(passed) => passed,
+                        Judged::Failed { verdict, failure } => {
+                            drop(landing);
+                            feedback = format!(
                             "{} moved on after the review, and with it merged in Vasara's checks \
                              fail. Fix the cause, not the check:\n\n{failure}",
                             target.branch
                         );
-                        // The next review reads all of it: the fix comes after a merge.
-                        prior = None;
-                        progress("the checks failed on the latest default branch; sending the failure back to the builder");
-                        let next = Next {
-                            feedback: &feedback,
-                            prior: None,
-                            noted: &outside(&follow_ups),
-                        };
-                        record_round_next(
-                            home,
-                            item,
-                            round,
-                            "checks_failed",
-                            &failure,
-                            steps,
-                            Some(next),
-                        )?;
-                        continue;
-                    }
-                    record_checked(home, item, round, &judged, &base, checks.len(), true)?;
+                            // The next review reads all of it: the fix comes after a merge.
+                            prior = None;
+                            progress("the checks failed on the latest default branch; sending the failure back to the builder");
+                            let next = Next {
+                                feedback: &feedback,
+                                prior: None,
+                                noted: &outside(&follow_ups),
+                            };
+                            record_round_next(
+                                home,
+                                item,
+                                round,
+                                verdict,
+                                &failure,
+                                steps,
+                                Some(next),
+                            )?;
+                            continue;
+                        }
+                    };
+                    record_checked(home, item, round, &judged, &base, &passed, true)?;
                 }
                 CatchUp::Conflict(files) => {
                     drop(landing);
@@ -3694,22 +3696,46 @@ fn shown_paths(paths: &[String]) -> String {
     shown
 }
 
-/// Run Vasara's checks on `checked` in the environment, under a `GitGuard`. The failure to send
-/// the builder, or None when they pass. The checks run the branch's code, which could change the
-/// tree or even commit: that is put back and fails them, so nothing lands that they didn't judge.
-/// `fresh` is the index's listing when [`hidden_index_flags`] has just made it hold only
-/// sparse checkout's flags, so it isn't rebuilt twice.
+/// What Vasara judges a commit by, as the default branch (`branch`) has it.
+struct Gate<'a> {
+    checks: &'a [String],
+    structure: &'a [crate::structure::Rule],
+    branch: &'a str,
+}
+
+/// Vasara's judgement of a commit.
+enum Judged {
+    Passed(Passed),
+    /// The round's verdict (`checks_failed` or `structure`) and the failure to send the builder.
+    Failed {
+        verdict: &'static str,
+        failure: String,
+    },
+}
+
+/// What passed, as `run.checked` records it.
+struct Passed {
+    checks: usize,
+    structure: crate::structure::Counts,
+}
+
+/// Run Vasara's checks on `checked` in the environment, under a `GitGuard`, then, when they
+/// pass, its structure check against `base`. The checks run the branch's code, which could
+/// change the tree or even commit: that is put back and fails them, so nothing lands that they
+/// didn't judge. `fresh` is the index's listing when [`hidden_index_flags`] has just made it
+/// hold only sparse checkout's flags, so it isn't rebuilt twice.
 #[allow(clippy::too_many_arguments)]
 fn vasara(
     home: &Home,
     env: &Env,
     item: &WorkItem,
     round: u32,
-    checks: &[String],
+    gate: &Gate,
     base: &str,
     checked: &str,
     fresh: Option<String>,
-) -> Result<Option<String>> {
+) -> Result<Judged> {
+    let checks = gate.checks;
     // Files marked assume-unchanged or skip-worktree hide from `git status`. Sparse checkout
     // marks every file outside its cone skip-worktree, so the checks are judged by whether they
     // changed the flags. Any flag the builder's code set goes first: a fresh index keeps only
@@ -3769,7 +3795,21 @@ fn vasara(
             });
         }
     }
-    failed
+    if let Some(failure) = failed? {
+        let verdict = "checks_failed";
+        return Ok(Judged::Failed { verdict, failure });
+    }
+    // Judged by the commit's tracked files, read from git, so no code of the branch runs.
+    let judgement = crate::structure::check_commit(&env.path, gate.structure, base, checked)?;
+    if !judgement.failed.is_empty() {
+        let failure = crate::structure::feedback(&judgement, gate.branch);
+        let verdict = "structure";
+        return Ok(Judged::Failed { verdict, failure });
+    }
+    Ok(Judged::Passed(Passed {
+        checks: checks.len(),
+        structure: judgement.counts(),
+    }))
 }
 
 /// Run each check in the environment. Returns the first failure's command and output. The
@@ -3942,7 +3982,7 @@ fn record_checked(
     round: u32,
     commit: &str,
     base: &str,
-    checks_passed: usize,
+    passed: &Passed,
     landing: bool,
 ) -> Result<()> {
     record(
@@ -3950,8 +3990,8 @@ fn record_checked(
         EV_CHECKED,
         json!({
             "repo": item.repo, "number": item.number, "round": round,
-            "commit": commit, "base": base, "checks_passed": checks_passed,
-            "landing": landing,
+            "commit": commit, "base": base, "checks_passed": passed.checks,
+            "structure": passed.structure, "landing": landing,
         }),
     )
 }

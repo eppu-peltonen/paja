@@ -220,13 +220,13 @@ verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, 
 escalation), `triage.rs` (`paja triage`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
-generated skeleton's agent may run) is high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
+generated skeleton's agent may run) and `structure.rs` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test walks every source file and fails on one that is
 neither on the list nor named as normal risk on purpose.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
-`gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/high-risk`, `.paja/models`,
+`gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`,
 `.paja/ci` and `.paja/open` (see [What a step publishes](#what-a-step-publishes-pajaopen)) from the default branch and
 checks them (`.paja/ci` is `required`, the default, with an optional
 `wait <minutes>` for CI, or `none` for a repository without CI; with `required` a repository with no GitHub Actions workflow stops the run before it claims
@@ -414,6 +414,7 @@ repository's landings in the last 24 hours, running or not; `landed` keeps only 
 repository that never recorded a worker count, and `envs`: the repository's Ahjo environments Paja made, oldest first
 (`name`, `kind` `work`, `plan` or `triage`, the item's `number`, `port_base`, `port_count`, `created_ms`), those whose
 name is the one Paja gives that repository's environment of that kind. `run.checked` records `checks_passed` and
+`structure` (`over` and `inherited`, the counts of files the structure check failed and let pass over budget) and
 `run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
 
 `paja pool board` (`mestari::board`, the `pool_board` MCP tool, Paja Desk's board) puts every work item of the
@@ -443,7 +444,7 @@ changes, newest first, with `from`, the status before, null for an import, and `
 
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
-gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/models`,
+gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/structure`, `.paja/models`,
 `.paja/commands`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
@@ -496,6 +497,23 @@ Then, for at most five rounds:
    round's work does), and a change that touches files outside the cone, which the checks never build or run, gets a
    warning on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside
    the cone isn't in the rebuilt index, so it isn't named.
+
+   Once the commands pass, Vasara runs its structure check (`structure.rs`) on the commit it checked, against the
+   default branch tip. `.paja/structure`, read from the default branch like `.paja/checks` (a missing file means no
+   rules), holds one rule per line, `#` comments: `file-lines <most lines> <path glob> [<path glob>...]`, globs from
+   the top of the tree with `*` and `?` within a folder and `**` for any number of folders; the first glob that matches
+   a file decides its budget. A line Paja can't read is an error naming the file and line, and stops the pass before
+   it claims anything. Only regular files git tracks are counted, every line as it is, tests and comments included. The
+   check is a ratchet: a file over its budget fails when it is new on the branch, was within the budget on the default
+   branch, or is longer than it was there; a file already over on the default branch that didn't grow passes and is
+   `inherited`. The judgement is a pure function of the rules and the two commits' line counts. A failure goes back to
+   the builder like failed checks, with verdict `structure` and feedback naming each file, its budget and its size on
+   the default branch and now, and saying to split it by responsibility (rule 6 of `canon.md`), not to trim lines. The
+   check reads git objects only, so no code of the branch runs for it. `paja structure [--base <ref>]` and the
+   `structure` MCP tool run the same check on a checkout's HEAD, by the rules on `--base` (default: the default branch
+   as last fetched) and against it: `{base, rules: [{rule, budget, globs}], failed, inherited}`, each file `{path,
+   budget, base_lines, lines}` (`base_lines` null for a new file); the command exits non-zero when `failed` isn't
+   empty, so CI can run it.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is
    on the default branch, and
    answers `land`, `changes` (blockers) or `escalate`, plus other findings that Mestari sends back to the builder as the

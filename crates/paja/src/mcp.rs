@@ -58,6 +58,15 @@ pub struct RepoArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct StructureArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    repo: Option<String>,
+    /// The ref or commit to read the rules from and compare with. Defaults to the default
+    /// branch as last fetched.
+    base: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct UsageArgs {
     /// Any path inside the repository. Defaults to the directory the server runs in.
     repo: Option<String>,
@@ -689,7 +698,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model, set_in, file_model}], the roles Paja knows that .paja/models names, in file order (the first line of each), then those only Paja's settings choose a model for; model is what the role runs on, set_in says where it comes from (models: the file, settings: chosen in Paja's settings for this repository) and file_model is the file's model for it, null when the file has no line}."
+        description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/structure, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model, set_in, file_model}], the roles Paja knows that .paja/models names, in file order (the first line of each), then those only Paja's settings choose a model for; model is what the role runs on, set_in says where it comes from (models: the file, settings: chosen in Paja's settings for this repository) and file_model is the file's model for it, null when the file has no line}."
     )]
     async fn kaava(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -697,6 +706,24 @@ impl PajaMcp {
             Ok(serde_json::to_value(crate::kaava::summary(
                 &home,
                 &checkout(args.repo)?,
+            )?)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Vasara's structure check, as `paja structure` runs it: the checkout's HEAD judged by the size budgets in .paja/structure (lines `file-lines <most lines> <path glob>...`; the first matching glob decides a file's budget) on base, the default branch as last fetched unless given. A file over its budget fails when it is new, was within the budget on base, or grew; one already over on base that didn't grow is inherited and passes. Returns {base (the commit), rules: [{rule, budget, globs}], failed: [{path, budget, base_lines, lines}], inherited: [...]}, base_lines null for a new file. A line of .paja/structure Paja can't read is an error naming the line."
+    )]
+    async fn structure(
+        &self,
+        Parameters(args): Parameters<StructureArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(crate::structure::report(
+                &home,
+                &checkout(args.repo)?,
+                args.base.as_deref(),
             )?)?)
         })
         .await
