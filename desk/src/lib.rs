@@ -94,6 +94,24 @@ pub fn work_run_in(home: &Home, repo: &str, number: u64) -> Value {
     }
 }
 
+/// Item `number`'s run record, as `paja --json work record` prints it: the record's fields,
+/// `markdown`, and `published`, the Markdown as Paja publishes it on the pull request or issue,
+/// which the item view shows read-only. It reads the log only and asks `gh` nothing.
+#[tauri::command]
+async fn work_record(repo: String, number: u64) -> Value {
+    off_main(move |home| work_record_in(home, &repo, number, &checkout())).await
+}
+
+/// [`work_record`] for `home`. The newest checkout Paja remembers for `repo` (else `cwd`) is the
+/// path the published text names `<repository>`.
+pub fn work_record_in(home: &Home, repo: &str, number: u64, cwd: &Path) -> Value {
+    let checkout = jono::known_checkouts(home, repo)
+        .ok()
+        .and_then(|paths| paths.into_iter().next())
+        .unwrap_or_else(|| cwd.to_path_buf());
+    paja::mestari::publish::shown(home, &checkout, repo, number).unwrap_or_else(error)
+}
+
 /// Answer escalated item `number` of `repo`, as `paja --json work answer` does: it records the
 /// answer, queues the item again and posts the answer on the issue. Returns the item's JSON.
 #[tauri::command]
@@ -760,6 +778,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             work_list,
             work_run,
+            work_record,
             work_answer,
             work_discuss,
             work_draft,
@@ -906,6 +925,47 @@ mod tests {
         assert_eq!(round["steps"][0]["cost_usd"], 0.25, "{view}");
         assert_eq!(view["env"], Value::Null, "{view}");
         assert_eq!(view["pr"], Value::Null, "{view}");
+    }
+
+    #[test]
+    fn the_item_view_gets_the_run_record_as_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home")).unwrap();
+        import(&home, "acme/app", 3, "Add a login page");
+        let factory_home = dir.path().join("home").display().to_string();
+        {
+            let lock = home.lock().unwrap();
+            home.events()
+                .append(
+                    &lock,
+                    "run.round",
+                    json!({ "repo": "acme/app", "number": 3, "round": 1,
+                            "verdict": "checks_failed",
+                            "detail": format!("failed in {factory_home}/envs/app-3, ask @bob") }),
+                )
+                .unwrap();
+        }
+        let shown = work_record_in(&home, "acme/app", 3, dir.path());
+        let published = shown["published"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{shown}"));
+        assert!(
+            published.starts_with("# Run record: #3 Add a login page"),
+            "{published}"
+        );
+        assert!(
+            published.contains("#### Round 1: checks_failed"),
+            "{published}"
+        );
+        assert!(
+            published.contains("<factory home>/envs/app-3"),
+            "{published}"
+        );
+        assert!(!published.contains(&factory_home), "{published}");
+        assert!(published.contains("@\u{200b}bob"), "{published}");
+        assert!(!published.contains("<!--"), "{published}");
+        assert_eq!(shown["number"], 3);
+        assert!(work_record_in(&home, "acme/app", 4, dir.path())["error"].is_string());
     }
 
     #[test]

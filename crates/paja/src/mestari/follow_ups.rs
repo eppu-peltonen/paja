@@ -201,7 +201,7 @@ pub(crate) fn body_file(home: &Home, stem: &str, body: &str) -> Result<PathBuf> 
 }
 
 /// GitHub's limit for a comment, in characters.
-const GITHUB_COMMENT_CHARS: usize = 65_536;
+pub(super) const GITHUB_COMMENT_CHARS: usize = 65_536;
 
 // Three cut parts and a frame fit a GitHub comment.
 const _: () = assert!(3 * (QUOTED_CHARS + 30) + 1_000 < GITHUB_COMMENT_CHARS);

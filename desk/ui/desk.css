@@ -348,6 +348,9 @@ table.workers .files { color: var(--muted); font-size: 12px; }
 .run .round { margin-top: 8px; }
 .run .round ul { margin: 2px 0 0; padding-left: 18px; list-style: disc; }
 .warning-inline { color: var(--error-fg); }
+/* The run record as published: plain text, read-only. */
+pre.record { max-height: 360px; overflow: auto; background: var(--bg); padding: 6px 8px; font-size: 12px; }
+pre.record.error { color: var(--error-fg); }
 
 /* Events */
 #about { font-size: 12px; }

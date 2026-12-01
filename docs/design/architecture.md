@@ -740,8 +740,10 @@ work sync`.
 #### What a step publishes: `.paja/open`
 
 `.paja/open`, read from the default branch's commit like `.paja/models` and never from the branch under review, says
-how much of each agent session behind a change is published. It holds one `sessions = <value>` line (whitespace around
-`=` allowed, blank lines and `#` comment lines ignored):
+how much of each agent session behind a change is published, and whether the run record is published on GitHub. It
+holds `key = value` lines (whitespace around `=` allowed, blank lines and `#` comment lines ignored): `record = off`
+turns publishing the record off (any other value, or no `record` line, leaves it on; see [Publishing the
+record](#publishing-the-record-mestaripublish)), and one `sessions = <value>` line says:
 
 - `summary`, the default (also with no file or no `sessions` line): each agent step's own final account goes in the run
   record;
@@ -749,7 +751,7 @@ how much of each agent session behind a change is published. It holds one `sessi
   comes later; until then no step claims a transcript that doesn't exist, and nothing is pushed for it;
 - `off`: no account is recorded, and the run record carries none.
 
-An unknown key or value, a line without `=` or a second `sessions` line stops `paja run` before it claims anything, with
+An unknown key or `sessions` value, a line without `=` or a key named twice stops `paja run` before it claims anything, with
 an error naming the file, the line and the accepted values; `paja run --check` reports the same as a failed Mestari
 `open` check with the fix, and a readable file as ok with its mode. `paja pool plan` reads it before it starts a
 planning agent.
@@ -769,6 +771,41 @@ When a step ends, Mestari records its account as `run.account` (`repo`, `number`
 
 Every `text` is redacted as a public comment is (see `landing.md`), with the checkout the agent ran in named
 `<repository>`, then cut at 20,000 characters with `cut` true. Logs from before `run.account` replay with no accounts.
+
+#### Publishing the record: `mestari::publish`
+
+Mestari publishes each item's run record as one comment, which it keeps up to date, so the pull request and issue
+threads stay short:
+
+- **On the pull request**, once one exists. The record is posted right after `land::land` creates or reuses the pull
+  request, and edited again at each later round that pushes to it, at escalation, and after landing, so the last edit
+  shows the landed outcome. The body Paja writes links to the comment by its URL; a new pull request's body is edited
+  once, after the comment exists.
+- **On the issue**, when the item escalates or is parked before any pull request exists for it (`land::escalate`,
+  which the arbiter's and the usage limit's parking go through, and a run that stops on an error). Once the log names a
+  pull request for the item, later updates go there, and the issue's comment stays as it last was.
+
+What is published is the record's Markdown (`paja work record`'s `published`): the head, each round and the tail are
+each redacted whole with `redact_for_comment` (factory home, checkout and home paths named, tokens redacted, mentions
+and code fences made inert), and then cut so the comment, marker included, fits GitHub's 65,536-character limit. The
+oldest rounds go first; a line where they were says which (`Rounds 1–2 were cut to fit GitHub's comment limit; paja
+work record <n> has the whole record.`), and a run whose rounds are all cut loses its heading too. When the newest
+round alone is too long, only its last part is kept, from a line's start, and the line says so. A record too long even
+without rounds keeps its start and says it was cut.
+
+Each comment starts with a hidden marker naming the item, `<!-- paja-run-record #<n> -->`, added after redaction
+(which breaks `<!--`). To find the comment again Mestari lists the issue's or pull request's comments and takes the one
+that starts with the marker and whose author is the account `gh` is signed in as (`gh api user`, asked once per
+process), so a pasted marker can't make Paja edit someone else's comment. It edits that one with `gh api -X PATCH
+repos/{owner}/{repo}/issues/comments/<id>`, or posts a new one; the body goes in a file (`-F body=@<file>`), never on
+the command line. A private repository is published to the same way.
+
+A post or edit is recorded as `record.posted` (`repo`, `number`, `target` `pr` or `issue`, `url` of the comment). A
+failed `gh` call (the lookup, the post, the edit or the pull request body's link) is recorded as `record.failed`
+(`repo`, `number`, `target`, the redacted `error`) and said on stderr, and never stops a round, an escalation or a
+landing. `record = off` in `.paja/open` on the default branch, read through `ahjo::show_on_default_branch`, turns
+publishing off: nothing is posted, edited or linked. Paja Desk's item view shows the same published text read-only,
+whatever `.paja/open` says.
 
 ### Posti
 

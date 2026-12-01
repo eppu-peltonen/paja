@@ -811,26 +811,31 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     match show(proof.path(), &commit, open_file) {
         Ok(text) => {
             let missing = text.is_none();
-            match crate::mestari::Sessions::parse_on(&text.unwrap_or_default(), &rev) {
+            match crate::mestari::OpenFile::parse_on(&text.unwrap_or_default(), &rev) {
                 Err(err) => checks.push(failed(
                     OPEN,
                     format!("{err:#}"),
                     format!(
                         "fix {open_file} on {rev}: one `sessions = summary`, `sessions = full` \
-                         or `sessions = off` line"
+                         or `sessions = off` line, and `record = off` only to publish no run \
+                         record"
                     ),
                 )),
-                Ok(mode) if missing => checks.push(ok(
+                Ok(open) if missing => checks.push(ok(
                     OPEN,
                     format!(
                         "no {open_file} on {rev}: sessions = {}, each step's account goes in \
-                         the run record",
-                        mode.as_str()
+                         the run record, which is published on the item's pull request or issue",
+                        open.sessions.as_str()
                     ),
                 )),
-                Ok(mode) => checks.push(ok(
+                Ok(open) => checks.push(ok(
                     OPEN,
-                    format!("{open_file} on {rev}: sessions = {}", mode.as_str()),
+                    format!(
+                        "{open_file} on {rev}: sessions = {}, record = {}",
+                        open.sessions.as_str(),
+                        if open.record { "on" } else { "off" }
+                    ),
                 )),
             }
         }

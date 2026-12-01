@@ -373,7 +373,8 @@ enum WorkCommand {
     },
     /// One item's run record, from the event log: its spec, plan, every round with its checks,
     /// reviews and spend, arbiter decisions, escalations, failures, reverts and landing, as
-    /// Markdown (the fields and `markdown` with --json).
+    /// Markdown (the fields and `markdown` with --json, plus `published`: the Markdown as Paja
+    /// publishes it on the item's pull request or issue, redacted and cut to fit).
     Record {
         number: u64,
         /// Any path inside the repository (default: current directory).
@@ -984,10 +985,15 @@ fn run(cli: &Cli) -> Result<()> {
                 });
             }
             WorkCommand::Record { number, repo } => {
-                let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
-                let record = mestari::record::record(&home, &name, *number)?;
-                emit(cli, serde_json::to_value(&record)?, || {
-                    record.markdown.trim_end().to_string()
+                let checkout = std::path::absolute(repo)?;
+                let name = jono::repo_name(&home, &checkout)?;
+                let shown = mestari::publish::shown(&home, &checkout, &name, *number)?;
+                emit(cli, shown.clone(), || {
+                    shown["markdown"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim_end()
+                        .to_string()
                 });
             }
             WorkCommand::Claim { repo } => {

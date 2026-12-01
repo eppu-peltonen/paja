@@ -618,6 +618,16 @@ function filedNotice(title, url) {
   return { text: `Filed ${name}`, url };
 }
 
+// What the item view's read-only Run record section shows, from `work_record`'s JSON: the
+// Markdown as Paja publishes it on the pull request or issue (`published`), as plain text that
+// desk.js sets with `textContent`, never parsed as HTML or Markdown. `kind` is `record`, or
+// `error` or `muted` for a line that is not the record.
+function recordText(shown) {
+  if (shown && shown.error) return { text: `error: ${shown.error}`, kind: "error" };
+  const text = String((shown && shown.published) ?? "").trimEnd();
+  return text ? { text, kind: "record" } : { text: "No run record yet.", kind: "muted" };
+}
+
 // The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
 // reset time as the person's clock shows it. Empty while nothing holds the pool back.
 function pauseLine(paused, now, at) {
@@ -651,7 +661,7 @@ const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
-  askedFor, filedNotice,
+  askedFor, filedNotice, recordText,
   boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

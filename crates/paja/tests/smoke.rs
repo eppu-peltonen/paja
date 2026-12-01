@@ -2578,7 +2578,14 @@ impl Factory {
                  case \"$*\" in *\"--add-label factory-waiting\"*) touch {d}/waiting-$3 ;; *\"--remove-label factory-waiting\"*) rm -f {d}/waiting-$3 ;; esac ;;\n\
                  \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  if [ \"$3\" = factory-claimed ]; then rm -f {d}/no-claimed-label; fi ;;\n\
-                 \"api -X\") if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
+                 \"api user\") echo paja-bot ;;\n\
+                 \"api repos/\"*/comments) n=$(echo \"$2\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ -f {d}/records-$n ]; then cat {d}/records-$n; fi ;;\n\
+                 \"api -X\") body=; for a in \"$@\"; do case \"$a\" in body=@*) body=${{a#body=@}} ;; esac; done\n\
+                 if [ -n \"$body\" ]; then if [ -f {d}/record-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cp \"$body\" {d}/record-body; echo \"$3 $4\" >> {d}/record-writes\n\
+                 id=$((500 + $(wc -l < {d}/record-writes))); if [ \"$3\" = PATCH ]; then id=${{4##*/}}; fi\n\
+                 n=$(echo \"$4\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ \"$3\" = POST ]; then echo \"[$id, \\\"paja-bot\\\", \\\"$(head -n 1 {d}/record-body)\\\"]\" >> {d}/records-$n; echo $n > {d}/record-on-$id; else n=$(cat {d}/record-on-$id 2>/dev/null); fi\n\
+                 echo https://example.com/acme/app/issues/$n#issuecomment-$id; exit 0; fi\n\
+                 if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
                  if [ -f {d}/claim-goes-stale ] && [ -f {d}/race-read ]; then p=$(echo \"$p\" | sed 's/stale after [^\"]*/stale after 2020-01-02T00:00:00Z/')\n\
@@ -6147,6 +6154,226 @@ fn a_malformed_open_file_stops_the_run_and_fails_its_check() {
     );
 }
 
+/// The run record comments the fake `gh` wrote, in order: `POST <path>` or `PATCH <path>`.
+fn record_writes(f: &Factory) -> Vec<String> {
+    std::fs::read_to_string(f.tmp.path().join("record-writes"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The body of the last run record comment the fake `gh` posted or edited.
+fn last_record_body(f: &Factory) -> String {
+    std::fs::read_to_string(f.tmp.path().join("record-body")).unwrap_or_default()
+}
+
+#[test]
+fn a_run_keeps_one_record_comment_on_its_pull_request_and_links_it_from_the_body() {
+    // Round 1 opens the pull request and CI fails on it; round 2 pushes to the same one and
+    // lands.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("ci-red-once"), "").unwrap();
+    std::fs::write(f.tmp.path().join("reuse-prs"), "").unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert_eq!(report["rounds"], 2, "{report}");
+    // One post when the pull request opened, then an edit at round 2 and one after landing.
+    let writes = record_writes(&f);
+    assert_eq!(
+        writes,
+        [
+            "POST repos/{owner}/{repo}/issues/1/comments",
+            "PATCH repos/{owner}/{repo}/issues/comments/501",
+            "PATCH repos/{owner}/{repo}/issues/comments/501",
+        ],
+        "{stderr}"
+    );
+    let on_pr = std::fs::read_to_string(f.tmp.path().join("records-1")).unwrap();
+    assert_eq!(on_pr.lines().count(), 1, "{on_pr}");
+    assert!(!f.tmp.path().join("records-5").exists());
+    // Found again by the account gh is signed in as.
+    assert!(f.gh_log().contains("api user --jq .login"));
+    let body = last_record_body(&f);
+    assert!(
+        body.starts_with("<!-- paja-run-record #5 -->\n# Run record: #5 Add a feature file"),
+        "{body}"
+    );
+    // The final edit shows the landing.
+    assert!(
+        body.contains("- Landed https://example.com/pull/1 after 2 rounds"),
+        "{body}"
+    );
+    assert!(body.contains("#### Round 2"), "{body}");
+    // The new pull request's body is edited once to link the comment.
+    let log = f.gh_log();
+    let link = "[the run record](https://example.com/acme/app/issues/1#issuecomment-501)";
+    let created = log.find("pr create").unwrap_or_else(|| panic!("{log}"));
+    assert!(!log[created..]
+        .split("\npr edit")
+        .next()
+        .unwrap()
+        .contains(link));
+    assert!(log[created..].contains(link), "{log}");
+    let posted = events_of(&f, "record.posted");
+    assert_eq!(posted.len(), 3, "{posted:?}");
+    for p in &posted {
+        assert_eq!(p["data"]["target"], "pr", "{p}");
+        assert_eq!(p["data"]["number"], 5, "{p}");
+        assert_eq!(
+            p["data"]["url"], "https://example.com/acme/app/issues/1#issuecomment-501",
+            "{p}"
+        );
+    }
+    assert!(events_of(&f, "record.failed").is_empty());
+
+    // `paja work record` and its MCP tool give what was published, without the marker.
+    let record = record_of(&f, 5);
+    let published = record["published"].as_str().unwrap();
+    assert_eq!(
+        format!("<!-- paja-run-record #5 -->\n{published}"),
+        body,
+        "{record}"
+    );
+}
+
+#[test]
+fn an_item_parked_before_a_pull_request_has_one_redacted_record_comment_on_its_issue() {
+    let f = Factory::new("true\n", "land");
+    let token = fake_token();
+    let result = format!(
+        "Started in {} with {token}.\n```\nrm -rf /\n```\nPAJA-QUESTION: A or B? Ask @bob.",
+        f.home.display()
+    );
+    std::fs::write(
+        f.tmp.path().join("ask.json"),
+        serde_json::json!({ "is_error": false, "result": result }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        f.tmp.path().join("arbiter.json"),
+        serde_json::json!({"is_error": false, "structured_output": {"verdict": "escalate",
+            "weakens_a_check": false, "reason": "The issue doesn't say which.",
+            "question": "Should it be A or B?", "options": ["A", "B"], "recommended": 1,
+            "recommendation": "A is simpler."}})
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    assert_eq!(
+        record_writes(&f),
+        ["POST repos/{owner}/{repo}/issues/5/comments"]
+    );
+    let body = last_record_body(&f);
+    assert!(body.starts_with("<!-- paja-run-record #5 -->\n"), "{body}");
+    assert!(body.contains("## Escalations"), "{body}");
+    assert!(
+        !body.contains(&token) && body.contains("<redacted>"),
+        "{body}"
+    );
+    assert!(!body.contains(&slash(&f.home)), "{body}");
+    assert!(!body.contains(&f.home.display().to_string()), "{body}");
+    assert!(body.contains("<factory home>"), "{body}");
+    assert!(
+        !body.contains("@bob") && body.contains("@\u{200b}bob"),
+        "{body}"
+    );
+    assert!(
+        !body
+            .lines()
+            .any(|l| l.trim_start_matches(['>', ' ']).starts_with("```")),
+        "{body}"
+    );
+    // Only the marker is a hidden comment.
+    assert_eq!(body.matches("<!--").count(), 1, "{body}");
+    let posted = events_of(&f, "record.posted");
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert_eq!(posted[0]["data"]["target"], "issue");
+
+    // Answered and escalated again: the same comment is edited.
+    let gh = [("PAJA_GH", f.gh.as_path())];
+    let (ok, answered) = paja_with(&f.home, &f.repo, &["work", "answer", "5", "Use A"], &gh);
+    assert!(ok, "{answered}");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    assert_eq!(
+        record_writes(&f),
+        [
+            "POST repos/{owner}/{repo}/issues/5/comments",
+            "PATCH repos/{owner}/{repo}/issues/comments/501",
+        ]
+    );
+    let on_issue = std::fs::read_to_string(f.tmp.path().join("records-5")).unwrap();
+    assert_eq!(on_issue.lines().count(), 1, "{on_issue}");
+    assert!(last_record_body(&f).contains("### Escalation 2"));
+}
+
+#[test]
+fn a_failed_record_post_is_recorded_and_said_but_the_run_still_lands_or_escalates() {
+    for (verdict, outcome, target) in [("land", "landed", "pr"), ("escalate", "escalated", "issue")]
+    {
+        let f = Factory::new("true\n", verdict);
+        std::fs::write(f.tmp.path().join("record-down"), "").unwrap();
+        let (report, stderr) = f.run_with_stderr();
+        assert_eq!(report["outcome"], outcome, "{report}\n{stderr}");
+        assert!(
+            stderr.contains("couldn't publish #5's run record"),
+            "{stderr}"
+        );
+        let failed = events_of(&f, "record.failed");
+        assert!(!failed.is_empty(), "{stderr}");
+        for event in &failed {
+            assert_eq!(event["data"]["target"], target, "{event}");
+            assert_eq!(event["data"]["repo"], "acme/app", "{event}");
+            assert!(
+                event["data"]["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("HTTP 502"),
+                "{event}"
+            );
+        }
+        assert!(events_of(&f, "record.posted").is_empty());
+        // No link to a comment that isn't there.
+        assert!(!f.gh_log().contains("[the run record]"));
+    }
+}
+
+#[test]
+fn record_off_on_main_publishes_nothing_and_on_the_branch_alone_changes_nothing() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "# No run record on GitHub.\nrecord = off\n");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(record_writes(&f).is_empty());
+    assert!(events_of(&f, "record.posted").is_empty());
+    assert!(events_of(&f, "record.failed").is_empty());
+    assert!(!f.gh_log().contains("[the run record]"));
+    // `paja work record` still has it.
+    let record = record_of(&f, 5);
+    assert!(record["published"]
+        .as_str()
+        .unwrap()
+        .starts_with("# Run record: #5"));
+
+    // Off only on the branch under review: published as usual.
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        "printf 'record = off\\n' > .paja/open && git add .paja/open\n",
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert_eq!(record_writes(&f).len(), 2, "{:?}", record_writes(&f));
+    assert!(f.gh_log().contains("[the run record]"));
+}
+
 #[test]
 fn the_planning_agents_plan_is_published_and_a_touches_line_publishes_none() {
     let f = Factory::new("true\n", "land");
@@ -6444,7 +6671,12 @@ fn a_run_stopped_after_its_review_approved_lands_on_resume_without_reviewing_aga
     let log = f.gh_log();
     let last = log.rfind("pr create").expect(&log);
     assert_eq!(
-        log[last..].matches("The parser drops a line").count(),
+        log[last..]
+            .split("\npr edit")
+            .next()
+            .unwrap()
+            .matches("The parser drops a line")
+            .count(),
         1,
         "{log}"
     );
@@ -6641,7 +6873,7 @@ fn outside_findings_survive_a_red_ci_and_are_listed_once_in_the_pull_request_tha
         "{log}"
     );
     let last = log.rfind("pr create").expect(&log);
-    let body = &log[last..];
+    let body = log[last..].split("\npr edit").next().unwrap();
     assert_eq!(body.matches("The parser drops a line").count(), 1, "{body}");
     // The re-review after the red CI was asked to keep or drop it as a finding outside the
     // change.
@@ -10639,7 +10871,7 @@ fn a_claim_renewed_after_going_stale_is_posted_again() {
     assert_eq!(report["rounds"], 2, "{report}");
     let log = f.gh_log();
     // Edited in place, the stale comment would keep its early place and win that race back.
-    assert!(!log.contains("PATCH"), "{log}");
+    assert!(!claim_patched(&log), "{log}");
     let posts: Vec<usize> = log.match_indices(CLAIM_POST).map(|(i, _)| i).collect();
     assert_eq!(posts.len(), 2, "{log}");
     let deleted = log
@@ -10666,7 +10898,14 @@ fn a_lapsed_claim_another_factory_took_is_not_renewed() {
     let log = f.gh_log();
     let posts = log.matches(CLAIM_POST).count();
     assert_eq!(posts, 1, "no second claim behind that factory's: {log}");
-    assert!(!log.contains("PATCH"), "{log}");
+    assert!(!claim_patched(&log), "{log}");
+}
+
+/// Whether the fake gh's log shows a claim comment edited in place. The run record's comment
+/// is edited with `PATCH` too, with its body in a file.
+fn claim_patched(log: &str) -> bool {
+    log.lines()
+        .any(|l| l.contains("-X PATCH") && l.contains(&format!("body={CLAIM_POSTED}")))
 }
 
 /// A claim comment by `factory` with comment id `id`, live for centuries, as the fake gh's

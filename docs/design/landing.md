@@ -60,6 +60,15 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   the pull request. Its text goes through the same redaction as escalation questions and the pull request's description
   (credential-shaped values, the factory home, the checkout the agent ran in as `<repository>`, and the user's home,
   mentions made inert, code fences made plain text) before it is recorded, and is then cut at 20,000 characters.
+- **The run record is published as one comment.** Mestari posts the item's run record on its pull request right after
+  the pull request is opened or reused, edits that same comment at each later round that pushes to it, at escalation and
+  after landing, and links it from the pull request's body. An item that escalates or is parked before a pull request
+  exists gets the comment on its issue, edited the same way. The comment starts with a hidden marker
+  (`<!-- paja-run-record #<n> -->`) and is found again by that marker and by its author, the account `gh` is signed in
+  as, so a marker pasted by someone else never makes Paja edit their comment. It is redacted like the accounts above,
+  and cut to GitHub's comment limit by dropping the oldest rounds first, saying which. A failed `gh` call is recorded
+  as `record.failed` and written to stderr, and never stops a round, an escalation or a landing; a success is
+  `record.posted`. `record = off` in `.paja/open` on the default branch turns it off. See `architecture.md`.
 - **A re-review judges the fix.** After a round of changes, the next reviewer gets the earlier blockers and reads only
   the diff since the commit that was reviewed, not the whole change again. A round that commits no fix goes back to the
   builder without a review. High-risk changes are the exception: both
