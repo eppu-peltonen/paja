@@ -557,3 +557,19 @@ test("a cost still growing shows a plus and says why", () => {
   assert.match(v.spendTitle(1200), /running agent/);
   assert.equal(v.spendTitle(0), "");
 });
+
+test("dragging a handle moves height between the two boxes beside it", () => {
+  assert.deepEqual(v.dragBoxes(1000, [400, 300, 300], 0, 50), [450, 250, 300]);
+  assert.deepEqual(v.dragBoxes(1000, [400, 300, 300], 1, -100), [400, 200, 400]);
+  assert.deepEqual(v.dragBoxes(1000, [400, 300, 300], 0, -500), [60, 640, 300], "stops at the box above's minimum");
+  assert.deepEqual(v.dragBoxes(1000, [400, 300, 300], 1, 500), [400, 540, 60], "stops at the box below's minimum");
+  assert.deepEqual(v.dragBoxes(1000, [400, 300, 300], 0, 5000), [640, 60, 300], "never past the view");
+});
+
+test("the boxes keep their shares when the view's height changes, and their minimums", () => {
+  assert.deepEqual(v.fitBoxes(500, [400, 300, 300]), [200, 150, 150]);
+  assert.deepEqual(v.fitBoxes(400, [10, 10, 980]), [60, 60, 280]);
+  assert.deepEqual(v.fitBoxes(120, [100, 10, 10]), [40, 40, 40], "a view too short shares equally");
+  const dragged = v.dragBoxes(500, [400, 300, 300], 0, 10);
+  assert.equal(dragged.reduce((a, b) => a + b, 0), 500);
+});
