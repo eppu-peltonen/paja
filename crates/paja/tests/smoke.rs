@@ -5801,8 +5801,9 @@ fn a_design_blocker_sends_the_builder_another_round_and_the_fix_only_re_review_l
         "{}",
         builds[1]
     );
-    // The schema the reviewer answers to offers the kind.
-    assert!(reviews[0].contains("\"design\""), "{}", reviews[0]);
+    // The reviewer is told the kind (the schema's own enum is a unit test of `review.rs`: the
+    // fake tool doesn't log the schema argument the same way on every platform).
+    assert!(reviews[0].contains("`design` for"), "{}", reviews[0]);
     // The re-review reads only the fix, against the design blocker and finding.
     let rereview = reviews.get(1).unwrap_or_else(|| panic!("{calls:#?}"));
     assert!(rereview.contains("Judge only the fix"), "{rereview}");
