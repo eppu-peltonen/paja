@@ -8,6 +8,8 @@ pub enum FindingKind {
     Bug,
     /// A security or data-loss risk, or a missing test for behaviour that could break.
     Risk,
+    /// A real design improvement in the change that breaks no design rule.
+    Design,
     /// Style, naming, comment wording or a small refactor.
     Nit,
     /// A real problem in code the change doesn't touch: not fixed here, since one concern goes
@@ -48,13 +50,9 @@ impl<'de> Deserialize<'de> for Finding {
 impl Finding {
     /// The finding with its kind, as a reviewer or the log sees it.
     pub fn shown(&self) -> String {
-        let kind = match self.kind {
-            FindingKind::Bug => "bug",
-            FindingKind::Risk => "risk",
-            FindingKind::Nit => "nit",
-            FindingKind::Outside => "outside",
-        };
-        format!("[{kind}] {}", self.text)
+        // Named as serde names it, so the log, the schema and this text agree.
+        let kind = serde_json::to_value(self.kind).expect("a unit variant serialises");
+        format!("[{}] {}", kind.as_str().unwrap_or_default(), self.text)
     }
 }
 
@@ -613,8 +611,9 @@ mod tests {
             finding(FindingKind::Nit, "Rename x"),
             finding(FindingKind::Outside, "Off by one in z"),
             finding(FindingKind::Risk, "No test for y"),
+            finding(FindingKind::Design, "Split run"),
         ];
-        assert_eq!(to_fix(&mixed), [&mixed[0], &mixed[2]]);
+        assert_eq!(to_fix(&mixed), [&mixed[0], &mixed[2], &mixed[3]]);
     }
 
     #[test]

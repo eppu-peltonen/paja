@@ -2625,10 +2625,10 @@ impl Factory {
                  if [ $n = 2 ]; then stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\"); [ -n \"$stamp\" ] && : > \"$stamp\"; echo '{{\"is_error\": true, \"subtype\": \"error_max_turns\", \"num_turns\": 30}}'; exit 1; fi; fi\n\
                  if [ -f {d}/review-broken ]; then echo '{{\"is_error\": false, \"num_turns\": 2}}'; exit 0; fi\n\
                  if [ -f {d}/review-moves-main.sh ]; then sh {d}/review-moves-main.sh; rm {d}/review-moves-main.sh; fi\n\
-                 v=$(cat {d}/verdict.txt); q=$(cat {d}/review-question 2>/dev/null || echo 'Which API?'); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review')\n\
+                 v=$(cat {d}/verdict.txt); q=$(cat {d}/review-question 2>/dev/null || echo 'Which API?'); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review'); c=$(cat {d}/review-comments 2>/dev/null || echo 'add more')\n\
                  if [ -f {d}/verdict-second.txt ]; then r=$(cat {d}/review-count 2>/dev/null || echo 0); r=$((r+1)); echo $r > {d}/review-count; [ $((r % 2)) = 0 ] && v=$(cat {d}/verdict-second.txt); fi\n\
                  if [ -f {d}/findings.json ]; then f=$(cat {d}/findings.json); [ -f {d}/findings-once ] && rm {d}/findings.json; fi\n\
-                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"add more\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
+                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
                  *) case \"$*\" in *--resume*) if [ -f {d}/resume-fails ]; then echo '{{\"is_error\": true, \"result\": \"No conversation found\", \"session_id\": \"s-2\", \"total_cost_usd\": 0.05}}'; exit 0; fi\n\
                  if [ -f {d}/resume-limited ]; then echo '{{\"is_error\": true, \"api_error_status\": 429, \"result\": \"usage limit reached\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.4}}'; exit 1; fi ;; esac\n\
                  if [ -f {d}/mode-rejected ]; then echo \"error: option '--permission-mode <mode>' argument 'auto' is invalid.\" >&2; exit 1; fi\n\
@@ -5775,6 +5775,51 @@ fn a_land_verdict_with_findings_sends_them_back_and_lands_when_the_re_review_is_
     let log = f.gh_log();
     assert!(!log.contains("issue create"), "{log}");
     assert!(!log.contains("Reviewers left these findings"), "{log}");
+}
+
+#[test]
+fn a_design_blocker_sends_the_builder_another_round_and_the_fix_only_re_review_lands_it() {
+    let f = Factory::new("true\n", "changes");
+    let blocker = "Breaks rule 3, decisions don't depend on mechanisms: run_round in mod.rs \
+                   reads the clock; pass the time in";
+    std::fs::write(f.tmp.path().join("review-comments"), blocker).unwrap();
+    f.reviewer_finds(
+        serde_json::json!([{"kind": "design", "finding": "Split the loop"}]),
+        true,
+    );
+    std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert_eq!(report["rounds"], 2, "{report}");
+    let calls = f.claude_calls();
+    let (reviews, builds): (Vec<&String>, Vec<&String>) =
+        calls.iter().partition(|c| c.contains("--json-schema"));
+    assert_eq!(builds.len(), 2, "{calls:?}");
+    assert!(
+        builds[1].contains(blocker) && builds[1].contains("[design] Split the loop"),
+        "{}",
+        builds[1]
+    );
+    // The schema the reviewer answers to offers the kind.
+    assert!(reviews[0].contains("\"design\""), "{}", reviews[0]);
+    // The re-review reads only the fix, against the design blocker and finding.
+    let rereview = reviews.get(1).unwrap_or_else(|| panic!("{calls:#?}"));
+    assert!(rereview.contains("Judge only the fix"), "{rereview}");
+    assert!(rereview.contains(blocker), "{rereview}");
+    assert!(rereview.contains("[design] Split the loop"), "{rereview}");
+    // The finding is kept in the log with its kind.
+    let (_, log) = paja(&f.home, &f.repo, &["log"]);
+    let first = log
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "run.round" && e["data"]["round"] == 1)
+        .unwrap();
+    let feedback = first["data"]["next"]["feedback"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(feedback.contains("[design] Split the loop"), "{first}");
 }
 
 #[test]

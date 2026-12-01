@@ -22,14 +22,25 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   five without a verdict. Builder and reviewer limit hits are counted separately: a second round failed by the same
   kind of step escalates.
 - **Every finding in the change is fixed in it.** A reviewer judges the change against its item. It answers `changes`
-  for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule, or
-  missing tests for the new behaviour) and lists every other finding beside its verdict, marked `bug` (a wrong result
-  in the change), `risk` (a security or data-loss risk, or a missing test for behaviour that could break), `nit`
-  (style, naming, comment wording, a small refactor) or `outside` (a real bug in code the change doesn't touch);
-  anything that is none of these is left out, and so is a nit not worth a round. Every finding except `outside` goes
+  for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule,
+  missing tests for the new behaviour, or a design rule the change breaks) and lists every other finding beside its
+  verdict, marked `bug` (a wrong result in the change), `risk` (a security or data-loss risk, or a missing test for
+  behaviour that could break), `design` (a real design improvement in the change that breaks no rule), `nit` (style,
+  naming, comment wording, a small refactor) or `outside` (a real bug in code the change doesn't touch); anything
+  that is none of these is left out, and so is a nit not worth a round. Every finding except `outside` goes
   back to the builder as the next round's feedback, even when the verdict is `land`; the change lands when a round
   has nothing left to fix, CI is green and, for a high-risk change, both reviewers agree. A re-review reads the fix
   and checks the earlier findings are settled (high risk: the whole change). Mestari files no follow-up issue.
+- **A broken design rule is a blocker.** The rules are the project's design rules in `CLAUDE.md`, or, when it has
+  none, a floor the review prompt carries: one owner per decision; code that decides doesn't start processes or touch
+  files, network or clock; outside data is parsed once where it enters; a new case is not appended to a unit already
+  too long; no check is switched off to pass; an abstraction with one implementation that hides nothing is not added.
+  Too much structure breaks them as surely as too little (an interface nothing else implements, a layer that only
+  passes calls on, an option nobody asked for). A design blocker's `comments` name the rule, the place in the code
+  and the change that settles it, so the next round has one thing to fix and review converges; a design opinion that
+  names no rule is a `nit` or left out. The reviewer judges only the code the change adds or edits: code already there
+  that breaks a rule is `outside`, unless the change makes it worse. A first, full review reads the public surface of
+  each module the change touches and the callers of anything it makes public; a re-review still reads only the fix.
 - **At the round limit.** An open blocker escalates, as before. Any other finding still open lands with the change,
   recorded as `run.follow_up` (`not filed: round limit`) and listed in the pull request's description, and Posti tells
   the person (`left_findings`), since no issue holds them. An `outside` finding is not fixed here, since one concern

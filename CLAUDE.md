@@ -40,8 +40,9 @@ the real repository, to the smoke tests.
 - `crates/paja/src/jono.rs`: the work queue, imported from GitHub issues with the work label (`paja` here; `gh`,
   or `$PAJA_GH`).
 - `crates/paja/src/mestari/`: `paja run`, the build, check, review and land loop for one work item. Only the high-risk
-  parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the review
-  prompt and verdicts), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue, `GitGuard`),
+  parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
+  verdicts), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),
+  `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue, `GitGuard`),
   `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that overrule it,
   and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs` (landing, waiting
   for CI, escalation), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs`
@@ -156,9 +157,10 @@ code.
   question goes to Posti (until Posti exists: a comment on the issue or pull request) as an intent decision, with
   options and a recommendation. Details: `docs/design/landing.md`.
 - **Review converges.** At most five review rounds per change. Every finding in the change (bug, risk, missing test,
-  nit) is fixed in that change: the reviewer's findings go back to the builder as the next round's feedback, and
-  the change lands when a round leaves nothing to fix. No follow-up issue is filed. At round five an open blocker (a
-  bug in what the issue asks for, a security hole the change opens, a broken rule, missing tests) escalates; any
+  design, nit) is fixed in that change: the reviewer's findings go back to the builder as the next round's feedback,
+  and the change lands when a round leaves nothing to fix. No follow-up issue is filed. At round five an open blocker
+  (a bug in what the issue asks for, a security hole the change opens, a broken rule, missing tests, or a design rule
+  the change breaks, named with its place and its fix) escalates; any
   other open finding, and a real bug in code the change doesn't touch, is listed in the pull request and the change
   lands. A re-review reads the fix and checks the earlier findings are settled (high risk: the whole change). Each
   review runs in its own fresh session. Details: `docs/design/landing.md`.
