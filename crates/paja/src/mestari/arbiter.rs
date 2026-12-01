@@ -772,6 +772,7 @@ fn consult(
                 reviewers: None,
                 model: scene.models.chosen("arbiter").map(|c| c.model.clone()),
             },
+            out.as_ref().err().is_some_and(is_tampered),
         );
     }
     let out = match out {

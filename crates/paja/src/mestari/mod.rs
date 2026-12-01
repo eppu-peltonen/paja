@@ -1617,6 +1617,9 @@ fn run_item(
                     reviewers: None,
                     model: models.chosen(role).map(|c| c.model.clone()),
                 },
+                built
+                    .as_ref()
+                    .is_some_and(|b| b.as_ref().err().is_some_and(is_tampered)),
             );
         }
         let built = match built {
@@ -2015,6 +2018,7 @@ fn run_item(
                         reviewers: Some(reviewers as u32),
                         model: models.chosen(role).map(|c| c.model.clone()),
                     },
+                    reviewed.as_ref().err().is_some_and(is_tampered),
                 );
             }
             match reviewed {

@@ -793,12 +793,17 @@ pub(super) fn claude_with(
         },
     )
     .map(|mut out| {
-        // The raw stream is kept beside the result only when a transcript is published; the
-        // result, and all Mestari decides from it, is the same either way.
-        keep_stream(&out.stdout, scratch.0.as_deref());
-        out.stdout = fold_stream(&out.stdout);
-        out
+        // Held until the git guard has passed (below): a session that changed git's
+        // configuration leaves no stream for a transcript, whose publishing runs git.
+        let raw = std::mem::take(&mut out.stdout);
+        out.stdout = fold_stream(&raw);
+        (out, raw)
     });
+    let (output, raw) = match output {
+        Ok((out, raw)) => (Ok(out), Some(raw)),
+        Err(err) => (Err(err), None),
+    };
+    let scratch_path = scratch.0.clone();
     if let Some((step, call)) = &live {
         // The session's own totals once it ended, and its cost, unless it resumed one whose
         // result counts the earlier rounds too.
@@ -831,6 +836,11 @@ pub(super) fn claude_with(
         let _ = std::fs::remove_dir(dir);
     }
     guard.check("the agent")?;
+    // The raw stream is kept beside the result only when a transcript is published; the result,
+    // and all Mestari decides from it, is the same either way.
+    if let Some(raw) = &raw {
+        keep_stream(raw, scratch_path.as_deref());
+    }
     // Code the agent ran could also have swapped the hook's copy during the session.
     let hooked = sbx.is_some() || hooked && hook_copy_intact(&exe);
     if let (Some(sbx), Ok(out)) = (&sbx, &output) {

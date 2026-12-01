@@ -6261,6 +6261,62 @@ fn the_arbiters_session_is_published_with_the_other_steps() {
 }
 
 #[test]
+fn a_session_that_changed_git_configuration_publishes_nothing_and_runs_no_git() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "sessions = full\n");
+    build_prints_a_stream(&f);
+    // The builder plants git configuration, which Mestari's own git must never run.
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        "git config paja.planted yes\n",
+    )
+    .unwrap();
+    // Origin notes any push of `paja-records`.
+    let seen = f.tmp.path().join("records-push-seen");
+    let hook = f
+        .tmp
+        .path()
+        .join("origin.git")
+        .join("hooks")
+        .join("pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\nwhile read old new ref; do case \"$ref\" in *paja-records) : > {}; esac; done\nexit 0\n",
+            slash(&seen)
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (ok, report) = f.run();
+    assert!(!ok, "{report}");
+    assert!(
+        report["error"]
+            .as_str()
+            .unwrap()
+            .contains("git's configuration, hooks or attributes"),
+        "{report}"
+    );
+    assert!(!seen.exists(), "paja-records was pushed after a tamper");
+    assert!(!has_records_branch(&f));
+    let transcripts = events_of(&f, "run.transcript");
+    assert_eq!(transcripts.len(), 1, "{transcripts:?}");
+    assert_eq!(transcripts[0]["data"]["published"], false);
+    assert!(
+        transcripts[0]["data"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("git configuration was changed during the step"),
+        "{transcripts:?}"
+    );
+}
+
+#[test]
 fn a_transcript_origin_refuses_is_not_published_and_the_item_still_lands() {
     let f = Factory::new("true\n", "land");
     f.on_main(".paja/open", "sessions = full\n");

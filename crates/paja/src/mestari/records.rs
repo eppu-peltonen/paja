@@ -21,9 +21,16 @@ pub(super) const RESULT_CAP: usize = 8 * 1024;
 /// The most bytes a transcript holds, its last line saying how much was left out.
 pub(super) const TRANSCRIPT_CAP: usize = 256 * 1024;
 /// Room kept under a cap for the line that says how much was left out.
-const MARKER_ROOM: usize = 128;
+const MARKER_ROOM: usize = 256;
 /// How often a push is tried: the first, and up to three more when the tip moved meanwhile.
 const PUSH_TRIES: usize = 4;
+/// What a step's record says when its session changed git's configuration.
+const TAMPERED_REASON: &str =
+    "the repository's git configuration was changed during the step, so Paja ran no git for it";
+/// What a step's record says when the repository is already locked by the tamper lock.
+const LOCKED_REASON: &str =
+    "the repository is locked because git's configuration was changed during a run, so Paja ran \
+     no git for it";
 /// What `paja hook` prints when it blocks a tool call.
 const BLOCKED: &str = "Blocked by Paja's deny-list";
 /// The end of a private key block's first line. Written in two parts, so this file is not itself
@@ -370,10 +377,28 @@ fn cap(text: &str, max: usize, what: &str) -> String {
         _ => end,
     };
     let left = text.len() - end;
-    format!(
-        "{}\n\n({left} bytes of {what} left out)\n",
-        text[..end].trim_end_matches('\n')
-    )
+    let kept = text[..end].trim_end_matches('\n');
+    // A cut inside a code fence would leave the marker and what follows it as code.
+    let close = open_fence(kept)
+        .map(|fence| format!("\n{fence}"))
+        .unwrap_or_default();
+    format!("{kept}{close}\n\n({left} bytes of {what} left out)\n")
+}
+
+/// The fence that is still open at the end of `text`, if any: a line of three or more backticks
+/// (with an info string) opens one, and a line of at least as many backticks alone closes it.
+/// [`fenced`] uses a fence longer than any run inside, so nothing within is taken for either.
+fn open_fence(text: &str) -> Option<String> {
+    let mut open: Option<usize> = None;
+    for line in text.lines() {
+        let ticks = line.chars().take_while(|c| *c == '`').count();
+        match open {
+            None if ticks >= 3 => open = Some(ticks),
+            Some(n) if ticks >= n && line.trim_end().len() == ticks => open = None,
+            _ => {}
+        }
+    }
+    open.map(|n| "`".repeat(n))
 }
 
 /// One line for a model-given name (a tool's), so it can't break the Markdown around it.
@@ -739,10 +764,24 @@ fn reason_shown(reason: &str, repo: &Path, factory_home: &Path) -> String {
 /// [`take_streams`] kept), and record how it went as `run.transcript`. Never fails: a transcript
 /// that can't be made safe or pushed is recorded as not published, with the reason, and said
 /// on stderr.
-pub(super) fn publish_step(home: &Home, repo: &Path, worktree: &Path, step: &Step) {
+pub(super) fn publish_step(home: &Home, repo: &Path, worktree: &Path, step: &Step, tampered: bool) {
     let kept = take_streams();
     let path = step.path();
+    // A session that changed git's configuration, or a repository already locked for it, gets
+    // no git at all: publishing would run the configuration the agent planted, with Mestari's
+    // credentials (see `ahjo::Tampered`). The step is not published, and the tamper stop that
+    // follows takes over.
+    let locked = if tampered {
+        Some(TAMPERED_REASON.to_string())
+    } else {
+        crate::ahjo::ensure_untampered(home, repo)
+            .err()
+            .map(|_| LOCKED_REASON.to_string())
+    };
     let outcome = (|| -> std::result::Result<String, String> {
+        if let Some(reason) = locked.clone() {
+            return Err(reason);
+        }
         let scratches: Vec<&Path> = kept.iter().filter_map(|k| k.scratch.as_deref()).collect();
         let redaction = Redaction::for_step(home, repo, worktree, &scratches)?;
         let streams: Vec<&[u8]> = kept.iter().map(|k| k.stdout.as_slice()).collect();
@@ -779,7 +818,13 @@ pub(super) fn publish_step(home: &Home, repo: &Path, worktree: &Path, step: &Ste
         }
         Err(reason) => {
             // The reason is shown in the run record: no local path or credential in it either.
-            let reason = reason_shown(&reason, repo, home.root());
+            // For a locked repository it is fixed text: no git runs there, not even to read the
+            // remote's address.
+            let reason = if locked.is_some() {
+                reason
+            } else {
+                reason_shown(&reason, repo, home.root())
+            };
             progress(&format!(
                 "the transcript of {who} was not published: {reason}"
             ));
@@ -1267,6 +1312,29 @@ mod tests {
         );
         assert_eq!(git_in(&repo, &["status", "--porcelain"]), "");
         assert_eq!(git_in(&repo, &["ls-files"]), "f.txt");
+    }
+
+    #[test]
+    fn a_cut_inside_a_code_fence_closes_it_before_the_marker() {
+        let item = item();
+        let line = "0123456789abcdefghijklmnopqrstuvwxyz\n";
+        // One huge tool input, which is not capped on its own: the whole-transcript cap cuts it.
+        let command = line.repeat(TRANSCRIPT_CAP / line.len() + 100);
+        let messages = [call("t-1", "Bash", json!({ "command": command }))];
+        let text = transcript(&stream(&messages), &step(&item), &plain()).unwrap();
+        assert!(text.len() <= TRANSCRIPT_CAP, "{}", text.len());
+        let tail: Vec<&str> = text.trim_end().lines().rev().take(3).collect();
+        assert!(
+            tail[0].ends_with("bytes of the transcript left out)"),
+            "{tail:?}"
+        );
+        assert_eq!(tail[2], "```", "{tail:?}");
+        assert_eq!(open_fence(&text), None);
+        assert_eq!(
+            open_fence("a\n````text\nx\n```\ny"),
+            Some("````".to_string())
+        );
+        assert_eq!(open_fence("```text\nx\n```\n"), None);
     }
 
     #[test]

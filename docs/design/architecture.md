@@ -813,7 +813,14 @@ ref or `FETCH_HEAD`); with no branch yet it has none, which makes the branch orp
 with `--force-with-lease=refs/heads/paja-records:<tip seen>` (empty when there was none), so a commit only ever goes on
 top of the tip Paja saw. When the push is refused because the tip moved (another worker published), the commit is built
 again on the new tip, up to three more times. Paja never deletes or rewrites the branch and pushes no other ref from
-here.
+here. The git runs in the repository's own checkout rather than the environment's worktree: both share one git directory,
+so it is the same configuration and the same access landing uses, and the objects it fetches and writes there are only
+added, which other workers' git never conflicts with.
+
+The tamper lock holds here too. A session whose git guard found changed configuration leaves no stream behind, and a step
+whose result is a tamper error (or whose repository is already locked) runs no git at all for its transcript, not even to
+read origin's address: it records `published: false` with a fixed reason, and the tamper stop takes over. If the cut
+for the size cap lands inside a code fence, the fence is closed before the line that says what was left out.
 
 After each such step Mestari records `run.transcript`: `repo`, `number`, `round`, `role`, `reviewer` and `published`,
 plus `path` and `commit` when it was published, or `reason` when not (redacted as a public comment is, with origin's
