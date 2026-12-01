@@ -335,6 +335,7 @@ fn stage(name: &str, round: Option<u32>, state: &str) -> Stage {
 }
 
 /// The stages of an item's latest run, from its events `mine`, oldest first, and its status.
+#[expect(clippy::too_many_lines, reason = "split: plan, one fn per event")]
 fn stages(mine: &[&Event], status: Status) -> Vec<Stage> {
     let start = mine.iter().rposition(|e| e.kind == EV_STARTED);
     let plan = match mine

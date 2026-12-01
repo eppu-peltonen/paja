@@ -29,7 +29,7 @@ fn has_design_section(body: &str) -> bool {
 
 /// What a reviewer is asked. `checked` is the commit Vasara's checks passed at, which is the
 /// commit the reviewer judges.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for what it is shown")]
 pub(super) fn review_prompt(
     item: &WorkItem,
     base: &str,

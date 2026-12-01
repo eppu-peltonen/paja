@@ -5,6 +5,8 @@
 
 // Tests start programs directly; Desk makes them with `platform::command` (clippy.toml).
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
+// The function budgets (Cargo.toml, clippy.toml) hold Desk's code, not its tests.
+#![cfg_attr(test, allow(clippy::too_many_lines, clippy::cognitive_complexity))]
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

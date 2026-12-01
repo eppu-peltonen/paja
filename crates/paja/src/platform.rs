@@ -791,6 +791,7 @@ pub fn stopped_error() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Interrupted, why)
 }
 
+#[expect(clippy::too_many_lines, reason = "split: spawn, wait loop, collect")]
 fn output_until(
     cmd: &mut Command,
     input: Option<Vec<u8>>,

@@ -346,7 +346,7 @@ pub(crate) fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions>
 /// The data of a step's `run.account`, or None when nothing is published (`sessions = off`, or
 /// no text). The text is redacted as a public comment is, with `worktree` (where the agent ran)
 /// named `<repository>`, and cut at [`QUOTED_CHARS`].
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the step it records")]
 fn account_data(
     factory_home: &Path,
     item: &WorkItem,
@@ -375,7 +375,7 @@ fn account_data(
 }
 
 /// Record a step's own account as `run.account` (see [`account_data`]).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the step it records")]
 fn record_account(
     home: &Home,
     item: &WorkItem,
@@ -515,6 +515,7 @@ impl Models {
     }
 
     /// [`Models::parse`], with errors naming the default branch the file was read from.
+    #[expect(clippy::too_many_lines, reason = "split: one fn per kind of line")]
     pub fn parse_on(text: &str, branch: &str) -> Result<Self> {
         let mut models = Models::default();
         let plain = plain_word;
@@ -918,6 +919,7 @@ pub fn run_once(home: &Home, opts: RunOptions<'_>) -> Result<Pass> {
 }
 
 /// [`run_once`]'s pass, which sets `sandbox` once it has started one.
+#[expect(clippy::too_many_lines, reason = "split: gates, claim, run item")]
 fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<RunReport> {
     // The usage window is the account's: before it resets, nothing is claimed or resumed.
     if let Some((resets_at, why)) =
@@ -1437,6 +1439,8 @@ fn read_config(
     })
 }
 
+#[expect(clippy::too_many_lines, reason = "a named state per round stage")]
+#[expect(clippy::cognitive_complexity, reason = "a named state per round stage")]
 fn run_item(
     home: &Home,
     repo: &Path,
@@ -3116,7 +3120,8 @@ fn program_tools(programs: &[String]) -> Vec<String> {
 /// the question it asked instead of building, if any, and its own account ([`builder_account`]).
 type Built = (StepUsage, StepUsage, Option<String>, Option<String>);
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the round")]
+#[expect(clippy::too_many_lines, reason = "split: prompt, session")]
 fn build(
     home: &Home,
     env: &Env,
@@ -3358,7 +3363,7 @@ fn section_names<'a>(names: &[&'a str], files: &'a [String]) -> Vec<&'a str> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for what it judges")]
 fn review(
     home: &Home,
     env: &Env,
@@ -3579,7 +3584,7 @@ struct Passed {
 /// change the tree or even commit: that is put back and fails them, so nothing lands that they
 /// didn't judge. `fresh` is the index's listing when [`hidden_index_flags`] has just made it
 /// hold only sparse checkout's flags, so it isn't rebuilt twice.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the round judged")]
 fn vasara(
     home: &Home,
     env: &Env,
@@ -3778,7 +3783,7 @@ fn round_data(
 /// noted (`noted`, an empty list when there are none), for a resumed run of that round. A round
 /// every reviewer approved also records `approved` (an [`Approval`]), so a resumed run lands it
 /// without another review.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "a type for the round's outcome")]
 fn record_round_noted(
     home: &Home,
     item: &WorkItem,
