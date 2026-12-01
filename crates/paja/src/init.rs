@@ -106,7 +106,9 @@ pub struct Report {
     pub detected: Detected,
     /// The files the pull request adds or changes, relative to the repository.
     pub files: Vec<String>,
-    /// `workflow` (written), `existing` (the repository has workflows) or `none` (`.paja/ci`).
+    /// How the repository is set up for CI, not what this run wrote (`files` says that; with
+    /// `--force` a file already on the default branch is left out): `workflow` (a workflow that
+    /// runs the checks), `existing` (the repository has workflows) or `none` (`.paja/ci`).
     pub ci: String,
     /// The labels created; one the repository already had is not listed.
     pub labels_created: Vec<String>,
