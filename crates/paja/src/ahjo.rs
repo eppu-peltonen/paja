@@ -101,7 +101,7 @@ pub fn create_by_person(home: &Home, opts: CreateOptions<'_>) -> Result<Env> {
 }
 
 /// Whether `name` has the shape of a name Paja gives its own environments: what
-/// [`crate::jono::env_name_for`] makes (an optional `<repo>-`, six hex digits, then `-triage`,
+/// Jono's `env_name_for` makes (an optional `<repo>-`, six hex digits, then `-triage`,
 /// a spec draft's `-draft`, a survey's `-survey`, `-work-<n>`, a plan's `-plan-<n>` or a talk
 /// with Mestari's `-talk-<n>`), or the `work-<n>` and `plan-<n>` of releases before names
 /// carried the repository.
