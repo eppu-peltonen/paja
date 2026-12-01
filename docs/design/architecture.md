@@ -221,7 +221,7 @@ escalation), `triage.rs` (`paja triage`), `detect.rs` (the `init` agents' sandbo
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
-follow-ups (`follow_ups.rs`), the builder's question and answers (`builder.rs`), where a run is (`live.rs`), the pool
+follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test walks every source file and fails on one that is
 neither on the list nor named as normal risk on purpose.
 
@@ -457,6 +457,13 @@ checkout has an origin remote, which is an error that says what to fetch.
 Then, for at most five rounds:
 
 1. A headless `claude -p` builder implements the issue and commits. It may use only file tools, local git and the programs `.paja/commands` lists (`cargo` by default).
+   Its prompt (`builder.rs`) starts with a design step: before writing, it finds the module that owns what the issue
+   changes and puts the change there, behind that module's interface, with deciding code kept apart from processes,
+   files, network and clock, and no structure the change doesn't need. When the change doesn't fit, it makes room
+   first: commits that reshape the code with behaviour unchanged and the checks passing, then the change, in the same
+   pull request. A project with `.paja/structure` on its default branch is told Vasara checks those rules too. When
+   making room is bigger than the change, the builder asks with `PAJA-QUESTION:` (below), recommending a preparatory
+   issue this one should depend on, since that is a question of scope.
    A fix round (after failed checks, a `changes` verdict or a round with no commits) resumes the builder's own
    session from earlier in the same run with `--resume <session_id>` and sends only the feedback, so it keeps what it
    learned and its earlier turns come from the prompt cache. It runs with the same flags and hook as any session.
@@ -528,6 +535,8 @@ Then, for at most five rounds:
    verdict `structure` and feedback naming each file, its budget and its size on the default branch and now, and
    saying to split it by responsibility (rule 6 of `canon.md`), not to trim lines; and each failed `forbid` rule, its
    fix, its count on the default branch and now, and each added line it matches (path and line number, at most twenty).
+   That feedback, and a review's `changes` feedback whose blockers name a design rule, ends with "Fix the shape, not
+   the symptom: split by responsibility, don't trim lines or move code to hide it."
    A line counts as added when the default branch has no matching line of the same text left over for it, first in
    the same file, then in any file. The check reads git objects only, so no code of the branch runs for it. `paja
    structure [--base <ref>]` and the `structure` MCP tool run the same check on a checkout's HEAD, by the rules on

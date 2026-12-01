@@ -1646,7 +1646,7 @@ fn run_item(
                 earlier.as_ref(),
                 steps,
                 &commands.builder,
-                &checks,
+                &gate,
             )
         });
         if !skip_build && open == Sessions::Full {
@@ -1911,6 +1911,7 @@ fn run_item(
                             prior.blockers
                         ));
                     }
+                    end_with_shape(&mut feedback, verdict == "structure");
                     progress(&format!(
                         "{what} failed; sending the failure back to the builder"
                     ));
@@ -2265,6 +2266,7 @@ fn run_item(
                                  fail. Fix the cause, not the check:\n\n{failure}",
                                 target.branch
                             );
+                            end_with_shape(&mut feedback, verdict == "structure");
                             // The next review reads all of it: the fix comes after a merge.
                             prior = None;
                             progress(&format!(
@@ -2455,6 +2457,7 @@ fn run_item(
                 others.join("\n\n")
             ));
         }
+        end_with_shape(&mut feedback, names_a_design_rule(&blockers));
         // Without named blockers there is nothing to narrow the next review to. The other
         // findings in the change join the fixes it checks; only those outside it are kept or
         // dropped.
@@ -3125,35 +3128,6 @@ fn program_tools(programs: &[String]) -> Vec<String> {
     programs.iter().map(|p| format!("Bash({p} *)")).collect()
 }
 
-/// What the builder is asked. `programs` are the ones `.paja/commands` lets it run.
-fn builder_prompt(item: &WorkItem, programs: &[String], checks: &[String]) -> String {
-    let checks = checks
-        .iter()
-        .map(|c| format!("`{c}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "You are Paja's builder. Implement this GitHub issue in the current checkout, following \
-         CLAUDE.md. Keep the change small and focused on the issue. Run the checks CLAUDE.md lists \
-         (Vasara's checks, every command in `.paja/checks` on the default branch: {checks}), \
-         and commit your work on the current branch (never push, never switch branches). Commit \
-         with `git add -A && git commit -m '<message>'`, the message one single-quoted argument \
-         that ends with `Closes #{number}`. Read and change files with the file tools; Bash is \
-         only for {programs}, and Paja's deny-list hook blocks anything else (no `$(`, \
-         heredocs or redirects). When output is long, pipe it through `tail -n 80` or `grep`. If the \
-         issue leaves a decision only the person can make (what to build or what is out of scope, \
-         not how to build it), don't put the question in code, tests or commits: commit nothing, \
-         and end your final message with a line that starts with `{ASK}` followed by the \
-         question, the options and your recommendation. Paja then asks the person on the \
-         issue.\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
-        number = item.number,
-        programs = programs_prose(programs),
-        title = item.title,
-        body = item.body,
-        answers = answers(item)
-    )
-}
-
 /// What one build step gave: its usage this round, its running totals (for a later resume),
 /// the question it asked instead of building, if any, and its own account ([`builder_account`]).
 type Built = (StepUsage, StepUsage, Option<String>, Option<String>);
@@ -3172,9 +3146,9 @@ fn build(
     carried: Option<&Carried>,
     spent: &mut Vec<StepUsage>,
     programs: &[String],
-    checks: &[String],
+    gate: &Gate,
 ) -> Result<Built> {
-    let mut prompt = builder_prompt(item, programs, checks);
+    let mut prompt = builder_prompt(item, programs, gate.checks, !gate.structure.is_empty());
     let again = format!(
         "This is another round on the same branch (based on {base}). Address this first:\n\n{feedback}\n"
     );
@@ -5297,7 +5271,7 @@ mod tests {
             prompt.contains("Bash limited to local git and `cargo`"),
             "{prompt}"
         );
-        let builder = super::builder_prompt(&item, &cargo, &checks);
+        let builder = super::builder_prompt(&item, &cargo, &checks, true);
         assert!(builder.contains("only for local git and `cargo`"));
         assert!(builder.contains("`cargo fmt --all --check`, `cargo test`"));
         // No review programs: the reviewer is not told to run anything.
@@ -5318,7 +5292,7 @@ mod tests {
             &["npm test".to_string()],
             &npm,
         );
-        let build = super::builder_prompt(&item, &npm, &["npm test".to_string()]);
+        let build = super::builder_prompt(&item, &npm, &["npm test".to_string()], true);
         for text in [&js, &build] {
             assert!(!text.contains("cargo"), "{text}");
             assert!(!text.contains("reviewer for Paja"), "{text}");
@@ -5539,7 +5513,7 @@ mod tests {
             &checks,
             &commands.reviewer,
         );
-        let build = super::builder_prompt(&item, &commands.builder, &checks);
+        let build = super::builder_prompt(&item, &commands.builder, &checks, true);
         for check in &checks {
             assert!(review.contains(&format!("`{check}`")), "{check}: {review}");
             assert!(build.contains(&format!("`{check}`")), "{check}: {build}");

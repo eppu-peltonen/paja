@@ -7181,6 +7181,13 @@ fn a_change_over_its_structure_budget_goes_back_and_lands_once_split() {
         "{feedback}"
     );
     assert!(feedback.contains("by responsibility"), "{feedback}");
+    assert!(
+        feedback.ends_with(
+            "\n\nFix the shape, not the symptom: split by responsibility, don't trim lines or \
+             move code to hide it."
+        ),
+        "{feedback}"
+    );
     // No review is spent on a round the structure check failed; the fix is told what to split.
     assert_eq!(review_prompts(&f).len(), 1, "{stderr}");
     let fix = f
@@ -10024,6 +10031,49 @@ fn the_builder_can_ask_for_a_decision() {
     assert!(
         args.contains("PAJA-QUESTION:"),
         "the builder is told how to ask"
+    );
+}
+
+/// A builder that finds making room bigger than the change asks for a preparatory issue, and
+/// the question escalates as any builder question does.
+#[test]
+fn a_builder_that_needs_a_preparatory_change_asks_for_it() {
+    let f = Factory::new("false\n", "land");
+    let question = "Making room is bigger than the change: `run` must be split first. File a \
+                    preparatory issue to split `run`, or build it here? I recommend the issue.";
+    std::fs::write(
+        f.tmp.path().join("ask.json"),
+        serde_json::json!({
+            "is_error": false,
+            "result": format!("The change doesn't fit.\nPAJA-QUESTION: {question}"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    assert_eq!(report["rounds"], 1, "{report}");
+    assert!(
+        report["question"]
+            .as_str()
+            .unwrap()
+            .contains("File a preparatory issue to split `run`"),
+        "{report}"
+    );
+    assert!(f.gh_log().contains("issue comment 5"), "{}", f.gh_log());
+    let rounds = events_of(&f, "run.round");
+    assert_eq!(rounds[0]["data"]["verdict"], "question", "{rounds:?}");
+    let calls = f.claude_calls();
+    assert!(
+        calls.iter().all(|c| !c.contains("independent reviewer")),
+        "no review ran"
+    );
+    assert!(
+        calls.iter().any(
+            |c| c.contains("make room first") && c.contains("recommending a preparatory issue")
+        ),
+        "the builder is told to make room first"
     );
 }
 
