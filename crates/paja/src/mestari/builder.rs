@@ -77,9 +77,9 @@ pub(super) fn end_with_shape(feedback: &mut String, about_shape: bool) {
 }
 
 /// Whether a review's blockers hold a design blocker. A reviewer names the design rule a
-/// change breaks in free text, so this reads the word.
+/// change breaks in free text, so this reads the phrase the review prompt asks for.
 pub(super) fn names_a_design_rule(blockers: &str) -> bool {
-    blockers.to_lowercase().contains("design")
+    blockers.to_lowercase().contains("design rule")
 }
 
 /// The question the builder asked in its final message, if it asked one.
@@ -243,6 +243,9 @@ mod tests {
             "Design rule 6: `run` is too long; split it."
         ));
         assert!(!names_a_design_rule("The parser drops the last line."));
+        assert!(!names_a_design_rule(
+            "`docs/design/architecture.md` isn't updated for the new step."
+        ));
     }
 
     #[test]

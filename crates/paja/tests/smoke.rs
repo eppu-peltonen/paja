@@ -7204,6 +7204,39 @@ fn a_change_over_its_structure_budget_goes_back_and_lands_once_split() {
     );
 }
 
+/// A `changes` review that names a design rule sends the builder back with the shape line; one
+/// about something else, even a file under `docs/design/`, does not.
+#[test]
+fn a_design_blocker_ends_the_fix_rounds_feedback_with_the_shape_line() {
+    for (comments, shaped) in [
+        (
+            "Design rule 6 broken: run is too long, split it by responsibility.",
+            true,
+        ),
+        (
+            "docs/design/architecture.md is not updated for the new step.",
+            false,
+        ),
+    ] {
+        let f = Factory::new("true\n", "changes");
+        std::fs::write(f.tmp.path().join("review-comments"), comments).unwrap();
+        std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
+        let (report, stderr) = f.run_with_stderr();
+        assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+        let fix = f
+            .claude_calls()
+            .into_iter()
+            .find(|c| c.contains("A reviewer asked for changes") && !c.contains("--json-schema"))
+            .unwrap_or_else(|| panic!("no fix round: {stderr}"));
+        assert!(fix.contains(comments), "{fix}");
+        assert_eq!(
+            fix.contains("Fix the shape, not the symptom"),
+            shaped,
+            "{fix}"
+        );
+    }
+}
+
 /// A builder that switches a lint off where main's `.paja/structure` forbids it is sent back
 /// with the rule's fix and the line it added, and the round that drops the suppression lands.
 #[test]
