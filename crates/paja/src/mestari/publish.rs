@@ -219,7 +219,7 @@ fn failed(home: &Home, repo: &Path, item: &WorkItem, target: Target, err: &anyho
         Target::Issue => "the issue",
     };
     progress(&format!(
-        "couldn't publish #{}'s run record on {place}, so `paja work record {}` has it; the run \
+        "couldn't publish #{}'s run record on {place}, so `paja --json work record {}` has it in `markdown`; the run \
          goes on: {error}",
         item.number, item.number
     ));
@@ -429,8 +429,8 @@ fn fit_split(split: &Split, budget: usize, number: u64) -> String {
     }
     // Even without rounds it is too long (a very long spec): keep its start.
     let note = format!(
-        "\n\n(The record was cut short to fit GitHub's comment limit; `paja work record \
-         {number}` has it all.)\n"
+        "\n\n(The record was cut short to fit GitHub's comment limit; `paja --json \
+         work record {number}` has it all in `markdown`.)\n"
     );
     let text = assemble(split, rounds, None, number);
     let kept: String = text.chars().take(budget - chars(&note)).collect();
@@ -536,7 +536,7 @@ fn cut_note(
         return None;
     }
     let limit = "to fit GitHub's comment limit";
-    let all = format!("`paja work record {number}` has the whole record");
+    let all = format!("`paja --json work record {number}` has the whole record in `markdown`");
     let text = match (gone.is_empty(), partial) {
         (false, None) => {
             let verb = if gone.len() == 1 { "was" } else { "were" };
@@ -735,8 +735,8 @@ mod tests {
         );
         assert!(
             text.contains(
-                "Rounds 1–2 were cut to fit GitHub's comment limit; `paja work record 7` has \
-                 the whole record."
+                "Rounds 1–2 were cut to fit GitHub's comment limit; `paja --json work record 7` has \
+                 the whole record in `markdown`."
             ),
             "{}",
             &text[..2000]
@@ -813,7 +813,7 @@ mod tests {
         );
         assert!(chars(&text) + chars(&marker(7)) < GITHUB_COMMENT_CHARS);
         assert!(
-            text.ends_with("`paja work record 7` has it all.)\n"),
+            text.ends_with("`paja --json work record 7` has it all in `markdown`.)\n"),
             "{text}"
         );
     }

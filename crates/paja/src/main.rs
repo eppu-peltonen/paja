@@ -374,7 +374,8 @@ enum WorkCommand {
     /// One item's run record, from the event log: its spec, plan, every round with its checks,
     /// reviews and spend, arbiter decisions, escalations, failures, reverts and landing, as
     /// Markdown as Paja publishes it on the item's pull request or issue (redacted, cut to fit);
-    /// with --json the fields, the whole local `markdown` and that text as `published`.
+    /// only with --json is the whole, uncut local record there, as `markdown` beside the fields and
+    /// `published`.
     Record {
         number: u64,
         /// Any path inside the repository (default: current directory).
