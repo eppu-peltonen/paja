@@ -2962,7 +2962,7 @@ fn record_step(
 ) -> Result<()> {
     let model = models.and_then(|m| m.chosen(role)).map(|c| c.model.clone());
     // A stream kept from an earlier session is never taken for this step's.
-    let _ = take_stream();
+    let _ = take_streams();
     live_step((role != "arbiter").then(|| LiveStep {
         repo: item.repo.clone(),
         number: item.number,

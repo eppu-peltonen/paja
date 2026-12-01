@@ -774,12 +774,14 @@ Every `text` is redacted as a public comment is (see `landing.md`), with the che
 
 #### Transcripts: `paja-records`
 
-With `sessions = full`, `records.rs` publishes what each agent step of `paja run` did. The agents' own stdout is
+With `sessions = full`, `records.rs` publishes what each agent step of `paja run` did: the builder's, each reviewer's and
+the arbiter's. The agents' own stdout is
 stream-json; `agent::claude_with` folds it into the one result every caller reads, as always, and only while a run
-publishes transcripts does it also keep the raw lines for the step (`keep_streams`, `take_stream`), with the throwaway
-`PAJA_HOME` the agent ran with. Nothing Mestari decides comes from the kept stream.
+publishes transcripts does it also keep the raw lines for the step (`keep_streams`, `take_streams`), every session the step ran
+(a failed resume and the fresh session after it, say) with the throwaway `PAJA_HOME` each ran with. A step of more than one
+session shows each under its own heading, and its header says how many. Nothing Mestari decides comes from the kept stream.
 
-When a build, fix or review step ends (whether it succeeded or not), its stream is rendered as Markdown: a header
+When a build, fix, review or arbiter step ends (whether it succeeded or not), its stream is rendered as Markdown: a header
 (issue, round, role, reviewer, model), the assistant's text messages in order, each tool call (its name and input) with
 its result under it, matched by `tool_use_id`, and the final `result` text (a reviewer's `structured_output` too).
 System and init messages and `rate_limit_event`s are left out. The renderer only reads the stream.
@@ -805,7 +807,7 @@ published, with that reason; never a part of it. Each tool result is cut to 8 Ki
 The transcript is committed as `records/<issue>/<round>-<role>.md` (with `-<n>` for reviewer *n* when the round has two)
 to the orphan branch `paja-records` in the item's own repository. The commit is built with git plumbing in the
 repository the environment comes from: `hash-object`, then `read-tree`, `update-index`, `write-tree` on a temporary index
-of its own and `commit-tree` as Paja, never checked out, so the item's worktree, its branch and the default branch are
+of its own and `commit-tree --no-gpg-sign` as Paja (so a repository's `commit.gpgSign` never stops it), never checked out, so the item's worktree, its branch and the default branch are
 never touched. Its parent is the branch's tip on origin as `ls-remote` reads it (its objects fetched without writing a
 ref or `FETCH_HEAD`); with no branch yet it has none, which makes the branch orphan. It is pushed as landing pushes,
 with `--force-with-lease=refs/heads/paja-records:<tip seen>` (empty when there was none), so a commit only ever goes on

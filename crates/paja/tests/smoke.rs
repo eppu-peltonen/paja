@@ -6227,6 +6227,40 @@ fn sessions_full_publishes_each_steps_redacted_transcript_to_paja_records() {
 }
 
 #[test]
+fn the_arbiters_session_is_published_with_the_other_steps() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/open", "sessions = full\n");
+    // The builder asks; the arbiter's one-line stream is its session.
+    std::fs::write(
+        f.tmp.path().join("ask.json"),
+        serde_json::json!({ "is_error": false, "result": "PAJA-QUESTION: A or B?" }).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        f.tmp.path().join("arbiter.json"),
+        serde_json::json!({"is_error": false, "structured_output": {"verdict": "escalate",
+            "weakens_a_check": false, "reason": "Not the arbiter's to say.",
+            "question": "A or B?"}})
+        .to_string(),
+    )
+    .unwrap();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let roles: Vec<String> = events_of(&f, "run.transcript")
+        .iter()
+        .map(|e| {
+            assert_eq!(e["data"]["published"], true, "{e}");
+            e["data"]["role"].as_str().unwrap().to_string()
+        })
+        .collect();
+    assert_eq!(roles, ["build", "arbiter"], "{roles:?}");
+    let origin = f.tmp.path().join("origin.git");
+    let arbiter = git_out(&origin, &["show", "paja-records:records/5/1-arbiter.md"]);
+    assert!(arbiter.contains("- Role: arbiter"), "{arbiter}");
+    assert!(arbiter.contains("Not the arbiter's to say."), "{arbiter}");
+}
+
+#[test]
 fn a_transcript_origin_refuses_is_not_published_and_the_item_still_lands() {
     let f = Factory::new("true\n", "land");
     f.on_main(".paja/open", "sessions = full\n");

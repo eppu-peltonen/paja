@@ -757,6 +757,23 @@ fn consult(
         true,
         &scene.models.args("arbiter"),
     );
+    // With `sessions = full`, the arbiter's session is published like any other step's, however
+    // it ended.
+    if scene.open == Sessions::Full {
+        records::publish_step(
+            scene.home,
+            scene.repo,
+            &scene.env.path,
+            &records::Step {
+                item: scene.item,
+                round,
+                role: "arbiter",
+                reviewer: None,
+                reviewers: None,
+                model: scene.models.chosen("arbiter").map(|c| c.model.clone()),
+            },
+        );
+    }
     let out = match out {
         Ok(out) => out,
         Err(err) if is_tampered(&err) => return Err(err),

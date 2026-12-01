@@ -61,7 +61,7 @@ impl Step<'_> {
         )
     }
 
-    fn header(&self) -> String {
+    fn header(&self, sessions: usize) -> String {
         let mut out = format!(
             "# Transcript of #{}, round {}: {}\n\n- Issue: #{} ({})\n- Round: {}\n- Role: {}\n",
             self.item.number,
@@ -74,6 +74,11 @@ impl Step<'_> {
         );
         if let Some(n) = self.reviewer {
             out.push_str(&format!("- Reviewer: {n}\n"));
+        }
+        if sessions > 1 {
+            out.push_str(&format!(
+                "- Sessions: {sessions}, each under its own heading, in the order they ran\n"
+            ));
         }
         out.push_str(&format!(
             "- Model: {}\n\nRedacted by Paja: local paths, credential-shaped values and the \
@@ -94,21 +99,21 @@ pub(super) struct Redaction {
 
 impl Redaction {
     /// The places and values to redact from a step that ran in `worktree` of `repo`: the
-    /// factory home, the repository, the worktree, the agent's own throwaway home (`scratch`),
+    /// factory home, the repository, the worktree, the agent's own throwaway home (`scratches`, one per session),
     /// their spellings in the sandbox when one ran the step, the user's home and the values of
     /// Paja's environment, which the agent's comes from. An error when one can't be told.
     pub(super) fn for_step(
         home: &Home,
         repo: &Path,
         worktree: &Path,
-        scratch: Option<&Path>,
+        scratches: &[&Path],
     ) -> std::result::Result<Self, String> {
         let mut paths = vec![
             (home.root().to_path_buf(), "<paja-home>"),
             (repo.to_path_buf(), "<repo>"),
             (worktree.to_path_buf(), "<worktree>"),
         ];
-        if let Some(scratch) = scratch {
+        for scratch in scratches {
             paths.push((scratch.to_path_buf(), "<agent-home>"));
         }
         if crate::sandbox::active().is_some() {
@@ -483,25 +488,51 @@ fn body(messages: &[Value], redaction: &Redaction) -> String {
 
 /// The redacted, capped Markdown transcript of a step's stream, or why it can't be published.
 /// Never a part of one: any failure is the reason alone.
-pub(super) fn transcript(
+#[cfg(test)]
+fn transcript(
     stream: &[u8],
     step: &Step,
     redaction: &Redaction,
 ) -> std::result::Result<String, String> {
-    transcript_with(stream, step, redaction, |text| text)
+    transcript_of(&[stream], step, redaction)
 }
 
-/// [`transcript`], with `tamper` run on the redacted text before the rescan: a test seam.
+/// [`transcript`] of a step that ran one session or more, each under a heading of its own.
+pub(super) fn transcript_of(
+    streams: &[&[u8]],
+    step: &Step,
+    redaction: &Redaction,
+) -> std::result::Result<String, String> {
+    transcript_with(streams, step, redaction, |text| text)
+}
+
+/// [`transcript_of`], with `tamper` run on the redacted text before the rescan: a test seam.
 fn transcript_with(
-    stream: &[u8],
+    streams: &[&[u8]],
     step: &Step,
     redaction: &Redaction,
     tamper: impl FnOnce(String) -> String,
 ) -> std::result::Result<String, String> {
-    let messages = messages(stream)?;
-    let body = redaction.apply(&body(&messages, redaction));
+    if streams.is_empty() {
+        return Err("the step left no session stream to publish".to_string());
+    }
+    let mut body_text = String::new();
+    for (i, stream) in streams.iter().enumerate() {
+        let messages = messages(stream).map_err(|why| {
+            if streams.len() > 1 {
+                format!("session {} of {}: {why}", i + 1, streams.len())
+            } else {
+                why
+            }
+        })?;
+        if streams.len() > 1 {
+            body_text.push_str(&format!("# Session {} of {}\n\n", i + 1, streams.len()));
+        }
+        body_text.push_str(&body(&messages, redaction));
+    }
+    let body = redaction.apply(&body_text);
     let text = cap(
-        &format!("{}{body}", step.header()),
+        &format!("{}{body}", step.header(streams.len())),
         TRANSCRIPT_CAP,
         "the transcript",
     );
@@ -584,7 +615,8 @@ fn commit_on(
             ],
         )?;
         let tree = git_with(repo, &env, &["write-tree"])?;
-        let mut args = vec!["commit-tree", tree.as_str()];
+        // Paja's own commit: never signed, whatever the repository's `commit.gpgSign` says.
+        let mut args = vec!["commit-tree", "--no-gpg-sign", tree.as_str()];
         if let Some(tip) = tip {
             args.extend(["-p", tip]);
         }
@@ -704,16 +736,17 @@ fn reason_shown(reason: &str, repo: &Path, factory_home: &Path) -> String {
 }
 
 /// Publish the transcript of the agent step that just ended in `worktree` of `repo` (the stream
-/// [`take_stream`] kept), and record how it went as `run.transcript`. Never fails: a transcript
+/// [`take_streams`] kept), and record how it went as `run.transcript`. Never fails: a transcript
 /// that can't be made safe or pushed is recorded as not published, with the reason, and said
 /// on stderr.
 pub(super) fn publish_step(home: &Home, repo: &Path, worktree: &Path, step: &Step) {
-    let kept = take_stream();
+    let kept = take_streams();
     let path = step.path();
     let outcome = (|| -> std::result::Result<String, String> {
-        let kept = kept.ok_or_else(|| "the step left no session stream to publish".to_string())?;
-        let redaction = Redaction::for_step(home, repo, worktree, kept.scratch.as_deref())?;
-        let text = transcript(&kept.stdout, step, &redaction)?;
+        let scratches: Vec<&Path> = kept.iter().filter_map(|k| k.scratch.as_deref()).collect();
+        let redaction = Redaction::for_step(home, repo, worktree, &scratches)?;
+        let streams: Vec<&[u8]> = kept.iter().map(|k| k.stdout.as_slice()).collect();
+        let text = transcript_of(&streams, step, &redaction)?;
         let message = format!(
             "Transcript of #{}, round {}: {}\n\n{path}",
             step.item.number, step.round, step.role
@@ -1047,7 +1080,7 @@ mod tests {
         // A credential that survived redaction: nothing of the transcript comes back.
         let token = format!("{}_{}", "ghp", "z9Y8x7W6v5U4t3S2r1Q0p9O8n7M6l5K4j3I2");
         let messages = [said("fine text")];
-        let reason = transcript_with(&stream(&messages), &step(&item), &plain(), |text| {
+        let reason = transcript_with(&[&stream(&messages)], &step(&item), &plain(), |text| {
             format!("{text}\n{token}")
         })
         .unwrap_err();
@@ -1234,6 +1267,63 @@ mod tests {
         );
         assert_eq!(git_in(&repo, &["status", "--porcelain"]), "");
         assert_eq!(git_in(&repo, &["ls-files"]), "f.txt");
+    }
+
+    #[test]
+    fn a_repository_that_signs_commits_does_not_stop_a_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (origin, repo) = origin_and_clone(tmp.path());
+        // Signing is on, with a program that always fails: any attempt to sign would fail.
+        git_in(&repo, &["config", "commit.gpgSign", "true"]);
+        git_in(&repo, &["config", "tag.gpgSign", "true"]);
+        git_in(&repo, &["config", "gpg.program", "false"]);
+        let commit = publish(
+            &repo,
+            &tmp.path().join("scratch"),
+            "records/5/1-build.md",
+            "one\n",
+            "1",
+            &mut || {},
+        )
+        .unwrap();
+        assert_eq!(git_in(&origin, &["rev-parse", RECORDS_REF]), commit);
+        let raw = git_in(&origin, &["cat-file", "-p", &commit]);
+        assert!(!raw.contains("gpgsig"), "{raw}");
+        assert!(raw.contains("author Paja <paja@localhost>"), "{raw}");
+    }
+
+    #[test]
+    fn a_step_with_more_than_one_session_shows_each_under_its_own_heading() {
+        let item = item();
+        let first = stream(&[
+            said("first try"),
+            json!({"type": "result", "result": "one"}),
+        ]);
+        let second = stream(&[
+            said("second try"),
+            json!({"type": "result", "result": "two"}),
+        ]);
+        let text = transcript_of(&[&first, &second], &step(&item), &plain()).unwrap();
+        assert!(text.contains("- Sessions: 2"), "{text}");
+        let at = |part: &str| {
+            text.find(part)
+                .unwrap_or_else(|| panic!("{part:?} in {text}"))
+        };
+        assert!(at("# Session 1 of 2") < at("first try"));
+        assert!(at("first try") < at("## Final result\n\none"));
+        assert!(at("## Final result\n\none") < at("# Session 2 of 2"));
+        assert!(at("# Session 2 of 2") < at("second try"));
+        assert!(at("second try") < at("## Final result\n\ntwo"));
+        // One session has no session headings.
+        let one = transcript_of(&[&first], &step(&item), &plain()).unwrap();
+        assert!(
+            !one.contains("Session") && !one.contains("Sessions:"),
+            "{one}"
+        );
+        // One session that can't be read keeps the whole step unpublished, naming which.
+        let reason = transcript_of(&[&first, b"nope\n"], &step(&item), &plain()).unwrap_err();
+        assert!(reason.contains("session 2 of 2"), "{reason}");
+        assert!(transcript_of(&[], &step(&item), &plain()).is_err());
     }
 
     #[test]
