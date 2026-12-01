@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use super::follow_ups::GITHUB_COMMENT_CHARS;
 use super::{body_file, progress, record, redact_for_comment, run_gh, OpenFile, OPEN_FILE};
 use crate::home::Home;
-use crate::jono::WorkItem;
+use crate::jono::{self, WorkItem};
 
 /// The run record was posted or edited: `{repo, number, target, url}`, `target` `pr` or
 /// `issue`, `url` the comment's.
@@ -94,7 +94,7 @@ fn publish(home: &Home, repo: &Path, item: &WorkItem, pr: Option<&str>) -> Optio
             return Ok(None);
         }
         let record = record::record(home, &item.repo, item.number)?;
-        let pr = pr.map(str::to_string).or(record.landing.pr.clone());
+        let pr = pr.map(str::to_string).or(current_pr(home, item)?);
         let number = match &pr {
             Some(url) => {
                 target = Target::Pr;
@@ -243,6 +243,30 @@ fn mine(comments: &str, marker: &str, login: &str) -> Option<u64> {
             author.as_deref() == Some(login) && head.trim_start().starts_with(marker)
         })
         .map(|(id, ..)| id)
+}
+
+/// The pull request the item's current run opened or reused: the latest `run.step` naming one,
+/// forgotten once that pull request landed or the item was reopened, so a reopened item parked
+/// before its new run opens a pull request goes on its issue, not on the merged one.
+fn current_pr(home: &Home, item: &WorkItem) -> Result<Option<String>> {
+    let events = home.events().read_all()?;
+    Ok(pr_of(jono::item_events(&events, &item.repo, item.number)))
+}
+
+fn pr_of<'a>(events: impl Iterator<Item = &'a crate::events::Event>) -> Option<String> {
+    let mut pr = None;
+    for event in events {
+        match event.kind.as_str() {
+            super::EV_STEP => {
+                if let Some(url) = event.data["pr"].as_str() {
+                    pr = Some(url.to_string());
+                }
+            }
+            super::EV_LANDED | jono::EV_REOPENED => pr = None,
+            _ => {}
+        }
+    }
+    pr
 }
 
 /// The number at the end of a pull request URL (`.../pull/12`).
@@ -595,6 +619,40 @@ mod tests {
         // The other account's comment is still never chosen, even for it under another login.
         assert_eq!(mine(&with_own, &marker, "someone"), None);
         assert_eq!(mine("not json\n", &marker, "paja-bot"), None);
+    }
+
+    #[test]
+    fn a_reopened_items_record_does_not_go_on_the_pull_request_an_earlier_run_merged() {
+        use crate::events::Event;
+        let ev = |seq: u64, kind: &str, data: Value| Event {
+            v: 1,
+            seq,
+            ts_ms: seq,
+            kind: kind.to_string(),
+            data,
+        };
+        let pr = "https://github.com/acme/app/pull/9";
+        let mut events = vec![
+            ev(1, super::super::EV_STARTED, json!({"number": 7})),
+            ev(2, super::super::EV_STEP, json!({"number": 7, "pr": pr})),
+        ];
+        assert_eq!(pr_of(events.iter()).as_deref(), Some(pr));
+        events.push(ev(
+            3,
+            super::super::EV_LANDED,
+            json!({"number": 7, "pr": pr}),
+        ));
+        events.push(ev(4, jono::EV_REOPENED, json!({"number": 7})));
+        events.push(ev(5, super::super::EV_STARTED, json!({"number": 7})));
+        assert_eq!(pr_of(events.iter()), None);
+        // Its new run opens one: that is where the record goes.
+        let new = "https://github.com/acme/app/pull/12";
+        events.push(ev(
+            6,
+            super::super::EV_STEP,
+            json!({"number": 7, "pr": new}),
+        ));
+        assert_eq!(pr_of(events.iter()).as_deref(), Some(new));
     }
 
     #[test]
