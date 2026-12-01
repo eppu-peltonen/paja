@@ -1,0 +1,5 @@
+# The shop's structure rules. Each is a ratchet: what is already so passes while it doesn't get worse.
+file-lines 32 shop/core/shipping.py
+file-lines 60 shop/**
+
+forbid shop/core/** \badapters\b -- add what the core needs to the interface in shop/core/ports.py, implement it in shop/adapters/ and pass it in from shop/app.py

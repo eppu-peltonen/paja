@@ -1,0 +1,6 @@
+[
+  {"sku": "MUG", "name": "Mug", "price": 1200, "weight": 400, "fragile": true},
+  {"sku": "TEE", "name": "T-shirt", "price": 2500, "weight": 200, "fragile": false},
+  {"sku": "LAMP", "name": "Desk lamp", "price": 4900, "weight": 1800, "fragile": true},
+  {"sku": "BOOK", "name": "Notebook", "price": 900, "weight": 300}
+]
