@@ -190,6 +190,17 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
+    /// Vasara's structure check: the checkout's HEAD judged by the size budgets in
+    /// `.paja/structure` on the base. Exits non-zero when a file fails its budget.
+    Structure {
+        /// The ref or commit to read the rules from and compare with (default: the default
+        /// branch as last fetched).
+        #[arg(long)]
+        base: Option<String>,
+        /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
     /// The deny-list hook Mestari runs agents under (Claude Code `PreToolUse`). Reads the
     /// tool call on stdin; exits 2 to block, also on any error, and 0 to allow. Prints no
     /// JSON: Claude Code reads only its exit code and stderr.
@@ -650,6 +661,16 @@ fn run(cli: &Cli) -> Result<()> {
             emit(cli, serde_json::to_value(&kaava)?, || {
                 paja::kaava::describe(&kaava)
             });
+        }
+        Command::Structure { base, repo } => {
+            let path = std::path::absolute(repo)?;
+            let report = paja::structure::report(&home, &path, base.as_deref())?;
+            emit(cli, serde_json::to_value(&report)?, || {
+                paja::structure::describe(&report)
+            });
+            if !report.failed.is_empty() {
+                std::process::exit(1);
+            }
         }
         Command::Env { command } => match command {
             EnvCommand::Create { name, repo, base } => {

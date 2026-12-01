@@ -13,10 +13,11 @@ use crate::home::Home;
 
 /// The files that make up the harness, the ones `paja run` reads from the default branch, in
 /// the order Paja Desk shows them.
-pub const FILES: [&str; 10] = [
+pub const FILES: [&str; 11] = [
     "CLAUDE.md",
     crate::mestari::CHECKS_FILE,
     crate::mestari::HIGH_RISK_FILE,
+    crate::structure::STRUCTURE_FILE,
     crate::mestari::MODELS_FILE,
     crate::hook::COMMANDS_FILE,
     crate::jono::LABELS_FILE,
