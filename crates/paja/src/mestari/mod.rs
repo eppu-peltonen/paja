@@ -343,20 +343,54 @@ pub(crate) fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions>
     )
 }
 
+/// The run of an item, which each of its steps is given: the factory's home, the repository,
+/// the item's environment, the item, its models, how much of each session is published, and
+/// `base`, the default branch's commit the change is judged against. `base` moves during a run
+/// (when the default branch is merged in), so a scene only borrows it: `run_item` makes the
+/// scene again after each move, and the borrow keeps a scene from outliving one.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    home: &'a Home,
+    repo: &'a Path,
+    env: &'a Env,
+    base: &'a str,
+    item: &'a WorkItem,
+    models: &'a Models,
+    /// How much of each agent session is published (`.paja/open`).
+    open: Sessions,
+}
+
+/// A step's own account: what its agent said of its work, and which step of the run it was.
+struct Account<'a> {
+    round: u32,
+    role: &'a str,
+    reviewer: Option<u32>,
+    text: &'a str,
+}
+
+impl<'a> Account<'a> {
+    /// The account of a step no reviewer gave.
+    fn of(round: u32, role: &'a str, text: &'a str) -> Self {
+        Account {
+            round,
+            role,
+            reviewer: None,
+            text,
+        }
+    }
+}
+
 /// The data of a step's `run.account`, or None when nothing is published (`sessions = off`, or
 /// no text). The text is redacted as a public comment is, with `worktree` (where the agent ran)
 /// named `<repository>`, and cut at [`QUOTED_CHARS`].
-#[expect(clippy::too_many_arguments, reason = "a type for the step it records")]
 fn account_data(
     factory_home: &Path,
     item: &WorkItem,
     open: Sessions,
     worktree: &Path,
-    round: u32,
-    role: &str,
-    reviewer: Option<u32>,
-    text: &str,
+    account: &Account,
 ) -> Option<Value> {
+    let text = account.text;
     if open == Sessions::Off || text.trim().is_empty() {
         return None;
     }
@@ -369,33 +403,15 @@ fn account_data(
     };
     // With `full`, whether the step's transcript was published is its own `run.transcript`.
     Some(json!({
-        "repo": item.repo, "number": item.number, "round": round, "role": role,
-        "reviewer": reviewer, "text": text, "cut": cut,
+        "repo": item.repo, "number": item.number, "round": account.round, "role": account.role,
+        "reviewer": account.reviewer, "text": text, "cut": cut,
     }))
 }
 
 /// Record a step's own account as `run.account` (see [`account_data`]).
-#[expect(clippy::too_many_arguments, reason = "a type for the step it records")]
-fn record_account(
-    home: &Home,
-    item: &WorkItem,
-    open: Sessions,
-    worktree: &Path,
-    round: u32,
-    role: &str,
-    reviewer: Option<u32>,
-    text: &str,
-) -> Result<()> {
-    match account_data(
-        home.root(),
-        item,
-        open,
-        worktree,
-        round,
-        role,
-        reviewer,
-        text,
-    ) {
+fn record_account(scene: &Scene, account: &Account) -> Result<()> {
+    let Scene { home, item, .. } = *scene;
+    match account_data(home.root(), item, scene.open, &scene.env.path, account) {
         Some(data) => record(home, EV_ACCOUNT, data),
         None => Ok(()),
     }
@@ -684,6 +700,14 @@ impl Models {
         let chosen = self.chosen(role)?;
         self.fallback.as_deref().filter(|f| *f != chosen.model)
     }
+}
+
+/// What a review judges: `checked`, the commit Vasara's checks passed at, with what earlier
+/// reviews of the change asked for (`prior`, whose fix alone it then reads) and noted outside it.
+struct Reviewing<'a> {
+    checked: &'a str,
+    prior: Option<&'a Prior>,
+    noted: &'a [Finding],
 }
 
 /// What an earlier round's reviewers asked for, so the next review judges only the fix.
@@ -1466,6 +1490,14 @@ fn run_item(
         structure: &structure,
         branch: &target.branch,
     };
+    let to_build = Allowed {
+        programs: &commands.builder,
+        gate: &gate,
+    };
+    let to_review = Allowed {
+        programs: &commands.reviewer,
+        gate: &gate,
+    };
     // What this item's agents spend is recorded as they run.
     let _live = live_scope();
     // With `sessions = full`, each agent step's raw stream is kept for its transcript.
@@ -1584,6 +1616,16 @@ fn run_item(
                 ));
             }
         }
+        // Made again below wherever `base` moves; the borrow keeps the old one from being used.
+        let scene = Scene {
+            home,
+            repo,
+            env: &env,
+            base: &base,
+            item,
+            models: &models,
+            open,
+        };
         let steps = &mut run.steps;
         steps.clear();
         ci_red = false;
@@ -1639,24 +1681,14 @@ fn run_item(
         // An earlier run's session is offered to the first build only.
         let earlier = if skip_build { None } else { carried.take() };
         if !skip_build {
-            record_step(home, item, round, role, Some(&models), None, None)?;
+            record_step(&scene, round, role, None, None)?;
         }
         let built = (!skip_build).then(|| {
-            build(
-                home,
-                &env,
-                item,
-                &base,
-                &feedback,
-                &models,
-                role,
-                round,
-                builder.as_ref(),
-                earlier.as_ref(),
-                steps,
-                &commands.builder,
-                &gate,
-            )
+            let resumable = Resumable {
+                last: builder.as_ref(),
+                carried: earlier.as_ref(),
+            };
+            build(&scene, round, role, &feedback, &resumable, steps, &to_build)
         });
         if !skip_build && open == Sessions::Full {
             records::publish_step(
@@ -1709,15 +1741,6 @@ fn run_item(
                 steps.push(step);
                 if builder_limits > 1 {
                     record_round(home, item, round, "turn_limit", &note, steps)?;
-                    let scene = Scene {
-                        home,
-                        repo,
-                        env: &env,
-                        base: &base,
-                        item,
-                        models: &models,
-                        open,
-                    };
                     return turn_limit_twice(&scene, &note, round);
                 }
                 progress(&format!("{note}; asking it to finish smaller"));
@@ -1743,31 +1766,22 @@ fn run_item(
                     prior: prior.as_ref(),
                     noted: &outside(&follow_ups),
                 };
-                record_round_next(home, item, round, "turn_limit", &note, steps, Some(next))?;
+                record_round_next(&scene, round, "turn_limit", &note, steps, Some(next))?;
                 continue;
             }
         };
-        if let Some((step, raw, asked, account)) = built {
-            builder = Some(raw);
-            steps.push(step);
-            if let Some(account) = account {
-                record_account(home, item, open, &env.path, round, role, None, &account)?;
+        if let Some(built) = built {
+            builder = Some(built.totals);
+            steps.push(built.step);
+            if let Some(text) = &built.account {
+                record_account(&scene, &Account::of(round, role, text))?;
             }
             // A question goes to the person at once: no checks run and no rounds are spent on it.
-            if let Some(asked) = asked {
+            if let Some(asked) = built.question {
                 progress("the builder asked for a decision");
                 record_round(home, item, round, "question", &asked, steps)?;
                 let question =
                     format!("Paja's builder needs a decision before it can go on:\n\n{asked}");
-                let scene = Scene {
-                    home,
-                    repo,
-                    env: &env,
-                    base: &base,
-                    item,
-                    models: &models,
-                    open,
-                };
                 return settle(&scene, &question, "", "", round);
             }
         }
@@ -1806,7 +1820,7 @@ fn run_item(
                 prior: prior.as_ref(),
                 noted: &outside(&follow_ups),
             };
-            record_round_next(home, item, round, "conflict", &feedback, steps, Some(next))?;
+            record_round_next(&scene, round, "conflict", &feedback, steps, Some(next))?;
             continue;
         }
         commit_leftovers(&env, item)?;
@@ -1822,7 +1836,7 @@ fn run_item(
                 prior: prior.as_ref(),
                 noted: &outside(&follow_ups),
             };
-            record_round_next(home, item, round, "no_change", &feedback, steps, Some(next))?;
+            record_round_next(&scene, round, "no_change", &feedback, steps, Some(next))?;
             continue;
         }
         // A round after a review must commit a fix; an empty fix is never reviewed.
@@ -1838,7 +1852,7 @@ fn run_item(
                     prior: Some(prior),
                     noted: &outside(&follow_ups),
                 };
-                record_round_next(home, item, round, "no_change", &feedback, steps, Some(next))?;
+                record_round_next(&scene, round, "no_change", &feedback, steps, Some(next))?;
                 continue;
             }
         }
@@ -1866,10 +1880,19 @@ fn run_item(
                     noted: &outside(&follow_ups),
                 };
                 let detail = files.join(", ");
-                record_round_next(home, item, round, "conflict", &detail, steps, Some(next))?;
+                record_round_next(&scene, round, "conflict", &detail, steps, Some(next))?;
                 continue;
             }
         }
+        let scene = Scene {
+            home,
+            repo,
+            env: &env,
+            base: &base,
+            item,
+            models: &models,
+            open,
+        };
         let checked = git(&env.path, &["rev-parse", "HEAD"])?;
         // The checks passed on this very commit, against this very default branch tip, in the
         // run that stopped, and nothing in the worktree has changed since: not run again.
@@ -1897,10 +1920,10 @@ fn run_item(
                     prior: prior.as_ref(),
                     noted: &outside(&follow_ups),
                 };
-                record_round_next(home, item, round, "index_flags", &hidden, steps, Some(next))?;
+                record_round_next(&scene, round, "index_flags", &hidden, steps, Some(next))?;
                 continue;
             }
-            let judged = vasara(home, &env, item, round, &gate, &base, &checked, Some(fresh))?;
+            let judged = vasara(&scene, round, &gate, &checked, Some(fresh))?;
             let passed = match judged {
                 Judged::Passed(passed) => passed,
                 Judged::Failed { verdict, failure } => {
@@ -1929,19 +1952,11 @@ fn run_item(
                         prior: prior.as_ref(),
                         noted: &outside(&follow_ups),
                     };
-                    record_round_next(home, item, round, verdict, &failure, steps, Some(next))?;
+                    record_round_next(&scene, round, verdict, &failure, steps, Some(next))?;
                     continue;
                 }
             };
-            record_checked(
-                home,
-                item,
-                round,
-                &checked,
-                &base,
-                &passed,
-                approval.is_some(),
-            )?;
+            record_checked(&scene, round, &checked, &passed, approval.is_some())?;
         }
         // --no-renames lists both sides of a rename, so moving a high-risk file keeps it high risk.
         let changed = git(
@@ -2025,30 +2040,13 @@ fn run_item(
             ));
             let role = review_role(risky, i, prior.is_some());
             let reviewer = i as u32 + 1;
-            record_step(
-                home,
-                item,
-                round,
-                role,
-                Some(&models),
-                Some(reviewer),
-                Some(reviewers as u32),
-            )?;
-            let reviewed = review(
-                home,
-                &env,
-                item,
-                &base,
-                &checked,
-                prior.as_ref().filter(|_| !risky),
-                &noted,
-                reviewer,
-                &models,
-                role,
-                retried,
-                &checks,
-                &commands.reviewer,
-            );
+            record_step(&scene, round, role, Some(reviewer), Some(reviewers as u32))?;
+            let reviewing = Reviewing {
+                checked: &checked,
+                prior: prior.as_ref().filter(|_| !risky),
+                noted: &noted,
+            };
+            let reviewed = review(&scene, &reviewing, reviewer, role, retried, &to_review);
             if open == Sessions::Full {
                 records::publish_step(
                     home,
@@ -2068,17 +2066,14 @@ fn run_item(
             match reviewed {
                 Ok((review, used)) => {
                     steps.push(used);
-                    record_reviewed(home, item, round, reviewer, &review.verdict)?;
-                    record_account(
-                        home,
-                        item,
-                        open,
-                        &env.path,
+                    record_reviewed(&scene, round, reviewer, &review.verdict)?;
+                    let account = Account {
                         round,
                         role,
-                        Some(reviewer),
-                        &review_account(&review),
-                    )?;
+                        reviewer: Some(reviewer),
+                        text: &review_account(&review),
+                    };
+                    record_account(&scene, &account)?;
                     reviews.push(review);
                     i += 1;
                 }
@@ -2127,15 +2122,6 @@ fn run_item(
             review_limits += 1;
             if review_limits > 1 {
                 record_round(home, item, round, "turn_limit", &note, steps)?;
-                let scene = Scene {
-                    home,
-                    repo,
-                    env: &env,
-                    base: &base,
-                    item,
-                    models: &models,
-                    open,
-                };
                 return turn_limit_twice(&scene, &note, round);
             }
             progress(&format!(
@@ -2156,7 +2142,7 @@ fn run_item(
                 prior: prior.as_ref(),
                 noted: &outside(&follow_ups),
             };
-            record_round_next(home, item, round, "turn_limit", &note, steps, Some(next))?;
+            record_round_next(&scene, round, "turn_limit", &note, steps, Some(next))?;
             continue;
         }
         // Only the latest review's findings count: an earlier round's may be about code the fix
@@ -2205,8 +2191,7 @@ fn run_item(
                 noted: &outside(&follow_ups),
             };
             record_round_next(
-                home,
-                item,
+                &scene,
                 round,
                 &verdicts.join(","),
                 &summaries(&reviews),
@@ -2222,8 +2207,7 @@ fn run_item(
             // The approved review's findings go in the log too: a run stopped at the turn to
             // land, or in the CI wait, resumes with them and without reviewing again.
             record_round_noted(
-                home,
-                item,
+                &scene,
                 round,
                 &verdicts.join(","),
                 &summaries(&reviews),
@@ -2239,6 +2223,17 @@ fn run_item(
         }
 
         if let Some(esc) = reviews.iter().find(|r| r.verdict == "escalate") {
+            return settle(&scene, &esc.question, "", &summaries(&reviews), round);
+        }
+        if verdicts.iter().all(|v| *v == "land") {
+            // One change lands at a time per repository, each on the latest default branch: a
+            // worker that waited while another landed merges that landing in and is checked again.
+            let landing = land_turn(home, item, round)?;
+            let mut judged = checked.clone();
+            let caught = catch_up(repo, &env, &target.branch)?;
+            if let CatchUp::Merged(tip) = &caught {
+                base = tip.clone();
+            }
             let scene = Scene {
                 home,
                 repo,
@@ -2248,23 +2243,15 @@ fn run_item(
                 models: &models,
                 open,
             };
-            return settle(&scene, &esc.question, "", &summaries(&reviews), round);
-        }
-        if verdicts.iter().all(|v| *v == "land") {
-            // One change lands at a time per repository, each on the latest default branch: a
-            // worker that waited while another landed merges that landing in and is checked again.
-            let landing = land_turn(home, item, round)?;
-            let mut judged = checked.clone();
-            match catch_up(repo, &env, &target.branch)? {
+            match caught {
                 CatchUp::Current(_) => {}
-                CatchUp::Merged(tip) => {
+                CatchUp::Merged(_) => {
                     progress(&format!(
                         "{} moved on while this change waited to land; merged it in, checking again",
                         target.branch
                     ));
-                    base = tip;
                     judged = git(&env.path, &["rev-parse", "HEAD"])?;
-                    let verdict = vasara(home, &env, item, round, &gate, &base, &judged, None)?;
+                    let verdict = vasara(&scene, round, &gate, &judged, None)?;
                     let passed = match verdict {
                         Judged::Passed(passed) => passed,
                         Judged::Failed { verdict, failure } => {
@@ -2286,19 +2273,11 @@ fn run_item(
                                 prior: None,
                                 noted: &outside(&follow_ups),
                             };
-                            record_round_next(
-                                home,
-                                item,
-                                round,
-                                verdict,
-                                &failure,
-                                steps,
-                                Some(next),
-                            )?;
+                            record_round_next(&scene, round, verdict, &failure, steps, Some(next))?;
                             continue;
                         }
                     };
-                    record_checked(home, item, round, &judged, &base, &passed, true)?;
+                    record_checked(&scene, round, &judged, &passed, true)?;
                 }
                 CatchUp::Conflict(files) => {
                     drop(landing);
@@ -2314,7 +2293,7 @@ fn run_item(
                         noted: &outside(&follow_ups),
                     };
                     let detail = files.join(", ");
-                    record_round_next(home, item, round, "conflict", &detail, steps, Some(next))?;
+                    record_round_next(&scene, round, "conflict", &detail, steps, Some(next))?;
                     continue;
                 }
             }
@@ -2322,9 +2301,7 @@ fn run_item(
             // ones still open. No issue is filed; the pull request lists them.
             let left = unsettled(home, repo, &follow_ups);
             let notes: Vec<String> = left.iter().map(|(text, _)| text.clone()).collect();
-            let landed = land(
-                home, repo, &env, item, round, &judged, ci, ci_wait, &target, &notes,
-            );
+            let landed = land(&scene, round, &judged, ci, ci_wait, &target, &notes);
             drop(landing);
             let report = match landed {
                 Ok(Landing::Retry(why)) => {
@@ -2343,7 +2320,7 @@ fn run_item(
                         prior: prior.as_ref(),
                         noted: &outside(&follow_ups),
                     };
-                    record_round_next(home, item, round, "ci_failed", &why, steps, Some(next))?;
+                    record_round_next(&scene, round, "ci_failed", &why, steps, Some(next))?;
                     // At the round limit no round follows and the run escalates: keep what it
                     // would have landed without in the log, after the round is recorded so a
                     // resumed run does not log them twice.
@@ -2362,18 +2339,7 @@ fn run_item(
                 }
                 Ok(Landing::Done(report)) => Ok(report),
                 // A CI or merge problem: the arbiter reads it before the person does.
-                Ok(Landing::Escalate(question)) => {
-                    let scene = Scene {
-                        home,
-                        repo,
-                        env: &env,
-                        base: &base,
-                        item,
-                        models: &models,
-                        open,
-                    };
-                    settle(&scene, &question, &question, "", round)
-                }
+                Ok(Landing::Escalate(question)) => settle(&scene, &question, &question, "", round),
                 Ok(Landing::Ask {
                     question,
                     happened,
@@ -2430,15 +2396,6 @@ fn run_item(
             let said = summaries(&reviews);
             let question =
                 format!("The two reviewers disagree on this high-risk change.\n\n{said}");
-            let scene = Scene {
-                home,
-                repo,
-                env: &env,
-                base: &base,
-                item,
-                models: &models,
-                open,
-            };
             return settle(&scene, &question, &said, "", round);
         }
         // A `changes` verdict without comments still names something: its summary.
@@ -2487,8 +2444,7 @@ fn run_item(
             noted: &outside(&follow_ups),
         };
         record_round_next(
-            home,
-            item,
+            &scene,
             round,
             &verdicts.join(","),
             &summaries(&reviews),
@@ -2984,17 +2940,16 @@ fn carried_session(home: &Home, item: &WorkItem, branch: &str) -> Result<Option<
 }
 
 /// Record that a step of `round` starts, for anyone following the run: an agent step of
-/// `role` (with the model `.paja/models` gives it), or `checks`.
+/// `role`, with the model `.paja/models` gives it.
 fn record_step(
-    home: &Home,
-    item: &WorkItem,
+    scene: &Scene,
     round: u32,
     role: &str,
-    models: Option<&Models>,
     reviewer: Option<u32>,
     reviewers: Option<u32>,
 ) -> Result<()> {
-    let model = models.and_then(|m| m.chosen(role)).map(|c| c.model.clone());
+    let Scene { home, item, .. } = *scene;
+    let model = scene.models.chosen(role).map(|c| c.model.clone());
     // A stream kept from an earlier session is never taken for this step's.
     let _ = take_streams();
     live_step((role != "arbiter").then(|| LiveStep {
@@ -3028,15 +2983,10 @@ fn step_data(
 
 /// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
 /// reviews of the round are still out.
-fn record_reviewed(
-    home: &Home,
-    item: &WorkItem,
-    round: u32,
-    reviewer: u32,
-    verdict: &str,
-) -> Result<()> {
+fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, verdict: &str) -> Result<()> {
+    let item = scene.item;
     record(
-        home,
+        scene.home,
         EV_REVIEWED,
         json!({
             "repo": item.repo, "number": item.number, "round": round,
@@ -3047,14 +2997,15 @@ fn record_reviewed(
 
 /// Record that a builder session is about to start, before it does.
 fn record_step_started(
-    home: &Home,
-    env: &Env,
-    item: &WorkItem,
+    scene: &Scene,
     round: u32,
     role: &str,
     session_id: &str,
     resumed: bool,
 ) -> Result<()> {
+    let Scene {
+        home, env, item, ..
+    } = *scene;
     record(
         home,
         EV_STEP_STARTED,
@@ -3116,27 +3067,60 @@ fn program_tools(programs: &[String]) -> Vec<String> {
     programs.iter().map(|p| format!("Bash({p} *)")).collect()
 }
 
-/// What one build step gave: its usage this round, its running totals (for a later resume),
-/// the question it asked instead of building, if any, and its own account ([`builder_account`]).
-type Built = (StepUsage, StepUsage, Option<String>, Option<String>);
+/// What one build step gave.
+struct Built {
+    /// Its usage this round.
+    step: StepUsage,
+    /// Its session's running totals, for a later resume.
+    totals: StepUsage,
+    /// The question it asked instead of building, if any.
+    question: Option<String>,
+    /// Its own account ([`builder_account`]).
+    account: Option<String>,
+}
 
-#[expect(clippy::too_many_arguments, reason = "a type for the round")]
+impl Built {
+    /// The build that spent `step`, at `totals`, and gave `out`.
+    fn of(step: StepUsage, totals: StepUsage, out: &Value) -> Self {
+        Built {
+            step,
+            totals,
+            question: builder_question(out),
+            account: builder_account(out),
+        }
+    }
+}
+
+/// The builder sessions a build may resume: this run's last one (`last`), for a fix round, or
+/// an earlier run's (`carried`), for the first build.
+struct Resumable<'a> {
+    last: Option<&'a StepUsage>,
+    carried: Option<&'a Carried>,
+}
+
 #[expect(clippy::too_many_lines, reason = "split: prompt, session")]
 fn build(
-    home: &Home,
-    env: &Env,
-    item: &WorkItem,
-    base: &str,
-    feedback: &str,
-    models: &Models,
-    role: &str,
+    scene: &Scene,
     round: u32,
-    resume: Option<&StepUsage>,
-    carried: Option<&Carried>,
+    role: &str,
+    feedback: &str,
+    resumable: &Resumable,
     spent: &mut Vec<StepUsage>,
-    programs: &[String],
-    gate: &Gate,
+    allowed: &Allowed,
 ) -> Result<Built> {
+    let Scene {
+        home,
+        env,
+        base,
+        item,
+        models,
+        ..
+    } = *scene;
+    let Resumable {
+        last: resume,
+        carried,
+    } = *resumable;
+    let (programs, gate) = (allowed.programs, allowed.gate);
     let mut prompt = builder_prompt(item, programs, gate.checks, !gate.structure.is_empty());
     let again = format!(
         "This is another round on the same branch (based on {base}). Address this first:\n\n{feedback}\n"
@@ -3175,8 +3159,15 @@ fn build(
     if let Some((id, resume_prompt, basis)) = attempt {
         let mut args = models.args(role);
         args.extend(["--resume".to_string(), id.to_string()]);
-        record_step_started(home, env, item, round, role, id, true)?;
-        let tried = claude(home, env, base, resume_prompt, &tools, None, false, &args);
+        record_step_started(scene, round, role, id, true)?;
+        let session = Session {
+            prompt: resume_prompt,
+            tools: &tools,
+            schema: None,
+            read_only: false,
+            model_args: &args,
+        };
+        let tried = claude(home, env, base, &session);
         match note_discarded(home, item, id, tried) {
             Ok(out) => {
                 let raw = StepUsage::from_result("build", None, models, role, &out);
@@ -3187,7 +3178,7 @@ fn build(
                         ..raw.clone()
                     },
                 };
-                return Ok((step, raw, builder_question(&out), builder_account(&out)));
+                return Ok(Built::of(step, raw, &out));
             }
             Err(err) => {
                 let Some(ClaudeFailed(_, result)) =
@@ -3232,13 +3223,15 @@ fn build(
     let id = new_session_id();
     let mut args = vec!["--session-id".to_string(), id.clone()];
     args.extend(models.args(role));
-    record_step_started(home, env, item, round, role, &id, false)?;
-    let tried = note_discarded(
-        home,
-        item,
-        &id,
-        claude(home, env, base, &prompt, &tools, None, false, &args),
-    );
+    record_step_started(scene, round, role, &id, false)?;
+    let session = Session {
+        prompt: &prompt,
+        tools: &tools,
+        schema: None,
+        read_only: false,
+        model_args: &args,
+    };
+    let tried = note_discarded(home, item, &id, claude(home, env, base, &session));
     let out = match tried {
         Ok(out) => out,
         Err(err) => {
@@ -3254,12 +3247,7 @@ fn build(
         }
     };
     let raw = StepUsage::from_result("build", None, models, role, &out);
-    Ok((
-        raw.clone(),
-        raw,
-        builder_question(&out),
-        builder_account(&out),
-    ))
+    Ok(Built::of(raw.clone(), raw, &out))
 }
 
 /// The most characters of diff a review prompt carries; the rest is left to the reviewer.
@@ -3363,22 +3351,23 @@ fn section_names<'a>(names: &[&'a str], files: &'a [String]) -> Vec<&'a str> {
         .collect()
 }
 
-#[expect(clippy::too_many_arguments, reason = "a type for what it judges")]
 fn review(
-    home: &Home,
-    env: &Env,
-    item: &WorkItem,
-    base: &str,
-    checked: &str,
-    prior: Option<&Prior>,
-    noted: &[Finding],
+    scene: &Scene,
+    reviewing: &Reviewing,
     reviewer: u32,
-    models: &Models,
     role: &str,
     focused: bool,
-    checks: &[String],
-    programs: &[String],
+    allowed: &Allowed,
 ) -> Result<(Review, StepUsage)> {
+    let Scene {
+        home,
+        env,
+        base,
+        item,
+        models,
+        ..
+    } = *scene;
+    let (checked, prior, programs) = (reviewing.checked, reviewing.prior, allowed.programs);
     // The reviewer judges the commit the checks passed at, and nothing else.
     let head = git(&env.path, &["rev-parse", "HEAD"])?;
     if head != checked {
@@ -3394,7 +3383,7 @@ fn review(
         Some(prior) => format!("{}..HEAD", prior.reviewed),
     };
     let diff = review_diff(&env.path, &range, REVIEW_DIFF_CAP)?;
-    let mut prompt = review_prompt(item, base, &before, prior, noted, &diff, checks, programs);
+    let mut prompt = review_prompt(item, base, reviewing, &diff, allowed.gate.checks, programs);
     if focused {
         prompt.push_str(&format!(
             "\nAn earlier review of this commit stopped at its turn limit of {} before giving a \
@@ -3418,17 +3407,14 @@ fn review(
         "Bash(pwd)",
         "Bash(git show*)",
     ]);
-    let out = claude(
-        home,
-        env,
-        base,
-        &prompt,
-        &tools,
-        Some(&schema),
-        true,
-        &models.args(role),
-    );
-    let out = match out {
+    let session = Session {
+        prompt: &prompt,
+        tools: &tools,
+        schema: Some(&schema),
+        read_only: true,
+        model_args: &models.args(role),
+    };
+    let out = match claude(home, env, base, &session) {
         // No git at all now, not even to reset: a planted filter would run.
         Err(err) if is_tampered(&err) => return Err(err),
         out => out,
@@ -3547,6 +3533,13 @@ fn shown_paths(paths: &[String]) -> String {
     shown
 }
 
+/// What an agent of a round may run besides local git, and is told of: the programs
+/// `.paja/commands` gives its role, and Vasara's gate, which judges what it builds or reads.
+struct Allowed<'a> {
+    programs: &'a [String],
+    gate: &'a Gate<'a>,
+}
+
 /// What Vasara judges a commit by, as the default branch (`branch`) has it.
 struct Gate<'a> {
     checks: &'a [String],
@@ -3584,17 +3577,20 @@ struct Passed {
 /// change the tree or even commit: that is put back and fails them, so nothing lands that they
 /// didn't judge. `fresh` is the index's listing when [`hidden_index_flags`] has just made it
 /// hold only sparse checkout's flags, so it isn't rebuilt twice.
-#[expect(clippy::too_many_arguments, reason = "a type for the round judged")]
 fn vasara(
-    home: &Home,
-    env: &Env,
-    item: &WorkItem,
+    scene: &Scene,
     round: u32,
     gate: &Gate,
-    base: &str,
     checked: &str,
     fresh: Option<String>,
 ) -> Result<Judged> {
+    let Scene {
+        home,
+        env,
+        base,
+        item,
+        ..
+    } = *scene;
     let checks = gate.checks;
     // Files marked assume-unchanged or skip-worktree hide from `git status`. Sparse checkout
     // marks every file outside its cone skip-worktree, so the checks are judged by whether they
@@ -3783,10 +3779,8 @@ fn round_data(
 /// noted (`noted`, an empty list when there are none), for a resumed run of that round. A round
 /// every reviewer approved also records `approved` (an [`Approval`]), so a resumed run lands it
 /// without another review.
-#[expect(clippy::too_many_arguments, reason = "a type for the round's outcome")]
 fn record_round_noted(
-    home: &Home,
-    item: &WorkItem,
+    scene: &Scene,
     round: u32,
     verdict: &str,
     detail: &str,
@@ -3794,27 +3788,26 @@ fn record_round_noted(
     noted: &[Finding],
     approved: Option<Approval>,
 ) -> Result<()> {
-    let mut data = round_data(item, round, verdict, detail, steps);
+    let mut data = round_data(scene.item, round, verdict, detail, steps);
     data["noted"] = json!(noted);
     // Every reviewer approved: the commit, how many approved it, and the findings the change
     // lands with, in it and outside it.
     if let Some(approval) = approved {
         data["approved"] = json!(approval);
     }
-    record(home, EV_ROUND, data)
+    record(scene.home, EV_ROUND, data)
 }
 
 /// A round after which the loop goes on: `next` is what the following round needs.
 fn record_round_next(
-    home: &Home,
-    item: &WorkItem,
+    scene: &Scene,
     round: u32,
     verdict: &str,
     detail: &str,
     steps: &mut Vec<StepUsage>,
     next: Option<Next>,
 ) -> Result<()> {
-    let mut data = round_data(item, round, verdict, detail, steps);
+    let mut data = round_data(scene.item, round, verdict, detail, steps);
     if let Some(next) = next {
         data["next"] = json!({
             "feedback": clip(next.feedback),
@@ -3829,28 +3822,27 @@ fn record_round_next(
             data["next"]["noted"] = json!(next.noted);
         }
     }
-    record(home, EV_ROUND, data)
+    record(scene.home, EV_ROUND, data)
 }
 
-/// Vasara's checks passed on `commit`, with the default branch at `base`: recorded before the
-/// review, so a run that stops in it can go straight to the review again. `landing`: the commit
-/// is Paja's own merge of the default branch into an approved change, checked again before it
-/// lands, so the approval holds for it.
+/// Vasara's checks passed on `commit`, with the default branch at the scene's `base`: recorded
+/// before the review, so a run that stops in it can go straight to the review again. `landing`:
+/// the commit is Paja's own merge of the default branch into an approved change, checked again
+/// before it lands, so the approval holds for it.
 fn record_checked(
-    home: &Home,
-    item: &WorkItem,
+    scene: &Scene,
     round: u32,
     commit: &str,
-    base: &str,
     passed: &Passed,
     landing: bool,
 ) -> Result<()> {
+    let item = scene.item;
     record(
-        home,
+        scene.home,
         EV_CHECKED,
         json!({
             "repo": item.repo, "number": item.number, "round": round,
-            "commit": commit, "base": base, "checks_passed": passed.checks,
+            "commit": commit, "base": scene.base, "checks_passed": passed.checks,
             "structure": passed.structure, "landing": landing,
         }),
     )
@@ -4396,6 +4388,18 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A review of the commit `abc123`, after `prior` when there is one, with `noted` noted.
+    fn judging<'a>(
+        prior: Option<&'a super::Prior>,
+        noted: &'a [super::Finding],
+    ) -> super::Reviewing<'a> {
+        super::Reviewing {
+            checked: "abc123",
+            prior,
+            noted,
+        }
+    }
+
     pub(super) fn repo_with_commit(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
         let path = dir.join(name);
         std::fs::create_dir_all(&path).unwrap();
@@ -4504,24 +4508,16 @@ mod tests {
 
     #[test]
     fn an_account_is_redacted_cut_and_left_out_when_off() {
-        use super::{account_data, Sessions, QUOTED_CHARS};
+        use super::{account_data, Account, Sessions, QUOTED_CHARS};
         let tmp = tempfile::tempdir().unwrap();
         let factory = tmp.path().join("factory");
         let worktree = tmp.path().join("work");
         let item = work_item("o/a", 5);
         let token = format!("{}_{}", "ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
         let text = format!("Built it in {}/src/a.rs with {token}.", worktree.display());
-        let data = account_data(
-            &factory,
-            &item,
-            Sessions::Summary,
-            &worktree,
-            1,
-            "build",
-            None,
-            &text,
-        )
-        .unwrap();
+        let build = |text| Account::of(1, "build", text);
+        let data =
+            account_data(&factory, &item, Sessions::Summary, &worktree, &build(&text)).unwrap();
         let shown = data["text"].as_str().unwrap();
         assert!(shown.contains("<repository>/src/a.rs"), "{shown}");
         assert!(!shown.contains(&token), "{shown}");
@@ -4530,44 +4526,21 @@ mod tests {
         assert_eq!(data["role"], "build");
         assert!(data.get("transcript").is_none());
         let long = "x".repeat(QUOTED_CHARS + 10);
-        let data = account_data(
-            &factory,
-            &item,
-            Sessions::Full,
-            &worktree,
-            2,
-            "review",
-            Some(2),
-            &long,
-        )
-        .unwrap();
+        let review = Account {
+            round: 2,
+            role: "review",
+            reviewer: Some(2),
+            text: &long,
+        };
+        let data = account_data(&factory, &item, Sessions::Full, &worktree, &review).unwrap();
         assert_eq!(data["cut"], true);
         assert_eq!(data["reviewer"], 2);
         // Whether its transcript was published is a `run.transcript` of its own.
         assert!(data.get("transcript").is_none());
         assert!(data["text"].as_str().unwrap().chars().count() <= QUOTED_CHARS + 20);
-        assert!(account_data(
-            &factory,
-            &item,
-            Sessions::Off,
-            &worktree,
-            1,
-            "build",
-            None,
-            "text"
-        )
-        .is_none());
-        assert!(account_data(
-            &factory,
-            &item,
-            Sessions::Summary,
-            &worktree,
-            1,
-            "build",
-            None,
-            " \n"
-        )
-        .is_none());
+        assert!(account_data(&factory, &item, Sessions::Off, &worktree, &build("text")).is_none());
+        let blank = build(" \n");
+        assert!(account_data(&factory, &item, Sessions::Summary, &worktree, &blank).is_none());
     }
 
     #[test]
@@ -5240,16 +5213,8 @@ mod tests {
             .to_vec();
         let cargo = vec!["cargo".to_string()];
         let review_prompt = |item: &_, prior: Option<&super::Prior>| {
-            super::review_prompt(
-                item,
-                "base1",
-                "abc123",
-                prior,
-                &[],
-                "DIFF-TEXT",
-                &checks,
-                &cargo,
-            )
+            let judging = judging(prior, &[]);
+            super::review_prompt(item, "base1", &judging, "DIFF-TEXT", &checks, &cargo)
         };
         let prompt = review_prompt(&item, None);
         assert!(
@@ -5264,7 +5229,7 @@ mod tests {
         assert!(builder.contains("only for local git and `cargo`"));
         assert!(builder.contains("`cargo fmt --all --check`, `cargo test`"));
         // No review programs: the reviewer is not told to run anything.
-        let bare = super::review_prompt(&item, "base1", "abc123", None, &[], "D", &checks, &[]);
+        let bare = super::review_prompt(&item, "base1", &judging(None, &[]), "D", &checks, &[]);
         assert!(!bare.contains("run one named test"), "{bare}");
         assert!(bare.contains("limited to local git"), "{bare}");
         assert!(bare.contains("Read-only git is fine"), "{bare}");
@@ -5274,9 +5239,7 @@ mod tests {
         let js = super::review_prompt(
             &item,
             "base1",
-            "abc123",
-            None,
-            &[],
+            &judging(None, &[]),
             "DIFF-TEXT",
             &["npm test".to_string()],
             &npm,
@@ -5495,9 +5458,7 @@ mod tests {
         let review = super::review_prompt(
             &item,
             "base1",
-            "abc123",
-            None,
-            &[],
+            &judging(None, &[]),
             "D",
             &checks,
             &commands.reviewer,
@@ -5741,13 +5702,13 @@ mod tests {
             kind: FindingKind::Outside,
             text: "The parser drops a line".into(),
         }];
-        let prompt = super::review_prompt(&item, "base1", "abc123", None, &noted, "D", &[], &[]);
+        let prompt = super::review_prompt(&item, "base1", &judging(None, &noted), "D", &[], &[]);
         assert!(
             prompt.contains("noted these findings outside the change")
                 && prompt.contains("The parser drops a line"),
             "{prompt}"
         );
-        let bare = super::review_prompt(&item, "base1", "abc123", None, &[], "D", &[], &[]);
+        let bare = super::review_prompt(&item, "base1", &judging(None, &[]), "D", &[], &[]);
         assert!(!bare.contains("noted these findings"), "{bare}");
     }
 
