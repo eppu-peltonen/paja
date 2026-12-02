@@ -138,7 +138,7 @@ pub(super) fn resume_point(
                 match data.get("next").filter(|n| n.is_object()) {
                     Some(next) => {
                         point.round = round + 1;
-                        point.merge_rounds += u32::from(back_for_a_conflict(data));
+                        point.merge_rounds += u32::from(back_for_a_conflict(event));
                         point.feedback = next["feedback"].as_str().unwrap_or_default().to_string();
                         point.prior = serde_json::from_value(next["prior"].clone()).ok();
                         point.noted =
@@ -210,17 +210,19 @@ pub(super) fn merge_rounds_reached(
         match event.kind.as_str() {
             jono::EV_ANSWERED | jono::EV_REOPENED => count = 0,
             jono::EV_STATUS if event.data["status"] == "queued" => count = 0,
-            EV_ROUND if back_for_a_conflict(&event.data) => count += 1,
+            _ if back_for_a_conflict(event) => count += 1,
             _ => {}
         }
     }
     count
 }
 
-/// Whether a `run.round`'s `data` is a round that went back to the builder for a conflict with
-/// the default branch, which raises the run's round limit.
-fn back_for_a_conflict(data: &serde_json::Value) -> bool {
-    data.get("next").is_some_and(|next| next.is_object())
+/// Whether `event` is a `run.round` that went back to the builder for a conflict with the
+/// default branch, which raises the run's round limit.
+pub(super) fn back_for_a_conflict(event: &crate::events::Event) -> bool {
+    let data = &event.data;
+    event.kind == EV_ROUND
+        && data.get("next").is_some_and(|next| next.is_object())
         && RoundVerdict::read(data) == Some(RoundVerdict::Conflict)
 }
 

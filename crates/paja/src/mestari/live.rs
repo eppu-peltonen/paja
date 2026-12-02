@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::decide::round_limit;
-use super::resume::merge_rounds_reached;
+use super::resume::{back_for_a_conflict, merge_rounds_reached};
 use super::{StepUsage, EV_ROUND, EV_STARTED, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
@@ -137,9 +137,12 @@ pub fn live_of(home: &Home, events: &[Event], item: &WorkItem) -> Result<Option<
 }
 
 /// The round limit of the item's latest runs: what their conflict rounds since the item was
-/// last queued or answered raised it to, also once they landed or escalated.
-fn max_rounds(events: &[Event], item: &WorkItem) -> u32 {
-    round_limit(merge_rounds_reached(events, &item.repo, item.number))
+/// last queued or answered raised it to, also once they landed or escalated, and at least what
+/// the shown run's own (`run`) did, which an answer since doesn't take back.
+fn max_rounds(events: &[Event], item: &WorkItem, run: &[&Event]) -> u32 {
+    let own = run.iter().filter(|e| back_for_a_conflict(e)).count();
+    let own = u32::try_from(own).unwrap_or(u32::MAX);
+    round_limit(merge_rounds_reached(events, &item.repo, item.number).max(own))
 }
 
 /// [`live`] over events already read; `held` says whether a live run holds the item, and
@@ -182,7 +185,7 @@ pub fn from_events(
             .and_then(|e| e.data["env"].as_str())
             .and_then(&env),
         round: 0,
-        max_rounds: max_rounds(events, item),
+        max_rounds: max_rounds(events, item, run),
         step: None,
         steps: Vec::new(),
         rounds: Vec::new(),

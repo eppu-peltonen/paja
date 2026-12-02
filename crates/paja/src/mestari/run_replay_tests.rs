@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use super::resume::resume_point;
+use super::resume::{merge_rounds_reached, resume_point};
 use crate::events::Event;
 use crate::jono::WorkItem;
 use crate::run::RunEvent;
@@ -357,6 +357,17 @@ fn rounds_that_went_back_for_a_conflict_raise_the_round_limit_up_to_its_cap() {
         json!({"repo": REPO, "number": 7, "answer": "go on"}),
     ));
     assert_eq!(resume_point(&events, REPO, 7).merge_rounds, 0);
-    let live = super::live::from_events(&events, &item(7), false, |_| None).unwrap();
-    assert_eq!(live.max_rounds, super::MAX_ROUNDS);
+    // The answered run is still the one shown, with the limit its rounds reached; the next
+    // run starts from five.
+    let mut answered = item(7);
+    answered.status = crate::jono::Status::Queued;
+    let live = super::live::from_events(&events, &answered, false, |_| None).unwrap();
+    assert_eq!(live.max_rounds, super::MAX_ROUNDS + 3);
+    assert!(
+        live.round <= live.max_rounds,
+        "{} of {}",
+        live.round,
+        live.max_rounds
+    );
+    assert_eq!(merge_rounds_reached(&events, REPO, 7), 0);
 }
