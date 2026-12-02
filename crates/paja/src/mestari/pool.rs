@@ -20,33 +20,16 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::land::{turn_kind, EV_LANDING, EV_MERGING};
-use super::plan::{blocked_by, judge_high_risk, overlap, text_basis, Plan, EV_POOL_PLANNED};
+use super::plan::{blocked_by, judge_high_risk, overlap, text_basis, Plan};
+use super::pool_events::{self as ev, Logged, PoolEvent, Stage};
+pub use super::pool_events::{
+    EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_HIGH_RISK, EV_POOL_PLANNING, EV_POOL_STARTED,
+    EV_POOL_STOPPED, EV_POOL_WORKER, EV_POOL_WORKERS,
+};
 use super::{progress, ReviewVerdict, EV_CHANGED, EV_LANDED, EV_ROUND, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
-
-/// A pool started: `{repo, workers, pid}`.
-pub const EV_POOL_STARTED: &str = "pool.started";
-/// The number of workers a repository's pool keeps busy: `{repo, workers}`.
-pub const EV_POOL_WORKERS: &str = "pool.workers";
-/// A worker's item or stage changed: `{repo, worker, number, stage, step}`, with `outcome` once
-/// `stage` is `done`.
-pub const EV_POOL_WORKER: &str = "pool.worker";
-/// A pool stopped: `{repo}`, with `error` when it stopped on one.
-pub const EV_POOL_STOPPED: &str = "pool.stopped";
-/// The pool started planning an item: `{repo, number}`. Its plan follows as `pool.planned`.
-pub const EV_POOL_PLANNING: &str = "pool.planning";
-/// An item was admitted to a worker for the files its plan names:
-/// `{repo, number, worker, paths, source, high_risk}`.
-pub const EV_POOL_ADMITTED: &str = "pool.admitted";
-/// A worker's change touched files outside the ones it was admitted for:
-/// `{repo, number, worker, outside, admitted}`.
-pub const EV_POOL_DRIFT: &str = "pool.drift";
-/// The pool read main's `.paja/high-risk` and it differs from the list it recorded last (or it
-/// is the first read): `{repo, base, paths}`, `base` the commit read. The pool judges plans by
-/// it, and `paja pool status` does the same from the log.
-pub const EV_POOL_HIGH_RISK: &str = "pool.high_risk";
 
 /// The most workers one pool runs.
 pub const MAX_WORKERS: u32 = 32;
@@ -105,7 +88,7 @@ struct Worker {
     /// The last event this worker's stage was read from: at first the `pool.worker` event that
     /// started it, as the item's steps after it are this worker's.
     seen_seq: u64,
-    stage: String,
+    stage: Stage,
     step: Option<String>,
 }
 
@@ -146,16 +129,13 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
     // itself could run on the host after another ran in the sandbox.
     let backend = crate::sandbox::choose()?;
     crate::sandbox::pin(&backend);
-    record(
-        home,
-        EV_POOL_WORKERS,
-        json!({ "repo": name, "workers": opts.workers }),
-    )?;
-    let since = {
-        let lock = home.lock()?;
-        let data = json!({ "repo": name, "workers": opts.workers, "pid": std::process::id() });
-        home.events().append(&lock, EV_POOL_STARTED, data)?.seq
+    record(home, &ev_workers(name.clone(), opts.workers))?;
+    let started = ev::Started {
+        repo: name.clone(),
+        workers: Some(opts.workers),
+        pid: Some(std::process::id()),
     };
+    let since = record(home, &PoolEvent::Started(started))?.seq;
     progress(&format!(
         "pool of {name}: up to {} workers, {} (`paja pool workers <N>` changes it; Ctrl+C \
          stops)",
@@ -189,11 +169,11 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         pool.stop_all();
     }
     pool.end_planners();
-    let stopped = match &outcome {
-        Ok(()) => json!({ "repo": name }),
-        Err(err) => json!({ "repo": name, "error": format!("{err:#}") }),
+    let stopped = ev::Stopped {
+        repo: name.clone(),
+        error: outcome.as_ref().err().map(|err| format!("{err:#}")),
     };
-    record(home, EV_POOL_STOPPED, stopped)?;
+    record(home, &PoolEvent::Stopped(stopped))?;
     progress(&format!("pool of {name} stopped"));
     outcome
 }
@@ -305,7 +285,8 @@ impl Pool<'_> {
             }
             self.follow_stages(&events)?;
             if !stopping {
-                let target = target_workers(&events, self.name).unwrap_or(self.opts.workers);
+                let target =
+                    target_workers(&ev::replay(&events), self.name).unwrap_or(self.opts.workers);
                 let free = (target as usize).saturating_sub(self.workers.len());
                 // The usage window is the account's: until it resets, no worker or planner starts.
                 let pause = pause_why(&events, self.name, crate::events::now_ms());
@@ -466,15 +447,18 @@ impl Pool<'_> {
                 continue;
             };
             let worker = (1..).find(|n| !self.workers.contains_key(n)).unwrap_or(1);
-            let start = record_worker(self.home, self.name, worker, item.number, "starting", None)?;
-            record(
-                self.home,
-                EV_POOL_ADMITTED,
-                json!({
-                    "repo": self.name, "number": item.number, "worker": worker, "paths": plan.paths,
-                    "source": plan.source, "high_risk": plan.high_risk, "error": plan.error,
-                }),
-            )?;
+            let starting = worker_change(self.name, worker, item.number, Stage::Starting, None);
+            let start = record(self.home, &PoolEvent::Worker(starting))?;
+            let admitted = ev::Admitted {
+                repo: self.name.to_string(),
+                number: item.number,
+                worker,
+                paths: plan.paths.clone(),
+                source: plan.source.clone(),
+                high_risk: plan.high_risk,
+                error: plan.error.clone(),
+            };
+            record(self.home, &PoolEvent::Admitted(admitted))?;
             match spawn(self.repo, self.backend, worker, item.number) {
                 Ok((child, stdin, report)) => {
                     progress(&format!("worker {worker}: #{} {}", item.number, item.title));
@@ -488,17 +472,17 @@ impl Pool<'_> {
                             stdin,
                             report,
                             seen_seq: start.seq,
-                            stage: "starting".to_string(),
+                            stage: Stage::Starting,
                             step: None,
                         },
                     );
                     started += 1;
                 }
                 Err(err) => {
-                    let mut done = record_worker_data(self.name, worker, item.number, "done", None);
-                    done["outcome"] = json!("error");
-                    done["error"] = json!(format!("{err:#}"));
-                    record(self.home, EV_POOL_WORKER, done)?;
+                    let mut done = worker_change(self.name, worker, item.number, Stage::Done, None);
+                    done.outcome = Some("error".to_string());
+                    done.error = Some(format!("{err:#}"));
+                    record(self.home, &PoolEvent::Worker(done))?;
                     self.held_back.insert(item.number);
                     self.say_error(&err);
                 }
@@ -519,10 +503,11 @@ impl Pool<'_> {
                 "{said}; check that {} on the default branch is a plain text file",
                 super::HIGH_RISK_FILE
             ));
-        } else if self.high_risk != before {
+        } else if let Some(paths) = self.high_risk.clone().filter(|_| self.high_risk != before) {
             // Recorded, so `paja pool status` judges plans by the same list.
-            let data = json!({ "repo": self.name, "base": self.base, "paths": self.high_risk });
-            if let Err(err) = record(self.home, EV_POOL_HIGH_RISK, data) {
+            let (repo, base) = (self.name.to_string(), self.base.clone());
+            let read = ev::HighRisk { repo, base, paths };
+            if let Err(err) = record(self.home, &PoolEvent::HighRisk(read)) {
                 self.say_error(&err);
             }
         }
@@ -536,25 +521,14 @@ impl Pool<'_> {
             if let std::collections::btree_map::Entry::Vacant(seen) = self.elsewhere.entry(number) {
                 seen.insert(Instant::now());
                 // Recorded, so `paja pool status` says the item is being planned.
-                record(
-                    self.home,
-                    EV_POOL_PLANNING,
-                    json!({ "repo": self.name, "number": number }),
-                )?;
+                record(self.home, &ev_planning(self.name, number))?;
                 progress(&format!(
                     "#{number} is being planned by another `paja pool plan`; using its plan"
                 ));
             }
             return Ok(());
         }
-        let at = {
-            let lock = self.home.lock()?;
-            let data = json!({ "repo": self.name, "number": number });
-            self.home
-                .events()
-                .append(&lock, EV_POOL_PLANNING, data)?
-                .seq
-        };
+        let at = record(self.home, &ev_planning(self.name, number))?.seq;
         progress(&format!("planning which files #{number} touches"));
         match spawn_planner(self.repo, self.backend, number) {
             Ok(child) => {
@@ -596,7 +570,7 @@ impl Pool<'_> {
             basis: None,
             error: Some(error.to_string()),
         };
-        record(self.home, EV_POOL_PLANNED, serde_json::to_value(&failed)?)?;
+        record(self.home, &PoolEvent::Planned(failed.clone()))?;
         Ok(failed)
     }
 
@@ -659,21 +633,21 @@ impl Pool<'_> {
             self.held_back.insert(worker.number);
         }
         if let Some(drift) = drift(&events, self.name, n, &worker) {
-            record(self.home, EV_POOL_DRIFT, drift)?;
+            record(self.home, &PoolEvent::Drift(drift))?;
         }
-        let mut done = record_worker_data(self.name, n, worker.number, "done", None);
-        done["outcome"] = json!(outcome);
+        let mut done = worker_change(self.name, n, worker.number, Stage::Done, None);
         // Why it failed, so `paja pool status` and Paja Desk can say it, not only stderr.
         if outcome == "error" {
-            done["error"] = report["error"].clone();
+            done.error = report["error"].as_str().map(str::to_string);
         }
         // A run that found a usage window used up to its share started nothing and recorded
         // nothing: the pool keeps its hold, so it doesn't admit the item again every tick.
         if outcome == "paused" {
-            done["resets_at"] = report["resets_at"].clone();
-            done["why"] = report["why"].clone();
+            done.resets_at = report["resets_at"].as_u64();
+            done.why = report["why"].as_str().map(str::to_string);
         }
-        record(self.home, EV_POOL_WORKER, done)?;
+        done.outcome = Some(outcome);
+        record(self.home, &PoolEvent::Worker(done))?;
         if let Some(fields) = report.as_object_mut() {
             fields.insert("worker".to_string(), json!(n));
             fields
@@ -890,11 +864,9 @@ fn reap(
     let mut failed = Vec::new();
     for (number, at) in ended {
         let kept = planners.remove(&number);
-        let planned = events.iter().any(|e| {
-            e.seq > at
-                && e.kind == EV_POOL_PLANNED
-                && e.data["repo"] == repo
-                && e.data["number"] == number
+        let planned = events.iter().filter(|e| e.seq > at).any(|e| {
+            matches!(PoolEvent::read(e), Some(PoolEvent::Planned(plan))
+                if plan.repo == repo && plan.number == number)
         });
         if planned {
             continue;
@@ -969,9 +941,10 @@ fn follow_worker(
     for step in steps {
         worker.seen_seq = step.seq;
         let role = step.data["role"].as_str().unwrap_or("unknown").to_string();
-        let stage = stage_of(&role).to_string();
+        let stage = stage_of(&role);
         if worker.stage != stage || worker.step.as_deref() != Some(role.as_str()) {
-            record_worker(home, repo, n, worker.number, &stage, Some(&role))?;
+            let change = worker_change(repo, n, worker.number, stage, Some(&role));
+            record(home, &PoolEvent::Worker(change))?;
             worker.stage = stage;
             worker.step = Some(role);
         }
@@ -1077,25 +1050,20 @@ fn plans_at(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, (u64, Pla
     let mut text: BTreeMap<u64, (&str, &str, u64)> = BTreeMap::new();
     let mut latest: BTreeMap<u64, (u64, Plan)> = BTreeMap::new();
     for e in events {
-        let kind = e.kind.as_str();
-        let planned = kind == EV_POOL_PLANNED;
-        if !planned && kind != jono::EV_CHANGED && kind != jono::EV_IMPORTED {
-            continue;
-        }
-        let belongs = if planned {
-            e.data["repo"] == repo
-        } else {
-            jono::event_repo(e, legacy) == repo
-        };
-        let Some(number) = e.data["number"].as_u64().filter(|_| belongs) else {
-            continue;
-        };
-        if planned {
-            if let Ok(plan) = serde_json::from_value::<Plan>(e.data.clone()) {
-                latest.insert(number, (e.seq, plan));
+        if let Some(PoolEvent::Planned(plan)) = PoolEvent::read(e) {
+            if plan.repo == repo {
+                latest.insert(plan.number, (e.seq, plan));
             }
             continue;
         }
+        let kind = e.kind.as_str();
+        if kind != jono::EV_CHANGED && kind != jono::EV_IMPORTED {
+            continue;
+        }
+        let belongs = jono::event_repo(e, legacy) == repo;
+        let Some(number) = e.data["number"].as_u64().filter(|_| belongs) else {
+            continue;
+        };
         let now = (
             e.data["title"].as_str().unwrap_or_default(),
             e.data["body"].as_str().unwrap_or_default(),
@@ -1122,12 +1090,11 @@ fn plans_at(events: &[Event], repo: &str, since: u64) -> BTreeMap<u64, (u64, Pla
 }
 
 /// The `.paja/high-risk` list a pool of `repo` read last ([`EV_POOL_HIGH_RISK`]), if any.
-fn high_risk_read(events: &[Event], repo: &str) -> Option<Vec<String>> {
-    events
-        .iter()
-        .rev()
-        .find(|e| e.kind == EV_POOL_HIGH_RISK && e.data["repo"] == repo)
-        .and_then(|e| serde_json::from_value(e.data["paths"].clone()).ok())
+fn high_risk_read(pool: &[Logged], repo: &str) -> Option<Vec<String>> {
+    pool.iter().rev().find_map(|e| match &e.event {
+        PoolEvent::HighRisk(read) if read.repo == repo => Some(read.paths.clone()),
+        _ => None,
+    })
 }
 
 /// `.paja/high-risk` as commit `base` (a sync's fetched tip of main) has it. No file is an
@@ -1246,7 +1213,7 @@ fn failed_of(plans: &BTreeMap<u64, (u64, Plan)>, to: u64) -> BTreeSet<u64> {
 
 /// The files worker `n`'s change touched, by its latest `run.changed`, that its plan didn't name:
 /// the `pool.drift` to record, if any. A failed plan named nothing to drift from.
-fn drift(events: &[Event], repo: &str, n: u32, worker: &Worker) -> Option<Value> {
+fn drift(events: &[Event], repo: &str, n: u32, worker: &Worker) -> Option<ev::Drift> {
     if worker.plan.source == "failed" {
         return None;
     }
@@ -1256,17 +1223,19 @@ fn drift(events: &[Event], repo: &str, n: u32, worker: &Worker) -> Option<Value>
             && e.data["repo"] == repo
             && e.data["number"] == worker.number
     })?;
-    let outside: Vec<&str> = changed.data["paths"]
+    let outside: Vec<String> = changed.data["paths"]
         .as_array()?
         .iter()
         .filter_map(Value::as_str)
         .filter(|path| !worker.plan.paths.iter().any(|p| overlap(p, path)))
+        .map(str::to_string)
         .collect();
-    (!outside.is_empty()).then(|| {
-        json!({
-            "repo": repo, "number": worker.number, "worker": n, "outside": outside,
-            "admitted": worker.plan.paths,
-        })
+    (!outside.is_empty()).then(|| ev::Drift {
+        repo: repo.to_string(),
+        number: worker.number,
+        worker: n,
+        outside,
+        admitted: worker.plan.paths.clone(),
     })
 }
 
@@ -1360,13 +1329,13 @@ fn spawn(
 
 /// The stage a run's step belongs to: `build` (building or fixing), `checks`, `review` or
 /// `land` (waiting for CI and merging).
-fn stage_of(role: &str) -> &'static str {
+fn stage_of(role: &str) -> Stage {
     match role {
-        "checks" => "checks",
-        "ci" | "land" => "land",
-        "re-review" => "review",
-        role if role.starts_with("review") => "review",
-        _ => "build",
+        "checks" => Stage::Checks,
+        "ci" | "land" => Stage::Land,
+        "re-review" => Stage::Review,
+        role if role.starts_with("review") => Stage::Review,
+        _ => Stage::Build,
     }
 }
 
@@ -1381,34 +1350,40 @@ fn describe_report(worker: u32, number: u64, report: &Value) -> String {
     }
 }
 
-fn record(home: &Home, kind: &str, data: Value) -> Result<Event> {
+fn record(home: &Home, event: &PoolEvent) -> Result<Event> {
+    let (kind, data) = event.write()?;
     let lock = home.lock()?;
     home.events().append(&lock, kind, data)
 }
 
-fn record_worker_data(
+/// Worker `worker` of `repo` is at `stage` and `step` of item `number`; nothing more until done.
+fn worker_change(
     repo: &str,
     worker: u32,
     number: u64,
-    stage: &str,
+    stage: Stage,
     step: Option<&str>,
-) -> Value {
-    json!({ "repo": repo, "worker": worker, "number": number, "stage": stage, "step": step })
+) -> ev::WorkerChange {
+    ev::WorkerChange {
+        repo: repo.to_string(),
+        worker,
+        number,
+        stage,
+        step: step.map(str::to_string),
+        outcome: None,
+        error: None,
+        resets_at: None,
+        why: None,
+    }
 }
 
-fn record_worker(
-    home: &Home,
-    repo: &str,
-    worker: u32,
-    number: u64,
-    stage: &str,
-    step: Option<&str>,
-) -> Result<Event> {
-    record(
-        home,
-        EV_POOL_WORKER,
-        record_worker_data(repo, worker, number, stage, step),
-    )
+fn ev_workers(repo: String, workers: u32) -> PoolEvent {
+    PoolEvent::Workers(ev::WorkerCount { repo, workers })
+}
+
+fn ev_planning(repo: &str, number: u64) -> PoolEvent {
+    let repo = repo.to_string();
+    PoolEvent::Planning(ev::Planning { repo, number })
 }
 
 /// Whether the latest tamper event for the checkout `key` is a stop, not a person's check.
@@ -1424,13 +1399,11 @@ fn tampered(events: &[Event], key: &str) -> bool {
 }
 
 /// The worker count `repo`'s pool keeps: its latest `pool.workers`, or None when none was set.
-fn target_workers(events: &[Event], repo: &str) -> Option<u32> {
-    events
-        .iter()
-        .rev()
-        .find(|e| e.kind == EV_POOL_WORKERS && e.data["repo"] == repo)
-        .and_then(|e| e.data["workers"].as_u64())
-        .map(|n| n as u32)
+fn target_workers(pool: &[Logged], repo: &str) -> Option<u32> {
+    pool.iter().rev().find_map(|e| match &e.event {
+        PoolEvent::Workers(count) if count.repo == repo => Some(count.workers),
+        _ => None,
+    })
 }
 
 /// What `paja pool workers` reports.
@@ -1454,12 +1427,12 @@ pub fn workers(home: &Home, repo: &str, workers: Option<u32>) -> Result<Workers>
                 "a pool runs 0 to {MAX_WORKERS} workers; 0 lets the busy workers finish and starts none"
             );
         }
-        record(home, EV_POOL_WORKERS, json!({ "repo": repo, "workers": n }))?;
+        record(home, &ev_workers(repo.to_string(), n))?;
     }
-    let events = home.events().read_all()?;
+    let pool = ev::replay(&home.events().read_all()?);
     Ok(Workers {
         repo: repo.to_string(),
-        workers: target_workers(&events, repo),
+        workers: target_workers(&pool, repo),
         running: pool_running(home, repo)?,
     })
 }
@@ -1562,11 +1535,9 @@ fn check_usage_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<su
     let (shares, sandbox) = match ready {
         Ok(ready) => ready,
         Err(err) => {
-            record(
-                home,
-                super::EV_USAGE_CHECKED,
-                json!({ "error": format!("{err:#}") }),
-            )?;
+            let lock = home.lock()?;
+            let data = json!({ "error": format!("{err:#}") });
+            home.events().append(&lock, super::EV_USAGE_CHECKED, data)?;
             return Err(err);
         }
     };
@@ -1584,34 +1555,32 @@ pub fn pause_why(events: &[Event], repo: &str, now_ms: u64) -> Option<(u64, Stri
         return Some(pause);
     }
     let changed = crate::settings::limits_changed_at(events);
-    let last = events.iter().rev().find(|e| {
-        e.kind == EV_POOL_WORKER && e.data["repo"] == repo && e.data["stage"] == "done"
-    })?;
-    if last.data["outcome"] != "paused" {
+    let pool = ev::replay(events);
+    let changes = pool.iter().rev().filter_map(|e| match &e.event {
+        PoolEvent::Worker(change) if change.repo == repo => Some((e.seq, change)),
+        _ => None,
+    });
+    let (at, last) = changes.clone().find(|(_, c)| c.stage == Stage::Done)?;
+    if last.outcome.as_deref() != Some("paused") {
         return None;
     }
     // The worker's run read the settings once it started, so a change since its `starting` event
     // may not be the one it judged by: that change releases the hold too.
-    let started = events
-        .iter()
-        .rev()
-        .filter(|e| e.seq < last.seq)
-        .find(|e| {
-            e.kind == EV_POOL_WORKER
-                && e.data["repo"] == repo
-                && e.data["worker"] == last.data["worker"]
-                && e.data["number"] == last.data["number"]
-                && e.data["stage"] == "starting"
+    let started = changes
+        .filter(|(seq, _)| *seq < at)
+        .find(|(_, c)| {
+            c.worker == last.worker && c.number == last.number && c.stage == Stage::Starting
         })
-        .map_or(last.seq, |e| e.seq);
+        .map_or(at, |(seq, _)| seq);
     // So does a usage check since then that found nothing over its share.
     let cleared = super::usage::cleared_at(events);
     if changed.is_some_and(|seq| seq > started) || cleared.is_some_and(|seq| seq > started) {
         return None;
     }
-    let until = last.data["resets_at"].as_u64().filter(|&ms| ms > now_ms)?;
-    let why = last.data["why"]
-        .as_str()
+    let until = last.resets_at.filter(|&ms| ms > now_ms)?;
+    let why = last
+        .why
+        .as_deref()
         .unwrap_or("a usage window is used up to the share Paja stops at");
     Some((until, why.to_string()))
 }
@@ -1969,37 +1938,38 @@ fn worker_exits(
 ) -> Vec<(u64, WorkerExit)> {
     let mut closed: BTreeSet<u64> = BTreeSet::new();
     let mut exits = Vec::new();
-    for e in events.iter().filter(|e| e.data["repo"] == repo) {
-        let Some(number) = e.data["number"].as_u64() else {
+    for e in events {
+        if let Some(PoolEvent::Worker(done)) = PoolEvent::read(e) {
+            if done.repo != repo || done.stage != Stage::Done {
+                continue;
+            }
+            let number = done.number;
+            let outcome = match done.outcome.as_deref() {
+                Some("landed") => "landed",
+                Some("escalated") => "held",
+                Some("error") => "failed",
+                _ if closed.contains(&number) => "retired",
+                _ => continue,
+            };
+            exits.push((
+                e.seq,
+                WorkerExit {
+                    number,
+                    title: title(number),
+                    outcome: outcome.to_string(),
+                    ts_ms: e.ts_ms,
+                },
+            ));
+            continue;
+        }
+        let Some(number) = e.data["number"].as_u64().filter(|_| e.data["repo"] == repo) else {
             continue;
         };
         match e.kind.as_str() {
-            jono::EV_CLOSED => {
-                closed.insert(number);
-            }
-            jono::EV_REOPENED => {
-                closed.remove(&number);
-            }
-            EV_POOL_WORKER if e.data["stage"] == "done" => {
-                let outcome = match e.data["outcome"].as_str() {
-                    Some("landed") => "landed",
-                    Some("escalated") => "held",
-                    Some("error") => "failed",
-                    _ if closed.contains(&number) => "retired",
-                    _ => continue,
-                };
-                exits.push((
-                    e.seq,
-                    WorkerExit {
-                        number,
-                        title: title(number),
-                        outcome: outcome.to_string(),
-                        ts_ms: e.ts_ms,
-                    },
-                ));
-            }
-            _ => {}
-        }
+            jono::EV_CLOSED => closed.insert(number),
+            jono::EV_REOPENED => closed.remove(&number),
+            _ => continue,
+        };
     }
     exits.reverse();
     exits
@@ -2022,35 +1992,33 @@ pub fn from_events(
     items: &[WorkItem],
     now_ms: u64,
 ) -> PoolStatus {
-    let mine = |e: &&Event| e.data["repo"] == repo;
-    let started = events
-        .iter()
-        .rposition(|e| e.kind == EV_POOL_STARTED && e.data["repo"] == repo);
-    let stopped_after = started.is_some_and(|start| {
-        events[start..]
-            .iter()
-            .filter(mine)
-            .any(|e| e.kind == EV_POOL_STOPPED)
+    let pool = ev::replay(events);
+    let start_seq = pool.iter().rev().find_map(|e| match &e.event {
+        PoolEvent::Started(started) if started.repo == repo => Some(e.seq),
+        _ => None,
     });
+    let started = start_seq.map(|seq| events.partition_point(|e| e.seq < seq));
+    let since_start = |e: &&Logged| start_seq.is_some_and(|seq| e.seq >= seq);
+    let stopped_after = pool
+        .iter()
+        .filter(since_start)
+        .any(|e| matches!(&e.event, PoolEvent::Stopped(stopped) if stopped.repo == repo));
     let running = running && started.is_some() && !stopped_after;
     // Each worker's latest change, and the seq that started its item, since the pool started.
-    let mut workers: BTreeMap<u32, (&Event, u64)> = BTreeMap::new();
-    if let (true, Some(start)) = (running, started) {
-        for event in events[start..]
-            .iter()
-            .filter(mine)
-            .filter(|e| e.kind == EV_POOL_WORKER)
-        {
-            let Some(worker) = event.data["worker"].as_u64() else {
-                continue;
-            };
-            let begun = if event.data["stage"] == "starting" {
-                event.seq
-            } else {
-                workers.get(&(worker as u32)).map_or(event.seq, |(_, s)| *s)
-            };
-            workers.insert(worker as u32, (event, begun));
+    let mut workers: BTreeMap<u32, (&Logged, &ev::WorkerChange, u64)> = BTreeMap::new();
+    for e in pool.iter().filter(since_start).filter(|_| running) {
+        let PoolEvent::Worker(change) = &e.event else {
+            continue;
+        };
+        if change.repo != repo {
+            continue;
         }
+        let begun = if change.stage == Stage::Starting {
+            e.seq
+        } else {
+            workers.get(&change.worker).map_or(e.seq, |(_, _, s)| *s)
+        };
+        workers.insert(change.worker, (e, change, begun));
     }
     let title = |number: u64| {
         items
@@ -2062,9 +2030,9 @@ pub fn from_events(
     type Worker = (WorkerStatus, Option<Plan>, super::LiveSpend);
     let (workers, begun): (Vec<Worker>, Vec<u64>) = workers
         .into_iter()
-        .filter(|(_, (event, _))| event.data["stage"] != "done")
-        .filter_map(|(worker, (event, begun))| {
-            let number = event.data["number"].as_u64()?;
+        .filter(|(_, (_, change, _))| change.stage != Stage::Done)
+        .map(|(worker, (event, change, begun))| {
+            let number = change.number;
             let rounds = || {
                 events.iter().filter(|e| {
                     e.seq > begun
@@ -2088,24 +2056,32 @@ pub fn from_events(
                 + live.cost_usd
                 // An empty sum is -0.0, which JSON shows as such.
                 + 0.0;
-            let admitted = events
+            let admitted = pool
                 .iter()
                 .rev()
                 .take_while(|e| e.seq >= begun)
-                .find(|e| {
-                    e.kind == EV_POOL_ADMITTED
-                        && e.data["repo"] == repo
-                        && e.data["number"] == number
+                .find_map(|e| match &e.event {
+                    PoolEvent::Admitted(admitted)
+                        if admitted.repo == repo && admitted.number == number =>
+                    {
+                        Some((e.ts_ms, admitted.plan()))
+                    }
+                    _ => None,
                 });
-            let plan = admitted.and_then(|e| serde_json::from_value::<Plan>(e.data.clone()).ok());
-            let admitted_ms = admitted
-                .or_else(|| events.iter().find(|e| e.seq == begun))
-                .map_or(event.ts_ms, |e| e.ts_ms);
+            let admitted_ms = admitted.as_ref().map_or_else(
+                || {
+                    pool.iter()
+                        .find(|e| e.seq == begun)
+                        .map_or(event.ts_ms, |e| e.ts_ms)
+                },
+                |(ts_ms, _)| *ts_ms,
+            );
+            let plan = admitted.map(|(_, plan)| plan);
             let mine: Vec<&Event> = events
                 .iter()
                 .filter(|e| e.seq > begun && e.data["repo"] == repo && e.data["number"] == number)
                 .collect();
-            let stage = event.data["stage"].as_str().unwrap_or_default().to_string();
+            let stage = change.stage.as_str().to_string();
             let high_risk = plan.as_ref().is_some_and(|p| p.high_risk);
             let paths = plan.as_ref().map(|p| p.paths.clone()).unwrap_or_default();
             let worker = WorkerStatus {
@@ -2123,12 +2099,12 @@ pub fn from_events(
                 number,
                 title: title(number),
                 stage,
-                step: event.data["step"].as_str().map(str::to_string),
+                step: change.step.clone(),
                 since_ms: event.ts_ms,
                 spent_usd,
                 paths,
             };
-            Some(((worker, plan, live), begun))
+            ((worker, plan, live), begun)
         })
         .unzip();
     // The busy workers' rounds under way, which the pool's figures count too.
@@ -2144,7 +2120,7 @@ pub fn from_events(
         .into_iter()
         .map(|(worker, plan, _)| (worker, plan))
         .unzip();
-    let since = started.map_or(u64::MAX, |start| events[start].seq);
+    let since = start_seq.unwrap_or(u64::MAX);
     // As a pool admits them: each worker with the files its checked rounds have touched.
     let worker_plans = workers_now(
         events,
@@ -2165,35 +2141,35 @@ pub fn from_events(
     let worker_plans: Vec<&Plan> = worker_plans.values().collect();
     let mut plans = current_plans(events, repo, since);
     // Judged by main's `.paja/high-risk` as the pool last read it.
-    if let Some(high_risk) = &high_risk_read(events, repo) {
+    if let Some(high_risk) = &high_risk_read(&pool, repo) {
         judge_again(&mut plans, high_risk);
     }
     let plans = waiting_now(events, repo, &plans);
-    let planning = |number: u64| {
-        events
-            .iter()
+    // The item's latest event since the pool started of the kinds `of` picks.
+    let latest = |of: fn(&PoolEvent) -> bool, number: u64| {
+        pool.iter()
             .rev()
             .take_while(|e| e.seq > since)
-            .find(|e| {
-                matches!(e.kind.as_str(), EV_POOL_PLANNING | EV_POOL_PLANNED)
-                    && e.data["repo"] == repo
-                    && e.data["number"] == number
-            })
-            .is_some_and(|e| e.kind == EV_POOL_PLANNING)
+            .map(|e| &e.event)
+            .find(|e| of(e) && e.item() == Some((repo, number)))
+    };
+    let planning = |number: u64| {
+        let plan = |e: &PoolEvent| matches!(e, PoolEvent::Planning(_) | PoolEvent::Planned(_));
+        matches!(latest(plan, number), Some(PoolEvent::Planning(_)))
     };
     // The item's latest worker since the pool started ended on an error: it waits for the next
     // timed sync, as `--every` waits after a failed pass.
     // `Some(error)` when it did, the error `None` in logs of older releases.
     let errored = |number: u64| {
-        events
-            .iter()
-            .rev()
-            .take_while(|e| e.seq > since)
-            .find(|e| {
-                e.kind == EV_POOL_WORKER && e.data["repo"] == repo && e.data["number"] == number
-            })
-            .filter(|e| e.data["stage"] == "done" && e.data["outcome"] == "error")
-            .map(|e| e.data["error"].as_str().map(str::to_string))
+        let change = |e: &PoolEvent| matches!(e, PoolEvent::Worker(_));
+        match latest(change, number) {
+            Some(PoolEvent::Worker(done))
+                if done.stage == Stage::Done && done.outcome.as_deref() == Some("error") =>
+            {
+                Some(done.error.clone())
+            }
+            _ => None,
+        }
     };
     let admitted: Vec<u64> = workers.iter().map(|worker| worker.number).collect();
     let paused = pause_why(events, repo, now_ms).map(|(until_ms, why)| PoolPause { until_ms, why });
@@ -2332,7 +2308,7 @@ pub fn from_events(
     PoolStatus {
         repo: repo.to_string(),
         state: if running { "running" } else { "stopped" }.to_string(),
-        target: target_workers(events, repo).unwrap_or(1),
+        target: target_workers(&pool, repo).unwrap_or(1),
         busy: workers.len(),
         admitted,
         workers,
@@ -2462,9 +2438,32 @@ pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
 }
 
 #[cfg(test)]
+mod replay_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mestari::plan::EV_POOL_PLANNED;
     use std::process::Command;
+
+    /// Record an event as given, so a test can write any payload, old shapes included. Only the
+    /// planner tests, which run where `true` and `sleep` are programs, use it.
+    #[cfg(unix)]
+    fn record(home: &Home, kind: &str, data: Value) -> Result<Event> {
+        let lock = home.lock()?;
+        home.events().append(&lock, kind, data)
+    }
+
+    /// A `pool.worker` payload as the pool writes it.
+    fn record_worker_data(
+        repo: &str,
+        worker: u32,
+        number: u64,
+        stage: &str,
+        step: Option<&str>,
+    ) -> Value {
+        json!({ "repo": repo, "worker": worker, "number": number, "stage": stage, "step": step })
+    }
 
     #[test]
     fn a_busy_pool_plans_ahead_the_items_a_freed_worker_would_take_next() {
@@ -3815,7 +3814,7 @@ mod tests {
             ("ci", "land"),
             ("land", "land"),
         ] {
-            assert_eq!(stage_of(role), stage, "{role}");
+            assert_eq!(stage_of(role).as_str(), stage, "{role}");
         }
     }
 }

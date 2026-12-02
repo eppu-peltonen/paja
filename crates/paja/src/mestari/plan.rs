@@ -4,32 +4,11 @@
 
 use super::*;
 
-/// A plan of an item: `{repo, number, paths, source, high_risk, basis?, error?}`. `source` is
-/// `spec` (its `Touches:` line), `plan` (the planning agent) or `failed`, which the pool treats
-/// as touching everything.
-pub const EV_POOL_PLANNED: &str = "pool.planned";
+use super::pool_events::PoolEvent;
+pub use super::pool_events::{Plan, EV_POOL_PLANNED};
 
 /// The most paths a plan keeps: one that names more is as good as "everything".
 const MAX_PATHS: usize = 50;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct Plan {
-    pub repo: String,
-    pub number: u64,
-    /// Repository-relative paths, `/`-separated; a path ending in `/` is a directory.
-    pub paths: Vec<String>,
-    pub source: String,
-    /// Whether any path is under `.paja/high-risk`, as main had it when the plan was made; a pool
-    /// judges it again by the list main has now.
-    pub high_risk: bool,
-    /// What the plan was made from: [`text_basis`] of the item's title and text as the plan read
-    /// them, so a pool can tell a plan of the item as it is now from one of older text. Absent
-    /// from a plan that failed before it read the item, and from plans older releases recorded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub basis: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
 
 /// A short, stable fingerprint of an item's title and text (64-bit FNV-1a, in hex): the same
 /// in every release and on every platform, so a plan's `basis` can be compared with the item
@@ -246,15 +225,16 @@ pub fn plan(home: &Home, repo: &Path, number: u64) -> Result<Plan> {
             };
             // A tampered repository gets no more git or gh, and no event that could hide it.
             if !is_tampered(&err) && crate::platform::interrupts() < 2 {
-                let _ = record(home, EV_POOL_PLANNED, serde_json::to_value(&failed)?);
+                let (kind, data) = PoolEvent::Planned(failed).write()?;
+                let _ = record(home, kind, data);
             }
             return Err(err);
         }
     };
     // The planning agent's own account goes with its plan, under the same lock.
+    let (kind, data) = PoolEvent::Planned(plan.clone()).write()?;
     let lock = home.lock()?;
-    home.events()
-        .append(&lock, EV_POOL_PLANNED, serde_json::to_value(&plan)?)?;
+    home.events().append(&lock, kind, data)?;
     if let Some(account) = account {
         home.events().append(&lock, EV_ACCOUNT, account)?;
     }
