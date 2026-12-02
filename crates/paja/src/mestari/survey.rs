@@ -31,6 +31,9 @@ use crate::structure::{self, Finding as StructureFinding, Standing};
 /// found and what it spent; no state is derived from it.
 pub const EV_SURVEYED: &str = "survey.ran";
 
+mod due;
+pub(super) use due::survey_if_due;
+
 /// The `.paja/models` role the agent runs on, and the name of its checkout.
 const ROLE: &str = "survey";
 /// The most findings a survey returns: three can be read and decided; thirty are ignored.
@@ -103,6 +106,12 @@ pub fn survey(home: &Home, repo: &Path) -> Result<Survey> {
     let Some(_lock) = home.try_survey_lock(&name)? else {
         bail!("a survey of {name} is already running; wait for it to finish, then survey again");
     };
+    survey_holding(home, &repo, name)
+}
+
+/// [`survey`] of `repo`, named `name`, holding its survey lock.
+fn survey_holding(home: &Home, repo: &Path, name: String) -> Result<Survey> {
+    let repo = repo.to_path_buf();
     let settings = repo_settings(home, &repo)?;
     let branch = settings.branch.as_str();
     let base = fetch_tip(&repo, branch).with_context(|| {

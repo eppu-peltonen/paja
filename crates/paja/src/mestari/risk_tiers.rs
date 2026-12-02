@@ -36,6 +36,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "jono/queue.rs",
         "jono/queue/tests.rs",
         "jono/replay_tests.rs",
+        // `.paja/queue`'s rules, read from the default branch; the queue's order is `jono.rs`'s.
+        "jono/rules.rs",
         "kaava.rs",
         "mcp.rs",
         "mcp/args.rs",
@@ -43,6 +45,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/board.rs",
         "mestari/builder.rs",
         "mestari/follow_ups.rs",
+        // Which of triage and the survey an idle pass runs; each runs in its own module.
+        "mestari/idle.rs",
         "mestari/live.rs",
         "mestari/pool.rs",
         // The `pool.*` events' types, read and written as `pool.rs` and `plan.rs` did by key; the
@@ -62,6 +66,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/ready/vasara.rs",
         // Reads the log only, as `live.rs` does, and starts no process.
         "mestari/record.rs",
+        // When an idle pass surveys, read from the log and `.paja/queue`; the survey's agent,
+        // sandbox and checkout are `survey.rs`'s.
+        "mestari/survey/due.rs",
         "mestari/usage.rs",
         "posti.rs",
         "run/verdict.rs",
