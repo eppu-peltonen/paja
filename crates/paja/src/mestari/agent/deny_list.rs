@@ -83,17 +83,28 @@ pub(in crate::mestari) fn hook_settings(
 }
 
 /// For `paja run --check`: the deny-list hook a builder would run under passes its self-test in
-/// `root`. Changes nothing but the hook's binary copy in the home, as a run does.
-pub(in crate::mestari) fn check_hook(home: &Home, root: &Path) -> Result<()> {
-    let none = Allowed {
+/// `root`, with the default branch's protected names; returns what it proved. Changes nothing
+/// but the hook's binary copy in the home, as a run does.
+pub(in crate::mestari) fn check_hook(home: &Home, root: &Path) -> Result<String> {
+    // Where the list can't be read (no repository, a malformed file) the Rust names stand in,
+    // so the hook itself is still tried; the `protected` check reports what is wrong with it.
+    let protected = crate::ahjo::untampered(home, root)
+        .and_then(|ok| crate::ahjo::show_on_default_branch(&ok, crate::hook::PROTECTED_FILE))
+        .and_then(|text| crate::hook::parse_protected(text.as_deref()))
+        .or_else(|_| crate::hook::parse_protected(None))?;
+    let allowed = Allowed {
         programs: &[],
-        protected: &[],
+        protected: &protected,
     };
-    let (_, stamp, _) = hook_settings(root, home, false, &none)?;
+    let (_, stamp, _) = hook_settings(root, home, false, &allowed)?;
     if let Some(dir) = stamp.parent() {
         let _ = std::fs::remove_dir(dir);
     }
-    Ok(())
+    let write = protected
+        .first()
+        .map(|name| format!("; refuses a write to `{name}`"))
+        .unwrap_or_default();
+    Ok(format!("blocks `git push` and allows `git status`{write}"))
 }
 
 /// The shell command Claude Code runs for every tool call. It only blocks on exit 2, so a

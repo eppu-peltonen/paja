@@ -3711,6 +3711,68 @@ fn run_check_reads_a_default_branch_that_is_not_main() {
     assert!(structure["fix"].is_null(), "{report}");
 }
 
+/// `paja run --check` judges main's `.paja/protected`: fine without it, a warning that names
+/// each entry `.paja/high-risk` doesn't cover, and a failure when it can't be parsed. The hook
+/// check tries a write to the list's first name.
+#[test]
+fn run_check_reports_protected_names_that_are_not_high_risk() {
+    let f = Factory::new("true\n", "land");
+    let check = |name: &str| {
+        let output = paja_command()
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .env("PAJA_GH", &f.gh)
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let found = checks.iter().find(|c| c["name"] == name);
+        found.unwrap_or_else(|| panic!("{report}")).clone()
+    };
+
+    let missing = check("protected");
+    assert_eq!(missing["part"], "Vasara", "{missing}");
+    assert_eq!(missing["status"], "ok", "{missing}");
+
+    // Covered as an exact entry and by a single-name prefix; `ruff.toml` is not covered.
+    f.on_main(".paja/high-risk", ".eslintrc.json\nrust-toolchain\n");
+    f.on_main(
+        ".paja/protected",
+        ".eslintrc.json\nrust-toolchain.toml\nruff.toml\n",
+    );
+    let warned = check("protected");
+    assert_eq!(warned["status"], "warning", "{warned}");
+    let detail = warned["detail"].as_str().unwrap();
+    assert!(detail.contains("names ruff.toml, which"), "{warned}");
+    let hook = check("deny-list hook");
+    assert_eq!(hook["status"], "ok", "{hook}");
+    let proved = hook["detail"].as_str().unwrap();
+    assert!(
+        proved.contains("refuses a write to `.eslintrc.json`"),
+        "{hook}"
+    );
+
+    f.on_main(
+        ".paja/high-risk",
+        ".eslintrc.json\nrust-toolchain\nruff.toml\n",
+    );
+    let covered = check("protected");
+    assert_eq!(covered["status"], "ok", "{covered}");
+    assert!(covered["fix"].is_null(), "{covered}");
+
+    f.on_main(".paja/protected", "a/b\n");
+    let broken = check("protected");
+    assert_eq!(broken["status"], "failed", "{broken}");
+    assert!(
+        broken["fix"].as_str().unwrap().contains(".paja/protected"),
+        "{broken}"
+    );
+}
+
 #[test]
 fn run_check_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();

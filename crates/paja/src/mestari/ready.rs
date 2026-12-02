@@ -274,7 +274,7 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     }
     // The hook and the home folder.
     match super::agent::check_hook(home, repo) {
-        Ok(()) => checks.push(ok(HOOK, "blocks `git push` and allows `git status`")),
+        Ok(proved) => checks.push(ok(HOOK, proved)),
         Err(err) => checks.push(failed(
             HOOK,
             format!("{err:#}"),
