@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use super::{merge_method, open_and_check, Description, Landing, Pushed};
 use crate::forge::fake::{FakeForge, REPO};
-use crate::forge::{Checks, MergeMethod, RepoSettings};
+use crate::forge::{Checks, MergeMethod, RepoSettings, Unmergeable};
 use crate::home::Home;
 use crate::jono::WorkItem;
 use crate::mestari::decide::{decide, Happened, Landed, RunState, Then};
@@ -189,4 +189,80 @@ fn with_no_ci_no_check_is_waited_for_and_the_description_says_so() {
         "{}",
         pull.body
     );
+}
+
+/// [`merge`] of pull request #1 on `forge` with `ci`.
+fn merge_on(forge: &FakeForge, ci: CiMode) -> anyhow::Result<Landing> {
+    let (_dir, home) = home();
+    let item: WorkItem = crate::mestari::tests::work_item(REPO, 5);
+    let publish = |_: &str| None;
+    let on = Pushed {
+        home: &home,
+        repo: home.root(),
+        item: &item,
+        forge,
+        branch: BRANCH,
+        target: "main",
+        judged: "head1",
+        rounds: 1,
+        publish: &publish,
+    };
+    let pr = forge.put_pull(BRANCH, "");
+    super::merge(&on, &pr, MergeMethod::Squash, ci)
+}
+
+#[test]
+fn a_merge_github_refuses_asks_the_person_and_a_moved_branch_offers_to_try_again() {
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().unmergeable = Some(Unmergeable::Refused("Allow squash merging.".into()));
+    let Ok(Landing::Ask {
+        question, option, ..
+    }) = merge_on(&forge, CiMode::Required)
+    else {
+        panic!("expected a question");
+    };
+    assert!(question.contains("GitHub refused to merge"), "{question}");
+    assert!(question.contains("Allow squash merging."), "{question}");
+    assert!(option.is_none());
+
+    forge.0.borrow_mut().unmergeable = Some(Unmergeable::Conflict);
+    let Ok(Landing::Ask {
+        question, option, ..
+    }) = merge_on(&forge, CiMode::Required)
+    else {
+        panic!("expected a question");
+    };
+    assert!(question.contains("no longer merges"), "{question}");
+    assert!(option.unwrap().starts_with("Try again"));
+}
+
+#[test]
+fn required_status_checks_name_the_ci_file_only_when_it_says_none() {
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().unmergeable = Some(Unmergeable::ChecksRequired);
+    let err = merge_on(&forge, CiMode::None).err().unwrap();
+    let text = format!("{err:#}");
+    assert!(
+        text.contains(&format!(
+            "{CI_FILE} is `none`, but the default branch's protection"
+        )),
+        "{text}"
+    );
+    forge.0.borrow_mut().unmergeable = Some(Unmergeable::ChecksRequired);
+    let err = merge_on(&forge, CiMode::Required).err().unwrap();
+    assert!(!format!("{err:#}").contains("is `none`"), "{err:#}");
+    // Any other failure is an error too.
+    forge.0.borrow_mut().unmergeable = Some(Unmergeable::Failed);
+    assert!(merge_on(&forge, CiMode::Required).is_err());
+}
+
+#[test]
+fn required_ci_needs_a_workflow_and_the_default_settings_squash() {
+    let forge = FakeForge::default();
+    let err = crate::mestari::require_workflow(&forge).unwrap_err();
+    assert!(format!("{err:#}").contains("no active GitHub Actions workflow"));
+    forge.0.borrow_mut().workflow = true;
+    assert!(crate::mestari::require_workflow(&forge).is_ok());
+    let settings = crate::forge::Forge::settings(&forge).unwrap();
+    assert_eq!(settings.merge_method(), Some(MergeMethod::Squash));
 }
