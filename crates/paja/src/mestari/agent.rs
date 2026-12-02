@@ -1825,9 +1825,9 @@ impl GitGuard {
             .chain(std::env::var_os("GIT_CONFIG_GLOBAL").map(PathBuf::from))
             .collect();
         let mut guard = GitGuard {
-            // The worktree's links to the repository too: rewriting them would point git at
-            // another configuration without touching these files.
+            // The links too (a `commondir` points git, and `bwrap`'s writable folder, elsewhere).
             files: vec![
+                common.join("commondir"),
                 common.join("config"),
                 common.join("config.worktree"),
                 own.join("config.worktree"),

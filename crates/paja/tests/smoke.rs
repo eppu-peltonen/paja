@@ -13679,6 +13679,24 @@ fn checks_that_change_the_sparse_checkout_patterns_stop_the_run() {
 }
 
 #[test]
+fn checks_that_write_the_repositorys_commondir_stop_the_run() {
+    // `commondir` in the repository's own `.git` would point every later git, and the folder a
+    // sandbox lets checks write, at another repository.
+    let f = Factory::new(
+        "echo /elsewhere > \"$(git rev-parse --path-format=absolute --git-common-dir)/commondir\"\n",
+        "land",
+    );
+    let (ok, report) = f.run();
+    assert!(!ok, "{report}");
+    let error = report["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("git's configuration, hooks or attributes") && error.contains("commondir"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr create"));
+}
+
+#[test]
 fn checks_that_change_git_configuration_stop_the_run() {
     // Branch code run by the checks could plant a credential helper for Mestari's own git.
     let f = Factory::new("git config paja.planted yes\n", "land");
