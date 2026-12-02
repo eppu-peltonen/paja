@@ -609,10 +609,24 @@ pub fn probe_within(program: &str, limit: std::time::Duration) -> std::result::R
                 limit.as_secs()
             ));
         }
-        let mut cmd = crate::platform::command(program);
-        cmd.arg(step);
-        let out =
-            crate::platform::output_within(crate::platform::own_process_group(&mut cmd), left);
+        let out = loop {
+            let mut cmd = crate::platform::command(program);
+            cmd.arg(step);
+            let out = crate::platform::output_within(
+                crate::platform::own_process_group(&mut cmd),
+                limit.saturating_sub(started.elapsed()),
+            );
+            // A program that is being written or replaced right now is busy for a moment
+            // (ETXTBSY): ask again within the limit rather than call the engine broken.
+            let busy = out
+                .as_ref()
+                .err()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::ExecutableFileBusy);
+            if !busy || started.elapsed() >= limit {
+                break out;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
         let said = match out {
             Ok(out) if out.status.success() => continue,
             Ok(out) => {
