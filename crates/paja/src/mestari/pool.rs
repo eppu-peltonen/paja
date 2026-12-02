@@ -714,31 +714,22 @@ impl Pool<'_> {
         }
     }
 
-    /// Nothing to start and no worker busy: the time for the daily triage, as for `--every`.
+    /// Nothing to start and no worker busy: the time for the daily triage, else the weekly
+    /// survey, as for `--every`.
     fn idle(&mut self) -> Result<()> {
         if let Some(waiting) = jono::waiting(self.home, self.name)? {
             progress(&format!("nothing is ready: {waiting}"));
         }
-        match super::triage_if_due(self.home, self.repo) {
-            Ok(Some(report)) => {
-                if self.opts.json {
-                    crate::platform::print_line(json!({ "outcome": "triage", "triage": report }));
-                } else {
-                    crate::platform::print_line(format_args!(
-                        "triage: {}",
-                        serde_json::to_string(&report)?
-                    ));
-                }
+        match super::idle_work(self.home, self.repo) {
+            Ok(Some(done)) if self.opts.json => crate::platform::print_line(done.to_json()),
+            Ok(Some(done)) => {
+                crate::platform::print_line(format_args!("{}: {}", done.outcome(), done.report()));
             }
             Ok(None) => {}
-            Err(err) if super::is_fatal(&err) => return Err(err),
+            Err(failed) if super::is_fatal(&failed.error) => return Err(failed.error),
             // Tagged, so a reader of the pool's lines can tell it from a worker's error.
-            Err(err) if self.opts.json => {
-                crate::platform::print_line(
-                    json!({ "outcome": "triage", "error": format!("{err:#}") }),
-                );
-            }
-            Err(err) => self.say_error(&err),
+            Err(failed) if self.opts.json => crate::platform::print_line(failed.to_json()),
+            Err(failed) => self.say_error(&failed.error),
         }
         let minutes = self.opts.every;
         progress(&format!(
