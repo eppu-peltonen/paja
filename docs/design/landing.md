@@ -43,7 +43,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   change; a step that is wrong or can't be done as written gets the nearest change that meets its check and a
   `Deviated: <step> — <reason>` line at the end of the builder's final message. The re-review gets the same plan
   (`Prior.blockers`) and those `Deviated:` lines, and checks each step was done as written, or that its deviation is
-  sound, and that each check holds. A `changes` verdict with no `blocker` item, as reviews before plans were, is one
+  sound, and that each check holds. With no `Deviated:` line to pass on (the builder wrote none, or the run stopped
+  and resumed, since the lines are kept only for the run that wrote them), the re-review is only told that none were
+  passed on. A high-risk change is reviewed whole by both reviewers every round, so its reviews don't receive the
+  plan or the `Deviated:` lines. A `changes` verdict with no `blocker` item, as reviews before plans were, is one
   step made from its `comments` (or its summary). Findings keep `where`, `fix` and `check` in the log, left out when
   empty, so older logs still read and resume; the pull request's list of findings shows each with its place and fix.
 - **A broken design rule is a blocker.** The rules are the project's design rules in `CLAUDE.md`, or, when it has

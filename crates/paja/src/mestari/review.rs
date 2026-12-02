@@ -144,7 +144,7 @@ fn scope(base: &str, reviewing: &Reviewing) -> String {
         );
     };
     let deviated = if reviewing.deviated.is_empty() {
-        "The builder's final message said it left none of the steps.".to_string()
+        "No `Deviated:` lines were passed on; judge each step as written.".to_string()
     } else {
         format!(
             "The builder's final message said it left these steps, each with its reason:\n\n{}",
@@ -383,7 +383,11 @@ mod tests {
         assert!(prompt.contains(&deviated[0]), "{prompt}");
         assert!(prompt.contains("Check that each step was done as written"));
         let none = review_prompt(&item(), "b", &judging("c", Some(&prior)), "D", &[], &[]);
-        assert!(none.contains("said it left none of the steps"), "{none}");
+        assert!(
+            none.contains("No `Deviated:` lines were passed on; judge each step as written."),
+            "{none}"
+        );
+        assert!(!none.contains("said it left none of the steps"), "{none}");
     }
 
     #[test]
