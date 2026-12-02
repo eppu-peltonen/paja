@@ -12,6 +12,10 @@ use crate::ahjo::Untampered;
 use crate::comment::body_file;
 use crate::home::Home;
 
+mod rules;
+
+pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
+
 /// What Jono asks of the forge that holds its repository's issues.
 pub trait Forge {
     /// The repository's name, `owner/name`.
@@ -38,6 +42,13 @@ pub trait Forge {
     fn delete_comment(&self, id: u64) -> Result<()>;
     /// Open an issue that carries `label`: its URL.
     fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String>;
+    /// The rules that hold for `branch`, from the repository's rulesets and its classic branch
+    /// protection together, and why either couldn't be read.
+    fn branch_rules(&self, branch: &str) -> BranchRead;
+    /// The first tag whose name starts with `prefix`, as a full ref (`refs/tags/v1.0.0`), if any.
+    fn first_release_tag(&self, prefix: &str) -> Result<Option<String>, RulesUnreadable>;
+    /// The repository's active rulesets that target tags.
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable>;
 }
 
 /// A label to put on an issue, with how the repository shows it if it has to be created.
@@ -341,6 +352,18 @@ impl Forge for GhForge<'_> {
         let args = ["issue", "create", "--label", label, "--title", title];
         let url = self.gh_with_body(&args, "issue", body)?;
         Ok(url.lines().last().unwrap_or_default().trim().to_string())
+    }
+
+    fn branch_rules(&self, branch: &str) -> BranchRead {
+        self.read_branch_rules(branch)
+    }
+
+    fn first_release_tag(&self, prefix: &str) -> Result<Option<String>, RulesUnreadable> {
+        self.read_first_release_tag(prefix)
+    }
+
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
+        self.read_tag_rulesets()
     }
 }
 

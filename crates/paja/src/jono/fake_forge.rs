@@ -11,7 +11,10 @@ use super::{
     claim_on_github, get, replay_repo, sync_on, Claim, Labels, QueueRules, Race, CLAIM_SECS,
     EV_CLOSED, FETCH_LIMIT,
 };
-use crate::forge::{Comment, Forge, IssueState, Label, NewLabel, OpenIssue, Outside, Thread};
+use crate::forge::{
+    BranchRead, Comment, Forge, IssueState, Label, NewLabel, OpenIssue, Outside, RulesUnreadable,
+    TagRuleset, Thread,
+};
 use crate::home::Home;
 
 const REPO: &str = "acme/app";
@@ -102,6 +105,20 @@ fn url(number: u64) -> String {
 }
 
 impl Forge for FakeForge {
+    // Jono asks nothing of the repository's rules; `mestari/ready` judges them, tested with typed
+    // values.
+    fn branch_rules(&self, _branch: &str) -> BranchRead {
+        BranchRead::default()
+    }
+
+    fn first_release_tag(&self, _prefix: &str) -> Result<Option<String>, RulesUnreadable> {
+        Ok(None)
+    }
+
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
+        Ok(Vec::new())
+    }
+
     fn repo_name(&self) -> Result<String> {
         self.check("repo_name")?;
         Ok(REPO.into())

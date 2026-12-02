@@ -1,28 +1,20 @@
 //! Whether a push can create, move or delete the release tags (`v*`, as the release workflow
-//! uses), read from the repository's active tag rulesets (classic tag protection is gone).
-
-use std::path::Path;
-
-use serde::Deserialize;
+//! uses), judged from the repository's active tag rulesets the forge reads (classic tag
+//! protection is gone).
 
 use super::super::{ok, warning, Check, Name, Part};
-use super::{api, parse, Rule, RuleKind};
+use crate::forge::{Forge, RulesUnreadable, TagRuleset};
 
 const TAGS: Name = (Part::Ahjo, "tag protection");
 /// The release workflow's tag pattern, `v*`, as the prefix the forge lists tags by.
 const RELEASE_PREFIX: &str = "v";
 
-/// The tag check for the repository at `dir`; none when it has no release tags. `settings` is
-/// where its rules are set.
-pub(super) fn check(dir: &Path, settings: &str) -> Option<Check> {
-    let tags = api(
-        dir,
-        &format!("repos/{{owner}}/{{repo}}/git/matching-refs/tags/{RELEASE_PREFIX}"),
-    )
-    .and_then(|body| release_tag(&body));
-    match tags {
+/// The tag check; none when the repository has no release tags. `settings` is where its rules
+/// are set.
+pub(super) fn check(forge: &dyn Forge, settings: &str) -> Option<Check> {
+    match forge.first_release_tag(RELEASE_PREFIX) {
         Ok(None) => None,
-        Ok(Some(tag)) => Some(tag_check(&tag, rulesets(dir), settings)),
+        Ok(Some(tag)) => Some(tag_check(&tag, forge.tag_rulesets(), settings)),
         Err(err) => Some(warning(
             TAGS,
             format!("can't tell whether the repository has release tags: {err}"),
@@ -31,89 +23,10 @@ pub(super) fn check(dir: &Path, settings: &str) -> Option<Check> {
     }
 }
 
-/// The active tag rulesets, each with its conditions and rules.
-fn rulesets(dir: &Path) -> Result<Vec<Ruleset>, String> {
-    let list = api(
-        dir,
-        "repos/{owner}/{repo}/rulesets?includes_parents=true&per_page=100",
-    )?;
-    let list: Vec<Summary> = parse(&list, "a list of rulesets")?;
-    list.iter()
-        .filter(|s| s.target == Target::Tag && s.enforcement == Enforcement::Active)
-        .map(|s| {
-            let path = format!(
-                "repos/{{owner}}/{{repo}}/rulesets/{}?includes_parents=true",
-                s.id
-            );
-            parse(&api(dir, &path)?, "a ruleset")
-        })
-        .collect()
-}
-
-/// The first release tag the forge lists (`git/matching-refs/tags/v`), if any.
-fn release_tag(body: &str) -> Result<Option<String>, String> {
-    #[derive(Deserialize)]
-    struct Ref {
-        #[serde(rename = "ref")]
-        name: String,
-    }
-    let refs: Vec<Ref> = parse(body, "a list of tags")?;
-    Ok(refs.into_iter().next().map(|r| r.name))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Target {
-    Tag,
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Enforcement {
-    Active,
-    #[serde(other)]
-    Other,
-}
-
-/// A ruleset as the list of them gives it.
-#[derive(Debug, Deserialize)]
-struct Summary {
-    id: u64,
-    target: Target,
-    enforcement: Enforcement,
-}
-
-/// A tag ruleset's refs and rules.
-#[derive(Debug, Default, Deserialize)]
-struct Ruleset {
-    #[serde(default)]
-    conditions: Conditions,
-    #[serde(default)]
-    rules: Vec<Rule>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct Conditions {
-    #[serde(default)]
-    ref_name: RefName,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct RefName {
-    #[serde(default)]
-    include: Vec<String>,
-    #[serde(default)]
-    exclude: Vec<String>,
-}
-
-impl Ruleset {
-    /// Whether the ruleset holds for the tag `tag` (`refs/tags/…`).
-    fn covers(&self, tag: &str) -> bool {
-        let hit = |patterns: &[String]| patterns.iter().any(|p| ref_matches(p, tag));
-        hit(&self.conditions.ref_name.include) && !hit(&self.conditions.ref_name.exclude)
-    }
+/// Whether the ruleset holds for the tag `tag` (`refs/tags/…`).
+fn covers(ruleset: &TagRuleset, tag: &str) -> bool {
+    let hit = |patterns: &[String]| patterns.iter().any(|p| ref_matches(p, tag));
+    hit(&ruleset.include) && !hit(&ruleset.exclude)
 }
 
 /// Whether a ruleset's ref pattern (`refs/tags/v*`, `v*`, `~ALL`) matches the full ref `name`:
@@ -143,19 +56,15 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
 }
 
 /// What a push may still do to the release tag `tag`, by the rulesets that cover it.
-fn gaps(tag: &str, rulesets: &[Ruleset]) -> Vec<&'static str> {
-    let kinds: Vec<RuleKind> = rulesets
-        .iter()
-        .filter(|r| r.covers(tag))
-        .flat_map(|r| r.rules.iter().map(|rule| rule.kind))
-        .collect();
+fn gaps(tag: &str, rulesets: &[TagRuleset]) -> Vec<&'static str> {
+    let covering: Vec<&TagRuleset> = rulesets.iter().filter(|r| covers(r, tag)).collect();
     [
-        (RuleKind::Creation, "creating"),
-        (RuleKind::Update, "moving"),
-        (RuleKind::Deletion, "deleting"),
+        (covering.iter().any(|r| r.blocks_creation), "creating"),
+        (covering.iter().any(|r| r.blocks_update), "moving"),
+        (covering.iter().any(|r| r.blocks_deletion), "deleting"),
     ]
     .into_iter()
-    .filter(|(kind, _)| !kinds.contains(kind))
+    .filter(|(blocked, _)| !blocked)
     .map(|(_, doing)| doing)
     .collect()
 }
@@ -169,7 +78,11 @@ fn fix(settings: &str) -> String {
 
 /// The tag check for the release tag `tag`, from the active tag rulesets or why they couldn't be
 /// read.
-fn tag_check(tag: &str, rulesets: Result<Vec<Ruleset>, String>, settings: &str) -> Check {
+fn tag_check(
+    tag: &str,
+    rulesets: Result<Vec<TagRuleset>, RulesUnreadable>,
+    settings: &str,
+) -> Check {
     let shown = tag.strip_prefix("refs/tags/").unwrap_or(tag);
     let rulesets = match rulesets {
         Ok(rulesets) => rulesets,
@@ -204,56 +117,54 @@ fn tag_check(tag: &str, rulesets: Result<Vec<Ruleset>, String>, settings: &str) 
 #[cfg(test)]
 mod tests {
     use super::super::super::Status;
-    use super::{gaps, ref_matches, release_tag, tag_check, Ruleset};
+    use super::{gaps, ref_matches, tag_check};
+    use crate::forge::{RulesUnreadable, TagRuleset};
 
     const SETTINGS: &str = "https://github.com/acme/app/settings/rules";
 
-    fn ruleset(include: &[&str], exclude: &[&str], rules: &[&str]) -> Ruleset {
-        let rules: Vec<_> = rules
-            .iter()
-            .map(|r| serde_json::json!({"type": r}))
-            .collect();
-        serde_json::from_value(serde_json::json!({
-            "conditions": {"ref_name": {"include": include, "exclude": exclude}},
-            "rules": rules,
-        }))
-        .unwrap()
+    fn ruleset(include: &[&str], exclude: &[&str], blocks: [bool; 3]) -> TagRuleset {
+        let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+        TagRuleset {
+            include: owned(include),
+            exclude: owned(exclude),
+            blocks_creation: blocks[0],
+            blocks_update: blocks[1],
+            blocks_deletion: blocks[2],
+        }
     }
+
+    const ALL: [bool; 3] = [true, true, true];
 
     #[test]
     fn release_tags_are_protected_only_by_a_ruleset_that_covers_them() {
         let tag = "refs/tags/v1.2.0";
-        let all = ["creation", "update", "deletion"];
-        assert!(gaps(tag, &[ruleset(&["refs/tags/v*"], &[], &all)]).is_empty());
-        assert!(gaps(tag, &[ruleset(&["~ALL"], &[], &all)]).is_empty());
+        assert!(gaps(tag, &[ruleset(&["refs/tags/v*"], &[], ALL)]).is_empty());
+        assert!(gaps(tag, &[ruleset(&["~ALL"], &[], ALL)]).is_empty());
         // Rules split across rulesets add up.
         let split = [
-            ruleset(&["refs/tags/v*"], &[], &["creation", "update"]),
-            ruleset(&["refs/tags/**"], &[], &["deletion"]),
+            ruleset(&["refs/tags/v*"], &[], [true, true, false]),
+            ruleset(&["refs/tags/**"], &[], [false, false, true]),
         ];
         assert!(gaps(tag, &split).is_empty());
         // A ruleset for other tags, or one that excludes these, holds nothing for them.
         assert_eq!(
-            gaps(tag, &[ruleset(&["refs/tags/release-*"], &[], &all)]),
+            gaps(tag, &[ruleset(&["refs/tags/release-*"], &[], ALL)]),
             vec!["creating", "moving", "deleting"]
         );
         assert_eq!(
-            gaps(tag, &[ruleset(&["~ALL"], &["refs/tags/v1.*"], &all)]).len(),
+            gaps(tag, &[ruleset(&["~ALL"], &["refs/tags/v1.*"], ALL)]).len(),
             3
         );
+        assert_eq!(gaps(tag, &[]).len(), 3);
     }
 
     #[test]
     fn the_tag_check_names_what_a_push_can_still_do_and_the_fix() {
         let tag = "refs/tags/v1.2.0";
-        let all = ["creation", "update", "deletion"];
-        let c = tag_check(tag, Ok(vec![ruleset(&["v*"], &[], &all)]), SETTINGS);
+        let c = tag_check(tag, Ok(vec![ruleset(&["v*"], &[], ALL)]), SETTINGS);
         assert_eq!(c.status, Status::Ok, "{}", c.detail);
-        let c = tag_check(
-            tag,
-            Ok(vec![ruleset(&["v*"], &[], &["deletion"])]),
-            SETTINGS,
-        );
+        let only_deletion = ruleset(&["v*"], &[], [false, false, true]);
+        let c = tag_check(tag, Ok(vec![only_deletion]), SETTINGS);
         assert_eq!(c.status, Status::Warning);
         assert!(
             c.detail
@@ -266,7 +177,7 @@ mod tests {
             fix.contains(SETTINGS) && fix.contains("restricts creations, updates and deletions"),
             "{fix}"
         );
-        let c = tag_check(tag, Err("HTTP 403".into()), SETTINGS);
+        let c = tag_check(tag, Err(RulesUnreadable("HTTP 403".into())), SETTINGS);
         assert_eq!(c.status, Status::Warning);
         assert!(c.detail.starts_with("can't tell"), "{}", c.detail);
     }
@@ -279,15 +190,5 @@ mod tests {
         assert!(ref_matches("refs/tags/**", "refs/tags/v1/x"));
         assert!(ref_matches("refs/tags/v?.0", "refs/tags/v1.0"));
         assert!(!ref_matches("refs/tags/x*", "refs/tags/v1.0"));
-    }
-
-    #[test]
-    fn the_first_release_tag_is_read_from_the_matching_refs() {
-        assert_eq!(release_tag("[]").unwrap(), None);
-        assert_eq!(
-            release_tag(r#"[{"ref": "refs/tags/v0.1.0", "object": {}}]"#).unwrap(),
-            Some("refs/tags/v0.1.0".into())
-        );
-        assert!(release_tag("").is_err());
     }
 }

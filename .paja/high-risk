@@ -49,6 +49,7 @@ Cargo.toml
 build.rs
 crates/paja/src/ahjo.rs
 crates/paja/src/forge.rs
+crates/paja/src/forge/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/paja/src/platform.rs
