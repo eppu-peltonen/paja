@@ -15,21 +15,19 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
-use super::{fetch_tip, git, is_tampered, models_on, record, repo_settings, Models};
+use super::{fetch_tip, git, is_tampered, models_on, repo_settings, Models};
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono;
 use crate::run::StepUsage;
 
-/// A spec was drafted, or a draft failed after its agent ran: `{repo, said, from?, title?,
-/// model, steps, failed?}`, `from` being the issue a `--from` draft started from. Kept for what
-/// the agent spent; no state is derived from it.
-pub const EV_DRAFTED: &str = "work.drafted";
+/// A spec was drafted, or a draft failed after its agent ran: a [`jono::Drafted`].
+pub use crate::jono::EV_DRAFTED;
 
 /// The longest request a draft takes, in characters: a request, not a document.
 const MAX_SAID_CHARS: usize = 8_000;
@@ -111,21 +109,20 @@ pub fn draft_from(
     let model = models.chosen("spec").map(|m| m.model.clone());
     let _sandbox = crate::sandbox::enter(start_sandbox(home, &repo, &base)?);
     // A draft without a spec still spent: recorded as failed, so the log has what it cost.
-    let event = |mut data: Value| -> Value {
-        if let Some(number) = from {
-            data["from"] = json!(number);
-        }
-        data
+    let event = |title: Option<String>, used: &StepUsage| {
+        jono::WorkEvent::Drafted(jono::Drafted {
+            repo: Some(name.clone()),
+            said: said.to_string(),
+            failed: title.is_none(),
+            title,
+            model: model.clone(),
+            steps: jono::Steps::one(used.clone()),
+            from,
+        })
     };
     let failed = |spent: Option<&StepUsage>, why: String| -> anyhow::Error {
         if let Some(used) = spent {
-            let _ = record(
-                home,
-                EV_DRAFTED,
-                event(
-                    json!({ "repo": name, "said": said, "failed": true, "model": model, "steps": [used] }),
-                ),
-            );
+            let _ = event(None, used).record(home);
         }
         anyhow!("Paja couldn't draft the spec: {why}; try again, or write the issue yourself")
     };
@@ -154,13 +151,7 @@ pub fn draft_from(
     let credit = issue.as_ref().map(|i| (i.number, i.author.login.as_str()));
     let body = with_request(drafted.body.trim(), said, credit);
     let cost_usd = used.cost_usd;
-    record(
-        home,
-        EV_DRAFTED,
-        event(
-            json!({ "repo": name, "said": said, "title": title, "model": model, "steps": [used] }),
-        ),
-    )?;
+    event(Some(title.clone()), &used).record(home)?;
     Ok(Draft {
         repo: name,
         said: said.to_string(),

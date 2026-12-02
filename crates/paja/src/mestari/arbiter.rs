@@ -1027,13 +1027,8 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
     // A message without a reply still spent: recorded as failed, so `paja usage` counts it.
     let failed = |spent: Option<&StepUsage>, why: String| -> anyhow::Error {
         if let Some(used) = spent {
-            let _ = jono::discussed(
-                home,
-                &name,
-                number,
-                about,
-                json!({ "said": said, "failed": true, "model": model, "steps": [used] }),
-            );
+            let talked = jono::Talked::failed(said, model.clone(), used.clone());
+            let _ = jono::discussed(home, &name, number, about, talked);
         }
         anyhow!(
             "Mestari couldn't reply about #{number}: {why}; say it again, or answer it yourself"
@@ -1058,32 +1053,20 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
     };
     let answer = Some(reply.answer.trim().to_string()).filter(|a| !a.is_empty());
     let cost_usd = used.cost_usd;
-    let kept = jono::discussed(
-        home,
-        &name,
-        number,
-        about,
-        json!({
-            "said": said,
-            "reply": reply.reply.trim(),
-            "answer": answer,
-            "model": model,
-            "steps": [&used],
-        }),
-    );
+    let replied = jono::Reply {
+        reply: reply.reply.trim().to_string(),
+        answer: answer.clone(),
+    };
+    let talked = jono::Talked::replied(said, replied, model.clone(), used.clone());
+    let kept = jono::discussed(home, &name, number, about, talked);
     if let Err(err) = kept {
         // A reply about a question no longer asked isn't kept, but what it spent is. Any other
         // error may come after the record was written, so nothing more is recorded then.
         if err.downcast_ref::<jono::NotKept>().is_none() {
             return Err(err);
         }
-        let _ = jono::discussed(
-            home,
-            &name,
-            number,
-            about,
-            json!({ "said": said, "failed": true, "model": model, "steps": [used] }),
-        );
+        let talked = jono::Talked::failed(said, model, used);
+        let _ = jono::discussed(home, &name, number, about, talked);
         return Err(err);
     }
     Ok(Discussion {

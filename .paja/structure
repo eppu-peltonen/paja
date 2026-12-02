@@ -25,6 +25,7 @@ forbid crates/paja/src/mestari/land*/** gh_program|run_gh -- ask GitHub through 
 forbid crates/paja/src/mestari/mod.rs gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Mestari needs one
 forbid crates/paja/src/mestari/follow_ups.rs gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if the follow-ups need one
 forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read
+forbid crates/paja/src/jono.rs \.data\[ -- read a `work.*` event through WorkEvent (jono/events.rs) and a `run.*` one through RunEvent; parse any other payload once, into a typed value
 # Where agents and checks run is the Sandbox trait's to know (sandbox.rs): Docker Sandboxes' program
 # and its type are named there alone.
 forbid crates/paja/src/** !crates/paja/src/sandbox.rs !crates/paja/src/sandbox/** \b[Ss]bx\b -- ask the sandbox in use (crate::sandbox::current(), the Sandbox trait) and add a method there if a step needs one
