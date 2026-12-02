@@ -51,17 +51,27 @@ pub use triage::{
 };
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
-use agent::*;
-use arbiter::*;
-use builder::*;
-use follow_ups::*;
-use land::*;
+use agent::{
+    claude, claude_result, git_identity, has_index_flags, hidden_by_flags, hook_settings,
+    in_sandbox, keep_streams, live_scope, live_step, not_retried, outside_the_cone, put_back,
+    start_sandbox, take_streams, tempfile_dir, turn_limit, usage_limit, without_credentials,
+    ClaudeFailed, GitGuard, HookNeverRan, Session, UsageLimit,
+};
+#[cfg(test)]
+use agent::{config_entries, reset_time};
+use arbiter::settle;
+use builder::{
+    builder_account, builder_prompt, builder_question, end_with_shape, names_a_design_rule,
+    show_answer,
+};
+use follow_ups::{record_follow_up, to_fix, unsettled, Finding, FindingKind, ROUND_LIMIT};
+use land::{comment, land, land_turn, parked_line, tell, Landing};
+use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
-use usage::*;
+use usage::{recorded_totals, window_nearly_used, LiveStep};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
-use progress::*;
 pub use progress::{format_utc, progress};
 pub use usage::{
     check_usage, cleared_at as usage_cleared_at, live_spend, shares_on, LiveSpend, UsageCheck,
@@ -91,11 +101,10 @@ const MERGE: &str = "--merge";
 
 /// The tamper lock lives in Ahjo, next to the git every command runs.
 pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
-use crate::run::WindowUse;
 use crate::run::{
-    ModelUsage, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_ESCALATED,
-    EV_FOLLOW_UP, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
-    EV_STEP_DISCARDED, EV_STEP_STARTED, EV_TRANSCRIPT,
+    StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_ESCALATED, EV_LANDED,
+    EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP, EV_STEP_DISCARDED, EV_STEP_STARTED,
+    EV_TRANSCRIPT,
 };
 use crate::settings::{plain_word, RoleModel, EFFORTS, ROLES};
 
@@ -209,7 +218,7 @@ const OPEN_ACCEPTED: &str =
 /// `.paja/open` as one branch has it: how much of the sessions is published, and whether the
 /// run record is published on the item's pull request or issue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct OpenFile {
+struct OpenFile {
     pub sessions: Sessions,
     /// False only with `record = off`.
     pub record: bool,
@@ -284,7 +293,7 @@ impl Sessions {
 }
 
 /// `.paja/open` as the default branch's commit `base` has it.
-pub(crate) fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions> {
+fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions> {
     Sessions::parse_on(
         &read_from_base(repo, base, OPEN_FILE)?.unwrap_or_default(),
         branch,
@@ -1202,7 +1211,7 @@ struct Unrecorded {
 /// Whether the repository has CI Paja waits for before landing (`.paja/ci` on the default
 /// branch).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum CiMode {
+enum CiMode {
     /// Wait for the pull request's CI checks to pass (the default).
     Required,
     /// No CI: land on Vasara's checks and the reviewers alone.
@@ -1210,7 +1219,7 @@ pub(crate) enum CiMode {
 }
 
 /// How long a run waits for a pull request's CI, in minutes, when `.paja/ci` names no `wait`.
-pub(crate) const CI_WAIT_MINUTES: u64 = 120;
+const CI_WAIT_MINUTES: u64 = 120;
 /// The longest `wait` `.paja/ci` may name, in minutes: a day.
 const CI_WAIT_MAX: u64 = 1440;
 
@@ -1218,7 +1227,7 @@ const CI_WAIT_MAX: u64 = 1440;
 /// `required` an optional `wait <minutes>` line, how long a pull request's CI may take before
 /// the run stops waiting and asks the person. Returns the mode and the wait in minutes; an
 /// error says what is wrong with the file, for the caller to name the branch it was read from.
-pub(crate) fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
+fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
     let mut mode = None;
     let mut wait = None;
     for line in lines(text) {
@@ -4150,7 +4159,7 @@ fn git_command() -> Command {
 /// own, never `FETCH_HEAD` or `origin/<branch>`, which every fetch in the checkout writes: runs
 /// of a pool's workers fetch in one checkout at once, and one fetch must not read another's
 /// result or fail on its ref lock.
-pub(super) fn fetch_tip(repo: &Path, branch: &str) -> Result<String> {
+fn fetch_tip(repo: &Path, branch: &str) -> Result<String> {
     static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // One fetch at a time in this checkout, through to `origin/<branch>`, so the last fetch to

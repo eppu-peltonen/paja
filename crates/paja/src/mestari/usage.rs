@@ -1,4 +1,6 @@
-//! What a step spent, and what the usage window looked like afterwards.
+//! Owns what a step spent, and what the usage window looked like afterwards.
+//!
+//! Used by: `mod`, `agent`, `board`, `pool`.
 //!
 //! The window: `claude -p --output-format stream-json --verbose` prints the account's rate-limit
 //! state as `rate_limit_event` messages, whose `rate_limit_info` holds `status` (`allowed`,
@@ -23,7 +25,15 @@
 //! weekly <percent>` in `.paja/models` on the default branch do, else 90 and 95. A warning
 //! status alone holds nothing back: Claude Code warns well before a weekly window is full.
 
-use super::*;
+use std::path::Path;
+
+use anyhow::{anyhow, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use super::{agent, models_on, Models, RepoSettings};
+use crate::home::Home;
+use crate::run::{ModelUsage, StepUsage, WindowUse, EV_ROUND};
 
 /// The window lengths Paja tells apart: a session window lasts five hours, so one that resets
 /// further out than this after the step is a weekly one.
@@ -41,7 +51,7 @@ fn as_ms(n: u64) -> u64 {
 /// Every window `info` names under `unifiedWindows` that has a share and a reset time, by name.
 /// With none, a top-level `utilization` and `resetsAt` count as one window, named by
 /// `rateLimitType` (or `window`).
-pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse> {
+fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse> {
     let read = |w: &Value| {
         Some(WindowUse {
             used_percent: w["utilization"].as_f64()? * 100.0,
@@ -73,7 +83,7 @@ pub fn windows_of(info: &Value) -> std::collections::BTreeMap<String, WindowUse>
 /// kept ([`windows_of`] serves the rest). Every window counts, whichever model it is for, and
 /// `isUsingOverage` (extra usage that keeps work going past a full window) is not read: both err
 /// on holding back.
-pub fn window_of(info: &Value) -> (Option<String>, Option<f64>, Option<u64>) {
+fn window_of(info: &Value) -> (Option<String>, Option<f64>, Option<u64>) {
     let status = info["status"].as_str().map(str::to_string);
     let top_reset = info["resetsAt"].as_u64().map(as_ms);
     if let Some(used) = info["utilization"].as_f64() {
@@ -228,7 +238,7 @@ pub const EV_USAGE_CHECKED: &str = "usage.checked";
 
 /// How often a pool that a usage window holds back checks the window again: a window can be
 /// reset early, and only a session tells Paja so.
-pub const USAGE_CHECK_EVERY_MS: u64 = 30 * 60 * 1000;
+const USAGE_CHECK_EVERY_MS: u64 = 30 * 60 * 1000;
 
 /// What a usage check found, as `paja pool check-usage` prints it.
 #[derive(Debug, Clone, Serialize)]
@@ -338,7 +348,7 @@ pub fn cleared_at(events: &[crate::events::Event]) -> Option<u64> {
 
 /// Whether a paused pool should check the window again: no usage check or step that reported
 /// the window (a failed check included) was recorded in the last [`USAGE_CHECK_EVERY_MS`].
-pub fn usage_check_due(events: &[crate::events::Event], now_ms: u64) -> bool {
+pub(super) fn usage_check_due(events: &[crate::events::Event], now_ms: u64) -> bool {
     let latest = events
         .iter()
         .rev()
@@ -368,7 +378,7 @@ pub fn usage_check_due(events: &[crate::events::Event], now_ms: u64) -> bool {
 pub const EV_USAGE_LIVE: &str = "usage.live";
 
 /// How often a running agent step's spend is recorded, when it changed.
-pub const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+pub(super) const LIVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long a figure recorded while a session runs waits for the home lock before it is skipped.
 const LIVE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -546,10 +556,7 @@ pub fn shares_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<Win
 
 /// Whether `fallback` spent anything in a step's `models`. Claude Code names models by their
 /// full id, so an alias such as `sonnet` matches any id that contains it.
-pub(super) fn served_by(
-    models: &std::collections::BTreeMap<String, ModelUsage>,
-    fallback: &str,
-) -> bool {
+fn served_by(models: &std::collections::BTreeMap<String, ModelUsage>, fallback: &str) -> bool {
     models.iter().any(|(name, used)| {
         name.contains(fallback)
             && (used.output_tokens.is_some_and(|n| n > 0) || used.cost_usd.is_some_and(|c| c > 0.0))

@@ -1,8 +1,16 @@
-use super::*;
+//! Owns what the builder is told: its prompt, how it asks the person a question, and the
+//! person's answers it is given.
+//!
+//! Used by: `mod`, `arbiter`, `review`.
+
+use serde_json::Value;
+
+use super::programs_prose;
+use crate::jono::{self, WorkItem};
 
 /// How the builder asks the person for a decision: a line of its final message starting with
 /// this, followed by the question.
-pub(super) const ASK: &str = "PAJA-QUESTION:";
+const ASK: &str = "PAJA-QUESTION:";
 
 /// What the builder is asked. `programs` are the ones `.paja/commands` lets it run; `structure`
 /// is whether the default branch has structure rules (`.paja/structure`).
@@ -65,7 +73,7 @@ fn design_step(structure: bool) -> String {
 }
 
 /// The line that ends a fix round's feedback about the change's shape.
-pub(super) const FIX_THE_SHAPE: &str = "Fix the shape, not the symptom: split by responsibility, \
+const FIX_THE_SHAPE: &str = "Fix the shape, not the symptom: split by responsibility, \
      don't trim lines or move code to hide it.";
 
 /// Ends `feedback` with [`FIX_THE_SHAPE`] when what it sends back is about the change's shape:
@@ -156,6 +164,7 @@ pub(super) fn show_answer(answer: &jono::Answer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn item() -> WorkItem {
         WorkItem {

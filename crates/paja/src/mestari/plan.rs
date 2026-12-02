@@ -1,13 +1,30 @@
-//! `paja pool plan`: which files a work item will likely touch, so the pool admits to a worker
-//! only items that don't overlap a running one. The item's `Touches:` line names them when it
-//! has one; otherwise a short, read-only planning agent reads the default branch and lists them.
+//! Owns `paja pool plan`: which files a work item will likely touch, so the pool admits to a
+//! worker only items that don't overlap a running one. The item's `Touches:` line names them when
+//! it has one; otherwise a short, read-only planning agent reads the default branch and lists
+//! them.
+//!
+//! Used by: `board`, `pool`, `record`.
 
-use super::*;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::agent::{claude, discard, start_sandbox, Session};
+use super::{
+    account_data, fetch_tip, git, is_high_risk, is_tampered, lines, models_on, open_on,
+    read_from_base, record, Account, Models, RepoSettings, Sessions, HIGH_RISK_FILE,
+};
+use crate::ahjo::{self, CreateOptions};
+use crate::home::Home;
+use crate::jono::{self, WorkItem};
+use crate::run::EV_ACCOUNT;
 
 /// A plan of an item: `{repo, number, paths, source, high_risk, basis?, error?}`. `source` is
 /// `spec` (its `Touches:` line), `plan` (the planning agent) or `failed`, which the pool treats
 /// as touching everything.
-pub const EV_POOL_PLANNED: &str = "pool.planned";
+pub(super) const EV_POOL_PLANNED: &str = "pool.planned";
 
 /// The most paths a plan keeps: one that names more is as good as "everything".
 const MAX_PATHS: usize = 50;
@@ -34,7 +51,7 @@ pub struct Plan {
 /// A short, stable fingerprint of an item's title and text (64-bit FNV-1a, in hex): the same
 /// in every release and on every platform, so a plan's `basis` can be compared with the item
 /// as a later sync left it.
-pub fn text_basis(title: &str, body: &str) -> String {
+pub(super) fn text_basis(title: &str, body: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     // A NUL between them, which no GitHub title holds, keeps "a" + "bc" apart from "ab" + "c".
     for byte in title.bytes().chain([0]).chain(body.bytes()) {
@@ -46,7 +63,7 @@ pub fn text_basis(title: &str, body: &str) -> String {
 
 /// Whether a plan of `paths` is high risk by the `high_risk` prefixes: a path under one, or a
 /// directory holding one.
-pub fn judge_high_risk(paths: &[String], high_risk: &[String]) -> bool {
+pub(super) fn judge_high_risk(paths: &[String], high_risk: &[String]) -> bool {
     paths
         .iter()
         .any(|p| is_high_risk(p, high_risk) || high_risk.iter().any(|h| overlap(p, h)))
@@ -55,7 +72,7 @@ pub fn judge_high_risk(paths: &[String], high_risk: &[String]) -> bool {
 /// The paths a spec's `Touches:` line names, comma- or space-separated, quotes, backticks and
 /// trailing punctuation dropped, and the words `and`, `or`, `none` and `nothing` skipped. None
 /// without such a line, or when it names no path.
-pub fn touches_line(body: &str) -> Option<Vec<String>> {
+fn touches_line(body: &str) -> Option<Vec<String>> {
     let line = body.lines().find_map(|line| {
         let line = line.trim().trim_start_matches(['-', '*', ' ']);
         let (head, rest) = line.split_once(':')?;
@@ -130,7 +147,7 @@ fn wraps_whole(word: &str) -> bool {
 }
 
 /// The path plans use for the whole repository, which overlaps every other.
-pub const WHOLE: &str = "./";
+const WHOLE: &str = "./";
 
 /// A path as plans compare it: `/`-separated, no leading `/`, no empty or `.` parts, and a
 /// trailing `/` kept for a directory. `.`, and any path with a `..` part (which could leave
@@ -156,7 +173,7 @@ fn clean(path: &str) -> String {
 }
 
 /// Whether two paths overlap: the same file, or one a directory holding the other.
-pub fn overlap(a: &str, b: &str) -> bool {
+pub(super) fn overlap(a: &str, b: &str) -> bool {
     let whole = |p: &str| p.trim_end_matches('/').trim_end_matches('.').is_empty();
     if whole(a) || whole(b) {
         return true;
@@ -171,7 +188,7 @@ pub fn overlap(a: &str, b: &str) -> bool {
 /// that failed touches everything. Two high-risk plans that touch different files run at once:
 /// each is reviewed on its own, and the land turn re-runs Vasara's checks on each on the latest
 /// main; no reviewer reads the two together.
-pub fn blocked_by(plan: &Plan, running: &[&Plan]) -> Option<(u64, String)> {
+pub(super) fn blocked_by(plan: &Plan, running: &[&Plan]) -> Option<(u64, String)> {
     for other in running {
         let why = if plan.source == "failed" {
             Some("its files are unknown".to_string())

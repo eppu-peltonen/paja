@@ -1,9 +1,22 @@
-//! `paja init`'s detection agent: one read-only session on the `init` role that reads a checkout
-//! of the default branch and answers with the stacks, checks, commands and environment it finds.
-//! The deny-list hook and the read-only tools are the same as the triage agent's; `paja init`
-//! validates what comes back (see `init::detect`).
+//! Owns the agents `paja init` runs, their sandboxes and tool lists. The detection agent is one
+//! read-only session on the `init` role that reads a checkout of the default branch and answers
+//! with the stacks, checks, commands and environment it finds. The deny-list hook and the
+//! read-only tools are the same as the triage agent's; `paja init` validates what comes back
+//! (see `init::detect`).
+//!
+//! Used by: `mod`, which re-exports it for `init`.
 
-use super::*;
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use serde_json::Value;
+
+use super::agent::{
+    choose_backend, claude, claude_with, start_sandbox, GitGuard, Harness, Session,
+};
+use super::{git, program_tools, read_from_base, run_checks, Models, MODELS_FILE};
+use crate::ahjo::Env;
+use crate::home::Home;
 
 /// The branch `paja init`'s pull request comes from, which the init agent's environment is on.
 pub const INIT_BRANCH: &str = "paja/init";

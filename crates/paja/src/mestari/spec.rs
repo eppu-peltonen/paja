@@ -1,4 +1,4 @@
-//! `paja work draft`: the "agent drafts spec" step before an issue is filed. The person says in
+//! Owns `paja work draft`: the "agent drafts spec" step before an issue is filed. The person says in
 //! a few words what they want; one fresh read-only agent session on the `spec` role reads the
 //! default branch and turns it into a spec issue (goal, scope, acceptance criteria, the files it
 //! will touch), which comes back for the person to edit and file with `paja work file`. Nothing
@@ -8,9 +8,23 @@
 //! contributor's idea. Its title and body reach the agent only as fenced, inert data in an
 //! `<issue>` block, never as the request, and the drafted body links the issue and credits its
 //! author without quoting its text.
+//!
+//! Used by: `mod`, `record`.
 
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::agent::{claude, claude_result, discard, start_sandbox, Session};
+use super::arbiter;
 use super::triage::as_data;
-use super::*;
+use super::{fetch_tip, git, is_tampered, models_on, record, Models, RepoSettings};
+use crate::ahjo::{self, CreateOptions};
+use crate::home::Home;
+use crate::jono;
+use crate::run::StepUsage;
 
 /// A spec was drafted, or a draft failed after its agent ran: `{repo, said, from?, title?,
 /// model, steps, failed?}`, `from` being the issue a `--from` draft started from. Kept for what

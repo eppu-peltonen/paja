@@ -1,4 +1,4 @@
-//! Transcripts of `paja run`'s agent steps, published when `.paja/open` on the default branch
+//! Owns the transcripts of `paja run`'s agent steps, published when `.paja/open` on the default branch
 //! says `sessions = full`. Each step's stream-json is rendered as Markdown, redacted (failing
 //! closed: a transcript Paja can't make safe is left out, with the reason), capped in size and
 //! committed to the orphan branch `paja-records` on origin as `records/<issue>/<round>-<role>.md`.
@@ -7,19 +7,32 @@
 //! stops the run: every failure is recorded as `published: false` with its reason.
 //!
 //! High risk: this is secrets handling.
+//!
+//! Used by: `mod`, `arbiter`, `record`.
 
-use super::*;
-use crate::redact::{redact, redact_tokens, user_homes};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+
+use super::agent::{git_identity, take_streams};
+use super::progress::progress;
+use super::{git_command, record};
+use crate::comment::redact_for_comment;
+use crate::home::Home;
+use crate::jono::WorkItem;
+use crate::redact::{redact, redact_tokens, user_homes};
+use crate::run::EV_TRANSCRIPT;
 
 /// The branch transcripts are committed to, in the item's own repository.
-pub const RECORDS_BRANCH: &str = "paja-records";
+pub(super) const RECORDS_BRANCH: &str = "paja-records";
 /// [`RECORDS_BRANCH`] as a full ref: the only ref this module ever pushes.
 const RECORDS_REF: &str = "refs/heads/paja-records";
 /// The most bytes of one tool call's result a transcript shows.
-pub(super) const RESULT_CAP: usize = 8 * 1024;
+const RESULT_CAP: usize = 8 * 1024;
 /// The most bytes a transcript holds, its last line saying how much was left out.
-pub(super) const TRANSCRIPT_CAP: usize = 256 * 1024;
+const TRANSCRIPT_CAP: usize = 256 * 1024;
 /// Room kept under a cap for the line that says how much was left out.
 const MARKER_ROOM: usize = 256;
 /// How often a push is tried: the first, and up to three more when the tip moved meanwhile.
@@ -98,7 +111,7 @@ impl Step<'_> {
 }
 
 /// What a transcript has redacted: places (named by a label) and environment values.
-pub(super) struct Redaction {
+struct Redaction {
     places: Vec<(PathBuf, &'static str)>,
     /// (value, name), longest value first.
     env: Vec<(String, String)>,
@@ -109,7 +122,7 @@ impl Redaction {
     /// factory home, the repository, the worktree, the agent's own throwaway home (`scratches`, one per session),
     /// their spellings in the sandbox when one ran the step, the user's home and the values of
     /// Paja's environment, which the agent's comes from. An error when one can't be told.
-    pub(super) fn for_step(
+    fn for_step(
         home: &Home,
         repo: &Path,
         worktree: &Path,
@@ -523,7 +536,7 @@ fn transcript(
 }
 
 /// [`transcript`] of a step that ran one session or more, each under a heading of its own.
-pub(super) fn transcript_of(
+fn transcript_of(
     streams: &[&[u8]],
     step: &Step,
     redaction: &Redaction,

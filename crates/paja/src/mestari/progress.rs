@@ -1,3 +1,7 @@
+//! Owns the progress lines `paja run` writes on stderr, and how a time is shown in them.
+//!
+//! Used by: `mod`, `agent`, `arbiter`, `land`, `pool`, `publish`, `records`, `resume`, `triage`.
+
 /// Tell the person watching what `paja run` is doing now: one line on stderr, so stdout keeps
 /// its one JSON value per item. A long step says so, since silence reads as broken.
 /// Text from outside (an issue title, a verdict) can carry terminal escapes or line breaks
@@ -11,7 +15,7 @@ pub fn progress(message: &str) {
 
 /// Characters that can break, reorder or hide text on a terminal: controls, line and
 /// paragraph separators, bidi overrides and isolates, and zero-width marks.
-pub(super) fn unsafe_on_a_terminal(c: char) -> bool {
+fn unsafe_on_a_terminal(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

@@ -1,9 +1,29 @@
-//! The arbiter: before Mestari escalates, one fresh read-only agent session reads the
-//! escalation and either answers it (when the issue, the diff and the repository's rules decide
-//! it) or sharpens the question for the person. What it may never settle is enforced here, in
-//! code, not only in its prompt.
+//! Owns the arbiter and `paja work discuss`. Before Mestari escalates, one fresh read-only agent
+//! session reads the escalation and either answers it (when the issue, the diff and the
+//! repository's rules decide it) or sharpens the question for the person. What it may never
+//! settle is enforced here, in code, not only in its prompt.
+//!
+//! Used by: `mod`, `spec`, `survey`.
 
-use super::*;
+use std::path::Path;
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::agent::{claude, claude_result, discard, start_sandbox, Session};
+use super::builder::answers;
+use super::land::escalated;
+use super::progress::progress;
+use super::{
+    clip, fetch_tip, follow_ups, git, is_tampered, lines, models_on, read_from_base, record,
+    record_account, record_step, records, stop_point, Account, Models, RepoSettings, RunReport,
+    Scene, Sessions, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE,
+};
+use crate::ahjo::{self, CreateOptions};
+use crate::home::Home;
+use crate::jono::{self, Status, WorkItem};
+use crate::run::{ReviewVerdict, RulingVerdict, StepUsage, EV_ARBITRATED, EV_ROUND};
 
 /// The arbiter's own verdict, as its schema shapes it.
 #[derive(Debug, Deserialize)]
@@ -400,7 +420,7 @@ fn contains_words(text: &str, needle: &str) -> bool {
 
 /// The most answers the arbiter gives one item, so an item that keeps escalating reaches the
 /// person.
-pub(crate) const MAX_ARBITER_ANSWERS: usize = 3;
+const MAX_ARBITER_ANSWERS: usize = 3;
 
 /// Why the arbiter's earlier answers on this item rule out another: it answers each question at
 /// most once, word for word, which stops a repeat of Paja's own fixed-text escalations (a second
