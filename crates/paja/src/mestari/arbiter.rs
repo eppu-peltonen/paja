@@ -13,6 +13,7 @@ use serde_json::json;
 
 use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::builder::answers;
+use super::decide::Ask;
 use super::land::escalated;
 use super::progress::progress;
 use super::session::{stopped, Access, Agent, Answer, Request};
@@ -883,6 +884,18 @@ pub(super) fn settle(
         refusal.as_deref(),
     );
     escalated(home, repo, env, item, &asked, Some(&brief), round)
+}
+
+/// Ask the person at once with Mestari's own brief, recommending `ask.option` when there is one:
+/// a question no agent can settle, so the arbiter is skipped.
+pub(super) fn ask_person(scene: &Scene, round: u32, ask: Ask) -> Result<RunReport> {
+    let mut brief = own_brief(scene.item, &ask.question, &ask.happened, round);
+    if let Some(option) = ask.option {
+        brief.options = vec![option];
+        brief.recommended = Some(0);
+    }
+    let (home, repo, env, item) = (scene.home, scene.repo, scene.env, scene.item);
+    escalated(home, repo, env, item, &ask.question, Some(&brief), round)
 }
 
 /// What a talk with Mestari about an escalated item returns: what the person said, Mestari's
