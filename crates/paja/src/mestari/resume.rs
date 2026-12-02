@@ -198,14 +198,16 @@ pub(super) fn resume_point(
 }
 
 /// How many rounds of item `number` went back to the builder for a conflict since it was last
-/// queued, answered or reopened: what its latest runs raised the round limit to, kept after they
-/// landed or escalated, unlike [`ResumePoint::merge_rounds`], for the view of a finished run.
+/// queued, answered or reopened, kept after its runs landed or escalated, unlike
+/// [`ResumePoint::merge_rounds`]. With `from`, the `seq` of a run's `run.started`: the most that
+/// run reached, counting the runs it resumed, though an answer since has started the count over.
 pub(super) fn merge_rounds_reached(
     events: &[crate::events::Event],
     repo: &str,
     number: u64,
+    from: Option<u64>,
 ) -> u32 {
-    let mut count = 0;
+    let (mut count, mut peak) = (0, 0);
     for event in jono::item_events(events, repo, number) {
         match event.kind.as_str() {
             jono::EV_ANSWERED | jono::EV_REOPENED => count = 0,
@@ -213,13 +215,20 @@ pub(super) fn merge_rounds_reached(
             _ if back_for_a_conflict(event) => count += 1,
             _ => {}
         }
+        if from.is_some_and(|seq| event.seq >= seq) {
+            peak = peak.max(count);
+        }
     }
-    count
+    if from.is_some() {
+        peak
+    } else {
+        count
+    }
 }
 
 /// Whether `event` is a `run.round` that went back to the builder for a conflict with the
 /// default branch, which raises the run's round limit.
-pub(super) fn back_for_a_conflict(event: &crate::events::Event) -> bool {
+fn back_for_a_conflict(event: &crate::events::Event) -> bool {
     let data = &event.data;
     event.kind == EV_ROUND
         && data.get("next").is_some_and(|next| next.is_object())

@@ -369,5 +369,49 @@ fn rounds_that_went_back_for_a_conflict_raise_the_round_limit_up_to_its_cap() {
         live.round,
         live.max_rounds
     );
-    assert_eq!(merge_rounds_reached(&events, REPO, 7), 0);
+    assert_eq!(merge_rounds_reached(&events, REPO, 7, None), 0);
+}
+
+#[test]
+fn a_resumed_run_shows_the_limit_its_earlier_runs_raised_also_after_an_answer() {
+    let mut events = vec![event(
+        1,
+        "work.imported",
+        serde_json::to_value(item(8)).unwrap(),
+    )];
+    let started = |seq: u64| {
+        event(
+            seq,
+            "run.started",
+            json!({"repo": REPO, "number": 8, "env": "app-8", "base": "b1"}),
+        )
+    };
+    let round = |seq: u64, n: u32, verdict: &str| {
+        event(
+            seq,
+            "run.round",
+            json!({"repo": REPO, "number": 8, "round": n, "verdict": verdict, "detail": "d",
+                   "steps": [], "next": {"feedback": "go on"}}),
+        )
+    };
+    // Run A: two conflicts, then it stops. Run B resumes: one more, and out of rounds at 8.
+    events.extend([started(2), round(3, 1, "conflict"), round(4, 2, "conflict")]);
+    events.extend([started(5), round(6, 3, "conflict")]);
+    events.extend((4..=8).map(|n| round(3 + u64::from(n), n, "changes")));
+    events.push(event(
+        12,
+        "run.escalated",
+        json!({"repo": REPO, "number": 8, "rounds": 8}),
+    ));
+    events.push(event(
+        13,
+        "work.answered",
+        json!({"repo": REPO, "number": 8, "answer": "go on"}),
+    ));
+    let mut answered = item(8);
+    answered.status = crate::jono::Status::Queued;
+    let live = super::live::from_events(&events, &answered, false, |_| None).unwrap();
+    assert_eq!((live.round, live.max_rounds), (8, super::MAX_ROUNDS + 3));
+    // The next run starts from five.
+    assert_eq!(merge_rounds_reached(&events, REPO, 8, None), 0);
 }
