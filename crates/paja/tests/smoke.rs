@@ -14458,6 +14458,7 @@ fn real_bwrap() -> Option<std::path::PathBuf> {
 /// A `bwrap` stand-in in `dir` that works as `real` (or `true`, without one) for its first
 /// `works` calls, and then fails as a broken one does. Linux only: elsewhere `bwrap` is never
 /// chosen.
+#[cfg(target_os = "linux")]
 fn fake_bwrap(dir: &Path, works: u32, real: Option<&Path>) -> std::path::PathBuf {
     let d = slash(dir);
     let run = real.map_or("exit 0".to_string(), |r| {

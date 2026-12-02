@@ -518,6 +518,8 @@ mod tests {
         }
     }
 
+    // Unix spellings: `/home/me` isn't an absolute path on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_programs_folder_may_not_expose_the_homes() {
         let keep_out = KeepOut {
