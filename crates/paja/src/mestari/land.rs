@@ -522,7 +522,7 @@ fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
 /// longer applies, is a question for the person; any other failure is an error.
 fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landing> {
     let (home, item) = (on.home, on.item);
-    if let Err(Unmerged { why, error }) = on.forge.merge(&item.repo, pr, method) {
+    if let Err(Unmerged { why, error, advice }) = on.forge.merge(&item.repo, pr, method) {
         return match why {
             Unmergeable::Refused(why) => Ok(Landing::Ask {
                 question: format!(
@@ -559,7 +559,10 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                          `required` in {CI_FILE} and add a workflow"
                 )
             }),
-            Unmergeable::ChecksRequired | Unmergeable::Failed => Err(error),
+            Unmergeable::ChecksRequired | Unmergeable::Failed => match advice {
+                Some(advice) => Err(error).context(advice),
+                None => Err(error),
+            },
         };
     }
     // Merged: from here nothing may turn this into an escalation.

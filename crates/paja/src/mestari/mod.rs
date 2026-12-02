@@ -2079,15 +2079,11 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
     let left = unsettled(ctx.home, ctx.repo, &state.follow_ups);
     let notes: Vec<String> = left.iter().map(|(text, _)| text.clone()).collect();
     let scene = ctx.scene(&state.base);
-    let ok = ahjo::untampered(ctx.home, ctx.repo)?;
-    let landed = land(
-        &scene,
-        &GhForge::new(ctx.home, &ok),
-        round,
-        &judged,
-        ctx.config,
-        &notes,
-    );
+    // A tamper stop is a landing error like any other, so `record_left` still runs.
+    let landed = ahjo::untampered(ctx.home, ctx.repo).and_then(|ok| {
+        let forge = GhForge::new(ctx.home, &ok);
+        land(&scene, &forge, round, &judged, ctx.config, &notes)
+    });
     drop(landing);
     let report = match landed {
         Ok(Landing::Retry(why)) => {

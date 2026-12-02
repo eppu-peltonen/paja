@@ -394,18 +394,22 @@ impl Forge for GhForge<'_> {
         } else {
             Unmergeable::Failed
         };
-        let error = match why {
-            Unmergeable::Refused(_) | Unmergeable::Conflict => err,
+        let advice = match why {
+            Unmergeable::Refused(_) | Unmergeable::Conflict => None,
             Unmergeable::ChecksRequired | Unmergeable::Failed => {
                 let gh = program();
-                err.context(format!(
+                Some(format!(
                     "{gh} pr merge {pr} failed; unless gh's message says why (a network error, a \
                      conflict), check that the token `{gh} auth status` shows may write to \
                      {repo}, and the default branch's protection rules"
                 ))
             }
         };
-        Err(Unmerged { why, error })
+        Err(Unmerged {
+            why,
+            error: err,
+            advice,
+        })
     }
 
     fn merge_commit(&self, pr: &str) -> Option<String> {

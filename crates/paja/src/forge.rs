@@ -219,6 +219,9 @@ pub enum Checks {
 pub struct Unmerged {
     pub why: Unmergeable,
     pub error: anyhow::Error,
+    /// What to check when the error doesn't say why, for the caller to add as context unless it
+    /// has a better hint.
+    pub advice: Option<String>,
 }
 
 /// Why a pull request didn't merge.

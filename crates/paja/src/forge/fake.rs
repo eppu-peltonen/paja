@@ -322,7 +322,8 @@ impl Forge for FakeForge {
         let mut state = self.0.borrow_mut();
         if let Some(why) = state.unmergeable.take() {
             let error = anyhow!("the forge didn't merge {pr}");
-            return Err(Unmerged { why, error });
+            let advice = None;
+            return Err(Unmerged { why, error, advice });
         }
         match state.pulls.get_mut(pr) {
             Some(pull) if pull.open => {
@@ -333,6 +334,7 @@ impl Forge for FakeForge {
             _ => Err(Unmerged {
                 why: Unmergeable::Failed,
                 error: anyhow!("no open pull request {pr}"),
+                advice: None,
             }),
         }
     }
