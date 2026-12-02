@@ -7,14 +7,14 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::ahjo::Untampered;
 use crate::events::Event;
 pub(crate) use crate::forge::Outside;
 use crate::forge::{Forge, GhForge, IssueState, NewLabel, OpenIssue, Thread as View};
 use crate::home::{Home, RunLock};
-use crate::run::{StepUsage, EV_ARBITRATED, EV_ROUND};
+use crate::run::{RunEvent, StepUsage};
 
 /// Most issues one sync reads. A sync that hits it refuses to close anything.
 pub const FETCH_LIMIT: usize = 1000;
@@ -222,37 +222,25 @@ fn queue_order(items: &mut [WorkItem]) {
     items.sort_by(|a, b| (&a.repo, a.priority).cmp(&(&b.repo, b.priority)));
 }
 
-pub const EV_IMPORTED: &str = "work.imported";
-pub const EV_CHANGED: &str = "work.changed";
-pub const EV_CLOSED: &str = "work.closed";
-pub const EV_REOPENED: &str = "work.reopened";
-/// Set on a `work.closed` event when the item is a follow-up that a sync no longer listed
-/// because `.paja/queue` says `follow-ups = off`, so a landed one stays landed when they come
-/// back on.
-const FOLLOW_UPS_OFF: &str = "follow_ups_off";
-/// The mark on a `work.reopened` of a follow-up hidden by `follow-ups = off` that GitHub
-/// reopened while it was hidden (a revert, say): it is a real reopen, so a landed one is queued.
-const REOPENED_ON_GITHUB: &str = "reopened_on_github";
-pub const EV_STATUS: &str = "work.status";
-/// A person answered an escalated item's question.
-pub const EV_ANSWERED: &str = "work.answered";
-/// A sync found which of an item's dependencies are still open: `{"number", "on": [...]}`.
-pub const EV_WAITING: &str = "work.waiting";
-/// A repository's first appearance in a log that holds events from before work items carried
-/// one: `{"repo"}`. It pins those older events to that repository (see [`legacy_repo`]).
-pub const EV_SYNCED: &str = "work.synced";
-/// A sync ran in a checkout of the repository: `{"repo", "path"}`, recorded when the path
-/// differs from the last one recorded, so Paja Desk knows where to run `gh` and `paja run`.
-pub const EV_CHECKOUT: &str = "work.checkout";
+mod events;
+mod queue;
+use events::{checkouts, placed, unplaced, Fact, Placed};
+pub use events::{
+    event_repo, item_events, legacy_repo, Answered, Checkout, ClaimSeen, Closed, Discussed,
+    Drafted, Listed, Reopened, Reply, StatusChange, Step, Steps, Synced, Talked, Waiting,
+    WorkEvent, EV_ANSWERED, EV_CHANGED, EV_CHECKOUT, EV_CLAIM, EV_CLOSED, EV_DISCUSSED, EV_DRAFTED,
+    EV_IMPORTED, EV_REOPENED, EV_STATUS, EV_SYNCED, EV_WAITING, REOPENED_ON_GITHUB,
+};
+use queue::Queue;
+
 /// The id this home's factory claims items under, created once: `{"id"}`.
 pub const EV_FACTORY: &str = "factory.created";
-/// What GitHub says about an item's claim, recorded when it changes: `{"repo", "number",
-/// "factory", "stale_after"}`, with `factory` null once the claim is gone.
-pub const EV_CLAIM: &str = "work.claim";
-/// The person talked an escalated item's question through with Mestari: `{"repo", "number",
-/// "said", "reply", "answer", "model", "steps"}`, `answer` the answer Mestari drew from it, if
-/// any, and `steps` what the call spent, as a round's are.
-pub const EV_DISCUSSED: &str = "work.discussed";
+
+/// [`EV_FACTORY`]'s payload.
+#[derive(Deserialize)]
+struct FactoryCreated {
+    id: String,
+}
 
 /// How long a claim lasts without being renewed. A run renews it at each round.
 pub const CLAIM_SECS: u64 = 6 * 60 * 60;
@@ -280,18 +268,19 @@ impl Claim {
 }
 
 /// The factory id of the first `factory.created` event, if one was recorded.
-fn factory_of(events: &[Event]) -> Option<&str> {
+fn factory_of(events: &[Event]) -> Option<String> {
     events
         .iter()
         .find(|e| e.kind == EV_FACTORY)
-        .and_then(|e| e.data["id"].as_str())
+        .and_then(|e| FactoryCreated::deserialize(&e.data).ok())
+        .map(|created| created.id)
 }
 
 /// The factory holding `item` when it is not the factory of `events` and its claim is still live
 /// at `now`: such an item is skipped.
 pub fn held_by_other<'a>(events: &[Event], item: &'a WorkItem, now: u64) -> Option<&'a str> {
     let claim = item.claim.as_ref()?;
-    (Some(claim.factory.as_str()) != factory_of(events) && !claim.is_stale(now))
+    (Some(claim.factory.as_str()) != factory_of(events).as_deref() && !claim.is_stale(now))
         .then_some(claim.factory.as_str())
 }
 
@@ -719,109 +708,6 @@ pub struct Kept {
     pub why: String,
 }
 
-#[derive(Deserialize)]
-struct Waiting {
-    number: u64,
-    on: Vec<u64>,
-}
-
-#[derive(Deserialize)]
-struct ClaimSeen {
-    number: u64,
-    #[serde(default)]
-    factory: Option<String>,
-    #[serde(default)]
-    stale_after: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Number {
-    number: u64,
-}
-
-/// The part of a `run.round` event the queue reads. Rounds recorded before usage was kept have
-/// no `steps`. Each step is read on its own, so one Paja can't read doesn't stop the queue.
-#[derive(Deserialize)]
-struct Round {
-    number: u64,
-    #[serde(default)]
-    steps: Value,
-}
-
-#[derive(Deserialize)]
-struct Discussed {
-    // Read leniently, as a round's steps are: one event Paja can't read must not stop the queue.
-    #[serde(default)]
-    said: Option<String>,
-    #[serde(default)]
-    reply: Option<String>,
-    #[serde(default)]
-    answer: Option<String>,
-    #[serde(default)]
-    steps: Value,
-    /// A message Mestari gave no reply to: its spend counts, but it joins no talk.
-    #[serde(default)]
-    failed: bool,
-}
-
-#[derive(Deserialize)]
-struct Answered {
-    number: u64,
-    #[serde(flatten)]
-    answer: Answer,
-}
-
-#[derive(Deserialize)]
-struct StatusChange {
-    number: u64,
-    status: Status,
-    note: Option<String>,
-    /// The escalation's [`Brief`]. Absent in older logs and for other changes.
-    #[serde(default)]
-    brief: Option<Brief>,
-    /// Set when `paja run` claimed the item, so a run that stopped can be told apart from a
-    /// person's or another worker's claim. Absent in older logs.
-    #[serde(default)]
-    run: bool,
-}
-
-/// Whether `event` is one of the queue's or a run's, which carry a `repo` (the tamper events
-/// use that name for a git directory instead, and belong to the checkout, not an item).
-fn is_item_event(event: &Event) -> bool {
-    (event.kind.starts_with("work.") || event.kind.starts_with("run."))
-        && event.kind != crate::ahjo::EV_TAMPERED
-        && event.kind != crate::ahjo::EV_TAMPER_CHECKED
-}
-
-/// The repository the events written before work items carried one belong to: the first
-/// repository a `work.*` event names (the first `paja work sync` the log records writes one),
-/// or `fallback`, the repository of the checkout the command runs in, when none does yet.
-/// Replay applies this; nothing in `events.jsonl` is rewritten.
-pub fn legacy_repo<'a>(events: &'a [Event], fallback: &'a str) -> &'a str {
-    events
-        .iter()
-        .filter(|e| e.kind.starts_with("work."))
-        .find_map(|e| e.data["repo"].as_str())
-        .unwrap_or(fallback)
-}
-
-/// The repository `event` belongs to: the one it names, else `legacy` (see [`legacy_repo`]).
-pub fn event_repo<'a>(event: &'a Event, legacy: &'a str) -> &'a str {
-    event.data["repo"].as_str().unwrap_or(legacy)
-}
-
-/// The events of item `number` of `repo` (`fallback` as in [`legacy_repo`] is `repo` itself).
-pub fn item_events<'a>(
-    events: &'a [Event],
-    repo: &'a str,
-    number: u64,
-) -> impl Iterator<Item = &'a Event> {
-    let legacy = legacy_repo(events, repo);
-    events
-        .iter()
-        .filter(move |e| e.data["number"] == number && event_repo(e, legacy) == repo)
-}
-
 /// Whether the log shows that the `work-<n>` environment an older release made last held this
 /// item's run: the latest `run.started` in an environment named `work-<n>` is one of the item's
 /// (an item from a log that names no repository counts as `repo`'s, as everywhere else), and no
@@ -834,10 +720,12 @@ pub(crate) fn ran_in_work_n(events: &[Event], repo: &str, number: u64) -> bool {
         item_events(events, repo, number).map(|e| e.seq).collect();
     let mut ours = false;
     for e in events {
-        if e.kind == crate::run::EV_STARTED && e.data["env"].as_str() == Some(plain.as_str()) {
-            ours = mine.contains(&e.seq);
-        } else if e.kind == crate::run::EV_LANDED && mine.contains(&e.seq) {
-            ours = false;
+        match RunEvent::read(e) {
+            Some(RunEvent::Started(started)) if started.env == plain => {
+                ours = mine.contains(&e.seq);
+            }
+            Some(RunEvent::Landed(_)) if mine.contains(&e.seq) => ours = false,
+            _ => {}
         }
     }
     ours
@@ -853,14 +741,9 @@ fn pin_legacy(
     repo: &str,
 ) -> Result<Vec<Event>> {
     let events = log.read_all()?;
-    let unkeyed = events
-        .iter()
-        .any(|e| is_item_event(e) && e.data["repo"].as_str().is_none());
-    let pinned = events
-        .iter()
-        .any(|e| e.kind.starts_with("work.") && e.data["repo"].as_str().is_some());
-    if unkeyed && !pinned {
-        log.append(lock, EV_SYNCED, json!({ "repo": repo }))?;
+    if unplaced(&events) {
+        let repo = repo.to_string();
+        WorkEvent::Synced(Synced { repo }).append(log, lock)?;
         return log.read_all();
     }
     Ok(events)
@@ -868,205 +751,46 @@ fn pin_legacy(
 
 /// The queue of one repository, derived by replaying the event log.
 pub fn replay_repo(events: &[Event], repo: &str) -> Result<BTreeMap<u64, WorkItem>> {
-    Ok(replay(events, repo)?
+    Ok(items_in(replay(events, repo)?, repo))
+}
+
+/// `repo`'s items among every repository's, by number.
+fn items_in(items: BTreeMap<Key, WorkItem>, repo: &str) -> BTreeMap<u64, WorkItem> {
+    items
         .into_iter()
         .filter(|((r, _), _)| r == repo)
         .map(|((_, number), item)| (number, item))
-        .collect())
+        .collect()
 }
 
 /// Every repository's queue, derived by replaying the event log. Events written before they
 /// carried a repository belong to [`legacy_repo`] (`fallback` is the checkout's repository).
 pub fn replay(events: &[Event], fallback: &str) -> Result<BTreeMap<Key, WorkItem>> {
-    Ok(replay_with_hidden(events, fallback)?.0)
+    Ok(replay_with_hidden(events, fallback)?.items)
 }
 
-/// [`replay`], and the closed items whose last close was a follow-up hidden by
-/// `follow-ups = off` rather than closed on GitHub.
-#[expect(clippy::too_many_lines, reason = "split: one fn per event kind")]
-fn replay_with_hidden(
-    events: &[Event],
-    fallback: &str,
-) -> Result<(BTreeMap<Key, WorkItem>, BTreeSet<Key>)> {
-    let mut items: BTreeMap<Key, WorkItem> = BTreeMap::new();
-    // Follow-ups whose last close came from `follow-ups = off`, not from GitHub.
-    let mut hidden: BTreeSet<Key> = BTreeSet::new();
-    let bad = |event: &Event| format!("event {} ({}) has unexpected data", event.seq, event.kind);
-    let legacy = legacy_repo(events, fallback);
-    for event in events {
-        let repo = event_repo(event, legacy);
-        // The item an event is about.
-        let key = |number: u64| (repo.to_string(), number);
-        match event.kind.as_str() {
-            EV_IMPORTED => {
-                let issue: Issue =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                items.insert(
-                    key(issue.number),
-                    WorkItem {
-                        repo: repo.to_string(),
-                        number: issue.number,
-                        title: issue.title,
-                        body: issue.body,
-                        url: issue.url,
-                        open: true,
-                        status: Status::Queued,
-                        note: None,
-                        usage: None,
-                        answers: Vec::new(),
-                        waiting_on: Vec::new(),
-                        priority: issue.priority,
-                        claim: None,
-                        brief: None,
-                        talk: Vec::new(),
-                    },
-                );
-            }
-            EV_CLAIM => {
-                let seen: ClaimSeen =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if let Some(item) = items.get_mut(&key(seen.number)) {
-                    item.claim = seen.factory.map(|factory| Claim {
-                        factory,
-                        stale_after: seen.stale_after,
-                    });
-                }
-            }
-            EV_CHANGED => {
-                let issue: Issue =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if let Some(item) = items.get_mut(&key(issue.number)) {
-                    item.title = issue.title;
-                    item.body = issue.body;
-                    item.url = issue.url;
-                    item.priority = issue.priority;
-                }
-            }
-            EV_CLOSED | EV_REOPENED => {
-                let n: Number =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if let Some(item) = items.get_mut(&key(n.number)) {
-                    item.open = event.kind == EV_REOPENED;
-                    // A landed issue opened again (say after a revert) needs work again, but
-                    // not a follow-up that only comes back because follow-ups are on again.
-                    let back_from_rules = if item.open {
-                        hidden.remove(&key(n.number)) && event.data[REOPENED_ON_GITHUB] != true
-                    } else {
-                        if event.data[FOLLOW_UPS_OFF] == true {
-                            hidden.insert(key(n.number));
-                        } else {
-                            hidden.remove(&key(n.number));
-                        }
-                        false
-                    };
-                    if item.open && item.status == Status::Landed && !back_from_rules {
-                        item.status = Status::Queued;
-                        item.note = None;
-                        item.brief = None;
-                        item.talk.clear();
-                    }
-                }
-            }
-            EV_STATUS => {
-                let change: StatusChange =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if let Some(item) = items.get_mut(&key(change.number)) {
-                    item.status = change.status;
-                    item.note = change.note;
-                    item.brief = change.brief;
-                    // A talk belongs to the escalation it was about.
-                    item.talk.clear();
-                }
-            }
-            EV_WAITING => {
-                let waiting: Waiting =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if let Some(item) = items.get_mut(&key(waiting.number)) {
-                    item.waiting_on = waiting.on;
-                }
-            }
-            EV_ANSWERED => {
-                let answered: Answered =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                if let Some(item) = items.get_mut(&key(answered.number)) {
-                    item.answers.push(answered.answer);
-                }
-            }
-            EV_ROUND | EV_ARBITRATED | EV_DISCUSSED => {
-                let round: Round =
-                    serde_json::from_value(event.data.clone()).with_context(|| bad(event))?;
-                // A talk record Paja can't read joins no talk; its steps still count below.
-                let talk = (event.kind == EV_DISCUSSED)
-                    .then(|| serde_json::from_value::<Discussed>(event.data.clone()).ok())
-                    .flatten();
-                if let Some(talk) = talk {
-                    let item = items.get_mut(&key(round.number));
-                    if let (Some(item), false, Some(reply)) = (item, talk.failed, talk.reply) {
-                        let cost_usd = talk
-                            .steps
-                            .as_array()
-                            .map_or(&[][..], |s| &s[..])
-                            .iter()
-                            .filter_map(|s| s.get("cost_usd").and_then(Value::as_f64))
-                            .reduce(|a, b| a + b);
-                        item.talk.push(Talk {
-                            said: talk.said.unwrap_or_default(),
-                            reply,
-                            answer: talk.answer,
-                            cost_usd,
-                        });
-                    }
-                }
-                // Steps that aren't a list count as one step whose usage is unknown.
-                let steps = match round.steps {
-                    Value::Null => Vec::new(),
-                    Value::Array(steps) => steps,
-                    other => vec![other],
-                };
-                if let (Some(item), false) = (items.get_mut(&key(round.number)), steps.is_empty()) {
-                    let usage = item.usage.get_or_insert_with(Usage::default);
-                    for step in steps {
-                        // Usage is informational: a step that can't be read counts as one whose
-                        // usage is unknown.
-                        match serde_json::from_value::<StepUsage>(step) {
-                            Ok(step) => usage.add(&step),
-                            Err(_) => {
-                                usage.steps += 1;
-                                usage.unknown_steps += 1;
-                                if usage.unreadable_events.last() != Some(&event.seq) {
-                                    usage.unreadable_events.push(event.seq);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    // An item no sync has judged yet (imported before Jono read dependencies) waits on every
-    // dependency its body names, so a claim before the next sync can't start it too early.
-    let recorded = waiting_recorded(events, legacy);
-    for (key, item) in items.iter_mut() {
-        if !recorded.contains(key) {
-            item.waiting_on = dependencies(item.number, &item.body);
-        }
-    }
-    Ok((items, hidden))
-}
-
-/// The items a `work.waiting` event was ever recorded for.
-fn waiting_recorded(events: &[Event], legacy: &str) -> BTreeSet<Key> {
-    events
+/// Every repository's queue as [`replay`] derives it, with the follow-ups whose last close came
+/// from `follow-ups = off` rather than GitHub, and the items a sync judged the dependencies of.
+fn replay_with_hidden(events: &[Event], fallback: &str) -> Result<Queue> {
+    Ok(placed(events, fallback)?
         .iter()
-        .filter(|e| e.kind == EV_WAITING)
-        .filter_map(|e| {
-            Some((
-                event_repo(e, legacy).to_string(),
-                e.data["number"].as_u64()?,
-            ))
-        })
-        .collect()
+        .fold(Queue::default(), Queue::after)
+        .finish())
+}
+
+/// The facts of `repo` in `events`, oldest first (`repo` is the fallback, as in [`legacy_repo`]).
+fn facts_of(events: &[Event], repo: &str) -> Result<Vec<Placed>> {
+    let mut facts = placed(events, repo)?;
+    facts.retain(|placed| placed.repo == repo);
+    Ok(facts)
+}
+
+/// The status changes among `facts`, in their order, each with its fact.
+fn status_changes(facts: &[Placed]) -> impl DoubleEndedIterator<Item = (&Placed, &StatusChange)> {
+    facts.iter().filter_map(|placed| match &placed.fact {
+        Fact::Work(WorkEvent::Status(change)) => Some((placed, change)),
+        _ => None,
+    })
 }
 
 /// The repository (`owner/name`) of the checkout at `path`, from `gh repo view`. Work items
@@ -1098,8 +822,12 @@ pub fn repo_name_within(
             events
                 .iter()
                 .rev()
-                .filter(|e| e.kind == crate::ahjo::EV_TAMPERED && e.data["repo"] == key)
-                .find_map(|e| e.data["work_repo"].as_str().map(str::to_string))
+                .filter(|e| e.kind == crate::ahjo::EV_TAMPERED)
+                .filter_map(RunEvent::read)
+                .find_map(|e| match e {
+                    RunEvent::Tampered(stop) if stop.repo == key => stop.work_repo,
+                    _ => None,
+                })
                 .ok_or(err)
         }
         Err(err) => Err(err),
@@ -1132,14 +860,7 @@ pub fn list_all(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
 /// works outside a GitHub checkout too.
 pub fn list_all_from(home: &Home, checkout: &Path) -> Result<Vec<WorkItem>> {
     let events = home.events().read_all()?;
-    let pinned = events
-        .iter()
-        .filter(|e| e.kind.starts_with("work."))
-        .any(|e| e.data["repo"].is_string());
-    let unplaced = events
-        .iter()
-        .any(|e| is_item_event(e) && !e.data["repo"].is_string());
-    let fallback = if unplaced && !pinned {
+    let fallback = if unplaced(&events) {
         repo_name(home, checkout)?
     } else {
         String::new()
@@ -1353,11 +1074,8 @@ pub fn claim(home: &Home, repo: &str) -> Result<Option<WorkItem>> {
     let Some(mut item) = items.into_iter().find(is_ready) else {
         return Ok(None);
     };
-    log.append(
-        &lock,
-        EV_STATUS,
-        json!({ "repo": repo, "number": item.number, "status": Status::Active, "note": null }),
-    )?;
+    let change = StatusChange::new(repo, item.number, Status::Active, None);
+    WorkEvent::Status(change).append(&log, &lock)?;
     item.status = Status::Active;
     item.note = None;
     item.brief = None;
@@ -1408,14 +1126,7 @@ pub fn claim_for_run_item(
         let Some(run_lock) = home.try_run_lock(repo, item.number)? else {
             continue;
         };
-        log.append(
-            &lock,
-            EV_STATUS,
-            json!({
-                "repo": repo, "number": item.number, "status": Status::Active, "note": null,
-                "run": true
-            }),
-        )?;
+        WorkEvent::Status(StatusChange::by_run(repo, item.number)).append(&log, &lock)?;
         let mut item = item;
         item.status = Status::Active;
         item.note = None;
@@ -1507,11 +1218,7 @@ pub fn claim_for_run_on(
         match race {
             Race::Won => {}
             Race::LostTo(winner) => {
-                log.append(
-                    &lock,
-                    EV_CLAIM,
-                    claim_event(repo, item.number, Some(&winner)),
-                )?;
+                claim_event(repo, item.number, Some(&winner)).append(&log, &lock)?;
                 continue;
             }
             Race::Gone => continue,
@@ -1520,15 +1227,8 @@ pub fn claim_for_run_on(
             factory: me.clone(),
             stale_after: Some(format_utc(now_secs() + CLAIM_SECS)),
         };
-        log.append(&lock, EV_CLAIM, claim_event(repo, item.number, Some(&mine)))?;
-        log.append(
-            &lock,
-            EV_STATUS,
-            json!({
-                "repo": repo, "number": item.number, "status": Status::Active, "note": null,
-                "run": true
-            }),
-        )?;
+        claim_event(repo, item.number, Some(&mine)).append(&log, &lock)?;
+        WorkEvent::Status(StatusChange::by_run(repo, item.number)).append(&log, &lock)?;
         let mut item = item;
         item.status = Status::Active;
         item.note = None;
@@ -1544,11 +1244,12 @@ pub fn claim_for_run_on(
     Ok(None)
 }
 
-fn claim_event(repo: &str, number: u64, claim: Option<&Claim>) -> Value {
-    json!({
-        "repo": repo, "number": number,
-        "factory": claim.map(|c| c.factory.as_str()),
-        "stale_after": claim.and_then(|c| c.stale_after.as_deref()),
+fn claim_event(repo: &str, number: u64, claim: Option<&Claim>) -> WorkEvent {
+    WorkEvent::Claim(ClaimSeen {
+        repo: Some(repo.to_string()),
+        number,
+        factory: claim.map(|c| c.factory.clone()),
+        stale_after: claim.and_then(|c| c.stale_after.clone()),
     })
 }
 
@@ -1779,9 +1480,7 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
         stale_after: Some(format_utc(now + CLAIM_SECS)),
     };
     let name = forge.repo_name()?;
-    let lock = home.lock()?;
-    home.events()
-        .append(&lock, EV_CLAIM, claim_event(&name, number, Some(&mine)))?;
+    claim_event(&name, number, Some(&mine)).record(home)?;
     Ok(())
 }
 
@@ -1869,9 +1568,7 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
         }
         // Recorded as a sync would read it: an issue without the label holds nothing.
         let stays = stays.filter(|_| labelled);
-        let lock = home.lock()?;
-        home.events()
-            .append(&lock, EV_CLAIM, claim_event(&name, number, stays.as_ref()))?;
+        claim_event(&name, number, stays.as_ref()).record(home)?;
         Ok(())
     })();
     if let Err(err) = result {
@@ -1926,20 +1623,13 @@ pub fn left_active(home: &Home, repo: &str) -> Result<Vec<u64>> {
 /// priority order. Items a person or another worker claimed with `paja work claim` are in
 /// neither.
 fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<WorkItem>)> {
-    // Which items' latest status change was a run's claim.
-    let mut by_run = BTreeMap::new();
-    // Replaying first refuses a status change it can't read, so every one parses here. Only
-    // this repository's items are ever taken, whatever the log holds of others.
+    // Which items' latest status change was a run's claim. Only this repository's items are
+    // ever taken, whatever the log holds of others.
     let items = replay_repo(events, repo)?;
-    let legacy = legacy_repo(events, repo);
-    for event in events
-        .iter()
-        .filter(|e| e.kind == EV_STATUS && event_repo(e, legacy) == repo)
-    {
-        if let Ok(change) = serde_json::from_value::<StatusChange>(event.data.clone()) {
-            by_run.insert(change.number, change.run && change.status == Status::Active);
-        }
-    }
+    let facts = facts_of(events, repo)?;
+    let by_run: BTreeMap<u64, bool> = status_changes(&facts)
+        .map(|(_, change)| (change.number, change.run && change.status == Status::Active))
+        .collect();
     let left = items
         .values()
         .filter(|item| {
@@ -2006,11 +1696,11 @@ pub fn set_status_with(
              it waits for>\"`"
         );
     }
-    let mut data = json!({ "repo": repo, "number": number, "status": status, "note": note });
-    if let Some(brief) = brief {
-        data["brief"] = serde_json::to_value(brief)?;
-    }
-    log.append(&lock, EV_STATUS, data)?;
+    let change = StatusChange {
+        brief: brief.cloned(),
+        ..StatusChange::new(repo, number, status, note)
+    };
+    WorkEvent::Status(change).append(&log, &lock)?;
     item.status = status;
     item.note = note.map(str::to_string);
     item.brief = brief.cloned();
@@ -2345,21 +2035,16 @@ fn record_checkout(home: &Home, repo: &str, path: &Path) -> Result<()> {
     };
     let lock = home.lock()?;
     let log = home.events();
-    let last = log
-        .read_all()?
-        .into_iter()
+    let last = checkouts(&log.read_all()?)
         .rev()
-        .find(|e| e.kind == EV_CHECKOUT && e.data["repo"] == repo);
+        .find(|checkout| checkout.repo == repo);
     // The same directory spelled another way (through a symlink, a Windows short name) is
     // not news either.
-    if last.is_some_and(|e| {
-        e.data["path"]
-            .as_str()
-            .is_some_and(|recorded| same_dir(Path::new(recorded), &path))
-    }) {
+    if last.is_some_and(|checkout| same_dir(Path::new(&checkout.path), &path)) {
         return Ok(());
     }
-    log.append(&lock, EV_CHECKOUT, json!({ "repo": repo, "path": text }))?;
+    let (repo, path) = (repo.to_string(), text.to_string());
+    WorkEvent::Checkout(Checkout { repo, path }).append(&log, &lock)?;
     Ok(())
 }
 
@@ -2389,8 +2074,8 @@ pub fn apply_with(
 /// The landed follow-ups of `repo` whose last close came from `follow-ups = off`, each with
 /// when (milliseconds since the epoch) that close was written.
 fn landed_hidden(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
-    let (items, hidden) = replay_with_hidden(events, repo)?;
-    let legacy = legacy_repo(events, repo);
+    let Queue { items, hidden, .. } = replay_with_hidden(events, repo)?;
+    let facts = facts_of(events, repo)?;
     let mut found = BTreeMap::new();
     for (r, number) in hidden {
         let landed = items
@@ -2399,11 +2084,9 @@ fn landed_hidden(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
         if r != repo || !landed {
             continue;
         }
-        let closed = events.iter().rev().find(|event| {
-            event.kind == EV_CLOSED
-                && event.data["number"] == number
-                && event_repo(event, legacy) == repo
-        });
+        let closed = facts.iter().rev().find(
+            |placed| matches!(&placed.fact, Fact::Work(WorkEvent::Closed(c)) if c.number == number),
+        );
         if let Some(closed) = closed {
             found.insert(number, closed.ts_ms);
         }
@@ -2424,18 +2107,16 @@ fn landed_reopen_since(landed_at: u64) -> u64 {
 /// with when (milliseconds since the epoch) the landing was written.
 fn landed_open(events: &[Event], repo: &str) -> Result<BTreeMap<u64, u64>> {
     let items = replay_repo(events, repo)?;
-    let legacy = legacy_repo(events, repo);
+    let facts = facts_of(events, repo)?;
     let mut found = BTreeMap::new();
     for item in items
         .values()
         .filter(|item| item.open && item.status == Status::Landed)
     {
-        let landed = events.iter().rev().find(|event| {
-            event.kind == EV_STATUS
-                && event.data["number"] == item.number
-                && event.data["status"] == Status::Landed.as_str()
-                && event_repo(event, legacy) == repo
-        });
+        let landed = status_changes(&facts)
+            .rev()
+            .find(|(_, change)| change.number == item.number && change.status == Status::Landed)
+            .map(|(placed, _)| placed);
         if let Some(landed) = landed {
             found.insert(item.number, landed.ts_ms);
         }
@@ -2487,53 +2168,45 @@ fn apply_listed(
     let lock = home.lock()?;
     let log = home.events();
     let events = pin_legacy(&lock, &log, repo)?;
-    let (all, closed_by_rule) = replay_with_hidden(&events, repo)?;
-    let items: BTreeMap<u64, WorkItem> = all
-        .into_iter()
-        .filter(|((r, _), _)| r == repo)
-        .map(|((_, number), item)| (number, item))
-        .collect();
-    let back_from_rules: BTreeSet<u64> = closed_by_rule
-        .into_iter()
-        .filter(|(r, number)| r == repo && !reopened.contains(number))
-        .map(|(_, number)| number)
-        .collect();
-    let recorded: BTreeSet<u64> = waiting_recorded(&events, legacy_repo(&events, repo))
-        .into_iter()
-        .filter(|(r, _)| r == repo)
-        .map(|(_, number)| number)
-        .collect();
+    let queue = replay_with_hidden(&events, repo)?;
+    let items = items_in(queue.items, repo);
+    let mut back_from_rules = numbers_in(queue.hidden, repo);
+    back_from_rules.retain(|number| !reopened.contains(number));
+    let recorded = numbers_in(queue.judged, repo);
     let mut report = SyncReport {
         repo: repo.to_string(),
         ..SyncReport::default()
     };
+    let repo_named = || Some(repo.to_string());
     // An issue as an event records it, with its repository.
-    let issue_data = |issue: &Issue| -> Result<Value> {
-        let mut data = serde_json::to_value(issue)?;
-        data["repo"] = json!(repo);
-        Ok(data)
+    let listed = |issue: &Issue| Listed {
+        repo: repo_named(),
+        issue: issue.clone(),
     };
     for issue in open {
         match items.get(&issue.number) {
             None => {
-                log.append(&lock, EV_IMPORTED, issue_data(issue)?)?;
+                WorkEvent::Imported(listed(issue)).append(&log, &lock)?;
                 report.imported.push(issue.number);
             }
             Some(item) => {
                 let reopened_landed =
                     item.status == Status::Landed && reopened.contains(&issue.number);
                 if !item.open || reopened_landed {
-                    let mut data = json!({ "repo": repo, "number": issue.number });
-                    if reopened.contains(&issue.number) {
-                        data[REOPENED_ON_GITHUB] = json!(true);
-                    }
-                    log.append(&lock, EV_REOPENED, data)?;
+                    let reopened_on_github = reopened.contains(&issue.number);
+                    let number = issue.number;
+                    let again = Reopened {
+                        repo: repo_named(),
+                        number,
+                        reopened_on_github,
+                    };
+                    WorkEvent::Reopened(again).append(&log, &lock)?;
                     report.reopened.push(issue.number);
                 }
                 if (&item.title, &item.body, &item.url, item.priority)
                     != (&issue.title, &issue.body, &issue.url, issue.priority)
                 {
-                    log.append(&lock, EV_CHANGED, issue_data(issue)?)?;
+                    WorkEvent::Changed(listed(issue)).append(&log, &lock)?;
                     report.changed.push(issue.number);
                 }
             }
@@ -2561,25 +2234,34 @@ fn apply_listed(
         // matches, so replay stops assuming it waits on all of them.
         let first = !recorded.contains(&issue.number) && !named.is_empty();
         if on != before || first {
-            log.append(
-                &lock,
-                EV_WAITING,
-                json!({ "repo": repo, "number": issue.number, "on": on }),
-            )?;
+            let (repo, number) = (repo_named(), issue.number);
+            WorkEvent::Waiting(Waiting { repo, number, on }).append(&log, &lock)?;
         }
     }
     for item in items.values() {
         let still_open = open.iter().any(|issue| issue.number == item.number);
         if item.open && !still_open {
-            let mut data = json!({ "repo": repo, "number": item.number });
-            if item.priority == Priority::FollowUp && hidden.contains(&item.number) {
-                data[FOLLOW_UPS_OFF] = json!(true);
-            }
-            log.append(&lock, EV_CLOSED, data)?;
+            let follow_ups_off =
+                item.priority == Priority::FollowUp && hidden.contains(&item.number);
+            let number = item.number;
+            let gone = Closed {
+                repo: repo_named(),
+                number,
+                follow_ups_off,
+            };
+            WorkEvent::Closed(gone).append(&log, &lock)?;
             report.closed.push(item.number);
         }
     }
     Ok(report)
+}
+
+/// The numbers of `repo`'s items among `keys`.
+fn numbers_in(keys: BTreeSet<Key>, repo: &str) -> BTreeSet<u64> {
+    keys.into_iter()
+        .filter(|(r, _)| r == repo)
+        .map(|(_, number)| number)
+        .collect()
 }
 
 /// Whether the log says this factory holds item `number` of `repo`.
@@ -2593,7 +2275,7 @@ fn item_claimed_here(home: &Home, repo: &str, number: u64) -> bool {
     items
         .get(&number)
         .and_then(|item| item.claim.as_ref())
-        .is_some_and(|claim| Some(claim.factory.as_str()) == factory_of(&events))
+        .is_some_and(|claim| Some(&claim.factory) == factory_of(&events).as_ref())
 }
 
 /// Record what a sync read of the claims on `seen`, the issues it listed: `held` holds the claim
@@ -2612,11 +2294,7 @@ fn apply_claims(
             continue;
         };
         if item.claim.as_ref() != held.get(number) {
-            log.append(
-                &lock,
-                EV_CLAIM,
-                claim_event(repo, *number, held.get(number)),
-            )?;
+            claim_event(repo, *number, held.get(number)).append(&log, &lock)?;
         }
     }
     Ok(())
@@ -2635,34 +2313,41 @@ pub fn answer_by_arbiter(
     let lock = home.lock()?;
     let log = home.events();
     pin_legacy(&lock, &log, repo)?;
-    log.append(
-        &lock,
-        EV_ANSWERED,
-        json!({
-            "repo": repo, "number": number, "question": question, "answer": text,
-            "by": BY_ARBITER
-        }),
-    )?;
-    log.append(
-        &lock,
-        EV_STATUS,
-        json!({ "repo": repo, "number": number, "status": Status::Queued, "note": null }),
-    )?;
+    let answer = Answer {
+        question: Some(question.to_string()),
+        answer: text.to_string(),
+        by: Some(BY_ARBITER.to_string()),
+    };
+    answered_and_queued(&log, &lock, repo, number, answer)
+}
+
+/// Record `answer` to item `number`'s question and queue the item again, under `lock`.
+fn answered_and_queued(
+    log: &crate::events::EventLog,
+    lock: &crate::home::HomeLock,
+    repo: &str,
+    number: u64,
+    answer: Answer,
+) -> Result<()> {
+    let (repo_named, number) = (Some(repo.to_string()), number);
+    WorkEvent::Answered(Answered {
+        repo: repo_named,
+        number,
+        answer,
+    })
+    .append(log, lock)?;
+    let queued = StatusChange::new(repo, number, Status::Queued, None);
+    WorkEvent::Status(queued).append(log, lock)?;
     Ok(())
 }
 
 /// The sequence number of the latest `work.status` of item `number` of `repo` in `events`: the
-/// escalation an item waits on, which a talk with Mestari is about. None when it has none.
+/// escalation an item waits on, which a talk with Mestari is about. None when it has none, or
+/// when the log can't be read as the queue's.
 pub fn status_seq(events: &[Event], repo: &str, number: u64) -> Option<u64> {
-    let legacy = legacy_repo(events, repo);
-    events
-        .iter()
-        .rfind(|e| {
-            e.kind == EV_STATUS
-                && event_repo(e, legacy) == repo
-                && e.data["number"].as_u64() == Some(number)
-        })
-        .map(|e| e.seq)
+    status_changes(&facts_of(events, repo).ok()?)
+        .rfind(|(_, change)| change.number == number)
+        .map(|(placed, _)| placed.seq)
 }
 
 /// Why [`discussed`] kept no reply: the item moved on from the question it was about. Nothing
@@ -2679,18 +2364,23 @@ impl std::fmt::Display for NotKept {
 impl std::error::Error for NotKept {}
 
 /// Record an exchange of the person's talk with Mestari about escalated item `number` of the
-/// repository named `repo` (`owner/name`) as `work.discussed`: `data` holds its `said`,
-/// `reply`, `answer`, `model` and `steps`, and `failed: true` for a message Mestari gave no
-/// reply to, whose spend counts but which joins no talk. `about` is the [`status_seq`] the
-/// talk started from: refused when the item's status changed since (an answer came in
-/// meanwhile, or a new escalation), as the reply is about a question no longer asked.
-pub fn discussed(
+/// repository named `repo` (`owner/name`) as `work.discussed`: what was said, replied and
+/// spent ([`Talked`]); a message Mestari gave no reply to is `failed`, and its spend counts but
+/// it joins no talk. `about` is the [`status_seq`] the talk started from: refused when the
+/// item's status changed since (an answer came in meanwhile, or a new escalation), as the reply
+/// is about a question no longer asked.
+pub fn discussed<T>(
     home: &Home,
     repo: &str,
     number: u64,
     about: Option<u64>,
-    data: Value,
-) -> Result<WorkItem> {
+    talked: T,
+) -> Result<WorkItem>
+where
+    T: TryInto<Talked>,
+    anyhow::Error: From<T::Error>,
+{
+    let talked: Talked = talked.try_into()?;
     let lock = home.lock()?;
     let log = home.events();
     let events = pin_legacy(&lock, &log, repo)?;
@@ -2698,7 +2388,7 @@ pub fn discussed(
         .remove(&number)
         .with_context(|| no_item(repo, number))?;
     // A failed message joins no talk, so only its spend is kept, whatever the item is now.
-    let failed = data["failed"] == json!(true);
+    let failed = talked.failed;
     if !failed && item.status != Status::Escalated {
         return Err(NotKept(format!(
             "work item #{number} is {} now, so Mestari's reply about its question isn't kept; \
@@ -2714,10 +2404,13 @@ pub fn discussed(
         ))
         .into());
     }
-    let mut data = data;
-    data["repo"] = json!(repo);
-    data["number"] = json!(number);
-    log.append(&lock, EV_DISCUSSED, data)?;
+    let repo_named = Some(repo.to_string());
+    WorkEvent::Discussed(Discussed {
+        repo: repo_named,
+        number,
+        talked,
+    })
+    .append(&log, &lock)?;
     let events = log.read_all()?;
     replay_repo(&events, repo)?
         .remove(&number)
@@ -2762,19 +2455,7 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
             answer: text.to_string(),
             by: None,
         };
-        log.append(
-            &lock,
-            EV_ANSWERED,
-            json!({
-                "repo": name, "number": number, "question": answer.question,
-                "answer": answer.answer
-            }),
-        )?;
-        log.append(
-            &lock,
-            EV_STATUS,
-            json!({ "repo": name, "number": number, "status": Status::Queued, "note": null }),
-        )?;
+        answered_and_queued(&log, &lock, &name, number, answer.clone())?;
         item.answers.push(answer);
         item.status = Status::Queued;
         item.note = None;
@@ -2938,24 +2619,22 @@ pub fn known_checkouts(home: &Home, repo: &str) -> Result<Vec<std::path::PathBuf
         .iter()
         .rev()
         .filter_map(|e| match e.kind.as_str() {
-            EV_CHECKOUT
-                if e.data["repo"]
-                    .as_str()
-                    .is_some_and(|name| name.eq_ignore_ascii_case(repo)) =>
-            {
-                e.data["path"].as_str()
-            }
-            crate::ahjo::EV_CREATED
-                if e.data["name"].as_str().is_some_and(|name| {
-                    name.strip_prefix(prefix)
+            EV_CHECKOUT => match WorkEvent::read(e) {
+                Ok(Some(WorkEvent::Checkout(c))) if c.repo.eq_ignore_ascii_case(repo) => {
+                    Some(std::path::PathBuf::from(c.path))
+                }
+                _ => None,
+            },
+            crate::ahjo::EV_CREATED => crate::ahjo::Env::deserialize(&e.data)
+                .ok()
+                .filter(|env| {
+                    env.name
+                        .strip_prefix(prefix)
                         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                }) =>
-            {
-                e.data["repo"].as_str()
-            }
+                })
+                .map(|env| env.repo),
             _ => None,
         })
-        .map(std::path::PathBuf::from)
         .fold(
             Vec::new(),
             |mut kept: Vec<(std::path::PathBuf, std::path::PathBuf)>, path| {
@@ -3071,6 +2750,11 @@ fn issue_is_open(forge: &dyn Forge, number: u64) -> Result<bool> {
 
 #[cfg(test)]
 mod fake_forge;
+#[cfg(test)]
+mod replay_tests;
+// What the tests below name that the code above no longer does.
+#[cfg(test)]
+use {crate::run::EV_ROUND, serde_json::Value};
 
 #[cfg(test)]
 mod tests {

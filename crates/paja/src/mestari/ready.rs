@@ -15,8 +15,13 @@ use crate::ahjo;
 use crate::home::Home;
 use crate::jono;
 
+mod claude;
+mod protection;
 mod sandbox;
 mod vasara;
+
+use claude::claude_version;
+pub use claude::LATEST_VAR;
 
 /// How one check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -502,90 +507,6 @@ fn left_over_environments(home: &Home, repo: &Path) -> Check {
     }
 }
 
-/// Where the latest Claude Code release is looked up: an `http(s)` URL (fetched with `curl`) or a
-/// file path, which holds the answer for tests and offline setups.
-pub const LATEST_VAR: &str = "PAJA_CLAUDE_LATEST";
-const LATEST_URL: &str = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest";
-
-/// The dotted number at the start of the first word that has one, e.g. `2.0.0` in
-/// `2.0.0 (Claude Code)`.
-fn parse_version(text: &str) -> Option<Vec<u64>> {
-    text.split(|c: char| c.is_whitespace() || c == '"' || c == 'v')
-        .find_map(|word| {
-            let parts: Option<Vec<u64>> = word.split('.').map(|p| p.parse().ok()).collect();
-            parts.filter(|p| p.len() >= 2)
-        })
-}
-
-/// Whether version `a` comes before `b`, a missing part counting as 0, so `2.0` and `2.0.0` are
-/// the same release.
-fn older(a: &[u64], b: &[u64]) -> bool {
-    let len = a.len().max(b.len());
-    let padded = |v: &[u64]| {
-        (0..len)
-            .map(|i| v.get(i).copied().unwrap_or(0))
-            .collect::<Vec<_>>()
-    };
-    padded(a) < padded(b)
-}
-
-/// The latest released version, or why it couldn't be found. Never waits more than a few seconds.
-fn latest_version() -> std::result::Result<Vec<u64>, String> {
-    let source = std::env::var(LATEST_VAR).unwrap_or_else(|_| LATEST_URL.to_string());
-    let body = if source.starts_with("http://") || source.starts_with("https://") {
-        let out = run(crate::platform::command("curl").args([
-            "-fsS",
-            "--connect-timeout",
-            "3",
-            "--max-time",
-            "5",
-            &source,
-        ]))?;
-        if !out.status.success() {
-            return Err(text(&out));
-        }
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    } else {
-        std::fs::read_to_string(&source).map_err(|e| format!("reading {source}: {e}"))?
-    };
-    // The registry answers JSON with a `version`; a plain version number works too.
-    let version = serde_json::from_str::<Value>(&body)
-        .ok()
-        .and_then(|v| v["version"].as_str().map(str::to_string))
-        .unwrap_or(body);
-    parse_version(&version).ok_or_else(|| format!("no version in the answer: {}", version.trim()))
-}
-
-/// The Claude Code check: it runs, and is it current? Agents get Anthropic's safety updates only
-/// through Claude Code updates, so an old one is a warning. A lookup that fails stays ok.
-fn claude_version(claude: &str, installed_text: String) -> Check {
-    let Some(installed) = parse_version(&installed_text) else {
-        return ok(CLAUDE, installed_text);
-    };
-    match latest_version() {
-        Ok(latest) if older(&installed, &latest) => {
-            let latest = latest
-                .iter()
-                .map(u64::to_string)
-                .collect::<Vec<_>>()
-                .join(".");
-            warning(
-                CLAUDE,
-                format!("{installed_text}; the latest release is {latest}"),
-                format!(
-                    "run `{claude} update`; agents get Anthropic's safety updates only through \
-                     Claude Code updates"
-                ),
-            )
-        }
-        Ok(_) => ok(CLAUDE, format!("{installed_text} (up to date)")),
-        Err(why) => ok(
-            CLAUDE,
-            format!("{installed_text} (could not check for a newer release: {why})"),
-        ),
-    }
-}
-
 /// `path` as `rev` has it: `None` when the file isn't there (see [`ahjo::show_at`]).
 fn show(repo: &Path, rev: &str, path: &str) -> std::result::Result<Option<String>, String> {
     ahjo::show_at(repo, rev, path).map_err(|e| format!("{e:#}"))
@@ -742,6 +663,23 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     checks.push(vasara::checks(proof.path(), &commit, &rev));
     checks.extend(sandbox::unreadable(proof.path(), &commit, &rev));
     checks.push(vasara::structure(proof.path(), &commit, &rev));
+    // `origin/HEAD` stands for whatever branch it points at; GitHub is asked by that name.
+    let named = if rev == "origin/HEAD" {
+        git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Some(rev.clone())
+    };
+    match named
+        .as_deref()
+        .map(|n| n.strip_prefix("origin/").unwrap_or(n))
+        .filter(|n| !n.is_empty() && *n != "HEAD")
+    {
+        Some(branch) => checks.extend(protection::checks(home, &proof, branch)),
+        None => checks.push(protection::unnamed_branch()),
+    }
     // The model per role: a role this Paja doesn't know is skipped on every pass, which only
     // stderr would otherwise say.
     let models_file = crate::mestari::MODELS_FILE;
@@ -974,14 +912,5 @@ mod tests {
         assert!(!has_window(
             r#"{"authMethod": "oauth_token", "apiProvider": "bedrock"}"#
         ));
-    }
-
-    #[test]
-    fn versions_of_different_lengths_compare_by_their_numbers() {
-        assert!(!older(&[2, 0], &[2, 0, 0]));
-        assert!(!older(&[2, 0, 0], &[2, 0]));
-        assert!(older(&[2, 0], &[2, 0, 1]));
-        assert!(older(&[1, 9, 9], &[2, 0]));
-        assert!(!older(&[2, 1], &[2, 0, 9]));
     }
 }

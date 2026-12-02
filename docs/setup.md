@@ -198,6 +198,22 @@ function length, parameter count and complexity (Rust: `clippy.toml` thresholds 
 `complexity`; Python: Ruff's `PLR0915`, `PLR0913` and `C901`). On an existing project `paja init` changes no linter
 configuration: the pull request names the limits it would add.
 
+### Protect the default branch and the release tags
+
+Paja reads its checks, its allowed programs and its high-risk list from the default branch, so set GitHub's rules
+before the first run ([`safety.md`](./safety.md) says why). In the repository's Settings, Rules, Rulesets (or a classic
+branch protection rule under Settings, Branches):
+
+- a branch ruleset for the default branch that requires a pull request before merging, with **required approvals at
+  0** (agents review and land; nobody would be there to approve, and any approvals stop every landing), requires
+  status checks to pass (your CI's checks), blocks force pushes and restricts deletions, and lets no one bypass it;
+- when the repository has release tags (`v*`), a tag ruleset that targets `v*` and restricts creations, updates and
+  deletions, with whoever cuts releases on its bypass list.
+
+Paja lands by merging the pull request with `gh pr merge`, so these rules don't stand in its way. `paja run --check`
+warns while either is missing. A private repository on a plan without branch rules can't set them; the warnings stay
+and runs start anyway.
+
 ## Starting a new project
 
 For a project that doesn't exist yet, with `gh` signed in:
@@ -300,6 +316,19 @@ failure says how to fix it. The report lists them part by part:
     confines Vasara's checks while the agents still run as you under the hook (the report says "checks only"); a
     `bwrap` that fails its probe is a warning that says why (some distributions restrict unprivileged user
     namespaces), and a check command whose program isn't under a folder the sandbox can read is named, with the fix.
+  - Branch protection: GitHub's rules for the default branch, read from its rulesets (`gh api
+    repos/{owner}/{repo}/rules/branches/<branch>`) and its classic branch protection (`…/branches/<branch>/protection`,
+    which only an admin can read) together. Ok when changes must come through a pull request, force pushes and
+    deletion are blocked and at least one status check is required; otherwise a warning that names what is missing and
+    the rule to add. Required approving reviews are a warning too: they would stop every landing, and so is a classic
+    protection that exempts administrators (enforce admins off), since the token Paja runs with usually belongs to
+    one (not when a ruleset, which binds administrators too, already covers all of the above). Rules Paja can't
+    read are a warning that says so; when what it could read already protects the branch the check is ok, and says
+    that one source went unread. Ruleset bypass lists aren't read.
+  - Tag protection, only when the repository has release tags (`v*`): a warning when no active tag ruleset that
+    covers them restricts their creation, update and deletion.
+  - Both are warnings, never failures: see [Protect the default branch and the release
+    tags](#protect-the-default-branch-and-the-release-tags).
 - **Mestari**:
   - `claude` runs and is signed in (`claude auth status`). It is a warning when Claude Code is older than the latest
     release (`claude update` fixes it): agents get Anthropic's safety updates only through Claude Code updates. The
