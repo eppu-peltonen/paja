@@ -146,6 +146,8 @@ and none of the agent's toolchains or services are kept.
   and `paja init` says to fill in the checks in the pull request.
 - `.paja/models` with Paja's defaults, and `.paja/high-risk` listing `.paja/`, `CLAUDE.md`, `.github/`, `.claude/` and
   the stack's build configuration.
+- `.paja/protected`, the names of the files that only configure the stack's checks, which agents never write (see
+  [safety.md](./safety.md)); each is in `.paja/high-risk` too.
 - `.paja/structure`, Vasara's structure rules (see [Structure rules](#structure-rules)).
 - `CLAUDE.md`: a starter with the project's commands, the rules for agents and the ten design rules, or, when the
   repository has one, a "Working with Paja" section appended to it, the rest untouched.

@@ -14,6 +14,15 @@ adds to it; in the sandbox the hook does not run, and the sandbox and auto mode 
   hook`, which allows the file tools, local `git` and the programs in `.paja/commands` (`cargo` when the file is
   missing), in plain shapes, and blocks the rest. It fails closed. Reviewers run it read-only. No settings file or MCP
   server loads, so neither your settings nor a file on the branch can loosen it.
+- **Protected files (on your machine).** The hook refuses an agent's write to a file or directory whose name
+  `.paja/protected` on the default branch lists, at any depth and in any letter case: the files that only configure a
+  linter, formatter, type checker or test runner, so a builder can't loosen the checks that judge it. `.git`, `.github`,
+  `.claude` and `.gitattributes` are always protected; without the file the list is Rust's (`.cargo`,
+  `rust-toolchain`, `rustfmt.toml`, `clippy.toml` and their variants). The agent is told the file and that the rule
+  comes from `.paja/protected`. `paja init` fills the list for the stacks it knows, and every name in it belongs in
+  `.paja/high-risk` too (`paja run --check` warns otherwise): in the sandbox the hook doesn't run, and the two
+  reviewers of a high-risk change are the guard. A file that also holds what a change may need, such as a package
+  manifest, is only high risk.
 - **`--tools`.** An agent is given only the built-in tools its role needs. There are no web or subagent tools.
 - **Auto mode.** Claude Code always starts with `--permission-mode auto`, never a weaker mode. A Claude Code that rejects
   it stops the step with an error telling you to update it.

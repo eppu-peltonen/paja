@@ -4,7 +4,8 @@
 //! CI setup, high-risk paths, toolchains and services, whatever the languages; Paja keeps only what
 //! the files on the default branch back up (see `detect`). The built-in table of known files (Rust,
 //! Node, Python, Go) is the fallback when `--no-agent` is given or the agent can't run. From that
-//! it proposes `.paja/checks`, `.paja/commands`, `.paja/models` and `.paja/high-risk`, adds a
+//! it proposes `.paja/checks`, `.paja/commands`, `.paja/models`, `.paja/high-risk` and
+//! `.paja/protected` (the files that configure the checks, which agents never write), adds a
 //! `CLAUDE.md` (or a "Working with Paja" section to the repository's own), maybe a CI workflow,
 //! creates the work label, and opens a pull request from the branch `paja/init`. The files are
 //! written in a temporary worktree of the default branch, so the person's checkout is never
@@ -23,6 +24,7 @@ use crate::structure::STRUCTURE_FILE;
 
 mod claude;
 mod detect;
+mod files;
 mod generate;
 mod recommend;
 mod scaffold;
@@ -30,6 +32,7 @@ mod shape;
 mod table;
 use claude::{claude_file, new_claude_file, CLAUDE_FILE};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
+use files::{checks_file, commands_file, high_risk_file, protected_file};
 pub use recommend::{choose_stack, recommend, Recommendation, Recommendations};
 pub use scaffold::{run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
@@ -150,57 +153,6 @@ fn detected(stacks: &[Stack]) -> Detected {
         }
     }
     d
-}
-
-fn checks_file(d: &Detected) -> String {
-    let mut text = String::from(
-        "# Vasara's checks for Paja: one shell command per line. Mestari reads this file from main,\n\
-         # never from the branch under review.\n",
-    );
-    if d.checks.is_empty() {
-        text.push_str(
-            "# Paja found no checks it knows for this repository. Fill in the commands that must\n\
-             # pass before a change lands, one per line, for example:\n\
-             # make test\n",
-        );
-    }
-    for check in &d.checks {
-        text.push_str(&check.command);
-        text.push('\n');
-    }
-    text
-}
-
-fn commands_file(d: &Detected) -> String {
-    let mut text = String::from(
-        "# Programs agents may run besides local git, one per line. `review <program>` lets reviewers run it too.\n",
-    );
-    if d.commands.is_empty() {
-        text.push_str("# Paja found none it knows. List the build and test programs here, for example:\n# make\n");
-    }
-    for command in &d.commands {
-        text.push_str(&format!("{command}\nreview {command}\n"));
-    }
-    text
-}
-
-fn high_risk_file(stacks: &[Stack]) -> String {
-    let mut text = String::from(
-        "# Path prefixes that make a change high risk: two independent reviewers must agree.\n\
-         # Read from main, never from the branch under review.\n\
-         # An entry that is a single name (`.github/`, `CLAUDE.md`) also matches at any depth, in any\n\
-         # letter case.\n\
-         .paja/\nCLAUDE.md\n.github/\n.claude/\n",
-    );
-    let mut seen: Vec<&str> = Vec::new();
-    for entry in stacks.iter().flat_map(|s| s.high_risk.iter()) {
-        if !seen.contains(&entry.as_str()) {
-            seen.push(entry);
-            text.push_str(entry);
-            text.push('\n');
-        }
-    }
-    text
 }
 
 fn workflow_file(stacks: &[Stack], d: &Detected) -> String {
@@ -450,6 +402,7 @@ fn find_stacks(
                 checks: a.checks.clone(),
                 commands: a.commands.clone(),
                 high_risk: a.high_risk.clone(),
+                protected: a.protected.clone(),
                 setup: detect::render_setup(&a.setup, &a.dir, &yaml_scalar),
             })
             .collect()
@@ -556,6 +509,7 @@ fn prepare_and_open(
         (COMMANDS_FILE, commands_file(&d)),
         (MODELS_FILE, MODELS.to_string()),
         (HIGH_RISK_FILE, high_risk_file(&stacks)),
+        (crate::hook::PROTECTED_FILE, protected_file(&stacks)),
         (STRUCTURE_FILE, structure_file(&stacks)),
     ];
     let existing_claude = std::fs::read_to_string(work.join(CLAUDE_FILE)).ok();
