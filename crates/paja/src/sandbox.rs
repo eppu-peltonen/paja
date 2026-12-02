@@ -2,6 +2,9 @@
 //! and Vasara's checks in, so the code they start can't reach the owner's files or credentials.
 //! See "The sandbox" in `docs/design/architecture.md`.
 //!
+//! Mestari asks where code runs only through [`Sandbox`], which `sbx.rs` (the sandbox) and
+//! `host.rs` (the host, behind the deny-list hook) implement; [`current`] is the one in use.
+//!
 //! It is on by default whenever `sbx` is available ([`choose`]): `PAJA_SBX` names the program,
 //! or, when it is unset, `sbx` on `PATH` that answers is used; `PAJA_SBX=off` runs on the host.
 //! Once on, it fails closed. Nothing here needs Docker unless `sbx` is there, so tests use a fake
@@ -12,14 +15,21 @@
 //! the Docker engine it needs are working, and that a mounted path has the same absolute path
 //! inside the sandbox.
 
+mod host;
 mod probe;
+mod sbx;
+pub use host::without_credentials;
 pub use probe::probe_within;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
+use host::Host;
+#[cfg(test)]
+use sbx::Sbx;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::sync::Arc;
 
 /// The environment variable that names the `sbx` program, or is `off` for the host.
 pub const PROGRAM_VAR: &str = "PAJA_SBX";
@@ -386,18 +396,118 @@ fi"#;
 /// Whether the toolchain is already there.
 const TOOLCHAIN_CHECK: &str = "cc --version && cargo --version && rustfmt --version";
 
-#[derive(Clone, Debug)]
-pub struct Sbx {
-    program: String,
-    name: String,
-    why: Why,
+/// Where the agents and checks a step starts run, in Mestari's terms: the one place that knows
+/// whether that is a sandbox (`Sbx`, Docker Sandboxes) or the host (`Host`).
+pub trait Sandbox: std::fmt::Debug + Send + Sync {
+    /// Which kind it is, as the event log and the run's summary name it.
+    fn backend(&self) -> Backend;
+
+    /// Why agents and checks run here.
+    fn why(&self) -> Why;
+
+    /// The throwaway `PAJA_HOME` code inside keeps, when it keeps its own; `None` when one has
+    /// to be made on the host for each step ([`scratch_home`] makes it).
+    fn kept_home(&self) -> Option<PathBuf>;
+
+    /// The command that runs `run` for `step`: in its worktree, with its throwaway home and git
+    /// identity, and none of the owner's credentials.
+    fn command_for(&self, step: &Step<'_>, run: Run<'_>) -> Result<Command>;
+
+    /// `path`, a host path, as code inside spells it; `None` when that is the host's spelling.
+    fn spelled_inside(&self, path: &Path) -> Result<Option<String>>;
+
+    /// Whether code inside can reach the person's files and sign-ins, so the deny-list hook
+    /// must guard the agents' tool calls and a run nobody confirms needs the person's leave.
+    fn reaches_host_files(&self) -> bool;
+
+    /// Whether Claude Code's transcript of session `id` is still there to resume.
+    fn has_transcript(&self, id: &str) -> bool;
+
+    /// What to tell the person when Claude Code inside isn't signed in (output shows it:
+    /// [`signed_out`]); `None` where its sign-in is the person's own.
+    fn sign_in_hint(&self) -> Option<String>;
+}
+
+/// The two kinds of place agents and checks run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backend {
+    Sandbox,
+    Host,
+}
+
+impl Backend {
+    /// The word `run.started` records.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backend::Sandbox => "sandbox",
+            Backend::Host => "host",
+        }
+    }
+}
+
+/// The step a command runs for: its worktree, the throwaway home code there gets, and the
+/// owner's git name and email, which commits need.
+pub struct Step<'a> {
+    pub dir: &'a Path,
+    pub home: &'a ScratchHome,
+    pub identity: &'a [(&'a str, String)],
+}
+
+/// What a step runs.
+#[derive(Clone, Copy, Debug)]
+pub enum Run<'a> {
+    /// A program and its arguments.
+    Program(&'a [String]),
+    /// A program that reads all of Paja's stdin (an agent's prompt).
+    Prompted(&'a [String]),
+    /// A shell script (one of Vasara's checks).
+    Script(&'a str),
+}
+
+/// A step's throwaway `PAJA_HOME`: made on the host for the step and removed when this is
+/// dropped, or the one the sandbox keeps.
+#[derive(Debug)]
+pub struct ScratchHome {
+    path: PathBuf,
+    made: bool,
+}
+
+impl ScratchHome {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The directory made on the host for this step, if one was.
+    pub fn on_host(&self) -> Option<&Path> {
+        self.made.then_some(self.path.as_path())
+    }
+}
+
+impl Drop for ScratchHome {
+    fn drop(&mut self) {
+        if self.made {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+/// The throwaway home a step in `near` gets from `sandbox`: the one it keeps, or a fresh one
+/// made on the host.
+pub fn scratch_home(sandbox: &dyn Sandbox, near: &Path) -> Result<ScratchHome> {
+    Ok(match sandbox.kept_home() {
+        Some(path) => ScratchHome { path, made: false },
+        None => ScratchHome {
+            path: host::scratch_dir(near)?,
+            made: true,
+        },
+    })
 }
 
 thread_local! {
     // One slot per thread, not per process: a long-lived caller such as `paja mcp` runs each
     // call on a thread of its own, so two calls at once never start an agent in each other's
     // sandbox, or in none once the other has finished.
-    static ACTIVE: RefCell<Option<Sbx>> = const { RefCell::new(None) };
+    static ACTIVE: RefCell<Option<Arc<dyn Sandbox>>> = const { RefCell::new(None) };
 }
 
 /// Use `sandbox` (or none) for the agents and checks this thread starts until the returned
@@ -405,21 +515,33 @@ thread_local! {
 /// dropped in the reverse order they were entered, as they are when each is bound to a local;
 /// the guard can't be sent to another thread.
 #[must_use = "the sandbox is in use only while the guard lives"]
-pub fn enter(sandbox: Option<Sbx>) -> Entered {
+pub fn enter(sandbox: impl Into<Option<Arc<dyn Sandbox>>>) -> Entered {
     Entered {
-        before: ACTIVE.with(|slot| slot.replace(sandbox)),
+        before: ACTIVE.with(|slot| slot.replace(sandbox.into())),
         _thread: std::marker::PhantomData,
     }
 }
 
-/// The sandbox in use on this thread, if the step started one.
-pub fn active() -> Option<Sbx> {
+/// The sandbox entered on this thread, if a step entered one.
+fn active() -> Option<Arc<dyn Sandbox>> {
     ACTIVE.with(|slot| slot.borrow().clone())
+}
+
+/// Where the agents and checks this thread starts now run: the one entered, else the host, for
+/// the reason the last step [`choose`] chose it, or the one [`chosen`] gives now.
+pub fn current() -> Arc<dyn Sandbox> {
+    active().unwrap_or_else(|| {
+        let why = LAST_HOST_WHY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(|| chosen().why);
+        Arc::new(Host { why })
+    })
 }
 
 /// What [`enter`] returns: while it lives, its sandbox is the thread's.
 pub struct Entered {
-    before: Option<Sbx>,
+    before: Option<Arc<dyn Sandbox>>,
     // Not `Send`: dropped on another thread, it would set that thread's slot instead.
     _thread: std::marker::PhantomData<*const ()>,
 }
@@ -474,6 +596,14 @@ impl Choice {
             (Some(program), _) => format!("the sandbox, with {var}={program}"),
             (None, Why::Off) => format!("no sandbox, as {var} is off"),
             (None, _) => format!("no sandbox, as there is no `{DEFAULT_PROGRAM}` on PATH"),
+        }
+    }
+
+    /// The host, when this choice is no sandbox; nothing has to be started for it.
+    pub fn host(&self) -> Option<Arc<dyn Sandbox>> {
+        match self.program {
+            Some(_) => None,
+            None => Some(Arc::new(Host { why: self.why })),
         }
     }
 }
@@ -531,8 +661,8 @@ fn chosen_by_var() -> Choice {
 /// finds none stops rather than run on the host (`sbx` mid-upgrade, say).
 static DETECTED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Why the last step [`choose`] chose for ran on the host, for [`backend_why`]: what was
-/// chosen, never what `PATH` holds later.
+/// Why the last step [`choose`] chose for ran on the host, for [`current`]: what was chosen,
+/// never what `PATH` holds later.
 static LAST_HOST_WHY: std::sync::Mutex<Option<Why>> = std::sync::Mutex::new(None);
 
 /// Whether a run nobody confirms may run its agents and checks on the host: the person's
@@ -584,6 +714,31 @@ pub fn unattended_host_fix(why: Why) -> String {
         "{sandboxed}, or allow unattended runs on the host with `paja settings set \
          unattended-host allow` (in Paja Desk: Settings)"
     )
+}
+
+/// What `paja run --check` says to do about the program [`PROGRAM_VAR`] names, when it
+/// `started` but `version` failed, or didn't run at all.
+pub fn named_program_fix(started: bool) -> String {
+    let var = PROGRAM_VAR;
+    let what = if started {
+        "fix or reinstall"
+    } else {
+        "install"
+    };
+    format!(
+        "{what} `{DEFAULT_PROGRAM}` and point {var} at it, or set {var}=off to run without a sandbox"
+    )
+}
+
+/// What `paja run --check` suggests on the host, chosen for `why`, when runs nobody confirms
+/// may start there.
+pub fn host_allowed_fix(why: Why) -> String {
+    match why {
+        Why::Off => format!(
+            "unset {PROGRAM_VAR} to use `{DEFAULT_PROGRAM}` when it is installed (see docs/setup.md)"
+        ),
+        _ => format!("install `{DEFAULT_PROGRAM}`, which Paja then uses (see docs/setup.md)"),
+    }
 }
 
 /// [`chosen`], with a detected `sbx` [`probe`]d first: one that is installed but doesn't work
@@ -676,90 +831,13 @@ fn script_hash(text: &str) -> String {
 /// Start (or reuse) the sandbox of `program` with `mounts` reachable inside it: an error, never
 /// a silent fallback, when it can't start. `setup` is the project's `.paja/setup` from the
 /// default branch; without it the sandbox gets the Rust toolchain.
-pub fn start(choice: &Choice, mounts: &[PathBuf], setup: Option<&str>) -> Result<Sbx> {
-    let program = choice
-        .program
-        .as_deref()
-        .context("no sandbox program was chosen")?;
-    let sbx = Sbx {
-        program: program.to_string(),
-        why: choice.why,
-        name: sandbox_name(),
-    };
-    if sbx.exec_ok("true").is_err() {
-        let mut create = crate::platform::command(&sbx.program);
-        create
-            .args(["create", "--name", &sbx.name, "claude"])
-            .args(mounts);
-        let out = create
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| sbx.unavailable())?;
-        if !out.status.success() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if stderr.contains("already exists") {
-                bail!(
-                    "the sandbox `{name}` already exists but its mounts don't match this run (a \
-                     removed factory home or directory?): {}; remove it with `{} rm {name}` and \
-                     run again",
-                    stderr.trim(),
-                    sbx.program,
-                    name = sbx.name
-                );
-            }
-            bail!(
-                "creating the sandbox with `{} create --name {} claude ...` failed: {}; {}",
-                sbx.program,
-                sbx.name,
-                String::from_utf8_lossy(&out.stderr).trim(),
-                sbx.fix()
-            );
-        }
-        sbx.exec_ok("true").with_context(|| {
-            format!(
-                "the sandbox `{}` was created but won't run commands; {}",
-                sbx.name,
-                sbx.fix()
-            )
-        })?;
+/// For a choice of the host ([`Choice::host`]), nothing is started and `mounts` and `setup` are
+/// not used.
+pub fn start(choice: &Choice, mounts: &[PathBuf], setup: Option<&str>) -> Result<Arc<dyn Sandbox>> {
+    if let Some(host) = choice.host() {
+        return Ok(host);
     }
-    // A sandbox that was already there may have been made for another factory home or another
-    // set of mounts; agents would then fail later on a raw `-w` error.
-    for mount in mounts {
-        if sbx.exec_in(mount, "true").is_err() {
-            bail!(
-                "the sandbox `{name}` exists but `{}` is not mounted in it (it was made for \
-                 another factory home or repository); remove it with `{} rm {name}` and run \
-                 again, and Paja creates it with the right mounts",
-                mount.display(),
-                sbx.program,
-                name = sbx.name
-            );
-        }
-    }
-    // Build directories of removed worktrees would otherwise fill the sandbox's disk.
-    let _ = sbx.exec_ok(PRUNE_TARGETS);
-    if let Some(script) = setup {
-        sbx.run_setup(script)?;
-    } else if sbx.exec_ok(TOOLCHAIN_CHECK).is_err() {
-        sbx.exec_as(Some("root"), &setup_root())
-            .and_then(|()| sbx.exec_as(None, SETUP_USER))
-            .with_context(|| {
-                format!(
-                    "setting up Rust and a C toolchain in the sandbox `{}` failed; run \
-                 `{} exec -it {} sh` and install `cc`, `cargo` and `rustfmt` there",
-                    sbx.name, sbx.program, sbx.name
-                )
-            })?;
-        sbx.exec_ok(TOOLCHAIN_CHECK).with_context(|| {
-            format!(
-                "the sandbox `{}` still has no Rust or C toolchain after setup; run \
-                 `{} exec -it {} sh` and install `cc`, `cargo` and `rustfmt` there",
-                sbx.name, sbx.program, sbx.name
-            )
-        })?;
-    }
-    Ok(sbx)
+    Ok(Arc::new(sbx::start(choice, mounts, setup)?))
 }
 
 /// `path` as the sandbox spells it. The sandbox is Linux: on Windows `C:\a\b` is `/c/a/b` there
@@ -821,15 +899,15 @@ const DRAIN: &str =
 /// to the end first, the copy always completes. Nothing is written outside the sandbox, so
 /// nothing there can redirect it. The program sees the text with one newline added; it is for
 /// text, since the shell drops NUL bytes.
-pub fn draining_stdin(argv: &[String]) -> Vec<String> {
+fn draining_stdin(argv: &[String]) -> Vec<String> {
     let mut wrapped = vec!["sh".into(), "-c".into(), DRAIN.into(), "sh".into()];
     wrapped.extend(argv.iter().cloned());
     wrapped
 }
 
-/// Make an `sbx exec` command from [`Sbx::command`] pass Paja's stdin to the program in the
+/// Make an `sbx exec` command from `Sbx::command` pass Paja's stdin to the program in the
 /// sandbox (`exec -i`), for a prompt written there. Any other command is left as it is.
-pub fn keep_stdin(cmd: &mut Command) {
+fn keep_stdin(cmd: &mut Command) {
     let args: Vec<std::ffi::OsString> = cmd.get_args().map(|a| a.to_os_string()).collect();
     if args.first().map(|a| a == "exec") != Some(true) {
         return;
@@ -848,201 +926,9 @@ pub fn keep_stdin(cmd: &mut Command) {
     *cmd = kept;
 }
 
-/// Why the agents and checks a step starts now run where they do: the sandbox in use and why it
-/// was chosen, or why there is none.
-pub fn backend_why() -> Why {
-    active().map_or_else(
-        || {
-            LAST_HOST_WHY
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .unwrap_or_else(|| chosen().why)
-        },
-        |sbx| sbx.why,
-    )
-}
-
-impl Sbx {
-    /// Why this sandbox was chosen.
-    pub fn why(&self) -> Why {
-        self.why
-    }
-
-    fn unavailable(&self) -> String {
-        let named = match self.why {
-            Why::Detected => "found on PATH".to_string(),
-            _ => format!("{PROGRAM_VAR} names it"),
-        };
-        format!("running `{}` ({named}): {}", self.program, self.fix())
-    }
-
-    fn fix(&self) -> String {
-        if self.why == Why::Detected {
-            return probe_fix(&self.program);
-        }
-        format!(
-            "install Docker Sandboxes (`sbx`), start Docker Desktop and sign in to Docker, or set \
-             {PROGRAM_VAR}=off to run agents behind the deny-list hook only"
-        )
-    }
-
-    /// The command that runs `argv` in the sandbox, in `dir`, with exactly `env` set, plus
-    /// [`TARGET_VAR`], which the wrapper turns into `CARGO_TARGET_DIR`. The
-    /// sandbox does not inherit the host's environment, so nothing else reaches it.
-    pub fn command(
-        &self,
-        dir: &Path,
-        env: &[(String, String)],
-        argv: &[String],
-    ) -> Result<Command> {
-        let mut cmd = crate::platform::command(&self.program);
-        let root = in_sandbox_path(dir)?;
-        cmd.arg("exec").arg("-w").arg(&root);
-        for (key, value) in env {
-            cmd.arg("-e").arg(format!("{key}={value}"));
-        }
-        cmd.arg("-e")
-            .arg(format!("{TARGET_VAR}={}", target_key(&root)));
-        // A worktree's `.git` file holds a host path the sandbox can't resolve; the shim
-        // gives git the sandbox's spelling of it.
-        if let Ok(dot_git) = std::fs::read_to_string(dir.join(".git")) {
-            if let Some((root, gitdir)) = redirect_from(&root, &dot_git)? {
-                cmd.arg("-e").arg(format!("{WORKTREE_ROOT_VAR}={root}"));
-                cmd.arg("-e").arg(format!("{WORKTREE_GITDIR_VAR}={gitdir}"));
-            }
-        }
-        cmd.arg(&self.name)
-            .args(["--", "sh", "-c", &wrap(), "sh"])
-            .args(argv);
-        Ok(cmd)
-    }
-
-    /// The command that runs the shell script `script` (a check) in the sandbox.
-    pub fn script(&self, dir: &Path, env: &[(String, String)], script: &str) -> Result<Command> {
-        self.command(
-            dir,
-            env,
-            &["sh".to_string(), "-c".to_string(), script.to_string()],
-        )
-    }
-
-    /// Whether Claude Code's transcript of session `id` is in the sandbox's home, which a resume
-    /// needs. Only a plain id (letters, digits, `-`) is looked for; anything else says no.
-    pub fn has_transcript(&self, id: &str) -> bool {
-        id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-            && self.exec_ok(&transcript_script(id)).is_ok()
-    }
-
-    fn exec_ok(&self, script: &str) -> Result<()> {
-        self.exec_as(None, script)
-    }
-
-    /// Run `script` in the sandbox, in `dir`.
-    fn exec_in(&self, dir: &Path, script: &str) -> Result<()> {
-        self.exec_run(Some(dir), None, script)
-    }
-
-    /// Run `script` in the sandbox as `user` (the sandbox's default user when `None`).
-    fn exec_as(&self, user: Option<&str>, script: &str) -> Result<()> {
-        self.exec_run(None, user, script)
-    }
-
-    /// Run the project's `.paja/setup` once as the sandbox user, again only when it changed.
-    /// A C toolchain, `curl` and `git` come first when the sandbox lacks them, since the user
-    /// can't install packages. A failing script is an error carrying the end of its output.
-    fn run_setup(&self, script: &str) -> Result<()> {
-        let hash = script_hash(script);
-        let marker = format!("[ \"$(cat \"{SETUP_MARKER}\" 2>/dev/null)\" = \"{hash}\" ]");
-        if self.exec_ok(&marker).is_ok() {
-            return Ok(());
-        }
-        let fix = format!(
-            "fix `.paja/setup` on the default branch and run again; to look around, run `{} exec \
-             -it {} sh`",
-            self.program, self.name
-        );
-        let base = "command -v cc >/dev/null 2>&1 && command -v curl >/dev/null 2>&1";
-        if self.exec_ok(base).is_err() {
-            self.exec_as(Some("root"), &setup_root()).with_context(|| {
-                format!("installing a C toolchain in the sandbox `{}`", self.name)
-            })?;
-        }
-        eprintln!(
-            "running {SETUP_FILE} in the sandbox `{}` (a first run can take minutes)",
-            self.name
-        );
-        // Stderr goes into stdout inside the sandbox, so the tail keeps the order they came in.
-        // Same line, so the script's line numbers are unchanged.
-        let out = self.exec_output(None, None, &format!("exec 2>&1; {script}"))?;
-        if !out.status.success() {
-            let text = String::from_utf8_lossy(&out.stdout).into_owned();
-            let lines: Vec<&str> = text.lines().collect();
-            let tail = lines[lines.len().saturating_sub(SETUP_TAIL_LINES)..].join("\n");
-            bail!(
-                "`.paja/setup` failed in the sandbox `{}` ({}); its last output:\n{}\n{fix}",
-                self.name,
-                out.status,
-                tail
-            );
-        }
-        self.exec_ok(&format!("printf '%s\\n' \"{hash}\" > \"{SETUP_MARKER}\""))
-            .with_context(|| {
-                format!(
-                    "`.paja/setup` ran but the sandbox `{}` won't record it; {}",
-                    self.name,
-                    self.fix()
-                )
-            })
-    }
-
-    fn exec_run(&self, dir: Option<&Path>, user: Option<&str>, script: &str) -> Result<()> {
-        let out = self.exec_output(dir, user, script)?;
-        if !out.status.success() {
-            bail!(
-                "`{} exec` failed: {}",
-                self.program,
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
-        Ok(())
-    }
-
-    fn exec_output(
-        &self,
-        dir: Option<&Path>,
-        user: Option<&str>,
-        script: &str,
-    ) -> Result<std::process::Output> {
-        let mut cmd = crate::platform::command(&self.program);
-        cmd.arg("exec")
-            .arg("-w")
-            .arg(in_sandbox_path(dir.unwrap_or(Path::new("/")))?);
-        if let Some(user) = user {
-            cmd.args(["-u", user]);
-        }
-        cmd.arg(&self.name)
-            .args(["--", "sh", "-c", &wrap(), "sh", "sh", "-c", script]);
-        let out = cmd
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| self.unavailable())?;
-        Ok(out)
-    }
-
-    /// What to tell the person when Claude Code inside the sandbox isn't signed in.
-    pub fn sign_in_hint(&self) -> String {
-        format!(
-            "Claude Code inside the sandbox is not signed in. Sign in once: run `{} exec -it {} \
-             claude`, type `/login` and follow the prompts, then answer this with \
-             `paja work answer <number> \"signed in\"`",
-            self.program, self.name
-        )
-    }
-}
-
 /// The variables `cmd` sets, as the pairs to pass into the sandbox. Removals are dropped: the
 /// sandbox has none of the host's variables to remove.
-pub fn env_of(cmd: &Command) -> Vec<(String, String)> {
+fn env_of(cmd: &Command) -> Vec<(String, String)> {
     cmd.get_envs()
         .filter_map(|(k, v)| {
             Some((
@@ -1077,16 +963,19 @@ mod tests {
         }
     }
 
-    fn named(name: &str) -> Option<Sbx> {
-        Some(Sbx {
+    fn named(name: &str) -> Option<Arc<dyn Sandbox>> {
+        Some(Arc::new(Sbx {
             program: "sbx".into(),
             name: name.into(),
             why: Why::Set,
-        })
+        }))
     }
 
+    /// The name of the sandbox entered, read from its `Debug` text, which shows its fields.
     fn active_name() -> Option<String> {
-        active().map(|s| s.name)
+        let text = format!("{:?}", active()?);
+        let name = text.split("name: \"").nth(1)?.split('"').next()?;
+        Some(name.to_string())
     }
 
     #[test]

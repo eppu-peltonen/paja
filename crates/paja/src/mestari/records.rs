@@ -137,15 +137,14 @@ impl Redaction {
         for scratch in scratches {
             paths.push((scratch.to_path_buf(), "<agent-home>"));
         }
-        if crate::sandbox::active().is_some() {
-            for (path, label) in paths.clone() {
-                let inside = crate::sandbox::in_sandbox_path(&path).map_err(|_| {
-                    format!("Paja can't tell how the sandbox spells the {label} path")
-                })?;
-                paths.push((PathBuf::from(inside), label));
-            }
-            paths.push((PathBuf::from(crate::sandbox::SCRATCH), "<agent-home>"));
+        let sandbox = crate::sandbox::current();
+        for (path, label) in paths.clone() {
+            let inside = sandbox
+                .spelled_inside(&path)
+                .map_err(|_| format!("Paja can't tell how the sandbox spells the {label} path"))?;
+            paths.extend(inside.map(|inside| (PathBuf::from(inside), label)));
         }
+        paths.extend(sandbox.kept_home().map(|kept| (kept, "<agent-home>")));
         let mut env: Vec<(String, String)> = std::env::vars_os()
             .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
             .collect();

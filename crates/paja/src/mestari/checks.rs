@@ -1,0 +1,166 @@
+//! Runs Vasara's checks where the step's agents run ([`crate::sandbox::current`]).
+//!
+//! Used by: `mod`, `detect`.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use anyhow::{Context, Result};
+
+use super::agent::git_identity;
+use super::tail;
+use crate::sandbox::{Run, Sandbox, Step};
+
+/// Run each check in the environment. Returns the first failure's command and output. The
+/// checks run the branch's code, so they get no more credentials than the agent that wrote it.
+pub(super) fn run_checks(dir: &Path, checks: &[String]) -> Result<Option<String>> {
+    // Read before any check runs: later, the branch's code may have changed the configuration.
+    let identity = git_identity(dir);
+    // Without the sandbox the checks keep the owner's HOME, as agents do: toolchain managers
+    // find cargo through it, and credential files there stay reachable.
+    run_checks_in(&*crate::sandbox::current(), dir, &identity, checks, |cmd| {
+        crate::platform::output_until_stopped(cmd.stdin(std::process::Stdio::null()))
+    })
+}
+
+/// [`run_checks`] in `sandbox`, each check's command run by `run`, with the owner's git
+/// `identity`. The throwaway home the checks share is removed once they are done.
+fn run_checks_in(
+    sandbox: &dyn Sandbox,
+    dir: &Path,
+    identity: &[(&str, String)],
+    checks: &[String],
+    mut run: impl FnMut(&mut Command) -> std::io::Result<Output>,
+) -> Result<Option<String>> {
+    let home = crate::sandbox::scratch_home(sandbox, dir)?;
+    let step = Step {
+        dir,
+        home: &home,
+        identity,
+    };
+    for check in checks {
+        let mut cmd = sandbox.command_for(&step, Run::Script(check))?;
+        let output = run(&mut cmd).with_context(|| format!("running check `{check}`"))?;
+        if !output.status.success() {
+            return Ok(Some(format!("`{check}` failed:\n\n{}", tail(&output))));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::run_checks_in;
+    use crate::sandbox::{Backend, Run, Sandbox, Step, Why};
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, ExitStatus, Output};
+    use std::sync::Mutex;
+
+    /// A sandbox that starts nothing: it records each command it is asked to make.
+    #[derive(Debug, Default)]
+    struct Recording {
+        asked: Mutex<Vec<Asked>>,
+    }
+
+    /// One command a [`Recording`] was asked for: the step's worktree, home and identity, and
+    /// the script.
+    #[derive(Debug)]
+    struct Asked(PathBuf, PathBuf, Vec<String>, String);
+
+    impl Sandbox for Recording {
+        fn backend(&self) -> Backend {
+            Backend::Sandbox
+        }
+        fn why(&self) -> Why {
+            Why::Set
+        }
+        fn kept_home(&self) -> Option<PathBuf> {
+            Some(PathBuf::from("/inside/home"))
+        }
+        fn command_for(&self, step: &Step<'_>, run: Run<'_>) -> anyhow::Result<Command> {
+            let Run::Script(script) = run else {
+                anyhow::bail!("a check is a script, not {run:?}");
+            };
+            let identity = step.identity.iter().map(|(k, v)| format!("{k}={v}"));
+            self.asked.lock().unwrap().push(Asked(
+                step.dir.to_path_buf(),
+                step.home.path().to_path_buf(),
+                identity.collect(),
+                script.to_string(),
+            ));
+            Ok(Command::new(format!("recorded-{script}")))
+        }
+        fn spelled_inside(&self, _path: &Path) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+        fn reaches_host_files(&self) -> bool {
+            false
+        }
+        fn has_transcript(&self, _id: &str) -> bool {
+            true
+        }
+        fn sign_in_hint(&self) -> Option<String> {
+            None
+        }
+    }
+
+    fn exited(code: i32) -> ExitStatus {
+        #[cfg(unix)]
+        let status = std::os::unix::process::ExitStatusExt::from_raw(code << 8);
+        #[cfg(windows)]
+        let status =
+            std::os::windows::process::ExitStatusExt::from_raw(u32::try_from(code).unwrap());
+        status
+    }
+
+    #[test]
+    fn checks_are_made_by_the_sandbox_and_stop_at_the_first_failure() {
+        let sandbox = Recording::default();
+        let checks = ["fmt", "clippy", "test"].map(String::from);
+        let identity = [("GIT_AUTHOR_NAME", "Ann".to_string())];
+        let mut ran = Vec::new();
+        let failure = run_checks_in(&sandbox, Path::new("/work"), &identity, &checks, |cmd| {
+            let program = cmd.get_program().to_string_lossy().into_owned();
+            ran.push(program.clone());
+            let failed = program == "recorded-clippy";
+            Ok(Output {
+                status: exited(i32::from(failed)),
+                stdout: if failed {
+                    b"a lint".to_vec()
+                } else {
+                    Vec::new()
+                },
+                stderr: Vec::new(),
+            })
+        })
+        .unwrap();
+        assert_eq!(failure.as_deref(), Some("`clippy` failed:\n\na lint"));
+        // `test` is never asked for: the checks stop at the first that fails.
+        assert_eq!(ran, ["recorded-fmt", "recorded-clippy"]);
+        let asked = sandbox.asked.into_inner().unwrap();
+        let scripts: Vec<&str> = asked.iter().map(|a| a.3.as_str()).collect();
+        assert_eq!(scripts, ["fmt", "clippy"]);
+        for Asked(dir, home, identity, _) in &asked {
+            assert_eq!(dir, Path::new("/work"));
+            // The home the sandbox keeps, so none was made on the host.
+            assert_eq!(home, Path::new("/inside/home"));
+            assert_eq!(identity, &["GIT_AUTHOR_NAME=Ann"]);
+        }
+    }
+
+    #[test]
+    fn checks_that_all_pass_report_nothing() {
+        let sandbox = Recording::default();
+        let checks = ["fmt".to_string()];
+        let passed = run_checks_in(&sandbox, Path::new("/work"), &[], &checks, |_| {
+            Ok(Output {
+                status: exited(0),
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            })
+        })
+        .unwrap();
+        assert_eq!(passed, None);
+        assert_eq!(sandbox.asked.into_inner().unwrap().len(), 1);
+    }
+}

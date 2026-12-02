@@ -8,6 +8,7 @@ crates/paja/src/redact/
 crates/paja/src/comment.rs
 crates/paja/src/run.rs
 crates/paja/src/mestari/mod.rs
+crates/paja/src/mestari/checks.rs
 crates/paja/src/mestari/resume.rs
 crates/paja/src/mestari/decide.rs
 crates/paja/src/mestari/decide/

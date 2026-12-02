@@ -7,6 +7,7 @@
 //! Used by: `mod`, which re-exports it for `init`.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -16,6 +17,7 @@ use super::session::{Access, Agent, Request};
 use super::{git, read_from_base, run_checks, Models, MODELS_FILE};
 use crate::ahjo::Env;
 use crate::home::Home;
+use crate::sandbox::Sandbox;
 
 /// The branch `paja init`'s pull request comes from, which the init agent's environment is on.
 pub const INIT_BRANCH: &str = "paja/init";
@@ -68,14 +70,16 @@ fn answer_of(agent: &dyn Agent, request: &Request) -> Result<Value> {
 }
 
 /// A sandbox, when one is available or `PAJA_SBX` names one, that can reach the fresh clone
-/// `dir`, which is not under the home's `envs` folder.
-fn clone_sandbox(home: &Home, dir: &Path) -> Result<Option<crate::sandbox::Sbx>> {
-    let Some(choice) = choose_backend()? else {
-        return Ok(None);
-    };
+/// `dir`, which is not under the home's `envs` folder; else the host.
+fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
+    let choice = choose_backend()?;
+    // The host has nothing to mount.
+    if let Some(host) = choice.host() {
+        return Ok(host);
+    }
     let envs = home.envs_dir();
     std::fs::create_dir_all(&envs).with_context(|| format!("creating {}", envs.display()))?;
-    crate::sandbox::start(&choice, &[envs, dir.to_path_buf()], None).map(Some)
+    crate::sandbox::start(&choice, &[envs, dir.to_path_buf()], None)
 }
 
 /// Run the skeleton agent in `dir`, a fresh clone with no commit, and wait for it to finish: it
