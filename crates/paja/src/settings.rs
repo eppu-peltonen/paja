@@ -126,7 +126,7 @@ const SPECS: &[Spec] = &[
     Spec {
         key: "unattended-host",
         about: "Whether a run nobody confirms (paja run --every, --workers, --yes, or one Paja \
-                Desk starts) may start without a sandbox, when Docker Sandboxes (sbx) isn't \
+                Desk starts) may start without a sandbox, when Docker Sandboxes isn't \
                 installed or PAJA_SBX is off: refuse, or allow, which means agents and the code \
                 they write run as this user, with this user's files and sign-ins, with nobody \
                 asked first.",

@@ -22,6 +22,9 @@ forbid crates/paja/src/mestari/** ^\s*use super::\*; -- import what you use by n
 forbid crates/paja/src/mestari/** !crates/paja/src/mestari/agent.rs !crates/paja/src/mestari/agent/** \bPAJA_CLAUDE\b|"--(resume|session-id|json-schema|allowedTools|permission-mode|max-turns|model|effort)"|\b(result|out|folded|value|m)(\["|\.get\(")(result|session_id|structured_output|api_error_status|rate_limit_info|total_cost_usd|num_turns|modelUsage)"|"(rate_limit_info|modelUsage|api_error_status|total_cost_usd)" -- run the agent through the Agent trait (mestari/session.rs); Claude Code's flags and result fields belong to mestari/agent/
 forbid crates/paja/src/jono*/** gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Jono needs one
 forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read
+# Where agents and checks run is the Sandbox trait's to know (sandbox.rs): Docker Sandboxes' program
+# and its type are named there alone.
+forbid crates/paja/src/** !crates/paja/src/sandbox.rs !crates/paja/src/sandbox/** \b[Ss]bx\b -- ask the sandbox in use (crate::sandbox::current(), the Sandbox trait) and add a method there if a step needs one
 forbid crates/paja/src/mestari/decide*/** \b(Home|Path|PathBuf|Command|Env|std::fs|std::process|std::env|now_ms)\b -- the round's rules take data and return data: run the process, read the file or the clock in the phase in mod.rs and hand decide what it found
 # Lint suppressions: `#[allow(`, `#[expect(`, `#![allow(` and the `allow(` of a `cfg_attr`, not
 # a call to `.expect(`. An expectation of a function budget goes when the function is fixed.

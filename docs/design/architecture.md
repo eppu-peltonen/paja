@@ -1290,6 +1290,18 @@ reuses. A run reuses it only when the directories it needs are mounted in it; ot
 the sandbox (`sbx rm paja`) so the next run creates it again. Toolchain setup waits (about five minutes) for apt's
 locks, which a new sandbox holds while it starts.
 
+- **One interface, two implementations.** Mestari asks where its agents and checks run only through the `Sandbox`
+  trait in `sandbox.rs`, never by asking whether there is an `sbx`: it makes the command that runs a program, an
+  agent reading its prompt on stdin, or a check's shell script in a worktree with the step's throwaway home and git
+  identity; says where that throwaway `PAJA_HOME` is (one it keeps, or one made and removed on the host for each
+  step); whether code inside can reach the person's files (so the deny-list hook must guard the agent's tool calls,
+  and a run nobody confirms needs the person's leave, below); how it spells a host path; whether a builder session's
+  transcript is still there to resume; what to tell the person when Claude Code inside isn't signed in; and its
+  backend and why it was chosen. `Sbx` (`sandbox/sbx.rs`) is Docker Sandboxes: `sbx exec`, `sbx create`, the mounts,
+  `.paja/setup` and the sandbox's own sign-in. `Host` (`sandbox/host.rs`) runs the command directly with
+  `without_credentials`, a scratch home in the temporary folder, and the hook required. `sandbox::start` returns the
+  host for a choice of the host, and `sandbox::current` is the one the step entered (the host when none was). A
+  `forbid` rule in `.paja/structure` keeps `sbx` named in `sandbox.rs` and `sandbox/` alone.
 - **What the code can reach.** Only what is mounted: the factory's `envs/` directory (the worktrees) and the
   repository's own `.git` directory, which commits in a worktree need (unless it is already under `envs/`, as an `init`
   agent's scratch repository is, which is then reached through that mount). The owner's `HOME`, its credential files,
@@ -1322,10 +1334,10 @@ locks, which a new sandbox holds while it starts.
   `PAJA_SBX_NAME` and `PAJA_SBX_PASSED`, so a developer's own `sbx` is never used).
 - **Unattended on the host.** A run nobody confirms (`confirm` is false in `main.rs`: `--every`, `--yes`,
   `--stop-on-stdin`, or no terminal, which covers every run Paja Desk starts) starts on the host (`backend_why` `off`
-  or `not_found`) only when the `unattended-host` setting is `allow`. The decision is `sandbox::may_start`, which takes
-  whether the run is confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes
-  it with the pass's other checks, once the backend is chosen and before anything is claimed, so nothing is claimed on
-  GitHub. The refusal (`mestari::HostRefused`) names both ways out, installing `sbx` or `paja settings set
+  or `not_found`) only when the `unattended-host` setting is `allow`. Mestari asks the sandbox whether code inside can
+  reach the person's files; when it can, the decision is `sandbox::may_start`, which takes whether the run is
+  confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes it with the
+  pass's other checks, once the backend is chosen and before anything is claimed, so nothing is claimed on GitHub. The refusal (`mestari::HostRefused`) names both ways out, installing `sbx` or `paja settings set
   unattended-host allow`, and `PAJA_SBX=off` when that is why the host was chosen; `PAJA_SBX=off` alone never allows
   it, since it is easy to leave set and is not in the log. No wait changes it, so `--every` and a pool end with it
   (`is_fatal`) rather than trying again. A pool decides once, as it chooses its backend, for itself, its daily triage

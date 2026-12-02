@@ -882,16 +882,19 @@ fn sandbox(checks: &mut Vec<Check>, unattended: UnattendedHost) {
         }
         (Some(program), _) => match run(crate::platform::command(program).arg("version")) {
             Ok(out) if out.status.success() => checks.push(ok(SANDBOX, said)),
-            // It started but failed: a broken or wrong `sbx` must not look set up.
+            // It started but failed: a broken or wrong sandbox program must not look set up.
             Ok(out) => checks.push(failed(
                 SANDBOX,
-                format!("{var} is {program}, and `{program} version` failed: {}", text(&out)),
-                format!("fix or reinstall `sbx` and point {var} at it, or set {var}=off to run without a sandbox"),
+                format!(
+                    "{var} is {program}, and `{program} version` failed: {}",
+                    text(&out)
+                ),
+                crate::sandbox::named_program_fix(true),
             )),
             Err(err) => checks.push(failed(
                 SANDBOX,
                 format!("{var} is {program}, which did not run: {err}"),
-                format!("install `sbx` and point {var} at it, or set {var}=off to run without a sandbox"),
+                crate::sandbox::named_program_fix(false),
             )),
         },
         (None, Why::NotFound) if crate::sandbox::detected_earlier() => checks.push(failed(
@@ -906,7 +909,6 @@ fn sandbox(checks: &mut Vec<Check>, unattended: UnattendedHost) {
 /// The sandbox check on the host: a warning, since a run the person confirms still starts, that
 /// says whether runs nobody confirms are allowed (`unattended`) or will be refused.
 fn on_host(why: crate::sandbox::Why, unattended: UnattendedHost) -> Check {
-    let var = crate::sandbox::PROGRAM_VAR;
     let said = crate::sandbox::Choice { program: None, why }.describe();
     let said =
         format!("{said}, so agents and checks run as this user, with your files and sign-ins");
@@ -914,12 +916,7 @@ fn on_host(why: crate::sandbox::Why, unattended: UnattendedHost) -> Check {
         UnattendedHost::Allow => warning(
             SANDBOX,
             format!("{said}; runs nobody confirms start too, as unattended-host is allow"),
-            match why {
-                crate::sandbox::Why::Off => {
-                    format!("unset {var} to use `sbx` when it is installed (see docs/setup.md)")
-                }
-                _ => "install `sbx`, which Paja then uses (see docs/setup.md)".to_string(),
-            },
+            crate::sandbox::host_allowed_fix(why),
         ),
         UnattendedHost::Refuse => warning(
             SANDBOX,

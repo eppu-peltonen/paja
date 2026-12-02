@@ -7,8 +7,11 @@
 //! loosen the checks that judge it.
 
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
+use std::sync::Arc;
+
+use crate::sandbox::{Backend, Sandbox};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,7 @@ mod agent;
 mod arbiter;
 pub mod board;
 mod builder;
+mod checks;
 mod decide;
 mod detect;
 mod follow_ups;
@@ -59,12 +63,12 @@ use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT
 #[cfg(test)]
 use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
-    git_identity, has_index_flags, hidden_by_flags, hook_settings, in_sandbox, keep_streams,
-    live_scope, live_step, outside_the_cone, put_back, start_sandbox, take_streams, tempfile_dir,
-    without_credentials, ClaudeCode, GitGuard, HookNeverRan,
+    has_index_flags, hidden_by_flags, hook_settings, keep_streams, live_scope, live_step,
+    outside_the_cone, put_back, start_sandbox, take_streams, ClaudeCode, GitGuard, HookNeverRan,
 };
 use arbiter::settle;
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
+use checks::run_checks;
 use decide::{
     decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
     Reviewed, RoundEnd, RunState, Then,
@@ -891,15 +895,12 @@ fn pass_sandbox(
     repo: &Path,
     base: &str,
     opts: &RunOptions<'_>,
-) -> Result<Option<crate::sandbox::Sbx>> {
-    let sbx = start_sandbox(home, repo, base)?;
-    if !opts.host_decided {
-        let why = sbx
-            .as_ref()
-            .map_or_else(crate::sandbox::backend_why, crate::sandbox::Sbx::why);
-        may_run_here(home, opts.confirm, why)?;
+) -> Result<Arc<dyn Sandbox>> {
+    let sandbox = start_sandbox(home, repo, base)?;
+    if !opts.host_decided && sandbox.reaches_host_files() {
+        may_run_here(home, opts.confirm, sandbox.why())?;
     }
-    Ok(sbx)
+    Ok(sandbox)
 }
 
 /// Take the next work item and run it to an outcome.
@@ -948,9 +949,9 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     })?;
     // Before the queue is touched: a sandbox that can't start (or whose `.paja/setup` fails) is
     // the person's to fix, and must not park an item.
-    let sbx = pass_sandbox(home, &repo, &base, &opts)?;
-    *sandbox = sbx.is_some();
-    let _sandbox = crate::sandbox::enter(sbx);
+    let started = pass_sandbox(home, &repo, &base, &opts)?;
+    *sandbox = started.backend() == Backend::Sandbox;
+    let _sandbox = crate::sandbox::enter(started);
     let labels =
         jono::Labels::parse(&read_from_base(&repo, &base, jono::LABELS_FILE)?.unwrap_or_default())?;
     let queue = jono::QueueRules::parse(
@@ -1070,7 +1071,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         &item,
         &config.target,
         config.ci,
-        crate::sandbox::active().is_some(),
+        crate::sandbox::current().backend() == Backend::Sandbox,
     );
     let go = if opts.confirm { confirmed()? } else { true };
     if !go {
@@ -1541,13 +1542,14 @@ fn run_item(
     } else {
         None
     };
+    let sandbox = crate::sandbox::current();
     let mut started = json!({
         "repo": item.repo,
         "number": item.number,
         "env": env.name,
         "base": base,
-        "backend": if crate::sandbox::active().is_some() { "sandbox" } else { "host" },
-        "backend_why": crate::sandbox::backend_why().as_str(),
+        "backend": sandbox.backend().as_str(),
+        "backend_why": sandbox.why().as_str(),
     });
     if start.unattended {
         started["unattended"] = json!(true);
@@ -2655,14 +2657,12 @@ fn carried_session(home: &Home, item: &WorkItem, branch: &str) -> Result<Option<
     else {
         return Ok(None);
     };
-    if let Some(sbx) = crate::sandbox::active() {
-        if !sbx.has_transcript(&session_id) {
-            progress(&format!(
-                "the builder's earlier session {session_id} has no transcript in the sandbox; \
-                 starting a fresh one"
-            ));
-            return Ok(None);
-        }
+    if !crate::sandbox::current().has_transcript(&session_id) {
+        progress(&format!(
+            "the builder's earlier session {session_id} has no transcript in the sandbox; \
+             starting a fresh one"
+        ));
+        return Ok(None);
     }
     let prompt = match (escalated, item.answers.last()) {
         (true, Some(answer)) => format!(
@@ -3345,46 +3345,6 @@ fn vasara(
         checks: checks.len(),
         structure: judgement.counts(),
     }))
-}
-
-/// Run each check in the environment. Returns the first failure's command and output. The
-/// checks run the branch's code, so they get no more credentials than the agent that wrote it.
-fn run_checks(dir: &Path, checks: &[String]) -> Result<Option<String>> {
-    // Read before any check runs: later, the branch's code may have changed the configuration.
-    let identity = git_identity(dir);
-    // The sandbox has its own `PAJA_HOME` (`sandbox::SCRATCH`), so no host directory is made then.
-    let sbx = crate::sandbox::active();
-    let scratch = if sbx.is_none() {
-        tempfile_dir(dir)?
-    } else {
-        PathBuf::new()
-    };
-    let result = (|| {
-        for check in checks {
-            let mut cmd = match &sbx {
-                Some(sbx) => in_sandbox(sbx, dir, identity.clone(), Ok(check))?,
-                None => {
-                    let mut cmd = crate::platform::shell(check)?;
-                    cmd.current_dir(dir);
-                    without_credentials(&mut cmd, &scratch, identity.clone());
-                    cmd
-                }
-            };
-            // Without the sandbox the checks keep the owner's HOME, as agents do: toolchain
-            // managers find cargo through it, and credential files there stay reachable.
-            let output =
-                crate::platform::output_until_stopped(cmd.stdin(std::process::Stdio::null()))
-                    .with_context(|| format!("running check `{check}`"))?;
-            if !output.status.success() {
-                return Ok(Some(format!("`{check}` failed:\n\n{}", tail(&output))));
-            }
-        }
-        Ok(None)
-    })();
-    if sbx.is_none() {
-        let _ = std::fs::remove_dir_all(&scratch);
-    }
-    result
 }
 
 fn record(home: &Home, kind: &str, data: Value) -> Result<()> {

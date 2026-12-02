@@ -16,7 +16,11 @@ use super::usage::{record_live, LiveStep, LIVE_EVERY};
 use super::{clip, git, git_command, read_from_base, tail};
 use crate::ahjo::{Env, Tampered};
 use crate::home::Home;
+#[cfg(test)]
+use crate::sandbox::without_credentials;
+use crate::sandbox::{Run, Sandbox, Step};
 use spent::LiveTally;
+use std::sync::Arc;
 
 pub(super) mod claude_code;
 pub(super) mod spent;
@@ -27,32 +31,30 @@ pub(super) fn claude_program() -> String {
     std::env::var("PAJA_CLAUDE").unwrap_or_else(|_| "claude".to_string())
 }
 
-/// Which backend agents and checks run in ([`crate::sandbox::choose`]), said on stderr; `None`
-/// for the host. Refuses when a chosen sandbox can't start or a detected `sbx` doesn't work.
-pub(super) fn choose_backend() -> Result<Option<crate::sandbox::Choice>> {
+/// Which backend agents and checks run in ([`crate::sandbox::choose`]), said on stderr. Refuses
+/// when a detected sandbox program doesn't work.
+pub(super) fn choose_backend() -> Result<crate::sandbox::Choice> {
     let choice = crate::sandbox::choose()?;
-    if choice.program.is_none() {
+    if choice.host().is_some() {
         progress(&format!(
             "{}: agents and checks run as you, behind the deny-list hook only",
             choice.describe()
         ));
-        return Ok(None);
+    } else {
+        progress(&format!("starting {}", choice.describe()));
     }
-    progress(&format!("starting {}", choice.describe()));
-    Ok(Some(choice))
+    Ok(choice)
 }
 
-/// The sandbox agents and checks run in, when one is available or `PAJA_SBX` names one (see
-/// [`choose_backend`]). Refuses when it can't start; says so when there is none.
-/// `base` is the default branch's commit, which `.paja/setup` is read from.
-pub(super) fn start_sandbox(
-    home: &Home,
-    repo: &Path,
-    base: &str,
-) -> Result<Option<crate::sandbox::Sbx>> {
-    let Some(choice) = choose_backend()? else {
-        return Ok(None);
-    };
+/// Where agents and checks run: the sandbox, when one is available or `PAJA_SBX` names one (see
+/// [`choose_backend`]), else the host. Refuses when the sandbox can't start; says so when there
+/// is none. `base` is the default branch's commit, which `.paja/setup` is read from.
+pub(super) fn start_sandbox(home: &Home, repo: &Path, base: &str) -> Result<Arc<dyn Sandbox>> {
+    let choice = choose_backend()?;
+    // The host has nothing to mount or set up.
+    if let Some(host) = choice.host() {
+        return Ok(host);
+    }
     let envs = home.envs_dir();
     std::fs::create_dir_all(&envs).with_context(|| format!("creating {}", envs.display()))?;
     // The worktrees keep their git data in the repository's own `.git`, which commits need.
@@ -66,7 +68,6 @@ pub(super) fn start_sandbox(
         &sandbox_mounts(envs, PathBuf::from(common)),
         setup.as_deref(),
     )
-    .map(Some)
 }
 
 /// The folders the sandbox mounts: the home's environments and the repository's git data. Git
@@ -82,23 +83,6 @@ fn sandbox_mounts(envs: PathBuf, common: PathBuf) -> Vec<PathBuf> {
     }
 }
 
-/// `argv` run in `sbx`, in `dir`, with the throwaway variables [`without_credentials`] gives
-/// code on the host, and nothing else.
-pub(super) fn in_sandbox(
-    sbx: &crate::sandbox::Sbx,
-    dir: &Path,
-    identity: Vec<(&str, String)>,
-    script_or_argv: Result<&str, &[String]>,
-) -> Result<Command> {
-    let mut vars = crate::platform::command("env");
-    without_credentials(&mut vars, Path::new(crate::sandbox::SCRATCH), identity);
-    let env = crate::sandbox::env_of(&vars);
-    match script_or_argv {
-        Ok(script) => sbx.script(dir, &env, script),
-        Err(argv) => sbx.command(dir, &env, argv),
-    }
-}
-
 /// What a usage check asks: the smallest session that makes Claude Code report the window.
 const USAGE_CHECK_PROMPT: &str = "Reply with the single word OK.";
 
@@ -109,7 +93,7 @@ const USAGE_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(12
 /// stream (`rate_limit_event`): no tools at all (`--tools ""`), one turn, the cheapest model,
 /// in auto mode with no settings files and no MCP servers, with a throwaway `PAJA_HOME`. It
 /// can't run a command or touch a file, so it needs no hook. It runs where the agents run: in
-/// the sandbox this thread uses ([`crate::sandbox::active`]), which has its own sign-in and may
+/// the sandbox this thread uses ([`crate::sandbox::current`]), which has its own sign-in and may
 /// be signed in to another account than the host, in `envs` (mounted there); else on the host,
 /// in an empty scratch folder. Returns the folded result, a failed one (a usage limit)
 /// included, since that still reports the window; an error when Claude Code printed no result.
@@ -138,44 +122,39 @@ fn usage_check_result(envs: &Path) -> Result<Value> {
     .into_iter()
     .map(String::from)
     .collect();
-    let sbx = crate::sandbox::active();
-    let scratch = Scratch(match &sbx {
-        Some(_) => None,
-        None => Some(tempfile_dir(&std::env::temp_dir())?),
-    });
-    let mut cmd = match &sbx {
-        Some(sbx) => in_sandbox(sbx, envs, Vec::new(), Err(&argv))?,
-        None => {
-            let dir = scratch.0.clone().unwrap_or_default();
-            let mut cmd = crate::platform::command(&program);
-            cmd.current_dir(&dir).args(&argv[1..]);
-            without_credentials(&mut cmd, &dir, Vec::new());
-            cmd
-        }
+    let sandbox = crate::sandbox::current();
+    let scratch = crate::sandbox::scratch_home(&*sandbox, &std::env::temp_dir())?;
+    // On the host the check starts in its empty scratch folder; a sandbox mounts `envs`.
+    let dir = scratch.on_host().unwrap_or(envs).to_path_buf();
+    let step = Step {
+        dir: &dir,
+        home: &scratch,
+        identity: &[],
     };
+    let mut cmd = sandbox.command_for(&step, Run::Program(&argv))?;
     // Stopped with everything it started, if it runs past its time.
     crate::platform::own_process_group(&mut cmd);
     let out = crate::platform::output_within(&mut cmd, USAGE_CHECK_LIMIT)
         .with_context(|| format!("running `{program}` to check the usage window"))?;
     drop(scratch);
-    if let Some(sbx) = &sbx {
+    let sign_in = sandbox.sign_in_hint().map(|hint| usage_sign_in_hint(&hint));
+    if let Some(sign_in) = &sign_in {
         if crate::sandbox::signed_out(
             &String::from_utf8_lossy(&out.stdout),
             &String::from_utf8_lossy(&out.stderr),
         ) {
-            bail!("{}", usage_sign_in_hint(sbx));
+            bail!("{sign_in}");
         }
     }
     let folded = fold_stream(&out.stdout);
     serde_json::from_slice::<Value>(&folded).map_err(|_| {
         let said = String::from_utf8_lossy(&out.stderr);
-        let fix = match &sbx {
-            Some(sbx) => usage_sign_in_hint(sbx),
-            None => format!(
+        let fix = sign_in.unwrap_or_else(|| {
+            format!(
                 "check that `{program} -p hi --model haiku` works on this computer (signed in, \
                  and the haiku model served)"
-            ),
-        };
+            )
+        });
         anyhow!(
             "`{program} -p` printed no result while checking the usage window ({}); {fix}: {}",
             out.status,
@@ -184,10 +163,9 @@ fn usage_check_result(envs: &Path) -> Result<Value> {
     })
 }
 
-/// How to sign in Claude Code in the sandbox, for a usage check: it has no item to answer.
-fn usage_sign_in_hint(sbx: &crate::sandbox::Sbx) -> String {
-    let hint = sbx.sign_in_hint();
-    let head = hint.split(", then answer").next().unwrap_or(&hint);
+/// How to sign in Claude Code inside, for a usage check: it has no item to answer.
+fn usage_sign_in_hint(hint: &str) -> String {
+    let head = hint.split(", then answer").next().unwrap_or(hint);
     format!("{head}, then check again with `paja pool check-usage` (or Desk's Check usage now)")
 }
 
@@ -510,17 +488,6 @@ fn keep_stream(stdout: &[u8], scratch: Option<&Path>) {
     });
 }
 
-/// A host scratch directory (if any) that is removed when this is dropped.
-struct Scratch(Option<PathBuf>);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Some(dir) = &self.0 {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-}
-
 /// The most characters a `claude` command line may hold: well under Windows' 32,767, since
 /// the harness (`CLAUDE.md`), the hook settings and the schema all travel on it.
 const COMMAND_LINE_BUDGET: usize = 30_000;
@@ -622,16 +589,14 @@ fn claude_with(
     let git_identity = git_identity(&env.path);
     let guard = GitGuard::new(&env.path)?;
     // Agents get a throwaway PAJA_HOME, so trying the CLI never touches the factory's state.
-    // The sandbox keeps its own (`sandbox::SCRATCH`), so none is made on the host then. The guard
-    // removes it on every way out, an early error included.
-    let sbx = crate::sandbox::active();
-    let scratch = Scratch(if sbx.is_none() {
-        Some(tempfile_dir(&env.path)?)
-    } else {
-        None
-    });
-    // In the sandbox the deny-list hook (a host program) doesn't run; the sandbox is the guard.
-    let (settings, stamp, exe) = if sbx.is_some() {
+    // A sandbox keeps its own, so none is made on the host then. The scratch home removes the
+    // one made on every way out, an early error included.
+    let sandbox = crate::sandbox::current();
+    let scratch = crate::sandbox::scratch_home(&*sandbox, &env.path)?;
+    // Where code can't reach the person's files the deny-list hook (a host program) doesn't
+    // run; the sandbox is the guard.
+    let needs_hook = sandbox.reaches_host_files();
+    let (settings, stamp, exe) = if !needs_hook {
         (String::new(), PathBuf::new(), PathBuf::new())
     } else {
         // The programs the project allows, as main has them; a file that can't be read or
@@ -648,36 +613,21 @@ fn claude_with(
     // Windows refuses a command line over 32,767 characters (os error 206).
     let build = |harness: [String; 2]| -> Result<Command> {
         let args = claude_args(
-            (sbx.is_none()).then(|| settings.clone()),
+            needs_hook.then(|| settings.clone()),
             harness,
             read_only,
             model_args,
             tools,
             schema,
         );
-        Ok(match &sbx {
-            Some(sbx) => {
-                let mut argv = vec![program.clone()];
-                argv.extend(args);
-                let argv = crate::sandbox::draining_stdin(&argv);
-                let mut cmd = in_sandbox(sbx, &env.path, git_identity.clone(), Err(&argv))?;
-                // `sbx exec` passes stdin through only when asked to, and the program it runs
-                // reads all of it before the agent starts (see `draining_stdin`).
-                crate::sandbox::keep_stdin(&mut cmd);
-                cmd
-            }
-            None => {
-                let mut cmd = crate::platform::command(&program);
-                cmd.current_dir(&env.path);
-                without_credentials(
-                    &mut cmd,
-                    scratch.0.as_deref().unwrap_or(&env.path),
-                    git_identity.clone(),
-                );
-                cmd.args(&args);
-                cmd
-            }
-        })
+        let mut argv = vec![program.clone()];
+        argv.extend(args);
+        let step = Step {
+            dir: &env.path,
+            home: &scratch,
+            identity: &git_identity,
+        };
+        sandbox.command_for(&step, Run::Prompted(&argv))
     };
     // A harness too long for the command line goes in a file in the worktree's git directory,
     // which the sandbox mounts too: out of the worktree, so it never shows in the change, and
@@ -711,16 +661,15 @@ fn claude_with(
                     file.display()
                 )
             })?;
-        match &sbx {
-            Some(_) => crate::sandbox::in_sandbox_path(&file),
-            None => Ok(file.to_string_lossy().into_owned()),
-        }
+        Ok(sandbox
+            .spelled_inside(&file)?
+            .unwrap_or_else(|| file.to_string_lossy().into_owned()))
     };
     let mut cmd = match fit_harness(&harness, write, build) {
         Ok(cmd) => cmd,
         Err(err) => {
             let _ = std::fs::remove_file(&stamp);
-            if let Some(dir) = stamp.parent().filter(|_| sbx.is_none()) {
+            if let Some(dir) = stamp.parent().filter(|_| needs_hook) {
                 let _ = std::fs::remove_dir(dir);
             }
             return Err(err);
@@ -774,7 +723,7 @@ fn claude_with(
         Ok((out, raw)) => (Ok(out), Some(raw)),
         Err(err) => (Err(err), None),
     };
-    let scratch_path = scratch.0.clone();
+    let scratch_path = scratch.on_host().map(Path::to_path_buf);
     if let Some((step, call)) = &live {
         // The session's own totals once it ended, and its cost, unless it resumed one whose
         // result counts the earlier rounds too.
@@ -813,14 +762,14 @@ fn claude_with(
         keep_stream(raw, scratch_path.as_deref());
     }
     // Code the agent ran could also have swapped the hook's copy during the session.
-    let hooked = sbx.is_some() || hooked && hook_copy_intact(&exe);
-    if let (Some(sbx), Ok(out)) = (&sbx, &output) {
+    let hooked = !needs_hook || hooked && hook_copy_intact(&exe);
+    if let (Some(hint), Ok(out)) = (sandbox.sign_in_hint(), &output) {
         // Not a failed check or session: the person has to sign in, once.
         if crate::sandbox::signed_out(
             &String::from_utf8_lossy(&out.stdout),
             &String::from_utf8_lossy(&out.stderr),
         ) {
-            bail!("{}", sbx.sign_in_hint());
+            bail!("{hint}");
         }
     }
     // A session that took more than one turn, or changed the worktree, used tools, so the hook
@@ -1675,80 +1624,6 @@ fn run_hook_once(command: &str, input: &str) -> Result<(Option<i32>, String)> {
         .with_context(|| format!("waiting for the deny-list hook command `{command}`"))?
         .code();
     Ok((code, reader.join().unwrap_or_default()))
-}
-
-pub(super) fn tempfile_dir(near: &Path) -> Result<PathBuf> {
-    // A fresh directory only this user can enter; creating it fails if the name is taken, so
-    // nobody can prepare it beforehand.
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "paja-agent-{}-{}-{}",
-        std::process::id(),
-        crate::events::now_ms(),
-        COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let _ = std::fs::create_dir_all(std::env::temp_dir());
-    crate::platform::create_private_dir(&dir).with_context(|| {
-        format!(
-            "creating a scratch home {} for work in {}; check that the temporary \
-                 directory (TMPDIR, or TEMP on Windows) exists and is writable",
-            dir.display(),
-            near.display()
-        )
-    })?;
-    Ok(dir)
-}
-
-/// Give `cmd` a throwaway PAJA_HOME (`scratch`) and keep GitHub Mestari's: take away the easy
-/// ways an agent, or the code it wrote, could reach it (tokens, the SSH agent, gh's stored
-/// login, git's credential helpers and askpass programs, and registry tokens). Agents keep
-/// the owner's `HOME`, which Claude Code needs to sign in, so code they run can still read
-/// credential files there (`.netrc`, say), and a token written into the remote's URL is not
-/// covered. Determined code run by `cargo test` is the sandbox's job.
-pub(super) fn without_credentials(
-    cmd: &mut Command,
-    scratch: &Path,
-    git_identity: Vec<(&str, String)>,
-) {
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy();
-        if name.starts_with("GIT_CONFIG_")
-            || name.starts_with("CARGO_REGISTRIES_") && name.ends_with("_TOKEN")
-        {
-            cmd.env_remove(name.as_ref());
-        }
-    }
-    cmd.env("PAJA_HOME", scratch)
-        // Replacement refs would let code show the reviewer a different history.
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_GRAFT_FILE", "/dev/null")
-        // A pool's choice for its worker's backend is the worker's alone (`main` already took it).
-        .env_remove(crate::sandbox::PASSED_VAR)
-        .env_remove("GH_TOKEN")
-        .env_remove("GITHUB_TOKEN")
-        .env_remove("GH_ENTERPRISE_TOKEN")
-        .env_remove("GITHUB_ENTERPRISE_TOKEN")
-        .env_remove("PAJA_GH")
-        .env_remove("SSH_AUTH_SOCK")
-        .env_remove("CARGO_REGISTRY_TOKEN")
-        .env("GH_CONFIG_DIR", scratch)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "false")
-        .env("SSH_ASKPASS", "false")
-        .env("GIT_SSH_COMMAND", "false")
-        // Configuration from the environment comes last, and an empty helper clears the list
-        // so far, so no credential helper from the repository's own config runs either.
-        .env("GIT_CONFIG_COUNT", "3")
-        .env("GIT_CONFIG_KEY_0", "credential.helper")
-        .env("GIT_CONFIG_VALUE_0", "")
-        // The graft file above is turned off on purpose: without this, every git command
-        // prints a deprecation hint about it, and a failing check's output is buried in them.
-        .env("GIT_CONFIG_KEY_2", "advice.graftFileDeprecated")
-        .env("GIT_CONFIG_VALUE_2", "false")
-        // Without the global config, commits still need the owner's name and email.
-        .envs(git_identity);
 }
 
 /// A snapshot of the git configuration, hooks and attributes a worktree's git reads, all of
