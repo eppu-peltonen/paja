@@ -79,7 +79,11 @@ fn a_red_ci_goes_back_to_the_builder_and_escalates_at_the_round_limit() {
         CiMode::Required,
         None,
     );
-    let ControlFlow::Break(Landing::Retry(why)) = flow else {
+    let ControlFlow::Break(Landing::Retry {
+        why,
+        conflict: false,
+    }) = flow
+    else {
         panic!("expected a red CI to go back to the builder");
     };
     let pr = format!("https://example.com/{REPO}/pull/1");
@@ -98,6 +102,7 @@ fn a_red_ci_goes_back_to_the_builder_and_escalates_at_the_round_limit() {
             commit: "head1".into(),
             why: why.clone(),
             left: Vec::new(),
+            conflict: false,
         })
     };
     let (then, state) = decide(RunState::new("base1", "main"), MAX_ROUNDS - 1, landed());

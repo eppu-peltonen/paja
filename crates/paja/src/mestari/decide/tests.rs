@@ -102,6 +102,17 @@ fn a_conflict_with_the_default_branch_adds_a_round_up_to_three() {
     assert_eq!(state.round_limit(), MAX_ROUNDS + MERGE_ROUNDS);
     let (then, state) = reviewed(state, round, vec![changes()]);
     assert!(back(then).last && round == MAX_ROUNDS + MERGE_ROUNDS);
+    // CI that GitHub didn't run because the branch conflicts with the default branch is such
+    // a conflict too, not a red CI.
+    let no_ci = Happened::Landing(Landed::CiRed {
+        commit: "head1".into(),
+        why: "CI did not run".into(),
+        left: Vec::new(),
+        conflict: true,
+    });
+    let (then, conflicted) = decide(super::RunState::new("b", "main"), MAX_ROUNDS, no_ci);
+    let then = back(then);
+    assert!(!then.last && then.verdict == RoundVerdict::Conflict && !conflicted.ci_red);
     // Nor does a review that left only findings to fix lose its round to the conflicts.
     let mut merged = state;
     merged.merge_rounds = 1;
@@ -305,6 +316,7 @@ fn at_the_round_limit_a_red_ci_escalates_with_what_did_not_land() {
             commit: "head1".into(),
             why: "test x failed".into(),
             left: vec!["[nit] Rename x".into()],
+            conflict: false,
         })
     };
     let (then, state) = decide(state(), MAX_ROUNDS - 1, red());

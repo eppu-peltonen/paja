@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::decide::round_limit;
-use super::resume::resume_point;
+use super::resume::{back_for_a_conflict, resume_point};
 use super::{StepUsage, EV_ROUND, EV_STARTED, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
@@ -136,6 +136,17 @@ pub fn live_of(home: &Home, events: &[Event], item: &WorkItem) -> Result<Option<
     }))
 }
 
+/// The round limit of the item's latest run, whose events are `run`: what the rounds since the
+/// item was last queued raised it to, or, once the run has ended, what its own rounds did.
+fn max_rounds(events: &[Event], item: &WorkItem, run: &[&Event]) -> u32 {
+    let carried = resume_point(events, &item.repo, item.number).merge_rounds;
+    let own = run
+        .iter()
+        .filter(|e| e.kind == EV_ROUND && back_for_a_conflict(&e.data))
+        .count();
+    round_limit(carried.max(u32::try_from(own).unwrap_or(u32::MAX)))
+}
+
 /// [`live`] over events already read; `held` says whether a live run holds the item, and
 /// `env` looks an environment up by name.
 #[expect(clippy::too_many_lines, reason = "split: find the run, fold its steps")]
@@ -176,7 +187,7 @@ pub fn from_events(
             .and_then(|e| e.data["env"].as_str())
             .and_then(&env),
         round: 0,
-        max_rounds: round_limit(resume_point(events, &item.repo, item.number).merge_rounds),
+        max_rounds: max_rounds(events, item, run),
         step: None,
         steps: Vec::new(),
         rounds: Vec::new(),

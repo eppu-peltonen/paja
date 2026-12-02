@@ -204,8 +204,9 @@ pub(super) enum Landing {
     /// was freed, which leaves the arbiter nothing to read): it goes straight to the person with
     /// Mestari's own brief, `happened` and, when there is one obvious answer, that `option`.
     Ask(Ask),
-    /// CI failed on the pull request: what the builder needs to fix it in another round.
-    Retry(String),
+    /// CI failed on the pull request, or GitHub ran none on it because it conflicts with the
+    /// default branch (`conflict`): what the builder needs to fix it in another round.
+    Retry { why: String, conflict: bool },
 }
 
 /// Push `judged` as the environment's branch and land it through `forge`. `judged` is the commit
@@ -461,10 +462,16 @@ fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
             }
             why
         }
-        Ok(Ci::Conflicts(text)) => format!(
-            "CI did not run on {pr}, so Paja did not land it: {text}. Merge the default branch \
-             in and resolve the conflicts, so GitHub runs the checks."
-        ),
+        Ok(Ci::Conflicts(text)) => {
+            let why = format!(
+                "CI did not run on {pr}, so Paja did not land it: {text}. Merge the default \
+                 branch in and resolve the conflicts, so GitHub runs the checks."
+            );
+            return Ok(Some(Landing::Retry {
+                why,
+                conflict: true,
+            }));
+        }
         // `stop now` ended the wait: the run stops, and the next one resumes the item.
         Err(err) if stopped(&err) => return Err(err),
         // A `gh` or network error is not the builder's to fix either.
@@ -476,7 +483,10 @@ fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
             return Ok(Some(Landing::Late(why)));
         }
     };
-    Ok(Some(Landing::Retry(why)))
+    Ok(Some(Landing::Retry {
+        why,
+        conflict: false,
+    }))
 }
 
 /// Merge `pr` with `method`, and record the landing. A merge the forge refuses, or that no

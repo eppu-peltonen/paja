@@ -409,11 +409,16 @@ fn overruled(
     }
     let range = format!("{}...HEAD", scene.base);
     let args = ["diff", "--numstat", "--no-renames", "-z", &range];
-    if let Some(path) = git(&scene.env.path, &args)
-        .ok()
-        .as_deref()
-        .and_then(touched_guard)
-    {
+    // Without the diff, no guard can be ruled out.
+    let stat = match git(&scene.env.path, &args) {
+        Ok(stat) => stat,
+        Err(err) => {
+            return Some(format!(
+                "couldn't tell which files the change touches: {err:#}"
+            ))
+        }
+    };
+    if let Some(path) = touched_guard(&stat) {
         return Some(format!(
             "the change touches {path}, so a person decides anything about it"
         ));
@@ -479,7 +484,8 @@ fn arbiter_prompt(scene: &Scene, question: &str, context: &str, stat: &str) -> S
          to false only when it leaves every one as it is.\n\n\
          Verdict `escalate` for everything else, and always for: anything that changes the \
          issue's intent or scope beyond what it says; anything that would weaken a check \
-         (editing the failing test, `.paja/checks`, `.paja/high-risk` or the hook's rules); \
+         (editing the failing test, `.paja/checks`, a line of `.paja/high-risk` other than an added \
+         one, or the hook's rules); \
          secrets or credentials; actions outside the repository; a question that names the \
          person or asks for their preference. With `escalate`, give the person a better \
          question, written for someone who hasn't followed the run: `about` (what the item is, \

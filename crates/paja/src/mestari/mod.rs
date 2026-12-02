@@ -2089,10 +2089,15 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
     let landed = ctx.world.land(&scene, ctx.vcs, &change);
     drop(landing);
     let report = match landed {
-        Ok(Landing::Retry(why)) => {
+        Ok(Landing::Retry { why, conflict }) => {
             let left = left.into_iter().map(|(text, _)| text).collect();
             let commit = judged;
-            return Ok(Landed::CiRed { commit, why, left });
+            return Ok(Landed::CiRed {
+                commit,
+                why,
+                left,
+                conflict,
+            });
         }
         Ok(Landing::Late(why)) => return Ok(Landed::CiLate(why)),
         Ok(Landing::Done(report)) => Ok(report),
@@ -2136,6 +2141,8 @@ fn merge_at_landing(
                 Judged::Passed(passed) => {
                     let scene = ctx.scene(&state.base);
                     record_checked(&scene, round, &judged, &passed, true)?;
+                    // Another wait for CI in this round lands this merge, not what it merged.
+                    state.checked.clone_from(&judged);
                     Ok(ControlFlow::Continue(judged))
                 }
                 Judged::Failed { verdict, failure } => {

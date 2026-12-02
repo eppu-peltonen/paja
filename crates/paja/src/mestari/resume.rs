@@ -4,8 +4,8 @@
 use anyhow::Result;
 
 use super::{
-    progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RunState, EV_CHECKED,
-    EV_ESCALATED, EV_LANDED, EV_ROUND,
+    progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RoundVerdict, RunState,
+    EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_ROUND,
 };
 use crate::jono;
 
@@ -138,7 +138,7 @@ pub(super) fn resume_point(
                 match data.get("next").filter(|n| n.is_object()) {
                     Some(next) => {
                         point.round = round + 1;
-                        point.merge_rounds += u32::from(data["verdict"] == "conflict");
+                        point.merge_rounds += u32::from(back_for_a_conflict(data));
                         point.feedback = next["feedback"].as_str().unwrap_or_default().to_string();
                         point.prior = serde_json::from_value(next["prior"].clone()).ok();
                         point.noted =
@@ -195,6 +195,13 @@ pub(super) fn resume_point(
         }
     }
     point
+}
+
+/// Whether a `run.round`'s `data` is a round that went back to the builder for a conflict with
+/// the default branch, which raises the run's round limit.
+pub(super) fn back_for_a_conflict(data: &serde_json::Value) -> bool {
+    data.get("next").is_some_and(|next| next.is_object())
+        && RoundVerdict::read(data) == Some(RoundVerdict::Conflict)
 }
 
 /// The first characters of a commit id, to name it in a progress line.

@@ -94,6 +94,9 @@ pub(in crate::mestari) enum Landed {
         commit: String,
         why: String,
         left: Vec<String>,
+        /// GitHub ran no CI because the default branch moved on in a way the change conflicts
+        /// with: a conflict with the default branch, not a failure of the change.
+        conflict: bool,
     },
     /// The wait for CI ended with no checks yet, with checks still going, or without an answer
     /// from GitHub: why, in words for the person.

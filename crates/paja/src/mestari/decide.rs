@@ -56,6 +56,8 @@ fn back(round: u32, verdict: RoundVerdict, detail: String, state: &mut RunState)
     if verdict == RoundVerdict::Conflict {
         state.merge_rounds += 1;
     }
+    // The waits for CI count for one landing: a change back from the builder lands afresh.
+    state.ci_waits = 0;
     Then::Back(Back {
         verdict,
         detail,
@@ -474,18 +476,34 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
             ));
             back(round, verdict, failure, state)
         }
-        Landed::CiRed { commit, why, left } => {
-            state.tell("CI failed; sending the failure back to the builder");
-            state.ci_red = true;
+        Landed::CiRed {
+            commit,
+            why,
+            left,
+            conflict,
+        } => {
             state.feedback = why.clone();
-            // Every finding in the change was fixed before landing, so only those outside
-            // it are left for the re-reviewer to keep or drop.
-            state.prior = Some(Prior {
-                reviewed: commit,
-                blockers: why.clone(),
-                follow_ups: outside(&state.follow_ups),
-            });
-            let mut then = back(round, RoundVerdict::CiFailed, why, state);
+            let verdict = if conflict {
+                state.tell(format!(
+                    "{branch} moved on and conflicts with the branch, so CI didn't run; sending \
+                     the merge to the builder"
+                ));
+                // As for any conflict at the turn to land, the next review reads all of it.
+                state.prior = None;
+                RoundVerdict::Conflict
+            } else {
+                state.tell("CI failed; sending the failure back to the builder");
+                state.ci_red = true;
+                // Every finding in the change was fixed before landing, so only those outside
+                // it are left for the re-reviewer to keep or drop.
+                state.prior = Some(Prior {
+                    reviewed: commit,
+                    blockers: why.clone(),
+                    follow_ups: outside(&state.follow_ups),
+                });
+                RoundVerdict::CiFailed
+            };
+            let mut then = back(round, verdict, why, state);
             if let Then::Back(back) = &mut then {
                 if back.last {
                     back.unlanded = left;

@@ -320,6 +320,21 @@ fn rounds_that_went_back_for_a_conflict_raise_the_round_limit_up_to_its_cap() {
     assert_eq!(resume_point(&events, REPO, 7).merge_rounds, 5);
     let live = super::live::from_events(&events, &item(7), false, |_| None).unwrap();
     assert_eq!(live.max_rounds, super::MAX_ROUNDS + 3);
+    // Once the run has ended, the view keeps the limit its rounds reached.
+    events.push(event(
+        8,
+        "run.escalated",
+        json!({"repo": REPO, "number": 7, "rounds": 8}),
+    ));
+    assert_eq!(resume_point(&events, REPO, 7).merge_rounds, 0);
+    let live = super::live::from_events(&events, &item(7), false, |_| None).unwrap();
+    assert_eq!(live.max_rounds, super::MAX_ROUNDS + 3);
+    assert!(
+        live.round <= live.max_rounds,
+        "{} of {}",
+        live.round,
+        live.max_rounds
+    );
     // An answer starts the count over, as it does the rounds.
     events.push(event(
         9,
