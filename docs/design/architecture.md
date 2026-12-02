@@ -49,10 +49,10 @@ kaava, describe
 init, mcp, main
 ```
 
-`EventLog::append` takes a `HomeLock`, which only `Home::lock` makes (`HomeLock::take` is crate-private, and a `forbid` rule lets only `home.rs` call
-it) (a `compile_fail` doc test on it
-shows it can't be forged), so a write without the home lock still doesn't compile. `paja work show` joins Jono's item
-with Mestari's live view (`mestari::live::show`), so Jono never reaches up into Mestari.
+`EventLog::append` takes a `HomeLock`, which only `Home::lock` makes: `HomeLock::take` is crate-private, a `forbid` rule
+lets only `home.rs` call it, and a `compile_fail` doc test shows it can't be forged, so a write without the home lock
+still doesn't compile. `paja work show` joins Jono's item with Mestari's live view (`mestari::live::show`), so Jono
+never reaches up into Mestari.
 
 | Unit | Job | First version built with |
 | --- | --- | --- |
