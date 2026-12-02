@@ -8,6 +8,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
+use super::decide::Ask;
 use super::progress::progress;
 use super::vcs::{choose_lease, Vcs};
 use super::{stop_point, CiMode, Config, RunReport, Scene, CI_FILE};
@@ -196,17 +197,13 @@ fn lease(
 pub(super) enum Landing {
     /// Landed.
     Done(RunReport),
-    /// It can't land without a decision: the question, which Mestari's arbiter reads before it
-    /// goes to the person.
-    Escalate(String),
+    /// CI was late to start or still going when the wait ended, or GitHub gave no answer: why.
+    /// The run waits again before it asks the person.
+    Late(String),
     /// A question no agent can settle (a repository setting, or a merge found after the worktree
     /// was freed, which leaves the arbiter nothing to read): it goes straight to the person with
     /// Mestari's own brief, `happened` and, when there is one obvious answer, that `option`.
-    Ask {
-        question: String,
-        happened: String,
-        option: Option<String>,
-    },
+    Ask(Ask),
     /// CI failed on the pull request: what the builder needs to fix it in another round.
     Retry(String),
 }
@@ -256,12 +253,14 @@ pub(super) fn land(
 
 /// The merge method `target` allows, or the question for a repository `repo` that allows none.
 fn merge_method(target: &RepoSettings, repo: &str) -> Result<MergeMethod, Landing> {
-    target.merge_method().ok_or_else(|| Landing::Ask {
-        question: no_merge_method(repo),
-        happened: "Paja built, checked and reviewed the change, but the repository allows no \
+    target.merge_method().ok_or_else(|| {
+        Landing::Ask(Ask {
+            question: no_merge_method(repo),
+            happened: "Paja built, checked and reviewed the change, but the repository allows no \
                    merge method it can use, which only a person can change."
-            .to_string(),
-        option: None,
+                .to_string(),
+            option: None,
+        })
     })
 }
 
@@ -468,14 +467,13 @@ fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
         ),
         // `stop now` ended the wait: the run stops, and the next one resumes the item.
         Err(err) if stopped(&err) => return Err(err),
+        // A `gh` or network error is not the builder's to fix either.
         Err(err) => {
-            if let Some(late) = err.downcast_ref::<ci::CiTimedOut>() {
-                return Ok(Some(Landing::Escalate(late.to_string())));
-            }
-            // A `gh` or network error is not the builder's to fix.
-            let question =
-                format!("CI did not report on {pr}, so Paja did not land it:\n\n{err:#}");
-            return Ok(Some(Landing::Escalate(question)));
+            let why = match err.downcast_ref::<ci::CiTimedOut>() {
+                Some(late) => late.to_string(),
+                None => format!("CI did not report on {pr}, so Paja did not land it:\n\n{err:#}"),
+            };
+            return Ok(Some(Landing::Late(why)));
         }
     };
     Ok(Some(Landing::Retry(why)))
@@ -487,7 +485,7 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
     let (home, item) = (on.home, on.item);
     if let Err(Unmerged { why, error, advice }) = on.forge.merge(&item.repo, pr, method) {
         return match why {
-            Unmergeable::Refused(why) => Ok(Landing::Ask {
+            Unmergeable::Refused(why) => Ok(Landing::Ask(Ask {
                 question: format!(
                     "GitHub refused to merge {pr} {}:\n\n{error:#}\n\n{why}",
                     by(method)
@@ -497,10 +495,10 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                      GitHub refused the merge."
                 ),
                 option: None,
-            }),
+            })),
             // The default branch moved again after the catch-up. The branch is kept; the
             // person can queue the item again and Paja merges the new tip in.
-            Unmergeable::Conflict => Ok(Landing::Ask {
+            Unmergeable::Conflict => Ok(Landing::Ask(Ask {
                 question: format!(
                     "{pr} no longer merges: the default branch moved while the review and CI \
                      ran, so Paja did not land it:\n\n{error:#}\n\nAnswer that it should try \
@@ -513,7 +511,7 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                 option: Some(
                     "Try again: merge the new tip into the branch and check it again.".to_string(),
                 ),
-            }),
+            })),
             // Only a hint on top of the error, for a repository with no CI.
             Unmergeable::ChecksRequired if ci == CiMode::None => Err(error).with_context(|| {
                 format!(

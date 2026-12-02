@@ -17,8 +17,14 @@ mod tests;
 
 pub(super) use state::{outside, Approval, Prior, RunState};
 pub(super) use steps::{
-    Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd, Then,
+    Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,
+    Then,
 };
+
+/// How many times a run waits for a pull request's CI before it asks the person, when each wait
+/// ends with CI late to start or still going. GitHub can start a workflow many minutes late or
+/// keep a job queued for a while, and another wait is what a person would answer then.
+pub(super) const CI_WAITS: u32 = 3;
 
 /// What round `round` does next, now that `happened`, and the state it goes on with.
 pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, RunState) {
@@ -419,7 +425,8 @@ fn changes_asked(
 
 /// The turn to land: a conflict or failed checks on the latest default branch, or a red CI, is
 /// a round for the builder like any other. A red CI at the round limit keeps what the change
-/// would have landed without.
+/// would have landed without. CI late to start or still going is waited for again, from the
+/// back of the queue to land, until [`CI_WAITS`] waits; then the person is asked.
 fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
     let branch = state.branch.clone();
     match landed {
@@ -466,8 +473,34 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
             }
             then
         }
+        Landed::CiLate(why) => ci_late(state, why),
         Landed::Over(report) => Then::Stop(report),
     }
+}
+
+/// CI was late or still going when a wait ended: wait again, or ask the person once the run has
+/// waited [`CI_WAITS`] times. No agent can make GitHub run CI, so the arbiter is skipped.
+fn ci_late(state: &mut RunState, why: String) -> Then {
+    state.ci_waits += 1;
+    if state.ci_waits < CI_WAITS {
+        state.tell(format!(
+            "CI hasn't reported yet; waiting for it again ({} of {CI_WAITS} waits)",
+            state.ci_waits + 1
+        ));
+        return Then::Land(None);
+    }
+    Then::Ask(Ask {
+        question: format!("Paja waited for CI {CI_WAITS} times. The last wait: {why}"),
+        happened: format!(
+            "The reviewers approved the change and its checks passed, but each of {CI_WAITS} \
+             waits for the pull request's CI ended without a result."
+        ),
+        option: Some(
+            "CI has run now, or was started again: wait for it and land the change if it is \
+             green."
+                .into(),
+        ),
+    })
 }
 
 /// Each review's verdict and summary, one line per reviewer.

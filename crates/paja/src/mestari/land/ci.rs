@@ -20,8 +20,8 @@ pub(super) enum Ci {
 }
 
 /// CI still going at the limit `.paja/ci`'s `wait` sets, or no checks at all within [`APPEAR`]:
-/// the question for the person. Never the builder's to fix, so the run escalates it whatever
-/// else happened during the wait.
+/// the question for the person, once the run has waited for CI again as often as Mestari's rules
+/// allow. Never the builder's to fix, whatever else happened during the wait.
 #[derive(Debug)]
 pub(super) struct CiTimedOut(String);
 

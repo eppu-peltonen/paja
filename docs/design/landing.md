@@ -125,17 +125,19 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   repository's turn to land, in the order the changes began to wait, merges in whatever landed meanwhile, and lands
   only if Vasara's checks pass again on that merge. A conflict, or checks that fail there, is a round for the builder
   like any other, and the change then waits again from the back. It holds the turn through the CI wait, which has a
-  limit (120 minutes, or `.paja/ci`'s `wait <minutes>`): CI still going at the limit escalates, since another round
-  can't unstick it, so one hung CI doesn't hold up every landing in the repository.
+  limit (120 minutes, or `.paja/ci`'s `wait <minutes>`), so one hung CI doesn't hold up every landing in the
+  repository. CI still going at the limit, checks that never appear within 30 minutes, or a CI wait GitHub gives no
+  answer to is not the builder's to fix: the run lets the turn go and waits again from the back, merging in whatever
+  landed meanwhile as before. After the third such wait it asks the person straight away, with Mestari's own brief
+  and one recommended answer (wait for CI again); no agent can make GitHub run CI, so the arbiter is skipped.
 
 ## Escalate, don't wait
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
-third failed round, a second turn-limit hit, and at landing CI that times out or never reports), it first starts one
-fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter
-runs under the reviewers' hook and tools, so it changes no file and writes nothing to GitHub. Its prompt holds the
-issue, the escalation, what led to it (the reviewers' verdicts), the diff stat, earlier answers and main's `CLAUDE.md`,
-and it returns a `RulingVerdict`.
+third failed round, a second turn-limit hit), it first starts one fresh read-only session of the `arbiter` role in
+`.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
+changes no file and writes nothing to GitHub. Its prompt holds the issue, the escalation, what led to it (the reviewers'
+verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns a `RulingVerdict`.
 
 - **`RulingVerdict::Answer`** is for a reviewer split whose blocker the diff and the issue settle, a scope or wording
   call the repository's rules already decide (`Part of` versus `Closes` for a bundle issue), a builder question the
@@ -154,7 +156,7 @@ and it returns a `RulingVerdict`.
   and the raw question one click away.
 - **Always escalated, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` when the arbiter already
   answered the same question on this item (word for word, ignoring surrounding white space: this stops a repeat of
-  Paja's own escalations, such as a second turn limit or CI that never reports; a reviewer or builder that rewords its
+  Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its
   question gets a new answer, and the three-answer cap is what bounds that), when it already gave the item three answers
   (so an item that keeps escalating with new questions reaches the person; a person's answers count toward neither
   limit), when the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list
@@ -182,12 +184,12 @@ and it returns a `RulingVerdict`.
   the person's preference.
 - An arbiter that can't run or gives no usable verdict leaves the escalation as it was, and Mestari writes the brief
   from what it knows: the issue's title and first paragraph, what led to the question, and the question, with no
-  options. Three landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
-  use (a setting only a person can change), and a merge GitHub refuses or that no longer merges, found after the
-  worktree was freed for the merge, which leaves the arbiter nothing to read. A merge that no longer merges offers its
-  one answer, to try again, as the recommended option. A second usage limit with no reset time skips the arbiter (it
-  would hit the same limit); its brief offers the one answer, that the window has reset. An error Mestari can't fix
-  fails the run rather than escalating.
+  options. Four landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
+  use (a setting only a person can change), CI that is still late after three waits, and a merge GitHub refuses or that
+  no longer merges, found after the worktree was freed for the merge, which leaves the arbiter nothing to read. A merge
+  that no longer merges offers its one answer, to try again, as the recommended option. A second usage limit with no
+  reset time skips the arbiter (it would hit the same limit); its brief offers the one answer, that the window has
+  reset. An error Mestari can't fix fails the run rather than escalating.
 
 Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict`), `answer` or `question`, `model`,
 `overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own

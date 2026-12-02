@@ -37,6 +37,8 @@ pub(in crate::mestari) struct RunState {
     pub(in crate::mestari) review_limits: u32,
     /// Whether the last round ended on a red CI, whose feedback holds a CI log.
     pub(in crate::mestari) ci_red: bool,
+    /// How many waits for the pull request's CI in this run ended with it late or still going.
+    pub(in crate::mestari) ci_waits: u32,
     /// The round under way: the approval of the run that stopped, which holds only while the
     /// build is skipped.
     pub(in crate::mestari) approval: Option<Approval>,
@@ -66,6 +68,7 @@ impl RunState {
             builder_limits: 0,
             review_limits: 0,
             ci_red: false,
+            ci_waits: 0,
             approval: None,
             checked: String::new(),
             risky: false,

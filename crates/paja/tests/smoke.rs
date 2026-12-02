@@ -17313,9 +17313,10 @@ fn run_with_vars(f: &Factory, vars: &[(&str, &str)], args: &[&str]) -> (Value, S
     (report, String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
-/// CI still going at `.paja/ci`'s `wait` escalates, naming the setting and showing the checks,
-/// instead of holding the repository's turn to land for as long as the CI hangs, also when
-/// the default branch moved during the wait. The `gh` that was waiting is ended.
+/// CI still going at `.paja/ci`'s `wait` is waited for again from the back of the queue to
+/// land, and after the third wait escalates, naming the setting and showing the checks, instead
+/// of holding the repository's turn to land for as long as the CI hangs, also when the default
+/// branch moved during a wait. The `gh` that was waiting is ended.
 // Unix only, like `stop_now_on_stdin_stops_at_once_and_ends_the_agent`: on Windows CI the fake
 // `gh`'s Git Bash processes can outlive `taskkill /T` and hold paja's output open, so the run
 // would now and then not read as ended. The deadline path on Windows is covered by
@@ -17415,7 +17416,8 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
     );
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
-        question.contains("was still going after 8 seconds")
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("was still going after 8 seconds")
             && question.contains("put `wait <minutes>` in .paja/ci")
             && question.contains("it is now 30 minutes")
             && question.contains("The change itself needs nothing")
@@ -17454,7 +17456,8 @@ fn checks_that_never_appear_within_a_short_wait_say_so() {
     assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
-        question.contains("no CI checks appeared on")
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("no CI checks appeared on")
             && question.contains("within 3 seconds, so Paja did not land it")
             && question.contains("GitHub is sometimes slow to start them")
             && question.contains("The change itself needs nothing")

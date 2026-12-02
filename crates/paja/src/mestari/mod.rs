@@ -76,7 +76,7 @@ use agent::{
 use arbiter::settle;
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
 use decide::{
-    decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
+    decide, outside, Approval, Ask, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
     Reviewed, RoundEnd, RunState, Then,
 };
 #[cfg(test)]
@@ -1565,6 +1565,7 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
                 }
+                Then::Ask(ask) => return ask_person(ctx, round, ask),
                 Then::Stop(report) => return Ok(report),
                 Then::Pause(limit) => {
                     return usage_stopped(home, repo, item, round, &limit, now.steps);
@@ -2092,26 +2093,24 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
             let commit = judged;
             return Ok(Landed::CiRed { commit, why, left });
         }
+        Ok(Landing::Late(why)) => return Ok(Landed::CiLate(why)),
         Ok(Landing::Done(report)) => Ok(report),
-        // A CI or merge problem: the arbiter reads it before the person does.
-        Ok(Landing::Escalate(question)) => settle(&scene, &question, &question, "", round),
-        Ok(Landing::Ask {
-            question,
-            happened,
-            option,
-        }) => {
-            let mut brief = arbiter::own_brief(ctx.item, &question, &happened, round);
-            if let Some(option) = option {
-                brief.options = vec![option];
-                brief.recommended = Some(0);
-            }
-            let (home, repo, env, item) = (ctx.home, ctx.repo, ctx.env, ctx.item);
-            land::escalated(home, repo, env, item, &question, Some(&brief), round)
-        }
+        Ok(Landing::Ask(ask)) => ask_person(ctx, round, ask),
         Err(err) => Err(err),
     };
     record_left(ctx, &report, &left);
     report.map(Landed::Over)
+}
+
+/// Ask the person at once with Mestari's own brief, recommending `ask.option` when there is one.
+fn ask_person(ctx: &ItemRun, round: u32, ask: Ask) -> Result<RunReport> {
+    let mut brief = arbiter::own_brief(ctx.item, &ask.question, &ask.happened, round);
+    if let Some(option) = ask.option {
+        brief.options = vec![option];
+        brief.recommended = Some(0);
+    }
+    let (home, repo, env, item) = (ctx.home, ctx.repo, ctx.env, ctx.item);
+    land::escalated(home, repo, env, item, &ask.question, Some(&brief), round)
 }
 
 /// At the turn to land, bring the branch up to date with the default branch once more: what
