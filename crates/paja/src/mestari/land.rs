@@ -3,18 +3,20 @@
 //!
 //! Used by: `mod`, `arbiter`, `pool`.
 
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::progress::progress;
-use super::{
-    clip, follow_ups, git, record, run_gh, stop_point, tail, CiMode, RepoSettings, RunReport,
-    Scene, CI_FILE, MERGE, REBASE, SQUASH,
-};
+use super::{git, record, stop_point, CiMode, Config, RunReport, Scene, CI_FILE};
 use crate::ahjo::{self, Env};
 use crate::comment::{redact_for_comment, QUOTED_CHARS};
+use crate::forge::{
+    no_merge_method, Checks, Forge, MergeMethod, NewPullRequest, RepoSettings, Unmergeable,
+    Unmerged,
+};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 use crate::run::{EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_ROUND, EV_STARTED, EV_STEP};
@@ -39,9 +41,6 @@ pub(super) fn turn_kind(event: &crate::events::Event) -> &str {
         other => other,
     }
 }
-
-/// GitHub's limit for a pull request's description, in characters.
-const PR_BODY_CHARS: usize = 65_536;
 
 /// How often a run waiting for its turn to land looks again.
 const LAND_TICK: std::time::Duration = std::time::Duration::from_millis(500);
@@ -249,33 +248,70 @@ pub(super) enum Landing {
     Retry(String),
 }
 
-/// Push `judged` as the environment's branch and land it. `judged` is the commit Vasara's checks
-/// and the reviewers saw, or that commit with the latest default branch merged in, which the
-/// checks saw again; not whatever the branch points at now, since code run in the worktree could
-/// have moved it. The caller holds the repository's turn to land.
-#[expect(clippy::too_many_lines, reason = "split: push, PR, CI, merge")]
+/// Push `judged` as the environment's branch and land it through `forge`. `judged` is the commit
+/// Vasara's checks and the reviewers saw, or that commit with the latest default branch merged
+/// in, which the checks saw again; not whatever the branch points at now, since code run in the
+/// worktree could have moved it. The caller holds the repository's turn to land.
 pub(super) fn land(
     scene: &Scene,
+    forge: &dyn Forge,
     rounds: u32,
     judged: &str,
-    ci: CiMode,
-    ci_wait: u64,
-    target: &RepoSettings,
+    config: &Config,
     unsettled: &[String],
 ) -> Result<Landing> {
     let (home, repo, env, item) = (scene.home, scene.repo, scene.env, scene.item);
-    let gh = crate::gh::program();
-    let branch = env.branch.as_str();
-    let Some(merge_flag) = target.merge_flag() else {
-        return Ok(Landing::Ask {
-            question: no_merge_method(&item.repo),
-            happened: "Paja built, checked and reviewed the change, but the repository allows no \
-                       merge method it can use, which only a person can change."
-                .to_string(),
-            option: None,
-        });
+    let method = match merge_method(&config.target, &item.repo) {
+        Ok(method) => method,
+        Err(ask) => return Ok(ask),
     };
-    let refname = format!("refs/heads/{branch}");
+    push(home, item, repo, env, judged)?;
+    let publish = |pr: &str| super::publish::on_pr(home, repo, item, pr);
+    let on = Pushed {
+        home,
+        repo,
+        item,
+        forge,
+        branch: &env.branch,
+        target: &config.target.branch,
+        judged,
+        rounds,
+        publish: &publish,
+    };
+    let description = Description::new(item, unsettled, config.ci);
+    let pr = match open_and_check(&on, &description, config.ci, config.ci_wait)? {
+        ControlFlow::Continue(pr) => pr,
+        ControlFlow::Break(landing) => return Ok(landing),
+    };
+    // Free the worktree first: gh deletes the local branch too, which git refuses while a
+    // worktree has it checked out.
+    ahjo::remove(home, &env.name, true)?;
+    merge(&on, &pr, method, config.ci)
+}
+
+/// The merge method `target` allows, or the question for a repository `repo` that allows none.
+fn merge_method(target: &RepoSettings, repo: &str) -> Result<MergeMethod, Landing> {
+    target.merge_method().ok_or_else(|| Landing::Ask {
+        question: no_merge_method(repo),
+        happened: "Paja built, checked and reviewed the change, but the repository allows no \
+                   merge method it can use, which only a person can change."
+            .to_string(),
+        option: None,
+    })
+}
+
+/// How landing names a merge method to the person: "merges into main, by squash".
+pub(super) fn by(method: MergeMethod) -> &'static str {
+    match method {
+        MergeMethod::Squash => "by squash",
+        MergeMethod::Rebase => "by rebase",
+        MergeMethod::Merge => "by a merge commit",
+    }
+}
+
+/// Push `judged` as the environment's branch under a lease on what origin has, and record it.
+fn push(home: &Home, item: &WorkItem, repo: &Path, env: &Env, judged: &str) -> Result<()> {
+    let refname = format!("refs/heads/{}", env.branch);
     let lease = lease(home, item, repo, &env.path, &refname, judged)?;
     git(
         &env.path,
@@ -304,95 +340,118 @@ pub(super) fn land(
         EV_PUSHED,
         json!({ "repo": item.repo, "number": item.number, "commit": judged }),
     )?;
-    let title = format!("{} (#{})", item.title, item.number);
-    let head = format!(
-        "Closes #{}.\n\nBuilt and landed by Paja: Vasara's checks passed and an independent \
-         reviewer agent approved it.",
-        item.number
-    );
-    let mut body = String::new();
-    if !unsettled.is_empty() {
-        body.push_str(
-            "\n\nReviewers left these findings: ones outside this change, or still open at the \
-             round limit. No issue was filed for them.\n",
+    Ok(())
+}
+
+/// A landing's pull request description: what it closes and how it was judged, then, after
+/// the link to the run record once there is one, the findings it lands without and, with no
+/// CI, that it landed without.
+struct Description {
+    head: String,
+    body: String,
+}
+
+impl Description {
+    fn new(item: &WorkItem, unsettled: &[String], ci: CiMode) -> Self {
+        let head = format!(
+            "Closes #{}.\n\nBuilt and landed by Paja: Vasara's checks passed and an independent \
+             reviewer agent approved it.",
+            item.number
         );
-        for finding in unsettled {
-            body.push_str(&format!("\n- {}", finding.replace('\n', "\n  ")));
+        let mut body = String::new();
+        if !unsettled.is_empty() {
+            body.push_str(
+                "\n\nReviewers left these findings: ones outside this change, or still open at \
+                 the round limit. No issue was filed for them.\n",
+            );
+            for finding in unsettled {
+                body.push_str(&format!("\n- {}", finding.replace('\n', "\n  ")));
+            }
         }
+        if ci == CiMode::None {
+            body.push_str(&format!(
+                "\n\nThis repository has no CI (`{CI_FILE}` is `none`), so Paja landed it on \
+                 Vasara's checks and the reviewers alone."
+            ));
+        }
+        Description { head, body }
     }
-    if ci == CiMode::None {
-        body.push_str(&format!(
-            "\n\nThis repository has no CI (`{CI_FILE}` is `none`), so Paja landed it on \
-             Vasara's checks and the reviewers alone."
-        ));
-    }
-    // The body with the link to the run record's comment, when there is one. It goes in a
-    // file: with ten findings of up to 4000 characters it is past Windows' command-line limit.
-    let body_with = |link: Option<&str>| {
+
+    /// The description with the link to the run record's comment, when there is one.
+    fn with(&self, link: Option<&str>) -> String {
         let link = link
             .map(|url| format!("\n\nHow Paja built it, round by round: [the run record]({url})."))
             .unwrap_or_default();
-        cut_short(format!("{head}{link}{body}"), PR_BODY_CHARS)
-    };
-    let edit_body = |url: &str, text: &str| -> Result<()> {
-        let path = super::body_file(home, &format!("pr-{}", item.number), text)?;
-        let edited = run_gh(
-            repo,
-            &["pr", "edit", url, "--body-file", &path.to_string_lossy()],
-        );
-        let _ = std::fs::remove_file(&path);
-        edited.map(|_| ())
-    };
+        format!("{}{link}{}", self.head, self.body)
+    }
+}
+
+/// What a landing works with once its commit is pushed.
+struct Pushed<'a> {
+    home: &'a Home,
+    repo: &'a Path,
+    item: &'a WorkItem,
+    forge: &'a dyn Forge,
+    /// The branch the pull request merges.
+    branch: &'a str,
+    /// The default branch it merges into.
+    target: &'a str,
+    judged: &'a str,
+    rounds: u32,
+    /// Publishes the run record on a pull request: the comment's URL, when it was published
+    /// ([`super::publish::on_pr`] in a run).
+    publish: &'a dyn Fn(&str) -> Option<String>,
+}
+
+/// Open the pull request, or reuse the branch's open one, and wait for its CI unless the
+/// repository has none (`ci`). Continues with the pull request to merge, or breaks with how the
+/// landing ends: back to the builder for a red CI, or a question.
+fn open_and_check(
+    on: &Pushed,
+    description: &Description,
+    ci: CiMode,
+    ci_wait: u64,
+) -> Result<ControlFlow<Landing, String>> {
+    let pr = open_pr(on, description, ci)?;
+    // CI must be green before landing; a red CI is a failed check, not a merge.
+    if ci == CiMode::None {
+        progress(&format!("opened {pr}; the repository has no CI, landing"));
+        return Ok(ControlFlow::Continue(pr));
+    }
+    progress(&format!("opened {pr}; waiting for CI"));
+    Ok(match await_ci(on, &pr, ci_wait)? {
+        Some(landing) => ControlFlow::Break(landing),
+        None => ControlFlow::Continue(pr),
+    })
+}
+
+/// The pull request of the change, with this round's description and the run record published
+/// on it: the branch's open one, reused, or a new one.
+fn open_pr(on: &Pushed, description: &Description, ci: CiMode) -> Result<String> {
+    let (home, repo, item) = (on.home, on.repo, on.item);
     // Reuse this branch's pull request only while it is still open, with this round's body.
-    let reused = run_gh(
-        repo,
-        &[
-            "pr",
-            "view",
-            branch,
-            "--json",
-            "url,state",
-            "--jq",
-            "select(.state == \"OPEN\") | .url",
-        ],
-    )
-    .ok()
-    .filter(|url| !url.is_empty());
+    let reused = on.forge.open_pull_request(on.branch).ok().flatten();
     let pr = match &reused {
         Some(url) => url.clone(),
-        None => {
-            let path = super::body_file(home, &format!("pr-{}", item.number), &body_with(None))?;
-            let created = run_gh(
-                repo,
-                &[
-                    "pr",
-                    "create",
-                    "--base",
-                    &target.branch,
-                    "--head",
-                    branch,
-                    "--title",
-                    &title,
-                    "--body-file",
-                    &path.to_string_lossy(),
-                ],
-            );
-            let _ = std::fs::remove_file(&path);
-            created?
-        }
+        None => on.forge.create_pull_request(&NewPullRequest {
+            base: on.target,
+            head: on.branch,
+            title: &format!("{} (#{})", item.title, item.number),
+            body: &description.with(None),
+        })?,
     };
     // Someone following the run sees the pull request from here on.
     record(
         home,
         EV_STEP,
         json!({
-            "repo": item.repo, "number": item.number, "round": rounds,
+            "repo": item.repo, "number": item.number, "round": on.rounds,
             "role": if ci == CiMode::None { "land" } else { "ci" }, "pr": pr,
         }),
     )?;
     // The run record goes on the pull request, and its body links to it. Neither stops the
     // landing when it fails.
-    let link = super::publish::on_pr(home, repo, item, &pr);
+    let link = (on.publish)(&pr);
     // A reused pull request keeps the link an earlier round added when this round's
     // publishing failed: the comment is probably still there.
     let link_in_body = link.clone().or_else(|| {
@@ -403,7 +462,8 @@ pub(super) fn land(
     if reused.is_some() {
         // The description is only for people: a failed edit leaves last round's and the
         // landing carries on.
-        if let Err(err) = edit_body(&pr, &body_with(link_in_body.as_deref())) {
+        let text = description.with(link_in_body.as_deref());
+        if let Err(err) = on.forge.describe_pull_request(&pr, &text) {
             progress(&format!(
                 "couldn't update {pr}'s description, so it lists last round's findings: {err:#}"
             ));
@@ -413,82 +473,76 @@ pub(super) fn land(
         }
     } else if link.is_some() {
         // A new pull request's body is edited once, now that the comment it links to exists.
-        if let Err(err) = edit_body(&pr, &body_with(link.as_deref())) {
+        let text = description.with(link.as_deref());
+        if let Err(err) = on.forge.describe_pull_request(&pr, &text) {
             super::publish::link_failed(home, repo, item, &err);
         }
     }
-    // CI must be green before landing; a red CI is a failed check, not a merge.
-    if ci == CiMode::None {
-        progress(&format!("opened {pr}; the repository has no CI, landing"));
-    } else {
-        progress(&format!("opened {pr}; waiting for CI"));
-        // A red CI is the builder's to fix, like a failed check: the pull request stays open
-        // and the next round pushes to it.
-        if let Err(err) = wait_for_ci(repo, &pr, ci_wait) {
-            // `stop now` ended the wait: the run stops, and the next one resumes the item.
-            if stopped(&err) {
-                return Err(err);
-            }
+    Ok(pr)
+}
+
+/// Wait for CI on `pr`: None when it is green, else how the landing ends. A red CI is the
+/// builder's to fix, like a failed check: the pull request stays open and the next round
+/// pushes to it.
+fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
+    let (checks, log) = match wait_for_ci(on.forge, pr, ci_wait) {
+        Ok(None) => return Ok(None),
+        Ok(Some(red)) => red,
+        // `stop now` ended the wait: the run stops, and the next one resumes the item.
+        Err(err) if stopped(&err) => return Err(err),
+        Err(err) => {
             if let Some(late) = err.downcast_ref::<CiTimedOut>() {
-                let question = late.to_string();
-                return Ok(Landing::Escalate(question));
+                return Ok(Some(Landing::Escalate(late.to_string())));
             }
-            // Only a failed check, or checks that never start because the default branch moved
-            // on (GitHub runs none on a conflicting pull request), is the builder's to fix. A
-            // `gh` or network error, or a repository whose workflows never run, is not.
-            let err = match err.downcast_ref::<CiFailed>() {
-                Some(failed) => failed.0.clone(),
-                None => {
-                    let text = format!("{err:#}");
-                    let never_started = text.contains("no CI checks appeared");
-                    if !(never_started && default_branch_moved(repo, &target.branch, judged)) {
-                        let question = format!(
-                            "CI did not report on {pr}, so Paja did not land it:\n\n{text}"
-                        );
-                        return Ok(Landing::Escalate(question));
-                    }
-                    text
-                }
-            };
-            let mut why = format!(
-                "CI failed on {pr}, so Paja did not land it. CI runs on GitHub's machines, which \
-                 differ from this one (no git identity, a fresh checkout, other temp folders), so \
-                 fix the cause so the change passes there too:\n\n{err}"
-            );
-            if let Some(log) = failed_log(repo, &err) {
-                why.push_str(&format!("\n\nThe end of the failed job's log:\n\n{log}"));
+            // Only a failed check, or checks that never start because the default branch
+            // moved on (GitHub runs none on a conflicting pull request), is the builder's to
+            // fix. A `gh` or network error, or a repository whose workflows never run, is not.
+            let text = format!("{err:#}");
+            let never_started = text.contains("no CI checks appeared");
+            if !(never_started && default_branch_moved(on.repo, on.target, on.judged)) {
+                let question =
+                    format!("CI did not report on {pr}, so Paja did not land it:\n\n{text}");
+                return Ok(Some(Landing::Escalate(question)));
             }
-            return Ok(Landing::Retry(why));
+            (text, None)
         }
+    };
+    let mut why = format!(
+        "CI failed on {pr}, so Paja did not land it. CI runs on GitHub's machines, which differ \
+         from this one (no git identity, a fresh checkout, other temp folders), so fix the cause \
+         so the change passes there too:\n\n{checks}"
+    );
+    if let Some(log) = log {
+        why.push_str(&format!("\n\nThe end of the failed job's log:\n\n{log}"));
     }
-    // Free the worktree first: gh deletes the local branch too, which git refuses while a
-    // worktree has it checked out.
-    ahjo::remove(home, &env.name, true)?;
-    if let Err(err) = run_gh(repo, &["pr", "merge", &pr, merge_flag, "--delete-branch"]) {
-        let text = format!("{err:#}").to_lowercase();
-        // Whether GitHub refused it is asked of GitHub, not read from the error's wording.
-        if let Some(why) = merge_refused(repo, &item.repo, merge_flag) {
-            let question =
-                format!("GitHub refused to merge {pr} with `{merge_flag}`:\n\n{err:#}\n\n{why}");
-            return Ok(Landing::Ask {
-                question,
+    Ok(Some(Landing::Retry(why)))
+}
+
+/// Merge `pr` with `method`, and record the landing. A merge the forge refuses, or that no
+/// longer applies, is a question for the person; any other failure is an error.
+fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landing> {
+    let (home, item) = (on.home, on.item);
+    if let Err(Unmerged { why, error, advice }) = on.forge.merge(&item.repo, pr, method) {
+        return match why {
+            Unmergeable::Refused(why) => Ok(Landing::Ask {
+                question: format!(
+                    "GitHub refused to merge {pr} {}:\n\n{error:#}\n\n{why}",
+                    by(method)
+                ),
                 happened: format!(
                     "Paja built, checked and reviewed the change and CI passed on {pr}, but \
                      GitHub refused the merge."
                 ),
                 option: None,
-            });
-        }
-        // The default branch moved again after the catch-up. The branch is kept; the person
-        // can queue the item again and Paja merges the new tip in.
-        if text.contains("conflict") || text.contains("not mergeable") {
-            let question = format!(
-                "{pr} no longer merges: the default branch moved while the review and CI ran, so \
-                 Paja did not land it:\n\n{err:#}\n\nAnswer that it should try again and Paja \
-                 will merge the new tip into the branch and check it again."
-            );
-            return Ok(Landing::Ask {
-                question,
+            }),
+            // The default branch moved again after the catch-up. The branch is kept; the
+            // person can queue the item again and Paja merges the new tip in.
+            Unmergeable::Conflict => Ok(Landing::Ask {
+                question: format!(
+                    "{pr} no longer merges: the default branch moved while the review and CI \
+                     ran, so Paja did not land it:\n\n{error:#}\n\nAnswer that it should try \
+                     again and Paja will merge the new tip into the branch and check it again."
+                ),
                 happened: format!(
                     "Paja built, checked and reviewed the change and CI passed on {pr}, but the \
                      default branch moved on before the merge."
@@ -496,45 +550,25 @@ pub(super) fn land(
                 option: Some(
                     "Try again: merge the new tip into the branch and check it again.".to_string(),
                 ),
-            });
-        }
-        // Only a hint on top of the error, for a repository with no CI: the wording is enough.
-        if ci == CiMode::None && text.contains("status check") {
-            return Err(err).with_context(|| {
+            }),
+            // Only a hint on top of the error, for a repository with no CI.
+            Unmergeable::ChecksRequired if ci == CiMode::None => Err(error).with_context(|| {
                 format!(
-                    "{gh} pr merge {pr}: {CI_FILE} is `none`, but the default branch's protection \
-                     still requires status checks; remove that requirement, or put `required` in \
-                     {CI_FILE} and add a workflow"
+                    "merging {pr}: {CI_FILE} is `none`, but the default branch's protection \
+                         still requires status checks; remove that requirement, or put \
+                         `required` in {CI_FILE} and add a workflow"
                 )
-            });
-        }
-        return Err(err).with_context(|| {
-            format!(
-                "{gh} pr merge {pr} failed; unless gh's message says why (a network error, a \
-                 conflict), check that the token `{gh} auth status` shows may write to {}, and \
-                 the default branch's protection rules",
-                item.repo
-            )
-        });
+            }),
+            Unmergeable::ChecksRequired | Unmergeable::Failed => match advice {
+                Some(advice) => Err(error).context(advice),
+                None => Err(error),
+            },
+        };
     }
     // Merged: from here nothing may turn this into an escalation.
-    let _ = jono::set_status(home, &item.repo, item.number, Status::Landed, Some(&pr));
+    let _ = jono::set_status(home, &item.repo, item.number, Status::Landed, Some(pr));
     // What the landing shows on a dashboard: best effort, since the merge is done either way.
-    let merge_commit = run_gh(
-        repo,
-        &[
-            "pr",
-            "view",
-            &pr,
-            "--json",
-            "mergeCommit",
-            "--jq",
-            ".mergeCommit.oid",
-        ],
-    )
-    .ok()
-    .map(|oid| oid.trim().to_string())
-    .filter(|oid| (7..=64).contains(&oid.len()) && oid.chars().all(|c| c.is_ascii_hexdigit()));
+    let merge_commit = on.forge.merge_commit(pr);
     let checks_passed = home.events().read_all().ok().and_then(|events| {
         events
             .iter()
@@ -550,17 +584,17 @@ pub(super) fn land(
         home,
         EV_LANDED,
         json!({
-            "repo": item.repo, "number": item.number, "pr": pr, "rounds": rounds,
+            "repo": item.repo, "number": item.number, "pr": pr, "rounds": on.rounds,
             "merge_commit": merge_commit, "checks_passed": checks_passed,
         }),
     );
     progress(&format!("landed #{} ({pr})", item.number));
     // The record's last edit shows the landing.
-    let _ = super::publish::on_pr(home, repo, item, &pr);
+    let _ = (on.publish)(pr);
     Ok(Landing::Done(RunReport::Landed {
         number: item.number,
-        pr,
-        rounds,
+        pr: pr.to_string(),
+        rounds: on.rounds,
     }))
 }
 
@@ -571,80 +605,6 @@ fn default_branch_moved(repo: &Path, branch: &str, judged: &str) -> bool {
         return false;
     };
     git(repo, &["merge-base", "--is-ancestor", &tip, judged]).is_err()
-}
-
-/// The last lines of the first failed job's log that `gh pr checks` linked to, if `gh` can
-/// read it.
-fn failed_log(repo: &Path, checks: &str) -> Option<String> {
-    const LINES: usize = 60;
-    let job = checks.split("/job/").nth(1)?;
-    let job: String = job.chars().take_while(char::is_ascii_digit).collect();
-    if job.is_empty() {
-        return None;
-    }
-    let log = run_gh(repo, &["run", "view", "--job", &job, "--log-failed"]).ok()?;
-    let lines: Vec<&str> = log.lines().collect();
-    let tail = lines[lines.len().saturating_sub(LINES)..].join("\n");
-    (!tail.trim().is_empty()).then_some(tail)
-}
-
-/// Why GitHub won't let the signed-in `gh` account merge with `flag` in `repo`, asked after a
-/// merge failed: its permission there is below write, or the method is now off. None when
-/// GitHub shows neither, or `gh` can't say, so the failure is an error instead.
-fn merge_refused(checkout: &Path, repo: &str, flag: &str) -> Option<String> {
-    let out = run_gh(
-        checkout,
-        &[
-            "repo",
-            "view",
-            "--json",
-            "viewerPermission,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
-        ],
-    )
-    .ok()?;
-    let v: Value = serde_json::from_str(&out).ok()?;
-    merge_refusal(&v, repo, flag)
-}
-
-/// [`merge_refused`]'s reading of `gh repo view`'s answer `v`. A field it leaves out says
-/// nothing.
-fn merge_refusal(v: &Value, repo: &str, flag: &str) -> Option<String> {
-    if let Some(permission) = v["viewerPermission"].as_str().filter(|p| !p.is_empty()) {
-        if !matches!(permission, "ADMIN" | "MAINTAIN" | "WRITE") {
-            return Some(format!(
-                "The signed-in `gh` account has {permission} permission on {repo}, and merging \
-                 needs write access. Give it write access (or sign `gh` in as an account that \
-                 has it), then answer that it is changed."
-            ));
-        }
-    }
-    let methods = [
-        (SQUASH, "squashMergeAllowed", "squash merging"),
-        (REBASE, "rebaseMergeAllowed", "rebase merging"),
-        (MERGE, "mergeCommitAllowed", "merge commits"),
-    ];
-    let off = |key: &str| v[key].as_bool() == Some(false);
-    let (_, key, name) = methods.iter().find(|(f, ..)| *f == flag)?;
-    if !off(key) {
-        return None;
-    }
-    if methods.iter().all(|(_, key, _)| off(key)) {
-        return Some(no_merge_method(repo));
-    }
-    Some(format!(
-        "{repo} doesn't allow {name} now. Answer to land it with a method {repo} allows; the \
-         next run picks one."
-    ))
-}
-
-/// The question for a repository whose settings leave Paja no way to merge.
-fn no_merge_method(repo: &str) -> String {
-    format!(
-        "Paja can't land this change: {repo} allows no merge method Paja can use. Under \
-         Settings > General > Pull Requests, allow squash merging (preferred), rebase merging \
-         or merge commits, and make sure the signed-in `gh` account may merge there, then \
-         answer that it is changed."
-    )
 }
 
 pub(super) fn escalated(
@@ -748,7 +708,7 @@ pub(super) fn comment(home: &Home, repo: &Path, item: &WorkItem, question: &str)
          reach the next run.",
         n = item.number
     );
-    follow_ups::comment_on_issue(home, repo, item.number, &body)
+    super::comment_on(home, repo, item.number, &body)
 }
 
 /// Whether `err` is a step that `stop now` (or a second Ctrl-C) ended.
@@ -780,11 +740,14 @@ impl std::error::Error for CiTimedOut {}
 /// while it waits, so a CI that hangs would otherwise hold up every landing there. `stop now`
 /// ends the wait at once.
 ///
-/// Checks that failed are a [`CiFailed`], read from `gh pr checks --json` rather than from the
-/// watch's text, which is clipped to its last 4000 bytes and can lose the failed row. Only the
-/// `fail` bucket counts: a cancelled check (`cancel` bucket) is not the code's fault, so it is
-/// an ordinary error and escalates.
-fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
+/// None when the checks passed; when one failed, the failed checks and the end of the failed
+/// job's log, the builder's to fix. Checks that end otherwise (cancelled) are an error and
+/// escalate.
+fn wait_for_ci(
+    forge: &dyn Forge,
+    pr: &str,
+    minutes: u64,
+) -> Result<Option<(String, Option<String>)>> {
     const APPEAR: std::time::Duration = std::time::Duration::from_secs(300);
     const AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
     let limit = std::env::var("PAJA_TEST_CI_WAIT_MS")
@@ -797,36 +760,12 @@ fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
         );
     let start = std::time::Instant::now();
     let deadline = start + limit;
-    let gh = crate::gh::program();
-    let args = ["pr", "checks", pr, "--watch", "--fail-fast"];
     loop {
-        let mut cmd = crate::platform::command(&gh);
-        cmd.env("GH_PROMPT_DISABLED", "1")
-            .current_dir(repo)
-            .args(args)
-            .stdin(std::process::Stdio::null());
-        let ended =
-            crate::platform::output_until_stopped_or(&mut cmd, deadline).with_context(|| {
-                format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)")
-            })?;
-        if ended.timed_out {
-            // The table is on stdout; stderr's lines would run into it.
-            let table = clip(String::from_utf8_lossy(&ended.output.stdout).trim());
-            return Err(still_going(pr, limit, minutes, &table).into());
-        }
-        if ended.output.status.success() {
-            return Ok(());
-        }
-        let err = format!("`{gh} {}` failed: {}", args.join(" "), tail(&ended.output));
-        if !err.contains("no checks reported") {
-            let failed = run_gh(repo, &["pr", "checks", pr, "--json", "name,bucket,link"])
-                .ok()
-                .map(|json| failed_checks(&json))
-                .unwrap_or_default();
-            if !failed.is_empty() {
-                return Err(CiFailed(failed).into());
-            }
-            bail!(err);
+        match forge.watch_checks(pr, deadline)? {
+            Checks::Passed => return Ok(None),
+            Checks::Failed { checks, log } => return Ok(Some((checks, log))),
+            Checks::Running(table) => return Err(still_going(pr, limit, minutes, &table).into()),
+            Checks::NoneYet => {}
         }
         // No checks yet: that is the workflows' to fix, not a hung CI, so it keeps its own
         // message, cut to the limit when that is shorter.
@@ -848,41 +787,8 @@ fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
     }
 }
 
-/// At least one check failed: one row per failed check, with its job link. The builder's to fix.
-#[derive(Debug)]
-struct CiFailed(String);
-
-impl std::fmt::Display for CiFailed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for CiFailed {}
-
-/// One row (`name`, `fail`, `link`) per check in `json` (the output of `gh pr checks --json
-/// name,bucket,link`) whose bucket is `fail`.
-fn failed_checks(json: &str) -> String {
-    let Ok(serde_json::Value::Array(checks)) = serde_json::from_str::<serde_json::Value>(json)
-    else {
-        return String::new();
-    };
-    checks
-        .iter()
-        .filter(|c| c["bucket"] == "fail")
-        .map(|c| {
-            format!(
-                "{}\tfail\t{}",
-                c["name"].as_str().unwrap_or("check"),
-                c["link"].as_str().unwrap_or("")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The question for CI on `pr` still going after `limit`, with the checks as `gh` last showed
-/// them.
+/// The question for CI on `pr` still going after `limit`, with the checks as the forge last
+/// showed them.
 fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str) -> CiTimedOut {
     let mut text = format!(
         "CI on {pr} was still going after {}, so Paja stopped waiting for it and did not land \
@@ -894,7 +800,7 @@ fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str)
         long(limit),
         long(std::time::Duration::from_secs(minutes * 60))
     );
-    let checks = last_table(checks);
+    let checks = checks.trim();
     if !checks.is_empty() {
         // A fence longer than any run of backticks in the table, so none can end it.
         let mut fence = "```".to_string();
@@ -908,17 +814,6 @@ fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str)
     CiTimedOut(text)
 }
 
-/// The last table in `gh pr checks --watch`'s output: without a terminal it prints the whole
-/// table again at each refresh, with a blank line between them.
-fn last_table(output: &str) -> &str {
-    output
-        .trim()
-        .rsplit("\n\n")
-        .map(str::trim)
-        .find(|table| !table.is_empty())
-        .unwrap_or_default()
-}
-
 /// `limit` as a person reads it: whole minutes, or seconds below one.
 fn long(limit: std::time::Duration) -> String {
     match limit.as_secs() {
@@ -929,16 +824,8 @@ fn long(limit: std::time::Duration) -> String {
     }
 }
 
-/// `body` cut to at most `limit` characters, ending "(cut short)" when it was longer.
-fn cut_short(body: String, limit: usize) -> String {
-    if body.chars().count() <= limit {
-        return body;
-    }
-    let cut = "\n\n(cut short)";
-    let mut kept: String = body.chars().take(limit - cut.chars().count()).collect();
-    kept.push_str(cut);
-    kept
-}
+#[cfg(test)]
+mod on_the_fake;
 
 #[cfg(test)]
 mod tests {
@@ -955,50 +842,6 @@ mod tests {
         assert_eq!(choose(r, Some("abc"), false, Some("abc")).unwrap(), expect);
         assert!(choose(r, Some("abc"), false, Some("def")).is_none());
         assert!(choose(r, Some("abc"), false, None).is_none());
-    }
-
-    #[test]
-    fn a_merge_refusal_is_read_from_github_s_settings() {
-        use serde_json::json;
-        let why = |v: serde_json::Value, flag: &str| super::merge_refusal(&v, "o/r", flag);
-        // Write access and the method allowed: not a refusal, whatever the error said.
-        let fine = json!({"viewerPermission": "WRITE", "squashMergeAllowed": true});
-        assert_eq!(why(fine, super::SQUASH), None);
-        // Fields gh leaves out say nothing.
-        assert_eq!(why(json!({}), super::SQUASH), None);
-        for permission in ["READ", "TRIAGE"] {
-            let v = json!({ "viewerPermission": permission });
-            let text = why(v, super::SQUASH).unwrap();
-            assert!(
-                text.contains(&format!("has {permission} permission on o/r")),
-                "{text}"
-            );
-        }
-        // The method Paja chose was switched off, but another is still on: an answer is enough.
-        for (flag, key, name) in [
-            (super::SQUASH, "squashMergeAllowed", "squash merging"),
-            (super::REBASE, "rebaseMergeAllowed", "rebase merging"),
-            (super::MERGE, "mergeCommitAllowed", "merge commits"),
-        ] {
-            let v = json!({ "viewerPermission": "ADMIN", key: false });
-            let text = why(v, flag).unwrap();
-            assert!(
-                text.contains(&format!("doesn't allow {name} now")),
-                "{text}"
-            );
-            assert!(text.contains("the next run picks one"), "{text}");
-        }
-        // All three off: the setting to change.
-        let none = json!({"squashMergeAllowed": false, "rebaseMergeAllowed": false,
-                          "mergeCommitAllowed": false});
-        assert!(why(none, super::REBASE)
-            .unwrap()
-            .contains("allow squash merging"));
-        // An empty permission says nothing either.
-        assert_eq!(why(json!({"viewerPermission": ""}), super::SQUASH), None);
-        // Another method being off says nothing about this one.
-        let v = json!({"viewerPermission": "ADMIN", "rebaseMergeAllowed": false});
-        assert_eq!(why(v, super::SQUASH), None);
     }
 
     #[test]
@@ -1079,14 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn the_timeout_question_shows_only_the_last_table_in_a_fence_it_cannot_end() {
-        let watched = "Refreshing checks status every 10 seconds.\n\ncheck\tpending\t0\n\n\
-                       check\tpending\t10s\nlint\tpass\t5s\n";
-        assert_eq!(
-            super::last_table(watched),
-            "check\tpending\t10s\nlint\tpass\t5s"
-        );
-        assert_eq!(super::last_table("  \n"), "");
+    fn the_timeout_question_shows_the_checks_in_a_fence_it_cannot_end() {
         let question = super::still_going(
             "https://example.com/pull/1",
             std::time::Duration::from_secs(60),
@@ -1107,15 +943,5 @@ mod tests {
         );
         assert!(!quiet.to_string().contains("The checks when"), "{quiet}");
         assert!(quiet.to_string().contains("after 1 second,"), "{quiet}");
-    }
-
-    #[test]
-    fn a_body_past_the_limit_is_cut_to_it_by_characters() {
-        let body = "ä".repeat(100);
-        let cut = super::cut_short(body.clone(), 50);
-        assert_eq!(cut.chars().count(), 50);
-        assert!(cut.ends_with("\n\n(cut short)"));
-        assert!(cut.starts_with("ää"));
-        assert_eq!(super::cut_short(body.clone(), 100), body);
     }
 }

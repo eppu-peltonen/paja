@@ -1518,7 +1518,7 @@ pub struct PoolPause {
 pub fn check_usage_now(home: &Home, repo: &Path) -> Result<super::UsageCheck> {
     let repo = std::path::absolute(repo)?;
     let name = jono::repo_name(home, &repo)?;
-    let branch = super::RepoSettings::read(&repo)?.branch;
+    let branch = super::repo_settings(home, &repo)?.branch;
     let base = super::fetch_tip(&repo, &branch).with_context(|| {
         format!("fetching origin/{branch}; check the network and that `origin` is the GitHub repository")
     })?;

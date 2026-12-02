@@ -18,6 +18,7 @@ crates/paja/src/mestari/session.rs
 crates/paja/src/mestari/session/
 crates/paja/src/mestari/arbiter.rs
 crates/paja/src/mestari/land.rs
+crates/paja/src/mestari/land/
 crates/paja/src/mestari/triage.rs
 crates/paja/src/mestari/detect.rs
 crates/paja/src/mestari/plan.rs
@@ -49,6 +50,7 @@ Cargo.toml
 build.rs
 crates/paja/src/ahjo.rs
 crates/paja/src/forge.rs
+crates/paja/src/forge/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/paja/src/platform.rs

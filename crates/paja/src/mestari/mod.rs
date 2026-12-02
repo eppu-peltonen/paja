@@ -8,7 +8,7 @@
 
 use std::ops::ControlFlow;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Command;
 use std::sync::Arc;
 
 use crate::sandbox::{Backend, Sandbox};
@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ahjo::{self, CreateOptions, Env};
+use crate::forge::{Forge, GhForge, RepoSettings};
+use crate::gh::{clip, tail};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 
@@ -104,12 +106,6 @@ pub const CI_FILE: &str = ".paja/ci";
 /// How much of each agent session behind a change is published (`sessions = summary`, `full`
 /// or `off`), read from the base commit.
 pub const OPEN_FILE: &str = ".paja/open";
-/// The default branch when `gh` names none.
-const FALLBACK_BRANCH: &str = "main";
-/// The `gh pr merge` flags landing uses, and the summary names the same ones.
-const SQUASH: &str = "--squash";
-const REBASE: &str = "--rebase";
-const MERGE: &str = "--merge";
 
 /// The tamper lock lives in Ahjo, next to the git every command runs.
 pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
@@ -806,12 +802,9 @@ pub fn set_status(
 fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, sandbox: bool) {
     progress(&format!("repository: {}", item.repo));
     progress(&format!("item: #{} {}", item.number, item.title));
-    let method = match target.merge_flag() {
-        Some(SQUASH) => "by squash",
-        Some(REBASE) => "by rebase",
-        Some(_) => "by a merge commit",
-        None => "no merge method allowed, so landing escalates",
-    };
+    let method = target
+        .merge_method()
+        .map_or("no merge method allowed, so landing escalates", land::by);
     progress(&format!(
         "merges into: {} (default branch), {method}",
         target.branch
@@ -868,15 +861,15 @@ fn unclaim(home: &Home, repo: &Path, item: &WorkItem, resumed: bool) -> Result<(
 /// wait for checks that never come. It checks that one exists, not that it runs on pull
 /// requests: a repository whose workflows only run on push or on a schedule passes here and
 /// then waits for CI that never reports.
-fn require_workflow(repo: &Path) -> Result<()> {
-    let list = run_gh(repo, &["workflow", "list"]).with_context(|| {
+fn require_workflow(forge: &dyn Forge) -> Result<()> {
+    let found = forge.has_workflow().with_context(|| {
         format!(
             "listing the repository's workflows failed (a token without the `workflow` or \
              `repo` scope does this); fix the sign-in, or put `none` in {CI_FILE} on the default \
              branch to land on Vasara's checks and the reviewers alone"
         )
     })?;
-    if list.is_empty() {
+    if !found {
         bail!(
             "this repository has no active GitHub Actions workflow, so Paja would wait for CI \
              that never comes; add a workflow that runs the checks on pull requests, or put \
@@ -937,9 +930,11 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     if opts.tamper_checked {
         ahjo::clear_tampered(home, &repo)?;
     }
-    let key = ahjo::ensure_untampered(home, &repo)?;
+    let ok = ahjo::untampered(home, &repo)?;
+    let key = ok.key().to_string();
+    let forge = GhForge::new(home, &ok);
     // Once per pass: the default branch and the merge methods the repository allows.
-    let target = RepoSettings::read(&repo)?;
+    let target = forge.settings()?;
     let branch = target.branch.as_str();
     let base = fetch_tip(&repo, branch).with_context(|| {
         format!(
@@ -1022,7 +1017,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 .any(|i| wanted(i.number))
         }
     {
-        require_workflow(&repo)?;
+        require_workflow(&forge)?;
     }
     // The claim's lock is held until this pass is done with the item, however it ends.
     let Some(jono::RunClaim {
@@ -1188,8 +1183,7 @@ pub fn sync_queue(home: &Home, repo: &Path) -> Result<String> {
 /// another `gh repo view` or fetch.
 pub fn sync_queue_on(home: &Home, repo: &Path) -> Result<(String, String)> {
     let repo = std::path::absolute(repo)?;
-    ahjo::ensure_untampered(home, &repo)?;
-    let target = RepoSettings::read(&repo)?;
+    let target = repo_settings(home, &repo)?;
     let branch = target.branch.as_str();
     let base = fetch_tip(&repo, branch).with_context(|| {
         format!(
@@ -1312,66 +1306,18 @@ impl CiMode {
     }
 }
 
-/// The repository's default branch and the merge methods it allows, from `gh repo view`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RepoSettings {
-    branch: String,
-    squash: bool,
-    merge_commit: bool,
-    rebase: bool,
+/// Comment on issue `number` of the repository checked out at `repo`, once the tamper check
+/// passes.
+fn comment_on(home: &Home, repo: &Path, number: u64, body: &str) -> Result<()> {
+    let ok = ahjo::untampered(home, repo)?;
+    follow_ups::comment_on_issue(&GhForge::new(home, &ok), number, body)
 }
 
-impl RepoSettings {
-    fn read(repo: &Path) -> Result<Self> {
-        let gh = crate::gh::program();
-        let out = run_gh(
-            repo,
-            &[
-                "repo",
-                "view",
-                "--json",
-                "defaultBranchRef,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
-            ],
-        )?;
-        let settings = Self::parse(&out);
-        settings.with_context(|| {
-            format!(
-                "`{gh} repo view` gave no default branch: an empty repository has none until its \
-                 first push, so push a first commit; otherwise check `gh auth status`"
-            )
-        })
-    }
-
-    /// A field `gh` leaves out is not taken to forbid anything: the branch is then `main` and
-    /// squash merging is allowed.
-    fn parse(json: &str) -> Option<Self> {
-        let v: Value = serde_json::from_str(json).ok()?;
-        let branch = match v["defaultBranchRef"]["name"].as_str() {
-            Some(name) if !name.is_empty() => name.to_string(),
-            _ if v.get("defaultBranchRef").is_none() => FALLBACK_BRANCH.to_string(),
-            _ => return None,
-        };
-        let flag = |key: &str, default: bool| v[key].as_bool().unwrap_or(default);
-        Some(RepoSettings {
-            branch,
-            squash: flag("squashMergeAllowed", true),
-            merge_commit: flag("mergeCommitAllowed", false),
-            rebase: flag("rebaseMergeAllowed", false),
-        })
-    }
-
-    /// The `gh pr merge` flag to land with: squash, else rebase, else a merge commit.
-    fn merge_flag(&self) -> Option<&'static str> {
-        if self.squash {
-            Some(SQUASH)
-        } else if self.rebase {
-            Some(REBASE)
-        } else if self.merge_commit {
-            Some(MERGE)
-        } else {
-            None
-        }
-    }
+/// The default branch and merge methods of the repository checked out at `repo`, asked of its
+/// forge once the tamper check passes.
+fn repo_settings(home: &Home, repo: &Path) -> Result<RepoSettings> {
+    let ok = ahjo::untampered(home, repo)?;
+    GhForge::new(home, &ok).settings()
 }
 
 /// Vasara's check commands, the high-risk paths and the model per role, as the default branch
@@ -2132,9 +2078,12 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
     // ones still open. No issue is filed; the pull request lists them.
     let left = unsettled(ctx.home, ctx.repo, &state.follow_ups);
     let notes: Vec<String> = left.iter().map(|(text, _)| text.clone()).collect();
-    let (config, scene) = (ctx.config, ctx.scene(&state.base));
-    let (ci, ci_wait, target) = (config.ci, config.ci_wait, &config.target);
-    let landed = land(&scene, round, &judged, ci, ci_wait, target, &notes);
+    let scene = ctx.scene(&state.base);
+    // A tamper stop is a landing error like any other, so `record_left` still runs.
+    let landed = ahjo::untampered(ctx.home, ctx.repo).and_then(|ok| {
+        let forge = GhForge::new(ctx.home, &ok);
+        land(&scene, &forge, round, &judged, ctx.config, &notes)
+    });
     drop(landing);
     let report = match landed {
         Ok(Landing::Retry(why)) => {
@@ -3510,24 +3459,6 @@ fn lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn clip(text: &str) -> String {
-    const MAX: usize = 4000;
-    if text.len() <= MAX {
-        return text.to_string();
-    }
-    let mut cut = text.len() - MAX;
-    while !text.is_char_boundary(cut) {
-        cut += 1;
-    }
-    format!("…{}", &text[cut..])
-}
-
-fn tail(output: &Output) -> String {
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&output.stderr));
-    clip(text.trim())
-}
-
 /// Merge the latest `branch` into the environment's branch, so Vasara's checks, the
 /// reviewers and CI judge the change as it would land, and a stale branch never reaches the
 /// pull request.
@@ -3597,21 +3528,6 @@ fn unmerged(dir: &Path) -> Result<Vec<String>> {
         dir,
         &["diff", "--name-only", "--diff-filter=U"],
     )?))
-}
-
-fn run_gh(repo: &Path, args: &[&str]) -> Result<String> {
-    let gh = crate::gh::program();
-    let output = crate::platform::own_process_group(
-        crate::platform::command(&gh).env("GH_PROMPT_DISABLED", "1"),
-    )
-    .current_dir(repo)
-    .args(args)
-    .output()
-    .with_context(|| format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)"))?;
-    if !output.status.success() {
-        bail!("`{gh} {}` failed: {}", args.join(" "), tail(&output));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 /// Git as Mestari runs it, with Mestari's own credentials. Code run in a worktree could plant
