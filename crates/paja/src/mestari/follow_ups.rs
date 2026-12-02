@@ -11,8 +11,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{record, run_gh};
-use crate::comment::{body_file, GITHUB_COMMENT_CHARS};
+use super::record;
+use crate::comment::GITHUB_COMMENT_CHARS;
+use crate::forge::Forge;
 use crate::home::Home;
 use crate::jono::WorkItem;
 use crate::redact::{public_places, redact, user_homes};
@@ -238,26 +239,14 @@ pub(super) fn unsettled(
         .collect()
 }
 
-/// Post `body`, whose quoted parts went through [`redact_for_comment`], as a comment on issue
-/// `number`, from a [`body_file`] removed once `gh` is done. A body past GitHub's limit is cut
-/// to it, so the comment still posts.
-pub(super) fn comment_on_issue(home: &Home, repo: &Path, number: u64, body: &str) -> Result<()> {
+/// Post `body`, whose quoted parts went through [`crate::comment::redact_for_comment`], as a
+/// comment on issue `number`. A body past GitHub's limit is cut to it, so the comment still
+/// posts.
+pub(super) fn comment_on_issue(forge: &dyn Forge, number: u64, body: &str) -> Result<()> {
     // Never reached while each comment quotes at most three parts of `QUOTED_CHARS`; a check
     // at build time holds that sum under the limit.
     let body: String = body.chars().take(GITHUB_COMMENT_CHARS).collect();
-    let file = body_file(home, &format!("comment-{number}"), &body)?;
-    let posted = run_gh(
-        repo,
-        &[
-            "issue",
-            "comment",
-            &number.to_string(),
-            "--body-file",
-            &file.to_string_lossy(),
-        ],
-    );
-    let _ = std::fs::remove_file(&file);
-    posted.map(|_| ())
+    forge.post_comment(number, &body).map(drop)
 }
 
 /// Keep a follow-up in the log, filed or not, so no finding is lost.

@@ -17,9 +17,9 @@ use super::land::escalated;
 use super::progress::progress;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::{
-    clip, fetch_tip, follow_ups, git, is_tampered, lines, models_on, read_from_base, record,
-    record_account, record_step, records, stop_point, Account, Models, RepoSettings, RunReport,
-    Scene, Sessions, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE,
+    clip, fetch_tip, git, is_tampered, lines, models_on, read_from_base, record, record_account,
+    record_step, records, stop_point, Account, Models, RunReport, Scene, Sessions, CHECKS_FILE,
+    HIGH_RISK_FILE, MODELS_FILE,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
@@ -989,7 +989,7 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
             item.status.as_str()
         );
     }
-    let settings = RepoSettings::read(&repo)?;
+    let settings = super::repo_settings(home, &repo)?;
     let branch = settings.branch.as_str();
     let base = fetch_tip(&repo, branch).with_context(|| {
         format!(
@@ -1282,7 +1282,7 @@ fn comment_answer(
         public(question),
         n = item.number
     );
-    follow_ups::comment_on_issue(home, repo, item.number, &body)
+    super::comment_on(home, repo, item.number, &body)
 }
 
 #[cfg(test)]

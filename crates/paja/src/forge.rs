@@ -1,18 +1,21 @@
-//! The forge: where a repository's issues, labels and comments live. Jono asks it through
-//! [`Forge`], in Jono's terms and for typed values; [`GhForge`] is the GitHub CLI behind it, and
-//! the only code that knows `gh`'s arguments, its JSON, its error texts and `PAJA_GH`. Jono's
-//! tests put an in-memory forge in its place.
+//! The forge: where a repository's issues, labels, comments and pull requests live. Jono and
+//! landing ask it through [`Forge`], in their own terms and for typed values; [`GhForge`] is
+//! the GitHub CLI behind it, and the only code that knows `gh`'s arguments, its JSON, its error
+//! texts and `PAJA_GH`. Tests put an in-memory forge in its place.
 
-use std::time::Duration;
+use std::time::Instant;
 
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
 use serde::Deserialize;
 
-use crate::ahjo::Untampered;
-use crate::comment::body_file;
-use crate::home::Home;
+#[cfg(test)]
+pub(crate) mod fake;
+mod gh_forge;
 
-/// What Jono asks of the forge that holds its repository's issues.
+pub(crate) use gh_forge::gh;
+pub use gh_forge::GhForge;
+
+/// What Jono and landing ask of the forge that holds their repository.
 pub trait Forge {
     /// The repository's name, `owner/name`.
     fn repo_name(&self) -> Result<String>;
@@ -38,6 +41,25 @@ pub trait Forge {
     fn delete_comment(&self, id: u64) -> Result<()>;
     /// Open an issue that carries `label`: its URL.
     fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String>;
+
+    /// The repository's default branch and the merge methods it allows.
+    fn settings(&self) -> Result<RepoSettings>;
+    /// Whether the repository has an active CI workflow.
+    fn has_workflow(&self) -> Result<bool>;
+    /// The URL of the open pull request whose head is `branch`, if there is one.
+    fn open_pull_request(&self, branch: &str) -> Result<Option<String>>;
+    /// Open a pull request: its URL. A description past the forge's limit is cut to it.
+    fn create_pull_request(&self, new: &NewPullRequest) -> Result<String>;
+    /// Replace pull request `pr`'s description, cut to the forge's limit.
+    fn describe_pull_request(&self, pr: &str, body: &str) -> Result<()>;
+    /// Watch pull request `pr`'s checks until they finish or `until` passes. An error is a
+    /// forge that couldn't say, or checks that ended other than passed or failed (cancelled).
+    fn watch_checks(&self, pr: &str, until: Instant) -> Result<Checks>;
+    /// Merge pull request `pr` with `method` and delete its branch. `repo` (`owner/name`)
+    /// names the repository in what the person is told when the forge refuses.
+    fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged>;
+    /// The commit merged pull request `pr` landed as, when the forge says.
+    fn merge_commit(&self, pr: &str) -> Option<String>;
 }
 
 /// A label to put on an issue, with how the repository shows it if it has to be created.
@@ -133,268 +155,98 @@ pub struct Author {
     pub login: String,
 }
 
-/// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
-pub struct GhForge<'a> {
-    ok: &'a Untampered,
-    /// Where a body too long for a command line is written for `--body-file`.
-    home: &'a Home,
-    limit: Option<Duration>,
+/// The repository's default branch and the merge methods it allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoSettings {
+    pub branch: String,
+    pub squash: bool,
+    pub merge_commit: bool,
+    pub rebase: bool,
 }
 
-/// A body longer than this, or with a line break, goes to `gh` in a file: a long one would not
-/// fit a Windows command line.
-const INLINE_BODY_CHARS: usize = 1000;
-
-impl<'a> GhForge<'a> {
-    /// `gh` in the checkout `ok`, writing long bodies under `home`.
-    pub fn new(home: &'a Home, ok: &'a Untampered) -> Self {
-        GhForge {
-            ok,
-            home,
-            limit: None,
+impl RepoSettings {
+    /// The method to land with: squash, else rebase, else a merge commit.
+    pub fn merge_method(&self) -> Option<MergeMethod> {
+        if self.squash {
+            Some(MergeMethod::Squash)
+        } else if self.rebase {
+            Some(MergeMethod::Rebase)
+        } else if self.merge_commit {
+            Some(MergeMethod::Merge)
+        } else {
+            None
         }
-    }
-
-    /// The same forge, with each `gh` stopped once it has run for `limit`.
-    pub fn within(self, limit: Option<Duration>) -> Self {
-        GhForge { limit, ..self }
-    }
-
-    fn gh(&self, args: &[&str]) -> Result<String> {
-        gh_within(self.ok, args, self.limit)
-    }
-
-    /// `gh` with `args`, then `--body <body>` or `--body-file <file>`.
-    fn gh_with_body(&self, args: &[&str], stem: &str, body: &str) -> Result<String> {
-        if body.len() <= INLINE_BODY_CHARS && !body.contains('\n') {
-            return self.gh(&[args, &["--body", body]].concat());
-        }
-        let file = body_file(self.home, stem, body)?;
-        let file_arg = file.to_string_lossy();
-        let out = self.gh(&[args, &["--body-file", &file_arg]].concat());
-        let _ = std::fs::remove_file(&file);
-        out
-    }
-
-    fn edit(&self, number: u64, flag: &str, label: &str) -> Result<String> {
-        self.gh(&["issue", "edit", &number.to_string(), flag, label])
     }
 }
 
-impl Forge for GhForge<'_> {
-    fn repo_name(&self) -> Result<String> {
-        let out = self.gh(&["repo", "view", "--json", "nameWithOwner"])?;
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Repo {
-            name_with_owner: String,
-        }
-        serde_json::from_str::<Repo>(&out)
-            .ok()
-            .map(|r| r.name_with_owner)
-            .filter(|name| !name.is_empty())
-            .with_context(|| {
-                format!(
-                    "`{} repo view` did not name the repository of {}; check `gh auth status` \
-                     and that this checkout has a GitHub remote",
-                    crate::gh::program(),
-                    self.ok.path().display()
-                )
-            })
-    }
-
-    fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>> {
-        let out = self.gh(&[
-            "issue",
-            "list",
-            "--label",
-            label,
-            "--state",
-            "open",
-            "--limit",
-            &limit.to_string(),
-            "--json",
-            "number,title,body,url,labels",
-        ])?;
-        serde_json::from_str(&out).with_context(|| {
-            format!(
-                "`{} issue list` printed something that is not a list of issues",
-                crate::gh::program()
-            )
-        })
-    }
-
-    fn thread(&self, number: u64) -> Result<Thread> {
-        let out = self.gh(&[
-            "issue",
-            "view",
-            &number.to_string(),
-            "--json",
-            "labels,comments",
-        ])?;
-        serde_json::from_str(&out).with_context(|| {
-            format!(
-                "`{} issue view {number}` printed something that is not an issue's labels and \
-                 comments; check `gh auth status`",
-                crate::gh::program()
-            )
-        })
-    }
-
-    fn issue(&self, number: u64) -> Result<Outside> {
-        let out = self.gh(&[
-            "issue",
-            "view",
-            &number.to_string(),
-            "--json",
-            "number,title,body,author,url,state",
-        ])?;
-        let issue: Outside = serde_json::from_str(&out).with_context(|| {
-            format!(
-                "`{} issue view {number}` printed something that is not an issue; check `gh \
-                 auth status` and the issue number",
-                crate::gh::program()
-            )
-        })?;
-        if issue.number != number {
-            bail!(
-                "`{} issue view {number}` printed issue #{}; check the issue number",
-                crate::gh::program(),
-                issue.number
-            );
-        }
-        Ok(issue)
-    }
-
-    fn state(&self, number: u64) -> Result<IssueState> {
-        let path = format!("repos/{{owner}}/{{repo}}/issues/{number}");
-        let output = crate::gh::output_within(
-            self.ok.path(),
-            &["api", &path, "--jq", ".state"],
-            self.limit,
-        )?;
-        let state = String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .to_ascii_lowercase();
-        Ok(match (output.status.success(), state.as_str()) {
-            (true, "closed") => IssueState::Closed,
-            (true, "open") => IssueState::Open,
-            _ => IssueState::Unreadable,
-        })
-    }
-
-    fn reopened(&self, number: u64) -> Result<Vec<String>> {
-        let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/events");
-        let out = self.gh(&[
-            "api",
-            &path,
-            "--paginate",
-            "--jq",
-            ".[] | select(.event == \"reopened\") | .created_at",
-        ])?;
-        Ok(out.lines().map(str::to_string).collect())
-    }
-
-    fn add_label(&self, number: u64, label: &NewLabel) -> Result<()> {
-        match self.edit(number, "--add-label", label.name) {
-            Ok(_) => Ok(()),
-            // Only a label the repository lacks is created; any other failure (the network, a
-            // deleted issue, no permission) is the error, not a reason to make a label.
-            Err(err) if label_missing(&err, label.name) => {
-                self.gh(&[
-                    "label",
-                    "create",
-                    label.name,
-                    "--color",
-                    label.color,
-                    "--description",
-                    label.description,
-                ])?;
-                self.edit(number, "--add-label", label.name).map(drop)
-            }
-            Err(err) => Err(err),
-        }
-    }
-
-    fn remove_label(&self, number: u64, label: &str) -> Result<()> {
-        self.edit(number, "--remove-label", label).map(drop)
-    }
-
-    fn post_comment(&self, number: u64, body: &str) -> Result<Option<u64>> {
-        let n = number.to_string();
-        let out = self.gh_with_body(&["issue", "comment", &n], &format!("comment-{n}"), body)?;
-        Ok(comment_id(out.lines().last().unwrap_or_default()))
-    }
-
-    fn edit_comment(&self, id: u64, body: &str) -> Result<()> {
-        let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
-        self.gh(&["api", "-X", "PATCH", &path, "-f", &format!("body={body}")])
-            .map(drop)
-    }
-
-    fn delete_comment(&self, id: u64) -> Result<()> {
-        let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
-        self.gh(&["api", "-X", "DELETE", &path]).map(drop)
-    }
-
-    fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String> {
-        let args = ["issue", "create", "--label", label, "--title", title];
-        let url = self.gh_with_body(&args, "issue", body)?;
-        Ok(url.lines().last().unwrap_or_default().trim().to_string())
-    }
+/// How a pull request is merged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeMethod {
+    Squash,
+    Rebase,
+    /// A merge commit.
+    Merge,
 }
 
-/// Whether `gh issue edit --add-label <label>` failed because the repository has no such
-/// label. Older gh says `could not add label: '<label>' not found`; newer gh says `failed to
-/// update <issue>: '<label>' not found` and then `failed to update 1 issue`. Matched by the
-/// label itself in quotes followed by `not found`, not by the words alone, so a checkout path
-/// or another error that happens to say "label" or "not found" isn't taken for it.
-fn label_missing(err: &anyhow::Error, label: &str) -> bool {
-    let text = format!("{err:#}").to_lowercase();
-    let quoted = format!("'{}' not found", label.to_lowercase());
-    text.lines().any(|line| line.contains(&quoted))
+/// A pull request to open.
+pub struct NewPullRequest<'a> {
+    /// The branch it merges into.
+    pub base: &'a str,
+    /// The branch it merges.
+    pub head: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
 }
 
-/// `gh args` in the checkout: its output, trimmed, or an error with what it printed. Taking the
-/// tamper lock's proof (`ok`) means no command can run it without the check.
-pub(crate) fn gh(ok: &Untampered, args: &[&str]) -> Result<String> {
-    gh_within(ok, args, None)
+/// How a pull request's checks stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Checks {
+    /// The forge has registered none yet.
+    NoneYet,
+    /// Still going when the watch ended: the checks as the forge last showed them.
+    Running(String),
+    Passed,
+    /// At least one failed: one line per failed check with its link, and the end of the first
+    /// failed job's log when the forge has it.
+    Failed {
+        checks: String,
+        log: Option<String>,
+    },
 }
 
-/// [`gh`], stopped once it has run for `limit`.
-pub(crate) fn gh_within(ok: &Untampered, args: &[&str], limit: Option<Duration>) -> Result<String> {
-    crate::gh::run_within(ok.path(), args, limit)
+/// A merge that didn't happen: why, and the forge's own error.
+#[derive(Debug)]
+pub struct Unmerged {
+    pub why: Unmergeable,
+    pub error: anyhow::Error,
+}
+
+/// Why a pull request didn't merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unmergeable {
+    /// The forge refused it, by a setting only a person can change: what to change.
+    Refused(String),
+    /// It no longer merges: the default branch moved on.
+    Conflict,
+    /// The default branch's protection requires status checks.
+    ChecksRequired,
+    /// Anything else; the error says what.
+    Failed,
+}
+
+/// The question for a repository whose settings leave Paja no way to merge.
+pub fn no_merge_method(repo: &str) -> String {
+    format!(
+        "Paja can't land this change: {repo} allows no merge method Paja can use. Under \
+         Settings > General > Pull Requests, allow squash merging (preferred), rebase merging \
+         or merge commits, and make sure the signed-in `gh` account may merge there, then \
+         answer that it is changed."
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_missing_label_is_taken_for_one() {
-        let missing = anyhow::anyhow!("`gh issue edit` failed: could not add label: 'x' not found");
-        assert!(label_missing(&missing, "x"));
-        // Newer gh names the issue it failed to update, then how many.
-        let newer = anyhow::anyhow!(
-            "`gh issue edit` failed: failed to update https://github.com/o/r/issues/35: \
-             'factory-claimed' not found\nfailed to update 1 issue"
-        );
-        assert!(label_missing(&newer, "factory-claimed"));
-        // Another label missing isn't this one.
-        assert!(!label_missing(&newer, "factory-needs-answer"));
-        // GitHub's label names ignore case, and so does the match.
-        let cased = anyhow::anyhow!("`gh issue edit` failed: 'Factory-Claimed' not found");
-        assert!(label_missing(&cased, "factory-claimed"));
-        let down = anyhow::anyhow!("`gh issue edit` failed: HTTP 502: Bad Gateway");
-        assert!(!label_missing(&down, "x"));
-        let elsewhere =
-            anyhow::anyhow!("`gh issue edit` failed in /src/labeler: HTTP 404: Not Found");
-        assert!(!label_missing(&elsewhere, "x"));
-        let gone = anyhow::anyhow!(
-            "`gh issue edit` failed: GraphQL: Could not resolve to an issue or pull request"
-        );
-        assert!(!label_missing(&gone, "x"));
-    }
 
     #[test]
     fn a_comment_id_is_the_end_of_its_url() {

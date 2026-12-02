@@ -25,7 +25,7 @@ use anyhow::{anyhow, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::{agent, models_on, RepoSettings};
+use super::{agent, models_on, repo_settings};
 use crate::home::Home;
 use crate::run::{ModelUsage, StepUsage, WindowUse, EV_ROUND};
 
@@ -390,7 +390,7 @@ pub fn live_spend(
 /// The window shares a run of `repo` (named `name`) would judge by now: the settings, else
 /// `.paja/models` on the default branch's tip `base`, else 90% and 95%.
 pub fn shares_on(home: &Home, name: &str, repo: &Path, base: &str) -> Result<WindowShares> {
-    let branch = RepoSettings::read(repo)?.branch;
+    let branch = repo_settings(home, repo)?.branch;
     let models = models_on(home, name, repo, base, &branch)?;
     let events = home.events().read_all()?;
     Ok(models.window_shares(&crate::settings::Settings::from_events(&events)))
