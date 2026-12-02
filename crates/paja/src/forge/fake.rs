@@ -232,6 +232,7 @@ impl Forge for FakeForge {
                     body: c.body.clone(),
                     url: format!("{}#issuecomment-{id}", url(number)),
                     author: c.author.clone().map(|login| Author { login }),
+                    by_viewer: c.author.as_deref() == Some(LOGIN),
                 })
                 .collect(),
         })

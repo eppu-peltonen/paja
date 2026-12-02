@@ -13,6 +13,7 @@ fn comment(body: &str, author: Option<&str>) -> Comment {
         author: author.map(|login| Author {
             login: login.into(),
         }),
+        by_viewer: false,
     }
 }
 

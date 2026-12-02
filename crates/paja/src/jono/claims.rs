@@ -145,17 +145,18 @@ pub(super) fn claims(view: &View, writers: &Writers) -> Claims {
     claims
 }
 
-/// The claims factory `me` goes by when it renews or frees its own: those that count, and its
-/// own whose author the forge couldn't be asked about, oldest first. A lookup that fails once
-/// must not hide a factory's claim from itself. One the forge answered no about stays out: the
-/// factory id is public, so anyone can word a comment with it.
-pub(super) fn claims_for(view: &View, writers: &Writers, me: &str) -> Vec<ClaimComment> {
+/// The claims a factory goes by when it renews or frees: those that count, and, of factory
+/// `me`, the ones its own account wrote whose author the forge couldn't be asked about, oldest
+/// first. A lookup that fails once must not hide a factory's claim from itself. Another
+/// account's comment gets no such pass: the factory id is public, so anyone can word a claim
+/// with it. With no `me` (this home never claimed) only those that count are left.
+pub(super) fn claims_for(view: &View, writers: &Writers, me: Option<&str>) -> Vec<ClaimComment> {
     view.comments
         .iter()
         .filter_map(|comment| {
             let claim = parse_claim_comment(&comment.body, &comment.url)?;
             match writers.author_writes(comment) {
-                None if claim.factory == me => Some(claim),
+                None if comment.by_viewer && me == Some(claim.factory.as_str()) => Some(claim),
                 answer => match judge(comment, answer == Some(true)) {
                     Judged::Counts(claim) => Some(claim),
                     Judged::Ignored | Judged::NotAClaim => None,
@@ -165,21 +166,39 @@ pub(super) fn claims_for(view: &View, writers: &Writers, me: &str) -> Vec<ClaimC
         .collect()
 }
 
-/// Whether the claim this factory just posted is among the ignored ones, so it can never win:
-/// the comment `own`, or, when the forge gave no id and no claim of `me` counts, any that names
-/// `me`.
-pub(super) fn own_claim_ignored(view: &View, read: &Claims, me: &str, own: Option<u64>) -> bool {
+/// Why a factory's own claim doesn't count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Uncounted {
+    /// The forge said its author can't write, or it has no author.
+    Refused,
+    /// The forge's answer about its author couldn't be read.
+    Unread,
+}
+
+/// Why the claim this factory just posted is among the ignored ones, so it can't win, when it
+/// is: the comment `own`, or, when the forge gave no id and no claim of `me` counts, the latest
+/// that names `me`.
+pub(super) fn own_claim_ignored(
+    view: &View,
+    writers: &Writers,
+    read: &Claims,
+    me: &str,
+    own: Option<u64>,
+) -> Option<Uncounted> {
     if own.is_none() && read.counted.iter().any(|c| c.factory == me) {
-        return false;
+        return None;
     }
-    view.comments
-        .iter()
-        .filter(|c| read.ignored.contains(&c.url))
-        .filter_map(|c| parse_claim_comment(&c.body, &c.url))
-        .any(|c| match own {
-            Some(own) => c.id == Some(own),
-            None => c.factory == me,
-        })
+    let posted = view.comments.iter().rev().find(|comment| {
+        read.ignored.contains(&comment.url)
+            && parse_claim_comment(&comment.body, &comment.url).is_some_and(|c| match own {
+                Some(own) => c.id == Some(own),
+                None => c.factory == me,
+            })
+    })?;
+    Some(match writers.author_writes(posted) {
+        None => Uncounted::Unread,
+        Some(_) => Uncounted::Refused,
+    })
 }
 
 /// Who holds an issue, from its labels and the claims that count, when the issue has the

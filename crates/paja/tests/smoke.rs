@@ -12113,6 +12113,9 @@ fn work_set_queued_frees_the_claimed_label() {
     // The label comes off, and the next sync (which finds none) clears the claim in the log.
     let (_, item) = f.with_gh(&["work", "show", "5"]);
     assert!(item.get("claim").is_none(), "{item}");
+    // This home never claimed anything, and putting an item back doesn't make it a factory.
+    let factories = events_of(&f, "factory.created");
+    assert!(factories.is_empty(), "{factories:?}");
 }
 
 #[test]

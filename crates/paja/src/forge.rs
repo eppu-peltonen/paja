@@ -126,6 +126,9 @@ pub struct Comment {
     /// Who wrote it; None for a deleted account.
     #[serde(default)]
     pub author: Option<Author>,
+    /// Whether the account asking the forge wrote it.
+    #[serde(default, rename = "viewerDidAuthor")]
+    pub by_viewer: bool,
 }
 
 impl Comment {
@@ -276,6 +279,20 @@ pub fn no_merge_method(repo: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_says_who_wrote_it_and_whether_that_is_the_one_asking() {
+        let thread: Thread = serde_json::from_str(
+            r#"{"comments": [{"author": {"login": "jane"}, "viewerDidAuthor": true}, {}]}"#,
+        )
+        .unwrap();
+        let read: Vec<_> = thread
+            .comments
+            .iter()
+            .map(|c| (c.author_login(), c.by_viewer))
+            .collect();
+        assert_eq!(read, [(Some("jane"), true), (None, false)]);
+    }
 
     #[test]
     fn a_comment_id_is_the_end_of_its_url() {

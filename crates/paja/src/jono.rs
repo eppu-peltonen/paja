@@ -227,7 +227,7 @@ mod events;
 mod queue;
 use claims::{
     claim_text, claims_for, holder, label_is_another_factories, own_claim_ignored, race_result,
-    race_winner, to_free, ClaimComment, Writers,
+    race_winner, to_free, ClaimComment, Uncounted, Writers,
 };
 use events::{checkouts, placed, unplaced, Fact, Placed};
 pub use events::{
@@ -1251,10 +1251,14 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
             return Err(not_taken(err));
         }
     };
-    let read = claims::claims(&view, &Writers::of(forge));
-    if own_claim_ignored(&view, &read, me, own) {
+    let writers = Writers::of(forge);
+    let read = claims::claims(&view, &writers);
+    if let Some(why) = own_claim_ignored(&view, &writers, &read, me, own) {
         take_back(forge, &claimed, number, me, own);
-        return Err(not_taken(anyhow!(OWN_CLAIM_IGNORED)));
+        return Err(not_taken(anyhow!(match why {
+            Uncounted::Refused => OWN_CLAIM_REFUSED,
+            Uncounted::Unread => OWN_CLAIM_UNREAD,
+        })));
     }
     let claims = read.counted;
     // Set waiting by some home since the last sync: not this factory's to take. Only this
@@ -1291,11 +1295,16 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
     Ok(race)
 }
 
-/// Why a factory's own claim doesn't count, and what to do.
-const OWN_CLAIM_IGNORED: &str = "GitHub didn't say the account that wrote this factory's claim \
-     comment can write to the repository. Sign `gh` (or set `GH_TOKEN`) in as a user account \
-     with write access; a GitHub App's installation token can't claim. Check with `gh auth \
-     status`, then run again";
+/// What to do when GitHub says this factory's account can't write.
+const OWN_CLAIM_REFUSED: &str = "the account that wrote this factory's claim comment can't \
+     write to the repository. Sign `gh` (or set `GH_TOKEN`) in as a user account with write \
+     access; a GitHub App's installation token can't claim. Check with `gh auth status`, then \
+     run again";
+
+/// What to do when GitHub's answer about this factory's account couldn't be read.
+const OWN_CLAIM_UNREAD: &str = "GitHub's permission answer for the account that wrote this \
+     factory's claim comment couldn't be read; run again, and if it keeps failing check \
+     `gh auth status`";
 
 /// The colour of the claimed label, when Paja creates it.
 const CLAIMED_COLOR: &str = "fbca04";
@@ -1345,7 +1354,7 @@ fn renew_on(forge: &dyn Forge, labels: &Labels, number: u64, me: &str, now: u64)
     let claimed = labels.claimed();
     let view = forge.thread(number)?;
     let text = claim_text(me, now);
-    let claims = claims_for(&view, &Writers::of(forge), me);
+    let claims = claims_for(&view, &Writers::of(forge), Some(me));
     let mine = claims.iter().rev().find(|c| c.factory == me);
     // A stale claim is posted again rather than edited: edited, it would keep its old place
     // in comment order and win the race against a claim posted while it was stale.
@@ -1413,9 +1422,21 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
     let result = (|| -> Result<()> {
         let ok = crate::ahjo::untampered(home, checkout)?;
         let labels = Labels::of_default_branch(&ok)?;
-        let me = factory_id(home)?;
+        // Giving back an item needs this factory's id. Putting one back only uses an id the
+        // home already has, to find its own claim: it never creates one.
+        let me = match freeing {
+            Freeing::Own => Some(factory_id(home)?),
+            Freeing::Every => factory_of(&home.events().read_all()?),
+        };
         let forge = GhForge::new(home, &ok);
-        let stays = free_on(&forge, &labels, number, &me, freeing, &mut failures)?;
+        let stays = free_on(
+            &forge,
+            &labels,
+            number,
+            me.as_deref(),
+            freeing,
+            &mut failures,
+        )?;
         let name = forge.repo_name()?;
         claim_event(&name, number, stays.as_ref()).record(home)?;
         Ok(())
@@ -1433,13 +1454,14 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
     }
 }
 
-/// What freeing does on the forge for factory `me`: the claim that stays on the issue, as a
-/// sync would read it. A comment that couldn't be deleted is added to `failures`.
+/// What freeing does on the forge for factory `me` (None only with [`Freeing::Every`], on a
+/// home that never claimed): the claim that stays on the issue, as a sync would read it. A
+/// comment that couldn't be deleted is added to `failures`.
 fn free_on(
     forge: &dyn Forge,
     labels: &Labels,
     number: u64,
-    me: &str,
+    me: Option<&str>,
     freeing: Freeing,
     failures: &mut Vec<String>,
 ) -> Result<Option<Claim>> {
@@ -1453,7 +1475,7 @@ fn free_on(
         .into_iter()
         .filter(|c| !c.is_stale(now))
         .collect();
-    let own = (freeing == Freeing::Own).then_some(me);
+    let own = me.filter(|_| freeing == Freeing::Own);
     let (delete, stays) = to_free(&live, own, labels.parked(&view));
     for id in delete {
         // Carry on past a delete that fails (another account's comment answers 403), so the

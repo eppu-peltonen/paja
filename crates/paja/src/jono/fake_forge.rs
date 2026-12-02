@@ -139,16 +139,18 @@ fn a_factory_signed_in_as_an_app_is_told_it_cannot_claim() {
     assert!(!forge.labels(5).contains(&labels.claimed()));
 }
 
-/// An issue holding factory aaaa's live claim by [`LOGIN`], whose permission can't be read,
-/// and a comment with the same factory id by an account that can only read: the claim's id.
+/// An issue holding factory aaaa's live claim by [`LOGIN`], the account asking the forge, and
+/// a later comment with the same factory id by another account, neither's permission readable:
+/// the claim's id.
 fn own_claim_unreadable(labels: &Labels) -> (FakeForge, u64) {
     let forge = FakeForge::default();
     forge.put(5, "", &["factory", &labels.claimed()]);
     let own = forge.comment(5, &live_claim("aaaa"));
     forge.comment_by(5, FOREVER_AS_AAAA, Some("mallory"));
     let mut state = forge.0.borrow_mut();
-    state.read_only.insert("mallory".into());
-    state.unreadable.insert(LOGIN.into());
+    state
+        .unreadable
+        .extend([LOGIN.to_string(), "mallory".to_string()]);
     drop(state);
     (forge, own)
 }
@@ -180,11 +182,26 @@ fn freeing_deletes_its_own_claim_when_its_permission_cannot_be_read() {
     for freeing in [Freeing::Own, Freeing::Every] {
         let (forge, _) = own_claim_unreadable(&labels);
         let mut failures = Vec::new();
-        let stays = super::free_on(&forge, &labels, 5, "aaaa", freeing, &mut failures).unwrap();
+        let me = Some("aaaa");
+        let stays = super::free_on(&forge, &labels, 5, me, freeing, &mut failures).unwrap();
         assert_eq!((stays, failures), (None, Vec::new()), "{freeing:?}");
         assert_eq!(forge.comments(5), [FOREVER_AS_AAAA], "{freeing:?}");
         assert!(!forge.labels(5).contains(&labels.claimed()), "{freeing:?}");
     }
+}
+
+#[test]
+fn a_factory_whose_permission_cannot_be_read_is_told_to_run_again() {
+    let labels = Labels::default();
+    let forge = FakeForge::default();
+    forge.put(5, "", &["factory"]);
+    forge.0.borrow_mut().unreadable.insert(LOGIN.into());
+    let err = claim_on_github(&forge, &labels, 5, "aaaa").unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("couldn't be read; run again"), "{text}");
+    assert!(!text.contains("installation token"), "{text}");
+    assert!(forge.comments(5).is_empty());
+    assert!(!forge.labels(5).contains(&labels.claimed()));
 }
 
 #[test]
