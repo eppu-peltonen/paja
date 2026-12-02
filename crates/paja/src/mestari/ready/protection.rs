@@ -49,6 +49,8 @@ enum Gap {
     ForcePush,
     Deletion,
     StatusCheck,
+    /// Classic protection that doesn't bind administrators.
+    AdminsExempt,
     /// Approving reviews required: agents review, and nobody would be there to approve.
     Approvals(u64),
 }
@@ -62,6 +64,10 @@ impl Gap {
             Gap::ForcePush => "force pushes are allowed".into(),
             Gap::Deletion => "the branch can be deleted".into(),
             Gap::StatusCheck => "no status check is required".into(),
+            Gap::AdminsExempt => "administrators are exempt from the branch protection (enforce \
+                                  admins is off), so a token that belongs to an admin can still \
+                                  push straight to the branch"
+                .into(),
             Gap::Approvals(n) => format!(
                 "{n} approving review{} required, which will stop landing: agents review, and \
                  nobody would be there to approve",
@@ -85,6 +91,9 @@ fn gaps(rules: BranchRules) -> Vec<Gap> {
     }
     if !rules.status_check {
         gaps.push(Gap::StatusCheck);
+    }
+    if rules.admins_exempt {
+        gaps.push(Gap::AdminsExempt);
     }
     if rules.approvals > 0 {
         gaps.push(Gap::Approvals(rules.approvals));
@@ -110,22 +119,27 @@ fn branch_check(branch: &str, read: &BranchRead, settings: &str) -> Check {
         .map(|g| g.describe())
         .collect::<Vec<_>>()
         .join("; ");
+    let why = read
+        .unreadable
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
     if gaps.is_empty() {
-        return ok(
-            BRANCH,
-            format!(
-                "{branch} takes changes only through pull requests with a required status \
-                 check, and force pushes and deletion are blocked"
-            ),
+        let mut detail = format!(
+            "{branch} takes changes only through pull requests with a required status check, \
+             and force pushes and deletion are blocked"
         );
+        if !read.unreadable.is_empty() {
+            // What couldn't be read may hold more rules, required approvals among them.
+            detail.push_str(&format!(
+                "; Paja couldn't read one source of rules ({why}), which may add more, such as \
+                 required approvals that would stop landing"
+            ));
+        }
+        return ok(BRANCH, detail);
     }
     if !read.unreadable.is_empty() {
-        let why = read
-            .unreadable
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
         return warning(
             BRANCH,
             format!(
@@ -158,6 +172,7 @@ mod tests {
         force_push_blocked: true,
         deletion_blocked: true,
         status_check: true,
+        admins_exempt: false,
     };
 
     fn read(rules: BranchRules) -> BranchRead {
@@ -212,6 +227,22 @@ mod tests {
     }
 
     #[test]
+    fn protection_that_exempts_administrators_is_a_gap() {
+        let rules = BranchRules {
+            admins_exempt: true,
+            ..PROTECTED
+        };
+        assert_eq!(gaps(rules), vec![Gap::AdminsExempt]);
+        let c = check(&read(rules));
+        assert_eq!(c.status, Status::Warning);
+        assert!(
+            c.detail.contains("administrators are exempt"),
+            "{}",
+            c.detail
+        );
+    }
+
+    #[test]
     fn no_required_check_is_a_gap() {
         let rules = BranchRules {
             status_check: false,
@@ -256,5 +287,12 @@ mod tests {
             unreadable: vec![denied()],
         });
         assert_eq!(c.status, Status::Ok, "{}", c.detail);
+        // Still ok, but it says one source went unread and may hold more.
+        assert!(
+            c.detail.contains("couldn't read one source") && c.detail.contains("admin rights"),
+            "{}",
+            c.detail
+        );
+        assert!(!check(&read(PROTECTED)).detail.contains("couldn't read"));
     }
 }

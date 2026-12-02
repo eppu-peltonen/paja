@@ -31,6 +31,10 @@ pub struct BranchRules {
     pub deletion_blocked: bool,
     /// At least one status check is required.
     pub status_check: bool,
+    /// Classic branch protection exists but doesn't bind administrators (`enforce_admins` is
+    /// off), so a token that belongs to an admin can still push straight to the branch. Bypass
+    /// lists of rulesets aren't read: the fix text asks for none.
+    pub admins_exempt: bool,
 }
 
 impl BranchRules {
@@ -42,6 +46,7 @@ impl BranchRules {
             force_push_blocked: self.force_push_blocked || other.force_push_blocked,
             deletion_blocked: self.deletion_blocked || other.deletion_blocked,
             status_check: self.status_check || other.status_check,
+            admins_exempt: self.admins_exempt || other.admins_exempt,
         }
     }
 }
@@ -134,6 +139,7 @@ struct Classic {
     required_pull_request_reviews: Option<ClassicReviews>,
     allow_force_pushes: Option<Enabled>,
     allow_deletions: Option<Enabled>,
+    enforce_admins: Option<Enabled>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,7 +178,22 @@ fn from_classic(body: &str) -> Result<BranchRules, RulesUnreadable> {
         status_check: classic
             .required_status_checks
             .is_some_and(|c| !c.contexts.is_empty() || !c.checks.is_empty()),
+        // Missing counts as not enforced, as for the other fields.
+        admins_exempt: !classic.enforce_admins.is_some_and(|a| a.enabled),
     })
+}
+
+/// `name` as a part of a URL path: everything but letters, digits, `-._~` and the `/` branch
+/// names hold is percent-encoded, so a `#`, `?` or `%` in a branch name stays in the name.
+fn path_part(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// gh's answer for a branch with no classic protection: not an error, there are no rules.
@@ -249,14 +270,17 @@ impl Ruleset {
     }
 }
 
-/// The ids of the active tag rulesets in a list of rulesets.
-fn active_tag_ids(body: &str) -> Result<Vec<u64>, RulesUnreadable> {
-    let list: Vec<Summary> = parse(body, "a list of rulesets")?;
-    Ok(list
-        .iter()
-        .filter(|s| s.target == Target::Tag && s.enforcement == Enforcement::Active)
-        .map(|s| s.id)
-        .collect())
+/// The ids of the active tag rulesets in the list of rulesets, one JSON object per line (what
+/// `gh api --paginate --jq '.[]'` prints for every page).
+fn active_tag_ids(lines: &str) -> Result<Vec<u64>, RulesUnreadable> {
+    let mut ids = Vec::new();
+    for line in lines.lines().filter(|l| !l.trim().is_empty()) {
+        let s: Summary = parse(line, "a ruleset")?;
+        if s.target == Target::Tag && s.enforcement == Enforcement::Active {
+            ids.push(s.id);
+        }
+    }
+    Ok(ids)
 }
 
 impl GhForge<'_> {
@@ -266,6 +290,7 @@ impl GhForge<'_> {
     }
 
     pub(super) fn read_branch_rules(&self, branch: &str) -> BranchRead {
+        let branch = path_part(branch);
         let rulesets = self
             .api(&format!("repos/{{owner}}/{{repo}}/rules/branches/{branch}"))
             .and_then(|body| from_rulesets(&body));
@@ -296,7 +321,17 @@ impl GhForge<'_> {
     }
 
     pub(super) fn read_tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
-        let list = self.api("repos/{owner}/{repo}/rulesets?includes_parents=true&per_page=100")?;
+        // Every page, one ruleset per line: a repository with inherited rulesets can have more
+        // than a page of them.
+        let list = self
+            .gh(&[
+                "api",
+                "repos/{owner}/{repo}/rulesets?includes_parents=true&per_page=100",
+                "--paginate",
+                "--jq",
+                ".[]",
+            ])
+            .map_err(|e| RulesUnreadable(format!("{e:#}")))?;
         active_tag_ids(&list)?
             .into_iter()
             .map(|id| {
@@ -327,7 +362,8 @@ mod tests {
                 approvals: 0,
                 force_push_blocked: true,
                 deletion_blocked: true,
-                status_check: true
+                status_check: true,
+                admins_exempt: false,
             }
         );
         assert_eq!(from_rulesets("[]").unwrap(), BranchRules::default());
@@ -344,7 +380,8 @@ mod tests {
             "required_status_checks": {"contexts": ["ci"], "checks": [{"context": "ci"}]},
             "required_pull_request_reviews": {"required_approving_review_count": 0},
             "allow_force_pushes": {"enabled": false},
-            "allow_deletions": {"enabled": false}
+            "allow_deletions": {"enabled": false},
+            "enforce_admins": {"enabled": true}
         }"#;
         assert_eq!(
             from_classic(classic).unwrap(),
@@ -353,9 +390,15 @@ mod tests {
                 approvals: 0,
                 force_push_blocked: true,
                 deletion_blocked: true,
-                status_check: true
+                status_check: true,
+                admins_exempt: false,
             }
         );
+        // Administrators the protection doesn't bind can still push: off, or missing, is exempt.
+        let lax = classic.replace(r#""enabled": true"#, r#""enabled": false"#);
+        assert!(from_classic(&lax).unwrap().admins_exempt);
+        let silent = classic.replace(r#""enforce_admins": {"enabled": true}"#, r#""x": 1"#);
+        assert!(from_classic(&silent).unwrap().admins_exempt);
         let open = r#"{"required_pull_request_reviews": {"required_approving_review_count": 1},
             "required_status_checks": {"contexts": [], "checks": []},
             "allow_force_pushes": {"enabled": true}}"#;
@@ -384,13 +427,15 @@ mod tests {
 
     #[test]
     fn only_active_tag_rulesets_are_fetched_and_each_is_read_into_what_it_blocks() {
-        let list = r#"[
-            {"id": 1, "target": "tag", "enforcement": "active"},
-            {"id": 2, "target": "branch", "enforcement": "active"},
-            {"id": 3, "target": "tag", "enforcement": "disabled"},
+        // One ruleset a line, from every page.
+        let list = r#"{"id": 1, "target": "tag", "enforcement": "active"}
+            {"id": 2, "target": "branch", "enforcement": "active"}
+            {"id": 3, "target": "tag", "enforcement": "disabled"}
             {"id": 4, "target": "push", "enforcement": "evaluate"}
-        ]"#;
-        assert_eq!(active_tag_ids(list).unwrap(), vec![1]);
+            {"id": 105, "target": "tag", "enforcement": "active"}
+        "#;
+        assert_eq!(active_tag_ids(list).unwrap(), vec![1, 105]);
+        assert_eq!(active_tag_ids("").unwrap(), Vec::<u64>::new());
         let ruleset: Ruleset = serde_json::from_str(
             r#"{"conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": ["refs/tags/v0*"]}},
                 "rules": [{"type": "creation"}, {"type": "deletion"}]}"#,
@@ -406,6 +451,14 @@ mod tests {
                 blocks_deletion: true,
             }
         );
-        assert!(active_tag_ids("{}").is_err());
+        assert!(active_tag_ids("nope").is_err());
+    }
+
+    #[test]
+    fn a_branch_name_goes_into_a_path_whole() {
+        assert_eq!(path_part("main"), "main");
+        assert_eq!(path_part("release/1.x_y-z~"), "release/1.x_y-z~");
+        assert_eq!(path_part("a#b?c%d e"), "a%23b%3Fc%25d%20e");
+        assert_eq!(path_part("é"), "%C3%A9");
     }
 }

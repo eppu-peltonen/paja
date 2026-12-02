@@ -317,8 +317,10 @@ failure says how to fix it. The report lists them part by part:
     repos/{owner}/{repo}/rules/branches/<branch>`) and its classic branch protection (`…/branches/<branch>/protection`,
     which only an admin can read) together. Ok when changes must come through a pull request, force pushes and
     deletion are blocked and at least one status check is required; otherwise a warning that names what is missing and
-    the rule to add. Required approving reviews are a warning too: they would stop every landing. Rules Paja can't
-    read are a warning that says so, unless what it could read already protects the branch.
+    the rule to add. Required approving reviews are a warning too: they would stop every landing, and so is a classic
+    protection that exempts administrators (enforce admins off), since the token Paja runs with usually belongs to
+    one. Rules Paja can't read are a warning that says so; when what it could read already protects the branch the
+    check is ok, and says that one source went unread. Ruleset bypass lists aren't read.
   - Tag protection, only when the repository has release tags (`v*`): a warning when no active tag ruleset that
     covers them restricts their creation, update and deletion.
   - Both are warnings, never failures: see [Protect the default branch and the release
