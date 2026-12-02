@@ -21,6 +21,9 @@ forbid crates/paja/src/mestari/** ^\s*use super::\*; -- import what you use by n
 # moved into agent/ in a change of its own.
 forbid crates/paja/src/mestari/** !crates/paja/src/mestari/agent.rs !crates/paja/src/mestari/agent/** \bPAJA_CLAUDE\b|"--(resume|session-id|json-schema|allowedTools|permission-mode|max-turns|model|effort)"|\b(result|out|folded|value|m)(\["|\.get\(")(result|session_id|structured_output|api_error_status|rate_limit_info|total_cost_usd|num_turns|modelUsage)"|"(rate_limit_info|modelUsage|api_error_status|total_cost_usd)" -- run the agent through the Agent trait (mestari/session.rs); Claude Code's flags and result fields belong to mestari/agent/
 forbid crates/paja/src/jono*/** gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Jono needs one
+forbid crates/paja/src/mestari/land*/** gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if landing needs one
+forbid crates/paja/src/mestari/mod.rs gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Mestari needs one
+forbid crates/paja/src/mestari/follow_ups.rs gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if the follow-ups need one
 forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read
 # Where agents and checks run is the Sandbox trait's to know (sandbox.rs): Docker Sandboxes' program
 # and its type are named there alone.
@@ -48,9 +51,9 @@ forbid crates/paja/src/hook.rs crate::(gh|redact|comment|run|ahjo|forge|jono|set
 forbid crates/paja/src/gh.rs crate::(redact|comment|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- gh.rs is below that module; move what both need below both
 forbid crates/paja/src/redact*/** crate::(comment|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- redact.rs is below that module; move what both need below both
 forbid crates/paja/src/comment.rs crate::(run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- comment.rs is below that module; move what both need below both
-forbid crates/paja/src/run.rs crate::(ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- run.rs is below that module; move what both need below both
+forbid crates/paja/src/run*/** crate::(ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- run.rs is below that module; move what both need below both
 forbid crates/paja/src/ahjo.rs crate::(forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Ahjo is below that module; move what both need below both
-forbid crates/paja/src/forge.rs crate::(jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- forge.rs is below that module; move what both need below both
+forbid crates/paja/src/forge*/** crate::(jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- forge.rs is below that module; move what both need below both
 forbid crates/paja/src/jono*/** crate::(settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Jono is below that module; move what both need below both
 forbid crates/paja/src/settings*/** crate::(usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- the settings are below that module; move what both need below both
 forbid crates/paja/src/usage.rs crate::(structure|posti|mestari|kaava|describe|init|mcp)\b -- usage.rs is below that module; move what both need below both

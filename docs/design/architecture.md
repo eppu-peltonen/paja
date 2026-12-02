@@ -59,7 +59,7 @@ never reaches up into Mestari.
 | **Ahjo** (environments) | An isolated environment per chunk: git worktree, ports, database, services, seed data. Each one sandboxed and failing closed (no run if the sandbox can't start, hooks block when they fail), with a GitHub token that reaches only the repository being worked on | git worktrees, Docker Compose |
 | **Jono** (queue and scheduler) | Work items with dependencies (`Depends on #N`); lease each chunk to one worker; pick the next one with plain rules; enforce a diff-size budget per chunk; pace work to the account's usage limits | GitHub issues with the work label (`.paja/labels`, `paja` in this repository), event log |
 | Agent interface (`mestari/session.rs`) | What Mestari's steps ask of an agent, in Mestari's terms: a `Request` (the checkout, the role and models, the prompt, what the session may do (`Access`: read, build, review, a skeleton, or nothing), an output schema, a session to start, name or resume) and an `Answer` (the final text, the structured output, the session id, what it spent as `StepUsage` with the usage window it reported, and how it ended: finished, turn limit, usage limit with its reset time, refused sign-in, failed). The build, the reviews, the arbiter, triage, the planner, the spec writer, the survey and the `init` agents take `&dyn Agent`. Their tests use a scripted agent (`session/scripted.rs`) that gives answers in order and records each request, so no process starts | `ClaudeCode` (`mestari/agent/`): `PAJA_CLAUDE`, the flags, the hook settings and self-test, the sandbox, `GitGuard`, the stream folding, and reading the limit from each result format Claude Code has used; the only code that knows them |
-| Forge interface (`forge.rs`) | What Jono asks of the place its issues live, in Jono's terms and as typed values: the repository's name, the open issues with a label, an issue's labels and comments, whether an issue or pull request is open, its reopen times, adding (creating when missing) and removing a label, posting, editing and deleting a comment, opening an issue, and reading an issue to draft a spec from. Every Jono function that reaches GitHub takes `&dyn Forge`; the public ones build a `GhForge`. Jono's tests use an in-memory forge, so its claim race, sync limit and dependency rules run with no process. Mestari's and `init`'s `gh` calls move behind it one module per change | `GhForge`: the GitHub CLI (`gh`, or `PAJA_GH`), the only code that knows its arguments, JSON and error texts; a body with a line break or over 1,000 characters goes in a file |
+| Forge interface (`forge.rs`) | What Jono and landing ask of the place their issues and pull requests live, in their own terms and as typed values: the repository's name, the open issues with a label, an issue's labels and comments, whether an issue or pull request is open, its reopen times, adding (creating when missing) and removing a label, posting, editing and deleting a comment, opening an issue, reading an issue to draft a spec from, and, for landing, the default branch and allowed merge methods, whether a workflow exists, a branch's open pull request, opening one and replacing its description, the state of its checks (none yet, running, passed, failed with the failed job's log), merging with a method, and why a merge was refused. Every Jono function that reaches GitHub takes `&dyn Forge`; the public ones build a `GhForge`. Jono's tests use an in-memory forge, so its claim race, sync limit and dependency rules run with no process. `paja triage`, `init`, `run --check` and the run record move behind it one module per change | `GhForge`: the GitHub CLI (`gh`, or `PAJA_GH`), the only code that knows its arguments, JSON and error texts; a body with a line break or over 1,000 characters goes in a file |
 | **Kaava** (specs and harness) | Versioned specs with acceptance criteria and a risk tier; held-out scenarios the builder never sees; an eval suite of real chunks that tests the harness itself; the domain harness and canon rules (Paja's own in [`canon.md`](./canon.md)), the `CLAUDE.md` and skills each environment reads from the project's default branch rather than from outside the repository | Markdown in the repo |
 | Vcs interface (`mestari/vcs.rs`) | What the round loop asks of the item's branch, in the loop's terms: the commit it is at, whether it is clean, its index flags, the paths a change touches, the diff for a review, bringing the default branch's tip in (current, merged, or conflict with the files), committing leftovers, putting the worktree back at a commit, watching the configuration while checks run, and pushing. `run_item`'s phases, `vasara`, `review`, the catch-up and the landing take `&dyn Vcs`; the checks and the landing itself sit behind `mestari/world.rs`. The round tests (`mestari/round_tests.rs`) run whole rounds against an in-memory branch (`vcs/fake.rs`: commits with changed paths, a moved default branch, conflicting files) with the scripted agent, so no process starts. `forbid` rules hold `mestari/mod.rs` and `land.rs` to no `git(` calls | `GitVcs` (`mestari/vcs/git.rs`): the only round-loop code that knows a git argument or parses git's output; `vcs/fetch.rs` keeps the fetch lock and the fetch refs |
 | **Mestari** (orchestrator) | Run workflow graphs: spec, plan, build, verify, review, land, post-land verify. Fix loops are capped at three rounds, after which the builder rethinks the approach instead of patching. Planner, builder, reviewer and evaluator are separate roles. A learn step after landing drafts harness rules from failures. Before a run, `paja run --check` asks every part whether the run can start (Jono's `gh` and work label, Ahjo's git, checkout, environments and sandbox, Mestari's `claude`, hook, usage window and models, Vasara's checks and CI, Paja's home folder), each check tagged with its part and carrying its fix | YAML graphs; `claude -p` subprocesses |
@@ -80,8 +80,10 @@ typed value and one that turns the value into the kind and payload to record. Pa
 types, never by key, so a reader and a writer can't disagree on a shape. A field older releases didn't write is
 optional or has a default, a field the type doesn't know is ignored, and a payload that can't be read is skipped,
 never an error that stops a replay. The pool's events (`pool.*`, in `crates/paja/src/mestari/pool_events.rs`) are
-typed so; the other families still read their payloads by key, and each moves to types of its own in the module
-that owns it.
+typed so, and so are the run's (`run.*`, in `crates/paja/src/run/events.rs`, as `RunEvent`, which also reads the
+legacy `pool.merging` and `pool.landing` kinds as `run.merging` and `run.landing`); the other families still read
+their payloads by key, and each moves to types of its own in the module that owns it. Writers of `run.*` events build
+the types; the readers of Mestari, Jono and the usage report are moved to them file by file.
 
 A write cut off by a crash leaves bytes after the last newline. Those were never acknowledged, so the next append
 cuts them off and keeps them in `events.jsonl.torn`; a bad line that ends in a newline is an error, never repaired.
@@ -777,8 +779,9 @@ tip. A merge that conflicts is left in progress and the round goes back to the b
 the builder resolves them and commits, which finishes the merge. A merge it leaves with conflicts stays in progress
 and goes back to it, naming the files that still conflict and any review blockers.
 
-On `land`, Mestari pushes the exact commit the checks and reviewers judged as the branch, opens a pull request, waits
-for CI with `gh pr checks --watch`, merges it and marks the item landed. The wait has a limit, 120 minutes unless
+On `land`, Mestari pushes the exact commit the checks and reviewers judged as the branch, then asks GitHub through
+`forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and merge it, and marks
+the item landed. The wait has a limit, 120 minutes unless
 `.paja/ci` names a `wait <minutes>` and counting the wait for checks to appear, since the run holds the repository's
 turn to land through it: CI still going at the limit always escalates, with the checks as `gh` last showed them, and
 `stop now` ends the wait like any other step. A red CI goes back to the builder as another round, like a failed check,
@@ -1208,13 +1211,14 @@ aren't both written yet, is left to the next snapshot, and one removed meanwhile
 checked that repository (found by its shared git directory, however its path is spelled) and runs `paja tamper-checked`
 (MCP `tamper_checked`; `paja run --tamper-checked` does the same and goes on to run), every command and MCP tool that
 runs git or gh there refuses: later runs, `work sync`, `work answer`, `work file`, `env create` and `env remove`. The
-check lives in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and the gh helper in `forge.rs`
+check lives in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and the gh helper in `forge/`
 require, so a new command there can't run either without the check; in debug builds (the tests) Ahjo's helper also
 panics when the directory it is given is in another repository than the proof's, so one proof can't stand in for another
 repository. The proof is a check at one moment, not a lease: `work sync` and `work answer` check outside the home lock
 and run gh afterwards, so a stop recorded meanwhile by another process is seen by their next call, not this one. Ahjo
 checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen. Mestari runs
-git and gh through its own helpers after `ahjo::ensure_untampered`, and keeps them (Ahjo's `git_command` and
+git, and the gh that has not moved behind `Forge`, through its own helpers after `ahjo::ensure_untampered`; landing, the
+repository's settings and the escalation comments make a `GhForge` from `ahjo::untampered`'s proof. It keeps them (Ahjo's `git_command` and
 `gh::program` are crate-private, so nothing outside the core reaches git or gh around the proof): between its steps the
 guard below snapshots and compares the very files a tamper changes, which is the stronger, continuous check, and a
 tamper it finds stops the run before Mestari's next git call. Configuration files are compared by the entries git reads,
@@ -1291,7 +1295,7 @@ reuses. A run reuses it only when the directories it needs are mounted in it; ot
 the sandbox (`sbx rm paja`) so the next run creates it again. Toolchain setup waits (about five minutes) for apt's
 locks, which a new sandbox holds while it starts.
 
-- **One interface, two implementations.** Mestari asks where its agents and checks run only through the `Sandbox`
+- **One interface, three implementations.** Mestari asks where its agents and checks run only through the `Sandbox`
   trait in `sandbox.rs`, never by asking whether there is an `sbx`: it makes the command that runs a program, an
   agent reading its prompt on stdin, or a check's shell script in a worktree with the step's throwaway home and git
   identity; says where that throwaway `PAJA_HOME` is (one it keeps, or one made and removed on the host for each
@@ -1300,9 +1304,29 @@ locks, which a new sandbox holds while it starts.
   transcript is still there to resume; what to tell the person when Claude Code inside isn't signed in; and its
   backend and why it was chosen. `Sbx` (`sandbox/sbx.rs`) is Docker Sandboxes: `sbx exec`, `sbx create`, the mounts,
   `.paja/setup` and the sandbox's own sign-in. `Host` (`sandbox/host.rs`) runs the command directly with
-  `without_credentials`, a scratch home in the temporary folder, and the hook required. `sandbox::start` returns the
-  host for a choice of the host, and `sandbox::current` is the one the step entered (the host when none was). A
-  `forbid` rule in `.paja/structure` keeps `sbx` named in `sandbox.rs` and `sandbox/` alone.
+  `without_credentials`, a scratch home in the temporary folder, and the hook required. `Native`
+  (`sandbox/native.rs`, below) runs agents as `Host` does and Vasara's checks under `bwrap`. `sandbox::start` returns
+  the host for a choice of the host, and `sandbox::current` is the one the step entered (the host when none was). The
+  choice itself (`chosen`, `choose`, `may_start`, passing it to a pool's children) is `sandbox/choice.rs`. A `forbid`
+  rule in `.paja/structure` keeps `sbx` named in `sandbox.rs` and `sandbox/` alone.
+- **Without Docker on Linux: the checks under `bwrap`.** The checks run the branch's tests and build scripts, the code
+  most likely to do harm. Where there is no `sbx`, `Native` starts each check command under `bwrap` (bubblewrap), which
+  confines it with the kernel's namespaces, with no daemon: the worktree, the step's scratch `PAJA_HOME` and the
+  repository's git directory (the common directory a worktree's `.git` file leads to) writable at their own paths;
+  `/usr`, `/bin`, `/sbin`, `/lib*` and `/etc` read-only (a symlink among them stays one); cargo's and rustup's sources
+  and toolchains (`$CARGO_HOME/registry`, `$CARGO_HOME/git`, `$RUSTUP_HOME`, the hook's `deps`) and the folders of the
+  programs `.paja/commands` lists (plus `sh` and `git`, after the system's) read-only; `$CARGO_HOME` itself an empty
+  folder around its sources, so cargo's lock works and its configuration and credentials stay out; an empty `/tmp`
+  with an empty home in it, gone when the check ends. Nothing else of the person's home and none of Paja's home is
+  there. Its environment is `without_credentials`' variables and only what says where things are inside (`HOME`,
+  `PATH` of those folders, `CARGO_HOME`, `RUSTUP_HOME`). Every namespace is new but the network's: checks fetch
+  dependencies. `.paja/setup` doesn't run: the checks use the host's tools. Agent sessions still run on the host under
+  the hook, since Claude Code needs the person's sign-in, so `Native` answers that code inside reaches the person's
+  files, the hook guards the agents, and a run nobody confirms still needs the person's leave. The run's summary says
+  "sandbox: checks only (bwrap); agents run as this user under the deny-list hook". A check that needs something
+  outside those folders (a database socket, a tool installed elsewhere) fails there; `paja run --check` names a check
+  command whose program isn't under a readable folder. It is chosen on Linux only (`cfg!` in `native.rs`, not in its
+  callers); macOS and Windows go on to the host. Not covered: the agents' own shell commands, and the network.
 - **What the code can reach.** Only what is mounted: the factory's `envs/` directory (the worktrees) and the
   repository's own `.git` directory, which commits in a worktree need (unless it is already under `envs/`, as an `init`
   agent's scratch repository is, which is then reached through that mount). The owner's `HOME`, its credential files,
@@ -1313,10 +1337,13 @@ locks, which a new sandbox holds while it starts.
   with no probe (`off`). Any other value names the `sbx` program (`set`), used as before. Unset, Paja looks for `sbx` on
   `PATH` (`sbx.exe` on Windows): found, it is used exactly as if `PAJA_SBX` named it (`detected`), after a probe (`sbx
   version`, then `sbx ls`, which needs the Docker engine, about 10 seconds in all, each in its own process group so a
-  stuck daemon is killed with its children); not found, the host (`not_found`). The first progress line of the step says
-  which and why, `paja run --check` reports the same, and `run.started` records it as `backend` (`sandbox` or `host`)
-  and `backend_why` (`detected`, `set`, `off`, `not_found`), as the step chose, so the log shows which runs ran on the
-  host. A pool chooses once, before its first worker, and passes the choice to every worker and planner it starts, in
+  stuck daemon is killed with its children); not found, on Linux, `bwrap` (`PAJA_BWRAP` names it, `off` never uses
+  one, unset looks on `PATH`) after a probe (`bwrap` running `true` with the profile's base, within the same limit):
+  working, the checks run under it (`bwrap`); failing, the host, and the progress line says what the probe said, with
+  a note when the system restricts unprivileged user namespaces (`bwrap_failed`); none, the host (`not_found`). The
+  first progress line of the step says which and why, `paja run --check` reports the same, and `run.started` records it
+  as `backend` (`sandbox`, `native` or `host`) and `backend_why` (`detected`, `set`, `bwrap`, `off`, `not_found`,
+  `bwrap_failed`), as the step chose, so the log shows which runs ran on the host. A pool chooses once, before its first worker, and passes the choice to every worker and planner it starts, in
   `PAJA_SBX_PASSED` (the reason and the program; the child's `main` takes it out of its environment, so its agents and
   checks never see it, and `PAJA_SBX` stays as the person set it), so no worker runs on the host after another ran in the
   sandbox. The pool's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
@@ -1327,15 +1354,19 @@ locks, which a new sandbox holds while it starts.
 - **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If a sandbox was
   chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
   start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
-  partway through. On the host, `paja run` says so on stderr and runs as described above, behind the deny-list hook
+  partway through. `bwrap` fails closed the same way once chosen: it is probed again before each check, and one that
+  stops working, or that worked earlier in the process or that a pool passed down, stops the run (the item is parked
+  with the error) rather than run the check on the host. On the host, `paja run` says so on stderr and runs as described above, behind the deny-list hook
   only. The sandbox is named `paja`; `PAJA_SBX_NAME` names another one (the real-`sbx` test uses it, so it never removes
   the person's own). `.paja/setup` runs with stderr merged into stdout, so a failure's last lines keep their order, and
   writes a progress line to stderr while it runs. Paja has no Docker dependency: with no `sbx` it runs on the host
-  (unattended only when allowed, below), and its tests use a fake `sbx` (the smoke tests set `PAJA_SBX=off` unless a test chooses otherwise, and clear
-  `PAJA_SBX_NAME` and `PAJA_SBX_PASSED`, so a developer's own `sbx` is never used).
+  (unattended only when allowed, below), and its tests use a fake `sbx` (the smoke tests set `PAJA_SBX=off` and
+  `PAJA_BWRAP=off` unless a test chooses otherwise, and clear `PAJA_SBX_NAME` and `PAJA_SBX_PASSED`, so a developer's
+  own `sbx` is never used). The `bwrap` tests use the real one on Linux, which CI's Linux job installs, and are skipped
+  with a message elsewhere.
 - **Unattended on the host.** A run nobody confirms (`confirm` is false in `main.rs`: `--every`, `--yes`,
-  `--stop-on-stdin`, or no terminal, which covers every run Paja Desk starts) starts on the host (`backend_why` `off`
-  or `not_found`) only when the `unattended-host` setting is `allow`. Mestari asks the sandbox whether code inside can
+  `--stop-on-stdin`, or no terminal, which covers every run Paja Desk starts) starts with its agents on the host
+  (`backend_why` `off`, `not_found`, `bwrap_failed`, or `bwrap`, which confines the checks only) only when the `unattended-host` setting is `allow`. Mestari asks the sandbox whether code inside can
   reach the person's files; when it can, the decision is `sandbox::may_start`, which takes whether the run is
   confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes it with the
   pass's other checks, once the backend is chosen and before anything is claimed, so nothing is claimed on GitHub. The refusal (`mestari::HostRefused`) names both ways out, installing `sbx` or `paja settings set

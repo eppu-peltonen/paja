@@ -11,6 +11,13 @@ use super::agent::git_identity;
 use super::tail;
 use crate::sandbox::{Run, Sandbox, Step};
 
+/// The programs the checks may run (all the builder's, from `.paja/commands` on `base`), whose
+/// folders `bwrap` lets them read.
+pub(super) fn builder_programs(repo: &Path, base: &str) -> Result<Vec<String>> {
+    let text = super::read_from_base(repo, base, crate::hook::COMMANDS_FILE)?;
+    Ok(crate::hook::Commands::parse(text.as_deref())?.builder)
+}
+
 /// Run each check in the environment. Returns the first failure's command and output. The
 /// checks run the branch's code, so they get no more credentials than the agent that wrote it.
 pub(super) fn run_checks(dir: &Path, checks: &[String]) -> Result<Option<String>> {

@@ -34,6 +34,46 @@ pub(crate) fn output_within(dir: &Path, args: &[&str], limit: Option<Duration>) 
     }
 }
 
+/// `gh args` in `dir`, its trimmed stdout, or an error that names the whole command and ends
+/// with the last of what it printed. The checkout's tamper check is the caller's.
+pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String> {
+    run_reporting_within(dir, args, None)
+}
+
+/// [`run`], stopped once it has run for `limit`.
+pub(crate) fn run_reporting_within(
+    dir: &Path,
+    args: &[&str],
+    limit: Option<Duration>,
+) -> Result<String> {
+    let gh = program();
+    let output = output_within(dir, args, limit)?;
+    if !output.status.success() {
+        bail!("`{gh} {}` failed: {}", args.join(" "), tail(&output));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// What `output` printed, stdout then stderr, trimmed and cut to its last 4000 bytes.
+pub(crate) fn tail(output: &Output) -> String {
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    clip(text.trim())
+}
+
+/// `text`, or its last 4000 bytes after an ellipsis when it is longer.
+pub(crate) fn clip(text: &str) -> String {
+    const MAX: usize = 4000;
+    if text.len() <= MAX {
+        return text.to_string();
+    }
+    let mut cut = text.len() - MAX;
+    while !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    format!("…{}", &text[cut..])
+}
+
 /// `gh args` in the checkout at `dir`, its trimmed stdout, or an error that names the command
 /// and what to check.
 pub(crate) fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<String> {

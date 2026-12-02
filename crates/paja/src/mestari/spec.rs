@@ -21,7 +21,7 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
 use super::vcs::{fetch_tip, git};
-use super::{is_tampered, models_on, record, Models, RepoSettings};
+use super::{is_tampered, models_on, record, repo_settings, Models};
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono;
@@ -100,7 +100,7 @@ pub fn draft_from(
     let Some(_lock) = home.try_draft_lock(&name)? else {
         bail!("another spec for {name} is being drafted; wait for it, then draft this one");
     };
-    let settings = RepoSettings::read(&repo)?;
+    let settings = repo_settings(home, &repo)?;
     let branch = settings.branch.as_str();
     let base = fetch_tip(&repo, branch).with_context(|| {
         format!(

@@ -10,10 +10,20 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::checks::run_checks;
-use super::land::{land, Landing, ToLand};
+use super::land::{land, Landing};
 use super::vcs::Vcs;
-use super::Scene;
+use super::{Config, Scene};
+use crate::forge::GhForge;
 use crate::home::Home;
+
+/// What lands: in round `rounds`, the commit `judged`, with the default branch's configuration
+/// (merge methods, CI) and the findings it lands without (`unsettled`).
+pub(super) struct ToLand<'a> {
+    pub(super) rounds: u32,
+    pub(super) judged: &'a str,
+    pub(super) config: &'a Config,
+    pub(super) unsettled: &'a [String],
+}
 
 /// Where the round's checks run and its change lands.
 pub(super) trait World {
@@ -22,7 +32,8 @@ pub(super) trait World {
     fn run_checks(&self, dir: &Path, checks: &[String]) -> Result<Option<String>>;
     /// Renew this factory's claim on the item `number` of the checkout `repo` on GitHub.
     fn renew_claim(&self, home: &Home, repo: &Path, number: u64) -> Result<()>;
-    /// Push the change, open its pull request, wait for CI and merge it.
+    /// Push the change, open its pull request, wait for CI and merge it. A tamper stop is a
+    /// landing error like any other.
     fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing>;
 }
 
@@ -39,6 +50,14 @@ impl World for Live {
     }
 
     fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing> {
-        land(scene, vcs, change)
+        let ok = crate::ahjo::untampered(scene.home, scene.repo)?;
+        let forge = GhForge::new(scene.home, &ok);
+        let ToLand {
+            rounds,
+            judged,
+            config,
+            unsettled,
+        } = *change;
+        land(scene, &forge, vcs, rounds, judged, config, unsettled)
     }
 }

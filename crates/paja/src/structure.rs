@@ -162,13 +162,7 @@ pub struct Judgement {
 }
 
 /// How many findings a passing or failing judgement has, as `run.checked` records them.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Counts {
-    /// Findings that fail the check.
-    pub over: usize,
-    /// Findings already so on the base that didn't get worse, which pass.
-    pub inherited: usize,
-}
+pub use crate::run::Counts;
 
 impl Judgement {
     pub fn counts(&self) -> Counts {

@@ -17,8 +17,10 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::progress::progress;
 use super::session::{Access, Agent, Request};
 use super::vcs::{git, read_from_base};
-use super::{clip, follow_ups, is_fatal, is_tampered, record, run_gh, Models, RepoSettings};
+use super::{clip, follow_ups, is_fatal, is_tampered, record, Models};
 use crate::ahjo::{self, CreateOptions};
+use crate::forge::{Forge, GhForge};
+use crate::gh::run as run_gh;
 use crate::home::Home;
 use crate::jono;
 use crate::run::StepUsage;
@@ -848,8 +850,9 @@ fn triage_holding(
 ) -> Result<TriageReport> {
     let repo = repo.to_path_buf();
     let name = name.to_string();
-    ahjo::ensure_untampered(home, &repo)?;
-    let target = RepoSettings::read(&repo)?;
+    let ok = ahjo::untampered(home, &repo)?;
+    let forge = GhForge::new(home, &ok);
+    let target = forge.settings()?;
     let branch = target.branch.as_str();
     let base = super::fetch_tip(&repo, branch).with_context(|| {
         format!(
@@ -914,7 +917,7 @@ fn triage_holding(
         let error = if already_noted(&repo, login.as_deref(), on, number) {
             None
         } else {
-            follow_ups::comment_on_issue(home, &repo, on, &note).err()
+            follow_ups::comment_on_issue(&forge, on, &note).err()
         }
         .map(|err| {
             // This try is the last: say so, so the person adds the note by hand.
@@ -976,7 +979,7 @@ fn triage_holding(
         // issue is never closed without saying why and how to undo it. If the reason can't be
         // posted, the issue stays open for the next pass.
         let body = closing_comment(item, &repo, home.root());
-        match follow_ups::comment_on_issue(home, &repo, item.number, &body) {
+        match follow_ups::comment_on_issue(&forge, item.number, &body) {
             Err(err) => {
                 item.error = Some(format!(
                     "saying why on #{} failed, so it was left open: {err:#}",
@@ -1005,7 +1008,7 @@ fn triage_holding(
         };
         if let (true, Some(of)) = (item.closed, item.duplicate_of.filter(|of| !retried(*of))) {
             let note = duplicate_note(item, &repo, home.root());
-            if let Err(err) = follow_ups::comment_on_issue(home, &repo, of, &note) {
+            if let Err(err) = follow_ups::comment_on_issue(&forge, of, &note) {
                 let noted = format!(
                     "closed, but noting it on #{of} failed: {err:#}; the next triage pass tries again"
                 );

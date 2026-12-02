@@ -28,6 +28,7 @@ adds to it; in the sandbox the hook does not run, and the sandbox and auto mode 
 Tests and build scripts on the branch run as your user, with your files and your sign-ins (for example credential files
 in your home folder). Paja detects changes to git's configuration and hooks and stops (see below), but it cannot see
 everything such code does. `paja run --check` warns while there is no sandbox, and `paja run` says so before it starts.
+On Linux, `bwrap` closes this for the checks without Docker (see below).
 
 **A run nobody confirms needs a sandbox, unless you allowed it.** A single `paja run` on a terminal shows a summary with
 a "no sandbox" line and asks "Go ahead?"; your answer is your decision for that run. A run that asks nobody (`paja run
@@ -57,12 +58,36 @@ anything. `PAJA_SBX=<program>` names the `sbx` program to use, as a path or a na
 start stops the run in the same way. On Windows, PowerShell: `$env:PAJA_SBX = "off"`.
 
 `paja run --check` and the first progress line of `paja run` say which way agents run and why: `sbx` found on `PATH`,
-`PAJA_SBX` set, `PAJA_SBX` off, or no `sbx` found. Each `run.started` event in the log records it too, as `backend`
-(`sandbox` or `host`) and `backend_why` (`detected`, `set`, `off` or `not_found`).
+`PAJA_SBX` set, `PAJA_SBX` off, `bwrap` (below), or no `sbx` found. Each `run.started` event in the log records it too,
+as `backend` (`sandbox`, `native` or `host`) and `backend_why` (`detected`, `set`, `bwrap`, `off`, `not_found` or
+`bwrap_failed`).
 
 What it adds: code only reaches the worktrees and the repository's `.git` directory. Your home folder, credential files,
 global git configuration, Paja's event log and the hook's binary are not in it, and neither are your environment
 variables. If a run says the sandbox lacks a directory, remove it with `sbx rm paja`; the next run makes it again.
+
+### Linux without Docker: the checks under `bwrap`
+
+On Linux, when there is no `sbx` and [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) is on your `PATH`,
+Vasara's checks (the branch's tests and build scripts) run under `bwrap`, which the kernel enforces with no Docker and no
+daemon. A check sees the system (`/usr`, `/bin`, `/lib*`, `/etc`) and the toolchain (cargo's and rustup's sources and
+toolchains, and the folders of the programs in `.paja/commands`) read-only, its worktree and the repository's `.git`
+directory writable, and an empty home and `/tmp` that are gone when it ends. Nothing else of your home folder, none of
+Paja's home, and none of your environment variables but the few that say where things are. The network stays on, since
+checks fetch dependencies; with nothing of yours to read, there is little to send. Paja doesn't install `bwrap`:
+`apt install bubblewrap`, `dnf install bubblewrap` or your distribution's package.
+
+What it does not cover: **the agents still run as you**, under the deny-list hook, since Claude Code needs your
+sign-in; so the hook still guards them, and a run nobody confirms still needs `paja settings set unattended-host allow`.
+The run's summary says "sandbox: checks only (bwrap); agents run as this user under the deny-list hook". The agents' own
+shell commands are not confined, the network is not filtered, and `.paja/setup` doesn't run (the checks use your tools).
+A check that needs something outside those folders (a database socket, a tool installed somewhere else) fails there;
+`paja run --check` names a check command whose program it can't reach.
+
+Before a run uses it, Paja checks that `bwrap` can start a confined `true` (within about 10 seconds). If it can't (some
+distributions restrict the unprivileged user namespaces `bwrap` needs, and the message says so), the run goes on your
+machine as above and says why. Once a run has used it, a `bwrap` that stops working stops the run; the checks never
+fall back to your machine partway. `PAJA_BWRAP=off` never uses it; `PAJA_BWRAP=<program>` names the one to use.
 
 ## A GitHub token for Paja only
 

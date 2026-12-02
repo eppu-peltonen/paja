@@ -173,21 +173,11 @@ impl Bounds {
 }
 
 /// Where cargo and rustup keep sources, from the hook's own environment (which the agent
-/// cannot change), with their usual defaults under `$HOME`.
+/// cannot change), with their usual defaults under `$HOME`, symlinks resolved.
 fn dependency_roots() -> Vec<PathBuf> {
-    let var = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let home = crate::platform::tool_home().filter(|p| p.is_absolute());
-    let cargo = var("CARGO_HOME").or_else(|| home.as_ref().map(|h| h.join(".cargo")));
-    let rustup = var("RUSTUP_HOME").or_else(|| home.as_ref().map(|h| h.join(".rustup")));
-    let mut roots: Vec<PathBuf> = cargo
+    let mut roots: Vec<PathBuf> = crate::platform::dependency_roots()
         .iter()
-        .flat_map(|c| [c.join("registry"), c.join("git")])
-        .chain(rustup)
-        .map(|p| resolve(&p))
+        .map(|p| resolve(p))
         .collect();
     roots.dedup();
     roots

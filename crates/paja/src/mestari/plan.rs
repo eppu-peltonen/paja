@@ -15,7 +15,7 @@ use super::session::{Access, Agent, Request};
 use super::vcs::{fetch_tip, git, read_from_base};
 use super::{
     account_data, is_high_risk, is_tampered, lines, models_on, open_on, record, Account, Models,
-    RepoSettings, Sessions, HIGH_RISK_FILE,
+    Sessions, HIGH_RISK_FILE,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
@@ -276,7 +276,7 @@ fn make(
             format!("{name} has no work item #{number}; `paja work list` shows the queue")
         })?;
     *basis = Some(text_basis(&item.title, &item.body));
-    let target = RepoSettings::read(repo)?;
+    let target = super::repo_settings(home, repo)?;
     let branch = target.branch.as_str();
     let base = fetch_tip(repo, branch).with_context(|| {
         format!(

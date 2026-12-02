@@ -1,6 +1,6 @@
 //! What an item's run carries from round to round, which [`super::decide`] reads and returns.
 
-use serde::{Deserialize, Serialize};
+pub(in crate::mestari) use crate::run::{Approval, Prior};
 
 use crate::mestari::follow_ups::{Finding, FindingKind};
 use crate::mestari::Carried;
@@ -103,33 +103,6 @@ impl RunState {
     pub(super) fn tell(&mut self, line: impl Into<String>) {
         self.told.push(line.into());
     }
-}
-
-/// What an earlier round's reviewers asked for, so the next review judges only the fix.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub(in crate::mestari) struct Prior {
-    /// The commit those reviewers judged.
-    pub(in crate::mestari) reviewed: String,
-    /// The fix plan they handed the builder, one numbered step per finding in the change (or,
-    /// in a log written before plans, the blockers they named); after a red CI, its failure.
-    pub(in crate::mestari) blockers: String,
-    /// Their findings outside the change, for the next reviewer to keep or drop. Findings in
-    /// the change are among the fixes asked for (`blockers`), which the next review checks.
-    pub(in crate::mestari) follow_ups: Vec<Finding>,
-}
-
-/// A round's review that every reviewer approved, as `run.round` records it in `approved`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(in crate::mestari) struct Approval {
-    /// The commit the review read.
-    pub(in crate::mestari) reviewed: String,
-    /// The commit the change lands as: the one reviewed, or Paja's own merge of the default
-    /// branch into it at the turn to land, checked again.
-    pub(in crate::mestari) commit: String,
-    /// How many reviewers approved it: a change that needs more now is reviewed again.
-    pub(in crate::mestari) reviewers: usize,
-    /// The findings it lands with, in the change and outside it.
-    pub(in crate::mestari) findings: Vec<Finding>,
 }
 
 /// The findings outside the change, the ones a re-review is asked to keep or drop.
