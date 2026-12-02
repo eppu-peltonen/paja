@@ -38,7 +38,6 @@ pub(super) fn default_branch_moved(repo: &Path, branch: &str, judged: &str) -> b
         .arg("-C")
         .arg(repo)
         .args(["merge-tree", "--write-tree", &tip, judged])
-        .stdin(std::process::Stdio::null())
         .output();
     // 0: merges cleanly; 1: conflicts; anything else: no answer, so the move counts.
     !matches!(merged.map(|out| out.status.code()), Ok(Some(0)))
@@ -112,9 +111,9 @@ pub(super) fn wait_for_ci(
             looked = waited;
             if moved() {
                 let text = format!(
-                    "no CI checks appeared on {pr} within {}: the default branch moved on \
-                     meanwhile in a way this change conflicts with, and GitHub runs none on a pull \
-                     request that conflicts with its base",
+                    "no CI checks appeared within {}, because the default branch moved on \
+                     meanwhile in a way this change conflicts with, and GitHub runs none on a \
+                     pull request that conflicts with its base",
                     long(waited.min(limit))
                 );
                 return Ok(Ci::Conflicts(text));
@@ -204,7 +203,8 @@ fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str)
 /// `limit` as a person reads it: whole minutes, or seconds below one.
 fn long(limit: std::time::Duration) -> String {
     match limit.as_secs() {
-        1 => "1 second".to_string(),
+        // Rounded up: a wait cut short below a second is still a wait.
+        0 | 1 => "1 second".to_string(),
         s if s < 60 => format!("{s} seconds"),
         60..=119 => "1 minute".to_string(),
         s => format!("{} minutes", s / 60),
