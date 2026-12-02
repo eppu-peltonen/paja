@@ -3709,6 +3709,58 @@ fn run_check_reads_a_default_branch_that_is_not_main() {
     let structure = checks.iter().find(|c| c["name"] == "structure").unwrap();
     assert_eq!(structure["status"], "ok", "{report}");
     assert!(structure["fix"].is_null(), "{report}");
+    // No `.paja/boundary`: no change waits for the person, which is fine.
+    let boundary = checks.iter().find(|c| c["name"] == "boundary").unwrap();
+    assert_eq!(
+        (boundary["part"].clone(), boundary["status"].clone()),
+        ("Vasara".into(), "ok".into()),
+        "{report}"
+    );
+
+    // A boundary entry `.paja/high-risk` doesn't cover is an error, with its fix.
+    let boundary_check = |files: &[(&str, &str)]| -> Value {
+        for (path, text) in files {
+            std::fs::write(repo.join(path), text).unwrap();
+        }
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "boundary"]);
+        git(&repo, &["push", "-q", "origin", "trunk"]);
+        let output = paja_command()
+            .current_dir(&repo)
+            .env("PAJA_HOME", &home)
+            .env("PAJA_GH", &gh)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "boundary")
+            .unwrap()
+            .clone()
+    };
+    let open = boundary_check(&[(".paja/boundary", "src/hook.rs\n.paja/boundary\n")]);
+    assert_eq!(open["status"], "failed", "{open}");
+    let detail = open["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("src/hook.rs, .paja/boundary in .paja/boundary on origin/HEAD are not")
+            && detail.contains(".paja/high-risk"),
+        "{open}"
+    );
+    assert!(
+        open["fix"].as_str().unwrap().contains(".paja/high-risk"),
+        "{open}"
+    );
+    let covered = boundary_check(&[(".paja/high-risk", "src/\n.paja/\n")]);
+    assert_eq!(covered["status"], "ok", "{covered}");
+    assert!(
+        covered["detail"].as_str().unwrap().contains("2 path(s)"),
+        "{covered}"
+    );
 }
 
 #[test]
@@ -7620,6 +7672,172 @@ fn an_approval_by_one_reviewer_does_not_land_a_change_now_high_risk() {
     assert_eq!(review_prompts(&f).len(), 3, "{stderr}");
 }
 
+/// A factory whose default branch makes `crates/paja/src/hook.rs` high risk and lists `boundary`
+/// as its `.paja/boundary`; with `touch_hook`, the builder's first build changes the hook too,
+/// after running `also` in the worktree.
+fn boundary_factory(boundary: &str, touch_hook: bool, also: &str) -> Factory {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/high-risk", "crates/paja/src/hook.rs\n.paja/\n");
+    f.on_main(".paja/boundary", boundary);
+    if touch_hook {
+        std::fs::write(
+            f.tmp.path().join("build-extra.sh"),
+            format!(
+                "{also}mkdir -p crates/paja/src && echo '// allow more' >> crates/paja/src/hook.rs \
+                 && git add -A\n"
+            ),
+        )
+        .unwrap();
+    }
+    f
+}
+
+const HOOK_BOUNDARY: &str = "# the safety boundary\ncrates/paja/src/hook.rs\n.paja/boundary\n";
+
+/// The run that held a change at the boundary ended `escalated` with reason `boundary`, without
+/// merging or asking the arbiter. Returns its `run.escalated` event's `boundary`.
+#[track_caller]
+fn held_at_the_boundary(f: &Factory, report: &Value, stderr: &str) -> Value {
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    assert_eq!(report["reason"], "boundary", "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(
+        question.contains("crates/paja/src/hook.rs")
+            && question.contains("https://example.com/pull/1")
+            && question.contains("`approve`"),
+        "{question}"
+    );
+    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
+    assert!(events_of(f, "run.arbitrated").is_empty(), "{stderr}");
+    let calls = f.claude_calls();
+    assert!(
+        calls.iter().all(|c| !c.contains("You are Paja's arbiter")),
+        "{calls:?}"
+    );
+    let escalated = events_of(f, "run.escalated");
+    let held = escalated.last().unwrap()["data"]["boundary"].clone();
+    assert_eq!(held["pr"], "https://example.com/pull/1", "{held}");
+    held
+}
+
+/// The branch Paja keeps for item #5 between runs.
+fn item_branch(f: &Factory) -> String {
+    let branch = git_out(
+        &f.repo,
+        &["branch", "--list", "paja/*", "--format=%(refname:short)"],
+    );
+    assert_eq!(branch.lines().count(), 1, "{branch}");
+    branch
+}
+
+#[test]
+fn an_approved_change_to_the_hook_waits_for_the_person_and_never_the_arbiter() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    let (report, stderr) = f.run_with_stderr();
+    let held = held_at_the_boundary(&f, &report, &stderr);
+    assert_eq!(
+        held["paths"],
+        serde_json::json!(["crates/paja/src/hook.rs"]),
+        "{held}"
+    );
+    // The commit held is the branch's tip, which two reviewers approved and CI passed on.
+    let tip = git_out(&f.repo, &["rev-parse", &item_branch(&f)]);
+    assert_eq!(held["approval"]["commit"], tip, "{held}");
+    assert_eq!(held["approval"]["reviewers"], 2, "{held}");
+    assert_eq!(review_prompts(&f).len(), 2, "{stderr}");
+    assert!(f.gh_log().contains("pr checks"), "{}", f.gh_log());
+    // Kaava shows the boundary the person guards.
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    assert_eq!(
+        kaava["boundary"],
+        serde_json::json!(["crates/paja/src/hook.rs", ".paja/boundary"]),
+        "{kaava}"
+    );
+}
+
+#[test]
+fn the_person_s_approval_lands_the_held_commit_without_building_or_reviewing_again() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    let (report, stderr) = f.run_with_stderr();
+    let held = held_at_the_boundary(&f, &report, &stderr);
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "answer", "5", "approve"], &vars);
+    assert!(ok, "{item}");
+    let steps_before = events_of(&f, "run.step").len();
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(
+        stderr.contains("the person approved") && stderr.contains("at the safety boundary"),
+        "{stderr}"
+    );
+    assert_eq!(builds(&f), 1, "built again\n{stderr}");
+    assert_eq!(review_prompts(&f).len(), 2, "reviewed again\n{stderr}");
+    let roles: Vec<Value> = events_of(&f, "run.step")[steps_before..]
+        .iter()
+        .map(|s| s["data"]["role"].clone())
+        .collect();
+    assert!(roles.iter().all(|r| r == "ci" || r == "land"), "{roles:?}");
+    let pushed = events_of(&f, "run.pushed");
+    assert_eq!(
+        pushed.last().unwrap()["data"]["commit"],
+        held["approval"]["commit"],
+        "{pushed:?}"
+    );
+    assert!(f.gh_log().contains("pr merge"), "{}", f.gh_log());
+}
+
+#[test]
+fn a_commit_added_after_the_person_s_approval_starts_a_new_round_instead_of_landing() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    let (report, stderr) = f.run_with_stderr();
+    held_at_the_boundary(&f, &report, &stderr);
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "answer", "5", "approve"], &vars);
+    assert!(ok, "{item}");
+    // Someone adds a commit to the branch after the person approved it.
+    let branch = item_branch(&f);
+    let other = f.tmp.path().join("other-worktree");
+    git(
+        &f.repo,
+        &["worktree", "add", "-q", other.to_str().unwrap(), &branch],
+    );
+    std::fs::write(other.join("late.txt"), "late\n").unwrap();
+    git(&other, &["add", "late.txt"]);
+    git(&other, &["commit", "-q", "-m", "late"]);
+    git(
+        &f.repo,
+        &["worktree", "remove", "--force", other.to_str().unwrap()],
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert!(stderr.contains("the branch moved since"), "{stderr}");
+    assert_eq!(builds(&f), 2, "{stderr}");
+    assert_eq!(review_prompts(&f).len(), 4, "{stderr}");
+    // The change still touches the hook, so it waits for the person again.
+    held_at_the_boundary(&f, &report, &stderr);
+}
+
+#[test]
+fn the_branch_s_own_boundary_list_is_not_read() {
+    // Main's list names only the hook; the change empties the list and touches the hook.
+    let f = boundary_factory("crates/paja/src/hook.rs\n", true, ": > .paja/boundary && ");
+    let (report, stderr) = f.run_with_stderr();
+    held_at_the_boundary(&f, &report, &stderr);
+    let tip = item_branch(&f);
+    let list = git_out(&f.repo, &["show", &format!("{tip}:.paja/boundary")]);
+    assert_eq!(list, "", "the change didn't empty it");
+}
+
+#[test]
+fn a_change_that_touches_no_boundary_path_lands_as_before() {
+    let f = boundary_factory(HOOK_BOUNDARY, false, "");
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(report.get("reason").is_none(), "{report}");
+    assert!(f.gh_log().contains("pr merge"), "{}", f.gh_log());
+}
+
 /// A run stopped in the round after a conflict at the turn to land resumes with the outside
 /// findings that round's `next.noted` kept.
 #[test]
@@ -8569,7 +8787,7 @@ fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_f
         "{kaava}"
     );
     let files = kaava["files"].as_array().unwrap();
-    assert_eq!(files.len(), 11, "{kaava}");
+    assert_eq!(files.len(), 12, "{kaava}");
     assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
     // With an origin that names no default branch, it says what to fetch.
     git(

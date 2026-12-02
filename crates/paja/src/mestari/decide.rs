@@ -8,7 +8,7 @@
 
 use super::builder::{end_with_shape, names_a_design_rule};
 use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, FOLLOW_THE_PLAN};
-use super::{Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
+use super::{is_high_risk, lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
 mod state;
 mod steps;
@@ -31,6 +31,34 @@ pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, 
         Happened::Landing(landed) => landing(&mut state, round, landed),
     };
     (then, state)
+}
+
+/// The safety boundary as `.paja/boundary` on the default branch lists it (`file`, None when it
+/// is missing): path prefixes, one per line, in the format of `.paja/high-risk`. A missing or
+/// empty file names no path.
+pub(crate) fn boundary_list(file: Option<&str>) -> Vec<String> {
+    file.map(lines).unwrap_or_default()
+}
+
+/// The safety boundary paths among `paths`, the files a change touches: each that an entry of
+/// `list` ([`boundary_list`]) names, matched as a high-risk path is. A change that touches any
+/// lands only once the person approves it.
+pub(super) fn boundary_touched(paths: &[&str], list: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| is_high_risk(path, list))
+        .map(|path| path.to_string())
+        .collect()
+}
+
+/// The turn to land an approved change, after recording `end`: one that touches the safety
+/// boundary is held for the person at its merge, unless `by_person` they already approved it.
+fn to_land(state: &RunState, end: Option<RoundEnd>, by_person: bool) -> Then {
+    if state.boundary.is_empty() || by_person {
+        Then::Land(end)
+    } else {
+        Then::Hold(end)
+    }
 }
 
 /// Back to the builder with the round's verdict and detail; the fifth round is the last.
@@ -189,8 +217,15 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
             ));
             back(round, verdict, failure)
         }
-        Checks::Passed { risky, rewritten } => {
+        Checks::Passed {
+            risky,
+            rewritten,
+            boundary,
+        } => {
             state.risky = risky;
+            state.boundary = boundary;
+            // The person's approval goes with the review's: taken here, used only with it.
+            let by_person = std::mem::take(&mut state.person_approved);
             let reviewers = state.reviewers();
             // `.paja/high-risk` on the default branch may have changed since the approval.
             if let Some(fewer) = state.approval.as_ref().filter(|a| a.reviewers < reviewers) {
@@ -210,8 +245,11 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
             match state.approval.take() {
                 Some(approval) => {
                     state.tell("the review already approved this change; skipping it");
+                    if by_person && !state.boundary.is_empty() {
+                        state.tell("the person approved it at the safety boundary; landing it");
+                    }
                     state.follow_ups = approval.findings;
-                    Then::Land(None)
+                    to_land(state, None, by_person)
                 }
                 None => Then::Run(Phase::Review),
             }
@@ -335,7 +373,7 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
         });
     }
     if all_land {
-        return Then::Land(Some(end));
+        return to_land(state, Some(end), false);
     }
     if state.risky && verdicts.iter().any(ReviewVerdict::lands) {
         // High-risk reviewers must agree; a split is a question, not another round.

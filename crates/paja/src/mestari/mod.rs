@@ -17,7 +17,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::ahjo::{self, CreateOptions, Env};
+use crate::ahjo::{self, Env};
 use crate::forge::{Forge, GhForge, RepoSettings};
 use crate::gh::{clip, tail};
 use crate::home::Home;
@@ -26,11 +26,13 @@ use crate::jono::{self, Status, WorkItem};
 mod agent;
 mod arbiter;
 pub mod board;
+mod boundary;
 mod builder;
 mod checks;
 mod decide;
 mod detect;
 mod follow_ups;
+mod item_env;
 mod land;
 pub mod live;
 pub mod plan;
@@ -54,6 +56,7 @@ mod triage;
 mod usage;
 
 pub use arbiter::{discuss, Discussion};
+pub use boundary::EscalationReason;
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, Survey, SurveyFinding, EV_SURVEYED};
@@ -73,13 +76,17 @@ use agent::{
 use arbiter::settle;
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
 use checks::run_checks;
+pub(crate) use decide::boundary_list;
 use decide::{
-    decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
-    Reviewed, RoundEnd, RunState, Then,
+    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
+    Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
 #[cfg(test)]
 use follow_ups::FindingKind;
 use follow_ups::{record_follow_up, unsettled, Finding, ROUND_LIMIT};
+#[cfg(test)]
+use item_env::existing_environment;
+use item_env::{environment, free_after_error};
 use land::{comment, land, land_turn, parked_line, tell, Landing};
 use progress::shown_line;
 use resume::{resume, resume_point};
@@ -100,6 +107,9 @@ pub const MAX_ROUNDS: u32 = 5;
 pub const CHECKS_FILE: &str = ".paja/checks";
 /// Path prefixes that make a change high risk (two reviewers), read from the base commit.
 pub const HIGH_RISK_FILE: &str = ".paja/high-risk";
+/// The safety boundary's path prefixes: a change touching one lands only once the person
+/// approves it. Each is high risk too. Read from the base commit.
+pub const BOUNDARY_FILE: &str = ".paja/boundary";
 /// The model and effort for each agent role, read from the base commit.
 pub const MODELS_FILE: &str = ".paja/models";
 /// Whether the repository has CI Paja waits for before landing (`required` or `none`), read from
@@ -142,6 +152,9 @@ pub enum RunReport {
         number: u64,
         question: String,
         rounds: u32,
+        /// `boundary` when only the person may answer: the change touches the safety boundary.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<EscalationReason>,
     },
     /// The arbiter agent settled an escalation: its answer is recorded and the item is queued
     /// again, so the next run goes on with it. Nobody was asked.
@@ -1152,6 +1165,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 number: item.number,
                 question,
                 rounds,
+                reason: None,
             })
         }
     }
@@ -1316,6 +1330,8 @@ struct Config {
     /// Vasara's structure rules (`.paja/structure`), none when the file is missing.
     structure: Vec<crate::structure::Rule>,
     high_risk: Vec<String>,
+    /// The safety boundary's path prefixes (`.paja/boundary`), none when the file is missing.
+    boundary: Vec<String>,
     models: Models,
     commands: crate::hook::Commands,
     target: RepoSettings,
@@ -1345,6 +1361,7 @@ fn read_config(
     let structure = read_from_base(repo, base, crate::structure::STRUCTURE_FILE)?;
     let structure = crate::structure::parse(structure.as_deref().unwrap_or_default(), branch)?;
     let high_risk = lines(&read_from_base(repo, base, HIGH_RISK_FILE)?.unwrap_or_default());
+    let boundary = boundary_list(read_from_base(repo, base, BOUNDARY_FILE)?.as_deref());
     let models = models_on(home, name, repo, base, branch)?;
     let commands = crate::hook::Commands::parse(
         read_from_base(repo, base, crate::hook::COMMANDS_FILE)?.as_deref(),
@@ -1357,6 +1374,7 @@ fn read_config(
         checks,
         structure,
         high_risk,
+        boundary,
         models,
         commands,
         target,
@@ -1524,13 +1542,14 @@ fn run_item(
         let mut now = begin_round(&ctx, &mut state, round, &mut run.steps)?;
         let mut then = Then::Run(Phase::Build);
         loop {
+            let held = matches!(then, Then::Hold(_));
             let happened = match then {
                 Then::Run(phase) => run_phase(&ctx, &mut state, &mut now, phase)?,
-                Then::Land(end) => {
+                Then::Land(end) | Then::Hold(end) => {
                     if let Some(end) = end {
                         record_end(&ctx, &state, &mut now, end)?;
                     }
-                    Happened::Landing(land_phase(&ctx, &mut state, &mut now)?)
+                    Happened::Landing(land_phase(&ctx, &mut state, &mut now, held)?)
                 }
                 Then::Back(back) => {
                     record_back(&ctx, &state, &mut now, &back)?;
@@ -1628,6 +1647,7 @@ fn begin_round<'r>(
     state.approval = approval.filter(|_| skip_build);
     state.checked = String::new();
     state.risky = false;
+    state.boundary.clear();
     Ok(Round {
         number: round,
         steps,
@@ -1932,6 +1952,7 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
     let risky = paths
         .iter()
         .any(|path| is_high_risk(path, &ctx.config.high_risk));
+    let boundary = boundary_touched(&paths, &ctx.config.boundary);
     // A fix that merged or rewrote history isn't a plain diff on what was reviewed.
     let rewritten = match &state.prior {
         Some(p) => {
@@ -1951,7 +1972,11 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
     };
     progress("Vasara's checks passed");
     stop_point()?;
-    Ok(Checks::Passed { risky, rewritten })
+    Ok(Checks::Passed {
+        risky,
+        rewritten,
+        boundary,
+    })
 }
 
 /// The review: one reviewer reads the change, or two that must agree when it is high risk.
@@ -2064,8 +2089,9 @@ fn read_change(
 
 /// The landing: one change lands at a time per repository, each on the latest default branch: a
 /// worker that waited while another landed merges that landing in and is checked again. Then
-/// the change is pushed, waits for CI and is merged.
-fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Landed> {
+/// the change is pushed, waits for CI and is merged, or, `held` at the safety boundary, waits for
+/// the person instead of the merge.
+fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round, held: bool) -> Result<Landed> {
     let round = now.number;
     let landing = land_turn(ctx.home, ctx.item, round)?;
     let judged = match merge_at_landing(ctx, state, now)? {
@@ -2080,10 +2106,15 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
     // A tamper stop is a landing error like any other, so `record_left` still runs.
     let landed = ahjo::untampered(ctx.home, ctx.repo).and_then(|ok| {
         let forge = GhForge::new(ctx.home, &ok);
-        land(&scene, &forge, round, &judged, ctx.config, &notes)
+        land(&scene, &forge, round, &judged, ctx.config, &notes, held)
     });
     drop(landing);
     let report = match landed {
+        // Only the person answers: the arbiter isn't asked, and what it lands without is
+        // logged once it lands.
+        Ok(Landing::Held(pr)) => {
+            return boundary::hold(&scene, state, &judged, &pr, round).map(Landed::Over);
+        }
         Ok(Landing::Retry(why)) => {
             let left = left.into_iter().map(|(text, _)| text).collect();
             let commit = judged;
@@ -2323,6 +2354,7 @@ fn usage_stopped(
             number: item.number,
             question: question.to_string(),
             rounds: round,
+            reason: None,
         });
     }
     progress(&match resets_at {
@@ -2341,171 +2373,6 @@ fn usage_stopped(
         rounds: round,
         resets_at,
     })
-}
-
-/// The environment an earlier run made for the item in `repo`, if there is one: the one named
-/// by [`WorkItem::env_name`], else the `work-<n>` one that releases before repositories were
-/// recorded made, so an item started before an upgrade keeps its branch and session.
-fn existing_environment(home: &Home, repo: &Path, item: &WorkItem) -> Result<Option<Env>> {
-    let name = item.env_name();
-    // The name holds only a short hash of the repository, so two repositories could in
-    // principle share it; never run one's item in the other's worktree.
-    let same = ahjo::same_repo;
-    if let Ok(env) = ahjo::get(home, &name) {
-        if !same(&env.repo, repo) {
-            bail!(
-                "environment {name} belongs to the repository at {}, not {}; two repositories \
-                 got the same environment name, so remove it with `paja env remove {name}` \
-                 if it is stale",
-                env.repo.display(),
-                repo.display()
-            );
-        }
-        return Ok(Some(env));
-    }
-    // `work-<n>` carries no repository, so it is this item's only if it was made in `repo`.
-    let legacy = format!("work-{}", item.number);
-    Ok(ahjo::get(home, &legacy)
-        .ok()
-        .filter(|env| same(&env.repo, repo)))
-}
-
-/// Frees the environment a run that stopped on an error used: the item's, or the `work-<n>` it
-/// resumed. One whose name another repository's environment holds is that repository's, and
-/// stays. A `work-<n>` may hold uncommitted edits an older release's park kept (a builder's
-/// question, a usage limit), so it is removed only when clean and on its branch (commits made on
-/// a detached HEAD would be lost), and kept with a line saying why otherwise. Its branch stays
-/// either way, for the next run to resume.
-fn free_after_error(home: &Home, repo: &Path, item: &WorkItem) {
-    match existing_environment(home, repo, item) {
-        Ok(Some(env)) => {
-            let legacy = env.name == format!("work-{}", item.number);
-            let fix = format!(
-                "commit or clear the changes there, or run `paja env remove {} --force` to \
-                 discard them",
-                env.name
-            );
-            if legacy {
-                let head = git(&env.path, &["symbolic-ref", "-q", "HEAD"]);
-                let wanted = format!("refs/heads/{}", env.branch);
-                if !head.as_deref().is_ok_and(|head| head.trim() == wanted) {
-                    progress(&format!(
-                        "kept the environment {}: its worktree {} isn't on {}; {fix}",
-                        env.name,
-                        env.path.display(),
-                        env.branch
-                    ));
-                    return;
-                }
-            }
-            if let Err(err) = ahjo::remove(home, &env.name, !legacy) {
-                progress(&format!(
-                    "kept the environment {}: {err:#}; {fix}",
-                    env.name
-                ));
-            }
-        }
-        Ok(None) => {}
-        Err(err) => progress(&format!("kept the environment: {err:#}")),
-    }
-}
-
-/// A fresh environment for the item, branched from the base. A branch kept from an earlier
-/// run of the same item is resumed, so its work isn't thrown away: the item's own, else the
-/// `paja/work-<n>` of a `work-<n>` environment an older release made and something removed
-/// since (a sync freeing a closed item, `paja env remove`), which is renamed to the item's own
-/// unless [`legacy_left_behind`] says it isn't the item's.
-/// The flag says whether the branch (and so the work on it) was kept from an earlier run, as
-/// opposed to made again from the base.
-fn environment(home: &Home, repo: &Path, base: &str, item: &WorkItem) -> Result<(Env, bool)> {
-    let name = item.env_name();
-    if let Some(env) = existing_environment(home, repo, item)? {
-        return Ok((env, true));
-    }
-    let kept = |branch: &str| {
-        git(
-            repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-        )
-        .is_ok()
-    };
-    let own = format!("paja/{name}");
-    let legacy = format!("paja/work-{}", item.number);
-    // The old branch becomes the item's own, so it is carried over once: a later run (after a
-    // landing deleted the own branch, say) never finds work that already landed there. The
-    // builder session of the `work-<n>` run isn't resumed: it is recorded on the old branch, and
-    // it worked in the old worktree's path anyway.
-    let resume = kept(&own)
-        || (kept(&legacy)
-            && match legacy_left_behind(home, repo, item, &legacy)? {
-                None => {
-                    git(repo, &["branch", "-m", &legacy, &own])
-                        .with_context(|| format!("renaming {legacy} to {own} to resume it"))?;
-                    true
-                }
-                Some(why) => {
-                    progress(&format!(
-                        "not resuming {legacy}: {why}; starting fresh (the branch is kept: merge \
-                         it into {own} if it holds this item's work)"
-                    ));
-                    false
-                }
-            });
-    let base = if resume { None } else { Some(base) };
-    let env = ahjo::create(
-        home,
-        CreateOptions {
-            name: &name,
-            repo,
-            base,
-        },
-    )?;
-    Ok((env, resume))
-}
-
-/// Why the `paja/work-<n>` branch an older release left in `repo` isn't the item's to carry
-/// over, or None when it is. It is the item's only when the log shows it: a run of the item
-/// started in the `work-<n>` environment, no run of the item landed after that, and no other
-/// item's run started in a `work-<n>` since (see [`jono::ran_in_work_n`]). It is also left when a
-/// `work-<n>` environment still exists (made from another checkout, or from a repository that
-/// has moved, as the caller already checked) or a worktree has the branch checked out (a
-/// person, or a worktree no environment records).
-fn legacy_left_behind(
-    home: &Home,
-    repo: &Path,
-    item: &WorkItem,
-    legacy: &str,
-) -> Result<Option<String>> {
-    let number = item.number;
-    let plain = format!("work-{number}");
-    if let Ok(env) = ahjo::get(home, &plain) {
-        return Ok(Some(format!(
-            "environment {plain} belongs to the repository at {}, not {}",
-            env.repo.display(),
-            repo.display()
-        )));
-    }
-    let worktrees = git(repo, &["worktree", "list", "--porcelain"])?;
-    let wanted = format!("branch refs/heads/{legacy}");
-    if worktrees.lines().any(|line| line.trim() == wanted) {
-        return Ok(Some(format!(
-            "a worktree has it checked out (see `git -C {repo} worktree list`; if its folder is \
-             gone, `git -C {repo} worktree prune` frees the branch)",
-            repo = repo.display()
-        )));
-    }
-    let events = home.events().read_all()?;
-    if !jono::ran_in_work_n(&events, &item.repo, number) {
-        return Ok(Some(format!(
-            "the log shows no unlanded run of #{number} in {plain} as the latest run there"
-        )));
-    }
-    Ok(None)
 }
 
 /// A builder session of an earlier run of the item, which the next run may resume.

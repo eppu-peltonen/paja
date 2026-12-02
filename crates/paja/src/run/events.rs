@@ -23,6 +23,9 @@ use super::{
 use crate::events::Event;
 use crate::home::{Home, HomeLock};
 
+mod escalated;
+pub use escalated::{Escalated, Held};
+
 /// A run of an item started: `{repo, number, env, base, backend, backend_why}`, with
 /// `unattended` when nobody confirmed it. `backend` is the sandbox it runs in, `backend_why` why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,16 +364,6 @@ pub struct Landed {
     pub checks_passed: Option<u64>,
 }
 
-/// A run asked the person: `{repo, number, rounds}`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Escalated {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repo: Option<String>,
-    pub number: u64,
-    #[serde(default)]
-    pub rounds: u32,
-}
-
 /// The arbiter agent looked at an escalation before it reached the person: `{repo, number,
 /// round, verdict, model, steps}`, its [`RulingVerdict`], with the `answer` and its `reason`, or
 /// the `question`, and `overruled` (`null` when not) when the arbiter wanted to answer.
@@ -423,16 +416,6 @@ impl Arbitrated {
             reason: None,
             question: None,
             overruled: None,
-        }
-    }
-}
-
-impl Escalated {
-    pub fn new(repo: &str, number: u64, rounds: u32) -> Self {
-        Escalated {
-            repo: Some(repo.to_string()),
-            number,
-            rounds,
         }
     }
 }

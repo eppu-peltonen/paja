@@ -23,6 +23,13 @@ adds to it; in the sandbox the hook does not run, and the sandbox and auto mode 
   are read from `main`, never from the branch under review, so a change can't edit the checks that judge it.
 - **Review before landing.** A reviewer that didn't write the change must approve it, and CI must be green (high-risk
   changes need two reviewers).
+- **You approve changes to the safety boundary.** A change that touches a path `.paja/boundary` on the default branch
+  lists (in Paja: the hook, the sandbox, how agents start, `.paja/checks`, `.paja/commands`, `.paja/high-risk`,
+  `.paja/boundary` and `.github/`) doesn't land on its reviewers' approval alone. With CI green and before the merge,
+  the run asks you (reason `boundary`, never the arbiter), naming the files, the commit and the pull request. Read the
+  pull request, then `paja work answer N approve` lands that commit on the next run, as long as nothing was added to
+  the branch since; any other answer sends it back to the builder with your words. Every boundary path must be high
+  risk too, which `paja run --check` checks.
 
 **Without a sandbox, code an agent writes runs as you when the checks run.** The hook is a guardrail, not a sandbox.
 Tests and build scripts on the branch run as your user, with your files and your sign-ins (for example credential files

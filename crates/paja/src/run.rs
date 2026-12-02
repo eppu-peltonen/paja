@@ -6,7 +6,7 @@ mod events;
 mod finding;
 mod verdict;
 pub use events::{
-    Approval, Arbitrated, Changed, Checked, Counts, Escalated, FollowUp, Landed, Next, Prior,
+    Approval, Arbitrated, Changed, Checked, Counts, Escalated, FollowUp, Held, Landed, Next, Prior,
     Pushed, Reviewed, Round, RunEvent, Started, Step, StepDiscarded, StepOn, StepStarted,
     TamperChecked, Tampered, Turn,
 };

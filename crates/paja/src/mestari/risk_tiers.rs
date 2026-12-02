@@ -1,6 +1,7 @@
 //! Every source file is placed in a risk tier on purpose: in `.paja/high-risk`, or in the list
 //! here of the files reviewed at standard risk. High risk itself, so the list can't grow at
-//! standard risk.
+//! standard risk. Every safety boundary entry (`.paja/boundary`) names a path that exists and is
+//! high risk.
 
 #[test]
 fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
@@ -112,6 +113,33 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         assert!(
             src.join(name).is_file(),
             "{name} is listed as standard risk but is gone"
+        );
+    }
+}
+
+#[test]
+fn every_boundary_entry_exists_and_is_high_risk() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let high_risk = super::lines(&read(super::HIGH_RISK_FILE));
+    let boundary = super::boundary_list(Some(&read(super::BOUNDARY_FILE)));
+    assert!(
+        !boundary.is_empty(),
+        "{} lists nothing",
+        super::BOUNDARY_FILE
+    );
+    for entry in &boundary {
+        // A renamed or removed file would leave the boundary silently open.
+        assert!(
+            root.join(entry).exists(),
+            "{entry} is in {} but doesn't exist; name it as it is now",
+            super::BOUNDARY_FILE
+        );
+        assert!(
+            super::is_high_risk(entry, &high_risk),
+            "{entry} is in {} but not in {}; every boundary path is high risk",
+            super::BOUNDARY_FILE,
+            super::HIGH_RISK_FILE
         );
     }
 }

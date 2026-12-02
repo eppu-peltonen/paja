@@ -58,8 +58,13 @@ pub(in crate::mestari) enum CatchUp {
 pub(in crate::mestari) enum Checks {
     /// They passed on the round's commit, or already had. `risky`: the change touches a
     /// high-risk path. `rewritten`: the fix after a review merged or rewrote history, so it
-    /// isn't a plain diff on what was reviewed.
-    Passed { risky: bool, rewritten: bool },
+    /// isn't a plain diff on what was reviewed. `boundary`: the safety boundary paths it
+    /// touches ([`super::boundary_touched`]).
+    Passed {
+        risky: bool,
+        rewritten: bool,
+        boundary: Vec<String>,
+    },
     /// The commit hides files with index flags; what to tell the builder.
     Hidden(String),
     /// The checks or the structure check failed (the round's verdict says which), with the
@@ -105,6 +110,10 @@ pub(in crate::mestari) enum Then {
     Run(Phase),
     /// Land the change, after recording the round as the review ended it when it did.
     Land(Option<RoundEnd>),
+    /// As [`Then::Land`] up to the merge, then ask the person instead of merging: the approved
+    /// change touches the safety boundary ([`super::RunState::boundary`] names the paths), so
+    /// only the person's approval lands it. The arbiter is never asked.
+    Hold(Option<RoundEnd>),
     /// Back to the builder: the next round starts from the run's state.
     Back(Back),
     /// Ask the arbiter, then the person.

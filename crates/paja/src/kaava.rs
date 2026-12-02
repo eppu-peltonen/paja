@@ -13,10 +13,11 @@ use crate::home::Home;
 
 /// The files that make up the harness, the ones `paja run` reads from the default branch, in
 /// the order Paja Desk shows them.
-pub const FILES: [&str; 11] = [
+pub const FILES: [&str; 12] = [
     "CLAUDE.md",
     crate::mestari::CHECKS_FILE,
     crate::mestari::HIGH_RISK_FILE,
+    crate::mestari::BOUNDARY_FILE,
     crate::structure::STRUCTURE_FILE,
     crate::mestari::MODELS_FILE,
     crate::hook::COMMANDS_FILE,
@@ -41,6 +42,9 @@ pub struct Kaava {
     /// person's `session-limit` and `weekly-limit` settings, else the `window` lines of
     /// `.paja/models` on the default branch, else 90 and 95.
     pub limits: Limits,
+    /// The safety boundary: the path prefixes `.paja/boundary` lists, whose changes land only
+    /// once the person approves them. Empty when the file is missing or lists none.
+    pub boundary: Vec<String>,
 }
 
 /// The shares of the usage windows after which no new build starts.
@@ -125,6 +129,7 @@ fn summary_with(
     let mut files = Vec::new();
     let mut roles = Vec::new();
     let mut models_text = None;
+    let mut boundary = Vec::new();
     for path in FILES {
         let text = match &tip {
             Some((commit, branch)) => ahjo::show_at(ok.path(), commit, path)
@@ -136,6 +141,9 @@ fn summary_with(
             roles = text.as_deref().map(models_roles).unwrap_or_default();
             count = roles.len();
             models_text = text.clone();
+        }
+        if path == crate::mestari::BOUNDARY_FILE {
+            boundary = crate::mestari::boundary_list(text.as_deref());
         }
         files.push(KaavaFile {
             path: path.to_string(),
@@ -173,6 +181,7 @@ fn summary_with(
         files,
         roles,
         limits,
+        boundary,
     })
 }
 
@@ -256,6 +265,12 @@ pub fn describe(kaava: &Kaava) -> String {
             })
             .collect();
         line.push_str(&format!("\n  roles: {}", roles.join(", ")));
+    }
+    if !kaava.boundary.is_empty() {
+        line.push_str(&format!(
+            "\n  the person approves changes to: {}",
+            kaava.boundary.join(", ")
+        ));
     }
     line
 }

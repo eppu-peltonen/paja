@@ -242,12 +242,16 @@ pub(super) enum Landing {
     },
     /// CI failed on the pull request: what the builder needs to fix it in another round.
     Retry(String),
+    /// Held at the safety boundary: CI passed on this pull request, and only the person's
+    /// approval merges it.
+    Held(String),
 }
 
 /// Push `judged` as the environment's branch and land it through `forge`. `judged` is the commit
 /// Vasara's checks and the reviewers saw, or that commit with the latest default branch merged
 /// in, which the checks saw again; not whatever the branch points at now, since code run in the
-/// worktree could have moved it. The caller holds the repository's turn to land.
+/// worktree could have moved it. The caller holds the repository's turn to land. A change `held`
+/// at the safety boundary stops before the merge, with its pull request open and CI passed.
 pub(super) fn land(
     scene: &Scene,
     forge: &dyn Forge,
@@ -255,6 +259,7 @@ pub(super) fn land(
     judged: &str,
     config: &Config,
     unsettled: &[String],
+    held: bool,
 ) -> Result<Landing> {
     let (home, repo, env, item) = (scene.home, scene.repo, scene.env, scene.item);
     let method = match merge_method(&config.target, &item.repo) {
@@ -279,6 +284,9 @@ pub(super) fn land(
         ControlFlow::Continue(pr) => pr,
         ControlFlow::Break(landing) => return Ok(landing),
     };
+    if held {
+        return Ok(Landing::Held(pr));
+    }
     // Free the worktree first: gh deletes the local branch too, which git refuses while a
     // worktree has it checked out.
     ahjo::remove(home, &env.name, true)?;
@@ -626,6 +634,7 @@ pub(super) fn escalated(
         number: item.number,
         question: question.to_string(),
         rounds,
+        reason: None,
     })
 }
 
@@ -652,6 +661,19 @@ pub(super) fn escalate(
     brief: Option<&jono::Brief>,
     rounds: u32,
 ) -> Result<Option<anyhow::Error>> {
+    let event = Escalated::new(&item.repo, item.number, rounds);
+    escalate_as(home, repo, item, question, brief, event)
+}
+
+/// [`escalate`], recording `event` as the escalation.
+pub(super) fn escalate_as(
+    home: &Home,
+    repo: &Path,
+    item: &WorkItem,
+    question: &str,
+    brief: Option<&jono::Brief>,
+    event: Escalated,
+) -> Result<Option<anyhow::Error>> {
     // Park the item first, so it never stays active if the comment fails.
     jono::set_status_with(
         home,
@@ -661,7 +683,7 @@ pub(super) fn escalate(
         Some(question),
         brief,
     )?;
-    RunEvent::Escalated(Escalated::new(&item.repo, item.number, rounds)).record(home)?;
+    RunEvent::Escalated(event).record(home)?;
     // The item is parked either way; a failed comment must not escalate it a second time.
     // The caller reports it, cleaned for the terminal.
     let asked = comment(home, repo, item, question).err();
@@ -822,122 +844,4 @@ fn long(limit: std::time::Duration) -> String {
 mod on_the_fake;
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    #[test]
-    fn a_push_expects_what_origin_has_only_when_nothing_of_anyone_else_s_is_lost() {
-        let r = "refs/heads/paja/w";
-        let choose = super::choose_lease;
-        assert_eq!(
-            choose(r, None, false, None).unwrap(),
-            format!("--force-with-lease={r}:")
-        );
-        let expect = format!("--force-with-lease={r}:abc");
-        assert_eq!(choose(r, Some("abc"), true, None).unwrap(), expect);
-        assert_eq!(choose(r, Some("abc"), false, Some("abc")).unwrap(), expect);
-        assert!(choose(r, Some("abc"), false, Some("def")).is_none());
-        assert!(choose(r, Some("abc"), false, None).is_none());
-    }
-
-    #[test]
-    fn the_turn_to_land_goes_to_the_run_that_waited_longest() {
-        use super::*;
-        let ev = |seq: u64, kind: &str, number: u64| crate::events::Event {
-            seq,
-            kind: kind.to_string(),
-            data: json!({ "repo": "o/r", "number": number }),
-            v: 1,
-            ts_ms: 0,
-        };
-        let events = vec![
-            ev(1, EV_STARTED, 5),
-            ev(2, EV_STARTED, 6),
-            ev(3, EV_STARTED, 7),
-            ev(4, EV_MERGING, 6),
-            ev(5, EV_MERGING, 7),
-            ev(6, EV_MERGING, 5),
-            // Another repository's waiter never counts.
-            crate::events::Event {
-                seq: 7,
-                kind: EV_MERGING.to_string(),
-                data: json!({ "repo": "o/other", "number": 8 }),
-                v: 1,
-                ts_ms: 0,
-            },
-        ];
-        let all = |_: u64| true;
-        // #6 waited first, so it goes first; #7 and #5 wait behind it, in that order.
-        assert!(waiting_ahead(&events, "o/r", 6, Some(4), all).is_empty());
-        assert_eq!(waiting_ahead(&events, "o/r", 7, Some(5), all), [6]);
-        assert_eq!(waiting_ahead(&events, "o/r", 5, Some(6), all), [6, 7]);
-        // A run that hasn't waited yet queues behind every waiter.
-        assert_eq!(waiting_ahead(&events, "o/r", 9, None, all), [5, 6, 7]);
-        // A waiter whose run is gone holds no one up.
-        assert!(waiting_ahead(&events, "o/r", 7, Some(5), |n| n != 6).is_empty());
-        // Nor does one whose item moved on: a round, a landing or a new run since it waited.
-        for kind in [EV_LANDING, EV_ROUND, EV_LANDED, EV_STARTED] {
-            let mut moved = events.clone();
-            moved.push(ev(8, kind, 6));
-            assert!(
-                waiting_ahead(&moved, "o/r", 7, Some(5), all).is_empty(),
-                "{kind}"
-            );
-        }
-        // A log written before the rename says `pool.merging` and `pool.landing`: read the same.
-        let renamed = |events: &[crate::events::Event]| -> Vec<crate::events::Event> {
-            events
-                .iter()
-                .cloned()
-                .map(|mut e| {
-                    e.kind = match e.kind.as_str() {
-                        EV_MERGING => OLD_MERGING.to_string(),
-                        EV_LANDING => OLD_LANDING.to_string(),
-                        _ => e.kind,
-                    };
-                    e
-                })
-                .collect()
-        };
-        let old = renamed(&events);
-        assert_eq!(waiting_ahead(&old, "o/r", 5, Some(6), all), [6, 7]);
-        let mut took_turn = events.clone();
-        took_turn.push(ev(8, EV_LANDING, 6));
-        assert_eq!(
-            waiting_ahead(&renamed(&took_turn), "o/r", 5, Some(6), all),
-            [7]
-        );
-        // A log upgraded midway: #6 began to wait before the rename, #7 and #5 after.
-        let mut mixed = events.clone();
-        mixed[3].kind = OLD_MERGING.to_string();
-        assert_eq!(waiting_ahead(&mixed, "o/r", 5, Some(6), all), [6, 7]);
-        assert_eq!(waiting_ahead(&mixed, "o/r", 7, Some(5), all), [6]);
-        // #6 then takes the turn under the new name, and waits no more.
-        mixed.push(ev(8, EV_LANDING, 6));
-        assert_eq!(waiting_ahead(&mixed, "o/r", 5, Some(6), all), [7]);
-    }
-
-    #[test]
-    fn the_timeout_question_shows_the_checks_in_a_fence_it_cannot_end() {
-        let question = super::still_going(
-            "https://example.com/pull/1",
-            std::time::Duration::from_secs(60),
-            1,
-            "odd ``` name\tpending\t0",
-        )
-        .to_string();
-        assert!(question.contains("after 1 minute,") && question.contains("(it is now 1 minute)"));
-        assert!(
-            question.ends_with("\n````\nodd ``` name\tpending\t0\n````"),
-            "{question}"
-        );
-        let quiet = super::still_going(
-            "https://example.com/pull/1",
-            std::time::Duration::from_secs(1),
-            1,
-            "",
-        );
-        assert!(!quiet.to_string().contains("The checks when"), "{quiet}");
-        assert!(quiet.to_string().contains("after 1 second,"), "{quiet}");
-    }
-}
+mod tests;
