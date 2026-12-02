@@ -283,8 +283,8 @@ escalated one's.
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
-(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
-escalation), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
+(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing and
+escalation; `land/ci.rs`, the wait for CI), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
@@ -795,8 +795,10 @@ turn to land through it: CI still going at the limit always escalates, with the 
 `stop now` ends the wait like any other step. A red CI goes back to the builder as another round, like a failed check,
 with the failing checks and the end of the first failed job's log (`gh run view --job <id> --log-failed`); the pull
 request stays open and the next round pushes to it. So do checks that never start because the default branch moved on
-meanwhile (GitHub runs none on a conflicting pull request): the next round merges it in. Any other CI error (a `gh` or
-network failure, workflows that never report) escalates, since another round can't fix it. The merge is a squash when
+meanwhile (GitHub runs none on a conflicting pull request), looked for every five minutes without checks and when the
+wait ends: the next round merges it in. Otherwise checks get up to 30 minutes to appear, since GitHub is sometimes that
+slow to start a workflow; none by then escalates, saying the change needs nothing and an answer lands it once they have
+run. Any other CI error (a `gh` or network failure) escalates, as another round can't fix it. The merge is a squash when
 the repository allows it, otherwise a rebase, otherwise a merge commit; a repository that allows none escalates with the
 setting to change. When `gh pr merge` fails, Mestari asks `gh repo view` why rather than reading the error's wording: an
 account below write access, or the chosen method now off (an answer is enough when another is still on), escalates
