@@ -48,6 +48,15 @@ flowchart TB
 The event log is the only store. It is append-only JSON lines in `$PAJA_HOME/events.jsonl`; every part derives its
 current state by replaying it, and every write holds the home lock. See `crates/paja/src/events.rs`.
 
+An event is a kind and a JSON payload, and the log knows nothing of what is in a payload. The part that writes a
+family of events owns its types: one per kind, exactly its payload, with one function that reads an event into the
+typed value and one that turns the value into the kind and payload to record. Payloads are read only through those
+types, never by key, so a reader and a writer can't disagree on a shape. A field older releases didn't write is
+optional or has a default, a field the type doesn't know is ignored, and a payload that can't be read is skipped,
+never an error that stops a replay. The pool's events (`pool.*`, in `crates/paja/src/mestari/pool_events.rs`) are
+typed so; the other families still read their payloads by key, and each moves to types of its own in the module
+that owns it.
+
 A write cut off by a crash leaves bytes after the last newline. Those were never acknowledged, so the next append
 cuts them off and keeps them in `events.jsonl.torn`; a bad line that ends in a newline is an error, never repaired.
 

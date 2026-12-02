@@ -37,6 +37,11 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/follow_ups.rs",
         "mestari/live.rs",
         "mestari/pool.rs",
+        // The `pool.*` events' types, read and written as `pool.rs` and `plan.rs` did by key; the
+        // log's own format is `events.rs`'s. With their tests.
+        "mestari/pool_events.rs",
+        "mestari/pool_events/tests.rs",
+        "mestari/pool/replay_tests.rs",
         "mestari/progress.rs",
         "mestari/ready.rs",
         "mestari/ready/vasara.rs",
