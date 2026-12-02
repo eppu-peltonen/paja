@@ -196,8 +196,10 @@ fails with that error and records nothing, so the next sync asks again. The same
 landed item the log still has open whose issue the sync lists: its pull request closed the issue, and a person reopened
 it before any sync saw it closed. If its events show a reopen since a minute before the landing (the close comes with
 the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
-again; otherwise it stays landed until a sync sees the issue close. A line Jono can't read is an error naming the
-line.
+again; otherwise it stays landed until a sync sees the issue close. `.paja/queue`'s other rule is `survey = off`
+(`weekly` is the default), which stops an idle `paja run --every` pass or pool from surveying the codebase once a week
+(see `paja survey` below). Each setting takes one line; a line Jono can't read is an error naming the line and the
+fix. `QueueRules` (`jono/rules.rs`) owns the file.
 
 An issue declares what it needs first with a line in its body that starts with `Depends on` or `Blocked by`, followed by
 issue numbers (`Depends on #12, #14`), after optional quote, list or number markers. Lines in fenced code blocks don't
@@ -259,7 +261,12 @@ the drafted-spec format (a first piece for one pull request, behaviour unchanged
 list, "nothing worth doing", is a good answer. Nothing is filed: the person files the specs they want with `paja work
 file`, which is their approval. Each survey is recorded as `survey.ran` (`{repo, base, findings: [{rule, title,
 paths}], model, steps}`, or `failed` with what a survey without an answer spent), and Posti sends one `surveyed`
-notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec.
+notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec. An idle
+`paja run --every` pass or pool surveys on its own (`mestari/survey/due.rs`, through `mestari::idle_work`, which runs
+the daily triage first when it is due): when the last `survey.ran` or `survey.failed` (`{repo, error}`, recorded when
+such a survey fails) is a week old, at least ten `run.landed` events of the repository came after it, no usage hold is
+in force and `.paja/queue` doesn't say `survey = off`, asked again under the survey's lock; a survey already running is
+skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed one's error line.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see

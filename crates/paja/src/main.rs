@@ -840,14 +840,10 @@ fn run(cli: &Cli) -> Result<()> {
                 if paja::platform::interrupts() > 0 {
                     break;
                 }
-                // An idle queue is the time for the daily triage of the follow-up issues.
+                // An idle queue is the time for the daily triage, else the weekly survey.
                 if idle {
-                    match mestari::triage_if_due(&home, repo) {
-                        Ok(Some(report)) => emit(
-                            cli,
-                            json!({ "outcome": "triage", "triage": report }),
-                            || paja::describe::triage(&report),
-                        ),
+                    match mestari::idle_work(&home, repo).map_err(|failed| failed.error) {
+                        Ok(Some(done)) => emit(cli, done.to_json(), || paja::describe::idle(&done)),
                         Ok(None) => {}
                         Err(err) if mestari::is_fatal(&err) => {
                             paja::posti::stopped(&home, repo);
