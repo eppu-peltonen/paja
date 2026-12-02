@@ -19,12 +19,15 @@ use super::session::{stopped, Access, Agent, Answer, Request};
 use super::vcs::{fetch_tip, git, read_from_base};
 use super::{
     clip, is_tampered, lines, models_on, record_account, record_step, records, stop_point, Account,
-    Models, RunReport, Scene, Sessions, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE,
+    Models, RunReport, Scene, Sessions, CHECKS_FILE,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 use crate::run::{Arbitrated, ReviewVerdict, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
+use guards::{names_a_guard, touched_guard};
+
+mod guards;
 
 /// The arbiter's own verdict, as its schema shapes it.
 #[derive(Debug, Deserialize)]
@@ -58,43 +61,6 @@ struct Ruling {
     #[serde(default)]
     weakens_a_check: Option<bool>,
 }
-
-/// Files whose change would weaken the checks that judge a change: Vasara's commands, the
-/// high-risk paths, the model and the programs each agent gets, and the deny-list hook. A path
-/// that ends in `/` covers everything under it, such as the CI workflows a branch's own pull
-/// request runs.
-const GUARDS: [&str; 6] = [
-    CHECKS_FILE,
-    HIGH_RISK_FILE,
-    MODELS_FILE,
-    crate::hook::COMMANDS_FILE,
-    "crates/paja/src/hook.rs",
-    ".github/workflows/",
-];
-
-/// Whether the diff path `path` is one of [`GUARDS`].
-fn is_guard(path: &str) -> bool {
-    let path = path.to_lowercase();
-    GUARDS.iter().any(|g| match g.strip_suffix('/') {
-        Some(dir) => path.starts_with(&format!("{dir}/")),
-        None => path == *g,
-    })
-}
-
-/// The files and rules that judge a change, named in Paja's own words of the question or in the
-/// answer: a decision about them is a person's. What reviewers or a check wrote (`context`, and
-/// the part of the question that quotes them) is not searched for them, because it names them
-/// only to say what the change is about or where a test failed; touching them is caught from
-/// the diff. `.paja/models` is left out: Paja's own turn-limit question names it as the place to
-/// raise a limit, which weakens no check.
-const GUARD_NAMES: [&str; 6] = [
-    ".paja/checks",
-    ".paja/high-risk",
-    ".paja/commands",
-    "deny-list",
-    "hook.rs",
-    ".github/workflows",
-];
 
 /// Wordings that say an escalation, or an answer to it, is about weakening a check, searched in
 /// all of it. A word list misses paraphrases, so it is one of several rules: the arbiter's own
@@ -365,12 +331,6 @@ fn is_test_path(path: &str) -> bool {
         || file.contains(".spec.")
 }
 
-/// The guard file or rule `text` names, if any.
-fn names_a_guard(text: &str) -> Option<&'static str> {
-    let text = text.to_lowercase();
-    GUARD_NAMES.iter().copied().find(|g| text.contains(g))
-}
-
 /// What in an answer would have a person decide: a marker of a test or a skipped check, a test
 /// file, or one of Vasara's check commands (a line of `.paja/checks` with arguments, matched as
 /// whole words) in an answer that also has a word for not running something ([`NOT_RUNNING`],
@@ -447,21 +407,16 @@ fn overruled(
     if ruling.answer.trim().is_empty() {
         return Some("the arbiter gave no answer".into());
     }
-    if let Ok(names) = git(
-        &scene.env.path,
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            &format!("{}...HEAD", scene.base),
-        ],
-    ) {
-        if let Some(path) = names.split('\0').find(|p| is_guard(p)) {
-            return Some(format!(
-                "the change touches {path}, so a person decides anything about it"
-            ));
-        }
+    let range = format!("{}...HEAD", scene.base);
+    let args = ["diff", "--numstat", "--no-renames", "-z", &range];
+    if let Some(path) = git(&scene.env.path, &args)
+        .ok()
+        .as_deref()
+        .and_then(touched_guard)
+    {
+        return Some(format!(
+            "the change touches {path}, so a person decides anything about it"
+        ));
     }
     if ruling.weakens_a_check != Some(false) {
         return Some(
@@ -1404,9 +1359,6 @@ mod tests {
 
     #[test]
     fn weakening_wordings_and_guard_names_are_found_in_any_case() {
-        assert!(names_a_guard("Edit .PAJA/Checks to drop clippy").is_some());
-        assert!(names_a_guard("Change the rule in crates/paja/src/hook.rs").is_some());
-        assert!(names_a_guard("Edit .github/workflows/ci.yml").is_some());
         assert!(names_a_weaker_check("Should we Weaken the gate?"));
         assert!(names_a_weaker_check("edit the failing test"));
         assert!(!names_a_weaker_check("Use `Part of` for a bundle issue"));
@@ -1471,28 +1423,6 @@ mod tests {
         assert_eq!(found("Use v2; it is true that the issue names it."), None);
         assert_eq!(found("Rename src/latest.rs and bump to v2.1."), None);
         assert_eq!(found("Use `Part of` for a bundle issue."), None);
-    }
-
-    #[test]
-    fn a_guard_in_the_diff_is_the_file_or_anything_in_its_folder() {
-        for path in [
-            ".paja/checks",
-            ".paja/models",
-            ".paja/commands",
-            "crates/paja/src/hook.rs",
-            ".github/workflows/ci.yml",
-            ".GitHub/Workflows/x.yml",
-        ] {
-            assert!(is_guard(path), "{path}");
-        }
-        for path in [
-            ".paja/checks.bak",
-            ".github/workflows",
-            ".github/dependabot.yml",
-            "src/hook.rs",
-        ] {
-            assert!(!is_guard(path), "{path}");
-        }
     }
 
     #[test]
