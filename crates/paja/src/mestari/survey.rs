@@ -17,10 +17,8 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::review::DESIGN_FLOOR;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
-use super::{
-    fetch_tip, git, is_tampered, models_on, read_from_base, record, repo_settings, Models,
-    StepUsage,
-};
+use super::vcs::{fetch_tip, git, read_from_base};
+use super::{is_tampered, models_on, record, repo_settings, Models, StepUsage};
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono;
