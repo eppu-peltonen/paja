@@ -26,7 +26,7 @@ use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 use crate::run::{Arbitrated, ReviewVerdict, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
-use guards::{names_a_guard, touched_guard};
+use guards::{names_a_guard, touched_guard, NUMSTAT};
 
 mod guards;
 
@@ -409,7 +409,7 @@ fn overruled(
         return Some("the arbiter gave no answer".into());
     }
     let range = format!("{}...HEAD", scene.base);
-    let args = ["diff", "--numstat", "--no-renames", "-z", &range];
+    let args = [NUMSTAT.as_slice(), &[range.as_str()]].concat();
     // Without the diff, no guard can be ruled out.
     let stat = match git(&scene.env.path, &args) {
         Ok(stat) => stat,

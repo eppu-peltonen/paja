@@ -10223,6 +10223,11 @@ fn the_arbiter_is_overruled_when_the_change_touches_a_guard_file() {
 fn the_arbiter_may_answer_when_a_change_only_adds_high_risk_paths() {
     for (edit, stands) in [
         ("printf 'src/new/\\n' >> .paja/high-risk", true),
+        // The same addition, with every line end turned to CRLF as a Windows checkout may.
+        (
+            "printf 'feature.txt\\r\\nsrc/new/\\r\\n' > .paja/high-risk",
+            true,
+        ),
         ("printf 'other.txt\\n' > .paja/high-risk", false),
     ] {
         let f = Factory::new("test -f feature.txt\n", "escalate");

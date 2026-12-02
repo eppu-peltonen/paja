@@ -25,8 +25,18 @@ fn is_guard(path: &str) -> bool {
     })
 }
 
+/// The `git diff` arguments, before the range, whose output [`touched_guard`] reads. Line ends
+/// don't count: a Windows checkout may commit a guard back with CRLF ones, which changes no line.
+pub(super) const NUMSTAT: [&str; 5] = [
+    "diff",
+    "--numstat",
+    "--no-renames",
+    "--ignore-cr-at-eol",
+    "-z",
+];
+
 /// The guard a change edits so that a person must decide anything about it, from the change's
-/// `git diff --numstat -z` against the default branch: any change to a guard, except lines only
+/// [`NUMSTAT`] diff against the default branch: any change to a guard, except lines only
 /// added to `.paja/high-risk`. Its lines are path prefixes, so a line added there only makes
 /// more of the code need two reviewers, which weakens no check; a removed or changed line can.
 pub(super) fn touched_guard(numstat: &str) -> Option<&str> {
