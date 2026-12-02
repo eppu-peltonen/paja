@@ -230,7 +230,13 @@ pub struct Round {
     pub number: u64,
     #[serde(default)]
     pub round: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Any word reads (an unknown one as [`RoundVerdict::Other`]); a payload with no verdict, or
+    /// a verdict that isn't a string, reads as None, so the round's steps still count.
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub verdict: Option<RoundVerdict>,
     #[serde(default)]
     pub detail: String,
@@ -394,6 +400,41 @@ pub struct Arbitrated {
         skip_serializing_if = "Option::is_none"
     )]
     pub overruled: Option<Option<String>>,
+}
+
+impl Arbitrated {
+    /// A ruling of the arbiter that escalates, with nothing said yet: set the `question`, or the
+    /// `answer` and `reason`, and `overruled`, as the ruling was.
+    pub fn new(
+        repo: &str,
+        number: u64,
+        round: u32,
+        model: Option<String>,
+        used: StepUsage,
+    ) -> Self {
+        Arbitrated {
+            repo: Some(repo.to_string()),
+            number,
+            round,
+            verdict: RulingVerdict::Escalate,
+            model,
+            steps: vec![used],
+            answer: None,
+            reason: None,
+            question: None,
+            overruled: None,
+        }
+    }
+}
+
+impl Escalated {
+    pub fn new(repo: &str, number: u64, rounds: u32) -> Self {
+        Escalated {
+            repo: Some(repo.to_string()),
+            number,
+            rounds,
+        }
+    }
 }
 
 /// A review finding the change landed without: `{repo, number, finding, issue, error}`. No

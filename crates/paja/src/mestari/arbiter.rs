@@ -810,7 +810,6 @@ fn arbiter_account(
 /// would be asked, and `quoted` the part of it that reviewers or a check wrote (their summaries
 /// or the last feedback), searched as `context` is; `context` is what led to it (the reviewers'
 /// verdicts, say).
-#[expect(clippy::too_many_lines, reason = "split: arbiter, overrule, ask")]
 pub(super) fn settle(
     scene: &Scene,
     question: &str,
@@ -838,18 +837,9 @@ pub(super) fn settle(
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
     };
-    let base = Arbitrated {
-        repo: Some(item.repo.clone()),
-        number: item.number,
-        round,
-        verdict: RulingVerdict::Escalate,
-        model: models.chosen("arbiter").map(|m| m.model.clone()),
-        steps: vec![used],
-        answer: None,
-        reason: None,
-        question: None,
-        overruled: None,
-    };
+    let model = models.chosen("arbiter").map(|m| m.model.clone());
+    let base = Arbitrated::new(&item.repo, item.number, round, model, used);
+
     let event = |e: Arbitrated| RunEvent::Arbitrated(e).record(home).map(drop);
     let account = |ruling: Option<&Ruling>, asked: Option<&str>, overruled: Option<&str>| {
         let text = arbiter_account(ruling, &said, asked, overruled);
@@ -872,12 +862,10 @@ pub(super) fn settle(
     if ruling.verdict.answers() && refusal.is_none() {
         let answer = ruling.answer.trim().to_string();
         account(Some(&ruling), None, None)?;
-        let (answer_to, reason) = (Some(answer.clone()), Some(clip(&ruling.reason)));
-        let verdict = RulingVerdict::Answer;
         event(Arbitrated {
-            verdict,
-            answer: answer_to,
-            reason,
+            verdict: RulingVerdict::Answer,
+            answer: Some(answer.clone()),
+            reason: Some(clip(&ruling.reason)),
             ..base
         })?;
         jono::answer_by_arbiter(home, &item.repo, item.number, question, &answer)?;
@@ -920,10 +908,9 @@ pub(super) fn settle(
         }
     };
     account(Some(&ruling), Some(&asked), refusal.as_deref())?;
-    let (said_q, overruled) = (Some(clip(&asked)), Some(refusal.clone()));
     event(Arbitrated {
-        question: said_q,
-        overruled,
+        question: Some(clip(&asked)),
+        overruled: Some(refusal.clone()),
         ..base
     })?;
     let brief = brief(

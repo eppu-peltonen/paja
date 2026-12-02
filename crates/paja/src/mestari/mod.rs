@@ -45,6 +45,8 @@ mod resume;
 mod review;
 #[cfg(test)]
 mod risk_tiers;
+#[cfg(test)]
+mod run_replay_tests;
 mod session;
 mod spec;
 mod survey;
@@ -1130,13 +1132,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 &mut run.steps,
                 printed_result(&err),
             )?;
-            let (repo_name, number) = (Some(item.repo.clone()), item.number);
-            RunEvent::Escalated(Escalated {
-                repo: repo_name,
-                number,
-                rounds,
-            })
-            .record(home)?;
+            RunEvent::Escalated(Escalated::new(&item.repo, item.number, rounds)).record(home)?;
             if is_tampered(&err) {
                 // gh would run git in the repository to find it, and removing the environment
                 // runs git too; stop instead, loop included, and let the error tell the person.
@@ -1933,11 +1929,10 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
     // What the change touches, which a pool compares with the files it admitted it for.
     let item = ctx.item;
     let paths_owned = paths.iter().map(|path| path.to_string()).collect();
-    let (repo, number, round) = (Some(item.repo.clone()), item.number, now.number);
     RunEvent::Changed(crate::run::Changed {
-        repo,
-        number,
-        round,
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round: now.number,
         paths: paths_owned,
     })
     .record(ctx.home)?;
@@ -2311,7 +2306,7 @@ fn usage_stopped(
     data.window_rejected = limit.nearly.is_some() && limit.nearly_rejected;
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
-    data.claude_result = Some(json!(limit.result));
+    data.claude_result = Some(limit.result.clone().unwrap_or(Value::Null));
     data.claude_error = Some(limit.error.as_deref().map(clip));
     RunEvent::Round(Box::new(data)).record(home)?;
     if again {
@@ -2669,12 +2664,11 @@ fn record_step(
 
 /// A `run.step` event, for [`record_step`] and for Vasara's checks.
 fn step_of(item: &WorkItem, round: u32, role: &str, on: StepOn) -> crate::run::Step {
-    let (repo, number, role) = (Some(item.repo.clone()), item.number, role.to_string());
     crate::run::Step {
-        repo,
-        number,
+        repo: Some(item.repo.clone()),
+        number: item.number,
         round,
-        role,
+        role: role.to_string(),
         on,
     }
 }
@@ -2682,14 +2676,12 @@ fn step_of(item: &WorkItem, round: u32, role: &str, on: StepOn) -> crate::run::S
 /// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
 /// reviews of the round are still out.
 fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, review: &Review) -> Result<()> {
-    let (repo, number) = (Some(scene.item.repo.clone()), scene.item.number);
-    let (reviewer, verdict) = (Some(reviewer), review.verdict.clone());
     let reviewed = crate::run::Reviewed {
-        repo,
-        number,
+        repo: Some(scene.item.repo.clone()),
+        number: scene.item.number,
         round,
-        reviewer,
-        verdict,
+        reviewer: Some(reviewer),
+        verdict: review.verdict.clone(),
     };
     RunEvent::Reviewed(reviewed).record(scene.home)?;
     Ok(())
@@ -2728,12 +2720,10 @@ fn note_discarded<T>(
 ) -> Result<T> {
     if let Err(err) = &result {
         if err.chain().any(|e| e.is::<HookNeverRan>()) {
-            let (repo, number, session_id) =
-                (Some(item.repo.clone()), item.number, session_id.into());
             let discarded = crate::run::StepDiscarded {
-                repo,
-                number,
-                session_id,
+                repo: Some(item.repo.clone()),
+                number: item.number,
+                session_id: session_id.into(),
             };
             let _ = RunEvent::StepDiscarded(discarded).record(home);
         }

@@ -331,11 +331,10 @@ fn push(home: &Home, item: &WorkItem, repo: &Path, env: &Env, judged: &str) -> R
     })?;
     // Recorded at once, before anything after the push can fail, so a later landing knows the
     // branch holds Paja's own commit.
-    let (repo, number, commit) = (Some(item.repo.clone()), item.number, judged.to_string());
     RunEvent::Pushed(crate::run::Pushed {
-        repo,
-        number,
-        commit,
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        commit: judged.to_string(),
     })
     .record(home)?;
     Ok(())
@@ -662,13 +661,7 @@ pub(super) fn escalate(
         Some(question),
         brief,
     )?;
-    let (repo_name, number) = (Some(item.repo.clone()), item.number);
-    RunEvent::Escalated(Escalated {
-        repo: repo_name,
-        number,
-        rounds,
-    })
-    .record(home)?;
+    RunEvent::Escalated(Escalated::new(&item.repo, item.number, rounds)).record(home)?;
     // The item is parked either way; a failed comment must not escalate it a second time.
     // The caller reports it, cleaned for the terminal.
     let asked = comment(home, repo, item, question).err();

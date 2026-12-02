@@ -45,7 +45,7 @@ forbid crates/paja/src/hook.rs crate::(gh|redact|comment|run|ahjo|forge|jono|set
 forbid crates/paja/src/gh.rs crate::(redact|comment|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- gh.rs is below that module; move what both need below both
 forbid crates/paja/src/redact*/** crate::(comment|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- redact.rs is below that module; move what both need below both
 forbid crates/paja/src/comment.rs crate::(run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- comment.rs is below that module; move what both need below both
-forbid crates/paja/src/run.rs crate::(ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- run.rs is below that module; move what both need below both
+forbid crates/paja/src/run*/** crate::(ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- run.rs is below that module; move what both need below both
 forbid crates/paja/src/ahjo.rs crate::(forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Ahjo is below that module; move what both need below both
 forbid crates/paja/src/forge*/** crate::(jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- forge.rs is below that module; move what both need below both
 forbid crates/paja/src/jono*/** crate::(settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Jono is below that module; move what both need below both

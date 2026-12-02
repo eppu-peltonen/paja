@@ -1,0 +1,291 @@
+//! A log holding every `run.*` kind in every shape a release has written, old names included,
+//! replayed through the readers that read them: `resume_point`, `live`, `pool::status` and
+//! `paja usage`. A change to how the payloads are read must change none of their output.
+
+use serde_json::{json, Value};
+
+use super::resume::resume_point;
+use crate::events::Event;
+use crate::jono::WorkItem;
+use crate::run::RunEvent;
+
+const REPO: &str = "o/a";
+const SESSION: &str = "11111111-2222-4333-8444-555555555555";
+
+fn event(seq: u64, kind: &str, data: Value) -> Event {
+    Event {
+        v: 1,
+        seq,
+        ts_ms: seq * 1000,
+        kind: kind.to_string(),
+        data,
+    }
+}
+
+fn item(number: u64) -> WorkItem {
+    serde_json::from_value(json!({
+        "repo": REPO, "number": number, "title": format!("item {number}"), "body": "",
+        "url": "u", "open": true, "status": "active",
+    }))
+    .unwrap()
+}
+
+fn step_usage(cost: f64) -> Value {
+    json!({"step": "build", "role": "build", "input_tokens": 10, "output_tokens": 5,
+           "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "cost_usd": cost,
+           "num_turns": 2, "duration_ms": 100, "session_id": SESSION})
+}
+
+/// The log of item 5 up to its landing and of item 6, which an older release wrote with no
+/// `repo`; each payload as the `json!` calls of the releases before typed events wrote it.
+fn fixture() -> Vec<Event> {
+    let k = |n: u64, extra: Value| {
+        let mut data = json!({"repo": REPO, "number": n});
+        data.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        data
+    };
+    let plain = "Off by one";
+    vec![
+        event(1, "work.imported", serde_json::to_value(item(5)).unwrap()),
+        event(2, "work.imported", serde_json::to_value(item(6)).unwrap()),
+        // Item 5: a run of an older release (no `backend`), then newer shapes.
+        event(
+            3,
+            "run.started",
+            k(5, json!({"env": "app-5", "base": "b1"})),
+        ),
+        event(
+            4,
+            "run.step",
+            k(
+                5,
+                json!({"round": 1, "role": "build", "model": null, "reviewer": null, "reviewers": null}),
+            ),
+        ),
+        event(
+            5,
+            "run.step_started",
+            k(
+                5,
+                json!({"round": 1, "role": "build", "session_id": SESSION, "branch": "paja/5", "resumed": false}),
+            ),
+        ),
+        event(
+            6,
+            "run.step",
+            k(
+                5,
+                json!({"round": 1, "role": "checks", "model": null, "reviewer": null, "reviewers": null, "outside_cone": ["x"], "outside_cone_more": 2}),
+            ),
+        ),
+        // Checks before `structure` and `landing` were recorded.
+        event(
+            7,
+            "run.checked",
+            k(
+                5,
+                json!({"round": 1, "commit": "c1", "base": "b1", "checks_passed": 2}),
+            ),
+        ),
+        event(
+            8,
+            "run.changed",
+            k(5, json!({"round": 1, "paths": ["src/a.rs"]})),
+        ),
+        event(
+            9,
+            "run.step",
+            k(
+                5,
+                json!({"round": 1, "role": "review", "model": "m", "reviewer": 1, "reviewers": 2}),
+            ),
+        ),
+        event(
+            10,
+            "run.reviewed",
+            k(5, json!({"round": 1, "reviewer": 1, "verdict": "changes"})),
+        ),
+        // A round with a `next` whose prior holds a plain-string finding, steps and a verdict a
+        // later release doesn't know.
+        event(
+            11,
+            "run.round",
+            k(
+                5,
+                json!({"round": 1, "verdict": "changes,land", "detail": "d", "steps": [step_usage(0.5)],
+            "next": {"feedback": "fix it", "prior": {"reviewed": "c1", "blockers": "1. fix", "follow_ups": [plain]}}}),
+            ),
+        ),
+        event(
+            12,
+            "run.step_started",
+            k(
+                5,
+                json!({"round": 2, "role": "fix", "session_id": "gone", "branch": "paja/5", "resumed": true}),
+            ),
+        ),
+        event(
+            13,
+            "run.step_discarded",
+            k(5, json!({"session_id": "gone"})),
+        ),
+        event(
+            14,
+            "run.checked",
+            k(
+                5,
+                json!({"round": 2, "commit": "c2", "base": "b1", "checks_passed": 2, "structure": {"over": 0, "inherited": 1}, "landing": false}),
+            ),
+        ),
+        // A hold without `window_hold`, before it was recorded: a usage limit with a reset time.
+        event(
+            15,
+            "run.round",
+            k(
+                5,
+                json!({"round": 2, "verdict": "usage_limit", "detail": "d", "steps": [],
+            "resets_at": 9_000_000, "claude_result": null, "claude_error": null}),
+            ),
+        ),
+        event(
+            16,
+            "run.round",
+            k(
+                5,
+                json!({"round": 2, "verdict": "land", "detail": "d", "steps": [step_usage(0.25)],
+            "noted": [plain],
+            "approved": {"reviewed": "c2", "commit": "c2", "reviewers": 1, "findings": [plain]}}),
+            ),
+        ),
+        event(17, "pool.merging", k(5, json!({"round": 2}))),
+        event(18, "pool.landing", k(5, json!({"round": 2}))),
+        event(19, "run.merging", k(5, json!({"round": 2}))),
+        event(20, "run.landing", k(5, json!({"round": 2}))),
+        event(21, "run.pushed", k(5, json!({"commit": "c2"}))),
+        event(
+            22,
+            "run.step",
+            k(5, json!({"round": 2, "role": "ci", "pr": "u/1"})),
+        ),
+        event(
+            23,
+            "run.arbitrated",
+            k(
+                5,
+                json!({"round": 2, "verdict": "escalate", "model": null, "steps": [step_usage(0.1)], "question": "q", "overruled": null}),
+            ),
+        ),
+        event(
+            24,
+            "run.follow_up",
+            k(
+                5,
+                json!({"finding": "f", "issue": null, "error": "not filed: outside the change"}),
+            ),
+        ),
+        event(25, "run.escalated", k(5, json!({"rounds": 2}))),
+        event(
+            26,
+            "run.tampered",
+            json!({"repo": "/r/.git", "work_repo": REPO, "number": 5, "error": "e"}),
+        ),
+        event(27, "run.tamper_checked", json!({"repo": "/r/.git"})),
+        event(
+            28,
+            "run.landed",
+            k(
+                5,
+                json!({"pr": "u/1", "rounds": 2, "merge_commit": null, "checks_passed": null}),
+            ),
+        ),
+        // Item 6, from before items carried a repository, and rounds an older Paja wrote with
+        // no `steps`, a verdict word of its own and no `next`.
+        event(
+            29,
+            "run.started",
+            json!({"number": 6, "env": "work-6", "base": "b1"}),
+        ),
+        event(
+            30,
+            "run.round",
+            json!({"number": 6, "round": 1, "verdict": "a_word_from_the_future", "detail": "d", "steps": [step_usage(1.0)]}),
+        ),
+        event(
+            31,
+            "run.round",
+            json!({"number": 6, "round": 2, "verdict": "error", "detail": "d"}),
+        ),
+    ]
+}
+
+#[test]
+fn every_kind_in_every_shape_reads_as_a_typed_event() {
+    let events = fixture();
+    let unread: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            e.kind.starts_with("run.")
+                || e.kind.starts_with("pool.m")
+                || e.kind.starts_with("pool.l")
+        })
+        .filter(|e| RunEvent::read(e).is_none())
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(unread, Vec::<u64>::new());
+    let kinds: std::collections::BTreeSet<&str> = events
+        .iter()
+        .filter(|e| RunEvent::read(e).is_some())
+        .map(|e| e.kind.as_str())
+        .collect();
+    // The 17 kinds, and the two legacy names of `run.merging` and `run.landing`.
+    assert_eq!(kinds.len(), 17 + 2);
+}
+
+#[test]
+fn resume_point_is_what_the_keys_gave() {
+    let events = fixture();
+    // Before the landing: round 2 was cut off after its checks, with the earlier round's prior.
+    let before = &events[..15];
+    let point = resume_point(before, REPO, 5);
+    assert_eq!(point.round, 2);
+    assert_eq!(point.feedback, "fix it");
+    assert_eq!(
+        point.prior.as_ref().map(|p| p.reviewed.as_str()),
+        Some("c1")
+    );
+    assert_eq!(point.prior.as_ref().map(|p| p.follow_ups.len()), Some(1));
+    assert_eq!(point.checked, Some(("c2".to_string(), "b1".to_string())));
+    assert!(point.approved.is_none());
+    // After the round the review approved.
+    let point = resume_point(&events[..17], REPO, 5);
+    assert_eq!(
+        point.approved.as_ref().map(|a| a.commit.as_str()),
+        Some("c2")
+    );
+    assert_eq!(point.noted.len(), 1);
+    // A landing starts it over.
+    assert_eq!(resume_point(&events, REPO, 5).round, 1);
+}
+
+#[test]
+fn live_pool_and_usage_are_what_the_keys_gave() {
+    let events = fixture();
+    let live = super::live::from_events(&events, &item(5), false, |_| None).unwrap();
+    assert_eq!(live.round, 2);
+    assert_eq!(live.pr.as_deref(), Some("u/1"));
+    assert_eq!(live.rounds.len(), 2);
+    let pool = super::pool::from_events(&events, REPO, false, &[item(5), item(6)], 100_000);
+    assert_eq!(pool.landed.len(), 1);
+    assert_eq!(pool.landed[0].number, 5);
+    assert_eq!(pool.landed[0].pr.as_deref(), Some("u/1"));
+    let titles = std::collections::BTreeMap::new();
+    let report = crate::usage::summarise(&events, REPO, &titles, None, None);
+    let spent: Vec<(u64, u64, u64)> = report
+        .items
+        .iter()
+        .map(|i| (i.number, i.spend.steps, i.spend.output_tokens))
+        .collect();
+    assert_eq!(spent, [(5, 3, 15), (6, 1, 5)]);
+}
