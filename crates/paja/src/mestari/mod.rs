@@ -2,7 +2,7 @@
 //! can build Paja: build in a fresh Ahjo environment, run Vasara's checks, have independent
 //! reviewer agents read the diff cold, then land it or loop back, and escalate when stuck.
 //!
-//! Every step is a fresh headless `claude -p` run. The checks and the high-risk paths are read
+//! Every step is a fresh agent session ([`session::Agent`]). The checks and the high-risk paths are read
 //! from the base commit on the default branch, never from the branch under review, so a change can't
 //! loosen the checks that judge it.
 
@@ -39,6 +39,7 @@ mod resume;
 mod review;
 #[cfg(test)]
 mod risk_tiers;
+mod session;
 mod spec;
 mod survey;
 mod triage;
@@ -53,16 +54,15 @@ pub use triage::{
 };
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
-use agent::{
-    claude, claude_result, git_identity, has_index_flags, hidden_by_flags, hook_settings,
-    in_sandbox, keep_streams, live_scope, live_step, not_retried, outside_the_cone, put_back,
-    start_sandbox, take_streams, tempfile_dir, turn_limit, usage_limit, without_credentials,
-    ClaudeFailed, GitGuard, HookNeverRan, Session, UsageLimit,
-};
 #[cfg(test)]
-use agent::{config_entries, reset_time};
+use agent::{claude_code::program_tools, config_entries, reset_time, usage_limit, ClaudeFailed};
+use agent::{
+    git_identity, has_index_flags, hidden_by_flags, hook_settings, in_sandbox, keep_streams,
+    live_scope, live_step, outside_the_cone, put_back, start_sandbox, take_streams, tempfile_dir,
+    without_credentials, ClaudeCode, GitGuard, HookNeverRan,
+};
 use arbiter::settle;
-use builder::{builder_account, builder_prompt, builder_question, show_answer};
+use builder::{account_of, builder_prompt, question_in, show_answer};
 use decide::{
     decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
     Reviewed, RoundEnd, RunState, Then,
@@ -74,6 +74,7 @@ use land::{comment, land, land_turn, parked_line, tell, Landing};
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
+use session::{printed_result, stopped, Access, Agent, Answer, Ended, Request, Start, UsageLimit};
 use usage::{recorded_totals, window_nearly_used, LiveStep};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
@@ -306,8 +307,9 @@ fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions> {
 }
 
 /// The run of an item, which each of its steps is given: the factory's home, the repository,
-/// the item's environment, the item, its models, how much of each session is published, and
-/// `base`, the default branch's commit the change is judged against. `base` moves during a run
+/// the item's environment, the item, its models, how much of each session is published, the
+/// agent its sessions run on, and `base`, the default branch's commit the change is judged
+/// against. `base` moves during a run
 /// (when the default branch is merged in), so a scene only borrows it: each phase makes its
 /// scene from the run's state (`ItemRun::scene`), and the borrow keeps a scene from outliving
 /// a move.
@@ -321,6 +323,7 @@ struct Scene<'a> {
     models: &'a Models,
     /// How much of each agent session is published (`.paja/open`).
     open: Sessions,
+    agent: &'a dyn Agent,
 }
 
 /// A step's own account: what its agent said of its work, and which step of the run it was.
@@ -622,21 +625,10 @@ impl Models {
         })
     }
 
-    /// The flags `claude -p` gets for a role. The model flags are left out when the file
-    /// doesn't name the role.
+    /// The arguments Claude Code's sessions of a role get (`agent::claude_code::model_args`).
+    #[cfg(test)]
     fn args(&self, role: &str) -> Vec<String> {
-        let mut args = vec!["--max-turns".to_string(), self.max_turns(role).to_string()];
-        let Some(chosen) = self.chosen(role) else {
-            return args;
-        };
-        args.extend(["--model".to_string(), chosen.model.clone()]);
-        if let Some(effort) = &chosen.effort {
-            args.extend(["--effort".to_string(), effort.clone()]);
-        }
-        if let Some(fallback) = self.fallback_for(role) {
-            args.extend(["--fallback-model".to_string(), fallback.to_string()]);
-        }
-        args
+        agent::claude_code::model_args(self, role)
     }
 
     /// The `--fallback-model` a role gets: none for a role without a line (it runs on the
@@ -1089,7 +1081,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 RoundVerdict::Error,
                 &error,
                 &mut run.steps,
-                claude_result(&err).map(|r| ("claude_result", kept_result(&r))),
+                printed_result(&err).map(|r| ("claude_result", kept_result(&r))),
             )?;
             record(
                 home,
@@ -1400,6 +1392,7 @@ struct ItemRun<'a> {
     gate: &'a Gate<'a>,
     to_build: &'a Allowed<'a>,
     to_review: &'a Allowed<'a>,
+    agent: &'a dyn Agent,
     /// The environment is the one an earlier run left, not made again from the default branch.
     kept: bool,
     /// The run goes on with an item an earlier run left active.
@@ -1417,6 +1410,7 @@ impl ItemRun<'_> {
             item: self.item,
             models: &self.config.models,
             open: self.config.open,
+            agent: self.agent,
         }
     }
 }
@@ -1498,6 +1492,7 @@ fn run_item(
         gate: &gate,
         to_build: &to_build,
         to_review: &to_review,
+        agent: &ClaudeCode::new(home),
         kept,
         resumed,
     };
@@ -1797,13 +1792,11 @@ fn builder_stopped(
 ) -> Result<Build> {
     let models = &ctx.config.models;
     let (err, earlier) = failed;
-    if let Some(limit) = usage_limit(&err) {
-        return Ok(Build::UsageLimit(limit));
-    }
-    let Some(limit) = turn_limit(&err) else {
-        return Err(err);
+    let raw = match stopped(&err).map(|answer| (&answer.ended, &answer.spent)) {
+        Some((Ended::UsageLimit(limit), _)) => return Ok(Build::UsageLimit(limit.clone())),
+        Some((Ended::TurnLimit, spent)) => spent.clone().unwrap_or_default(),
+        _ => return Err(err),
     };
-    let raw = StepUsage::from_result("build", None, models, role, &limit.0);
     // A resumed session's totals include its earlier rounds.
     let basis = state
         .builder
@@ -1951,7 +1944,20 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
         Some(p) => p.follow_ups.clone(),
         None => outside(&state.follow_ups),
     };
-    let reviewed = read_change(ctx, state, now, &noted)?;
+    let (scene, round, of) = (ctx.scene(&state.base), now.number, state.reviewers() as u32);
+    let reviewing = Reviewing {
+        checked: &state.checked,
+        prior: state.fix_only(),
+        noted: &noted,
+    };
+    // Each review, its transcript published however it ended.
+    let mut one = |reviewer: u32, role: &'static str, retried: bool| {
+        let reviewed = review(&scene, &reviewing, reviewer, role, retried, ctx.to_review);
+        let tampered = reviewed.as_ref().err().is_some_and(is_tampered);
+        publish(ctx, round, role, Some((reviewer, of)), tampered);
+        reviewed
+    };
+    let reviewed = read_change(&scene, state, now, &mut one)?;
     if let Reviewed::Verdicts(reviews) = &reviewed {
         let words: Vec<&str> = reviews.iter().map(|r| r.verdict.as_str()).collect();
         progress(&format!("review verdict: {}", words.join(", ")));
@@ -1959,16 +1965,19 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
     Ok(reviewed)
 }
 
-/// Run the round's reviewers, each on what earlier reviews `noted` outside the change. A
-/// reviewer at its turn limit gets one more, focused try in the round, and the other
-/// reviewer's finished verdict is kept: only the capped review runs again.
+/// One review: run by reviewer number, as the role, and whether it is a focused retry.
+type OneReview<'a> = dyn FnMut(u32, &'static str, bool) -> Result<(Review, StepUsage)> + 'a;
+
+/// Run the round's reviewers, each review by `one`. A reviewer at its turn limit gets one more,
+/// focused try in the round, and the other reviewer's finished verdict is kept: only the capped
+/// review runs again.
 fn read_change(
-    ctx: &ItemRun,
+    scene: &Scene,
     state: &RunState,
     now: &mut Round,
-    noted: &[Finding],
+    one: &mut OneReview,
 ) -> Result<Reviewed> {
-    let (round, models, reviewers) = (now.number, &ctx.config.models, state.reviewers());
+    let (round, models, reviewers) = (now.number, scene.models, state.reviewers());
     let mut reviews: Vec<Review> = Vec::new();
     let mut retried = false;
     let mut i = 0;
@@ -1987,24 +1996,15 @@ fn read_change(
         let role = review_role(state.risky, i, state.prior.is_some());
         let of = (i as u32 + 1, reviewers as u32);
         let reviewer = of.0;
-        let scene = ctx.scene(&state.base);
-        record_step(&scene, round, role, Some(reviewer), Some(of.1))?;
-        let reviewing = Reviewing {
-            checked: &state.checked,
-            prior: state.fix_only(),
-            noted,
-        };
-        let reviewed = review(&scene, &reviewing, reviewer, role, retried, ctx.to_review);
-        let tampered = reviewed.as_ref().err().is_some_and(is_tampered);
-        publish(ctx, round, role, Some(of), tampered);
-        let err = match reviewed {
+        record_step(scene, round, role, Some(reviewer), Some(of.1))?;
+        let err = match one(reviewer, role, retried) {
             Ok((review, used)) => {
                 now.steps.push(used);
-                record_reviewed(&scene, round, reviewer, &review)?;
+                record_reviewed(scene, round, reviewer, &review)?;
                 let text = review_account(&review);
                 let reviewer = Some(reviewer);
                 record_account(
-                    &scene,
+                    scene,
                     &Account {
                         round,
                         role,
@@ -2019,18 +2019,14 @@ fn read_change(
             Err(err) => err,
         };
         // The review already put the worktree back. Its spend still counts.
-        let Some(limit) = turn_limit(&err) else {
-            if let Some(limit) = usage_limit(&err) {
-                if let Some(result) = &limit.result {
-                    let spent =
-                        StepUsage::from_result("review", Some(reviewer), models, role, result);
-                    now.steps.push(spent);
-                }
-                return Ok(Reviewed::UsageLimit(limit));
+        let used = match stopped(&err).map(|answer| (&answer.ended, &answer.spent)) {
+            Some((Ended::UsageLimit(limit), spent)) => {
+                now.steps.extend(spent.clone());
+                return Ok(Reviewed::UsageLimit(limit.clone()));
             }
-            return Err(err);
+            Some((Ended::TurnLimit, spent)) => spent.clone().unwrap_or_default(),
+            _ => return Err(err),
         };
-        let used = StepUsage::from_result("review", Some(reviewer), models, role, &limit.0);
         now.steps.push(used);
         let note = format!(
             "reviewer {reviewer} hit the turn limit of {}",
@@ -2734,11 +2730,6 @@ fn programs_prose(programs: &[String]) -> String {
     }
 }
 
-/// The `--allowedTools` entries for the project's programs.
-fn program_tools(programs: &[String]) -> Vec<String> {
-    programs.iter().map(|p| format!("Bash({p} *)")).collect()
-}
-
 /// What one build step gave.
 struct Built {
     /// Its usage this round.
@@ -2747,18 +2738,18 @@ struct Built {
     totals: StepUsage,
     /// The question it asked instead of building, if any.
     question: Option<String>,
-    /// Its own account ([`builder_account`]).
+    /// Its own account ([`account_of`]).
     account: Option<String>,
 }
 
 impl Built {
-    /// The build that spent `step`, at `totals`, and gave `out`.
-    fn of(step: StepUsage, totals: StepUsage, out: &Value) -> Self {
+    /// The build that spent `step`, at `totals`, and gave `answer`.
+    fn of(step: StepUsage, totals: StepUsage, answer: &Answer) -> Self {
         Built {
             step,
             totals,
-            question: builder_question(out),
-            account: builder_account(out),
+            question: question_in(&answer.text),
+            account: account_of(&answer.text),
         }
     }
 }
@@ -2770,7 +2761,6 @@ struct Resumable<'a> {
     carried: Option<&'a Carried>,
 }
 
-#[expect(clippy::too_many_lines, reason = "split: prompt, session")]
 fn build(
     scene: &Scene,
     round: u32,
@@ -2786,6 +2776,7 @@ fn build(
         base,
         item,
         models,
+        agent,
         ..
     } = *scene;
     let Resumable {
@@ -2800,23 +2791,11 @@ fn build(
     if !feedback.is_empty() {
         prompt.push_str(&format!("\n{again}"));
     }
-    let program_tools = program_tools(programs);
-    let mut tools: Vec<&str> = vec!["Read", "Edit", "Write", "Glob", "Grep"];
-    tools.extend(program_tools.iter().map(String::as_str));
-    tools.extend([
-        "Bash(git add *)",
-        "Bash(git commit *)",
-        "Bash(git rm *)",
-        "Bash(git status*)",
-        "Bash(git diff*)",
-        "Bash(git show*)",
-        "Bash(git log*)",
-        "Bash(tail *)",
-        "Bash(head *)",
-        "Bash(grep *)",
-        "Bash(wc *)",
-        "Bash(pwd)",
-    ]);
+    let ask = |prompt, start| {
+        Request::new(env, base, models, role, prompt, Access::Build(programs))
+            .step("build", None)
+            .start(start)
+    };
     // A fix round resumes the builder's own session, which keeps what it learned and, on a
     // subscription, reads its earlier turns from the prompt cache. It gets only the feedback.
     // Every other flag, the hook included, is the same as for a fresh session.
@@ -2829,20 +2808,12 @@ fn build(
         _ => None,
     };
     if let Some((id, resume_prompt, basis)) = attempt {
-        let mut args = models.args(role);
-        args.extend(["--resume".to_string(), id.to_string()]);
         record_step_started(scene, round, role, id, true)?;
-        let session = Session {
-            prompt: resume_prompt,
-            tools: &tools,
-            schema: None,
-            read_only: false,
-            model_args: &args,
-        };
-        let tried = claude(home, env, base, &session);
-        match note_discarded(home, item, id, tried) {
-            Ok(out) => {
-                let raw = StepUsage::from_result("build", None, models, role, &out);
+        let tried = agent.run(&ask(resume_prompt, Start::Resume(id)));
+        let answer = note_discarded(home, item, id, tried)?;
+        let raw = answer.spent.clone().unwrap_or_default();
+        match &answer.ended {
+            Ended::Finished => {
                 let step = match basis {
                     Some(earlier) => raw.since(earlier),
                     None => StepUsage {
@@ -2850,42 +2821,37 @@ fn build(
                         ..raw.clone()
                     },
                 };
-                return Ok(Built::of(step, raw, &out));
+                return Ok(Built::of(step, raw, &answer));
             }
-            Err(err) => {
-                let Some(ClaudeFailed(_, result)) =
-                    err.chain().find_map(|e| e.downcast_ref::<ClaudeFailed>())
-                else {
-                    return Err(err);
-                };
-                if let Some(out) = result {
-                    // The failed attempt may still have spent something; it counts too, whether
-                    // or not a fresh session follows.
-                    let raw = StepUsage::from_result("build", None, models, role, out);
-                    spent.push(match basis {
-                        Some(earlier)
-                            if earlier.session_id.is_some()
-                                && earlier.session_id == raw.session_id =>
-                        {
-                            raw.since(earlier)
-                        }
-                        _ => raw,
-                    });
-                    // A fresh session would fail the same way: the run keeps the work and waits
-                    // for the window (see `run_item`).
-                    if usage_limit(&err).is_some() {
-                        return Err(err);
-                    }
-                    // A sign-in that no longer works: stop and say what to do.
-                    if let Some(fix) = not_retried(out) {
-                        return Err(err.context(fix));
-                    }
+            // Its spend is counted where the turn limit is (see `builder_stopped`).
+            Ended::TurnLimit => return Err(answer.stop()),
+            Ended::UsageLimit(_) | Ended::SignInRefused(_) | Ended::Failed => {}
+        }
+        // The failed attempt may still have spent something; it counts too, whether or not a
+        // fresh session follows.
+        if answer.spent.is_some() {
+            spent.push(match basis {
+                Some(earlier)
+                    if earlier.session_id.is_some() && earlier.session_id == answer.session_id =>
+                {
+                    raw.since(earlier)
                 }
-                progress(&format!(
-                    "resuming the builder's session failed ({}); starting a fresh one",
-                    shown_line(&format!("{err:#}"))
-                ));
+                _ => raw,
+            });
+        }
+        match &answer.ended {
+            // A fresh session would fail the same way: the run keeps the work and waits for the
+            // window (see `run_item`).
+            Ended::UsageLimit(_) => return Err(answer.stop()),
+            // A sign-in that no longer works: stop and say what to do.
+            Ended::SignInRefused(fix) => {
+                let fix = fix.clone();
+                return Err(answer.stop().context(fix));
             }
+            _ => progress(&format!(
+                "resuming the builder's session failed ({}); starting a fresh one",
+                shown_line(answer.why())
+            )),
         }
     } else if !feedback.is_empty() {
         progress("no builder session to resume; starting a fresh one");
@@ -2893,33 +2859,16 @@ fn build(
     // Mestari names the session itself and records it first, so a run that is killed before
     // the session prints its result can still resume it.
     let id = new_session_id();
-    let mut args = vec!["--session-id".to_string(), id.clone()];
-    args.extend(models.args(role));
     record_step_started(scene, round, role, &id, false)?;
-    let session = Session {
-        prompt: &prompt,
-        tools: &tools,
-        schema: None,
-        read_only: false,
-        model_args: &args,
-    };
-    let tried = note_discarded(home, item, &id, claude(home, env, base, &session));
-    let out = match tried {
-        Ok(out) => out,
-        Err(err) => {
-            // A usage limit still spent something.
-            if let Some(UsageLimit {
-                result: Some(result),
-                ..
-            }) = usage_limit(&err)
-            {
-                spent.push(StepUsage::from_result("build", None, models, role, &result));
-            }
-            return Err(err);
-        }
-    };
-    let raw = StepUsage::from_result("build", None, models, role, &out);
-    Ok(Built::of(raw.clone(), raw, &out))
+    let tried = agent.run(&ask(&prompt, Start::Named(&id)));
+    let answer = note_discarded(home, item, &id, tried)?;
+    // A usage limit still spent something.
+    if let (Ended::UsageLimit(_), Some(used)) = (&answer.ended, &answer.spent) {
+        spent.push(used.clone());
+    }
+    let answer = answer.finished()?;
+    let raw = answer.spent.clone().unwrap_or_default();
+    Ok(Built::of(raw.clone(), raw, &answer))
 }
 
 /// The most characters of diff a review prompt carries; the rest is left to the reviewer.
@@ -3032,12 +2981,7 @@ fn review(
     allowed: &Allowed,
 ) -> Result<(Review, StepUsage)> {
     let Scene {
-        home,
-        env,
-        base,
-        item,
-        models,
-        ..
+        env, base, item, ..
     } = *scene;
     let (checked, prior, programs) = (reviewing.checked, reviewing.prior, allowed.programs);
     // The reviewer judges the commit the checks passed at, and nothing else.
@@ -3055,7 +2999,40 @@ fn review(
         Some(prior) => format!("{}..HEAD", prior.reviewed),
     };
     let diff = review_diff(&env.path, &range, REVIEW_DIFF_CAP)?;
-    let mut prompt = review_prompt(item, base, reviewing, &diff, allowed.gate.checks, programs);
+    let prompt = review_prompt(item, base, reviewing, &diff, allowed.gate.checks, programs);
+    let out = match ask_reviewer(scene, programs, prompt, reviewer, role, focused) {
+        // No git at all now, not even to reset: a planted filter would run.
+        Err(err) if is_tampered(&err) => return Err(err),
+        out => out,
+    };
+    // A reviewer changes nothing, but the code its builds and tests run can (a lockfile, even
+    // a commit). Put the branch back where the review started, so none of it lands unread.
+    // Ignored files such as `target/` stay.
+    let reset = put_back(env, &before);
+    match (out, reset) {
+        (Err(err), Err(reset)) => {
+            Err(err.context(format!("and resetting the worktree failed too: {reset:#}")))
+        }
+        (out, reset) => {
+            reset?;
+            out
+        }
+    }
+}
+
+/// Ask the reviewer `prompt` (focused, after a review of the commit stopped at its turn limit),
+/// allowed to run `programs`, and read its verdict.
+fn ask_reviewer(
+    scene: &Scene,
+    programs: &[String],
+    mut prompt: String,
+    reviewer: u32,
+    role: &str,
+    focused: bool,
+) -> Result<(Review, StepUsage)> {
+    let Scene {
+        env, base, models, ..
+    } = *scene;
     if focused {
         prompt.push_str(&format!(
             "\nAn earlier review of this commit stopped at its turn limit of {} before giving a \
@@ -3065,51 +3042,14 @@ fn review(
         ));
     }
     let schema = review_schema();
-    let program_tools = program_tools(programs);
-    let mut tools: Vec<&str> = vec!["Read", "Glob", "Grep"];
-    tools.extend(program_tools.iter().map(String::as_str));
-    tools.extend([
-        "Bash(git status*)",
-        "Bash(git diff*)",
-        "Bash(git log*)",
-        "Bash(tail *)",
-        "Bash(head *)",
-        "Bash(grep *)",
-        "Bash(wc *)",
-        "Bash(pwd)",
-        "Bash(git show*)",
-    ]);
-    let session = Session {
-        prompt: &prompt,
-        tools: &tools,
-        schema: Some(&schema),
-        read_only: true,
-        model_args: &models.args(role),
-    };
-    let out = match claude(home, env, base, &session) {
-        // No git at all now, not even to reset: a planted filter would run.
-        Err(err) if is_tampered(&err) => return Err(err),
-        out => out,
-    };
-    // A reviewer changes nothing, but the code its builds and tests run can (a lockfile, even
-    // a commit). Put the branch back where the review started, so none of it lands unread.
-    // Ignored files such as `target/` stay.
-    let reset = put_back(env, &before);
-    let out = match (out, reset) {
-        (Err(err), Err(reset)) => {
-            return Err(err.context(format!("and resetting the worktree failed too: {reset:#}")))
-        }
-        (out, reset) => {
-            reset?;
-            out?
-        }
-    };
-    let structured = out
-        .get("structured_output")
-        .cloned()
-        .context("the reviewer returned no verdict")?;
-    let mut review: Review =
-        serde_json::from_value(structured).context("the reviewer's verdict has the wrong shape")?;
+    let request = Request::new(env, base, models, role, &prompt, Access::Review(programs))
+        .step("review", Some(reviewer))
+        .schema(&schema);
+    let answer = scene.agent.run(&request)?.finished()?;
+    let mut review: Review = answer
+        .output()
+        .context("the reviewer returned no verdict")?
+        .context("the reviewer's verdict has the wrong shape")?;
     // A verdict without its details still has to give the builder or the person something.
     if review.comments.trim().is_empty() {
         review.comments = review.summary.clone();
@@ -3117,8 +3057,7 @@ fn review(
     if review.question.trim().is_empty() {
         review.question = review.summary.clone();
     }
-    let used = StepUsage::from_result("review", Some(reviewer), models, role, &out);
-    Ok((review, used))
+    Ok((review, answer.spent.unwrap_or_default()))
 }
 
 /// Commit anything the builder left uncommitted, so the checks judge what will land.

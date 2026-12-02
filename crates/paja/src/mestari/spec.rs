@@ -17,8 +17,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agent::{claude, claude_result, discard, start_sandbox, Session};
-use super::arbiter;
+use super::agent::{discard, start_sandbox, ClaudeCode};
+use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
 use super::{fetch_tip, git, is_tampered, models_on, record, Models, RepoSettings};
 use crate::ahjo::{self, CreateOptions};
@@ -117,9 +117,8 @@ pub fn draft_from(
         }
         data
     };
-    let failed = |result: Option<&Value>, why: String| -> anyhow::Error {
-        if let Some(result) = result {
-            let used = StepUsage::from_result("draft", None, &models, "spec", result);
+    let failed = |spent: Option<&StepUsage>, why: String| -> anyhow::Error {
+        if let Some(used) = spent {
             let _ = record(
                 home,
                 EV_DRAFTED,
@@ -131,20 +130,23 @@ pub fn draft_from(
         anyhow!("Paja couldn't draft the spec: {why}; try again, or write the issue yourself")
     };
     let asked = prompt(said, issue.as_ref());
-    let out = match session(home, &repo, &name, &base, &models, &asked) {
+    let agent = ClaudeCode::new(home);
+    let out = match session(&agent, home, &repo, &name, &base, &models, &asked) {
         Ok(out) => out,
         Err(err) if is_tampered(&err) => return Err(err),
-        Err(err) => return Err(failed(claude_result(&err).as_ref(), format!("{err:#}"))),
+        Err(err) => {
+            let spent = stopped(&err).and_then(|answer| answer.spent.as_ref());
+            return Err(failed(spent, format!("{err:#}")));
+        }
     };
-    let used = StepUsage::from_result("draft", None, &models, "spec", &out);
+    let used = out.spent.clone().unwrap_or_default();
     let Some(drafted) = out
-        .get("structured_output")
-        .cloned()
-        .and_then(|v| serde_json::from_value::<Drafted>(v).ok())
+        .output::<Drafted>()
+        .and_then(Result::ok)
         .filter(|d| !d.title.trim().is_empty() && !d.body.trim().is_empty())
     else {
         return Err(failed(
-            Some(&out),
+            Some(&used),
             "the agent gave no title or body".to_string(),
         ));
     };
@@ -301,13 +303,14 @@ fn instructions() -> &'static str {
 
 /// Run the spec agent in a checkout of the default branch.
 fn session(
+    agent: &dyn Agent,
     home: &Home,
     repo: &Path,
     name: &str,
     base: &str,
     models: &Models,
     prompt: &str,
-) -> Result<Value> {
+) -> Result<Answer> {
     let env_name = jono::env_name_for(name, "draft");
     let branch = format!("refs/heads/paja/{env_name}");
     let env = match ahjo::get(home, &env_name) {
@@ -341,14 +344,10 @@ fn session(
             },
             "required": ["title", "body"]
         });
-        let session = Session {
-            prompt,
-            tools: &arbiter::READ_ONLY_TOOLS,
-            schema: Some(&schema),
-            read_only: true,
-            model_args: &models.args("spec"),
-        };
-        claude(home, &env, base, &session)
+        let request = Request::new(&env, base, models, "spec", prompt, Access::Read)
+            .step("draft", None)
+            .schema(&schema);
+        agent.run(&request)?.finished()
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The draft's checkout holds nothing: removed, so the next draft starts fresh.

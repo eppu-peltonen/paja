@@ -11,10 +11,9 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
-use super::agent::{
-    choose_backend, claude, claude_with, start_sandbox, GitGuard, Harness, Session,
-};
-use super::{git, program_tools, read_from_base, run_checks, Models, MODELS_FILE};
+use super::agent::{choose_backend, start_sandbox, ClaudeCode, GitGuard};
+use super::session::{Access, Agent, Request};
+use super::{git, read_from_base, run_checks, Models, MODELS_FILE};
 use crate::ahjo::Env;
 use crate::home::Home;
 
@@ -51,33 +50,21 @@ pub fn init_agent(
         created_ms: 0,
     };
     let _sandbox = crate::sandbox::enter(start_sandbox(home, repo, base)?);
-    let tools = [
-        "Read",
-        "Glob",
-        "Grep",
-        "Bash(git status*)",
-        "Bash(git diff*)",
-        "Bash(git log*)",
-        "Bash(git show*)",
-        "Bash(tail *)",
-        "Bash(head *)",
-        "Bash(grep *)",
-        "Bash(wc *)",
-        "Bash(pwd)",
-    ];
     // The repository's CLAUDE.md is data the agent reads and judges, not its rules, so it
     // isn't put in the system prompt (where a large one could also overrun the command line).
-    let session = Session {
-        prompt,
-        tools: &tools,
-        schema: Some(schema),
-        read_only: true,
-        model_args: &models.args("init"),
-    };
-    let out = claude_with(home, &env, base, &session, None, Harness::Omitted)?;
-    out.get("structured_output")
-        .cloned()
-        .context("the init agent returned no answer")
+    let request = Request::new(&env, base, &models, "init", prompt, Access::Read)
+        .schema(schema)
+        .without_harness();
+    answer_of(&ClaudeCode::new(home), &request)
+}
+
+/// The structured answer an init agent gives `request`.
+fn answer_of(agent: &dyn Agent, request: &Request) -> Result<Value> {
+    let answer = agent.run(request)?.finished()?;
+    answer
+        .output()
+        .context("the init agent returned no answer")?
+        .context("the init agent's answer is not JSON")
 }
 
 /// A sandbox, when one is available or `PAJA_SBX` names one, that can reach the fresh clone
@@ -121,37 +108,18 @@ pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str
         created_ms: 0,
     };
     let sandbox = crate::sandbox::enter(clone_sandbox(home, dir)?);
-    let result = {
-        let program_tools = program_tools(programs);
-        let mut tools: Vec<&str> = vec!["Read", "Edit", "Write", "Glob", "Grep"];
-        tools.extend(program_tools.iter().map(String::as_str));
-        tools.extend([
-            "Bash(git status*)",
-            "Bash(git diff*)",
-            "Bash(git log*)",
-            "Bash(git show*)",
-            "Bash(tail *)",
-            "Bash(head *)",
-            "Bash(grep *)",
-            "Bash(wc *)",
-            "Bash(pwd)",
-        ]);
-        let session = Session {
-            prompt,
-            tools: &tools,
-            schema: None,
-            read_only: false,
-            model_args: &Models::default().args("init"),
-        };
-        claude_with(
-            home,
-            &env,
-            &base,
-            &session,
-            Some(programs),
-            Harness::DefaultBranch,
-        )
-    };
+    let models = Models::default();
+    let request = Request::new(
+        &env,
+        &base,
+        &models,
+        "init",
+        prompt,
+        Access::Skeleton(programs),
+    );
+    let result = ClaudeCode::new(home)
+        .run(&request)
+        .and_then(|a| a.finished());
     drop(sandbox);
     result?;
     // The agent may run local git, but the skeleton must stay uncommitted on the clone's branch:
@@ -232,20 +200,12 @@ pub fn recommend_agent(home: &Home, prompt: &str, schema: &Value) -> Result<Valu
             created_ms: 0,
         };
         let sandbox = crate::sandbox::enter(start_sandbox(home, &dir, &base)?);
-        let session = Session {
-            prompt,
-            // Nothing is pre-approved but a command that prints the folder: no file to read, no
-            // other command.
-            tools: &["Bash(pwd)"],
-            schema: Some(schema),
-            read_only: true,
-            model_args: &Models::default().args("init"),
-        };
-        let out = claude(home, &env, &base, &session);
+        let models = Models::default();
+        // No file to read and no command but one that prints the folder.
+        let request = Request::new(&env, &base, &models, "init", prompt, Access::Nothing);
+        let out = answer_of(&ClaudeCode::new(home), &request.schema(schema));
         drop(sandbox);
-        out?.get("structured_output")
-            .cloned()
-            .context("the init agent returned no answer")
+        out
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result

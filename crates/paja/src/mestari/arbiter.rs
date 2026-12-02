@@ -11,10 +11,11 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agent::{claude, claude_result, discard, start_sandbox, Session};
+use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::builder::answers;
 use super::land::escalated;
 use super::progress::progress;
+use super::session::{stopped, Access, Agent, Answer, Request};
 use super::{
     clip, fetch_tip, follow_ups, git, is_tampered, lines, models_on, read_from_base, record,
     record_account, record_step, records, stop_point, Account, Models, RepoSettings, RunReport,
@@ -69,23 +70,6 @@ const GUARDS: [&str; 6] = [
     crate::hook::COMMANDS_FILE,
     "crates/paja/src/hook.rs",
     ".github/workflows/",
-];
-
-/// The tools of the arbiter, of a talk with Mestari and of the spec writer: reading, and
-/// read-only local git.
-pub(super) const READ_ONLY_TOOLS: [&str; 12] = [
-    "Read",
-    "Glob",
-    "Grep",
-    "Bash(git status*)",
-    "Bash(git diff*)",
-    "Bash(git log*)",
-    "Bash(git show*)",
-    "Bash(tail *)",
-    "Bash(head *)",
-    "Bash(grep *)",
-    "Bash(wc *)",
-    "Bash(pwd)",
 ];
 
 /// Whether the diff path `path` is one of [`GUARDS`].
@@ -744,16 +728,10 @@ fn consult(
         },
         "required": ["verdict", "weakens_a_check"]
     });
-    let tools = READ_ONLY_TOOLS;
     record_step(scene, round, "arbiter", None, None)?;
-    let session = Session {
-        prompt: &prompt,
-        tools: &tools,
-        schema: Some(&schema),
-        read_only: true,
-        model_args: &scene.models.args("arbiter"),
-    };
-    let out = claude(scene.home, scene.env, scene.base, &session);
+    let (env, base, models) = (scene.env, scene.base, scene.models);
+    let request = Request::new(env, base, models, "arbiter", &prompt, Access::Read).schema(&schema);
+    let out = scene.agent.run(&request).and_then(Answer::finished);
     // With `sessions = full`, the arbiter's session is published like any other step's, however
     // it ended.
     if scene.open == Sessions::Full {
@@ -784,16 +762,12 @@ fn consult(
         }
     };
     // Its spend counts as the `arbiter` role in `paja usage`, kept in `run.arbitrated`.
-    let used = StepUsage::from_result("arbiter", None, scene.models, "arbiter", &out);
-    let ruling = out
-        .get("structured_output")
-        .cloned()
-        .and_then(|v| serde_json::from_value::<Ruling>(v).ok());
+    let used = out.spent.clone().unwrap_or_default();
+    let ruling = out.output::<Ruling>().and_then(Result::ok);
     if ruling.is_none() {
         progress("the arbiter gave no usable verdict; asking the person directly");
     }
-    let said = out["result"].as_str().unwrap_or_default().to_string();
-    Ok(Some((ruling, used, said)))
+    Ok(Some((ruling, used, out.text)))
 }
 
 /// The arbiter's own account: its verdict, its reasoning, and its answer or the question it put
@@ -1057,9 +1031,8 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
     let _sandbox = crate::sandbox::enter(start_sandbox(home, &repo, &base)?);
     let model = models.chosen("arbiter").map(|m| m.model.clone());
     // A message without a reply still spent: recorded as failed, so `paja usage` counts it.
-    let failed = |result: Option<&Value>, why: String| -> anyhow::Error {
-        if let Some(result) = result {
-            let used = StepUsage::from_result("discuss", None, &models, "arbiter", result);
+    let failed = |spent: Option<&StepUsage>, why: String| -> anyhow::Error {
+        if let Some(used) = spent {
             let _ = jono::discussed(
                 home,
                 &name,
@@ -1072,19 +1045,22 @@ pub fn discuss(home: &Home, repo: &Path, number: u64, text: &str) -> Result<Disc
             "Mestari couldn't reply about #{number}: {why}; say it again, or answer it yourself"
         )
     };
-    let out = match talk_session(home, &repo, &base, &item, &models, &prompt) {
+    let agent = ClaudeCode::new(home);
+    let out = match talk_session(&agent, home, &repo, &base, &item, &models, &prompt) {
         Ok(out) => out,
         Err(err) if is_tampered(&err) => return Err(err),
-        Err(err) => return Err(failed(claude_result(&err).as_ref(), format!("{err:#}"))),
+        Err(err) => {
+            let spent = stopped(&err).and_then(|answer| answer.spent.as_ref());
+            return Err(failed(spent, format!("{err:#}")));
+        }
     };
-    let used = StepUsage::from_result("discuss", None, &models, "arbiter", &out);
+    let used = out.spent.clone().unwrap_or_default();
     let Some(reply) = out
-        .get("structured_output")
-        .cloned()
-        .and_then(|v| serde_json::from_value::<Reply>(v).ok())
+        .output::<Reply>()
+        .and_then(Result::ok)
         .filter(|r| !r.reply.trim().is_empty())
     else {
-        return Err(failed(Some(&out), "it gave no reply".to_string()));
+        return Err(failed(Some(&used), "it gave no reply".to_string()));
     };
     let answer = Some(reply.answer.trim().to_string()).filter(|a| !a.is_empty());
     let cost_usd = used.cost_usd;
@@ -1226,13 +1202,14 @@ fn talk_prompt(
 
 /// Run Mestari's talk session in a checkout of the default branch of its own, removed after.
 fn talk_session(
+    agent: &dyn Agent,
     home: &Home,
     repo: &Path,
     base: &str,
     item: &WorkItem,
     models: &Models,
     prompt: &str,
-) -> Result<Value> {
+) -> Result<Answer> {
     let name = jono::env_name_for(&item.repo, &format!("talk-{}", item.number));
     let branch = format!("refs/heads/paja/{name}");
     let env = match ahjo::get(home, &name) {
@@ -1265,14 +1242,10 @@ fn talk_session(
             },
             "required": ["reply"]
         });
-        let session = Session {
-            prompt,
-            tools: &READ_ONLY_TOOLS,
-            schema: Some(&schema),
-            read_only: true,
-            model_args: &models.args("arbiter"),
-        };
-        claude(home, &env, base, &session)
+        let request = Request::new(&env, base, models, "arbiter", prompt, Access::Read)
+            .step("discuss", None)
+            .schema(&schema);
+        agent.run(&request)?.finished()
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The talk's checkout holds nothing: removed, so the next message starts fresh.

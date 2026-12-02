@@ -1,8 +1,8 @@
-//! Owns how Mestari runs an agent: `claude()` and its stream, the hook settings and self-test,
-//! the sandbox glue and `GitGuard`.
+//! Owns how Mestari runs Claude Code: the `Agent` implementation ([`ClaudeCode`]), `claude -p`
+//! and its stream, the hook settings and self-test, the sandbox glue and `GitGuard`.
 //!
-//! Used by: `mod`, `arbiter`, `detect`, `plan`, `pool`, `records`, `spec`, `survey`, `triage`,
-//! `usage`.
+//! Used by: `mod`, `arbiter`, `detect`, `plan`, `pool`, `ready`, `records`, `spec`, `survey`,
+//! `triage`, `usage`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,10 +11,16 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 
 use super::progress::progress;
-use super::usage::{record_live, LiveStep, LiveTally, LIVE_EVERY};
+use super::session::{Harness, UsageLimit};
+use super::usage::{record_live, LiveStep, LIVE_EVERY};
 use super::{clip, git, git_command, read_from_base, tail};
 use crate::ahjo::{Env, Tampered};
 use crate::home::Home;
+use spent::LiveTally;
+
+pub(super) mod claude_code;
+pub(super) mod spent;
+pub(super) use claude_code::{usage_check, ClaudeCode};
 
 /// `claude`, or the program named by `PAJA_CLAUDE` (tests point it at a fake).
 pub(super) fn claude_program() -> String {
@@ -107,7 +113,7 @@ const USAGE_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(12
 /// be signed in to another account than the host, in `envs` (mounted there); else on the host,
 /// in an empty scratch folder. Returns the folded result, a failed one (a usage limit)
 /// included, since that still reports the window; an error when Claude Code printed no result.
-pub(super) fn usage_check_result(envs: &Path) -> Result<Value> {
+fn usage_check_result(envs: &Path) -> Result<Value> {
     let program = claude_program();
     let argv: Vec<String> = [
         program.as_str(),
@@ -198,7 +204,7 @@ fn agent_tools(read_only: bool) -> &'static str {
 /// A session stopped at its `--max-turns` limit. Carries Claude Code's result, which still
 /// reports what the session spent and its session id.
 #[derive(Debug)]
-pub(super) struct TurnLimit(pub(super) Value);
+struct TurnLimit(Value);
 
 impl std::fmt::Display for TurnLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -207,10 +213,6 @@ impl std::fmt::Display for TurnLimit {
 }
 
 impl std::error::Error for TurnLimit {}
-
-pub(super) fn turn_limit(err: &anyhow::Error) -> Option<&TurnLimit> {
-    err.chain().find_map(|e| e.downcast_ref::<TurnLimit>())
-}
 
 /// The deny-list hook never ran during a session, so its work was not trusted and thrown away.
 /// Its session is never resumed.
@@ -239,34 +241,9 @@ impl std::fmt::Display for ClaudeFailed {
 
 impl std::error::Error for ClaudeFailed {}
 
-/// A step stopped at the usage or rate limit (`api_error_status` 429). Its work is kept and the
-/// item resumes after the window resets.
-#[derive(Debug, Clone)]
-pub(super) struct UsageLimit {
-    /// Claude Code's failed result, which still says what the step spent.
-    pub(super) result: Option<Value>,
-    /// Paja's error text for the failure: its prefix, then Claude Code's stdout and stderr (or
-    /// the result's text). The round keeps it clipped, beside the result.
-    pub(super) error: Option<String>,
-    /// When the window resets, in milliseconds since the epoch, if Claude Code said so.
-    pub(super) resets_at: Option<u64>,
-    /// Not a stop Claude Code made: the recorded window was nearly used up, so the step was
-    /// never started. Says which window, for the person.
-    pub(super) nearly: Option<String>,
-    /// With `nearly`: the window that holds is Claude Code's own `rejected` limit, which a
-    /// changed usage-limit setting doesn't release.
-    pub(super) nearly_rejected: bool,
-}
-
-/// The result Claude Code printed for the failure behind `err`, as Paja read it (the stream folded
-/// into its final result), when there is one: kept with an `error` round, so a failure Paja
-/// doesn't recognise, a usage limit in a new format included, can be read back from the log.
-pub(super) fn claude_result(err: &anyhow::Error) -> Option<Value> {
-    let ClaudeFailed(_, result) = err.chain().find_map(|e| e.downcast_ref::<ClaudeFailed>())?;
-    result.clone()
-}
-
-/// The usage limit behind `err`, if that is what stopped the step.
+/// The usage limit (`api_error_status` 429) behind `err`, if that is what stopped the step:
+/// with Claude Code's failed result and Paja's error text for it (its prefix, then Claude
+/// Code's stdout and stderr, or the result's text).
 pub(super) fn usage_limit(err: &anyhow::Error) -> Option<UsageLimit> {
     let ClaudeFailed(text, result) = err.chain().find_map(|e| e.downcast_ref::<ClaudeFailed>())?;
     let limited = match result {
@@ -322,7 +299,7 @@ pub(super) fn reset_time(result: Option<&Value>, text: &str) -> Option<u64> {
 /// Why a failed `claude -p` result must not be retried as a fresh session, and what the person
 /// does about it: a sign-in that no longer works fails a new session the same way. (A usage
 /// limit does too, but it is not for the person: see [`usage_limit`].)
-pub(super) fn not_retried(out: &Value) -> Option<&'static str> {
+fn not_retried(out: &Value) -> Option<&'static str> {
     match out["api_error_status"].as_u64() {
         Some(401 | 403) => Some(
             "Claude Code's sign-in was refused; run `claude` and sign in again (or check \
@@ -548,31 +525,15 @@ impl Drop for Scratch {
 /// the harness (`CLAUDE.md`), the hook settings and the schema all travel on it.
 const COMMAND_LINE_BUDGET: usize = 30_000;
 
-/// Run headless Claude Code in the environment and return its JSON result. The programs it may
-/// run besides local git are the ones `.paja/commands` on `base` lists.
-pub(super) fn claude(home: &Home, env: &Env, base: &str, session: &Session) -> Result<Value> {
-    claude_with(home, env, base, session, None, Harness::DefaultBranch)
-}
-
-/// How an agent session starts: what it is asked, the tools it may use without asking, the
+/// How a `claude -p` session starts: what it is asked, the tools it may use without asking, the
 /// schema its answer is held to (if any), whether it only reads, and its model's arguments.
 #[derive(Clone, Copy)]
-pub(super) struct Session<'a> {
-    pub(super) prompt: &'a str,
-    pub(super) tools: &'a [&'a str],
-    pub(super) schema: Option<&'a Value>,
-    pub(super) read_only: bool,
-    pub(super) model_args: &'a [String],
-}
-
-/// Whether an agent's system prompt carries the default branch's `CLAUDE.md`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Harness {
-    /// The rules of a repository Paja works in: every agent that builds or judges its work.
-    DefaultBranch,
-    /// Left out: for an agent that judges a repository Paja doesn't work in yet (`paja init`),
-    /// whose `CLAUDE.md` is data to read, not rules.
-    Omitted,
+struct Session<'a> {
+    prompt: &'a str,
+    tools: &'a [&'a str],
+    schema: Option<&'a Value>,
+    read_only: bool,
+    model_args: &'a [String],
 }
 
 /// The length of `cmd`'s command line as Windows quotes it for an `.exe`, with the sandbox's
@@ -629,11 +590,12 @@ impl Drop for RemoveOnDrop {
     }
 }
 
-/// [`claude`], with `programs` (when given) as the programs the hook lets it run instead of
-/// `.paja/commands`: for a repository that has no such file yet; and `harness`, whether the
-/// default branch's `CLAUDE.md` goes in the system prompt.
+/// Run headless Claude Code in the environment and return its JSON result. The programs it may
+/// run besides local git are `programs` when given (for a repository that has no
+/// `.paja/commands` yet), else the ones `.paja/commands` on `base` lists; `harness` says whether
+/// the default branch's `CLAUDE.md` goes in the system prompt.
 #[expect(clippy::too_many_lines, reason = "split: command, session, trust")]
-pub(super) fn claude_with(
+fn claude_with(
     home: &Home,
     env: &Env,
     base: &str,

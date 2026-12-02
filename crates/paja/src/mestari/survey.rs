@@ -13,9 +13,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agent::{claude, claude_result, discard, start_sandbox, Session};
-use super::arbiter::READ_ONLY_TOOLS;
+use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::review::DESIGN_FLOOR;
+use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
 use super::{
     fetch_tip, git, is_tampered, models_on, read_from_base, record, Models, RepoSettings, StepUsage,
@@ -115,9 +115,8 @@ pub fn survey(home: &Home, repo: &Path) -> Result<Survey> {
     let model = models.chosen(ROLE).map(|m| m.model.clone());
     let _sandbox = crate::sandbox::enter(start_sandbox(home, &repo, &base)?);
     // A survey without an answer still spent: recorded as failed, so the log has what it cost.
-    let failed = |result: Option<&Value>, why: String| -> anyhow::Error {
-        if let Some(result) = result {
-            let used = StepUsage::from_result(ROLE, None, &models, ROLE, result);
+    let failed = |spent: Option<&StepUsage>, why: String| -> anyhow::Error {
+        if let Some(used) = spent {
             let _ = record(
                 home,
                 EV_SURVEYED,
@@ -126,18 +125,22 @@ pub fn survey(home: &Home, repo: &Path) -> Result<Survey> {
         }
         anyhow!("Paja couldn't survey {name}: {why}; try `paja survey` again")
     };
-    let out = match session(home, &repo, &name, &base, &models, &prompt(&given)) {
+    let agent = ClaudeCode::new(home);
+    let out = match session(&agent, home, &repo, &name, &base, &models, &prompt(&given)) {
         Ok(out) => out,
         Err(err) if is_tampered(&err) => return Err(err),
-        Err(err) => return Err(failed(claude_result(&err).as_ref(), format!("{err:#}"))),
+        Err(err) => {
+            let spent = stopped(&err).and_then(|answer| answer.spent.as_ref());
+            return Err(failed(spent, format!("{err:#}")));
+        }
     };
-    let Some(findings) = findings_of(&out) else {
+    let used = out.spent.clone().unwrap_or_default();
+    let Some(findings) = out.output::<Surveyed>().and_then(Result::ok).map(findings) else {
         return Err(failed(
-            Some(&out),
+            Some(&used),
             "the agent gave no list of findings".into(),
         ));
     };
-    let used = StepUsage::from_result(ROLE, None, &models, ROLE, &out);
     let recorded: Vec<Value> = findings
         .iter()
         .map(|f| json!({ "rule": f.rule, "title": f.title, "paths": f.paths }))
@@ -250,22 +253,18 @@ fn heading_level(line: &str) -> Option<usize> {
 }
 
 /// The agent's findings, at most [`MAX_FINDINGS`], those without a title or a spec left out.
-/// None when the answer has no list.
-fn findings_of(out: &Value) -> Option<Vec<SurveyFinding>> {
-    let surveyed: Surveyed = serde_json::from_value(out.get("structured_output")?.clone()).ok()?;
-    Some(
-        surveyed
-            .findings
-            .into_iter()
-            .filter(|f| !f.title.trim().is_empty() && !f.spec.trim().is_empty())
-            .map(|f| SurveyFinding {
-                title: f.title.split_whitespace().collect::<Vec<_>>().join(" "),
-                spec: f.spec.trim().to_string(),
-                ..f
-            })
-            .take(MAX_FINDINGS)
-            .collect(),
-    )
+fn findings(surveyed: Surveyed) -> Vec<SurveyFinding> {
+    surveyed
+        .findings
+        .into_iter()
+        .filter(|f| !f.title.trim().is_empty() && !f.spec.trim().is_empty())
+        .map(|f| SurveyFinding {
+            title: f.title.split_whitespace().collect::<Vec<_>>().join(" "),
+            spec: f.spec.trim().to_string(),
+            ..f
+        })
+        .take(MAX_FINDINGS)
+        .collect()
 }
 
 /// One finding of the structure report, as the prompt shows it.
@@ -384,13 +383,14 @@ fn schema() -> Value {
 
 /// Run the survey agent in its own checkout of the default branch, removed after.
 fn session(
+    agent: &dyn Agent,
     home: &Home,
     repo: &Path,
     name: &str,
     base: &str,
     models: &Models,
     prompt: &str,
-) -> Result<Value> {
+) -> Result<Answer> {
     let env_name = jono::env_name_for(name, ROLE);
     let branch = format!("refs/heads/paja/{env_name}");
     let env = match ahjo::get(home, &env_name) {
@@ -415,14 +415,9 @@ fn session(
         }
     };
     let result = discard(&env, base).and_then(|()| {
-        let session = Session {
-            prompt,
-            tools: &READ_ONLY_TOOLS,
-            schema: Some(&schema()),
-            read_only: true,
-            model_args: &models.args(ROLE),
-        };
-        claude(home, &env, base, &session)
+        let schema = schema();
+        let request = Request::new(&env, base, models, ROLE, prompt, Access::Read).schema(&schema);
+        agent.run(&request)?.finished()
     });
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The survey's checkout holds nothing: removed, so the next survey starts fresh.
@@ -431,6 +426,15 @@ fn session(
         }
     }
     result
+}
+
+/// The [`findings`] in a result shaped as an agent session's (`structured_output`); None when it
+/// has no list.
+#[cfg(test)]
+fn findings_of(out: &Value) -> Option<Vec<SurveyFinding>> {
+    serde_json::from_value(out.get("structured_output")?.clone())
+        .ok()
+        .map(findings)
 }
 
 #[cfg(test)]

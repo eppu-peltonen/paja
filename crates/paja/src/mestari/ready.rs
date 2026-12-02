@@ -234,7 +234,7 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         )),
     }
     // claude
-    let claude = std::env::var("PAJA_CLAUDE").unwrap_or_else(|_| "claude".to_string());
+    let claude = super::agent::claude_program();
     // Whether the account has a usage window, from `claude auth status`; assumed until it says.
     let mut windowed = true;
     match run(crate::platform::command(&claude).arg("--version")) {

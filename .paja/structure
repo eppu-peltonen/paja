@@ -14,6 +14,7 @@ file-lines 600 crates/paja/src/**
 # them to zero.
 forbid crates/paja/src/** !crates/paja/src/platform.rs !crates/paja/src/home.rs !crates/paja/src/main.rs std::env::var -- read the environment in platform.rs, home.rs or main.rs and pass the value in
 forbid crates/paja/src/mestari/** ^\s*use super::\*; -- import what you use by name
+forbid crates/paja/src/mestari/** !crates/paja/src/mestari/agent.rs !crates/paja/src/mestari/agent/** !crates/paja/src/mestari/ready.rs PAJA_CLAUDE|"--(resume|session-id|json-schema|allowedTools|permission-mode|max-turns|model|effort)"|\["(structured_output|api_error_status|rate_limit_info|total_cost_usd|num_turns|modelUsage)"\] -- run the agent through the Agent trait (mestari/session.rs); Claude Code's flags and result fields belong to mestari/agent/
 forbid crates/paja/src/jono*/** gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Jono needs one
 forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read
 forbid crates/paja/src/mestari/decide*/** \b(Home|Path|PathBuf|Command|Env|std::fs|std::process|std::env|now_ms)\b -- the round's rules take data and return data: run the process, read the file or the clock in the phase in mod.rs and hand decide what it found
