@@ -13,8 +13,9 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agent::{claude, discard, start_sandbox, Session};
+use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::progress::progress;
+use super::session::{Access, Agent, Request};
 use super::{
     clip, follow_ups, git, is_fatal, is_tampered, read_from_base, record, run_gh, Models,
     RepoSettings,
@@ -960,7 +961,9 @@ fn triage_holding(
             if open.len() == 1 { "" } else { "s" }
         ));
         let _sandbox = crate::sandbox::enter(start_sandbox(home, &repo, &base)?);
-        let (answer, used) = ask(home, &repo, &name, &base, &open, &others, &models)?;
+        let agent = ClaudeCode::new(home);
+        let issues = (&open[..], &others[..]);
+        let (answer, used) = ask(&agent, home, &repo, &name, &base, issues, &models)?;
         usage = Some(used);
         items = decide(&open, &others, answer, &|issue, commit, file| {
             check_evidence(&repo, &base, issue, commit, file)
@@ -1062,14 +1065,15 @@ fn triage_holding(
     Ok(report)
 }
 
-/// Run the triage agent in a checkout of the default branch and read its answer.
+/// Run the triage agent in a checkout of the default branch on the `open` issues, beside the
+/// `others`, and read its answer.
 fn ask(
+    agent: &dyn Agent,
     home: &Home,
     repo: &Path,
     name: &str,
     base: &str,
-    open: &[Open],
-    others: &[Open],
+    (open, others): (&[Open], &[Open]),
     models: &Models,
 ) -> Result<(Answer, StepUsage)> {
     let env_name = env_name(name);
@@ -1105,36 +1109,14 @@ fn ask(
     let result = (|| {
         discard(&env, base)?;
         let prompt = triage_prompt(base, open, others);
-        let tools = [
-            "Read",
-            "Glob",
-            "Grep",
-            "Bash(git status*)",
-            "Bash(git diff*)",
-            "Bash(git log*)",
-            "Bash(git show*)",
-            "Bash(tail *)",
-            "Bash(head *)",
-            "Bash(grep *)",
-            "Bash(wc *)",
-            "Bash(pwd)",
-        ];
-        let session = Session {
-            prompt: &prompt,
-            tools: &tools,
-            schema: Some(&schema()),
-            read_only: true,
-            model_args: &models.args("triage"),
-        };
-        let out = claude(home, &env, base, &session)?;
-        let structured = out
-            .get("structured_output")
-            .cloned()
-            .context("the triage agent returned no answer")?;
-        let answer: Answer = serde_json::from_value(structured)
+        let schema = schema();
+        let request = Request::new(&env, base, models, "triage", &prompt, Access::Read);
+        let out = agent.run(&request.schema(&schema))?.finished()?;
+        let answer: Answer = out
+            .output()
+            .context("the triage agent returned no answer")?
             .context("the triage agent's answer has the wrong shape")?;
-        let used = StepUsage::from_result("triage", None, models, "triage", &out);
-        Ok((answer, used))
+        Ok((answer, out.spent.unwrap_or_default()))
     })();
     // Nothing in the checkout is worth keeping, but a tampered repository gets no more git.
     if !matches!(&result, Err(err) if is_tampered(err)) {

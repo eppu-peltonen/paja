@@ -141,9 +141,10 @@ rule again.
 - **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`run/verdict.rs`) type
   the reviewer's, the arbiter's and a round's verdicts; `live.rs` and `record.rs` still hold a round's verdict as
   the string they show, and `triage.rs` keeps its own.
-- **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
+- **`git` and `gh` started from policy code** (rule 3): the code that decides rounds, landing and escalation
   (`mestari/`) and `init/` start the tools themselves instead of asking an edge interface. Jono asks GitHub through
-  `forge::Forge` and starts no `gh`.
+  `forge::Forge` and starts no `gh`; Mestari's steps ask Claude Code through `mestari::session::Agent` and start no
+  `claude`.
 - **The `#[expect(clippy::too_many_lines | cognitive_complexity)]`** (rule 6): the functions over
   clippy's budgets when the budgets were switched on, each with the split it needs as its reason. No function in
   `mestari/` is over the argument budget: a step takes the run's `Scene` first, and what else travels together is a

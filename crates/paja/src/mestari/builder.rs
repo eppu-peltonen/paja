@@ -3,8 +3,6 @@
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
-use serde_json::Value;
-
 use super::programs_prose;
 use crate::jono::{self, WorkItem};
 
@@ -90,9 +88,8 @@ pub(super) fn names_a_design_rule(blockers: &str) -> bool {
     blockers.to_lowercase().contains("design rule")
 }
 
-/// The question the builder asked in its final message, if it asked one.
-pub(super) fn builder_question(out: &Value) -> Option<String> {
-    let text = out["result"].as_str()?;
+/// The question the builder asked in its final message `text`, if it asked one.
+pub(super) fn question_in(text: &str) -> Option<String> {
     let start = text
         .match_indices(ASK)
         .find(|(at, _)| *at == 0 || text[..*at].ends_with('\n'))?
@@ -101,11 +98,10 @@ pub(super) fn builder_question(out: &Value) -> Option<String> {
     (!question.is_empty()).then(|| question.to_string())
 }
 
-/// The builder's own account of its session: its closing result text, and the question it asked
-/// when it asked one, each under a heading. None when the session gave no result text.
-pub(super) fn builder_account(out: &Value) -> Option<String> {
-    let text = out["result"].as_str()?;
-    let question = builder_question(out);
+/// The builder's own account of its session: its final message `text`, and the question it
+/// asked when it asked one, each under a heading. None when the session said nothing.
+pub(super) fn account_of(text: &str) -> Option<String> {
+    let question = question_in(text);
     // The result before the question's line, so the question isn't shown twice.
     let result = match &question {
         Some(_) => text
@@ -159,6 +155,21 @@ pub(super) fn show_answer(answer: &jono::Answer) -> String {
     };
     text.push_str(&format!("Answer{by}: {}\n", answer.answer));
     text
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+/// [`question_in`] the final message of a result shaped as an agent session's (`result`).
+#[cfg(test)]
+fn builder_question(out: &Value) -> Option<String> {
+    question_in(out["result"].as_str()?)
+}
+
+/// [`account_of`] the final message of a result shaped as an agent session's (`result`).
+#[cfg(test)]
+fn builder_account(out: &Value) -> Option<String> {
+    account_of(out["result"].as_str()?)
 }
 
 #[cfg(test)]

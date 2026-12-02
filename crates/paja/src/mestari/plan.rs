@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use super::agent::{claude, discard, start_sandbox, Session};
+use super::agent::{discard, start_sandbox, ClaudeCode};
+use super::session::{Access, Agent, Request};
 use super::{
     account_data, fetch_tip, git, is_high_risk, is_tampered, lines, models_on, open_on,
     read_from_base, record, Account, Models, RepoSettings, Sessions, HIGH_RISK_FILE,
@@ -384,8 +385,28 @@ struct Asked {
     checkout: PathBuf,
 }
 
-/// Run the planning agent in a checkout of the default branch and read its paths.
+/// The planning agent's answer, as its schema shapes it.
+#[derive(serde::Deserialize)]
+struct Planned {
+    paths: Vec<String>,
+    #[serde(default)]
+    why: String,
+}
+
+/// Run the planning agent on Claude Code in a checkout of the default branch.
 fn ask(home: &Home, repo: &Path, base: &str, item: &WorkItem, models: &Models) -> Result<Asked> {
+    ask_agent(&ClaudeCode::new(home), home, repo, base, item, models)
+}
+
+/// Run the planning agent on `agent` in a checkout of the default branch and read its paths.
+fn ask_agent(
+    agent: &dyn Agent,
+    home: &Home,
+    repo: &Path,
+    base: &str,
+    item: &WorkItem,
+    models: &Models,
+) -> Result<Asked> {
     // The repository's name and hash in the name, as an item's environment has, so two
     // repositories sharing a home never plan their #5 in one checkout.
     let name = jono::env_name_for(&item.repo, &format!("plan-{}", item.number));
@@ -423,43 +444,15 @@ fn ask(home: &Home, repo: &Path, base: &str, item: &WorkItem, models: &Models) -
     };
     let result = (|| {
         discard(&env, base)?;
-        let tools = [
-            "Read",
-            "Glob",
-            "Grep",
-            "Bash(git status*)",
-            "Bash(git diff*)",
-            "Bash(git log*)",
-            "Bash(git show*)",
-            "Bash(tail *)",
-            "Bash(head *)",
-            "Bash(grep *)",
-            "Bash(wc *)",
-            "Bash(pwd)",
-        ];
-        let session = Session {
-            prompt: &prompt(item),
-            tools: &tools,
-            schema: Some(&schema()),
-            read_only: true,
-            model_args: &models.args("plan"),
-        };
-        let out = claude(home, &env, base, &session)?;
-        let paths = out["structured_output"]["paths"]
-            .as_array()
-            .context("the planning agent returned no paths")?
-            .iter()
-            .filter_map(|p| p.as_str().map(str::to_string))
-            .collect();
-        let why = out["structured_output"]["why"]
-            .as_str()
-            .filter(|w| !w.trim().is_empty())
-            .or(out["result"].as_str())
-            .unwrap_or_default()
-            .to_string();
+        let (prompt, schema) = (prompt(item), schema());
+        let request = Request::new(&env, base, models, "plan", &prompt, Access::Read);
+        let out = agent.run(&request.schema(&schema))?.finished()?;
+        let planned = out.output::<Planned>().and_then(Result::ok);
+        let planned = planned.context("the planning agent returned no paths")?;
+        let why = Some(planned.why).filter(|w| !w.trim().is_empty());
         Ok(Asked {
-            paths,
-            why,
+            paths: planned.paths,
+            why: why.unwrap_or(out.text),
             checkout: env.path.clone(),
         })
     })();
