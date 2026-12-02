@@ -7,6 +7,7 @@ crates/paja/src/redact.rs
 crates/paja/src/redact/
 crates/paja/src/comment.rs
 crates/paja/src/run.rs
+crates/paja/src/run/
 crates/paja/src/mestari/mod.rs
 crates/paja/src/mestari/checks.rs
 crates/paja/src/mestari/resume.rs
@@ -18,6 +19,7 @@ crates/paja/src/mestari/session.rs
 crates/paja/src/mestari/session/
 crates/paja/src/mestari/arbiter.rs
 crates/paja/src/mestari/land.rs
+crates/paja/src/mestari/land/
 crates/paja/src/mestari/triage.rs
 crates/paja/src/mestari/detect.rs
 crates/paja/src/mestari/plan.rs
@@ -53,6 +55,7 @@ crates/paja/src/forge/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/paja/src/platform.rs
+crates/paja/src/platform/
 .gitattributes
 Cargo.lock
 desk/capabilities/

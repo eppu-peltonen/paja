@@ -1,0 +1,384 @@
+//! An in-memory [`Forge`] for tests: issues, labels, comments and pull requests in maps, the
+//! checks a watch finds, and a way to make a call fail. What Jono and landing decide from what
+//! the forge says is tested on it with no process, no git and no network.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use anyhow::{anyhow, bail, Result};
+
+use super::{
+    BranchRead, Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel, NewPullRequest,
+    OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread, Unmergeable, Unmerged,
+};
+
+pub(crate) const REPO: &str = "acme/app";
+
+#[derive(Clone)]
+pub(crate) struct FakeIssue {
+    pub(crate) title: String,
+    pub(crate) body: String,
+    pub(crate) open: bool,
+    pub(crate) labels: BTreeSet<String>,
+}
+
+/// A pull request: the branch it merges, its description, and how it ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FakePull {
+    pub(crate) head: String,
+    pub(crate) base: String,
+    pub(crate) body: String,
+    pub(crate) open: bool,
+    /// The method it was merged with.
+    pub(crate) merged: Option<MergeMethod>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub(crate) issues: BTreeMap<u64, FakeIssue>,
+    /// By id, which is the order they were posted in: `(issue, body)`.
+    pub(crate) comments: BTreeMap<u64, (u64, String)>,
+    pub(crate) next_id: u64,
+    /// The calls that fail, by method name.
+    pub(crate) failing: BTreeSet<&'static str>,
+    /// A comment someone else posts right after this factory's next one: `(issue, body)`.
+    pub(crate) then_posted: Option<(u64, String)>,
+    /// The repository's settings; `main` with squash merging when unset.
+    pub(crate) settings: Option<RepoSettings>,
+    pub(crate) workflow: bool,
+    /// By URL.
+    pub(crate) pulls: BTreeMap<String, FakePull>,
+    /// What each watch of a pull request's checks finds, in turn; the last stays.
+    pub(crate) checks: Vec<Checks>,
+    /// How many times the checks were watched.
+    pub(crate) watched: usize,
+    /// Why the next merge fails, when it does.
+    pub(crate) unmergeable: Option<Unmergeable>,
+}
+
+#[derive(Default)]
+pub(crate) struct FakeForge(pub(crate) RefCell<State>);
+
+impl FakeForge {
+    pub(crate) fn put(&self, number: u64, body: &str, labels: &[&str]) {
+        self.0.borrow_mut().issues.insert(
+            number,
+            FakeIssue {
+                title: format!("Issue {number}"),
+                body: body.into(),
+                open: true,
+                labels: labels.iter().map(|l| l.to_string()).collect(),
+            },
+        );
+    }
+
+    pub(crate) fn close(&self, number: u64) {
+        self.0.borrow_mut().issues.get_mut(&number).unwrap().open = false;
+    }
+
+    pub(crate) fn fail(&self, call: &'static str) {
+        self.0.borrow_mut().failing.insert(call);
+    }
+
+    pub(crate) fn comment(&self, number: u64, body: &str) -> u64 {
+        let mut state = self.0.borrow_mut();
+        state.next_id += 1;
+        let id = state.next_id;
+        state.comments.insert(id, (number, body.into()));
+        id
+    }
+
+    pub(crate) fn comments(&self, number: u64) -> Vec<String> {
+        let state = self.0.borrow();
+        state
+            .comments
+            .values()
+            .filter(|(n, _)| *n == number)
+            .map(|(_, body)| body.clone())
+            .collect()
+    }
+
+    pub(crate) fn labels(&self, number: u64) -> BTreeSet<String> {
+        self.0.borrow().issues[&number].labels.clone()
+    }
+
+    /// An open pull request of `head` into `main` already there: its URL.
+    pub(crate) fn put_pull(&self, head: &str, body: &str) -> String {
+        let mut state = self.0.borrow_mut();
+        let url = pull_url(state.pulls.len() + 1);
+        state.pulls.insert(
+            url.clone(),
+            FakePull {
+                head: head.into(),
+                base: "main".into(),
+                body: body.into(),
+                open: true,
+                merged: None,
+            },
+        );
+        url
+    }
+
+    pub(crate) fn pulls(&self) -> BTreeMap<String, FakePull> {
+        self.0.borrow().pulls.clone()
+    }
+
+    fn check(&self, call: &'static str) -> Result<()> {
+        if self.0.borrow().failing.contains(call) {
+            bail!("the forge failed {call}");
+        }
+        Ok(())
+    }
+
+    fn with_issue<T>(&self, number: u64, f: impl FnOnce(&mut FakeIssue) -> T) -> Result<T> {
+        match self.0.borrow_mut().issues.get_mut(&number) {
+            Some(issue) => Ok(f(issue)),
+            None => bail!("no issue #{number}"),
+        }
+    }
+}
+
+fn url(number: u64) -> String {
+    format!("https://example.com/{REPO}/issues/{number}")
+}
+
+fn pull_url(number: usize) -> String {
+    format!("https://example.com/{REPO}/pull/{number}")
+}
+
+impl Forge for FakeForge {
+    // Jono and landing ask nothing of the repository's rules; `mestari/ready` judges them,
+    // tested with typed values.
+    fn branch_rules(&self, _branch: &str) -> BranchRead {
+        BranchRead::default()
+    }
+
+    fn first_release_tag(&self, _prefix: &str) -> Result<Option<String>, RulesUnreadable> {
+        Ok(None)
+    }
+
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
+        Ok(Vec::new())
+    }
+
+    fn repo_name(&self) -> Result<String> {
+        self.check("repo_name")?;
+        Ok(REPO.into())
+    }
+
+    fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>> {
+        self.check("open_issues")?;
+        let state = self.0.borrow();
+        Ok(state
+            .issues
+            .iter()
+            .filter(|(_, i)| i.open && i.labels.contains(label))
+            .take(limit)
+            .map(|(number, i)| OpenIssue {
+                number: *number,
+                title: i.title.clone(),
+                body: i.body.clone(),
+                url: url(*number),
+                labels: i
+                    .labels
+                    .iter()
+                    .map(|name| Label { name: name.clone() })
+                    .collect(),
+            })
+            .collect())
+    }
+
+    fn thread(&self, number: u64) -> Result<Thread> {
+        self.check("thread")?;
+        let labels = self.with_issue(number, |i| i.labels.clone())?;
+        let state = self.0.borrow();
+        Ok(Thread {
+            labels: labels.into_iter().map(|name| Label { name }).collect(),
+            comments: state
+                .comments
+                .iter()
+                .filter(|(_, (n, _))| *n == number)
+                .map(|(id, (_, body))| Comment {
+                    body: body.clone(),
+                    url: format!("{}#issuecomment-{id}", url(number)),
+                })
+                .collect(),
+        })
+    }
+
+    fn issue(&self, number: u64) -> Result<Outside> {
+        self.check("issue")?;
+        bail!("the fake forge doesn't draft specs (#{number})")
+    }
+
+    fn state(&self, number: u64) -> Result<IssueState> {
+        self.check("state")?;
+        Ok(match self.0.borrow().issues.get(&number) {
+            Some(issue) if issue.open => IssueState::Open,
+            Some(_) => IssueState::Closed,
+            None => IssueState::Unreadable,
+        })
+    }
+
+    fn reopened(&self, _number: u64) -> Result<Vec<String>> {
+        self.check("reopened")?;
+        Ok(Vec::new())
+    }
+
+    fn add_label(&self, number: u64, label: &NewLabel) -> Result<()> {
+        self.check("add_label")?;
+        self.with_issue(number, |i| i.labels.insert(label.name.into()))
+            .map(drop)
+    }
+
+    fn remove_label(&self, number: u64, label: &str) -> Result<()> {
+        self.check("remove_label")?;
+        if !self.with_issue(number, |i| i.labels.remove(label))? {
+            bail!("#{number} has no label {label}");
+        }
+        Ok(())
+    }
+
+    fn post_comment(&self, number: u64, body: &str) -> Result<Option<u64>> {
+        self.check("post_comment")?;
+        self.with_issue(number, |_| ())?;
+        let id = self.comment(number, body);
+        let then = self.0.borrow_mut().then_posted.take();
+        if let Some((n, other)) = then {
+            self.comment(n, &other);
+        }
+        Ok(Some(id))
+    }
+
+    fn edit_comment(&self, id: u64, body: &str) -> Result<()> {
+        self.check("edit_comment")?;
+        match self.0.borrow_mut().comments.get_mut(&id) {
+            Some(comment) => comment.1 = body.into(),
+            None => bail!("no comment {id}"),
+        }
+        Ok(())
+    }
+
+    fn delete_comment(&self, id: u64) -> Result<()> {
+        self.check("delete_comment")?;
+        match self.0.borrow_mut().comments.remove(&id) {
+            Some(_) => Ok(()),
+            None => bail!("no comment {id}"),
+        }
+    }
+
+    fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String> {
+        self.check("open_issue")?;
+        let number = self.0.borrow().issues.keys().max().map_or(1, |n| n + 1);
+        self.put(number, body, &[label]);
+        self.0.borrow_mut().issues.get_mut(&number).unwrap().title = title.into();
+        Ok(url(number))
+    }
+
+    fn settings(&self) -> Result<RepoSettings> {
+        self.check("settings")?;
+        Ok(self.0.borrow().settings.clone().unwrap_or(RepoSettings {
+            branch: "main".into(),
+            squash: true,
+            merge_commit: false,
+            rebase: false,
+        }))
+    }
+
+    fn has_workflow(&self) -> Result<bool> {
+        self.check("has_workflow")?;
+        Ok(self.0.borrow().workflow)
+    }
+
+    fn open_pull_request(&self, branch: &str) -> Result<Option<String>> {
+        self.check("open_pull_request")?;
+        let state = self.0.borrow();
+        Ok(state
+            .pulls
+            .iter()
+            .find(|(_, p)| p.open && p.head == branch)
+            .map(|(url, _)| url.clone()))
+    }
+
+    fn create_pull_request(&self, new: &NewPullRequest) -> Result<String> {
+        self.check("create_pull_request")?;
+        let url = self.put_pull(new.head, new.body);
+        self.0.borrow_mut().pulls.get_mut(&url).unwrap().base = new.base.into();
+        Ok(url)
+    }
+
+    fn describe_pull_request(&self, pr: &str, body: &str) -> Result<()> {
+        self.check("describe_pull_request")?;
+        match self.0.borrow_mut().pulls.get_mut(pr) {
+            Some(pull) => pull.body = body.into(),
+            None => bail!("no pull request {pr}"),
+        }
+        Ok(())
+    }
+
+    fn watch_checks(&self, pr: &str, _until: Instant) -> Result<Checks> {
+        self.check("watch_checks")?;
+        let mut state = self.0.borrow_mut();
+        if !state.pulls.contains_key(pr) {
+            bail!("no pull request {pr}");
+        }
+        state.watched += 1;
+        let found = match state.checks.len() {
+            0 => Checks::Passed,
+            1 => state.checks[0].clone(),
+            _ => state.checks.remove(0),
+        };
+        Ok(found)
+    }
+
+    fn merge(&self, _repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged> {
+        let mut state = self.0.borrow_mut();
+        if let Some(why) = state.unmergeable.take() {
+            let error = anyhow!("the forge didn't merge {pr}");
+            let advice = None;
+            return Err(Unmerged { why, error, advice });
+        }
+        match state.pulls.get_mut(pr) {
+            Some(pull) if pull.open => {
+                pull.open = false;
+                pull.merged = Some(method);
+                Ok(())
+            }
+            _ => Err(Unmerged {
+                why: Unmergeable::Failed,
+                error: anyhow!("no open pull request {pr}"),
+                advice: None,
+            }),
+        }
+    }
+
+    fn merge_commit(&self, pr: &str) -> Option<String> {
+        let state = self.0.borrow();
+        state.pulls.get(pr)?.merged.map(|_| "abc1234".to_string())
+    }
+}
+
+#[test]
+fn the_fake_keeps_the_forges_promises_for_pull_requests() {
+    let forge = FakeForge::default();
+    let new = NewPullRequest {
+        base: "main",
+        head: "paja/w",
+        title: "T",
+        body: "B",
+    };
+    let url = forge.create_pull_request(&new).unwrap();
+    assert_eq!(
+        forge.open_pull_request("paja/w").unwrap(),
+        Some(url.clone())
+    );
+    assert_eq!(forge.open_pull_request("other").unwrap(), None);
+    forge.describe_pull_request(&url, "C").unwrap();
+    assert_eq!(forge.pulls()[&url].body, "C");
+    assert!(forge.merge(REPO, &url, MergeMethod::Squash).is_ok());
+    assert!(forge.merge_commit(&url).is_some());
+    // Merged, it is no longer the branch's open pull request, and can't merge again.
+    assert_eq!(forge.open_pull_request("paja/w").unwrap(), None);
+    assert!(forge.merge(REPO, &url, MergeMethod::Squash).is_err());
+}

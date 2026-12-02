@@ -44,12 +44,15 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/pool_events.rs",
         "mestari/pool_events/tests.rs",
         "mestari/pool/replay_tests.rs",
+        "mestari/run_replay_tests.rs",
         "mestari/progress.rs",
         "mestari/ready.rs",
         "mestari/ready/claude.rs",
         // Reads the forge's branch and tag rules for `paja run --check`; warns, changes nothing.
         "mestari/ready/protection.rs",
         "mestari/ready/protection/tags.rs",
+        // Reports where a run would put agents and checks; the choice itself is `sandbox`'s.
+        "mestari/ready/sandbox.rs",
         "mestari/ready/vasara.rs",
         // Reads the log only, as `live.rs` does, and starts no process.
         "mestari/record.rs",

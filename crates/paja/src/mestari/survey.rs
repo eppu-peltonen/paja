@@ -18,7 +18,8 @@ use super::review::DESIGN_FLOOR;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
 use super::{
-    fetch_tip, git, is_tampered, models_on, read_from_base, record, Models, RepoSettings, StepUsage,
+    fetch_tip, git, is_tampered, models_on, read_from_base, record, repo_settings, Models,
+    StepUsage,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
@@ -102,7 +103,7 @@ pub fn survey(home: &Home, repo: &Path) -> Result<Survey> {
     let Some(_lock) = home.try_survey_lock(&name)? else {
         bail!("a survey of {name} is already running; wait for it to finish, then survey again");
     };
-    let settings = RepoSettings::read(&repo)?;
+    let settings = repo_settings(home, &repo)?;
     let branch = settings.branch.as_str();
     let base = fetch_tip(&repo, branch).with_context(|| {
         format!(
