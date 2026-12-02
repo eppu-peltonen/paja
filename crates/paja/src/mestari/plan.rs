@@ -12,10 +12,9 @@ use serde_json::{json, Value};
 
 use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::session::{Access, Agent, Request};
-use super::vcs::{fetch_tip, git, read_from_base};
 use super::{
-    account_data, is_high_risk, is_tampered, lines, models_on, open_on, record, Account, Models,
-    Sessions, HIGH_RISK_FILE,
+    account_data, fetch_tip, git, is_high_risk, is_tampered, lines, models_on, open_on,
+    read_from_base, record, Account, Models, Sessions, HIGH_RISK_FILE,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;

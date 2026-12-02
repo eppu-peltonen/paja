@@ -96,11 +96,7 @@ fn fetch_lock(repo: &Path) -> Option<std::fs::File> {
         .write(true)
         .open(&path)
         .ok()?;
-    let wait = std::env::var("PAJA_TEST_FETCH_WAIT_MS")
-        .ok()
-        .filter(|_| cfg!(debug_assertions))
-        .and_then(|ms| ms.parse().ok())
-        .map_or(FETCH_LOCK_WAIT, std::time::Duration::from_millis);
+    let wait = crate::home::test_fetch_wait().unwrap_or(FETCH_LOCK_WAIT);
     let started = std::time::Instant::now();
     loop {
         match file.try_lock() {

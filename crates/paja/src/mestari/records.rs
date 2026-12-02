@@ -19,8 +19,7 @@ use serde_json::{json, Value};
 
 use super::agent::{git_identity, take_streams};
 use super::progress::progress;
-use super::record;
-use super::vcs::git_command;
+use super::{record, vcs::git_command};
 use crate::comment::redact_for_comment;
 use crate::home::Home;
 use crate::jono::WorkItem;

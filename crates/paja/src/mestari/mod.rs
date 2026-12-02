@@ -89,11 +89,11 @@ use review::{review_prompt, review_schema};
 use session::{printed_result, stopped, Access, Agent, Answer, Ended, Request, Start, UsageLimit};
 use usage::{recorded_totals, window_nearly_used, LiveStep};
 use vcs::{
-    branch_exists, checked_out_in_a_worktree, fetch_tip, on_branch, read_from_base, rename_branch,
-    GitVcs, Index, Since, Vcs,
+    branch_exists, checked_out_in_a_worktree, fetch_tip, git, on_branch, read_from_base,
+    rename_branch, GitVcs, Index, Since, Vcs,
 };
 #[cfg(test)]
-use vcs::{git, review_diff, section_names};
+use vcs::{review_diff, section_names};
 use world::{Live, ToLand, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};

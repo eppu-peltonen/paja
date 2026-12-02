@@ -13,8 +13,7 @@ use serde_json::{json, Value};
 use super::progress::progress;
 use super::session::{Harness, UsageLimit};
 use super::usage::{record_live, LiveStep, LIVE_EVERY};
-use super::vcs::{git, git_command, read_from_base};
-use super::{clip, tail};
+use super::{clip, git, read_from_base, tail, vcs::git_command};
 use crate::ahjo::{Env, Tampered};
 use crate::home::Home;
 #[cfg(test)]
