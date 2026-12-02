@@ -289,3 +289,42 @@ fn live_pool_and_usage_are_what_the_keys_gave() {
         .collect();
     assert_eq!(spent, [(5, 3, 15), (6, 1, 5)]);
 }
+
+#[test]
+fn rounds_that_went_back_for_a_conflict_raise_the_round_limit_up_to_its_cap() {
+    let round = |seq: u64, n: u32, verdict: &str| {
+        event(
+            seq,
+            "run.round",
+            json!({"repo": REPO, "number": 7, "round": n, "verdict": verdict, "detail": "d",
+                   "steps": [], "next": {"feedback": "merge it"}}),
+        )
+    };
+    let mut events = vec![
+        event(1, "work.imported", serde_json::to_value(item(7)).unwrap()),
+        event(
+            2,
+            "run.started",
+            json!({"repo": REPO, "number": 7, "env": "app-7", "base": "b1"}),
+        ),
+        round(3, 1, "conflict"),
+        round(4, 2, "changes"),
+    ];
+    assert_eq!(resume_point(&events, REPO, 7).merge_rounds, 1);
+    let live = super::live::from_events(&events, &item(7), false, |_| None).unwrap();
+    assert_eq!(live.max_rounds, super::MAX_ROUNDS + 1);
+    for n in 3..=6 {
+        events.push(round(2 + u64::from(n), n, "conflict"));
+    }
+    // Five conflicts in all, but only three add a round.
+    assert_eq!(resume_point(&events, REPO, 7).merge_rounds, 5);
+    let live = super::live::from_events(&events, &item(7), false, |_| None).unwrap();
+    assert_eq!(live.max_rounds, super::MAX_ROUNDS + 3);
+    // An answer starts the count over, as it does the rounds.
+    events.push(event(
+        9,
+        "work.answered",
+        json!({"repo": REPO, "number": 7, "answer": "go on"}),
+    ));
+    assert_eq!(resume_point(&events, REPO, 7).merge_rounds, 0);
+}

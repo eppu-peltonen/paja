@@ -1,5 +1,5 @@
 //! Following a run from outside its terminal: where an item's latest run is (its round of
-//! [`MAX_ROUNDS`], the step it is in and since when, each finished round's steps and spend, the
+//! its [`round_limit`], the step it is in and since when, each finished round's steps and spend, the
 //! pull request once open), rebuilt from the event log alone. `paja work show`, its MCP tool
 //! and Paja Desk's run view all read it from here.
 
@@ -7,7 +7,9 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{StepUsage, EV_ROUND, EV_STARTED, EV_STEP, MAX_ROUNDS};
+use super::decide::round_limit;
+use super::resume::resume_point;
+use super::{StepUsage, EV_ROUND, EV_STARTED, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -24,6 +26,8 @@ pub struct Live {
     pub env: Option<LiveEnv>,
     /// The round the run is in, or the last one it reached; 0 before the first starts.
     pub round: u32,
+    /// The last round the run may reach: [`super::MAX_ROUNDS`], plus a round for each that went back
+    /// to the builder for a conflict with the default branch, up to a cap.
     pub max_rounds: u32,
     /// The step that started last and hasn't finished with its round, if any.
     pub step: Option<LiveStep>,
@@ -172,7 +176,7 @@ pub fn from_events(
             .and_then(|e| e.data["env"].as_str())
             .and_then(&env),
         round: 0,
-        max_rounds: MAX_ROUNDS,
+        max_rounds: round_limit(resume_point(events, &item.repo, item.number).merge_rounds),
         step: None,
         steps: Vec::new(),
         rounds: Vec::new(),

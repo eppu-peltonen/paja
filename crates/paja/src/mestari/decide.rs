@@ -39,13 +39,28 @@ pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, 
     (then, state)
 }
 
-/// Back to the builder with the round's verdict and detail; the fifth round is the last.
-fn back(round: u32, verdict: RoundVerdict, detail: String) -> Then {
+/// The most rounds a run adds to [`MAX_ROUNDS`] for merging the default branch in: a round that
+/// went back to the builder only because the branch conflicts with it doesn't use up one of the
+/// rounds the change gets to settle its review, up to this many times.
+pub(super) const MERGE_ROUNDS: u32 = 3;
+
+/// The last round a run may reach once `merge_rounds` of its rounds went back to the builder
+/// for a conflict with the default branch.
+pub(super) fn round_limit(merge_rounds: u32) -> u32 {
+    MAX_ROUNDS + merge_rounds.min(MERGE_ROUNDS)
+}
+
+/// Back to the builder with the round's verdict and detail. A conflict with the default branch
+/// adds a round to the run's limit, up to [`MERGE_ROUNDS`]; the round at the limit is the last.
+fn back(round: u32, verdict: RoundVerdict, detail: String, state: &mut RunState) -> Then {
+    if verdict == RoundVerdict::Conflict {
+        state.merge_rounds += 1;
+    }
     Then::Back(Back {
         verdict,
         detail,
         unlanded: Vec::new(),
-        last: round >= MAX_ROUNDS,
+        last: round >= state.round_limit(),
     })
 }
 
@@ -65,13 +80,13 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 "The previous round made no new commits. Fix these blockers and commit:\n\n{blockers}"
             );
             state.tell("the builder committed no fix; asking again");
-            back(round, RoundVerdict::NoChange, state.feedback.clone())
+            back(round, RoundVerdict::NoChange, state.feedback.clone(), state)
         }
         Build::Nothing => {
             state.feedback =
                 "The previous round made no commits. Make the change and commit it.".into();
             state.tell("the builder committed nothing; asking again");
-            back(round, RoundVerdict::NoChange, state.feedback.clone())
+            back(round, RoundVerdict::NoChange, state.feedback.clone(), state)
         }
         Build::Unfinished(caught) => {
             let branch = &state.branch;
@@ -93,7 +108,7 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
             };
             state.blockers_too();
             state.tell("the builder left the merge unfinished; asking again");
-            back(round, RoundVerdict::Conflict, state.feedback.clone())
+            back(round, RoundVerdict::Conflict, state.feedback.clone(), state)
         }
         Build::Asked(asked) => Then::Escalate(Escalation {
             question: format!("Paja's builder needs a decision before it can go on:\n\n{asked}"),
@@ -121,7 +136,7 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 state.feedback.push_str(&format!("\n\n{merge}"));
             }
             state.blockers_too();
-            back(round, RoundVerdict::TurnLimit, note)
+            back(round, RoundVerdict::TurnLimit, note, state)
         }
         Build::UsageLimit(limit) => Then::Pause(limit),
     }
@@ -162,7 +177,7 @@ fn caught_up(state: &mut RunState, round: u32, caught: CatchUp) -> Then {
                 "the branch conflicts with {}; sending the merge to the builder",
                 state.branch
             ));
-            back(round, RoundVerdict::Conflict, files.join(", "))
+            back(round, RoundVerdict::Conflict, files.join(", "), state)
         }
     }
 }
@@ -175,7 +190,7 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
         Checks::Hidden(hidden) => {
             state.feedback = hidden.clone();
             state.blockers_too();
-            back(round, RoundVerdict::IndexFlags, hidden)
+            back(round, RoundVerdict::IndexFlags, hidden, state)
         }
         Checks::Failed { verdict, failure } => {
             let what = failed_check(&verdict);
@@ -193,7 +208,7 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
             state.tell(format!(
                 "{what} failed; sending the failure back to the builder"
             ));
-            back(round, verdict, failure)
+            back(round, verdict, failure, state)
         }
         Checks::Passed { risky, rewritten } => {
             state.risky = risky;
@@ -282,7 +297,7 @@ fn judged(state: &mut RunState, round: u32, reviewed: Reviewed) -> Then {
                  review: drop anything the issue doesn't need, and commit."
             );
             state.blockers_too();
-            back(round, RoundVerdict::TurnLimit, note)
+            back(round, RoundVerdict::TurnLimit, note, state)
         }
         Reviewed::UsageLimit(limit) => Then::Pause(limit),
     }
@@ -305,7 +320,7 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
     // Every finding in the change is fixed in it: a clean `land` with some still open goes
     // back to the builder as a fix plan, until the last round, which lands with them listed.
     let steps = plan_steps(reviews);
-    if all_land && !steps.is_empty() && round < MAX_ROUNDS {
+    if all_land && !steps.is_empty() && round < state.round_limit() {
         let plan = plan_of(&steps);
         state.tell("review left findings; sending them back to the builder");
         state.feedback = format!(
@@ -317,7 +332,12 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
             blockers: plan,
             follow_ups: outside(&state.follow_ups),
         });
-        return back(round, RoundVerdict::Reviewed(verdicts), summaries(reviews));
+        return back(
+            round,
+            RoundVerdict::Reviewed(verdicts),
+            summaries(reviews),
+            state,
+        );
     }
     // The approved review's findings go in the log too: a run stopped at the turn to land, or
     // in the CI wait, resumes with them and without reviewing again.
@@ -420,7 +440,7 @@ fn changes_asked(
         follow_ups,
     });
     let verdict = RoundVerdict::Reviewed(reviews.iter().map(|r| r.verdict.clone()).collect());
-    back(round, verdict, summaries(reviews))
+    back(round, verdict, summaries(reviews), state)
 }
 
 /// The turn to land: a conflict or failed checks on the latest default branch, or a red CI, is
@@ -437,7 +457,7 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
                 "{branch} moved on after the review and conflicts with the branch; sending the \
                  merge to the builder"
             ));
-            back(round, RoundVerdict::Conflict, files.join(", "))
+            back(round, RoundVerdict::Conflict, files.join(", "), state)
         }
         Landed::Failed { verdict, failure } => {
             let what = failed_check(&verdict);
@@ -452,7 +472,7 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
                 "{what} failed on the latest default branch; sending the failure back to the \
                  builder"
             ));
-            back(round, verdict, failure)
+            back(round, verdict, failure, state)
         }
         Landed::CiRed { commit, why, left } => {
             state.tell("CI failed; sending the failure back to the builder");
@@ -465,7 +485,7 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
                 blockers: why.clone(),
                 follow_ups: outside(&state.follow_ups),
             });
-            let mut then = back(round, RoundVerdict::CiFailed, why);
+            let mut then = back(round, RoundVerdict::CiFailed, why, state);
             if let Then::Back(back) = &mut then {
                 if back.last {
                     back.unlanded = left;

@@ -1540,7 +1540,8 @@ fn run_item(
 /// or pauses, or the rounds run out.
 fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Result<RunReport> {
     let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
-    for round in state.start..=MAX_ROUNDS {
+    let mut round = state.start;
+    while round <= state.round_limit() {
         run.round = round;
         let mut now = begin_round(ctx, &mut state, round, &mut run.steps)?;
         let mut then = Then::Run(Phase::Build);
@@ -1565,7 +1566,11 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
                 }
-                Then::Ask(ask) => return ask_person(ctx, round, ask),
+                Then::Ask(ask) => {
+                    let report = ask_person(ctx, round, ask);
+                    record_left(ctx, &report, &unsettled(home, repo, &state.follow_ups));
+                    return report;
+                }
                 Then::Stop(report) => return Ok(report),
                 Then::Pause(limit) => {
                     return usage_stopped(home, repo, item, round, &limit, now.steps);
@@ -1577,6 +1582,7 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                 progress(&line);
             }
         }
+        round += 1;
     }
     out_of_rounds(ctx, &state)
 }
@@ -1692,17 +1698,12 @@ fn out_of_rounds(ctx: &ItemRun, state: &RunState) -> Result<RunReport> {
     } else {
         ("the change still isn't ready", state.feedback.clone())
     };
+    let rounds = state.round_limit();
     let question = format!(
-        "Paja tried {MAX_ROUNDS} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
+        "Paja tried {rounds} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
          Answer with what should change, or what is out of scope."
     );
-    settle(
-        &ctx.scene(&state.base),
-        &question,
-        &feedback,
-        "",
-        MAX_ROUNDS,
-    )
+    settle(&ctx.scene(&state.base), &question, &feedback, "", rounds)
 }
 
 /// With `sessions = full`, publish a step's transcript; `reviewer` is a reviewer's number and
@@ -1725,14 +1726,14 @@ fn publish(ctx: &ItemRun, round: u32, role: &str, reviewer: Option<(u32, u32)>, 
 /// The build: the builder makes the change, or fixes it, unless the cut-off round already
 /// committed it. What the round leaves must be a finished change with commits of its own.
 fn build_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Build> {
-    let round = now.number;
+    let (round, limit) = (now.number, state.round_limit());
     if now.skip_build {
         progress(&format!(
-            "round {round} of {MAX_ROUNDS}: the build is already committed; skipping it"
+            "round {round} of {limit}: the build is already committed; skipping it"
         ));
     } else {
         progress(&format!(
-            "round {round} of {MAX_ROUNDS}: Claude is building the change (often 5 to 30 minutes)"
+            "round {round} of {limit}: Claude is building the change (often 5 to 30 minutes)"
         ));
         if let Some(stopped) = run_builder(ctx, state, now)? {
             return Ok(stopped);

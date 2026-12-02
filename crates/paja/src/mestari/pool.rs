@@ -1752,7 +1752,7 @@ fn round_tokens(event: &Event) -> u64 {
         .unwrap_or(0)
 }
 
-/// The review round an item's events say it is in, capped at the rounds a change gets.
+/// The review round an item's events say it is in, capped at the most rounds a change gets.
 fn worker_round(mine: &[&Event]) -> u32 {
     let mut round = 1;
     for e in mine {
@@ -1766,7 +1766,7 @@ fn worker_round(mine: &[&Event]) -> u32 {
             _ => {}
         }
     }
-    round.min(super::MAX_ROUNDS)
+    round.min(super::decide::round_limit(super::decide::MERGE_ROUNDS))
 }
 
 /// Where each reviewer of the round in progress stands, from the item's events in order.

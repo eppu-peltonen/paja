@@ -20,7 +20,11 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   round, not only blockers. After the fifth it lands only if the reviewers say `land`; otherwise it is escalated. A
   round that fails on a turn limit (the builder's, or a reviewer's after its one focused retry) counts against the
   five without a verdict. Builder and reviewer limit hits are counted separately: a second round failed by the same
-  kind of step escalates.
+  kind of step escalates. A round that goes back to the builder only because the branch conflicts with the default
+  branch (at the catch-up, at the turn to land, or a merge the builder left unfinished) adds a round to the limit,
+  up to three in all, since the default branch moving on is no sign the review isn't converging; past three, a
+  conflict uses up a round like any other. The count holds across a resumed run and starts over when the item is
+  answered, as the rounds do, and `paja work show` and Paja Desk show the raised limit.
 - **Every finding in the change is fixed in it.** A reviewer judges the change against its item. It answers `changes`
   for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule,
   missing tests for the new behaviour, or a design rule the change breaks) and lists every finding beside its
@@ -156,13 +160,14 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
   and the raw question one click away.
 - **Always escalated, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` when the arbiter already
   answered the same question on this item (word for word, ignoring surrounding white space: this stops a repeat of
-  Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its
-  question gets a new answer, and the three-answer cap is what bounds that), when it already gave the item three answers
-  (so an item that keeps escalating with new questions reaches the person; a person's answers count toward neither
-  limit), when the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list
-  hook or anything under `.github/workflows/`, or when the escalation or the answer may weaken a check. The arbiter's
-  own `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`.
-  Word and path rules back it up:
+  Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its question gets a new
+  answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an item that
+  keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when the
+  change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or anything
+  under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so an added one
+  only makes more of the code need two reviewers), or when the escalation or the answer may weaken a check. The
+  arbiter's own `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as
+  `false`. Word and path rules back it up:
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
     and the summaries are written by reviewers, who are asked whether a change weakens a check, so one kind of

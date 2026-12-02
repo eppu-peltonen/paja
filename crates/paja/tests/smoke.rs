@@ -17235,62 +17235,76 @@ fn init_no_agent_never_runs_the_agent_and_uses_the_table() {
     assert!(!tmp.path().join("claude-calls").exists());
 }
 
+/// CI that never reports is not the builder's to fix: the run waits for it again from the back
+/// of the queue to land, and after the third wait asks the person with Mestari's own brief,
+/// recommending another wait. The arbiter, which can't make GitHub run CI, is not asked.
 #[test]
-fn ci_that_never_reports_escalates_instead_of_spending_a_round() {
+fn ci_that_never_reports_is_waited_for_three_times_then_asked_without_the_arbiter() {
     let f = Factory::new("test -f feature.txt\n", "land");
     std::fs::write(f.tmp.path().join("ci-silent"), "").unwrap();
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let question = report["question"].as_str().unwrap();
     assert!(
-        report["question"]
-            .as_str()
-            .unwrap()
-            .contains("CI did not report"),
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("CI did not report"),
         "{report}"
     );
     assert!(
-        !stderr.contains("sending the failure back to the builder"),
+        stderr.contains("waiting for it again (2 of 3 waits)")
+            && stderr.contains("waiting for it again (3 of 3 waits)"),
         "{stderr}"
     );
-    // Mestari's arbiter reads it first, and the person gets a brief either way.
     assert!(
-        stderr.contains("the arbiter is reading the escalation"),
+        !stderr.contains("sending the failure back to the builder")
+            && !stderr.contains("the arbiter is reading the escalation"),
         "{stderr}"
     );
+    assert!(events_of(&f, "run.arbitrated").is_empty());
+    // One round: the waits spent none.
+    assert_eq!(report["rounds"], 1, "{report}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    let brief = &item["brief"];
     assert!(
-        item["brief"]["decision"]
+        brief["decision"]
             .as_str()
             .unwrap()
             .contains("CI did not report"),
+        "{item}"
+    );
+    assert_eq!(brief["recommended"], 0, "{item}");
+    assert!(
+        brief["options"][0]
+            .as_str()
+            .unwrap()
+            .contains("wait for it and land the change"),
         "{item}"
     );
 }
 
+/// The person's answer to CI that never reports queues the item again, and CI that stays
+/// silent is waited for again before the person is asked a second time, still without the
+/// arbiter.
 #[test]
-fn ci_that_never_reports_twice_gets_one_arbiter_retry_then_reaches_the_person() {
+fn ci_that_never_reports_after_an_answer_is_waited_for_again_then_asked_again() {
     let f = Factory::new("test -f feature.txt\n", "land");
     std::fs::write(f.tmp.path().join("ci-silent"), "").unwrap();
-    arbiter_answers(&f, "Run it again; CI may have been slow to start.");
     let (first, _) = f.run_with_stderr();
-    assert_arbitrated(&f, &first, "Run it again; CI may have been slow to start.");
-    // CI stays silent: the arbiter's second answer is overruled, so it can't loop.
+    assert_eq!(first["outcome"], "escalated", "{first}");
+    let (ok, answered) = paja(
+        &f.home,
+        &f.repo,
+        &["work", "answer", "5", "CI ran; land it."],
+    );
+    assert!(ok, "{answered}");
     let (second, stderr) = f.run_with_stderr();
     assert_eq!(second["outcome"], "escalated", "{second}\n{stderr}");
-    let arbitrated = events_of(&f, "run.arbitrated");
-    assert_eq!(arbitrated.len(), 2, "{arbitrated:?}");
-    assert!(arbitrated[1]["data"]["overruled"]
-        .as_str()
-        .unwrap()
-        .contains("at most once"));
-    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert!(
-        item["brief"]["happened"]
-            .as_str()
-            .unwrap()
-            .contains("wanted to answer it, but a person has to"),
-        "{item}"
+        stderr.contains("waiting for it again (3 of 3 waits)"),
+        "{stderr}"
     );
+    assert!(events_of(&f, "run.arbitrated").is_empty());
+    assert_eq!(events_of(&f, "run.escalated").len(), 2);
 }
 
 /// `paja run` in the factory's checkout with `vars` set, its stdout and stderr read, ended
