@@ -22,6 +22,16 @@ pub(super) fn checks(home: &Home, ok: &Untampered, branch: &str) -> Vec<Check> {
     checks_from(&GhForge::new(home, ok).within(Some(LIMIT)), branch)
 }
 
+/// The branch check when no branch name is known, so GitHub can't be asked about its rules.
+pub(super) fn unnamed_branch() -> Check {
+    warning(
+        BRANCH,
+        "can't tell whether the default branch is protected: its name is unknown (gh didn't name \
+         it and origin/HEAD doesn't point at a branch)",
+        "run `git remote set-head origin -a`, then `paja run --check` again",
+    )
+}
+
 fn checks_from(forge: &dyn Forge, branch: &str) -> Vec<Check> {
     let settings = match forge.repo_name() {
         Ok(name) => format!("https://github.com/{name}/settings/rules"),

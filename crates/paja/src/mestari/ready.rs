@@ -662,8 +662,23 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     }
     checks.push(vasara::checks(proof.path(), &commit, &rev));
     checks.push(vasara::structure(proof.path(), &commit, &rev));
-    let branch = rev.strip_prefix("origin/").unwrap_or(&rev);
-    checks.extend(protection::checks(home, &proof, branch));
+    // `origin/HEAD` stands for whatever branch it points at; GitHub is asked by that name.
+    let named = if rev == "origin/HEAD" {
+        git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    } else {
+        Some(rev.clone())
+    };
+    match named
+        .as_deref()
+        .map(|n| n.strip_prefix("origin/").unwrap_or(n))
+        .filter(|n| !n.is_empty() && *n != "HEAD")
+    {
+        Some(branch) => checks.extend(protection::checks(home, &proof, branch)),
+        None => checks.push(protection::unnamed_branch()),
+    }
     // The model per role: a role this Paja doesn't know is skipped on every pass, which only
     // stderr would otherwise say.
     let models_file = crate::mestari::MODELS_FILE;
