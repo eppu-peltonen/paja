@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::builder::answers;
@@ -17,14 +17,14 @@ use super::land::escalated;
 use super::progress::progress;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::{
-    clip, fetch_tip, git, is_tampered, lines, models_on, read_from_base, record, record_account,
+    clip, fetch_tip, git, is_tampered, lines, models_on, read_from_base, record_account,
     record_step, records, stop_point, Account, Models, RunReport, Scene, Sessions, CHECKS_FILE,
     HIGH_RISK_FILE, MODELS_FILE,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
-use crate::run::{ReviewVerdict, RulingVerdict, StepUsage, EV_ARBITRATED, EV_ROUND};
+use crate::run::{Arbitrated, ReviewVerdict, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
 
 /// The arbiter's own verdict, as its schema shapes it.
 #[derive(Debug, Deserialize)]
@@ -838,25 +838,29 @@ pub(super) fn settle(
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
     };
-    let model = models.chosen("arbiter").map(|m| m.model.clone());
-    let event = |verdict: RulingVerdict, extra: Value| {
-        let mut data = json!({
-            "repo": item.repo, "number": item.number, "round": round,
-            "verdict": verdict, "model": model, "steps": [used],
-        });
-        if let (Some(data), Some(extra)) = (data.as_object_mut(), extra.as_object()) {
-            data.extend(extra.clone());
-        }
-        record(home, EV_ARBITRATED, data)
+    let base = Arbitrated {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round,
+        verdict: RulingVerdict::Escalate,
+        model: models.chosen("arbiter").map(|m| m.model.clone()),
+        steps: vec![used],
+        answer: None,
+        reason: None,
+        question: None,
+        overruled: None,
     };
+    let event = |e: Arbitrated| RunEvent::Arbitrated(e).record(home).map(drop);
     let account = |ruling: Option<&Ruling>, asked: Option<&str>, overruled: Option<&str>| {
         let text = arbiter_account(ruling, &said, asked, overruled);
         record_account(scene, &Account::of(round, "arbiter", &text))
     };
     let Some(ruling) = ruling else {
         account(None, None, None)?;
-        let asked = json!({ "question": clip(question) });
-        event(RulingVerdict::Escalate, asked)?;
+        event(Arbitrated {
+            question: Some(clip(question)),
+            ..base
+        })?;
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
     };
@@ -868,10 +872,14 @@ pub(super) fn settle(
     if ruling.verdict.answers() && refusal.is_none() {
         let answer = ruling.answer.trim().to_string();
         account(Some(&ruling), None, None)?;
-        event(
-            RulingVerdict::Answer,
-            json!({ "answer": answer, "reason": clip(&ruling.reason) }),
-        )?;
+        let (answer_to, reason) = (Some(answer.clone()), Some(clip(&ruling.reason)));
+        let verdict = RulingVerdict::Answer;
+        event(Arbitrated {
+            verdict,
+            answer: answer_to,
+            reason,
+            ..base
+        })?;
         jono::answer_by_arbiter(home, &item.repo, item.number, question, &answer)?;
         // The branch keeps the work; the worktree and its ports are freed, as for an escalation.
         let _ = ahjo::remove(home, &env.name, true);
@@ -912,13 +920,12 @@ pub(super) fn settle(
         }
     };
     account(Some(&ruling), Some(&asked), refusal.as_deref())?;
-    event(
-        RulingVerdict::Escalate,
-        json!({
-            "question": clip(&asked),
-            "overruled": refusal,
-        }),
-    )?;
+    let (said_q, overruled) = (Some(clip(&asked)), Some(refusal.clone()));
+    event(Arbitrated {
+        question: said_q,
+        overruled,
+        ..base
+    })?;
     let brief = brief(
         item,
         Some(&ruling),

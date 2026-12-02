@@ -8,106 +8,16 @@
 use std::path::Path;
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
-use serde_json::json;
 
-use super::record;
 use crate::comment::GITHUB_COMMENT_CHARS;
 use crate::forge::Forge;
 use crate::home::Home;
 use crate::jono::WorkItem;
 use crate::redact::{public_places, redact, user_homes};
-use crate::run::EV_FOLLOW_UP;
-
-/// What kind of finding a reviewer reports beside its verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FindingKind {
-    /// What keeps the change from landing: a bug in what the issue asks for, a security hole the
-    /// change opens, a broken rule, missing tests, or a design rule the change breaks.
-    Blocker,
-    /// A wrong result in the change that is not a blocker.
-    Bug,
-    /// A security or data-loss risk, or a missing test for behaviour that could break.
-    Risk,
-    /// A real design improvement in the change that breaks no design rule.
-    Design,
-    /// Style, naming, comment wording or a small refactor.
-    Nit,
-    /// A real problem in code the change doesn't touch: not fixed here, since one concern goes
-    /// in each pull request. Recorded in the log and the pull request's description.
-    Outside,
-}
-
-/// One review finding, and the step of the fix plan it hands the builder: where, what is wrong,
-/// the exact change and how to see it is done. A plain string, as reviewers wrote them before
-/// findings were marked, reads as a `risk`, so it is still fixed rather than lost; a finding
-/// written before findings were plan steps reads with no place, fix or check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Finding {
-    pub kind: FindingKind,
-    #[serde(rename = "finding")]
-    pub text: String,
-    /// The repository-relative path, with a line or the function name when there is one.
-    #[serde(rename = "where", skip_serializing_if = "String::is_empty")]
-    pub place: String,
-    /// The exact change the builder makes.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub fix: String,
-    /// How the builder and the re-review see it is done.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub check: String,
-}
-
-impl<'de> Deserialize<'de> for Finding {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Shape {
-            Plain(String),
-            Marked {
-                kind: FindingKind,
-                finding: String,
-                #[serde(default, rename = "where")]
-                place: String,
-                #[serde(default)]
-                fix: String,
-                #[serde(default)]
-                check: String,
-            },
-        }
-        Ok(match Shape::deserialize(deserializer)? {
-            Shape::Plain(text) => Finding::new(FindingKind::Risk, text),
-            Shape::Marked {
-                kind,
-                finding,
-                place,
-                fix,
-                check,
-            } => Finding {
-                kind,
-                text: finding,
-                place,
-                fix,
-                check,
-            },
-        })
-    }
-}
+pub use crate::run::{Finding, FindingKind};
+use crate::run::{FollowUp, RunEvent};
 
 impl Finding {
-    /// A finding with no place, fix or check: what a reviewer wrote before findings were plan
-    /// steps, or a blocker Mestari makes from a review's text.
-    pub fn new(kind: FindingKind, text: impl Into<String>) -> Self {
-        Finding {
-            kind,
-            text: text.into(),
-            place: String::new(),
-            fix: String::new(),
-            check: String::new(),
-        }
-    }
-
     /// The finding with its kind, its place and its fix, as a reviewer, the log or a pull
     /// request sees it.
     pub fn shown(&self) -> String {
@@ -257,22 +167,20 @@ pub(super) fn record_follow_up(
     issue: Option<&str>,
     error: &str,
 ) {
-    let _ = record(
-        home,
-        EV_FOLLOW_UP,
-        json!({
-            "repo": item.repo,
-            "number": item.number,
-            "finding": finding,
-            "issue": issue,
-            "error": (!error.is_empty()).then_some(error),
-        }),
-    );
+    let _ = RunEvent::FollowUp(FollowUp {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        finding: finding.to_string(),
+        issue: issue.map(str::to_string),
+        error: (!error.is_empty()).then(|| error.to_string()),
+    })
+    .record(home);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn finding(kind: FindingKind, text: &str) -> Finding {
         Finding::new(kind, text)

@@ -1,46 +1,63 @@
-//! The facts of a run the event log records and several parts read: the names of the `run.*`
-//! events, and what an agent step spent. Mestari writes them; Jono, the usage report and Desk
-//! read them, so they live below all of those.
+//! The facts of a run the event log records and several parts read: the `run.*` events, typed
+//! in [`RunEvent`], the findings they carry, and what an agent step spent. Mestari writes them;
+//! Jono, the usage report and Desk read them, so they live below all of those.
 
+mod events;
+mod finding;
 mod verdict;
+pub use events::{
+    Approval, Arbitrated, Changed, Checked, Counts, Escalated, FollowUp, Landed, Next, Prior,
+    Pushed, Reviewed, Round, RunEvent, Started, Step, StepDiscarded, StepOn, StepStarted,
+    TamperChecked, Tampered, Turn,
+};
+pub use finding::{Finding, FindingKind};
 pub use verdict::{ReviewVerdict, RoundVerdict, RulingVerdict};
 
 use serde::{Deserialize, Serialize};
 
 use crate::events::Event;
 
+/// [`Started`].
 pub const EV_STARTED: &str = "run.started";
+/// [`Round`].
 pub const EV_ROUND: &str = "run.round";
-/// A step of a round starts: `{repo, number, round, role, model, reviewer, pr}`. The role is a
-/// `.paja/models` role for an agent step, `checks` for Vasara's checks, or `ci` (waiting for
-/// CI) or `land` (no CI) once the pull request `pr` is open. What a finished step spent is
-/// still in `run.round`. A review step also has `reviewers`, how many reviewers the round has.
+/// [`Step`].
 pub const EV_STEP: &str = "run.step";
-/// A reviewer's [`ReviewVerdict`] is in: `{repo, number, round, reviewer, verdict}`.
+/// [`Reviewed`].
 pub const EV_REVIEWED: &str = "run.reviewed";
-/// A builder session is about to start: its session id, recorded before it runs, so a run
-/// that is killed mid-session can resume it.
+/// [`StepStarted`].
 pub const EV_STEP_STARTED: &str = "run.step_started";
-/// Vasara's checks passed on a commit: `{repo, number, round, commit, base, checks_passed,
-/// structure: {over, inherited}}` (`structure` on new events only).
+/// [`Checked`].
 pub const EV_CHECKED: &str = "run.checked";
-/// A builder session's work was thrown away (the hook never ran), so it is never resumed.
+/// [`StepDiscarded`].
 pub const EV_STEP_DISCARDED: &str = "run.step_discarded";
+/// [`Landed`].
 pub const EV_LANDED: &str = "run.landed";
-/// Mestari pushed an item's branch to land it: `{repo, number, commit}`. A later landing of the
-/// item may push over that commit (see `land::choose_lease`).
+/// [`Pushed`]. A later landing of the item may push over that commit (see
+/// `land::choose_lease`).
 pub const EV_PUSHED: &str = "run.pushed";
-/// The files a round's change touches against the default branch, once its checks passed:
-/// `{repo, number, round, paths}`.
+/// [`Changed`].
 pub const EV_CHANGED: &str = "run.changed";
+/// [`Escalated`].
 pub const EV_ESCALATED: &str = "run.escalated";
-/// The arbiter agent looked at an escalation before it reached the person: `{repo, number,
-/// round, verdict, model}`, its [`RulingVerdict`], with the `answer` or the `question`, and
-/// `overruled` when Mestari overruled a [`RulingVerdict::Answer`].
+/// [`Arbitrated`].
 pub const EV_ARBITRATED: &str = "run.arbitrated";
-/// A review finding the change landed without (`not filed: ...`). No issue is filed for it; older
-/// logs hold ones that were.
+/// [`FollowUp`].
 pub const EV_FOLLOW_UP: &str = "run.follow_up";
+/// A run that waits for another to finish landing in the same repository: a [`Turn`]. Single
+/// runs write it as pool workers do, so it is a `run.*` event.
+pub const EV_MERGING: &str = "run.merging";
+/// A run that takes its turn to land: a [`Turn`]. It holds the turn until the change lands, or
+/// goes back to its builder.
+pub const EV_LANDING: &str = "run.landing";
+/// The name [`EV_MERGING`] had in logs written before the rename, read as it.
+pub const OLD_MERGING: &str = "pool.merging";
+/// The name [`EV_LANDING`] had in logs written before the rename, read as it.
+pub const OLD_LANDING: &str = "pool.landing";
+/// [`Tampered`].
+pub const EV_TAMPERED: &str = "run.tampered";
+/// [`TamperChecked`].
+pub const EV_TAMPER_CHECKED: &str = "run.tamper_checked";
 /// An agent step's own final account, published in the run record unless `.paja/open` on the
 /// default branch says `sessions = off`: `{repo, number, round, role, reviewer, text, cut}`,
 /// (older logs hold `transcript: "not published"` with `sessions = full`). The role is `plan` (round 0: the
