@@ -14499,7 +14499,11 @@ fn without_sbx_the_checks_run_under_bwrap_and_reach_only_the_worktree() {
     let Some(bwrap) = real_bwrap() else {
         return;
     };
-    let tmp = tempfile::tempdir().unwrap();
+    // Not under `/tmp`, which is an empty tmpfs inside `bwrap` whatever the profile mounts: a
+    // profile that leaks the person's home, or a parent of it, makes the canary readable.
+    let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(target_tmp).unwrap();
+    let tmp = tempfile::tempdir_in(target_tmp).unwrap();
     let person = tmp.path().join("person");
     std::fs::create_dir_all(&person).unwrap();
     let canary = person.join("canary.txt");

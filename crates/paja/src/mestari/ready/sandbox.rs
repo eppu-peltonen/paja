@@ -113,7 +113,9 @@ pub(super) fn unreadable(repo: &Path, commit: &str, rev: &str) -> Option<Check> 
             SANDBOX,
             format!(
                 "under `bwrap` these check commands on {rev} can't find their program, which is \
-                 outside the system, the toolchain and the folders of {}'s programs: {}",
+                 outside the system, the toolchain and the folders of {}'s programs (a folder that \
+                 is, holds or is inside your home folder or Paja's home, or is relative, is never \
+                 readable): {}",
                 crate::hook::COMMANDS_FILE,
                 out_of_reach
                     .iter()
@@ -122,8 +124,8 @@ pub(super) fn unreadable(repo: &Path, commit: &str, rev: &str) -> Option<Check> 
                     .join(", ")
             ),
             format!(
-                "list the program in {} on the default branch (its folder is then readable), or \
-                 set {}=off to run the checks on the host",
+                "list the program in {} on the default branch (its folder is then readable), move \
+                 it out of your home folder, or set {}=off to run the checks on the host",
                 crate::hook::COMMANDS_FILE,
                 crate::sandbox::BWRAP_VAR
             ),

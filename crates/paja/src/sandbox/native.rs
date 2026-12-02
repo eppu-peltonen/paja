@@ -89,8 +89,9 @@ impl Reach {
     /// The reach for checks that may run `programs`, from this process's `PATH` and toolchain.
     fn find(programs: &[String]) -> Reach {
         let listed: Vec<&str> = programs.iter().map(String::as_str).collect();
-        let first = folders_of(&listed, &[]);
-        let last = folders_of(&ALWAYS, &first);
+        let keep_out = kept_out();
+        let first = folders_of(&listed, &[], &keep_out);
+        let last = folders_of(&ALWAYS, &first, &keep_out);
         let mut readable = crate::platform::dependency_roots();
         readable.extend(first.iter().chain(&last).cloned());
         Reach {
@@ -111,9 +112,45 @@ impl Reach {
     }
 }
 
+/// What no program's folder may expose, each as spelled and with links resolved: the person's
+/// home (which a folder may not be or hold, but may be inside: `~/.cargo/bin`), and Paja's home
+/// (which it may not be, hold or be inside).
+#[derive(Debug, Default)]
+struct KeepOut {
+    home: Vec<PathBuf>,
+    paja_home: Vec<PathBuf>,
+}
+
+fn kept_out() -> KeepOut {
+    let spelled = |dir: Option<PathBuf>| -> Vec<PathBuf> {
+        let dir = dir.into_iter();
+        dir.flat_map(|d| [d.canonicalize().ok(), Some(d)])
+            .flatten()
+            .collect()
+    };
+    let paja_home = crate::home::Home::from_env()
+        .ok()
+        .map(|h| h.root().to_path_buf());
+    KeepOut {
+        home: spelled(crate::platform::home_dir()),
+        paja_home: spelled(paja_home),
+    }
+}
+
+/// Whether making `dir` readable would expose what `keep_out` names: it is relative, is or holds
+/// the person's home (`~`, `/home`, `/`), or is, holds or is inside Paja's home.
+fn exposes(dir: &Path, keep_out: &KeepOut) -> bool {
+    !dir.is_absolute()
+        || keep_out.home.iter().any(|h| h.starts_with(dir))
+        || keep_out
+            .paja_home
+            .iter()
+            .any(|p| p.starts_with(dir) || dir.starts_with(p))
+}
+
 /// The folders `names` are found in on `PATH` (as found, and with links resolved), outside the
-/// system and not in `known`.
-fn folders_of(names: &[&str], known: &[PathBuf]) -> Vec<PathBuf> {
+/// system, not in `known`, and not exposing `keep_out`.
+fn folders_of(names: &[&str], known: &[PathBuf], keep_out: &KeepOut) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = Vec::new();
     for found in names
         .iter()
@@ -122,7 +159,8 @@ fn folders_of(names: &[&str], known: &[PathBuf]) -> Vec<PathBuf> {
         let real = found.canonicalize().ok();
         for program in [Some(found), real].into_iter().flatten() {
             let dir = program.parent().map(Path::to_path_buf);
-            if let Some(dir) = dir.filter(|d| !in_system(d) && !folders.contains(d)) {
+            let fits = |d: &PathBuf| !in_system(d) && !folders.contains(d) && !exposes(d, keep_out);
+            if let Some(dir) = dir.filter(fits) {
                 if !known.contains(&dir) {
                     folders.push(dir);
                 }
@@ -430,6 +468,28 @@ mod tests {
         );
         // A plain repository keeps its git directory inside: nothing more to write.
         assert_eq!(git_common_dir(&repo), None);
+    }
+
+    #[test]
+    fn a_programs_folder_may_not_expose_the_homes() {
+        let keep_out = KeepOut {
+            home: vec![PathBuf::from("/home/me")],
+            paja_home: vec![PathBuf::from("/home/me/.paja")],
+        };
+        for exposing in [
+            "/home/me",
+            "/home",
+            "/",
+            "/home/me/.paja",
+            "/home/me/.paja/bin",
+            "bin",
+            ".",
+        ] {
+            assert!(exposes(Path::new(exposing), &keep_out), "{exposing}");
+        }
+        for fine in ["/opt/tools", "/home/me/.cargo/bin", "/home/other/bin"] {
+            assert!(!exposes(Path::new(fine), &keep_out), "{fine}");
+        }
     }
 
     #[test]
