@@ -30,6 +30,7 @@ mod checks;
 mod decide;
 mod detect;
 mod follow_ups;
+mod idle;
 mod land;
 pub mod live;
 pub mod plan;
@@ -58,11 +59,10 @@ mod world;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
+pub use idle::{idle_work, IdleFailed, IdleWork};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, Survey, SurveyFinding, EV_SURVEYED};
-pub use triage::{
-    triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
-};
+pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 #[cfg(test)]
@@ -70,8 +70,7 @@ use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT
 #[cfg(test)]
 use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
-    hook_settings, keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode,
-    HookNeverRan,
+    keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
 use arbiter::settle;
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
@@ -1205,16 +1204,6 @@ fn synced(report: jono::SyncReport) -> String {
         progress(&format!("kept {}: {}", kept.env, kept.why));
     }
     report.repo
-}
-
-/// For `paja run --check`: the deny-list hook a builder would run under passes its self-test in
-/// `root`. Changes nothing but the hook's binary copy in the home, as a run does.
-pub fn check_hook(home: &Home, root: &Path) -> Result<()> {
-    let (_, stamp, _) = hook_settings(root, home, false, &[])?;
-    if let Some(dir) = stamp.parent() {
-        let _ = std::fs::remove_dir(dir);
-    }
-    Ok(())
 }
 
 /// Where a run is, so an error can still record what the round spent: the round it is in and
@@ -2984,14 +2973,18 @@ fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
 /// configuration counts as much as the top level.
 fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|prefix| {
-        let name = prefix.trim_end_matches('/').to_lowercase();
         path.to_lowercase().starts_with(&prefix.to_lowercase())
-            || !name.contains('/')
-                && path
-                    .split('/')
-                    .map(str::to_lowercase)
-                    .any(|part| part == name || part.starts_with(&format!("{name}.")))
+            || path.split('/').any(|part| names_part(prefix, part))
     })
+}
+
+/// Whether `prefix` is a single name that `part`, one directory or file name, is at any depth.
+fn names_part(prefix: &str, part: &str) -> bool {
+    let (name, part) = (
+        prefix.trim_end_matches('/').to_lowercase(),
+        part.to_lowercase(),
+    );
+    !name.contains('/') && (part == name || part.starts_with(&format!("{name}.")))
 }
 
 /// Before the checks: rebuild the index when the branch left files hidden behind

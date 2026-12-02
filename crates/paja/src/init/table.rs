@@ -18,6 +18,10 @@ pub(super) struct Stack {
     pub(super) checks: Vec<Check>,
     pub(super) commands: Vec<String>,
     pub(super) high_risk: Vec<String>,
+    /// Names for `.paja/protected`: files that only configure a linter, formatter, type checker
+    /// or test runner. A file that also holds what a builder must edit (a manifest) is only
+    /// high risk.
+    pub(super) protected: Vec<String>,
     /// GitHub Actions steps (YAML, indented for a step list) that prepare the checks' tools.
     pub(super) setup: String,
 }
@@ -125,6 +129,49 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
+/// A stack's protected names: its `standard` configuration names always, so a builder can't add
+/// one that overrides the settings kept elsewhere, and each of `others` that is a file in `root`.
+fn protected(root: &Path, standard: &[&str], others: &[&str]) -> Vec<String> {
+    let present = others.iter().filter(|name| root.join(name).is_file());
+    strings(&standard.iter().chain(present).copied().collect::<Vec<_>>())
+}
+
+/// Node's linter, formatter and test runner configuration besides `eslint.config.js`.
+const NODE_PROTECTED: &[&str] = &[
+    "eslint.config.mjs",
+    "eslint.config.cjs",
+    "eslint.config.ts",
+    ".eslintrc",
+    ".eslintrc.js",
+    ".eslintrc.cjs",
+    ".eslintrc.json",
+    ".eslintrc.yml",
+    ".eslintrc.yaml",
+    ".prettierrc",
+    ".prettierrc.json",
+    ".prettierrc.js",
+    "prettier.config.js",
+    "jest.config.js",
+    "jest.config.ts",
+    "vitest.config.js",
+    "vitest.config.ts",
+];
+
+/// Python's linter, type checker and test runner configuration besides `ruff.toml`.
+const PYTHON_PROTECTED: &[&str] = &[
+    ".ruff.toml",
+    "pytest.ini",
+    "mypy.ini",
+    ".mypy.ini",
+    ".flake8",
+    ".pylintrc",
+    "pylintrc",
+    ".coveragerc",
+];
+
+/// golangci-lint's configuration besides `.golangci.yml`.
+const GO_PROTECTED: &[&str] = &[".golangci.yaml", ".golangci.toml", ".golangci.json"];
+
 /// The built-in table: the stacks whose manifest files are in `root`.
 pub(super) fn detect_stacks(root: &Path) -> Vec<Stack> {
     let has = |name: &str| root.join(name).is_file();
@@ -154,6 +201,7 @@ pub(super) fn detect_stacks(root: &Path) -> Vec<Stack> {
                 ".clippy.toml",
                 "build.rs",
             ]),
+            protected: protected(root, &crate::hook::RUST_NAMES, &[]),
             setup: String::new(),
         });
     }
@@ -196,6 +244,7 @@ pub(super) fn detect_stacks(root: &Path) -> Vec<Stack> {
                 "yarn.lock",
                 ".npmrc",
             ]),
+            protected: protected(root, &["eslint.config.js"], NODE_PROTECTED),
             setup: format!(
                 "      - uses: actions/setup-node@v4\n        with:\n          node-version: lts/*\n{install}"
             ),
@@ -234,6 +283,7 @@ pub(super) fn detect_stacks(root: &Path) -> Vec<Stack> {
                 "setup.cfg",
                 "tox.ini",
             ]),
+            protected: protected(root, &["ruff.toml"], PYTHON_PROTECTED),
             setup: format!(
                 "      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.x\"\n      \
                  - run: {install} pytest{}\n",
@@ -249,6 +299,7 @@ pub(super) fn detect_stacks(root: &Path) -> Vec<Stack> {
             checks: table_checks("go.mod", &strings(&["go vet ./...", "go test ./..."])),
             commands: vec!["go".into()],
             high_risk: strings(&["go.mod", "go.sum"]),
+            protected: protected(root, &[".golangci.yml"], GO_PROTECTED),
             setup: "      - uses: actions/setup-go@v5\n        with:\n          go-version-file: go.mod\n"
                 .into(),
         });

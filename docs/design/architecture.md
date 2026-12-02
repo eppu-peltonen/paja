@@ -203,8 +203,10 @@ fails with that error and records nothing, so the next sync asks again. The same
 landed item the log still has open whose issue the sync lists: its pull request closed the issue, and a person reopened
 it before any sync saw it closed. If its events show a reopen since a minute before the landing (the close comes with
 the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
-again; otherwise it stays landed until a sync sees the issue close. A line Jono can't read is an error naming the
-line.
+again; otherwise it stays landed until a sync sees the issue close. `.paja/queue`'s other rule is `survey = off`
+(`weekly` is the default), which stops an idle `paja run --every` pass or pool from surveying the codebase once a week
+(see `paja survey` below). Each setting takes one line; a line Jono can't read is an error naming the line and the
+fix. `QueueRules` (`jono/rules.rs`) owns the file.
 
 An issue declares what it needs first with a line in its body that starts with `Depends on` or `Blocked by`, followed by
 issue numbers (`Depends on #12, #14`), after optional quote, list or number markers. Lines in fenced code blocks don't
@@ -266,7 +268,12 @@ the drafted-spec format (a first piece for one pull request, behaviour unchanged
 list, "nothing worth doing", is a good answer. Nothing is filed: the person files the specs they want with `paja work
 file`, which is their approval. Each survey is recorded as `survey.ran` (`{repo, base, findings: [{rule, title,
 paths}], model, steps}`, or `failed` with what a survey without an answer spent), and Posti sends one `surveyed`
-notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec.
+notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec. An idle
+`paja run --every` pass or pool surveys on its own (`mestari/survey/due.rs`, through `mestari::idle_work`, which runs
+the daily triage first when it is due): when the last `survey.ran` or `survey.failed` (`{repo, error}`, recorded when
+such a survey fails) is a week old, at least ten `run.landed` events of the repository came after it, no usage hold is
+in force and `.paja/queue` doesn't say `survey = off`, asked again under the survey's lock; a survey already running is
+skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed one's error line.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
@@ -291,8 +298,8 @@ escalated one's.
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
-(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
-escalation), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
+(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing and
+escalation; `land/ci.rs`, the wait for CI), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
@@ -539,7 +546,7 @@ changes, newest first, with `from`, the status before, null for an import, and `
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
 gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/structure`, `.paja/models`,
-`.paja/commands`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
+`.paja/commands`, `.paja/protected`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
 `max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out) and `limits` (`session` and
@@ -641,7 +648,7 @@ Then, for at most five rounds:
    `rule` as `forbid <glob> [!<glob>...] <regex>`; the command exits non-zero when `failed` isn't empty, so CI can run
    it.
 
-   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/models`,
+   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/protected`, `.paja/models`,
    `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
    (`init/claude.rs`), which carries the ten design rules of `canon.md` in words that fit any project. Its
    `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
@@ -803,8 +810,10 @@ turn to land through it: CI still going at the limit always escalates, with the 
 `stop now` ends the wait like any other step. A red CI goes back to the builder as another round, like a failed check,
 with the failing checks and the end of the first failed job's log (`gh run view --job <id> --log-failed`); the pull
 request stays open and the next round pushes to it. So do checks that never start because the default branch moved on
-meanwhile (GitHub runs none on a conflicting pull request): the next round merges it in. Any other CI error (a `gh` or
-network failure, workflows that never report) escalates, since another round can't fix it. The merge is a squash when
+meanwhile (GitHub runs none on a conflicting pull request), looked for every five minutes without checks and when the
+wait ends: the next round merges it in. Otherwise checks get up to 30 minutes to appear, since GitHub is sometimes that
+slow to start a workflow; none by then escalates, saying the change needs nothing and an answer lands it once they have
+run. Any other CI error (a `gh` or network failure) escalates, as another round can't fix it. The merge is a squash when
 the repository allows it, otherwise a rebase, otherwise a merge commit; a repository that allows none escalates with the
 setting to change. When `gh pr merge` fails, Mestari asks `gh repo view` why rather than reading the error's wording: an
 account below write access, or the chosen method now off (an answer is enough when another is still on), escalates
@@ -1149,10 +1158,21 @@ recommended; Paja uses it whenever `sbx` is installed.
   checkout shares. Its revisions and paths must stay inside the worktree. `cargo fmt` takes options only with
   `--check`, since `--all` and `-p` can reach path dependencies outside the worktree.
 - **Writes** stay in the environment: file edits and git's paths must resolve inside the root, with symlinks followed,
-  and never into a `.git`, `.cargo`, `.github` or `.claude` directory, a `rust-toolchain` or `.gitattributes` file or a
-  rustfmt or clippy configuration file at any depth, in any letter case, Unicode's included, and on every platform also
-  as Windows would open them: with trailing dots or spaces, a `:` stream, or an 8.3 short name (reading them is fine). A
-  file tool path may not hold `..`. `git rm` takes plain files only, and `git commit` needs `-m`. These rules cover
+  and never reach a protected name at any depth, in any letter case, Unicode's included, and on every platform also
+  as Windows would open them: with trailing dots or spaces, a `:` stream, or an 8.3 short name (reading them is fine).
+  Protected names come in two tiers (`hook/protected.rs`). Built in, and not removable by any file: `.git`, `.github`,
+  `.claude` and `.gitattributes`. The project's: `.paja/protected`, read from the default branch with the rest of
+  Kaava and never from the branch under review, one file or directory name per line, `#` comments allowed, naming the
+  files that only configure a linter, formatter, type checker or test runner. Mestari passes that list to every
+  agent's hook as `--protected` (comma-terminated like `--programs`); a hook given none uses the Rust names (`.cargo`,
+  `rust-toolchain`, `rust-toolchain.toml`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml`), and so
+  does a repository without the file, as before it existed. A file that can't be parsed stops the agent. The refusal
+  names the file and says the rule comes from `.paja/protected` on the default branch. The hook's self-test tries a
+  write to the list's first name and must see it blocked. `paja init` writes the file from each stack's names in
+  `init/table.rs` (the stack's standard configuration names, and the others it knows that the repository has) and from
+  the init agent's proposals, kept only when a file of that name is on the default branch; it lists every name in
+  `.paja/high-risk` too, and `paja run --check` warns about a name `.paja/high-risk` doesn't cover. A file that also
+  carries what a builder must edit (a package manifest) is high risk only. A file tool path may not hold `..`. `git rm` takes plain files only, and `git commit` needs `-m`. These rules cover
   paths an agent names; a file its code writes can still be staged by `git add -A`, and then makes the change high risk.
 - **Reads** of single files outside the worktree are limited to `/usr` and dependency sources (`$CARGO_HOME/registry`,
   `$CARGO_HOME/git` and `$RUSTUP_HOME`, from the hook's own environment); never `/proc`, `/sys`, `/dev`, other hidden

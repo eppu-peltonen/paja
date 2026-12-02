@@ -58,9 +58,10 @@ pub(super) trait Vcs {
     fn structure(&self, rules: &[Rule], base: &str, commit: &str) -> Result<Judgement>;
     /// The commit the remote holds as `branch` (a full `refs/heads/` name), if it has one.
     fn remote_tip(&self, branch: &str) -> Result<Option<String>>;
-    /// Whether the default branch `branch` on the remote has moved past what `judged` holds.
-    /// A fetch that fails counts as not moved.
-    fn moved_past(&self, branch: &str, judged: &str) -> bool;
+    /// Whether the default branch `branch` on the remote has moved past what `judged` holds in
+    /// a way `judged` can't merge with, so GitHub runs no CI on its pull request. A move that
+    /// merges cleanly counts as not moved, and so does a fetch that fails.
+    fn conflicts_past(&self, branch: &str, judged: &str) -> bool;
     /// Whether `ancestor` is in `commit`'s history.
     fn is_ancestor(&self, ancestor: &str, commit: &str) -> bool;
 

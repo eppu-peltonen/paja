@@ -1,8 +1,9 @@
-//! The text `paja settings`, `paja triage` and `paja survey` print without `--json`.
+//! The text `paja settings`, `paja triage` and `paja survey` print without `--json`, and an
+//! idle `paja run --every` pass's triage or survey.
 
 use serde_json::Value;
 
-use crate::mestari::{Survey, TriageReport, Verdict};
+use crate::mestari::{IdleWork, Survey, TriageReport, Verdict};
 use crate::settings::Report;
 
 /// `paja settings`: one line per setting.
@@ -114,4 +115,12 @@ pub fn survey(survey: &Survey) -> String {
     }
     text.push_str("\nFile the ones you want: paja work file --title \"<title>\" --body \"<spec>\"");
     text
+}
+
+/// What an idle `paja run --every` pass did: its triage or its survey, as those commands say it.
+pub fn idle(work: &IdleWork) -> String {
+    match work {
+        IdleWork::Triage(report) => triage(report),
+        IdleWork::Survey(found) => survey(found),
+    }
 }

@@ -139,64 +139,8 @@ impl Labels {
     }
 }
 
-/// The repository's queue settings, read from the default branch.
-pub const QUEUE_FILE: &str = ".paja/queue";
-
-/// Queue settings (`.paja/queue` on the default branch). Without the file, or without a line,
-/// every setting has its default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct QueueRules {
-    /// Whether Jono takes follow-up issues when no work item is ready (`follow-ups = on|off`).
-    pub follow_ups: bool,
-}
-
-impl Default for QueueRules {
-    fn default() -> Self {
-        QueueRules { follow_ups: true }
-    }
-}
-
-impl QueueRules {
-    /// Read the file's text: `follow-ups = on` or `follow-ups = off`, `#` starts a comment
-    /// line. Anything else is an error naming the line and the fix.
-    pub fn parse(text: &str) -> Result<Self> {
-        let mut rules = QueueRules::default();
-        let mut seen = false;
-        for (i, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let at = format!(
-                "{QUEUE_FILE} on the default branch, line {}: {line:?}",
-                i + 1
-            );
-            let (key, value) = line
-                .split_once('=')
-                .map(|(k, v)| (k.trim(), v.trim()))
-                .unwrap_or((line, ""));
-            if key != "follow-ups" {
-                bail!("{at}: unknown setting; the only one is `follow-ups = on` or `follow-ups = off`");
-            }
-            if std::mem::replace(&mut seen, true) {
-                bail!("{at}: `follow-ups` is set twice; keep one line");
-            }
-            rules.follow_ups = match value {
-                "on" => true,
-                "off" => false,
-                _ => bail!("{at}: write `follow-ups = on` or `follow-ups = off`"),
-            };
-        }
-        Ok(rules)
-    }
-
-    fn of_default_branch(ok: &Untampered) -> Result<Self> {
-        match crate::ahjo::show_on_default_branch(ok, QUEUE_FILE)? {
-            Some(text) => Self::parse(&text),
-            None => Ok(Self::default()),
-        }
-    }
-}
+mod rules;
+pub use rules::{QueueRules, QUEUE_FILE};
 
 /// How an item ranks in the queue: work items first, then follow-ups.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

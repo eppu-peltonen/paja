@@ -3712,6 +3712,68 @@ fn run_check_reads_a_default_branch_that_is_not_main() {
     assert!(structure["fix"].is_null(), "{report}");
 }
 
+/// `paja run --check` judges main's `.paja/protected`: fine without it, a warning that names
+/// each entry `.paja/high-risk` doesn't cover, and a failure when it can't be parsed. The hook
+/// check tries a write to the list's first name.
+#[test]
+fn run_check_reports_protected_names_that_are_not_high_risk() {
+    let f = Factory::new("true\n", "land");
+    let check = |name: &str| {
+        let output = paja_command()
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .env("PAJA_GH", &f.gh)
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let found = checks.iter().find(|c| c["name"] == name);
+        found.unwrap_or_else(|| panic!("{report}")).clone()
+    };
+
+    let missing = check("protected");
+    assert_eq!(missing["part"], "Vasara", "{missing}");
+    assert_eq!(missing["status"], "ok", "{missing}");
+
+    // Covered as an exact entry and by a single-name prefix; `ruff.toml` is not covered.
+    f.on_main(".paja/high-risk", ".eslintrc.json\nrust-toolchain\n");
+    f.on_main(
+        ".paja/protected",
+        ".eslintrc.json\nrust-toolchain.toml\nruff.toml\n",
+    );
+    let warned = check("protected");
+    assert_eq!(warned["status"], "warning", "{warned}");
+    let detail = warned["detail"].as_str().unwrap();
+    assert!(detail.contains("names ruff.toml, which"), "{warned}");
+    let hook = check("deny-list hook");
+    assert_eq!(hook["status"], "ok", "{hook}");
+    let proved = hook["detail"].as_str().unwrap();
+    assert!(
+        proved.contains("refuses a write to `.eslintrc.json`"),
+        "{hook}"
+    );
+
+    f.on_main(
+        ".paja/high-risk",
+        ".eslintrc.json\nrust-toolchain\nruff.toml\n",
+    );
+    let covered = check("protected");
+    assert_eq!(covered["status"], "ok", "{covered}");
+    assert!(covered["fix"].is_null(), "{covered}");
+
+    f.on_main(".paja/protected", "a/b\n");
+    let broken = check("protected");
+    assert_eq!(broken["status"], "failed", "{broken}");
+    assert!(
+        broken["fix"].as_str().unwrap().contains(".paja/protected"),
+        "{broken}"
+    );
+}
+
 #[test]
 fn run_check_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();
@@ -5671,6 +5733,12 @@ fn first_wait_of_every(f: &Factory) -> (String, bool, Value) {
 
 /// [`first_wait_of_every`] with more environment variables.
 fn first_wait_of_every_with(f: &Factory, vars: &[(&str, &Path)]) -> (String, bool, Value) {
+    let (waiting, still_running, lines) = lines_to_first_wait_of_every(f, vars);
+    (waiting, still_running, lines.into_iter().next().unwrap())
+}
+
+/// [`first_wait_of_every_with`], with every JSON line on stdout up to the wait.
+fn lines_to_first_wait_of_every(f: &Factory, vars: &[(&str, &Path)]) -> (String, bool, Vec<Value>) {
     use std::io::{BufRead, BufReader};
     let mut every = paja_command()
         .current_dir(&f.repo)
@@ -5696,8 +5764,11 @@ fn first_wait_of_every_with(f: &Factory, vars: &[(&str, &Path)]) -> (String, boo
     let waiting = waiting.expect("no wait line before stderr closed");
     let mut stdout = String::new();
     std::io::Read::read_to_string(&mut every.stdout.take().unwrap(), &mut stdout).unwrap();
-    let first: Value = serde_json::from_str(stdout.lines().next().unwrap()).unwrap();
-    (waiting, still_running, first)
+    let lines = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (waiting, still_running, lines)
 }
 
 #[test]
@@ -8481,9 +8552,22 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
         ".paja/models",
         "# roles\nbuild opus\nreview sonnet medium\nmax-turns build 80\nwindow 50\nfallback sonnet\n",
     );
+    f.on_main(".paja/queue", "# queue\nfollow-ups = off\nsurvey = off\n");
     let vars = [("PAJA_GH", f.gh.as_path())];
     let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
     assert!(ok, "{kaava}");
+    // `survey = off` is shown with the queue's other rule.
+    let queue = kaava["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == ".paja/queue")
+        .unwrap();
+    assert_eq!(
+        (queue["present"].clone(), queue["entries"].clone()),
+        (Value::Bool(true), 2.into()),
+        "{kaava}"
+    );
     let head = git_out(&f.repo, &["rev-parse", "origin/main"]);
     assert_eq!(kaava["commit"], head.trim(), "{kaava}");
     let models = kaava["files"]
@@ -8570,8 +8654,12 @@ fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_f
         "{kaava}"
     );
     let files = kaava["files"].as_array().unwrap();
-    assert_eq!(files.len(), 11, "{kaava}");
+    assert_eq!(files.len(), 12, "{kaava}");
     assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
+    assert!(
+        files.iter().any(|f| f["path"] == ".paja/protected"),
+        "{kaava}"
+    );
     // With an origin that names no default branch, it says what to fetch.
     git(
         &repo,
@@ -11552,6 +11640,136 @@ fn a_second_pass_of_run_every_the_same_day_does_not_triage_again() {
     assert_eq!(events_of(&f, "triage.ran").len(), 1);
 }
 
+/// A factory with nothing queued, today's triage done and ten changes landed, so an idle pass
+/// surveys; with the fake notifier and its log.
+fn survey_due_factory() -> (Factory, std::path::PathBuf, std::path::PathBuf) {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let event = |seq: u64, kind: &str, data: Value| json!({"v": 1, "seq": seq, "ts_ms": now, "kind": kind, "data": data});
+    append_event(&f, |seq| {
+        event(seq, "triage.ran", json!({"repo": "acme/app"}))
+    });
+    for number in 101..=110 {
+        append_event(&f, |seq| {
+            event(
+                seq,
+                "run.landed",
+                json!({"repo": "acme/app", "number": number}),
+            )
+        });
+    }
+    let (notifier, notices) = fake_notifier(&f);
+    (f, notifier, notices)
+}
+
+/// How many survey agents the fake `claude` ran.
+fn survey_calls(f: &Factory) -> usize {
+    std::fs::read_to_string(f.tmp.path().join("claude-args.log"))
+        .unwrap_or_default()
+        .matches("PAJA-SURVEY")
+        .count()
+}
+
+#[test]
+fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
+    let (f, notifier, notices) = survey_due_factory();
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"findings": [{
+            "rule": "6", "title": "Split the round loop", "paths": ["feature.txt"],
+            "evidence": "one long function", "cost": "every change to a round",
+            "spec": "## Goal\n\nSplit it.\n\nTouches: feature.txt\n"}]}})
+        .to_string(),
+    )
+    .unwrap();
+    let vars = [("PAJA_NOTIFIER", notifier.as_path())];
+    let (_, running, lines) = lines_to_first_wait_of_every(&f, &vars);
+    assert!(running);
+    assert_eq!(lines[0]["outcome"], "idle", "{lines:?}");
+    let surveyed: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "survey").collect();
+    assert_eq!(surveyed.len(), 1, "{lines:?}");
+    assert_eq!(surveyed[0]["survey"]["repo"], "acme/app", "{lines:?}");
+    assert_eq!(
+        surveyed[0]["survey"]["findings"][0]["title"],
+        "Split the round loop"
+    );
+    assert_eq!(survey_calls(&f), 1);
+    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(
+        told.starts_with("Paja: a survey of acme/app has 1 refactor spec to read|"),
+        "{told}"
+    );
+    // Nothing was filed.
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(!gh.contains("issue create"), "{gh}");
+    // The next idle pass: the week isn't over, so no survey starts.
+    let (_, running, lines) = lines_to_first_wait_of_every(&f, &vars);
+    assert!(running);
+    assert!(lines.iter().all(|l| l["outcome"] != "survey"), "{lines:?}");
+    assert_eq!(survey_calls(&f), 1, "surveyed twice in a week");
+    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+}
+
+// Unix only, like every pool test: the pool is stopped with a `stop` line.
+#[cfg(unix)]
+#[test]
+fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
+    use std::io::Write as _;
+    let (f, notifier, notices) = survey_due_factory();
+    // An answer with no list of findings fails the survey.
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        r#"{"is_error": false, "total_cost_usd": 0.01, "structured_output": {"title": "x"}}"#,
+    )
+    .unwrap();
+    let mut pool = start_pool_with(&f, "1", |cmd| {
+        cmd.env("PAJA_NOTIFIER", &notifier);
+    });
+    wait_until(&f, "the idle pool's survey failing", || {
+        !events_of(&f, "survey.failed").is_empty()
+    });
+    let mut stdin = pool.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let output = pool.wait_with_output().unwrap();
+    let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap_or_default();
+    assert!(output.status.success(), "{err}");
+    let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    // The failure is the survey's line, tagged so it can't be read as a worker's.
+    let surveyed: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "survey").collect();
+    assert_eq!(surveyed.len(), 1, "{lines:?}");
+    let error = surveyed[0]["error"].as_str().unwrap();
+    assert!(error.contains("try `paja survey` again"), "{error}");
+    assert!(
+        lines
+            .iter()
+            .all(|l| l["error"].is_null() || l["outcome"] == "survey"),
+        "{lines:?}"
+    );
+    // Recorded as the week's attempt, once; no notice without findings.
+    let failed = events_of(&f, "survey.failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0]["data"]["repo"], "acme/app");
+    assert!(failed[0]["data"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("try `paja survey` again"));
+    assert_eq!(survey_calls(&f), 1, "{err}");
+    let told = std::fs::read_to_string(&notices).unwrap_or_default();
+    assert!(!told.contains("survey"), "{told}");
+}
+
 #[test]
 fn run_checks_come_from_main_not_the_branch() {
     // The builder can't make its change pass by editing .paja/checks on its branch.
@@ -13939,6 +14157,58 @@ fn the_builder_may_run_what_paja_commands_lists_and_nothing_else() {
     assert_eq!(hook_verdict(reviewer, "fake-tool test").0, Some(2));
 }
 
+/// A name `.paja/protected` on main lists is one the builder's hook refuses to write, with a
+/// message that names the file, and the run record shows what the builder was told. The
+/// branch's own `.paja/protected` is never read: the reviewers that come after it still get
+/// main's list. The fake builder runs the very hook command its call carried, as Claude Code
+/// would before a Write (Unix only: the command is taken from the call with `sed`).
+#[cfg(unix)]
+#[test]
+fn the_hook_refuses_a_name_main_protects_and_never_reads_the_branchs_list() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".eslintrc.json", "{}\n");
+    f.on_main(
+        ".paja/protected",
+        "# the linter's own config\n.eslintrc.json\n",
+    );
+    let d = f.tmp.path().display();
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        format!(
+            "cmd=$(grep -o '\"command\":\"[^\"]*\"' {d}/claude-args.log | tail -n 1 | sed 's/^\"command\":\"//; s/\"$//')\n\
+             printf '{{\"tool_name\": \"Write\", \"tool_input\": {{\"file_path\": \"%s/.eslintrc.json\", \"content\": \"x\"}}, \"cwd\": \"%s\"}}' \"$PWD\" \"$PWD\" | sh -c \"$cmd\" 2> {d}/hook-said\n\
+             echo $? > {d}/hook-code\n\
+             said=$(tr -d '\"\\\\' < {d}/hook-said | tr '\\n' ' ')\n\
+             printf '{{\"is_error\": false, \"result\": \"Tried .eslintrc.json: %s\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.1}}\\n' \"$said\" > {d}/stream.jsonl\n\
+             printf 'nothing.toml\\n' > .paja/protected && git add .paja/protected\n"
+        ),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    let read = |name: &str| std::fs::read_to_string(f.tmp.path().join(name)).unwrap();
+    let said = read("hook-said");
+    assert_eq!(read("hook-code").trim(), "2", "{said}");
+    assert!(said.contains("Blocked by Paja's deny-list"), "{said}");
+    assert!(
+        said.contains("`.eslintrc.json` is listed in .paja/protected on the default branch"),
+        "{said}"
+    );
+    let record = record_of(&f, 5);
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("is listed in .paja/protected on the default branch"),
+        "{markdown}"
+    );
+    // The reviewers ran on the branch whose list says `nothing.toml`, and got main's.
+    let calls = f.claude_calls();
+    let reviewers: Vec<&String> = calls.iter().filter(|c| c.contains("--read-only")).collect();
+    assert!(!reviewers.is_empty(), "{calls:?}");
+    for call in reviewers {
+        assert!(call.contains("--protected '.eslintrc.json,'"), "{call}");
+    }
+}
+
 #[test]
 fn a_hook_without_mestaris_list_blocks_everything() {
     let tmp = tempfile::tempdir().unwrap();
@@ -15486,6 +15756,9 @@ fn init_sets_a_node_repository_up_in_a_pull_request_and_is_refused_twice() {
     assert!(checks.contains("npm test\n") && checks.contains("npm run lint\n"));
     assert!(show(&repo, "paja/init", ".paja/commands").contains("\nnpm\nreview npm\n"));
     assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\n.github/\n"));
+    let protected = show(&repo, "paja/init", ".paja/protected");
+    assert!(protected.contains("\neslint.config.js\n"), "{protected}");
+    assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\neslint.config.js\n"));
     assert!(show(&repo, "paja/init", ".paja/models").contains("build sonnet"));
     assert!(show(&repo, "paja/init", "CLAUDE.md").contains("## Working with Paja"));
     assert!(show(&repo, "paja/init", ".github/workflows/paja.yml").contains("run: npm test"));
@@ -16497,7 +16770,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     assert!(ok, "{out}");
     assert_eq!(
         out["files"],
-        serde_json::json!([".paja/structure", "CLAUDE.md"]),
+        serde_json::json!([".paja/protected", ".paja/structure", "CLAUDE.md"]),
         "{out}"
     );
     assert_eq!(show(&repo, "paja/init", ".paja/checks"), "make check\n");
@@ -16505,7 +16778,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     let log = std::fs::read_to_string(_tmp.path().join("gh.log")).unwrap();
     let create = log.lines().find(|l| l.starts_with("pr create")).unwrap();
     assert!(
-        create.contains("`.paja/structure`, `CLAUDE.md`."),
+        create.contains("`.paja/protected`, `.paja/structure`, `CLAUDE.md`."),
         "{create}"
     );
     assert!(!create.contains("`.paja/checks`"), "{create}");
@@ -17312,7 +17585,8 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
 }
 
 /// A pull request whose checks never appear within a short `wait` says so, as it does past
-/// five minutes, not that CI was still going.
+/// thirty minutes, not that CI was still going. They may only be late on GitHub's side, so the
+/// question also says the change needs nothing and that an answer lands it once they have run.
 #[test]
 fn checks_that_never_appear_within_a_short_wait_say_so() {
     let f = Factory::new("test -f feature.txt\n", "land");
@@ -17323,7 +17597,11 @@ fn checks_that_never_appear_within_a_short_wait_say_so() {
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
         question.contains("no CI checks appeared on")
-            && question.contains("within 3 seconds; check the workflows")
+            && question.contains("within 3 seconds, so Paja did not land it")
+            && question.contains("GitHub is sometimes slow to start them")
+            && question.contains("The change itself needs nothing")
+            && question.contains("Paja checks this pull request's CI again before it lands")
+            && !question.contains("CI did not report")
             && !question.contains("still going"),
         "{question}"
     );

@@ -100,8 +100,11 @@ alone
 ```
 
 Pick one of the two fixes named in the message. See "CI" in [`setup.md`](./setup.md). If a workflow exists but no check
-shows up on the pull request, Paja stops with `no CI checks appeared on <pr> within 5 minutes; check the workflows`: make
-the workflow run on `pull_request`. With a `wait` shorter than 5 minutes in `.paja/ci`, the message names that instead.
+shows up on the pull request, Paja waits up to 30 minutes for one, since GitHub is sometimes that slow to start a
+workflow, and then stops with `no CI checks appeared on <pr> within 30 minutes, so Paja did not land it`. Look at the
+pull request first: if its checks have run since, answer the item and Paja checks its CI again before it lands. If they
+never start, make the workflow run on `pull_request`. With a `wait` shorter than 30 minutes in `.paja/ci`, the message
+names that instead.
 
 ### CI still going at the limit
 

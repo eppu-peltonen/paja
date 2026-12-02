@@ -146,6 +146,8 @@ and none of the agent's toolchains or services are kept.
   and `paja init` says to fill in the checks in the pull request.
 - `.paja/models` with Paja's defaults, and `.paja/high-risk` listing `.paja/`, `CLAUDE.md`, `.github/`, `.claude/` and
   the stack's build configuration.
+- `.paja/protected`, the names of the files that only configure the stack's checks, which agents never write (see
+  [safety.md](./safety.md)); each is in `.paja/high-risk` too.
 - `.paja/structure`, Vasara's structure rules (see [Structure rules](#structure-rules)).
 - `CLAUDE.md`: a starter with the project's commands, the rules for agents and the ten design rules, or, when the
   repository has one, a "Working with Paja" section appended to it, the rest untouched.
@@ -402,9 +404,9 @@ once an item is ready to take (a pass with nothing to take doesn't call GitHub f
 because the usage window is nearly used and only new items are ready), and gives an error that names the
 two fixes: add a workflow that runs the checks on pull requests, or put `none` in `.paja/ci` on the default branch. The
 check only sees that a workflow exists, not that it runs on pull requests: a repository whose workflows run only on push
-or on a schedule passes it and then waits five minutes for checks that never appear. With `none`, Paja lands on Vasara's
-checks and the reviewers alone, and says so in the pull request body. If the default branch's protection still requires
-status checks, GitHub refuses the merge and the error says so.
+or on a schedule passes it and then waits up to 30 minutes (or the `wait` in `.paja/ci`, if shorter) for checks that
+never appear. With `none`, Paja lands on Vasara's checks and the reviewers alone, and says so in the pull request body.
+If the default branch's protection still requires status checks, GitHub refuses the merge and the error says so.
 
 A run waits for CI for at most 120 minutes, counting the wait for checks to appear, and holds the repository's turn to
 land meanwhile, so other runs there wait too. CI still going then escalates the item with the checks as they stood, so a

@@ -206,7 +206,8 @@ impl Vcs for FakeVcs {
             .map(|(c, _)| c.clone()))
     }
 
-    fn moved_past(&self, _branch: &str, judged: &str) -> bool {
+    // The fake holds no file contents, so any move counts as one the branch conflicts with.
+    fn conflicts_past(&self, _branch: &str, judged: &str) -> bool {
         let branch = self.branch.borrow();
         let held = branch.at(judged).zip(branch.at(&branch.tip));
         !held.is_some_and(|(judged, tip)| tip <= judged)
