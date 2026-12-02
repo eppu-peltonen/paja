@@ -19,7 +19,7 @@ fn event(seq: u64, kind: &str, data: Value) -> Event {
         data,
     };
     // As the log is read.
-    crate::compat::upgrade(&mut event);
+    crate::events::compat::upgrade(&mut event);
     event
 }
 

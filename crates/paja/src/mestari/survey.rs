@@ -13,7 +13,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agent::{claude, claude_result, discard, start_sandbox};
+use super::agent::{claude, claude_result, discard, start_sandbox, Session};
 use super::arbiter::READ_ONLY_TOOLS;
 use super::review::DESIGN_FLOOR;
 use super::triage::as_data;
@@ -415,16 +415,14 @@ fn session(
         }
     };
     let result = discard(&env, base).and_then(|()| {
-        claude(
-            home,
-            &env,
-            base,
+        let session = Session {
             prompt,
-            &READ_ONLY_TOOLS,
-            Some(&schema()),
-            true,
-            &models.args(ROLE),
-        )
+            tools: &READ_ONLY_TOOLS,
+            schema: Some(&schema()),
+            read_only: true,
+            model_args: &models.args(ROLE),
+        };
+        claude(home, &env, base, &session)
     });
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The survey's checkout holds nothing: removed, so the next survey starts fresh.

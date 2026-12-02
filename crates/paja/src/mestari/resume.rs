@@ -1,0 +1,208 @@
+//! Resuming: where a run that stopped left an item, rebuilt from the item's events, and the
+//! state the next run of it starts from.
+
+use anyhow::Result;
+
+use super::{
+    progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RunState, EV_CHECKED,
+    EV_ESCALATED, EV_LANDED, EV_ROUND, MAX_ROUNDS,
+};
+use crate::jono;
+
+/// The state a run starts from: round 1 with nothing carried, or, for a run that stopped
+/// (`point`), the round it was cut off in, with what that round had when its environment was
+/// kept.
+pub(super) fn resume(
+    point: Option<ResumePoint>,
+    ctx: &ItemRun,
+    base: &str,
+    carried: Option<Carried>,
+) -> Result<RunState> {
+    let mut state = RunState {
+        base: base.to_string(),
+        feedback: String::new(),
+        prior: None,
+        follow_ups: Vec::new(),
+        start: 1,
+        reuse: None,
+        approved: None,
+        carried,
+        builder: None,
+        builder_limits: 0,
+        review_limits: 0,
+        ci_red: false,
+    };
+    let Some(point) = point else {
+        return Ok(state);
+    };
+    let number = ctx.item.number;
+    state.start = point.round;
+    let start = state.start;
+    if !ctx.kept {
+        // The branch is made again, so nothing an earlier round had carries over, but the
+        // rounds it spent still count: the cap holds across runs that lose their environment.
+        // Past the cap, no round runs: the escalation quotes the last round's feedback.
+        if start > MAX_ROUNDS {
+            state.feedback = point.feedback;
+        }
+        if start > 1 {
+            progress(&format!(
+                "resuming #{number} in round {start} on a new branch: the earlier rounds' work \
+                 wasn't kept, but they count toward the cap of {MAX_ROUNDS} rounds"
+            ));
+        }
+        return Ok(state);
+    }
+    state.feedback = point.feedback;
+    // With a prior, the earlier outside findings are its `follow_ups`; without, `noted`. They
+    // go in `follow_ups` either way: a round that drops the prior and ends before a review
+    // (a turn limit, say) records its `next.noted` from there.
+    state.follow_ups = match &point.prior {
+        Some(p) => p.follow_ups.clone(),
+        None => point.noted,
+    };
+    state.prior = point.prior;
+    state.reuse = point.checked;
+    // The approval holds only for the very commit it approved, untouched since.
+    if let (Some(approval), Some((commit, _))) = (point.approved, &state.reuse) {
+        if approval.commit == *commit && untouched_at(ctx.env, commit)? {
+            state.follow_ups = approval.findings.clone();
+            // The approval settled the blockers of the rounds before it: a fix after the
+            // default branch is merged in reads the whole change, as at the turn to land.
+            state.prior = None;
+            state.approved = Some(approval);
+        }
+    }
+    let was = match (&state.reuse, &state.prior, &state.approved) {
+        (_, _, Some(approval)) => format!(
+            "the review approved {}, which was waiting to land",
+            short(&approval.reviewed)
+        ),
+        (Some((commit, _)), _, _) => format!("the review of {} was interrupted", short(commit)),
+        (None, Some(p), _) => format!(
+            "the fix for the review of {} was interrupted",
+            short(&p.reviewed)
+        ),
+        (None, None, _) if start > 1 => format!("{} before it", point.stopped_in),
+        (None, None, _) => "the build was interrupted".to_string(),
+    };
+    progress(&format!("resuming #{number} in round {start}: {was}"));
+    Ok(state)
+}
+
+/// Where a run that stopped left an item, rebuilt from the item's events.
+pub(super) struct ResumePoint {
+    /// The round to go on in: the one that was cut off.
+    pub(super) round: u32,
+    /// What the builder is asked to address in it.
+    pub(super) feedback: String,
+    pub(super) prior: Option<Prior>,
+    /// With no `prior`, the findings outside the change an earlier review noted.
+    pub(super) noted: Vec<Finding>,
+    /// The commit the checks passed on in that round, and the default branch's tip they ran
+    /// against.
+    pub(super) checked: Option<(String, String)>,
+    /// The round's review approved the change, as [`Approval::commit`] stands.
+    pub(super) approved: Option<Approval>,
+    /// Where the run left off, in words.
+    pub(super) stopped_in: String,
+}
+
+/// The resume point of an item whose run stopped: every run event of the item since it was
+/// last queued, claimed or answered counts, not only the last run's, so an item that is
+/// interrupted again before it records a round keeps its round count and its blockers.
+pub(super) fn resume_point(
+    events: &[crate::events::Event],
+    repo: &str,
+    number: u64,
+) -> ResumePoint {
+    let mut point = ResumePoint {
+        round: 1,
+        feedback: String::new(),
+        prior: None,
+        noted: Vec::new(),
+        checked: None,
+        approved: None,
+        stopped_in: String::new(),
+    };
+    for event in jono::item_events(events, repo, number) {
+        let data = &event.data;
+        match event.kind.as_str() {
+            jono::EV_STATUS | jono::EV_ANSWERED | jono::EV_REOPENED | EV_LANDED | EV_ESCALATED => {
+                point = ResumePoint {
+                    round: 1,
+                    feedback: String::new(),
+                    prior: None,
+                    noted: Vec::new(),
+                    checked: None,
+                    approved: None,
+                    stopped_in: String::new(),
+                };
+            }
+            EV_ROUND => {
+                let round = data["round"].as_u64().unwrap_or(0) as u32;
+                match data.get("next").filter(|n| n.is_object()) {
+                    Some(next) => {
+                        point.round = round + 1;
+                        point.feedback = next["feedback"].as_str().unwrap_or_default().to_string();
+                        point.prior = serde_json::from_value(next["prior"].clone()).ok();
+                        point.noted =
+                            serde_json::from_value(next["noted"].clone()).unwrap_or_default();
+                        point.checked = None;
+                        point.approved = None;
+                        point.stopped_in = format!(
+                            "round {round} ended with {}",
+                            data["verdict"].as_str().unwrap_or("no verdict")
+                        );
+                    }
+                    None => {
+                        point.round = point.round.max(round);
+                        // A review that ended the round (it records `noted`) says whether
+                        // every reviewer approved: a later one that didn't (a split, an
+                        // escalation) takes back an earlier approval. A stop or an error records
+                        // no `noted` and leaves it; a new round, a fresh start or checks on
+                        // another commit take it back too.
+                        if data["noted"].is_array() {
+                            point.approved = serde_json::from_value(data["approved"].clone()).ok();
+                        }
+                        // A round that ended approved names the latest outside findings, newer
+                        // than what the round before it handed on, even when there are none. A
+                        // round recorded without the field (a stop, an error, an older log)
+                        // leaves the earlier ones.
+                        if let Ok(noted) =
+                            serde_json::from_value::<Vec<Finding>>(data["noted"].clone())
+                        {
+                            if let Some(prior) = &mut point.prior {
+                                prior.follow_ups = noted.clone();
+                            }
+                            point.noted = noted;
+                        }
+                    }
+                }
+            }
+            EV_CHECKED if data["round"].as_u64() == Some(point.round as u64) => {
+                if let (Some(commit), Some(base)) = (data["commit"].as_str(), data["base"].as_str())
+                {
+                    point.checked = Some((commit.to_string(), base.to_string()));
+                    // Checks on Paja's own merge of the approved change (`landing`) move the
+                    // approval to it; checks on any other commit mean the approved one was
+                    // built on, so it no longer holds.
+                    if let Some(approval) = &mut point.approved {
+                        if data["landing"] == true {
+                            approval.commit = commit.to_string();
+                        } else if approval.commit != commit {
+                            point.approved = None;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    point
+}
+
+/// The first characters of a commit id, to name it in a progress line.
+fn short(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
+}

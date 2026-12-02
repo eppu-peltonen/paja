@@ -5,7 +5,7 @@
 //!
 //! Logs older releases wrote stay readable: a field a release didn't write yet is an `Option`
 //! or has a default, a field a type doesn't know is ignored, and old kinds and keys
-//! (`pool.lanes`, `lane`) are read as today's by [`crate::compat::upgrade`] before any of this.
+//! (`pool.lanes`, `lane`) are read as today's by [`crate::events::compat::upgrade`] before any of this.
 //! The legacy `pool.merging` and `pool.landing` are read as `run.*` events in `land.rs`.
 
 use anyhow::Result;

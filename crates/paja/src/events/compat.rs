@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 
-use crate::events::Event;
+use super::Event;
 
 /// Event kinds older releases wrote, each with the kind replay reads it as. Kept as long as
 /// such logs exist: the old spelling of `pool.workers`, `pool.worker` and `factory.created`.

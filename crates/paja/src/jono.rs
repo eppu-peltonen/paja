@@ -14,7 +14,7 @@ use crate::events::Event;
 pub(crate) use crate::forge::Outside;
 use crate::forge::{Forge, GhForge, IssueState, NewLabel, OpenIssue, Thread as View};
 use crate::home::{Home, RunLock};
-use crate::mestari::{StepUsage, EV_ARBITRATED, EV_ROUND};
+use crate::run::{StepUsage, EV_ARBITRATED, EV_ROUND};
 
 /// Most issues one sync reads. A sync that hits it refuses to close anything.
 pub const FETCH_LIMIT: usize = 1000;
@@ -834,9 +834,9 @@ pub(crate) fn ran_in_work_n(events: &[Event], repo: &str, number: u64) -> bool {
         item_events(events, repo, number).map(|e| e.seq).collect();
     let mut ours = false;
     for e in events {
-        if e.kind == crate::mestari::EV_STARTED && e.data["env"].as_str() == Some(plain.as_str()) {
+        if e.kind == crate::run::EV_STARTED && e.data["env"].as_str() == Some(plain.as_str()) {
             ours = mine.contains(&e.seq);
-        } else if e.kind == crate::mestari::EV_LANDED && mine.contains(&e.seq) {
+        } else if e.kind == crate::run::EV_LANDED && mine.contains(&e.seq) {
             ours = false;
         }
     }
@@ -1150,23 +1150,14 @@ pub fn list_all_from(home: &Home, checkout: &Path) -> Result<Vec<WorkItem>> {
 }
 
 pub fn get(home: &Home, repo: &str, number: u64) -> Result<WorkItem> {
-    replay_repo(&home.events().read_all()?, repo)?
-        .remove(&number)
-        .with_context(|| no_item(repo, number))
+    item_in(&home.events().read_all()?, repo, number)
 }
 
-/// One item as `paja work show` and its MCP tool print it: the item, plus `run` (its latest
-/// run's round, step and finished rounds, see [`crate::mestari::live`]) while it is active.
-pub fn show(home: &Home, repo: &str, number: u64) -> Result<Value> {
-    let events = home.events().read_all()?;
-    let item = replay_repo(&events, repo)?
+/// Item `number` of `repo` as `events` leave it, or an error that says how to import it.
+pub fn item_in(events: &[Event], repo: &str, number: u64) -> Result<WorkItem> {
+    replay_repo(events, repo)?
         .remove(&number)
-        .with_context(|| no_item(repo, number))?;
-    let mut shown = serde_json::to_value(&item)?;
-    if item.status == Status::Active {
-        shown["run"] = serde_json::to_value(crate::mestari::live::live_of(home, &events, &item)?)?;
-    }
-    Ok(shown)
+        .with_context(|| no_item(repo, number))
 }
 
 fn no_item(repo: &str, number: u64) -> String {
@@ -2830,7 +2821,7 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     // MCP tool), so tokens and local paths stay off the public issue and mentions are inert.
     let top = crate::ahjo::top_level(&ok).unwrap_or_else(|_| ok.path().to_path_buf());
     let text =
-        crate::mestari::redact_for_comment(text, &top, home.root(), crate::mestari::QUOTED_CHARS);
+        crate::comment::redact_for_comment(text, &top, home.root(), crate::comment::QUOTED_CHARS);
     let body = format!("**Answer to Paja's question.**\n\n{text}");
     forge.post_comment(number, &body).with_context(|| {
         format!(

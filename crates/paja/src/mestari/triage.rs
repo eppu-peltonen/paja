@@ -715,7 +715,7 @@ fn link_names(link: &str, repo: &str, file: &str) -> bool {
 /// The comment that closes an issue: the reason, the evidence, and how to undo it.
 fn closing_comment(item: &Triaged, repo: &Path, factory_home: &Path) -> String {
     let public = |text: &str| {
-        follow_ups::redact_for_comment(text, repo, factory_home, follow_ups::QUOTED_CHARS)
+        crate::comment::redact_for_comment(text, repo, factory_home, crate::comment::QUOTED_CHARS)
     };
     let what = match (item.verdict, item.duplicate_of) {
         (Verdict::Duplicate, Some(of)) => format!("a duplicate of #{of}"),
@@ -797,7 +797,7 @@ fn noted_in(first_lines: &str, number: u64) -> bool {
 /// original is later closed without being done.
 fn duplicate_note(item: &Triaged, repo: &Path, factory_home: &Path) -> String {
     let public = |text: &str| {
-        follow_ups::redact_for_comment(text, repo, factory_home, follow_ups::QUOTED_CHARS)
+        crate::comment::redact_for_comment(text, repo, factory_home, crate::comment::QUOTED_CHARS)
     };
     format!(
         "**Paja triage closed #{n} ({title}) as a duplicate of this issue.**\n\n{reason}\n\nIf \
@@ -1102,16 +1102,14 @@ fn ask(
             "Bash(wc *)",
             "Bash(pwd)",
         ];
-        let out = claude(
-            home,
-            &env,
-            base,
-            &prompt,
-            &tools,
-            Some(&schema()),
-            true,
-            &models.args("triage"),
-        )?;
+        let session = Session {
+            prompt: &prompt,
+            tools: &tools,
+            schema: Some(&schema()),
+            read_only: true,
+            model_args: &models.args("triage"),
+        };
+        let out = claude(home, &env, base, &session)?;
         let structured = out
             .get("structured_output")
             .cloned()

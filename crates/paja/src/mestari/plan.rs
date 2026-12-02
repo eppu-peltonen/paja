@@ -296,7 +296,8 @@ fn make(
     }
     let account = said.and_then(|(why, checkout, open)| {
         let text = plan_account(&paths, &why);
-        account_data(home.root(), &item, open, &checkout, 0, "plan", None, &text)
+        let account = Account::of(0, "plan", &text);
+        account_data(home.root(), &item, open, &checkout, &account)
     });
     let plan = Plan {
         repo: name.to_string(),
@@ -420,16 +421,14 @@ fn ask(home: &Home, repo: &Path, base: &str, item: &WorkItem, models: &Models) -
             "Bash(wc *)",
             "Bash(pwd)",
         ];
-        let out = claude(
-            home,
-            &env,
-            base,
-            &prompt(item),
-            &tools,
-            Some(&schema()),
-            true,
-            &models.args("plan"),
-        )?;
+        let session = Session {
+            prompt: &prompt(item),
+            tools: &tools,
+            schema: Some(&schema()),
+            read_only: true,
+            model_args: &models.args("plan"),
+        };
+        let out = claude(home, &env, base, &session)?;
         let paths = out["structured_output"]["paths"]
             .as_array()
             .context("the planning agent returned no paths")?

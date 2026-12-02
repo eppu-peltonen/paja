@@ -26,8 +26,7 @@ pub use super::pool_events::{
     EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_HIGH_RISK, EV_POOL_PLANNING, EV_POOL_STARTED,
     EV_POOL_STOPPED, EV_POOL_WORKER, EV_POOL_WORKERS,
 };
-use super::EV_CHANGED;
-use super::{progress, EV_LANDED, EV_ROUND, EV_STEP};
+use super::{progress, ReviewVerdict, EV_CHANGED, EV_LANDED, EV_ROUND, EV_STEP};
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -656,7 +655,7 @@ impl Pool<'_> {
                 .or_insert(json!(worker.number));
         }
         if self.opts.json {
-            let report = crate::compat::with_old_keys(report);
+            let report = crate::events::compat::with_old_keys(report);
             crate::platform::print_line(format_args!("{report}"));
         } else {
             crate::platform::print_line(describe_report(n, worker.number, &report));
@@ -1797,9 +1796,10 @@ fn worker_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
             super::EV_REVIEWED => {
                 let reviewer = e.data["reviewer"].as_u64().unwrap_or(0) as usize;
                 if (1..=reviews.len()).contains(&reviewer) {
-                    reviews[reviewer - 1] = match e.data["verdict"].as_str() {
-                        Some("land") => "pass",
-                        _ => "block",
+                    reviews[reviewer - 1] = match ReviewVerdict::read(&e.data) {
+                        Some(ReviewVerdict::Land) => "pass",
+                        Some(ReviewVerdict::Changes | ReviewVerdict::Escalate) => "block",
+                        Some(ReviewVerdict::Unknown(_)) | None => "block",
                     }
                     .to_string();
                 }

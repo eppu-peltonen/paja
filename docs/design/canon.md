@@ -135,22 +135,20 @@ test can.
 Code on `main` that breaks the rules. Each entry is removed by the change that fixes it; none is a reason to break the
 rule again.
 
-- **`run_item` in `mestari/mod.rs`** (rules 3, 5, 6): one function of about a thousand lines that runs a whole item,
-  deciding the next step while starting the processes, steering by flags and mutable locals.
+- **`run_item` and its phases in `mestari/mod.rs`** (rule 3): each phase of a round decides how the round goes on
+  while it starts the processes itself.
 - **`use super::*` in `mestari/`** (rule 2): the submodules of `mestari/` import their parent's insides wholesale.
-- **The `jono` and `mestari` cycle** (rule 3): `jono.rs` uses `mestari`'s event kinds, step usage, live view and
-  comment helpers, and `mestari` uses `jono`'s work items.
-- **The `home` and `events` cycle** (rule 3): `home.rs` uses `events::EventLog` and `events.rs` uses `home::HomeLock`.
-- **The `ahjo` and `forge` cycle** (rule 3): `forge.rs` takes Ahjo's `Untampered` proof, and `ahjo::github_default_branch`
-  runs `gh` through `forge::gh_within`. Fixed by a `Forge::default_branch` method that Ahjo's lookup asks through.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.
-- **`verdict: String`** (rule 4): a review's verdict, a closed set, is kept as a string in `mestari/mod.rs`,
-  `live.rs`, `record.rs`, `arbiter.rs` and `triage.rs`.
+- **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`run/verdict.rs`) type
+  the reviewer's, the arbiter's and a round's verdicts; `live.rs` and `record.rs` still hold a round's verdict as
+  the string they show, and `triage.rs` keeps its own.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
   (`mestari/`) and `init/` start the tools themselves instead of asking an edge interface. Jono asks GitHub through
   `forge::Forge` and starts no `gh`.
-- **The `#[expect(clippy::too_many_lines | too_many_arguments | cognitive_complexity)]`** (rule 6): the functions over
-  clippy's budgets when the budgets were switched on, each with the split it needs as its reason. `#[expect]` fails
+- **The `#[expect(clippy::too_many_lines | cognitive_complexity)]`** (rule 6): the functions over
+  clippy's budgets when the budgets were switched on, each with the split it needs as its reason. No function in
+  `mestari/` is over the argument budget: a step takes the run's `Scene` first, and what else travels together is a
+  named type (`Session`, `Account`, `Reviewing`, `Allowed`, `Resumable`). `#[expect]` fails
   once its lint no longer fires, so fixing a function removes its attribute, and `.paja/structure` keeps the count of
   suppressions from rising.

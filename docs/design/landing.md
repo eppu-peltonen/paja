@@ -28,9 +28,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   behaviour that could break), `design` (a real design improvement in the change that breaks no rule), `nit` (style,
   naming, comment wording, a small refactor) or `outside` (a real bug in code the change doesn't touch); anything
   that is none of these is left out, and so is a nit not worth a round. Every finding except `outside` goes
-  back to the builder as the next round's feedback, even when the verdict is `land`; the change lands when a round
-  has nothing left to fix, CI is green and, for a high-risk change, both reviewers agree. A re-review reads the fix
-  and checks the earlier findings are settled (high risk: the whole change). Mestari files no follow-up issue.
+  back to the builder as the next round's feedback, even when the verdict is `ReviewVerdict::Land`; the change
+  lands when a round has nothing left to fix, CI is green and, for a high-risk change, both reviewers agree. A
+  re-review reads the fix and checks the earlier findings are settled (high risk: the whole change). Mestari files no
+  follow-up issue.
 - **A broken design rule is a blocker.** The rules are the project's design rules in `CLAUDE.md`, or, when it has
   none, a floor the review prompt carries: one owner per decision; code that decides doesn't start processes or touch
   files, network or clock; outside data is parsed once where it enters; a new case is not appended to a unit already
@@ -112,37 +113,37 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 
 ## Escalate, don't wait
 
-When Mestari would escalate an item (a builder's question, a reviewer's `escalate`, a high-risk split, a third failed
-round, a second turn-limit hit, and at landing CI that times out or never reports), it first starts one fresh read-only
-session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the
-reviewers' hook and tools, so it changes no file and writes nothing to GitHub. Its prompt holds the issue, the
-escalation, what led to it (the reviewers' verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it
-returns `answer` or `escalate`.
+When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
+third failed round, a second turn-limit hit, and at landing CI that times out or never reports), it first starts one
+fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter
+runs under the reviewers' hook and tools, so it changes no file and writes nothing to GitHub. Its prompt holds the
+issue, the escalation, what led to it (the reviewers' verdicts), the diff stat, earlier answers and main's `CLAUDE.md`,
+and it returns a `RulingVerdict`.
 
-- **`answer`** is for a reviewer split whose blocker the diff and the issue settle, a scope or wording call the
-  repository's rules already decide (`Part of` versus `Closes` for a bundle issue), a builder question the issue, the
-  code or `CLAUDE.md` answers, or one more round after a failure that can be retried. Mestari records the text as the
-  item's answer, marked `by: arbiter`, queues the item again and comments once on the issue with what was decided and
-  why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` and Paja Desk say `answered by
-  arbiter`, and `paja work answer N "..."` overrides the answer until the item runs again; the later answer comes last
-  in the agents' prompts.
-- **`escalate`** goes to the person as before, but the arbiter's question replaces the raw one: what is undecided,
-  two to four options and a recommendation, so one line answers it. The arbiter also writes the item's **brief**, four
-  parts for someone who hasn't followed the run: `about` (what the item is), `happened` (what the rounds did and why
-  it couldn't settle it), `decision` (what is undecided and why it is the person's) and `options`, each an answer the
-  person can send as it is, with `recommended` (counted from 0 in the brief) and `why`. The brief rides on the
-  escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
-  status changes; Paja Desk shows the four parts with a Choose button per option, which sends that option as the
-  answer, and the raw question one click away.
-- **Always escalated, enforced in code:** an answer is overruled to `escalate` when the arbiter already answered the
-  same question on this item (word for word, ignoring surrounding white space: this stops a repeat of Paja's own
-  escalations, such as a second turn limit or CI that never reports; a reviewer or builder that rewords its question
-  gets a new answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an
-  item that keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when
-  the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or anything
-  under `.github/workflows/`, or when the escalation or the answer may weaken a check. The arbiter's own
-  `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`. Word
-  and path rules back it up:
+- **`RulingVerdict::Answer`** is for a reviewer split whose blocker the diff and the issue settle, a scope or wording
+  call the repository's rules already decide (`Part of` versus `Closes` for a bundle issue), a builder question the
+  issue, the code or `CLAUDE.md` answers, or one more round after a failure that can be retried. Mestari records the
+  text as the item's answer, marked `by: arbiter`, queues the item again and comments once on the issue with what was
+  decided and why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` and Paja Desk say
+  `answered by arbiter`, and `paja work answer N "..."` overrides the answer until the item runs again; the later answer
+  comes last in the agents' prompts.
+- **`RulingVerdict::Escalate`** goes to the person as before, but the arbiter's question replaces the raw one: what is
+  undecided, two to four options and a recommendation, so one line answers it. The arbiter also writes the item's
+  **brief**, four parts for someone who hasn't followed the run: `about` (what the item is), `happened` (what the rounds
+  did and why it couldn't settle it), `decision` (what is undecided and why it is the person's) and `options`, each an
+  answer the person can send as it is, with `recommended` (counted from 0 in the brief) and `why`. The brief rides on
+  the escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
+  status changes; Paja Desk shows the four parts with a Choose button per option, which sends that option as the answer,
+  and the raw question one click away.
+- **Always escalated, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` when the arbiter already
+  answered the same question on this item (word for word, ignoring surrounding white space: this stops a repeat of
+  Paja's own escalations, such as a second turn limit or CI that never reports; a reviewer or builder that rewords its
+  question gets a new answer, and the three-answer cap is what bounds that), when it already gave the item three answers
+  (so an item that keeps escalating with new questions reaches the person; a person's answers count toward neither
+  limit), when the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list
+  hook or anything under `.github/workflows/`, or when the escalation or the answer may weaken a check. The arbiter's
+  own `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`.
+  Word and path rules back it up:
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
     and the summaries are written by reviewers, who are asked whether a change weakens a check, so one kind of
@@ -171,8 +172,9 @@ returns `answer` or `escalate`.
   would hit the same limit); its brief offers the one answer, that the window has reset. An error Mestari can't fix
   fails the run rather than escalating.
 
-Each pass is recorded as `run.arbitrated` (`number`, `verdict`, `answer` or `question`, `model`, `overruled` when
-Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own role).
+Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict`), `answer` or `question`, `model`,
+`overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own
+role).
 
 The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the
 MCP tool `work_discuss`, or the talk box in Paja Desk's needs-you view. Each message is one fresh read-only session on

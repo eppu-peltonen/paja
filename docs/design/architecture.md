@@ -30,6 +30,30 @@ flowchart TB
 
 ## Units
 
+The core's modules have one dependency order, lowest first; a module names only modules before it, and `forbid` rules
+in `.paja/structure` (zero each) hold it:
+
+```
+platform
+events (with its submodule compat), home
+sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
+  public comment's quoted text and body file), run (the `run.*` event names
+  and what a step spent)
+ahjo
+forge (Jono's interface to GitHub)
+jono
+settings (with the roles and models), usage, structure
+posti
+mestari
+kaava, describe
+init, mcp, main
+```
+
+`EventLog::append` takes a `HomeLock`, which only `Home::lock` makes: `HomeLock::take` is crate-private, a `forbid` rule
+lets only `home.rs` call it, and a `compile_fail` doc test shows it can't be forged, so a write without the home lock
+still doesn't compile. `paja work show` joins Jono's item with Mestari's live view (`mestari::live::show`), so Jono
+never reaches up into Mestari.
+
 | Unit | Job | First version built with |
 | --- | --- | --- |
 | **Ahjo** (environments) | An isolated environment per chunk: git worktree, ports, database, services, seed data. Each one sandboxed and failing closed (no run if the sandbox can't start, hooks block when they fail), with a GitHub token that reaches only the repository being worked on | git worktrees, Docker Compose |
@@ -246,7 +270,7 @@ escalated one's.
 
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
-verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
+verdicts), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
 escalation), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
@@ -257,6 +281,15 @@ follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`build
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
 named as normal risk on purpose.
+
+`run_item` runs one item: it makes the environment, records `run.started`, resumes (`resume.rs` turns where a stopped
+run left the item into the `RunState` the loop carries from round to round: the base, the builder's feedback, the
+latest review's blockers and findings, the turn-limit counts and what a resumed round may reuse), then runs each round's
+phases in order: the build (the builder makes or fixes the change, which must be a finished merge with commits of its
+own), the catch-up with the default branch, Vasara's checks, the review and the landing. Each phase ends in one
+`Ended`: go on to the next phase, go back to the builder with the round's verdict and detail, or the run is over
+(landed, escalated or settled by the arbiter, stopped, or paused at a usage limit). A round that goes back is recorded
+in one place, from that value, with what the next round starts from.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
 `gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`,
@@ -1172,8 +1205,8 @@ panics when the directory it is given is in another repository than the proof's,
 repository. The proof is a check at one moment, not a lease: `work sync` and `work answer` check outside the home lock
 and run gh afterwards, so a stop recorded meanwhile by another process is seen by their next call, not this one. Ahjo
 checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen. Mestari runs
-git and gh through its own helpers after `ahjo::ensure_untampered`, and keeps them (Ahjo's `git_command` and the forge's
-`gh_program` are crate-private, so nothing outside the core reaches git or gh around the proof): between its steps the
+git and gh through its own helpers after `ahjo::ensure_untampered`, and keeps them (Ahjo's `git_command` and
+`gh::program` are crate-private, so nothing outside the core reaches git or gh around the proof): between its steps the
 guard below snapshots and compares the very files a tamper changes, which is the stronger, continuous check, and a
 tamper it finds stops the run before Mestari's next git call. Configuration files are compared by the entries git reads,
 leaving out `branch.*`, which ordinary git work writes; every other file byte for byte. The hook's copy is checked again
