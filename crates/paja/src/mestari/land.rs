@@ -7,10 +7,9 @@ use std::ops::ControlFlow;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use serde_json::json;
 
 use super::progress::progress;
-use super::{git, record, stop_point, CiMode, Config, RunReport, Scene, CI_FILE};
+use super::{git, stop_point, CiMode, Config, RunReport, Scene, CI_FILE};
 use crate::ahjo::{self, Env};
 use crate::comment::{redact_for_comment, QUOTED_CHARS};
 use crate::forge::{
@@ -19,18 +18,11 @@ use crate::forge::{
 };
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
-use crate::run::{EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_ROUND, EV_STARTED, EV_STEP};
-
-/// A run that waits for another to finish landing in the same repository:
-/// `{repo, number, round}`. Single runs write it as pool workers do, so it is a `run.*` event.
-pub(super) const EV_MERGING: &str = "run.merging";
-/// A run that takes its turn to land: `{repo, number, round}`. It holds the turn until the
-/// change lands, or goes back to its builder.
-pub(super) const EV_LANDING: &str = "run.landing";
-/// The name [`EV_MERGING`] had in logs written before the rename, read as it.
-pub(super) const OLD_MERGING: &str = "pool.merging";
-/// The name [`EV_LANDING`] had in logs written before the rename, read as it.
-pub(super) const OLD_LANDING: &str = "pool.landing";
+use crate::run::{
+    Escalated, Landed, RunEvent, Step, StepOn, Turn, EV_CHECKED, EV_LANDED, EV_PUSHED, EV_ROUND,
+    EV_STARTED,
+};
+pub(super) use crate::run::{EV_LANDING, EV_MERGING, OLD_LANDING, OLD_MERGING};
 
 /// An event's kind with the turn-to-land events under their current names, so a log written
 /// before the rename reads the same.
@@ -58,7 +50,11 @@ const LAND_TICK: std::time::Duration = std::time::Duration::from_millis(500);
 /// one up. The log is read only when the turn is free, which is seldom; while the longest
 /// waiting run hasn't looked yet, each other waiter reads it once a tick.
 pub(super) fn land_turn(home: &Home, item: &WorkItem, round: u32) -> Result<crate::home::RunLock> {
-    let data = json!({ "repo": item.repo, "number": item.number, "round": round });
+    let at = Turn {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round,
+    };
     // The seq of this run's `run.merging`, once it waits, and the lock that says it does.
     let mut waiting: Option<(u64, Option<crate::home::RunLock>)> = None;
     let mut announced = false;
@@ -87,7 +83,7 @@ pub(super) fn land_turn(home: &Home, item: &WorkItem, round: u32) -> Result<crat
                     ));
                 }
                 if ahead.is_empty() {
-                    home.events().append(&lock, EV_LANDING, data)?;
+                    RunEvent::Landing(at.clone()).append(home, &lock)?;
                     return Ok(turn);
                 }
                 // Not this run's turn: the longest waiting takes it at its next look.
@@ -104,7 +100,7 @@ pub(super) fn land_turn(home: &Home, item: &WorkItem, round: u32) -> Result<crat
                         item.number
                     ));
                 }
-                let event = home.events().append(&lock, EV_MERGING, data.clone())?;
+                let event = RunEvent::Merging(at.clone()).append(home, &lock)?;
                 waiting = Some((event.seq, merging));
             }
         }
@@ -335,11 +331,12 @@ fn push(home: &Home, item: &WorkItem, repo: &Path, env: &Env, judged: &str) -> R
     })?;
     // Recorded at once, before anything after the push can fail, so a later landing knows the
     // branch holds Paja's own commit.
-    record(
-        home,
-        EV_PUSHED,
-        json!({ "repo": item.repo, "number": item.number, "commit": judged }),
-    )?;
+    RunEvent::Pushed(crate::run::Pushed {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        commit: judged.to_string(),
+    })
+    .record(home)?;
     Ok(())
 }
 
@@ -441,14 +438,14 @@ fn open_pr(on: &Pushed, description: &Description, ci: CiMode) -> Result<String>
         })?,
     };
     // Someone following the run sees the pull request from here on.
-    record(
-        home,
-        EV_STEP,
-        json!({
-            "repo": item.repo, "number": item.number, "round": on.rounds,
-            "role": if ci == CiMode::None { "land" } else { "ci" }, "pr": pr,
-        }),
-    )?;
+    RunEvent::Step(Step {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round: on.rounds,
+        role: if ci == CiMode::None { "land" } else { "ci" }.to_string(),
+        on: StepOn::PullRequest { pr: pr.to_string() },
+    })
+    .record(home)?;
     // The run record goes on the pull request, and its body links to it. Neither stops the
     // landing when it fails.
     let link = (on.publish)(&pr);
@@ -580,14 +577,15 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
             })
             .and_then(|e| e.data["checks_passed"].as_u64())
     });
-    let _ = record(
-        home,
-        EV_LANDED,
-        json!({
-            "repo": item.repo, "number": item.number, "pr": pr, "rounds": on.rounds,
-            "merge_commit": merge_commit, "checks_passed": checks_passed,
-        }),
-    );
+    let _ = RunEvent::Landed(Landed {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        pr: Some(pr.to_string()),
+        rounds: on.rounds,
+        merge_commit,
+        checks_passed,
+    })
+    .record(home);
     progress(&format!("landed #{} ({pr})", item.number));
     // The record's last edit shows the landing.
     let _ = (on.publish)(pr);
@@ -663,11 +661,7 @@ pub(super) fn escalate(
         Some(question),
         brief,
     )?;
-    record(
-        home,
-        EV_ESCALATED,
-        json!({ "repo": item.repo, "number": item.number, "rounds": rounds }),
-    )?;
+    RunEvent::Escalated(Escalated::new(&item.repo, item.number, rounds)).record(home)?;
     // The item is parked either way; a failed comment must not escalate it a second time.
     // The caller reports it, cleaned for the terminal.
     let asked = comment(home, repo, item, question).err();
@@ -829,6 +823,8 @@ mod on_the_fake;
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     #[test]
     fn a_push_expects_what_origin_has_only_when_nothing_of_anyone_else_s_is_lost() {
         let r = "refs/heads/paja/w";

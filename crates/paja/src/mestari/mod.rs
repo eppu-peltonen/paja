@@ -45,6 +45,8 @@ mod resume;
 mod review;
 #[cfg(test)]
 mod risk_tiers;
+#[cfg(test)]
+mod run_replay_tests;
 mod session;
 mod spec;
 mod survey;
@@ -110,9 +112,9 @@ pub const OPEN_FILE: &str = ".paja/open";
 /// The tamper lock lives in Ahjo, next to the git every command runs.
 pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
 use crate::run::{
-    StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_ESCALATED, EV_LANDED,
-    EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP, EV_STEP_DISCARDED, EV_STEP_STARTED,
-    EV_TRANSCRIPT,
+    Escalated, RunEvent, StepOn, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED,
+    EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
+    EV_STEP_DISCARDED, EV_STEP_STARTED, EV_TRANSCRIPT,
 };
 use crate::settings::{plain_word, RoleModel, EFFORTS, ROLES};
 
@@ -1128,29 +1130,20 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 RoundVerdict::Error,
                 &error,
                 &mut run.steps,
-                printed_result(&err).map(|r| ("claude_result", r)),
+                printed_result(&err),
             )?;
-            record(
-                home,
-                EV_ESCALATED,
-                json!({ "repo": item.repo, "number": item.number, "rounds": rounds }),
-            )?;
+            RunEvent::Escalated(Escalated::new(&item.repo, item.number, rounds)).record(home)?;
             if is_tampered(&err) {
                 // gh would run git in the repository to find it, and removing the environment
                 // runs git too; stop instead, loop included, and let the error tell the person.
                 // The event keeps later runs out until a person has checked.
-                record(
-                    home,
-                    EV_TAMPERED,
-                    // `repo` is the git directory the tamper lock keys on; `work_repo` is the
-                    // item's repository, so the queue can still be read there without gh.
-                    json!({
-                        "repo": key,
-                        "work_repo": item.repo,
-                        "number": item.number,
-                        "error": format!("{err:#}")
-                    }),
-                )?;
+                RunEvent::Tampered(crate::run::Tampered {
+                    repo: key.clone(),
+                    work_repo: Some(item.repo.clone()),
+                    number: Some(item.number),
+                    error: format!("{err:#}"),
+                })
+                .record(home)?;
                 return Err(err);
             }
             let asked = comment(home, &repo, &item, &question);
@@ -1415,11 +1408,22 @@ impl ItemRun<'_> {
 
 impl RunState {
     /// What the round after this one starts from.
-    fn next(&self) -> Next<'_> {
-        Next {
-            feedback: &self.feedback,
-            prior: self.prior.as_ref(),
-            noted: outside(&self.follow_ups),
+    /// The prior's fix plan and the feedback are clipped; the outside findings are kept only
+    /// with no prior, whose `follow_ups` hold them otherwise.
+    fn next(&self) -> crate::run::Next {
+        let prior = self.prior.as_ref().map(|p| Prior {
+            blockers: clip(&p.blockers),
+            ..p.clone()
+        });
+        let noted = match prior {
+            None => outside(&self.follow_ups),
+            Some(_) => Vec::new(),
+        };
+        let feedback = clip(&self.feedback);
+        crate::run::Next {
+            feedback,
+            prior,
+            noted,
         }
     }
 }
@@ -1489,18 +1493,16 @@ fn run_item(
         None
     };
     let sandbox = crate::sandbox::current();
-    let mut started = json!({
-        "repo": item.repo,
-        "number": item.number,
-        "env": env.name,
-        "base": base,
-        "backend": sandbox.backend().as_str(),
-        "backend_why": sandbox.why().as_str(),
-    });
-    if start.unattended {
-        started["unattended"] = json!(true);
-    }
-    record(home, EV_STARTED, started)?;
+    RunEvent::Started(crate::run::Started {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        env: env.name.clone(),
+        base: Some(base.to_string()),
+        backend: Some(sandbox.backend().as_str().to_string()),
+        backend_why: Some(sandbox.why().as_str().to_string()),
+        unattended: start.unattended,
+    })
+    .record(home)?;
     let ctx = ItemRun {
         home,
         repo,
@@ -1926,11 +1928,14 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
         .collect();
     // What the change touches, which a pool compares with the files it admitted it for.
     let item = ctx.item;
-    record(
-        ctx.home,
-        EV_CHANGED,
-        json!({ "repo": item.repo, "number": item.number, "round": now.number, "paths": paths }),
-    )?;
+    let paths_owned = paths.iter().map(|path| path.to_string()).collect();
+    RunEvent::Changed(crate::run::Changed {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round: now.number,
+        paths: paths_owned,
+    })
+    .record(ctx.home)?;
     let risky = paths
         .iter()
         .any(|path| is_high_risk(path, &ctx.config.high_risk));
@@ -2294,20 +2299,16 @@ fn usage_stopped(
         (None, _) => "Claude Code hit its usage limit and gave no reset time".to_string(),
     };
     let mut data = round_data(item, round, RoundVerdict::UsageLimit, &note, steps);
-    data["resets_at"] = json!(resets_at);
+    data.resets_at = Some(resets_at);
     // A hold Paja made itself, before any step: see `usage_pause`.
-    if let Some(why) = &limit.nearly {
-        data["window_hold"] = json!(true);
-        data["window_why"] = json!(why);
-        if limit.nearly_rejected {
-            data["window_rejected"] = json!(true);
-        }
-    }
+    data.window_hold = limit.nearly.is_some();
+    data.window_why = limit.nearly.clone();
+    data.window_rejected = limit.nearly.is_some() && limit.nearly_rejected;
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
-    data["claude_result"] = json!(limit.result);
-    data["claude_error"] = json!(limit.error.as_deref().map(clip));
-    record(home, EV_ROUND, data)?;
+    data.claude_result = Some(limit.result.clone().unwrap_or(Value::Null));
+    data.claude_error = Some(limit.error.as_deref().map(clip));
+    RunEvent::Round(Box::new(data)).record(home)?;
     if again {
         let question =
             "Paja's run hit Claude Code's usage or rate limit twice in a row and neither \
@@ -2650,40 +2651,40 @@ fn record_step(
         role: role.to_string(),
         reviewer,
     }));
-    record(
-        home,
-        EV_STEP,
-        step_data(item, round, role, model, reviewer, reviewers),
-    )
+    let on = StepOn::Session {
+        model,
+        reviewer,
+        reviewers,
+        outside_cone: Vec::new(),
+        outside_cone_more: None,
+    };
+    RunEvent::Step(step_of(item, round, role, on)).record(home)?;
+    Ok(())
 }
 
-/// A `run.step` event's data, for [`record_step`] and for a step that adds fields of its own.
-fn step_data(
-    item: &WorkItem,
-    round: u32,
-    role: &str,
-    model: Option<String>,
-    reviewer: Option<u32>,
-    reviewers: Option<u32>,
-) -> Value {
-    json!({
-        "repo": item.repo, "number": item.number, "round": round, "role": role,
-        "model": model, "reviewer": reviewer, "reviewers": reviewers,
-    })
+/// A `run.step` event, for [`record_step`] and for Vasara's checks.
+fn step_of(item: &WorkItem, round: u32, role: &str, on: StepOn) -> crate::run::Step {
+    crate::run::Step {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round,
+        role: role.to_string(),
+        on,
+    }
 }
 
 /// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
 /// reviews of the round are still out.
 fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, review: &Review) -> Result<()> {
-    let item = scene.item;
-    record(
-        scene.home,
-        EV_REVIEWED,
-        json!({
-            "repo": item.repo, "number": item.number, "round": round,
-            "reviewer": reviewer, "verdict": review.verdict,
-        }),
-    )
+    let reviewed = crate::run::Reviewed {
+        repo: Some(scene.item.repo.clone()),
+        number: scene.item.number,
+        round,
+        reviewer: Some(reviewer),
+        verdict: review.verdict.clone(),
+    };
+    RunEvent::Reviewed(reviewed).record(scene.home)?;
+    Ok(())
 }
 
 /// Record that a builder session is about to start, before it does.
@@ -2697,19 +2698,17 @@ fn record_step_started(
     let Scene {
         home, env, item, ..
     } = *scene;
-    record(
-        home,
-        EV_STEP_STARTED,
-        json!({
-            "repo": item.repo,
-            "number": item.number,
-            "round": round,
-            "role": role,
-            "session_id": session_id,
-            "branch": env.branch,
-            "resumed": resumed,
-        }),
-    )
+    RunEvent::StepStarted(crate::run::StepStarted {
+        repo: Some(item.repo.clone()),
+        number: item.number,
+        round,
+        role: Some(role.to_string()),
+        session_id: session_id.to_string(),
+        branch: Some(env.branch.clone()),
+        resumed,
+    })
+    .record(home)?;
+    Ok(())
 }
 
 /// When the session's work was thrown away, say so in the log: that session is never resumed.
@@ -2721,11 +2720,12 @@ fn note_discarded<T>(
 ) -> Result<T> {
     if let Err(err) = &result {
         if err.chain().any(|e| e.is::<HookNeverRan>()) {
-            let _ = record(
-                home,
-                EV_STEP_DISCARDED,
-                json!({ "repo": item.repo, "number": item.number, "session_id": session_id }),
-            );
+            let discarded = crate::run::StepDiscarded {
+                repo: Some(item.repo.clone()),
+                number: item.number,
+                session_id: session_id.into(),
+            };
+            let _ = RunEvent::StepDiscarded(discarded).record(home);
         }
     }
     result
@@ -3253,16 +3253,21 @@ fn vasara(
         checks.len(),
         if checks.len() == 1 { "" } else { "s" }
     ));
-    let mut step = step_data(item, round, "checks", None, None, None);
     // Kept with the step, so a pool worker's or Paja Desk's reader sees it too.
     // At most MAX_PATHS_SHOWN of them, and how many more.
-    if !outside.is_empty() {
-        step["outside_cone"] = json!(outside.iter().take(MAX_PATHS_SHOWN).collect::<Vec<_>>());
-        if outside.len() > MAX_PATHS_SHOWN {
-            step["outside_cone_more"] = json!(outside.len() - MAX_PATHS_SHOWN);
-        }
-    }
-    record(home, EV_STEP, step)?;
+    let on = StepOn::Session {
+        model: None,
+        reviewer: None,
+        reviewers: None,
+        outside_cone: outside
+            .iter()
+            .take(MAX_PATHS_SHOWN)
+            .map(|p| p.to_string())
+            .collect(),
+        outside_cone_more: (outside.len() > MAX_PATHS_SHOWN)
+            .then(|| outside.len() - MAX_PATHS_SHOWN),
+    };
+    RunEvent::Step(step_of(item, round, "checks", on)).record(home)?;
     let result = run_checks(&env.path, checks);
     guard.check("Vasara's checks")?;
     let mut failed = result;
@@ -3302,18 +3307,6 @@ fn record(home: &Home, kind: &str, data: Value) -> Result<()> {
     Ok(())
 }
 
-/// What the round after this one starts from, recorded in `run.round` so a run that stops can
-/// be resumed there.
-struct Next<'a> {
-    /// What the builder is asked to address.
-    feedback: &'a str,
-    /// What the reviewers asked for, which the next review narrows itself to.
-    prior: Option<&'a Prior>,
-    /// The findings outside the change the latest review noted, kept for the next review to
-    /// keep or drop; recorded only with no `prior`, whose `follow_ups` hold them otherwise.
-    noted: Vec<Finding>,
-}
-
 /// A round that ended without a next round: a question, a landing, an error or a stop.
 fn record_round(
     home: &Home,
@@ -3326,7 +3319,7 @@ fn record_round(
     record_round_with(home, item, round, verdict, detail, steps, None)
 }
 
-/// [`record_round`] with one more field in the round's data.
+/// [`record_round`] with Claude Code's result, when a step that failed printed one.
 fn record_round_with(
     home: &Home,
     item: &WorkItem,
@@ -3334,13 +3327,12 @@ fn record_round_with(
     verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
-    extra: Option<(&str, Value)>,
+    claude_result: Option<Value>,
 ) -> Result<()> {
     let mut data = round_data(item, round, verdict, detail, steps);
-    if let Some((key, value)) = extra {
-        data[key] = value;
-    }
-    record(home, EV_ROUND, data)
+    data.claude_result = claude_result;
+    RunEvent::Round(Box::new(data)).record(home)?;
+    Ok(())
 }
 
 /// The fields every round records.
@@ -3350,17 +3342,10 @@ fn round_data(
     verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
-) -> Value {
+) -> crate::run::Round {
     // Recorded once: an error later in the run must not count these steps again.
     let steps = std::mem::take(steps);
-    json!({
-        "repo": item.repo,
-        "number": item.number,
-        "round": round,
-        "verdict": verdict,
-        "detail": clip(detail),
-        "steps": steps,
-    })
+    crate::run::Round::new(&item.repo, item.number, round, verdict, clip(detail), steps)
 }
 
 /// A round that ended without a next round, with the findings outside the change its review
@@ -3377,13 +3362,12 @@ fn record_round_noted(
     approved: Option<Approval>,
 ) -> Result<()> {
     let mut data = round_data(scene.item, round, verdict, detail, steps);
-    data["noted"] = json!(noted);
+    data.noted = Some(noted.to_vec());
     // Every reviewer approved: the commit, how many approved it, and the findings the change
     // lands with, in it and outside it.
-    if let Some(approval) = approved {
-        data["approved"] = json!(approval);
-    }
-    record(scene.home, EV_ROUND, data)
+    data.approved = approved;
+    RunEvent::Round(Box::new(data)).record(scene.home)?;
+    Ok(())
 }
 
 /// A round after which the loop goes on: `next` is what the following round needs.
@@ -3393,24 +3377,12 @@ fn record_round_next(
     verdict: RoundVerdict,
     detail: &str,
     steps: &mut Vec<StepUsage>,
-    next: Option<Next>,
+    next: Option<crate::run::Next>,
 ) -> Result<()> {
     let mut data = round_data(scene.item, round, verdict, detail, steps);
-    if let Some(next) = next {
-        data["next"] = json!({
-            "feedback": clip(next.feedback),
-            "prior": next.prior.map(|p| json!({
-                "reviewed": p.reviewed,
-                "blockers": clip(&p.blockers),
-                "follow_ups": p.follow_ups,
-            })),
-        });
-        // With a prior, its `follow_ups` hold them.
-        if next.prior.is_none() && !next.noted.is_empty() {
-            data["next"]["noted"] = json!(next.noted);
-        }
-    }
-    record(scene.home, EV_ROUND, data)
+    data.next = next;
+    RunEvent::Round(Box::new(data)).record(scene.home)?;
+    Ok(())
 }
 
 /// Vasara's checks passed on `commit`, with the default branch at the scene's `base`: recorded
@@ -3424,16 +3396,18 @@ fn record_checked(
     passed: &Passed,
     landing: bool,
 ) -> Result<()> {
-    let item = scene.item;
-    record(
-        scene.home,
-        EV_CHECKED,
-        json!({
-            "repo": item.repo, "number": item.number, "round": round,
-            "commit": commit, "base": scene.base, "checks_passed": passed.checks,
-            "structure": passed.structure, "landing": landing,
-        }),
-    )
+    RunEvent::Checked(crate::run::Checked {
+        repo: Some(scene.item.repo.clone()),
+        number: scene.item.number,
+        round,
+        commit: commit.to_string(),
+        base: Some(scene.base.to_string()),
+        checks_passed: Some(passed.checks),
+        structure: Some(passed.structure),
+        landing,
+    })
+    .record(scene.home)?;
+    Ok(())
 }
 
 /// Whether the worktree is exactly `commit`: that commit checked out, nothing changed or

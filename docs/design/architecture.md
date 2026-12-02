@@ -79,8 +79,10 @@ typed value and one that turns the value into the kind and payload to record. Pa
 types, never by key, so a reader and a writer can't disagree on a shape. A field older releases didn't write is
 optional or has a default, a field the type doesn't know is ignored, and a payload that can't be read is skipped,
 never an error that stops a replay. The pool's events (`pool.*`, in `crates/paja/src/mestari/pool_events.rs`) are
-typed so; the other families still read their payloads by key, and each moves to types of its own in the module
-that owns it.
+typed so, and so are the run's (`run.*`, in `crates/paja/src/run/events.rs`, as `RunEvent`, which also reads the
+legacy `pool.merging` and `pool.landing` kinds as `run.merging` and `run.landing`); the other families still read
+their payloads by key, and each moves to types of its own in the module that owns it. Writers of `run.*` events build
+the types; the readers of Mestari, Jono and the usage report are moved to them file by file.
 
 A write cut off by a crash leaves bytes after the last newline. Those were never acknowledged, so the next append
 cuts them off and keeps them in `events.jsonl.torn`; a bad line that ends in a newline is an error, never repaired.

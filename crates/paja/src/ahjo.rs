@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::{now_ms, Event};
 use crate::home::Home;
+use crate::run::{self, RunEvent};
 
 /// First port handed out. Chosen above common dev-server ports and below the ephemeral range.
 pub const PORT_START: u16 = 20_000;
@@ -387,8 +388,7 @@ pub(crate) fn remove_unless(
 
 /// Branch code changed git's configuration in `repo`; Paja runs no git or gh there until a
 /// person has checked it and recorded [`EV_TAMPER_CHECKED`].
-pub const EV_TAMPERED: &str = "run.tampered";
-pub const EV_TAMPER_CHECKED: &str = "run.tamper_checked";
+pub use crate::run::{EV_TAMPERED, EV_TAMPER_CHECKED};
 
 /// The error Paja raises when git's configuration changed under it, or when a command is
 /// asked to run git or gh in a repository locked by [`EV_TAMPERED`]. Nothing may run git in
@@ -487,8 +487,7 @@ fn untampered_in(events: &[Event], path: &Path) -> Result<Untampered> {
 pub fn clear_tampered(home: &Home, path: &Path) -> Result<String> {
     let key = repo_key(path)?;
     let lock = home.lock()?;
-    home.events()
-        .append(&lock, EV_TAMPER_CHECKED, serde_json::json!({ "repo": key }))?;
+    RunEvent::TamperChecked(run::TamperChecked { repo: key.clone() }).append(home, &lock)?;
     Ok(key)
 }
 
@@ -511,8 +510,7 @@ pub fn tamper_checked(home: &Home, path: &Path) -> Result<TamperChecked> {
     let events = home.events().read_all()?;
     let was_locked = untampered_in(&events, path).is_err();
     if was_locked {
-        home.events()
-            .append(&lock, EV_TAMPER_CHECKED, serde_json::json!({ "repo": key }))?;
+        RunEvent::TamperChecked(run::TamperChecked { repo: key.clone() }).append(home, &lock)?;
     }
     Ok(TamperChecked {
         repo: key,
