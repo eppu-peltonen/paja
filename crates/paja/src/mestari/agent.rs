@@ -93,7 +93,7 @@ const USAGE_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(12
 /// stream (`rate_limit_event`): no tools at all (`--tools ""`), one turn, the cheapest model,
 /// in auto mode with no settings files and no MCP servers, with a throwaway `PAJA_HOME`. It
 /// can't run a command or touch a file, so it needs no hook. It runs where the agents run: in
-/// the sandbox this thread uses ([`crate::sandbox::active`]), which has its own sign-in and may
+/// the sandbox this thread uses ([`crate::sandbox::current`]), which has its own sign-in and may
 /// be signed in to another account than the host, in `envs` (mounted there); else on the host,
 /// in an empty scratch folder. Returns the folded result, a failed one (a usage limit)
 /// included, since that still reports the window; an error when Claude Code printed no result.
