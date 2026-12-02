@@ -16,10 +16,8 @@ use serde_json::{json, Value};
 use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::progress::progress;
 use super::session::{Access, Agent, Request};
-use super::{
-    clip, follow_ups, git, is_fatal, is_tampered, read_from_base, record, run_gh, Models,
-    RepoSettings,
-};
+use super::vcs::{git, read_from_base};
+use super::{clip, follow_ups, is_fatal, is_tampered, record, run_gh, Models, RepoSettings};
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono;

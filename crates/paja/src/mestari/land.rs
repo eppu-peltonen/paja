@@ -9,9 +9,10 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use super::progress::progress;
+use super::vcs::{choose_lease, Vcs};
 use super::{
-    clip, follow_ups, git, record, run_gh, stop_point, tail, CiMode, RepoSettings, RunReport,
-    Scene, CI_FILE, MERGE, REBASE, SQUASH,
+    clip, follow_ups, record, run_gh, stop_point, tail, CiMode, RepoSettings, RunReport, Scene,
+    CI_FILE, MERGE, REBASE, SQUASH,
 };
 use crate::ahjo::{self, Env};
 use crate::comment::{redact_for_comment, QUOTED_CHARS};
@@ -161,60 +162,26 @@ fn last_pushed(home: &Home, item: &WorkItem) -> Result<Option<String>> {
         .find_map(|e| e.data["commit"].as_str().map(str::to_string)))
 }
 
-/// The `--force-with-lease` for pushing `judged` to `refname`, decided from what origin has
-/// right now (`remote`), never from the local remote-tracking ref, which can be stale (GitHub
-/// deleted the branch when an earlier run of this item landed), missing (another checkout
-/// pushed it) or moved by any `git fetch`:
-///
-/// - no such branch: expect none;
-/// - a commit `judged` already holds (`holds`; an earlier round's push the change builds on),
-///   or the commit Paja itself last pushed for this item (`pushed`, its latest `run.pushed`; a
-///   round that rewrote it):
-///   expect that commit, since overwriting it loses nothing of anyone else's;
-/// - anything else, a commit this repository may not even have: `None`, and nothing is pushed.
-///
-/// The remote checks the expected value during the push, so a branch that moves after this look
-/// is refused too.
-fn choose_lease(
-    refname: &str,
-    remote: Option<&str>,
-    holds: bool,
-    pushed: Option<&str>,
-) -> Option<String> {
-    match remote {
-        None => Some(format!("--force-with-lease={refname}:")),
-        Some(sha) if holds || pushed == Some(sha) => {
-            Some(format!("--force-with-lease={refname}:{sha}"))
-        }
-        Some(_) => None,
-    }
-}
-
-/// [`choose_lease`] for `item`'s branch `refname`, asking origin from the worktree `dir`; an
+/// [`choose_lease`] for `item`'s branch `refname`, asking origin through the branch `vcs`; an
 /// error names `repo`, which outlives the worktree, and the fix.
 fn lease(
     home: &Home,
     item: &WorkItem,
     repo: &Path,
-    dir: &Path,
+    vcs: &dyn Vcs,
     refname: &str,
     judged: &str,
 ) -> Result<String> {
-    let listed = git(dir, &["ls-remote", "--heads", "origin", refname]).with_context(|| {
+    let remote = vcs.remote_tip(refname).with_context(|| {
         format!(
             "checking whether {refname} is on origin before pushing it; check the network and \
              that `git ls-remote origin` works in {}",
             repo.display()
         )
     })?;
-    // `ls-remote` matches patterns by trailing path parts, so only the exact refname counts.
-    let remote = listed.lines().find_map(|line| {
-        let (sha, name) = line.split_once('\t')?;
-        (name.trim() == refname).then(|| sha.trim().to_string())
-    });
     let holds = remote
         .as_deref()
-        .is_some_and(|sha| git(dir, &["merge-base", "--is-ancestor", sha, judged]).is_ok());
+        .is_some_and(|sha| vcs.is_ancestor(sha, judged));
     let pushed = last_pushed(home, item)?;
     let branch = refname.trim_start_matches("refs/heads/");
     choose_lease(refname, remote.as_deref(), holds, pushed.as_deref()).with_context(|| {
@@ -249,20 +216,31 @@ pub(super) enum Landing {
     Retry(String),
 }
 
+/// What lands: in round `rounds`, the commit `judged`, with the CI it waits for and the
+/// repository's merge methods, and the findings it lands without (`unsettled`).
+pub(super) struct ToLand<'a> {
+    pub(super) rounds: u32,
+    pub(super) judged: &'a str,
+    pub(super) ci: CiMode,
+    pub(super) ci_wait: u64,
+    pub(super) target: &'a RepoSettings,
+    pub(super) unsettled: &'a [String],
+}
+
 /// Push `judged` as the environment's branch and land it. `judged` is the commit Vasara's checks
 /// and the reviewers saw, or that commit with the latest default branch merged in, which the
 /// checks saw again; not whatever the branch points at now, since code run in the worktree could
 /// have moved it. The caller holds the repository's turn to land.
 #[expect(clippy::too_many_lines, reason = "split: push, PR, CI, merge")]
-pub(super) fn land(
-    scene: &Scene,
-    rounds: u32,
-    judged: &str,
-    ci: CiMode,
-    ci_wait: u64,
-    target: &RepoSettings,
-    unsettled: &[String],
-) -> Result<Landing> {
+pub(super) fn land(scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing> {
+    let ToLand {
+        rounds,
+        judged,
+        ci,
+        ci_wait,
+        target,
+        unsettled,
+    } = *change;
     let (home, repo, env, item) = (scene.home, scene.repo, scene.env, scene.item);
     let gh = crate::gh::program();
     let branch = env.branch.as_str();
@@ -276,20 +254,8 @@ pub(super) fn land(
         });
     };
     let refname = format!("refs/heads/{branch}");
-    let lease = lease(home, item, repo, &env.path, &refname, judged)?;
-    git(
-        &env.path,
-        &[
-            "push",
-            "-q",
-            // No `-u`: that would write the branch into the shared git configuration, which
-            // other runs' guards watch.
-            "origin",
-            &format!("{judged}:{refname}"),
-            &lease,
-        ],
-    )
-    .with_context(|| {
+    let lease = lease(home, item, repo, vcs, &refname, judged)?;
+    vcs.push(judged, &refname, &lease).with_context(|| {
         format!(
             "pushing {refname} to origin failed; check the network and that {} can push to \
              origin (`git push --dry-run origin {judged}:{refname}`). If git says `stale info`, \
@@ -441,7 +407,9 @@ pub(super) fn land(
                 None => {
                     let text = format!("{err:#}");
                     let never_started = text.contains("no CI checks appeared");
-                    if !(never_started && default_branch_moved(repo, &target.branch, judged)) {
+                    // A fetch that fails counts as not moved, so this escalates rather than
+                    // spending a round.
+                    if !(never_started && vcs.moved_past(&target.branch, judged)) {
                         let question = format!(
                             "CI did not report on {pr}, so Paja did not land it:\n\n{text}"
                         );
@@ -562,15 +530,6 @@ pub(super) fn land(
         pr,
         rounds,
     }))
-}
-
-/// Whether `branch` on origin has moved past what `judged` holds. A fetch that fails counts
-/// as not moved, so the caller escalates rather than spending a round.
-fn default_branch_moved(repo: &Path, branch: &str, judged: &str) -> bool {
-    let Ok(tip) = super::fetch_tip(repo, branch) else {
-        return false;
-    };
-    git(repo, &["merge-base", "--is-ancestor", &tip, judged]).is_err()
 }
 
 /// The last lines of the first failed job's log that `gh pr checks` linked to, if `gh` can

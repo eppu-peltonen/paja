@@ -16,10 +16,11 @@ use super::builder::answers;
 use super::land::escalated;
 use super::progress::progress;
 use super::session::{stopped, Access, Agent, Answer, Request};
+use super::vcs::{fetch_tip, git, read_from_base};
 use super::{
-    clip, fetch_tip, follow_ups, git, is_tampered, lines, models_on, read_from_base, record,
-    record_account, record_step, records, stop_point, Account, Models, RepoSettings, RunReport,
-    Scene, Sessions, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE,
+    clip, follow_ups, is_tampered, lines, models_on, record, record_account, record_step, records,
+    stop_point, Account, Models, RepoSettings, RunReport, Scene, Sessions, CHECKS_FILE,
+    HIGH_RISK_FILE, MODELS_FILE,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;

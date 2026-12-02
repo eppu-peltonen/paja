@@ -8,7 +8,7 @@
 
 use std::ops::ControlFlow;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::Arc;
 
 use crate::sandbox::{Backend, Sandbox};
@@ -43,11 +43,15 @@ mod resume;
 mod review;
 #[cfg(test)]
 mod risk_tiers;
+#[cfg(test)]
+mod round_tests;
 mod session;
 mod spec;
 mod survey;
 mod triage;
 mod usage;
+mod vcs;
+mod world;
 
 pub use arbiter::{discuss, Discussion};
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
@@ -63,12 +67,11 @@ use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT
 #[cfg(test)]
 use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
-    has_index_flags, hidden_by_flags, hook_settings, keep_streams, live_scope, live_step,
-    outside_the_cone, put_back, start_sandbox, take_streams, ClaudeCode, GitGuard, HookNeverRan,
+    hook_settings, keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode,
+    HookNeverRan,
 };
 use arbiter::settle;
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
-use checks::run_checks;
 use decide::{
     decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
     Reviewed, RoundEnd, RunState, Then,
@@ -76,12 +79,19 @@ use decide::{
 #[cfg(test)]
 use follow_ups::FindingKind;
 use follow_ups::{record_follow_up, unsettled, Finding, ROUND_LIMIT};
-use land::{comment, land, land_turn, parked_line, tell, Landing};
+use land::{comment, land_turn, parked_line, tell, Landing, ToLand};
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
 use session::{printed_result, stopped, Access, Agent, Answer, Ended, Request, Start, UsageLimit};
 use usage::{recorded_totals, window_nearly_used, LiveStep};
+use vcs::{
+    branch_exists, checked_out_in_a_worktree, fetch_tip, on_branch, read_from_base, rename_branch,
+    GitVcs, Index, Since, Vcs,
+};
+#[cfg(test)]
+use vcs::{git, review_diff, section_names};
+use world::{Live, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
 pub use progress::{format_utc, progress};
@@ -1433,8 +1443,9 @@ fn read_config(
 }
 
 /// What every phase of an item's run is given, the same in every round: the factory's home, the
-/// repository, the item and its environment, and the default branch's configuration with
-/// Vasara's gate and what each kind of agent may run.
+/// repository, the item and its environment, the default branch's configuration with Vasara's
+/// gate and what each kind of agent may run, and what the phases ask: the branch, the agents,
+/// and where the checks run and the change lands.
 struct ItemRun<'a> {
     home: &'a Home,
     repo: &'a Path,
@@ -1445,6 +1456,8 @@ struct ItemRun<'a> {
     to_build: &'a Allowed<'a>,
     to_review: &'a Allowed<'a>,
     agent: &'a dyn Agent,
+    vcs: &'a dyn Vcs,
+    world: &'a dyn World,
     /// The environment is the one an earlier run left, not made again from the default branch.
     kept: bool,
     /// The run goes on with an item an earlier run left active.
@@ -1565,6 +1578,8 @@ fn run_item(
         to_build: &to_build,
         to_review: &to_review,
         agent: &ClaudeCode::new(home),
+        vcs: &GitVcs::new(repo, &env),
+        world: &Live,
         kept,
         resumed,
     };
@@ -1576,30 +1591,37 @@ fn run_item(
         )),
         false => None,
     };
-    let mut state = resume(point, &ctx, base, carried)?;
+    let state = resume(point, &ctx, base, carried)?;
     progress(&format!("working in {}", env.path.display()));
+    run_rounds(&ctx, state, run)
+}
+
+/// The rounds of an item's run, from `state`, until the change lands, the run escalates, stops
+/// or pauses, or the rounds run out.
+fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Result<RunReport> {
+    let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
     for round in state.start..=MAX_ROUNDS {
         run.round = round;
-        let mut now = begin_round(&ctx, &mut state, round, &mut run.steps)?;
+        let mut now = begin_round(ctx, &mut state, round, &mut run.steps)?;
         let mut then = Then::Run(Phase::Build);
         loop {
             let happened = match then {
-                Then::Run(phase) => run_phase(&ctx, &mut state, &mut now, phase)?,
+                Then::Run(phase) => run_phase(ctx, &mut state, &mut now, phase)?,
                 Then::Land(end) => {
                     if let Some(end) = end {
-                        record_end(&ctx, &state, &mut now, end)?;
+                        record_end(ctx, &state, &mut now, end)?;
                     }
-                    Happened::Landing(land_phase(&ctx, &mut state, &mut now)?)
+                    Happened::Landing(land_phase(ctx, &mut state, &mut now)?)
                 }
                 Then::Back(back) => {
-                    record_back(&ctx, &state, &mut now, &back)?;
+                    record_back(ctx, &state, &mut now, &back)?;
                     if back.last {
-                        return out_of_rounds(&ctx, &state);
+                        return out_of_rounds(ctx, &state);
                     }
                     break;
                 }
                 Then::Escalate(esc) => {
-                    record_end(&ctx, &state, &mut now, esc.end)?;
+                    record_end(ctx, &state, &mut now, esc.end)?;
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
                 }
@@ -1615,7 +1637,7 @@ fn run_item(
             }
         }
     }
-    out_of_rounds(&ctx, &state)
+    out_of_rounds(ctx, &state)
 }
 
 /// Run `phase` of the round, and say what happened.
@@ -1664,7 +1686,7 @@ fn begin_round<'r>(
     // The claim on GitHub goes stale after six hours without this. Round 1 of a new run
     // has just made it.
     if round > 1 || ctx.resumed {
-        if let Err(err) = jono::renew_claim(ctx.home, ctx.repo, ctx.item.number) {
+        if let Err(err) = ctx.world.renew_claim(ctx.home, ctx.repo, ctx.item.number) {
             progress(&format!(
                 "couldn't renew #{}'s claim on GitHub: {err:#}",
                 ctx.item.number
@@ -1679,7 +1701,7 @@ fn begin_round<'r>(
     let reused = if cut_off { state.reuse.take() } else { None };
     let approval = if cut_off { state.approved.take() } else { None };
     let skip_build = match &reused {
-        Some((commit, _)) => untouched_at(ctx.env, commit)?,
+        Some((commit, _)) => untouched_at(ctx.vcs, commit)?,
         None => false,
     };
     // An approval holds only while the build is skipped. Merging the default branch in
@@ -1892,28 +1914,27 @@ fn builder_stopped(
     // A merge it was finishing still has conflicts: name them, or the next round starts
     // without knowing. One resolved but not committed is committed with the next round's
     // leftovers.
-    let merge = unfinished_merge(ctx.env, &ctx.config.target.branch)?;
+    let merge = unfinished_merge(ctx.vcs, &ctx.config.target.branch)?;
     Ok(Build::TurnLimit { note, merge })
 }
 
 /// What the round left: a merge Paja handed over still unfinished, no commits, or the branch's
 /// tip.
 fn committed(ctx: &ItemRun, state: &RunState) -> Result<Build> {
-    let (env, branch) = (ctx.env, &ctx.config.target.branch);
+    let (vcs, branch) = (ctx.vcs, &ctx.config.target.branch);
     // A merge Paja handed over must be finished, not committed with its conflicts. It stays
     // in progress, so the next round sees the files that still conflict.
-    if unfinished_merge(env, branch)?.is_some() {
+    if unfinished_merge(vcs, branch)?.is_some() {
         // The next round starts from the conflicts again: restart the merge, so the files
         // hold markers for the builder to resolve.
-        git(&env.path, &["merge", "--abort"])?;
-        return Ok(Build::Unfinished(catch_up(ctx.repo, env, branch)?));
+        vcs.abort_merge()?;
+        return Ok(Build::Unfinished(vcs.catch_up(branch)?));
     }
-    commit_leftovers(env, ctx.item)?;
-    let range = format!("{}..HEAD", state.base);
-    if git(&env.path, &["rev-list", "--count", &range])? == "0" {
+    commit_leftovers(vcs, ctx.item)?;
+    if !vcs.has_commits_since(&state.base)? {
         return Ok(Build::Nothing);
     }
-    let head = git(&env.path, &["rev-parse", "HEAD"])?;
+    let head = vcs.head()?;
     Ok(Build::Committed { head })
 }
 
@@ -1921,7 +1942,7 @@ fn committed(ctx: &ItemRun, state: &RunState) -> Result<Build> {
 /// judged as it would land.
 fn catch_up_phase(ctx: &ItemRun) -> Result<CatchUp> {
     let branch = &ctx.config.target.branch;
-    let caught = catch_up(ctx.repo, ctx.env, branch)?;
+    let caught = ctx.vcs.catch_up(branch)?;
     if let CatchUp::Merged(_) = caught {
         progress(&format!("{branch} moved on; merged it into the branch"));
     }
@@ -1932,24 +1953,24 @@ fn catch_up_phase(ctx: &ItemRun) -> Result<CatchUp> {
 /// default branch tip, in the run that stopped, and nothing in the worktree changed since.
 /// Once they pass, what the change touches.
 fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Checks> {
-    let (env, round) = (ctx.env, now.number);
-    state.checked = git(&env.path, &["rev-parse", "HEAD"])?;
+    let (vcs, round) = (ctx.vcs, now.number);
+    state.checked = vcs.head()?;
     let checked = &state.checked;
     let skip_checks = match &now.reused {
-        Some((commit, at)) => commit == checked && *at == state.base && untouched_at(env, checked)?,
+        Some((commit, at)) => commit == checked && *at == state.base && untouched_at(vcs, checked)?,
         None => false,
     };
     if skip_checks {
         progress("Vasara's checks already passed on this commit; skipping them");
     } else {
-        let (hidden, fresh) = hidden_index_flags(env, checked)?;
+        let (hidden, fresh) = hidden_index_flags(vcs, checked)?;
         if let Some(hidden) = hidden {
             return Ok(Checks::Hidden(hidden));
         }
-        let scene = ctx.scene(&state.base);
-        match vasara(&scene, round, ctx.gate, checked, Some(fresh))? {
+        match vasara(ctx, &state.base, round, checked, Some(fresh))? {
             Judged::Passed(passed) => {
                 let landing = state.approval.is_some();
+                let scene = ctx.scene(&state.base);
                 record_checked(&scene, round, checked, &passed, landing)?;
             }
             Judged::Failed { verdict, failure } => return Ok(Checks::Failed { verdict, failure }),
@@ -1961,23 +1982,8 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
 /// What the checked change touches: whether it is high risk, and whether a fix after a review
 /// merged or rewrote history.
 fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
-    let env = ctx.env;
-    // --no-renames lists both sides of a rename, so moving a high-risk file keeps it high risk.
-    let changed = git(
-        &env.path,
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            // NUL-separated paths are never quoted, whatever characters they hold.
-            "-z",
-            &format!("{}...HEAD", state.base),
-        ],
-    )?;
-    let paths: Vec<&str> = changed
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .collect();
+    // Both sides of a rename, so moving a high-risk file keeps it high risk.
+    let paths = ctx.vcs.touched(&state.base)?;
     // What the change touches, which a pool compares with the files it admitted it for.
     let item = ctx.item;
     record(
@@ -1990,19 +1996,7 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
         .any(|path| is_high_risk(path, &ctx.config.high_risk));
     // A fix that merged or rewrote history isn't a plain diff on what was reviewed.
     let rewritten = match &state.prior {
-        Some(p) => {
-            let plain = git(
-                &env.path,
-                &["merge-base", "--is-ancestor", &p.reviewed, "HEAD"],
-            )
-            .is_ok()
-                && git(
-                    &env.path,
-                    &["rev-list", "--merges", &format!("{}..HEAD", p.reviewed)],
-                )?
-                .is_empty();
-            !plain
-        }
+        Some(p) => !ctx.vcs.plain_since(&p.reviewed)?,
         None => false,
     };
     progress("Vasara's checks passed");
@@ -2028,7 +2022,15 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
     };
     // Each review, its transcript published however it ended.
     let mut one = |reviewer: u32, role: &'static str, retried: bool| {
-        let reviewed = review(&scene, &reviewing, reviewer, role, retried, ctx.to_review);
+        let reviewed = review(
+            &scene,
+            ctx.vcs,
+            &reviewing,
+            reviewer,
+            role,
+            retried,
+            ctx.to_review,
+        );
         let tampered = reviewed.as_ref().err().is_some_and(is_tampered);
         publish(ctx, round, role, Some((reviewer, of)), tampered);
         reviewed
@@ -2133,8 +2135,15 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
     let left = unsettled(ctx.home, ctx.repo, &state.follow_ups);
     let notes: Vec<String> = left.iter().map(|(text, _)| text.clone()).collect();
     let (config, scene) = (ctx.config, ctx.scene(&state.base));
-    let (ci, ci_wait, target) = (config.ci, config.ci_wait, &config.target);
-    let landed = land(&scene, round, &judged, ci, ci_wait, target, &notes);
+    let change = ToLand {
+        rounds: round,
+        judged: &judged,
+        ci: config.ci,
+        ci_wait: config.ci_wait,
+        target: &config.target,
+        unsettled: &notes,
+    };
+    let landed = ctx.world.land(&scene, ctx.vcs, &change);
     drop(landing);
     let report = match landed {
         Ok(Landing::Retry(why)) => {
@@ -2173,7 +2182,7 @@ fn merge_at_landing(
     now: &Round,
 ) -> Result<ControlFlow<Landed, String>> {
     let (round, branch) = (now.number, &ctx.config.target.branch);
-    match catch_up(ctx.repo, ctx.env, branch)? {
+    match ctx.vcs.catch_up(branch)? {
         CatchUp::Current(_) => Ok(ControlFlow::Continue(state.checked.clone())),
         CatchUp::Conflict(files) => Ok(ControlFlow::Break(Landed::Conflict(files))),
         CatchUp::Merged(tip) => {
@@ -2181,10 +2190,10 @@ fn merge_at_landing(
             progress(&format!(
                 "{branch} moved on while this change waited to land; merged it in, checking again"
             ));
-            let judged = git(&ctx.env.path, &["rev-parse", "HEAD"])?;
-            let scene = ctx.scene(&state.base);
-            match vasara(&scene, round, ctx.gate, &judged, None)? {
+            let judged = ctx.vcs.head()?;
+            match vasara(ctx, &state.base, round, &judged, None)? {
                 Judged::Passed(passed) => {
+                    let scene = ctx.scene(&state.base);
                     record_checked(&scene, round, &judged, &passed, true)?;
                     Ok(ControlFlow::Continue(judged))
                 }
@@ -2442,18 +2451,14 @@ fn free_after_error(home: &Home, repo: &Path, item: &WorkItem) {
                  discard them",
                 env.name
             );
-            if legacy {
-                let head = git(&env.path, &["symbolic-ref", "-q", "HEAD"]);
-                let wanted = format!("refs/heads/{}", env.branch);
-                if !head.as_deref().is_ok_and(|head| head.trim() == wanted) {
-                    progress(&format!(
-                        "kept the environment {}: its worktree {} isn't on {}; {fix}",
-                        env.name,
-                        env.path.display(),
-                        env.branch
-                    ));
-                    return;
-                }
+            if legacy && !on_branch(&env.path, &env.branch) {
+                progress(&format!(
+                    "kept the environment {}: its worktree {} isn't on {}; {fix}",
+                    env.name,
+                    env.path.display(),
+                    env.branch
+                ));
+                return;
             }
             if let Err(err) = ahjo::remove(home, &env.name, !legacy) {
                 progress(&format!(
@@ -2479,18 +2484,7 @@ fn environment(home: &Home, repo: &Path, base: &str, item: &WorkItem) -> Result<
     if let Some(env) = existing_environment(home, repo, item)? {
         return Ok((env, true));
     }
-    let kept = |branch: &str| {
-        git(
-            repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-        )
-        .is_ok()
-    };
+    let kept = |branch: &str| branch_exists(repo, branch);
     let own = format!("paja/{name}");
     let legacy = format!("paja/work-{}", item.number);
     // The old branch becomes the item's own, so it is carried over once: a later run (after a
@@ -2501,7 +2495,7 @@ fn environment(home: &Home, repo: &Path, base: &str, item: &WorkItem) -> Result<
         || (kept(&legacy)
             && match legacy_left_behind(home, repo, item, &legacy)? {
                 None => {
-                    git(repo, &["branch", "-m", &legacy, &own])
+                    rename_branch(repo, &legacy, &own)
                         .with_context(|| format!("renaming {legacy} to {own} to resume it"))?;
                     true
                 }
@@ -2547,9 +2541,7 @@ fn legacy_left_behind(
             repo.display()
         )));
     }
-    let worktrees = git(repo, &["worktree", "list", "--porcelain"])?;
-    let wanted = format!("branch refs/heads/{legacy}");
-    if worktrees.lines().any(|line| line.trim() == wanted) {
+    if checked_out_in_a_worktree(repo, legacy)? {
         return Ok(Some(format!(
             "a worktree has it checked out (see `git -C {repo} worktree list`; if its folder is \
              gone, `git -C {repo} worktree prune` frees the branch)",
@@ -2951,106 +2943,11 @@ fn build(
 /// The most characters of diff a review prompt carries; the rest is left to the reviewer.
 const REVIEW_DIFF_CAP: usize = 60_000;
 
-/// `git diff --stat` and the diff for `range`, as the review prompt shows them. Above `cap`
-/// characters, whole files are included in order until the next would pass it, and the rest
-/// are named for the reviewer to read itself.
-fn review_diff(dir: &Path, range: &str, cap: usize) -> Result<String> {
-    // Renames pinned on, so the names and the sections below agree whatever the machine's git
-    // configuration says.
-    let flags = [
-        "-c",
-        "diff.renames=true",
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-    ];
-    let run = |extra: &[&str]| {
-        let mut args = flags.to_vec();
-        args.extend_from_slice(extra);
-        args.push(range);
-        git(dir, &args)
-    };
-    let stat = run(&["--stat"])?;
-    let full = run(&[])?;
-    let mut text = format!("Diff stat for `{range}`:\n\n{stat}\n\n");
-    if full.chars().count() <= cap {
-        text.push_str(&format!("The diff:\n\n{full}"));
-        return Ok(text);
-    }
-    // The names come from git itself (`-z`: no quoting, any character in a path), in the order
-    // the diff lists its files.
-    let names = run(&["--name-only", "-z"])?;
-    let names: Vec<&str> = names.split('\0').filter(|n| !n.is_empty()).collect();
-    let mut shown = String::new();
-    let mut used = 0usize;
-    let mut skipped = Vec::new();
-    let mut cut = None;
-    let mut files: Vec<String> = Vec::new();
-    for line in full.lines() {
-        if line.starts_with("diff --git ") || files.is_empty() {
-            files.push(String::new());
-        }
-        let last = files.last_mut().expect("a file was just pushed");
-        last.push_str(line);
-        last.push('\n');
-    }
-    let labels = section_names(&names, &files);
-    let mut full_so_far = false;
-    for (index, file) in files.iter().enumerate() {
-        let name = labels[index];
-        let size = file.chars().count();
-        if !full_so_far && used + size <= cap {
-            shown.push_str(file);
-            used += size;
-        } else {
-            // Once one file doesn't fit, the later ones are left out too, so the diff shown
-            // is a prefix of the whole.
-            if !full_so_far && shown.is_empty() {
-                // The first file alone is over the cap: show its head, cut at the cap.
-                shown = file.chars().take(cap).collect();
-                cut = Some(name);
-            }
-            full_so_far = true;
-            skipped.push(format!("{name} ({} lines)", file.lines().count()));
-        }
-    }
-    let note = match cut {
-        Some(name) => format!(
-            "The first file, {name}, is over the cap by itself, so only its first {cap} \
-             characters are here. "
-        ),
-        None => String::new(),
-    };
-    text.push_str(&format!(
-        "The diff is over {cap} characters, so only its first files are here. {note}\n\n{shown}\n\
-         Not shown (or cut), because of the size cap; you must read these files yourself (`git \
-         diff {range} -- <file>`): {}\n",
-        skipped.join(", ")
-    ));
-    Ok(text)
-}
-
-/// The name of each of the diff's `files` (one section per file): `names`, from `git diff
-/// --name-only -z`, matched by position. Should git ever list a different number of them, each
-/// section is named by its own `diff --git` line instead, which may be quoted or ambiguous for
-/// odd paths but never names another file.
-fn section_names<'a>(names: &[&'a str], files: &'a [String]) -> Vec<&'a str> {
-    if names.len() == files.len() {
-        return names.to_vec();
-    }
-    files
-        .iter()
-        .map(|file| {
-            file.lines()
-                .next()
-                .and_then(|l| l.strip_prefix("diff --git "))
-                .unwrap_or("(unknown file)")
-        })
-        .collect()
-}
-
+/// One review of the commit the checks passed on, by `reviewer` as `role` (`focused`: a retry
+/// after its turn limit), which reads the diff from `vcs` and leaves the branch where it was.
 fn review(
     scene: &Scene,
+    vcs: &dyn Vcs,
     reviewing: &Reviewing,
     reviewer: u32,
     role: &str,
@@ -3062,7 +2959,7 @@ fn review(
     } = *scene;
     let (checked, prior, programs) = (reviewing.checked, reviewing.prior, allowed.programs);
     // The reviewer judges the commit the checks passed at, and nothing else.
-    let head = git(&env.path, &["rev-parse", "HEAD"])?;
+    let head = vcs.head()?;
     if head != checked {
         bail!(
             "the worktree {} is at {head}, not at {checked} where Vasara's checks passed, so it \
@@ -3071,11 +2968,11 @@ fn review(
         );
     }
     let before = checked.to_string();
-    let range = match prior {
-        None => format!("{base}...HEAD"),
-        Some(prior) => format!("{}..HEAD", prior.reviewed),
+    let since = match prior {
+        None => Since::Base(base),
+        Some(prior) => Since::Reviewed(&prior.reviewed),
     };
-    let diff = review_diff(&env.path, &range, REVIEW_DIFF_CAP)?;
+    let diff = vcs.review_diff(since, REVIEW_DIFF_CAP)?;
     let prompt = review_prompt(item, base, reviewing, &diff, allowed.gate.checks, programs);
     let out = match ask_reviewer(scene, programs, prompt, reviewer, role, focused) {
         // No git at all now, not even to reset: a planted filter would run.
@@ -3085,7 +2982,7 @@ fn review(
     // A reviewer changes nothing, but the code its builds and tests run can (a lockfile, even
     // a commit). Put the branch back where the review started, so none of it lands unread.
     // Ignored files such as `target/` stay.
-    let reset = put_back(env, &before);
+    let reset = vcs.put_back(&before);
     match (out, reset) {
         (Err(err), Err(reset)) => {
             Err(err.context(format!("and resetting the worktree failed too: {reset:#}")))
@@ -3138,21 +3035,11 @@ fn ask_reviewer(
 }
 
 /// Commit anything the builder left uncommitted, so the checks judge what will land.
-fn commit_leftovers(env: &Env, item: &WorkItem) -> Result<()> {
-    if git(&env.path, &["status", "--porcelain"])?.is_empty() {
+fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
+    if vcs.clean()? {
         return Ok(());
     }
-    git(&env.path, &["add", "-A"])?;
-    git(
-        &env.path,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            &format!("{}\n\nCloses #{}", item.title, item.number),
-        ],
-    )?;
-    Ok(())
+    vcs.commit_all(&format!("{}\n\nCloses #{}", item.title, item.number))
 }
 
 /// Whether a changed path is high risk: it starts with one of `prefixes`, or, for a prefix
@@ -3174,16 +3061,16 @@ fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
 /// Before the checks: rebuild the index when the branch left files hidden behind
 /// assume-unchanged or skip-worktree flags that sparse checkout doesn't set. The feedback for
 /// the builder when it did (the rebuild dropped any uncommitted edits behind them), and the
-/// index's `ls-files -v` listing as it is now, every flag in it one sparse checkout gives, so
-/// [`vasara`] needn't rebuild it again.
-fn hidden_index_flags(env: &Env, checked: &str) -> Result<(Option<String>, String)> {
-    let flags = git(&env.path, &["ls-files", "-v"])?;
-    if !has_index_flags(&flags) {
+/// index as it is now, every flag in it one sparse checkout gives, so [`vasara`] needn't
+/// rebuild it again.
+fn hidden_index_flags(vcs: &dyn Vcs, checked: &str) -> Result<(Option<String>, Index)> {
+    let flags = vcs.index()?;
+    if !flags.has_flags() {
         return Ok((None, flags));
     }
-    put_back(env, checked)?;
-    let rebuilt = git(&env.path, &["ls-files", "-v"])?;
-    let hidden = hidden_by_flags(&flags, &rebuilt);
+    vcs.put_back(checked)?;
+    let rebuilt = vcs.index()?;
+    let hidden = flags.hidden_beside(&rebuilt);
     if hidden.is_empty() {
         return Ok((None, rebuilt));
     }
@@ -3251,25 +3138,19 @@ struct Passed {
     structure: crate::structure::Counts,
 }
 
-/// Run Vasara's checks on `checked` in the environment, under a `GitGuard`, then, when they
-/// pass, its structure check against `base`. The checks run the branch's code, which could
-/// change the tree or even commit: that is put back and fails them, so nothing lands that they
-/// didn't judge. `fresh` is the index's listing when [`hidden_index_flags`] has just made it
-/// hold only sparse checkout's flags, so it isn't rebuilt twice.
+/// Run Vasara's checks on `checked` in the environment, under a watch on the repository's
+/// configuration, then, when they pass, its structure check against `base`. The checks run the
+/// branch's code, which could change the tree or even commit: that is put back and fails them,
+/// so nothing lands that they didn't judge. `fresh` is the index when [`hidden_index_flags`]
+/// has just made it hold only sparse checkout's flags, so it isn't rebuilt twice.
 fn vasara(
-    scene: &Scene,
+    ctx: &ItemRun,
+    base: &str,
     round: u32,
-    gate: &Gate,
     checked: &str,
-    fresh: Option<String>,
+    fresh: Option<Index>,
 ) -> Result<Judged> {
-    let Scene {
-        home,
-        env,
-        base,
-        item,
-        ..
-    } = *scene;
+    let (home, env, item, vcs, gate) = (ctx.home, ctx.env, ctx.item, ctx.vcs, ctx.gate);
     let checks = gate.checks;
     // Files marked assume-unchanged or skip-worktree hide from `git status`. Sparse checkout
     // marks every file outside its cone skip-worktree, so the checks are judged by whether they
@@ -3278,18 +3159,17 @@ fn vasara(
     let flags = match fresh {
         Some(flags) => flags,
         None => {
-            let flags = git(&env.path, &["ls-files", "-v"])?;
-            if has_index_flags(&flags) {
-                put_back(env, checked)?;
-                git(&env.path, &["ls-files", "-v"])?
+            let flags = vcs.index()?;
+            if flags.has_flags() {
+                vcs.put_back(checked)?;
+                vcs.index()?
             } else {
                 flags
             }
         }
     };
     // In a sparse checkout, the checks never build or run a file outside the cone.
-    let changed = git(&env.path, &["diff", "--name-only", base, checked])?;
-    let outside = outside_the_cone(&flags, &changed);
+    let outside = vcs.outside_cone(&flags, base, checked)?;
     if !outside.is_empty() {
         progress(&format!(
             "warning: the change touches {} outside the sparse checkout's cone, which \
@@ -3298,7 +3178,7 @@ fn vasara(
         ));
     }
     stop_point()?;
-    let guard = GitGuard::new(&env.path)?;
+    let guard = vcs.watch()?;
     progress(&format!(
         "running Vasara's checks ({} command{})",
         checks.len(),
@@ -3314,14 +3194,12 @@ fn vasara(
         }
     }
     record(home, EV_STEP, step)?;
-    let result = run_checks(&env.path, checks);
+    let result = ctx.world.run_checks(&env.path, checks);
     guard.check("Vasara's checks")?;
     let mut failed = result;
-    let moved = git(&env.path, &["rev-parse", "HEAD"])? != checked
-        || git(&env.path, &["ls-files", "-v"])? != flags
-        || !git(&env.path, &["status", "--porcelain"])?.is_empty();
+    let moved = vcs.head()? != checked || vcs.index()? != flags || !vcs.clean()?;
     if moved {
-        put_back(env, checked)?;
+        vcs.put_back(checked)?;
         if let Ok(failure) = &mut failed {
             failure.get_or_insert_with(|| {
                 "Running the checks changed the worktree or its commits; the change was put back. \
@@ -3334,8 +3212,7 @@ fn vasara(
         let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
-    // Judged by the commit's tracked files, read from git, so no code of the branch runs.
-    let judgement = crate::structure::check_commit(&env.path, gate.structure, base, checked)?;
+    let judgement = vcs.structure(gate.structure, base, checked)?;
     if !judgement.failed.is_empty() {
         let failure = crate::structure::feedback(&judgement, gate.branch);
         let verdict = RoundVerdict::Structure;
@@ -3489,16 +3366,8 @@ fn record_checked(
 
 /// Whether the worktree is exactly `commit`: that commit checked out, nothing changed or
 /// untracked, no merge under way and no index flag hiding a file.
-fn untouched_at(env: &Env, commit: &str) -> Result<bool> {
-    Ok(git(&env.path, &["rev-parse", "HEAD"])? == commit
-        && git(&env.path, &["status", "--porcelain"])?.is_empty()
-        && !merging(&env.path)
-        && !has_index_flags(&git(&env.path, &["ls-files", "-v"])?))
-}
-
-/// Read a file as it is on the base commit, or None if it isn't there (see [`ahjo::show_at`]).
-fn read_from_base(repo: &Path, base: &str, path: &str) -> Result<Option<String>> {
-    ahjo::show_at(repo, base, path)
+fn untouched_at(vcs: &dyn Vcs, commit: &str) -> Result<bool> {
+    Ok(vcs.head()? == commit && vcs.clean()? && !vcs.merging() && !vcs.index()?.has_flags())
 }
 
 /// Non-empty lines that are not `#` comments.
@@ -3528,54 +3397,13 @@ fn tail(output: &Output) -> String {
     clip(text.trim())
 }
 
-/// Merge the latest `branch` into the environment's branch, so Vasara's checks, the
-/// reviewers and CI judge the change as it would land, and a stale branch never reaches the
-/// pull request.
-fn catch_up(repo: &Path, env: &Env, branch: &str) -> Result<CatchUp> {
-    // A merge an earlier round left unfinished starts over.
-    if merging(&env.path) {
-        git(&env.path, &["merge", "--abort"])?;
-    }
-    let tip = fetch_tip(repo, branch).with_context(|| {
-        format!("fetching origin/{branch}; check the network and that `origin` is the GitHub repository")
-    })?;
-    if git(&env.path, &["merge-base", "--is-ancestor", &tip, "HEAD"]).is_ok() {
-        return Ok(CatchUp::Current(tip));
-    }
-    // The person's identity when git has one, so the merge commit is theirs like the build.
-    let mut args: Vec<&str> = Vec::new();
-    if git(&env.path, &["config", "user.email"]).is_err() {
-        args.extend([
-            "-c",
-            "user.name=Paja",
-            "-c",
-            "user.email=paja@example.invalid",
-        ]);
-    }
-    let message = format!("Merge {branch} into {}", env.branch);
-    args.extend(["merge", "-q", "--no-edit", "-m", &message, &tip]);
-    match git(&env.path, &args) {
-        Ok(_) => Ok(CatchUp::Merged(tip)),
-        Err(err) => {
-            let files = unmerged(&env.path)?;
-            if files.is_empty() {
-                if merging(&env.path) {
-                    let _ = git(&env.path, &["merge", "--abort"]);
-                }
-                return Err(err.context(format!("merging origin/{branch} into {}", env.branch)));
-            }
-            Ok(CatchUp::Conflict(files))
-        }
-    }
-}
-
 /// What the builder is told about a merge of `branch` still in progress in the environment with
 /// files that conflict, or None when there is no such merge.
-fn unfinished_merge(env: &Env, branch: &str) -> Result<Option<String>> {
-    if !merging(&env.path) {
+fn unfinished_merge(vcs: &dyn Vcs, branch: &str) -> Result<Option<String>> {
+    if !vcs.merging() {
         return Ok(None);
     }
-    let left = unmerged(&env.path)?;
+    let left = vcs.conflicted()?;
     Ok((!left.is_empty()).then(|| {
         format!(
             "The merge of {branch} isn't finished: these files still have conflicts: {}. Resolve \
@@ -3584,19 +3412,6 @@ fn unfinished_merge(env: &Env, branch: &str) -> Result<Option<String>> {
             left.join(", ")
         )
     }))
-}
-
-/// Whether a merge is in progress in `dir`.
-fn merging(dir: &Path) -> bool {
-    git(dir, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok()
-}
-
-/// The files with unresolved merge conflicts in `dir`.
-fn unmerged(dir: &Path) -> Result<Vec<String>> {
-    Ok(lines(&git(
-        dir,
-        &["diff", "--name-only", "--diff-filter=U"],
-    )?))
 }
 
 fn run_gh(repo: &Path, args: &[&str]) -> Result<String> {
@@ -3614,147 +3429,6 @@ fn run_gh(repo: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Git as Mestari runs it, with Mestari's own credentials. Code run in a worktree could plant
-/// hooks or a file-system monitor for it to run, so those are always off; [`GitGuard`] catches
-/// the rest of a planted configuration.
-fn git_command() -> Command {
-    ahjo::git_command()
-}
-
-/// Fetch `branch` from origin and return its tip. The tip goes through a ref of this call's
-/// own, never `FETCH_HEAD` or `origin/<branch>`, which every fetch in the checkout writes: runs
-/// of a pool's workers fetch in one checkout at once, and one fetch must not read another's
-/// result or fail on its ref lock.
-fn fetch_tip(repo: &Path, branch: &str) -> Result<String> {
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // One fetch at a time in this checkout, through to `origin/<branch>`, so the last fetch to
-    // move it is the latest one, whatever order the workers' fetches would have ended in. (A
-    // remote that served an older tip than it had, as a lagging replica can, is followed back
-    // until the next fetch.)
-    let held = fetch_lock(repo);
-    let now = crate::events::now_ms();
-    let name = format!("refs/paja/fetch/{}-{now}-{n}", std::process::id());
-    sweep_fetch_refs(repo, now);
-    let fetched = git(
-        repo,
-        &[
-            "fetch",
-            "-q",
-            "--refmap=",
-            "origin",
-            &format!("+refs/heads/{branch}:{name}"),
-        ],
-    )
-    .and_then(|_| {
-        git(
-            repo,
-            &["rev-parse", "--verify", &format!("{name}^{{commit}}")],
-        )
-    });
-    let _ = git(repo, &["update-ref", "-d", &name]);
-    // The fetch also writes FETCH_HEAD, which nothing here reads (`--no-write-fetch-head`, from
-    // git 2.29, would say so, but older gits refuse it).
-    //
-    // `origin/<branch>` still follows, as a plain fetch would move it: Jono reads `.paja/labels`
-    // and the queue file from it outside runs. Under the lock it goes to the tip just fetched,
-    // forward, back after a force-push rewound the branch, or onto rewritten history alike.
-    // Without the lock (its file couldn't be opened) a slower fetch can't be told from a
-    // rewind, so it then never goes back onto a commit it already holds. Either way it moves
-    // only from the value just read: a `git fetch` of the person's own at the same moment may
-    // win that compare-and-swap, which is left so on purpose, since the next fetch moves it on.
-    if let Ok(tip) = &fetched {
-        let tracking = format!("refs/remotes/origin/{branch}");
-        match git(repo, &["rev-parse", "--verify", "-q", &tracking]) {
-            Ok(old) if old == *tip => {}
-            Ok(old) => {
-                if held.is_some() || git(repo, &["merge-base", "--is-ancestor", tip, &old]).is_err()
-                {
-                    let _ = git(repo, &["update-ref", &tracking, tip, &old]);
-                }
-            }
-            Err(_) => {
-                let _ = git(repo, &["update-ref", &tracking, tip, ""]);
-            }
-        }
-    }
-    drop(held);
-    fetched
-}
-
-/// How long a [`fetch_tip`] waits for another one in the checkout before it goes ahead
-/// without the lock, so one fetch stalled on the network doesn't hold up every worker.
-const FETCH_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// The lock that makes [`fetch_tip`]s in the checkout `repo` take turns: `paja-fetch.lock` in
-/// its git directory, held until the returned file is dropped. None when the file can't be
-/// opened, or another fetch held it for [`FETCH_LOCK_WAIT`] (debug builds:
-/// `PAJA_TEST_FETCH_WAIT_MS`), and the fetch then goes ahead on its own.
-fn fetch_lock(repo: &Path) -> Option<std::fs::File> {
-    let common = git(repo, &["rev-parse", "--git-common-dir"]).ok()?;
-    let path = repo.join(common).join("paja-fetch.lock");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .ok()?;
-    let wait = std::env::var("PAJA_TEST_FETCH_WAIT_MS")
-        .ok()
-        .filter(|_| cfg!(debug_assertions))
-        .and_then(|ms| ms.parse().ok())
-        .map_or(FETCH_LOCK_WAIT, std::time::Duration::from_millis);
-    let started = std::time::Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Some(file),
-            Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < wait => {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(std::fs::TryLockError::WouldBlock) => {
-                progress(&format!(
-                    "another fetch held {} for {wait:?}; fetching without it",
-                    path.display()
-                ));
-                return None;
-            }
-            Err(std::fs::TryLockError::Error(err)) => {
-                progress(&format!(
-                    "couldn't lock {}: {err}; fetching without it",
-                    path.display()
-                ));
-                return None;
-            }
-        }
-    }
-}
-
-/// Delete the `refs/paja/fetch/*` refs a run that was killed between its fetch and deleting
-/// the ref left behind: any made over an hour ago by the wall clock, which a fetch still in
-/// progress is assumed not to be. The sweep runs under the fetch lock when it has it, so no
-/// other locked fetch is in progress then: only a fetch that went ahead without the lock (or
-/// one from an older Paja), over an hour old by a clock set forward, could lose its ref, and
-/// that fetch then fails.
-fn sweep_fetch_refs(repo: &Path, now: u64) {
-    const HOUR_MS: u64 = 60 * 60 * 1000;
-    let Ok(refs) = git(
-        repo,
-        &["for-each-ref", "--format=%(refname)", "refs/paja/fetch/"],
-    ) else {
-        return;
-    };
-    for name in refs.lines() {
-        let made = name
-            .rsplit('/')
-            .next()
-            .and_then(|leaf| leaf.split('-').nth(1))
-            .and_then(|ms| ms.parse::<u64>().ok());
-        if made.is_some_and(|ms| ms.saturating_add(HOUR_MS) < now) {
-            let _ = git(repo, &["update-ref", "-d", name]);
-        }
-    }
-}
-
 /// Whether a long-running loop must stop on `err`: a tampered repository, or a run on the host
 /// the person hasn't allowed ([`HostRefused`]), which no wait changes.
 pub fn is_fatal(err: &anyhow::Error) -> bool {
@@ -3764,24 +3438,6 @@ pub fn is_fatal(err: &anyhow::Error) -> bool {
 /// Whether `err` is, or was caused by, a [`Tampered`] repository.
 pub fn is_tampered(err: &anyhow::Error) -> bool {
     err.chain().any(|e| e.is::<Tampered>())
-}
-
-fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let output = git_command()
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .context("running git (is it installed?)")?;
-    if !output.status.success() {
-        bail!(
-            "git {} failed in {}: {}",
-            args.join(" "),
-            dir.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 #[cfg(test)]

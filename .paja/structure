@@ -26,6 +26,10 @@ forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once
 # and its type are named there alone.
 forbid crates/paja/src/** !crates/paja/src/sandbox.rs !crates/paja/src/sandbox/** \b[Ss]bx\b -- ask the sandbox in use (crate::sandbox::current(), the Sandbox trait) and add a method there if a step needs one
 forbid crates/paja/src/mestari/decide*/** \b(Home|Path|PathBuf|Command|Env|std::fs|std::process|std::env|now_ms)\b -- the round's rules take data and return data: run the process, read the file or the clock in the phase in mod.rs and hand decide what it found
+# The round loop asks the item's branch through the Vcs trait (mestari/vcs.rs); only GitVcs
+# (mestari/vcs/) knows git's arguments and output.
+forbid crates/paja/src/mestari/mod.rs \bgit(_command\b|\() -- ask the branch through the Vcs trait (mestari/vcs.rs) and add a method there if the round needs one
+forbid crates/paja/src/mestari/land.rs \bgit(_command\b|\() -- ask the branch through the Vcs trait (mestari/vcs.rs) and add a method there if the landing needs one
 # Lint suppressions: `#[allow(`, `#[expect(`, `#![allow(` and the `allow(` of a `cfg_attr`, not
 # a call to `.expect(`. An expectation of a function budget goes when the function is fixed.
 forbid **/*.rs (^|[^.\w])(allow|expect)\( -- fix what the lint found; a function over a budget is split, never given an expectation (CLAUDE.md, design rule 6)
