@@ -35,10 +35,11 @@ names no file. Paja's list is the deny-list hook, the sandbox, how agents start 
   work discuss` stays read-only. The question names the files, the commit and the pull request, which the person reads
   on GitHub.
 - **Approve.** An answer whose first word is `approve` approves. The next run lands that commit without building or
-  reviewing it again, on the condition an earlier approval always holds by: the item's branch is still at that very
-  commit, untouched. Paja's own merge of a moved default branch is checked again, as at any turn to land. If the
-  branch moved, the approval is void and the round loop starts over, which ends at the person again. The approval is
-  used once: any round, escalation or landing of the item after it takes it back.
+  reviewing it again, in the round it was held in, on the condition an earlier approval always holds by: the item's
+  branch is still at that very commit, untouched. Paja's own merge of a moved default branch is checked again, as at
+  any turn to land, and the approval moves to that merge once it passes. If the branch moved otherwise, the approval is
+  void and the round loop starts over, which ends at the person again. The approval is used once: any round, escalation
+  or landing of the item after it takes it back.
 - **Reject.** Any other answer is a rejection: the item is queued again and the builder gets the person's words, as
   with any answer.
 

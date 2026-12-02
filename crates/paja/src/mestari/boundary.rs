@@ -100,18 +100,31 @@ fn approves(answer: &str) -> bool {
     word == APPROVE || word == "approved"
 }
 
-/// The change the person approved at the safety boundary, from item `number`'s events: the
-/// latest escalation held a change there, the person (not the arbiter) answered it with an
-/// approval, and no round, escalation or landing of the item came since. None otherwise: a
-/// rejection, like any answer, sends the item back to its builder.
-pub(super) fn approved(events: &[Event], repo: &str, number: u64) -> Option<Held> {
-    let mut held: Option<Held> = None;
-    let mut approved: Option<Held> = None;
+/// The change the person approved at the safety boundary, from item `number`'s events, with the
+/// round it was held in: the latest escalation held a change there, the person (not the arbiter)
+/// answered it with an approval, and no round, escalation or landing of the item came since.
+/// Checks on Paja's own merge of the default branch into it, at the turn to land, move the
+/// approval to that merge, so a run stopped there still lands it; checks on any other commit take
+/// it back. None otherwise: a rejection, like any answer, sends the item back to its builder.
+pub(super) fn approved(events: &[Event], repo: &str, number: u64) -> Option<(u32, Held)> {
+    let mut held: Option<(u32, Held)> = None;
+    let mut approved: Option<(u32, Held)> = None;
     for event in jono::item_events(events, repo, number) {
         match RunEvent::read(event) {
             Some(RunEvent::Escalated(escalated)) => {
-                held = escalated.boundary;
+                let round = escalated.rounds;
+                held = escalated.boundary.map(|held| (round, held));
                 approved = None;
+            }
+            Some(RunEvent::Checked(checked)) => {
+                if let Some((_, change)) = &mut approved {
+                    if checked.landing {
+                        change.approval.commit = checked.commit;
+                        change.base = checked.base.unwrap_or_default();
+                    } else if checked.commit != change.approval.commit {
+                        approved = None;
+                    }
+                }
             }
             Some(RunEvent::Round(_) | RunEvent::Landed(_)) => {
                 held = None;
@@ -189,11 +202,31 @@ mod tests {
     #[test]
     fn the_person_s_approval_of_a_held_change_is_read_from_the_log() {
         let events = vec![held(), answered(3, "approve")];
-        let found = approved(&events, "o/r", 5).expect("approved");
+        let (round, found) = approved(&events, "o/r", 5).expect("approved");
+        assert_eq!(round, 1);
         assert_eq!(found.approval.commit, "c1");
         assert_eq!(found.paths, ["src/hook.rs"]);
         // Another item's log says nothing about this one.
         assert!(approved(&events, "o/r", 6).is_none());
+    }
+
+    #[test]
+    fn the_approval_follows_paja_s_own_merge_at_the_turn_to_land_and_nothing_else() {
+        let checked = |commit: &str, landing: bool| {
+            event(
+                4,
+                crate::run::EV_CHECKED,
+                json!({"round": 1, "commit": commit, "base": "b2", "landing": landing}),
+            )
+        };
+        let after = |event: Event| approved(&[held(), answered(3, "approve"), event], "o/r", 5);
+        let (_, merged) = after(checked("m1", true)).expect("still approved");
+        assert_eq!(
+            (merged.approval.commit.as_str(), merged.base.as_str()),
+            ("m1", "b2")
+        );
+        assert!(after(checked("c1", false)).is_some());
+        assert!(after(checked("other", false)).is_none());
     }
 
     #[test]

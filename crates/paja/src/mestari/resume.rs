@@ -88,7 +88,7 @@ pub(super) fn resume(
 fn approved_by_person(state: &mut RunState, ctx: &ItemRun) -> Result<bool> {
     let events = ctx.home.events().read_all()?;
     let (repo, number) = (&ctx.item.repo, ctx.item.number);
-    let Some(held) = boundary::approved(&events, repo, number) else {
+    let Some((round, held)) = boundary::approved(&events, repo, number) else {
         return Ok(false);
     };
     let commit = held.approval.commit.clone();
@@ -105,6 +105,8 @@ fn approved_by_person(state: &mut RunState, ctx: &ItemRun) -> Result<bool> {
          or reviewing it again",
         short(&commit)
     ));
+    // It lands in the round it was held in, so the run's record and the round cap go on.
+    state.start = round.max(1);
     state.follow_ups = held.approval.findings.clone();
     state.reuse = Some((commit, held.base));
     state.approved = Some(held.approval);

@@ -7789,6 +7789,53 @@ fn the_person_s_approval_lands_the_held_commit_without_building_or_reviewing_aga
 }
 
 #[test]
+fn a_change_held_in_a_later_round_lands_as_that_round_once_approved() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    f.reviewer_finds(
+        serde_json::json!([{"kind": "nit", "finding": "Rename it", "where": "feature.txt",
+            "fix": "Rename it.", "check": "Read it."}]),
+        true,
+    );
+    let (report, stderr) = f.run_with_stderr();
+    held_at_the_boundary(&f, &report, &stderr);
+    assert_eq!(report["rounds"], 2, "{report}\n{stderr}");
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "answer", "5", "approve"], &vars);
+    assert!(ok, "{item}");
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert_eq!(report["rounds"], 2, "{report}\n{stderr}");
+    let landed = events_of(&f, "run.landed");
+    assert_eq!(landed[0]["data"]["rounds"], 2, "{landed:?}");
+    assert_eq!(builds(&f), 2, "built again\n{stderr}");
+}
+
+#[test]
+fn a_rejected_boundary_change_goes_back_to_the_builder_with_the_person_s_words() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    let (report, stderr) = f.run_with_stderr();
+    held_at_the_boundary(&f, &report, &stderr);
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let words = "reject: keep the hook as strict as it was";
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "answer", "5", words], &vars);
+    assert!(ok, "{item}");
+    assert_eq!(item["status"], "queued", "{item}");
+    let (report, stderr) = f.run_with_stderr();
+    assert!(!stderr.contains("the person approved"), "{stderr}");
+    assert!(!stderr.contains("the review already approved"), "{stderr}");
+    assert_eq!(builds(&f), 2, "{stderr}");
+    assert_eq!(review_prompts(&f).len(), 4, "{stderr}");
+    let build = f
+        .claude_calls()
+        .into_iter()
+        .rfind(|c| !c.contains("--json-schema"))
+        .unwrap();
+    assert!(build.contains(words), "{build}");
+    // The new change still touches the hook, so it waits for the person again.
+    held_at_the_boundary(&f, &report, &stderr);
+}
+
+#[test]
 fn a_commit_added_after_the_person_s_approval_starts_a_new_round_instead_of_landing() {
     let f = boundary_factory(HOOK_BOUNDARY, true, "");
     let (report, stderr) = f.run_with_stderr();
