@@ -64,7 +64,7 @@ use agent::{
     without_credentials, ClaudeCode, GitGuard, HookNeverRan,
 };
 use arbiter::settle;
-use builder::{account_of, builder_prompt, question_in, show_answer};
+use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
 use decide::{
     decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
     Reviewed, RoundEnd, RunState, Then,
@@ -190,15 +190,17 @@ fn stop_point() -> Result<()> {
 pub struct Review {
     pub verdict: ReviewVerdict,
     pub summary: String,
-    /// What to change, when the verdict is [`ReviewVerdict::Changes`].
+    /// An overview of the review. A `changes` verdict that marked no `blocker` finding (as
+    /// reviewers did before findings were plan steps) has its blockers here.
     #[serde(default)]
     pub comments: String,
     /// The intent question for a person, when the verdict is [`ReviewVerdict::Escalate`].
     #[serde(default)]
     pub question: String,
-    /// Findings that aren't blockers, each marked `bug`, `risk`, `nit` or `outside`. Mestari
-    /// sends all but `outside` back to the builder as the next round's feedback; `outside` ones
-    /// and any still open at the round limit are listed in the pull request. No issue is filed.
+    /// The findings, each marked `blocker`, `bug`, `risk`, `design`, `nit` or `outside`, and
+    /// each a step of the fix plan. Mestari sends all but `outside` back to the builder as the
+    /// next round's numbered fix plan; `outside` ones and any still open at the round limit are
+    /// listed in the pull request. No issue is filed.
     #[serde(default)]
     pub follow_ups: Vec<Finding>,
 }
@@ -648,6 +650,8 @@ struct Reviewing<'a> {
     checked: &'a str,
     prior: Option<&'a Prior>,
     noted: &'a [Finding],
+    /// The `Deviated:` lines of the fix's builder, where it left a step of `prior`'s plan.
+    deviated: &'a [String],
 }
 
 pub struct RunOptions<'a> {
@@ -1737,6 +1741,8 @@ fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<O
     }
     // An earlier run's session is offered to the first build only.
     let earlier = state.carried.take();
+    // What an earlier build said it left is not about this one's fix.
+    state.deviated.clear();
     let scene = ctx.scene(&state.base);
     record_step(&scene, round, role, None, None)?;
     let resumable = Resumable {
@@ -1771,6 +1777,7 @@ fn builder_done(
 ) -> Result<Option<Build>> {
     let round = now.number;
     state.builder = Some(built.totals);
+    state.deviated = built.deviated;
     now.steps.push(built.step);
     let scene = ctx.scene(&state.base);
     if let Some(text) = &built.account {
@@ -1951,6 +1958,7 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
         checked: &state.checked,
         prior: state.fix_only(),
         noted: &noted,
+        deviated: &state.deviated,
     };
     // Each review, its transcript published however it ended.
     let mut one = |reviewer: u32, role: &'static str, retried: bool| {
@@ -2742,6 +2750,8 @@ struct Built {
     question: Option<String>,
     /// Its own account ([`account_of`]).
     account: Option<String>,
+    /// The steps of the fix plan it said it left ([`deviations`]).
+    deviated: Vec<String>,
 }
 
 impl Built {
@@ -2752,6 +2762,7 @@ impl Built {
             totals,
             question: question_in(&answer.text),
             account: account_of(&answer.text),
+            deviated: deviations(&answer.text),
         }
     }
 }
@@ -3759,6 +3770,7 @@ mod tests {
             checked: "abc123",
             prior,
             noted,
+            deviated: &[],
         }
     }
 
@@ -3912,10 +3924,7 @@ mod tests {
             summary: "It drops a line.".into(),
             comments: "Keep the last line.".into(),
             question: "It drops a line.".into(),
-            follow_ups: vec![super::Finding {
-                kind: super::FindingKind::Nit,
-                text: "Rename x".into(),
-            }],
+            follow_ups: vec![super::Finding::new(super::FindingKind::Nit, "Rename x")],
         };
         let text = super::review_account(&review);
         assert_eq!(
@@ -4628,10 +4637,7 @@ mod tests {
         let prior = super::Prior {
             reviewed: "old456".into(),
             blockers: "Fix the parser.".into(),
-            follow_ups: vec![Finding {
-                kind: FindingKind::Risk,
-                text: "Tidy the helper".into(),
-            }],
+            follow_ups: vec![Finding::new(FindingKind::Risk, "Tidy the helper")],
         };
         let prompt = review_prompt(&item, Some(&prior));
         assert!(prompt.contains("already passed at abc123"), "{prompt}");
@@ -4864,6 +4870,50 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_round_written_before_fix_plans_resumes_with_the_same_feedback() {
+        use super::decide::{decide, Happened, Reviewed, RunState};
+        // A reviewer of the time named its blockers in `comments`, and wrote findings as plain
+        // strings or as `{kind, finding}`.
+        let old: super::Review = serde_json::from_value(serde_json::json!({
+            "verdict": "changes", "summary": "It drops a line.",
+            "comments": "Keep the last line in parse.",
+            "follow_ups": ["Off by one in lex", {"kind": "nit", "finding": "Rename x"},
+                {"kind": "outside", "finding": "Old bug"}]}))
+        .unwrap();
+        let mut state = RunState::new("base1", "main");
+        state.checked = "r1".into();
+        let (_, state) = decide(state, 1, Happened::Review(Reviewed::Verdicts(vec![old])));
+        let prior = state.prior.clone().expect("a prior");
+        assert_eq!(
+            prior.blockers,
+            "1. [blocker] Keep the last line in parse.\n\n2. [risk] Off by one in lex\n\n\
+             3. [nit] Rename x"
+        );
+        // The round as a Paja before fix plans recorded it resumes with what it recorded.
+        let feedback = "A reviewer asked for changes:\n\nKeep the last line in parse.\n\n\
+                        The reviewers also noted these findings. Fix each one; a nit that needs \
+                        more than a rename or a comment may be left:\n\n[risk] Off by one in lex";
+        let round = (
+            EV_ROUND,
+            serde_json::json!({"round": 1, "verdict": "changes", "next": {
+                "feedback": feedback,
+                "prior": {"reviewed": "r1",
+                    "blockers": "Keep the last line in parse.\n\n[risk] Off by one in lex",
+                    "follow_ups": ["Old bug", {"kind": "outside", "finding": "Older bug"}]}}}),
+        );
+        let point = super::resume_point(&item_log(&[round]), "o/r", 7);
+        assert_eq!(point.round, 2);
+        assert_eq!(point.feedback, feedback);
+        let prior = point.prior.expect("the recorded prior");
+        assert_eq!(
+            prior.blockers,
+            "Keep the last line in parse.\n\n[risk] Off by one in lex"
+        );
+        let shown: Vec<String> = prior.follow_ups.iter().map(Finding::shown).collect();
+        assert_eq!(shown, ["[risk] Old bug", "[outside] Older bug"]);
+    }
+
     fn ended(round: u32) -> (&'static str, serde_json::Value) {
         (
             EV_ROUND,
@@ -5060,10 +5110,10 @@ mod tests {
             brief: None,
             talk: Vec::new(),
         };
-        let noted = [Finding {
-            kind: FindingKind::Outside,
-            text: "The parser drops a line".into(),
-        }];
+        let noted = [Finding::new(
+            FindingKind::Outside,
+            "The parser drops a line",
+        )];
         let prompt = super::review_prompt(&item, "base1", &judging(None, &noted), "D", &[], &[]);
         assert!(
             prompt.contains("noted these findings outside the change")
