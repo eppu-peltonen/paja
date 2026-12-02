@@ -963,19 +963,17 @@ mod tests {
         }
     }
 
-    fn named(name: &str) -> Option<Arc<dyn Sandbox>> {
-        Some(Arc::new(Sbx {
-            program: "sbx".into(),
-            name: name.into(),
-            why: Why::Set,
-        }))
+    fn made() -> Arc<dyn Sandbox> {
+        Arc::new(sbx())
     }
 
-    /// The name of the sandbox entered, read from its `Debug` text, which shows its fields.
-    fn active_name() -> Option<String> {
-        let text = format!("{:?}", active()?);
-        let name = text.split("name: \"").nth(1)?.split('"').next()?;
-        Some(name.to_string())
+    /// Whether `expected` is the sandbox entered on this thread (`None`: none is).
+    fn is_active(expected: Option<&Arc<dyn Sandbox>>) -> bool {
+        match (active(), expected) {
+            (Some(now), Some(expected)) => Arc::ptr_eq(&now, expected),
+            (None, None) => true,
+            _ => false,
+        }
     }
 
     #[test]
@@ -1005,24 +1003,27 @@ mod tests {
 
     #[test]
     fn a_sandbox_is_in_use_while_its_guard_lives_and_the_one_before_comes_back() {
-        assert!(active().is_none());
-        let outer = enter(named("outer"));
-        assert_eq!(active_name().as_deref(), Some("outer"));
+        assert!(is_active(None));
+        let outer_box = made();
+        let outer = enter(Some(outer_box.clone()));
+        assert!(is_active(Some(&outer_box)));
         {
             let _none = enter(None);
-            assert!(active().is_none());
+            assert!(is_active(None));
         }
-        assert_eq!(active_name().as_deref(), Some("outer"));
+        assert!(is_active(Some(&outer_box)));
         // An early return (here a `?`) drops the guard too, so the slot is never left set.
         let step = || -> Result<()> {
-            let _inner = enter(named("inner"));
-            assert_eq!(active_name().as_deref(), Some("inner"));
+            let inner_box = made();
+            let _inner = enter(Some(inner_box.clone()));
+            assert!(is_active(Some(&inner_box)));
+            assert!(!is_active(Some(&outer_box)));
             anyhow::bail!("the agent failed")
         };
         assert!(step().is_err());
-        assert_eq!(active_name().as_deref(), Some("outer"));
+        assert!(is_active(Some(&outer_box)));
         drop(outer);
-        assert!(active().is_none());
+        assert!(is_active(None));
     }
 
     #[test]
@@ -1035,24 +1036,26 @@ mod tests {
         );
         let (a_out, b_out) = (a_in.clone(), b_in.clone());
         let a = std::thread::spawn(move || {
-            let _a = enter(named("a"));
+            let mine = made();
+            let _a = enter(Some(mine.clone()));
             a_out.wait(); // b enters its own
             b_out.wait(); // b has left its own
-            active_name()
+            is_active(Some(&mine))
         });
         let b = std::thread::spawn(move || {
             a_in.wait();
+            let mine = made();
             let first = {
-                let _b = enter(named("b"));
-                active_name()
+                let _b = enter(Some(mine.clone()));
+                is_active(Some(&mine))
             };
             b_in.wait();
-            (first, active_name())
+            (first, is_active(None))
         });
-        assert_eq!(a.join().unwrap().as_deref(), Some("a"));
-        let (first, after) = b.join().unwrap();
-        assert_eq!(first.as_deref(), Some("b"));
-        assert_eq!(after, None);
+        assert!(a.join().unwrap());
+        let (first, none_after) = b.join().unwrap();
+        assert!(first);
+        assert!(none_after);
     }
 
     #[cfg(unix)]

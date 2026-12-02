@@ -46,9 +46,12 @@ the real repository, to the smoke tests.
 - `crates/paja/src/forge.rs`: the `Forge` trait Jono asks GitHub through, in Jono's terms, and `GhForge`, the only
   code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's tests use the in-memory forge
   in `jono/fake_forge.rs`.
+- `crates/paja/src/sandbox.rs` and `sandbox/`: where agents and checks run, behind the `Sandbox` trait; high risk. `sandbox/sbx.rs`
+  is Docker Sandboxes (`Sbx`), `sandbox/host.rs` the host (`Host`, with `without_credentials` and the scratch home);
+  only these name `sbx`.
 - `crates/paja/src/mestari/`: `paja run`, the build, check, review and land loop for one work item. Only the high-risk
   parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
-  verdicts), `decide.rs` (the loop's rules: what a round does next, from what its last phase found; no process,
+  verdicts), `checks.rs` (Vasara's checks, run through the sandbox in use), `decide.rs` (the loop's rules: what a round does next, from what its last phase found; no process,
   file or clock), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),
   `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue, `GitGuard`),
   `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that overrule it,
