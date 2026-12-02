@@ -140,7 +140,7 @@ rule again.
 - **`use super::*` in `mestari/`** (rule 2): the submodules of `mestari/` import their parent's insides wholesale.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.
-- **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`mestari/verdict.rs`) type
+- **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`run/verdict.rs`) type
   the reviewer's, the arbiter's and a round's verdicts; `live.rs` and `record.rs` still hold a round's verdict as
   the string they show, and `triage.rs` keeps its own.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation
