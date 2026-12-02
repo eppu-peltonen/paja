@@ -500,7 +500,9 @@ mod tests {
                 ..KeepOut::default()
             },
         ] {
-            let err = git_dirs(std::slice::from_ref(&git), &keep_out).unwrap_err().to_string();
+            let err = git_dirs(std::slice::from_ref(&git), &keep_out)
+                .unwrap_err()
+                .to_string();
             assert!(err.contains("PAJA_BWRAP=off"), "{err}");
         }
     }
