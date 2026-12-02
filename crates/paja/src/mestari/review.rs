@@ -3,7 +3,9 @@
 
 use serde_json::{json, Value};
 
-use super::{answers, programs_prose, Finding, ReviewVerdict, Reviewing};
+use super::builder::answers;
+use super::follow_ups::Finding;
+use super::{programs_prose, ReviewVerdict, Reviewing};
 use crate::jono::WorkItem;
 
 /// The design rules a reviewer judges by when the project's CLAUDE.md has none of its own.

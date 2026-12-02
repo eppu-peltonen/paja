@@ -1,4 +1,20 @@
-use super::*;
+//! Owns how Mestari runs an agent: `claude()` and its stream, the hook settings and self-test,
+//! the sandbox glue and `GitGuard`.
+//!
+//! Used by: `mod`, `arbiter`, `detect`, `plan`, `pool`, `records`, `spec`, `survey`, `triage`,
+//! `usage`.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{anyhow, bail, Context, Result};
+use serde_json::{json, Value};
+
+use super::progress::progress;
+use super::usage::{record_live, LiveStep, LiveTally, LIVE_EVERY};
+use super::{clip, git, git_command, read_from_base, tail};
+use crate::ahjo::{Env, Tampered};
+use crate::home::Home;
 
 /// `claude`, or the program named by `PAJA_CLAUDE` (tests point it at a fake).
 pub(super) fn claude_program() -> String {
@@ -171,7 +187,7 @@ fn usage_sign_in_hint(sbx: &crate::sandbox::Sbx) -> String {
 
 /// The built-in tools an agent gets: reviewers read and run commands, builders also edit.
 /// `--allowedTools` and the deny-list hook still decide what each call may do.
-pub(super) fn agent_tools(read_only: bool) -> &'static str {
+fn agent_tools(read_only: bool) -> &'static str {
     if read_only {
         "Read,Glob,Grep,Bash"
     } else {
@@ -530,7 +546,7 @@ impl Drop for Scratch {
 
 /// The most characters a `claude` command line may hold: well under Windows' 32,767, since
 /// the harness (`CLAUDE.md`), the hook settings and the schema all travel on it.
-pub(super) const COMMAND_LINE_BUDGET: usize = 30_000;
+const COMMAND_LINE_BUDGET: usize = 30_000;
 
 /// Run headless Claude Code in the environment and return its JSON result. The programs it may
 /// run besides local git are the ones `.paja/commands` on `base` lists.
@@ -1021,7 +1037,7 @@ pub(super) fn git_identity(repo: &Path) -> Vec<(&'static str, String)> {
     vars
 }
 
-pub(super) fn git_head(repo: &Path) -> Option<String> {
+fn git_head(repo: &Path) -> Option<String> {
     let out = git_command()
         .arg("-C")
         .arg(repo)
@@ -1034,12 +1050,12 @@ pub(super) fn git_head(repo: &Path) -> Option<String> {
 }
 
 /// Whether the worktree's HEAD or its uncommitted changes differ from before the run.
-pub(super) fn changed_since(repo: &Path, head: Option<&str>, status: Option<&str>) -> bool {
+fn changed_since(repo: &Path, head: Option<&str>, status: Option<&str>) -> bool {
     git_head(repo).as_deref() != head || git_status(repo).as_deref() != status
 }
 
 /// `git status --porcelain`, to compare the worktree before and after an agent's run.
-pub(super) fn git_status(repo: &Path) -> Option<String> {
+fn git_status(repo: &Path) -> Option<String> {
     let out = git_command()
         .arg("-C")
         .arg(repo)
@@ -1150,7 +1166,7 @@ pub(super) fn discard(env: &Env, to: &str) -> Result<()> {
 }
 
 /// Keeps stamp directory names unique within one process.
-pub(super) static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Claude Code settings that run every tool call through `paja hook`, bounded to `root`.
 /// Before handing them out, check that the hook really blocks a push and allows `git status`; an
@@ -1216,7 +1232,7 @@ pub(super) fn hook_settings(
 
 /// The shell command Claude Code runs for every tool call. It only blocks on exit 2, so a
 /// hook that can't start (127), is killed or fails in any other way must block too.
-pub(super) fn hook_command(
+fn hook_command(
     exe: &Path,
     root: &Path,
     home: &Path,
@@ -1237,7 +1253,7 @@ pub(super) fn hook_command(
 
 /// Run the hook `command` through the shell, as Claude Code does, and check that it blocks a
 /// push (a commit when `read_only`) and allows a build.
-pub(super) fn self_test_hook(command: &str, root: &Path, read_only: bool) -> Result<()> {
+fn self_test_hook(command: &str, root: &Path, read_only: bool) -> Result<()> {
     let (blocked, build) = crate::hook::self_test_inputs(root, read_only);
     let (code, stderr) = run_hook_once(command, &blocked)?;
     let blocks = code == Some(2) && stderr.contains("Blocked by Paja's deny-list");
@@ -1255,7 +1271,7 @@ pub(super) fn self_test_hook(command: &str, root: &Path, read_only: bool) -> Res
 
 /// Managed (administrator) settings load whatever `--setting-sources` says, and two of their
 /// keys would silently drop Mestari's hook. Refuse to start agents on such a machine.
-pub(super) fn refuse_hook_policies() -> Result<()> {
+fn refuse_hook_policies() -> Result<()> {
     let mut paths = Vec::new();
     for dir in crate::platform::managed_settings_dirs() {
         let dir = dir.as_path();
@@ -1306,13 +1322,13 @@ pub(super) fn refuse_hook_policies() -> Result<()> {
 
 /// This paja's own bytes, read once per process: what the hook copy must match, whatever later
 /// happens to the file.
-pub(super) static RUNNING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+static RUNNING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
 /// [`RUNNING`]'s digest, which names the hook's copy.
 static DIGEST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 
 /// Whether the hook's copy still matches this paja byte for byte.
-pub(super) fn hook_copy_intact(exe: &Path) -> bool {
+fn hook_copy_intact(exe: &Path) -> bool {
     RUNNING
         .get()
         .is_some_and(|bytes| read_regular(exe).as_deref() == Some(bytes.as_slice()))
@@ -1352,7 +1368,7 @@ pub(super) fn config_entries(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// What [`GitGuard`] keeps, in front of the raw bytes, for a configuration file git can't parse.
-pub(super) const UNPARSED: &[u8] = b"\0unparsed\0";
+const UNPARSED: &[u8] = b"\0unparsed\0";
 
 /// What [`GitGuard`] keeps for a configuration file whose bytes are `bytes`: its
 /// [`config_entries`], or the bytes behind [`UNPARSED`]. Asked of git again only when the file's
@@ -1384,7 +1400,7 @@ fn parsed_config(path: &Path, bytes: Vec<u8>) -> Vec<u8> {
 /// credentials (`core.`, `extensions.` and the like), never when they look like a URL with a user
 /// or a header, and are cut when long; a name with a URL in it shows only its section and key.
 #[expect(clippy::too_many_lines, reason = "move nested `entries`, `shown` out")]
-pub(super) fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
+fn config_changes(before: &[u8], after: &[u8]) -> Vec<String> {
     if before.starts_with(UNPARSED) || after.starts_with(UNPARSED) {
         return Vec::new();
     }
@@ -1546,7 +1562,7 @@ const MAX_CHANGES_SHOWN: usize = 20;
 
 /// A file's contents, read only when it is a plain file: opening a FIFO someone planted
 /// would hang. Anything else reads as a marker that differs from every real content.
-pub(super) fn read_regular(path: &Path) -> Option<Vec<u8>> {
+fn read_regular(path: &Path) -> Option<Vec<u8>> {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_file() => std::fs::read(path).ok(),
         Ok(_) => Some(b"\0not a regular file\0".to_vec()),
@@ -1559,7 +1575,7 @@ pub(super) fn read_regular(path: &Path) -> Option<Vec<u8>> {
 /// binary that is running (on Linux even if the file on disk has been rebuilt since; elsewhere
 /// it is the file on disk when the run first needs it); copies other runs
 /// left behind are removed once they are a day old.
-pub(super) fn hook_binary(home: &Home) -> Result<PathBuf> {
+fn hook_binary(home: &Home) -> Result<PathBuf> {
     let _lock = home.lock()?;
     let dir = home.root().join("hook");
     // Nobody else may swap the hook's binary: the directory is this user's alone.
@@ -1640,7 +1656,7 @@ pub(super) fn hook_binary(home: &Home) -> Result<PathBuf> {
     Ok(exe)
 }
 
-pub(super) fn run_hook_once(command: &str, input: &str) -> Result<(Option<i32>, String)> {
+fn run_hook_once(command: &str, input: &str) -> Result<(Option<i32>, String)> {
     let mut child = crate::platform::hook_shell(command)?
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())

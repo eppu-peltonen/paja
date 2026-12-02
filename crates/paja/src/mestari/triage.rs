@@ -1,11 +1,28 @@
-//! `paja triage`: one cheap agent sorts the open follow-up issues into keep, duplicate, already
-//! fixed on the default branch, or not worth doing. Duplicates and already-fixed issues are closed
-//! with a comment that gives the reason and the evidence; "not worth doing" is only reported, for
-//! the person to decide. The agent reads the default branch only, under the read-only deny-list
-//! hook, and Paja checks what it says before it closes anything.
+//! Owns `paja triage`: one cheap agent sorts the open follow-up issues into keep, duplicate,
+//! already fixed on the default branch, or not worth doing. Duplicates and already-fixed issues
+//! are closed with a comment that gives the reason and the evidence; "not worth doing" is only
+//! reported, for the person to decide. The agent reads the default branch only, under the
+//! read-only deny-list hook, and Paja checks what it says before it closes anything.
+//!
+//! Used by: `mod` (which re-exports it for `pool`), `spec`, `survey`.
 
-use super::*;
 use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::agent::{claude, discard, start_sandbox, Session};
+use super::progress::progress;
+use super::{
+    clip, follow_ups, git, is_fatal, is_tampered, read_from_base, record, run_gh, Models,
+    RepoSettings,
+};
+use crate::ahjo::{self, CreateOptions};
+use crate::home::Home;
+use crate::jono;
+use crate::run::StepUsage;
 
 /// A triage pass finished: `{repo, base, closed, kept, not_worth_doing, failed, note_failed,
 /// usage}`. `note_failed` holds `{number, on}` for each duplicate closed this pass whose note on
@@ -13,7 +30,7 @@ use std::collections::BTreeMap;
 pub const EV_TRIAGE_RAN: &str = "triage.ran";
 /// A pass tried the notes earlier passes failed to post, before its agent ran: `{repo, noted,
 /// note_failed}`, each a list of `{number, on}`.
-pub const EV_TRIAGE_NOTES: &str = "triage.notes";
+const EV_TRIAGE_NOTES: &str = "triage.notes";
 /// A triage pass started by `paja run --every` failed; it counts as the day's attempt, so a
 /// pass that keeps failing doesn't spend an agent run every few minutes.
 pub const EV_TRIAGE_FAILED: &str = "triage.failed";

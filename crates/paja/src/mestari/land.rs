@@ -1,4 +1,23 @@
-use super::*;
+//! Owns the end of a run: the turn to land, landing and waiting for CI, and escalating to the
+//! person.
+//!
+//! Used by: `mod`, `arbiter`, `pool`.
+
+use std::path::Path;
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+
+use super::progress::progress;
+use super::{
+    clip, follow_ups, git, record, run_gh, stop_point, tail, CiMode, RepoSettings, RunReport,
+    Scene, CI_FILE, MERGE, REBASE, SQUASH,
+};
+use crate::ahjo::{self, Env};
+use crate::comment::{redact_for_comment, QUOTED_CHARS};
+use crate::home::Home;
+use crate::jono::{self, Status, WorkItem};
+use crate::run::{EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_ROUND, EV_STARTED, EV_STEP};
 
 /// A run that waits for another to finish landing in the same repository:
 /// `{repo, number, round}`. Single runs write it as pool workers do, so it is a `run.*` event.
@@ -744,7 +763,7 @@ fn stopped(err: &anyhow::Error) -> bool {
 /// CI still going at the limit `.paja/ci`'s `wait` sets: the question for the person. Never
 /// the builder's to fix, so the run escalates it whatever else happened during the wait.
 #[derive(Debug)]
-pub(super) struct CiTimedOut(pub(super) String);
+struct CiTimedOut(String);
 
 impl std::fmt::Display for CiTimedOut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -765,7 +784,7 @@ impl std::error::Error for CiTimedOut {}
 /// watch's text, which is clipped to its last 4000 bytes and can lose the failed row. Only the
 /// `fail` bucket counts: a cancelled check (`cancel` bucket) is not the code's fault, so it is
 /// an ordinary error and escalates.
-pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
+fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
     const APPEAR: std::time::Duration = std::time::Duration::from_secs(300);
     const AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
     let limit = std::env::var("PAJA_TEST_CI_WAIT_MS")

@@ -1,6 +1,21 @@
-use super::*;
+//! Owns a reviewer's findings beside its verdict: their kinds, which go back to the builder,
+//! and the findings outside the change, recorded and noted on the issue.
+//!
+//! Used by: `mod` (which re-exports `Finding` for `record` and `resume`), `arbiter`, `land`,
+//! `review`, `triage`.
+
+use std::path::Path;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{record, run_gh};
 use crate::comment::{body_file, GITHUB_COMMENT_CHARS};
+use crate::home::Home;
+use crate::jono::WorkItem;
 use crate::redact::{public_places, redact, user_homes};
+use crate::run::EV_FOLLOW_UP;
 
 /// What kind of finding a reviewer reports beside its verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
