@@ -9,8 +9,8 @@ use std::time::Instant;
 use anyhow::{anyhow, bail, Result};
 
 use super::{
-    Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel, NewPullRequest, OpenIssue,
-    Outside, RepoSettings, Thread, Unmergeable, Unmerged,
+    BranchRead, Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel, NewPullRequest,
+    OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread, Unmergeable, Unmerged,
 };
 
 pub(crate) const REPO: &str = "acme/app";
@@ -148,6 +148,20 @@ fn pull_url(number: usize) -> String {
 }
 
 impl Forge for FakeForge {
+    // Jono and landing ask nothing of the repository's rules; `mestari/ready` judges them,
+    // tested with typed values.
+    fn branch_rules(&self, _branch: &str) -> BranchRead {
+        BranchRead::default()
+    }
+
+    fn first_release_tag(&self, _prefix: &str) -> Result<Option<String>, RulesUnreadable> {
+        Ok(None)
+    }
+
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
+        Ok(Vec::new())
+    }
+
     fn repo_name(&self) -> Result<String> {
         self.check("repo_name")?;
         Ok(REPO.into())
