@@ -311,6 +311,11 @@ pub fn toolchain_homes() -> [Option<PathBuf>; 2] {
     })
 }
 
+/// The environment variable `name`, when it is set.
+pub fn env_os(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+}
+
 /// The folders cargo and rustup read dependency sources and toolchains from:
 /// `$CARGO_HOME/registry`, `$CARGO_HOME/git` and `$RUSTUP_HOME` (see [`toolchain_homes`]).
 pub fn dependency_roots() -> Vec<PathBuf> {

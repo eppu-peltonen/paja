@@ -63,14 +63,11 @@ pub(super) fn start_sandbox(home: &Home, repo: &Path, base: &str) -> Result<Arc<
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
     let setup = read_from_base(repo, base, crate::sandbox::SETUP_FILE)?;
-    // The programs the checks may run (all the builder's), whose folders `bwrap` lets them read.
-    let commands = read_from_base(repo, base, crate::hook::COMMANDS_FILE)?;
-    let programs = crate::hook::Commands::parse(commands.as_deref())?.builder;
     crate::sandbox::start(
         &choice,
         &sandbox_mounts(envs, PathBuf::from(common)),
         setup.as_deref(),
-        &programs,
+        &super::checks::builder_programs(repo, base)?,
     )
 }
 

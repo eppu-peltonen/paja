@@ -172,7 +172,7 @@ pub fn pass_to(choice: &Choice, cmd: &mut Command) {
 }
 
 fn chosen_by_var() -> Choice {
-    let [sbx, bwrap] = [PROGRAM_VAR, native::PROGRAM_VAR].map(std::env::var_os);
+    let [sbx, bwrap] = [PROGRAM_VAR, native::PROGRAM_VAR].map(crate::platform::env_os);
     let choice = |program: Option<String>, why| Choice {
         program,
         why,
