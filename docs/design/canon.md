@@ -135,8 +135,6 @@ test can.
 Code on `main` that breaks the rules. Each entry is removed by the change that fixes it; none is a reason to break the
 rule again.
 
-- **`run_item` and its phases in `mestari/mod.rs`** (rule 3): each phase of a round decides how the round goes on
-  while it starts the processes itself.
 - **`use super::*` in `mestari/`** (rule 2): the submodules of `mestari/` import their parent's insides wholesale.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.

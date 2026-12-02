@@ -18,20 +18,8 @@ pub(super) fn resume(
     base: &str,
     carried: Option<Carried>,
 ) -> Result<RunState> {
-    let mut state = RunState {
-        base: base.to_string(),
-        feedback: String::new(),
-        prior: None,
-        follow_ups: Vec::new(),
-        start: 1,
-        reuse: None,
-        approved: None,
-        carried,
-        builder: None,
-        builder_limits: 0,
-        review_limits: 0,
-        ci_red: false,
-    };
+    let mut state = RunState::new(base, &ctx.config.target.branch);
+    state.carried = carried;
     let Some(point) = point else {
         return Ok(state);
     };

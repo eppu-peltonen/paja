@@ -9,6 +9,8 @@ crates/paja/src/comment.rs
 crates/paja/src/run.rs
 crates/paja/src/mestari/mod.rs
 crates/paja/src/mestari/resume.rs
+crates/paja/src/mestari/decide.rs
+crates/paja/src/mestari/decide/
 crates/paja/src/mestari/agent.rs
 crates/paja/src/mestari/arbiter.rs
 crates/paja/src/mestari/land.rs
