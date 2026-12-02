@@ -215,7 +215,6 @@ mod tests {
             "JEST.CONFIG.JS",
             "ESLINT~1.JSO",
             "packages/JEST~1.JS",
-            ".eslintrc.json.",
         ] {
             let why = refused(&list, path).unwrap_or_else(|| panic!("{path} was allowed"));
             assert!(
@@ -223,6 +222,14 @@ mod tests {
                 "{path}: {why}"
             );
         }
+        // Windows refuses a name ending in a dot as a spelling, before it looks at the list.
+        let why = refused(&list, ".eslintrc.json.").unwrap();
+        let expected = if cfg!(windows) {
+            "ending in a dot"
+        } else {
+            PROTECTED_FILE
+        };
+        assert!(why.contains(expected), "{why}");
         let why = refused(&list, "src/.eslintrc.json").unwrap();
         assert!(why.contains("`.eslintrc.json`"), "{why}");
         assert!(why.contains("on the default branch"), "{why}");
