@@ -43,9 +43,9 @@ the real repository, to the smoke tests.
 - `crates/paja/src/ahjo.rs`: environments, i.e. git worktrees with their own port blocks.
 - `crates/paja/src/jono.rs`: the work queue, imported from GitHub issues with the work label (`paja` here; `gh`,
   or `$PAJA_GH`).
-- `crates/paja/src/forge.rs`: the `Forge` trait Jono asks GitHub through, in Jono's terms, and `GhForge`, the only
-  code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's tests use the in-memory forge
-  in `jono/fake_forge.rs`.
+- `crates/paja/src/forge.rs` and `forge/`: the `Forge` trait Jono and landing ask GitHub through, and `GhForge`, the only
+  code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's and landing's tests use the in-memory forge
+  in `forge/fake.rs`.
 - `crates/paja/src/sandbox.rs` and `sandbox/`: where agents and checks run, behind the `Sandbox` trait; high risk. `sandbox/sbx.rs`
   is Docker Sandboxes (`Sbx`), `sandbox/host.rs` the host (`Host`, with `without_credentials` and the scratch home);
   only these name `sbx`.
