@@ -53,7 +53,7 @@ pub(super) fn resume(
     state.reuse = point.checked;
     // The approval holds only for the very commit it approved, untouched since.
     if let (Some(approval), Some((commit, _))) = (point.approved, &state.reuse) {
-        if approval.commit == *commit && untouched_at(ctx.env, commit)? {
+        if approval.commit == *commit && untouched_at(ctx.vcs, commit)? {
             state.follow_ups = approval.findings.clone();
             // The approval settled the blockers of the rounds before it: a fix after the
             // default branch is merged in reads the whole change, as at the turn to land.

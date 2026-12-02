@@ -10,6 +10,7 @@ use crate::forge::{Checks, MergeMethod, RepoSettings, Unmergeable};
 use crate::home::Home;
 use crate::jono::WorkItem;
 use crate::mestari::decide::{decide, Happened, Landed, RunState, Then};
+use crate::mestari::vcs::fake::FakeVcs;
 use crate::mestari::{CiMode, CI_FILE, MAX_ROUNDS};
 
 const BRANCH: &str = "paja/work-5";
@@ -30,12 +31,14 @@ fn open_and_check_on(
 ) -> ControlFlow<Landing, String> {
     let (_dir, home) = home();
     let item: WorkItem = crate::mestari::tests::work_item(REPO, 5);
+    let vcs = FakeVcs::new("head1");
     let publish = |_: &str| link.map(str::to_string);
     let on = Pushed {
         home: &home,
         repo: home.root(),
         item: &item,
         forge,
+        vcs: &vcs,
         branch: BRANCH,
         target: "main",
         judged: "head1",
@@ -196,12 +199,14 @@ fn with_no_ci_no_check_is_waited_for_and_the_description_says_so() {
 fn merge_on(forge: &FakeForge, ci: CiMode) -> anyhow::Result<Landing> {
     let (_dir, home) = home();
     let item: WorkItem = crate::mestari::tests::work_item(REPO, 5);
+    let vcs = FakeVcs::new("head1");
     let publish = |_: &str| None;
     let on = Pushed {
         home: &home,
         repo: home.root(),
         item: &item,
         forge,
+        vcs: &vcs,
         branch: BRANCH,
         target: "main",
         judged: "head1",

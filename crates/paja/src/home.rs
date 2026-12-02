@@ -300,6 +300,16 @@ impl Drop for RunLock {
     }
 }
 
+/// How long a fetch waits for another fetch's lock in a checkout, when a debug build's test set
+/// `PAJA_TEST_FETCH_WAIT_MS`; None otherwise, and in release builds.
+pub fn test_fetch_wait() -> Option<Duration> {
+    std::env::var("PAJA_TEST_FETCH_WAIT_MS")
+        .ok()
+        .filter(|_| cfg!(debug_assertions))
+        .and_then(|ms| ms.parse().ok())
+        .map(Duration::from_millis)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

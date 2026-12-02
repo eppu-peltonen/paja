@@ -13,8 +13,10 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 use super::agent::{choose_backend, start_sandbox, ClaudeCode, GitGuard};
+use super::checks::run_checks;
 use super::session::{Access, Agent, Request};
-use super::{git, read_from_base, run_checks, Models, MODELS_FILE};
+use super::vcs::{git, read_from_base};
+use super::{Models, MODELS_FILE};
 use crate::ahjo::Env;
 use crate::home::Home;
 use crate::sandbox::Sandbox;

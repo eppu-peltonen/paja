@@ -2,12 +2,10 @@
 //! pull request without checks is the builder's (the default branch moved on in a way the change
 //! conflicts with), and the questions for the person when the wait ends without an answer.
 
-use std::path::Path;
-
 use anyhow::Result;
 
 use crate::forge::{Checks, Forge};
-use crate::mestari::{git, CI_FILE};
+use crate::mestari::CI_FILE;
 
 /// How the wait for a pull request's CI ended, short of a question for the person.
 #[derive(Debug)]
@@ -19,28 +17,6 @@ pub(super) enum Ci {
     /// No checks started, and the default branch moved on in a way the change conflicts with:
     /// what happened, for the builder.
     Conflicts(String),
-}
-
-/// Whether `branch` on origin has moved past what `judged` holds in a way the pull request
-/// can't merge: GitHub runs no CI on a pull request that conflicts with its base. A tip that
-/// merges cleanly with `judged` (`git merge-tree`) is no reason for missing checks, so it counts
-/// as not moved; a git too old for `merge-tree --write-tree` counts any move. A fetch that fails
-/// counts as not moved, so the wait for checks goes on and, if none come, escalates rather than
-/// spending a round.
-pub(super) fn default_branch_moved(repo: &Path, branch: &str, judged: &str) -> bool {
-    let Ok(tip) = crate::mestari::fetch_tip(repo, branch) else {
-        return false;
-    };
-    if git(repo, &["merge-base", "--is-ancestor", &tip, judged]).is_ok() {
-        return false;
-    }
-    let merged = crate::mestari::git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(["merge-tree", "--write-tree", &tip, judged])
-        .output();
-    // 0: merges cleanly; 1: conflicts; anything else: no answer, so the move counts.
-    !matches!(merged.map(|out| out.status.code()), Ok(Some(0)))
 }
 
 /// CI still going at the limit `.paja/ci`'s `wait` sets, or no checks at all within [`APPEAR`]:
@@ -232,63 +208,6 @@ mod tests {
         assert_eq!(none_yet(min(31), min(120), again, min(28)), last);
         assert_eq!(none_yet(min(0), min(0) + again, again, min(0)), last);
         assert_eq!(none_yet(min(10), min(10), again, min(6)), last);
-    }
-
-    /// Only a move of the default branch that the change can't merge with counts: GitHub runs
-    /// CI on a pull request whose base merely moved on, so missing checks there are only late.
-    #[test]
-    fn only_a_default_branch_the_change_conflicts_with_counts_as_moved() {
-        use std::process::Command;
-        let tmp = tempfile::tempdir().unwrap();
-        let run = |dir: &std::path::Path, args: &[&str]| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}: {out:?}");
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        };
-        // A git older than 2.38 has no `merge-tree --write-tree`, and counts any move.
-        let usage = Command::new("git")
-            .args(["merge-tree", "-h"])
-            .output()
-            .unwrap();
-        if !String::from_utf8_lossy(&usage.stdout).contains("--write-tree") {
-            return;
-        }
-        let origin = tmp.path().join("origin.git");
-        let (repo, other) = (tmp.path().join("repo"), tmp.path().join("other"));
-        run(
-            tmp.path(),
-            &["init", "-q", "--bare", "-b", "main", "origin.git"],
-        );
-        let commit = |dir: &std::path::Path, file: &str, text: &str| {
-            std::fs::write(dir.join(file), text).unwrap();
-            run(dir, &["add", file]);
-            run(dir, &["commit", "-qm", file]);
-            run(dir, &["rev-parse", "HEAD"])
-        };
-        run(
-            tmp.path(),
-            &["clone", "-q", origin.to_str().unwrap(), "repo"],
-        );
-        commit(&repo, "a.txt", "base\n");
-        run(&repo, &["push", "-q", "origin", "HEAD:main"]);
-        run(
-            tmp.path(),
-            &["clone", "-q", origin.to_str().unwrap(), "other"],
-        );
-        let judged = commit(&repo, "a.txt", "change\n");
-        assert!(!super::default_branch_moved(&repo, "main", &judged));
-        commit(&other, "b.txt", "elsewhere\n");
-        run(&other, &["push", "-q", "origin", "HEAD:main"]);
-        assert!(!super::default_branch_moved(&repo, "main", &judged));
-        commit(&other, "a.txt", "conflicting\n");
-        run(&other, &["push", "-q", "origin", "HEAD:main"]);
-        assert!(super::default_branch_moved(&repo, "main", &judged));
     }
 
     #[test]
