@@ -48,7 +48,8 @@ the real repository, to the smoke tests.
   in `jono/fake_forge.rs`.
 - `crates/paja/src/mestari/`: `paja run`, the build, check, review and land loop for one work item. Only the high-risk
   parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
-  verdicts), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),
+  verdicts), `decide.rs` (the loop's rules: what a round does next, from what its last phase found; no process,
+  file or clock), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),
   `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue, `GitGuard`),
   `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that overrule it,
   and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs` (landing, waiting

@@ -270,7 +270,7 @@ escalated one's.
 
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
-verdicts), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
+verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
 escalation), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
@@ -285,11 +285,18 @@ named as normal risk on purpose.
 `run_item` runs one item: it makes the environment, records `run.started`, resumes (`resume.rs` turns where a stopped
 run left the item into the `RunState` the loop carries from round to round: the base, the builder's feedback, the
 latest review's blockers and findings, the turn-limit counts and what a resumed round may reuse), then runs each round's
-phases in order: the build (the builder makes or fixes the change, which must be a finished merge with commits of its
-own), the catch-up with the default branch, Vasara's checks, the review and the landing. Each phase ends in one
-`Ended`: go on to the next phase, go back to the builder with the round's verdict and detail, or the run is over
-(landed, escalated or settled by the arbiter, stopped, or paused at a usage limit). A round that goes back is recorded
-in one place, from that value, with what the next round starts from.
+phases: the build (the builder makes or fixes the change, which must be a finished merge with commits of its own),
+the catch-up with the default branch, Vasara's checks, the review and the landing. The loop's rules live in one place,
+`decide.rs` (high risk): `decide(state, round, happened)` takes the `RunState` and what the last phase found (a
+`Happened`: the build committed, committed nothing, left a merge unfinished, asked a question or hit a turn or usage
+limit; the catch-up found the branch current, merged or in conflict; the checks passed, failed or found hidden index
+flags; the reviewers' verdicts and findings, or a turn or usage limit; the landing's conflict, failed checks, red CI or
+end) and returns what follows (a `Then`: run the next phase, land, go back to the builder with the round's verdict and
+detail, escalate with a question, stop, or pause), with the state to go on with. It reads no clock, starts nothing,
+records nothing and touches no file, and a `forbid` rule in `.paja/structure` holds it to that; each rule of [Review
+rounds](landing.md#review-rounds) is a unit test of it. The phases in `mod.rs` run git and the agents and say what
+happened, and the loop runs the phase `decide` names, records the round from what it returned, and prints the lines
+it left for the person. A resumed run builds its `RunState` from the log and goes through the same `decide`.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
 `gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`,
