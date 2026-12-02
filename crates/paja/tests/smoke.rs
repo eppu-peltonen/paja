@@ -64,11 +64,13 @@ fn fake_token() -> String {
 }
 
 /// The `paja` binary to run, on the host: `PAJA_SBX=off`, so neither a sandbox the developer's
-/// shell names nor an `sbx` on their `PATH` is used unless a test sets `PAJA_SBX` itself; and
+/// shell names nor an `sbx` on their `PATH` is used unless a test sets `PAJA_SBX` itself;
+/// `PAJA_BWRAP=off`, so a test that unsets `PAJA_SBX` doesn't get `bwrap` unless it asks; and
 /// no sandbox name or passed reason from that shell either.
 fn paja_command() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_paja"));
     cmd.env("PAJA_SBX", "off")
+        .env("PAJA_BWRAP", "off")
         .env_remove("PAJA_SBX_PASSED")
         .env_remove("PAJA_SBX_NAME");
     cmd
@@ -13677,6 +13679,24 @@ fn checks_that_change_the_sparse_checkout_patterns_stop_the_run() {
 }
 
 #[test]
+fn checks_that_write_the_repositorys_commondir_stop_the_run() {
+    // `commondir` in the repository's own `.git` would point every later git, and the folder a
+    // sandbox lets checks write, at another repository.
+    let f = Factory::new(
+        "echo /elsewhere > \"$(git rev-parse --path-format=absolute --git-common-dir)/commondir\"\n",
+        "land",
+    );
+    let (ok, report) = f.run();
+    assert!(!ok, "{report}");
+    let error = report["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("git's configuration, hooks or attributes") && error.contains("commondir"),
+        "{report}"
+    );
+    assert!(!f.gh_log().contains("pr create"));
+}
+
+#[test]
 fn checks_that_change_git_configuration_stop_the_run() {
     // Branch code run by the checks could plant a credential helper for Mestari's own git.
     let f = Factory::new("git config paja.planted yes\n", "land");
@@ -14406,6 +14426,308 @@ fn without_an_sbx_agents_run_on_the_host_and_say_why() {
         started_backend(&f),
         (Value::from("host"), Value::from("not_found"))
     );
+}
+
+/// The real `bwrap` on `PATH`, on Linux; elsewhere, or where it isn't installed, `None` and a
+/// message, so the test that needs it is skipped. CI's Linux job installs it.
+fn real_bwrap() -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "linux") {
+        eprintln!("skipped: `bwrap` confines checks on Linux only");
+        return None;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&path)
+        .map(|dir| dir.join("bwrap"))
+        .find(|p| p.is_file());
+    let Some(found) = found else {
+        eprintln!("skipped: no `bwrap` on PATH; install bubblewrap to run this");
+        return None;
+    };
+    // Installed is not working: a system may restrict the user namespaces it needs.
+    let works = Command::new(&found)
+        .args(["--unshare-all", "--ro-bind", "/", "/", "--", "true"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !works {
+        eprintln!("skipped: `bwrap` can't start here (user namespaces restricted?)");
+        return None;
+    }
+    Some(found)
+}
+
+/// A `bwrap` stand-in in `dir` that works as `real` (or `true`, without one) for its first
+/// `works` calls, and then fails as a broken one does. Linux only: elsewhere `bwrap` is never
+/// chosen.
+#[cfg(target_os = "linux")]
+fn fake_bwrap(dir: &Path, works: u32, real: Option<&Path>) -> std::path::PathBuf {
+    let d = slash(dir);
+    let run = real.map_or("exit 0".to_string(), |r| {
+        format!("exec {} \"$@\"", slash(r))
+    });
+    program(
+        dir,
+        "bwrap",
+        &format!(
+            "#!/bin/sh\nn=$(cat {d}/bwrap-calls 2>/dev/null || echo 0); echo $((n + 1)) > {d}/bwrap-calls\n\
+             if [ \"$n\" -ge {works} ]; then echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1; fi\n\
+             {run}\n"
+        ),
+    )
+}
+
+/// `paja --json run <args>` on the factory's checkout as a person whose home is `person`, with
+/// no `sbx` and `bwrap` as `PAJA_BWRAP` names it. Cargo and rustup keep this process's homes.
+fn run_with_bwrap(f: &Factory, bwrap: &Path, person: &Path, args: &[&str]) -> (Value, String) {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let tool_home = |var: &str, dir: &str| {
+        std::env::var_os(var)
+            .map(std::path::PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| h.join(dir)))
+            .unwrap_or_default()
+    };
+    std::fs::create_dir_all(person).unwrap();
+    std::fs::write(
+        person.join(".gitconfig"),
+        "[user]\n\tname = test\n\temail = test@example.com\n",
+    )
+    .unwrap();
+    let output = paja_command()
+        .env_remove("PAJA_SBX")
+        .env("PAJA_BWRAP", bwrap)
+        .env("CARGO_HOME", tool_home("CARGO_HOME", ".cargo"))
+        .env("RUSTUP_HOME", tool_home("RUSTUP_HOME", ".rustup"))
+        .env("HOME", person)
+        .env("PATH", path_without_sbx(None))
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .args(["--json", "run"])
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let report = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("not one JSON value ({e}): {stdout}"));
+    (report, String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+#[test]
+fn without_sbx_the_checks_run_under_bwrap_and_reach_only_the_worktree() {
+    let Some(bwrap) = real_bwrap() else {
+        return;
+    };
+    // Not under `/tmp`, which is an empty tmpfs inside `bwrap` whatever the profile mounts: a
+    // profile that leaks the person's home, or a parent of it, makes the canary readable.
+    let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(target_tmp).unwrap();
+    let tmp = tempfile::tempdir_in(target_tmp).unwrap();
+    let person = tmp.path().join("person");
+    std::fs::create_dir_all(&person).unwrap();
+    let canary = person.join("canary.txt");
+    std::fs::write(&canary, "the person's secret\n").unwrap();
+    let outside = tmp.path().join("outside.txt");
+    // Each check passes only when the sandbox holds: the canary can't be found, nothing can be
+    // written outside the worktree, and inside it the project's own tests build and pass.
+    let checks = format!(
+        "test ! -e {canary} && ! cat {canary}\n\
+         ! touch {outside} && ! touch {person_escape}\n\
+         mkdir -p target && echo built > target/inside.txt && cargo test -q\n",
+        canary = slash(&canary),
+        outside = slash(&outside),
+        person_escape = slash(&person.join("escaped")),
+    );
+    let f = Factory::new(&checks, "land");
+    f.on_main(
+        "Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    std::fs::create_dir_all(f.repo.join("src")).unwrap();
+    f.on_main(
+        "src/lib.rs",
+        "#[test]\nfn works() {\n    assert_eq!(1 + 1, 2);\n}\n",
+    );
+    f.on_main(".gitignore", "target/\nCargo.lock\n");
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &person, &[]);
+    assert_eq!(report["outcome"], "landed", "{report} {stderr}");
+    assert!(
+        stderr.contains(
+            "sandbox: checks only (bwrap); agents run as this user under the deny-list hook"
+        ),
+        "{stderr}"
+    );
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("native"), Value::from("bwrap"))
+    );
+    // The host still has what the checks couldn't see, and nothing they couldn't write.
+    assert!(canary.is_file());
+    assert!(!outside.exists());
+    assert!(!person.join("escaped").exists());
+}
+
+#[test]
+fn a_check_under_bwrap_that_changes_git_configuration_still_stops_the_run() {
+    let Some(bwrap) = real_bwrap() else {
+        return;
+    };
+    let f = Factory::new("git config paja.planted yes\n", "land");
+    let person = f.tmp.path().join("person");
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &person, &[]);
+    assert!(
+        report["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("git's configuration, hooks or attributes")),
+        "{report} {stderr}"
+    );
+    assert!(!f.gh_log().contains("pr create"));
+}
+
+#[test]
+fn a_check_that_points_dot_git_elsewhere_gets_no_new_writable_folder_and_stops_the_run() {
+    let Some(bwrap) = real_bwrap() else {
+        return;
+    };
+    // Outside `/tmp` (an empty tmpfs inside `bwrap`), so only a mount could reach it.
+    let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(target_tmp).unwrap();
+    let tmp = tempfile::tempdir_in(target_tmp).unwrap();
+    let person = tmp.path().join("person");
+    // A folder in the person's home that looks like a worktree's git directory.
+    let lure = person.join("lure");
+    std::fs::create_dir_all(&lure).unwrap();
+    std::fs::write(lure.join("commondir"), ".\n").unwrap();
+    let lure_s = slash(&lure);
+    // The first check redirects the worktree's `.git`; the second tries to write where it
+    // now leads, which it may do only if the redirect made that folder writable.
+    let checks = format!(
+        "printf 'gitdir: {lure_s}\\n' > .git\n\
+         ! touch {lure_s}/written\n"
+    );
+    let f = Factory::new(&checks, "land");
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &person, &[]);
+    assert!(!lure.join("written").exists(), "{report} {stderr}");
+    assert!(!f.gh_log().contains("pr create"), "{report} {stderr}");
+    // The rewritten `.git` is caught as tampering, as a changed `.git/config` is.
+    let error = report["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("git's configuration, hooks or attributes") && error.contains("/.git)"),
+        "{report} {stderr}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_broken_bwrap_puts_the_run_on_the_host_before_it_starts_and_says_why() {
+    let f = Factory::new("true\n", "land");
+    let bin = f.tmp.path().join("bwrap-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = fake_bwrap(&bin, 0, None);
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &f.tmp.path().join("person"), &[]);
+    assert_eq!(report["outcome"], "landed", "{report} {stderr}");
+    assert!(stderr.contains("`bwrap` doesn't work here"), "{stderr}");
+    assert!(stderr.contains("user namespaces"), "{stderr}");
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("host"), Value::from("bwrap_failed"))
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_bwrap_that_breaks_after_the_run_started_stops_it() {
+    // The check would leave a mark if it ran anywhere; it must not run on the host.
+    let f = Factory::new("touch ran-check.txt\n", "land");
+    let bin = f.tmp.path().join("bwrap-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // The probe as the run starts works; the next, before the first check, doesn't.
+    let bwrap = fake_bwrap(&bin, 1, None);
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &f.tmp.path().join("person"), &[]);
+    // The run stops on the error, parking the item with it for the person; nothing more runs.
+    assert_eq!(report["outcome"], "escalated", "{report} {stderr}");
+    assert_eq!(report["rounds"], 1, "{report}");
+    let question = report["question"].as_str().unwrap_or_default();
+    assert!(
+        question.contains("stopped with an error")
+            && question.contains("no longer works")
+            && question.contains("PAJA_BWRAP=off"),
+        "{report} {stderr}"
+    );
+    assert_eq!(
+        started_backend(&f),
+        (Value::from("native"), Value::from("bwrap"))
+    );
+    assert!(!f.gh_log().contains("pr create"));
+    let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
+    for env in envs.as_array().unwrap() {
+        let path = Path::new(env["path"].as_str().unwrap());
+        assert!(!path.join("ran-check.txt").exists(), "{env}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_nobody_confirms_is_refused_with_only_the_checks_under_bwrap() {
+    let f = Factory::new("true\n", "land");
+    set_unattended_host(&f, "refuse");
+    let bin = f.tmp.path().join("bwrap-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = fake_bwrap(&bin, u32::MAX, None);
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &f.tmp.path().join("person"), &["--yes"]);
+    let error = report["error"].as_str().unwrap_or_default();
+    for part in [
+        "`bwrap` confines the checks only",
+        "paja settings set unattended-host allow",
+    ] {
+        assert!(error.contains(part), "missing {part:?}: {report} {stderr}");
+    }
+    assert!(events_of(&f, "run.started").is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_check_reports_bwrap_and_a_check_program_it_cannot_reach() {
+    let f = Factory::new("odd-check-tool --all\ntrue\n", "land");
+    let bin = f.tmp.path().join("bwrap-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let bwrap = fake_bwrap(&bin, u32::MAX, None);
+    let tools = f.tmp.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    program(&tools, "odd-check-tool", "#!/bin/sh\nexit 0\n");
+    let check = |bwrap_var: &Path| -> Vec<Value> {
+        let output = paja_command()
+            .env_remove("PAJA_SBX")
+            .env("PAJA_BWRAP", bwrap_var)
+            .env("PATH", path_without_sbx(Some(&tools)))
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .env("PAJA_GH", &f.gh)
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["part"] == "Ahjo" && c["name"] == "sandbox")
+            .cloned()
+            .collect()
+    };
+    let found = check(&bwrap);
+    let said = Value::from(found.clone()).to_string();
+    assert!(
+        said.contains("Vasara's checks in a `bwrap` sandbox"),
+        "{said}"
+    );
+    assert!(said.contains("`odd-check-tool --all`"), "{said}");
+    assert!(!said.contains("`true`"), "{said}");
+    // Without one, the way to get one is named.
+    let off = Value::from(check(Path::new("off"))).to_string();
+    assert!(off.contains("bubblewrap"), "{off}");
+    assert!(!off.contains("odd-check-tool"), "{off}");
 }
 
 /// The forms of `paja run` that ask nobody before they start.

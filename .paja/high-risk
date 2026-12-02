@@ -55,6 +55,7 @@ crates/paja/src/forge/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/paja/src/platform.rs
+crates/paja/src/platform/
 .gitattributes
 Cargo.lock
 desk/capabilities/

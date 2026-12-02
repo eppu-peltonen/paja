@@ -1418,6 +1418,7 @@ mod tests {
         paja::sandbox::pin(&paja::sandbox::Choice {
             program: None,
             why: paja::sandbox::Why::Off,
+            cause: None,
         });
         // The checkout has no `origin` and so no default branch to read, which Ahjo's checks fail.
         let (home, _) = escalated_with_checkout(dir.path());

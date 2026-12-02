@@ -801,7 +801,7 @@ pub fn set_status(
 }
 
 /// What a run is about to do, on stderr, before the first agent starts.
-fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, sandbox: bool) {
+fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, backend: Backend) {
     progress(&format!("repository: {}", item.repo));
     progress(&format!("item: #{} {}", item.number, item.title));
     let method = target
@@ -817,14 +817,7 @@ fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, sandbox: bo
             "CI: not required ({CI_FILE} says none); Vasara's checks and the reviewers decide"
         ),
     });
-    if sandbox {
-        progress("sandbox: in use");
-    } else {
-        progress(
-            "no sandbox: agents and the checks run as this user, with this user's files and \
-             sign-ins, and the deny-list hook is a guardrail, not a sandbox",
-        );
-    }
+    progress(backend.summary());
 }
 
 /// Ask on stderr and read a yes or no from stdin. `PAJA_TEST_ANSWER` stands in for the person
@@ -1068,7 +1061,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         &item,
         &config.target,
         config.ci,
-        crate::sandbox::current().backend() == Backend::Sandbox,
+        crate::sandbox::current().backend(),
     );
     let go = if opts.confirm { confirmed()? } else { true };
     if !go {
