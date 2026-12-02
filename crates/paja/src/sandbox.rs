@@ -2,23 +2,32 @@
 //! and Vasara's checks in, so the code they start can't reach the owner's files or credentials.
 //! See "The sandbox" in `docs/design/architecture.md`.
 //!
-//! Mestari asks where code runs only through [`Sandbox`], which `sbx.rs` (the sandbox) and
-//! `host.rs` (the host, behind the deny-list hook) implement; [`current`] is the one in use.
+//! Mestari asks where code runs only through [`Sandbox`], which `sbx.rs` (the sandbox),
+//! `native.rs` (the host, with Vasara's checks under `bwrap` on Linux) and `host.rs` (the host,
+//! behind the deny-list hook) implement; [`current`] is the one in use.
 //!
-//! It is on by default whenever `sbx` is available ([`choose`]): `PAJA_SBX` names the program,
-//! or, when it is unset, `sbx` on `PATH` that answers is used; `PAJA_SBX=off` runs on the host.
-//! Once on, it fails closed. Nothing here needs Docker unless `sbx` is there, so tests use a fake
-//! `sbx`.
+//! It is on by default whenever `sbx` is available ([`choose`], in `choice.rs`): `PAJA_SBX`
+//! names the program, or, when it is unset, `sbx` on `PATH` that answers is used, else `bwrap`;
+//! `PAJA_SBX=off` runs on the host. Once on, it fails closed. Nothing here needs Docker unless
+//! `sbx` is there, so tests use a fake `sbx`.
 //!
 //! Everything Paja assumes about `sbx` is in this file: `sbx exec [-w DIR] [-e K=V] NAME -- CMD`,
 //! `sbx create --name NAME AGENT PATH...`, that `sbx version` and `sbx ls` succeed when it and
 //! the Docker engine it needs are working, and that a mounted path has the same absolute path
 //! inside the sandbox.
 
+mod choice;
 mod host;
+mod native;
 mod probe;
 mod sbx;
+pub use choice::{
+    choose, chosen, detected_earlier, host_allowed_fix, lost_sbx, may_start, named_program_fix,
+    pass_to, pin, probe, probe_fix, take_passed, unattended_host_fix, Choice, UnattendedHost, Why,
+    PASSED_VAR, PROBE_LIMIT, PROGRAM_VAR,
+};
 pub use host::without_credentials;
+pub use native::{bwrap_hint, probe as probe_bwrap, unreadable_checks, PROGRAM_VAR as BWRAP_VAR};
 pub use probe::probe_within;
 
 use anyhow::{bail, Result};
@@ -30,64 +39,6 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-
-/// The environment variable that names the `sbx` program, or is `off` for the host.
-pub const PROGRAM_VAR: &str = "PAJA_SBX";
-
-/// Set on a child Paja (a pool's worker or planner) by [`pass_to`]: its parent's choice, as
-/// `why:program` for a sandbox and `why` for the host, so the child runs where its parent
-/// chose and says why. `PAJA_SBX` stays as the person set it. The child's `main` takes this out
-/// of its environment as it starts ([`take_passed`]), so agents, checks and the Paja they run
-/// never see it.
-pub const PASSED_VAR: &str = "PAJA_SBX_PASSED";
-
-/// The choice every [`chosen`] in this process returns, once set: by [`pin`], or by
-/// [`take_passed`] from a parent's [`pass_to`].
-static PINNED: std::sync::OnceLock<Choice> = std::sync::OnceLock::new();
-
-/// Make every later [`chosen`] in this process return `choice` (the first pin wins). A pool
-/// pins the choice it made, so its own daily triage runs where its workers do.
-pub fn pin(choice: &Choice) {
-    let _ = PINNED.set(choice.clone());
-}
-
-/// Read `PAJA_SBX_PASSED`, remove it from this process's environment, and [`pin`] the choice it
-/// holds. Removing a variable is sound only while one thread runs: `paja`'s `main` calls this
-/// first, before anything starts a thread, and nothing else may (Paja Desk and tests never
-/// do, so they never honour it). A value that doesn't parse pins nothing, and the process
-/// chooses for itself.
-pub fn take_passed() {
-    let Some(value) = std::env::var_os(PASSED_VAR) else {
-        return;
-    };
-    std::env::remove_var(PASSED_VAR);
-    if let Some(choice) = parse_passed(&value.to_string_lossy()) {
-        pin(&choice);
-    }
-}
-
-/// [`pass_to`]'s value read back.
-fn parse_passed(value: &str) -> Option<Choice> {
-    // The reason has no `:`, a Windows path does: split at the first.
-    let (why, program) = match value.split_once(':') {
-        Some((why, program)) => (why, Some(program.to_string())),
-        None => (value, None),
-    };
-    let why = [Why::Set, Why::Detected, Why::Off, Why::NotFound]
-        .into_iter()
-        .find(|w| w.as_str() == why)?;
-    // A program goes with a sandbox's reasons only.
-    let sandbox = matches!(why, Why::Set | Why::Detected);
-    (program.as_deref().is_some_and(|p| !p.is_empty()) == sandbox)
-        .then_some(Choice { program, why })
-}
-
-/// The program looked for on `PATH` when [`PROGRAM_VAR`] is unset.
-const DEFAULT_PROGRAM: &str = "sbx";
-
-/// How long finding out whether a detected `sbx` works may take, so a stuck daemon can't hang a
-/// run.
-pub const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The sandbox's name. One per machine; it is reused by every run.
 const NAME: &str = "paja";
@@ -397,7 +348,8 @@ fi"#;
 const TOOLCHAIN_CHECK: &str = "cc --version && cargo --version && rustfmt --version";
 
 /// Where the agents and checks a step starts run, in Mestari's terms: the one place that knows
-/// whether that is a sandbox (`Sbx`, Docker Sandboxes) or the host (`Host`).
+/// whether that is a sandbox (`Sbx`, Docker Sandboxes), the host with the checks under `bwrap`
+/// (`Native`), or the host (`Host`).
 pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// Which kind it is, as the event log and the run's summary name it.
     fn backend(&self) -> Backend;
@@ -416,8 +368,8 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// `path`, a host path, as code inside spells it; `None` when that is the host's spelling.
     fn spelled_inside(&self, path: &Path) -> Result<Option<String>>;
 
-    /// Whether code inside can reach the person's files and sign-ins, so the deny-list hook
-    /// must guard the agents' tool calls and a run nobody confirms needs the person's leave.
+    /// Whether the agents' code can reach the person's files and sign-ins, so the deny-list hook
+    /// must guard their tool calls and a run nobody confirms needs the person's leave.
     fn reaches_host_files(&self) -> bool;
 
     /// Whether Claude Code's transcript of session `id` is still there to resume.
@@ -428,10 +380,12 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
     fn sign_in_hint(&self) -> Option<String>;
 }
 
-/// The two kinds of place agents and checks run.
+/// The kinds of place agents and checks run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
     Sandbox,
+    /// The host, with Vasara's checks under `bwrap`.
+    Native,
     Host,
 }
 
@@ -440,7 +394,22 @@ impl Backend {
     pub fn as_str(self) -> &'static str {
         match self {
             Backend::Sandbox => "sandbox",
+            Backend::Native => "native",
             Backend::Host => "host",
+        }
+    }
+
+    /// The run's summary line about it.
+    pub fn summary(self) -> &'static str {
+        match self {
+            Backend::Sandbox => "sandbox: in use",
+            Backend::Native => {
+                "sandbox: checks only (bwrap); agents run as this user under the deny-list hook"
+            }
+            Backend::Host => {
+                "no sandbox: agents and the checks run as this user, with this user's files and \
+                 sign-ins, and the deny-list hook is a guardrail, not a sandbox"
+            }
         }
     }
 }
@@ -531,10 +500,7 @@ fn active() -> Option<Arc<dyn Sandbox>> {
 /// the reason the last step [`choose`] chose it, or the one [`chosen`] gives now.
 pub fn current() -> Arc<dyn Sandbox> {
     active().unwrap_or_else(|| {
-        let why = LAST_HOST_WHY
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .unwrap_or_else(|| chosen().why);
+        let why = choice::last_host_why().unwrap_or_else(|| chosen().why);
         Arc::new(Host { why })
     })
 }
@@ -553,52 +519,7 @@ impl Drop for Entered {
     }
 }
 
-/// Why agents and checks run where they do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Why {
-    /// [`PROGRAM_VAR`] names the program.
-    Set,
-    /// [`PROGRAM_VAR`] is unset, and `sbx` on `PATH` answered.
-    Detected,
-    /// [`PROGRAM_VAR`] is `off` (or empty): the host, without looking for `sbx`.
-    Off,
-    /// [`PROGRAM_VAR`] is unset, and there is no `sbx` on `PATH`: the host.
-    NotFound,
-}
-
-impl Why {
-    /// The word the event log and the JSON reports use.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Why::Set => "set",
-            Why::Detected => "detected",
-            Why::Off => "off",
-            Why::NotFound => "not_found",
-        }
-    }
-}
-
-/// Where agents and checks run: in the sandbox `program` names, or on the host (`None`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Choice {
-    pub program: Option<String>,
-    pub why: Why,
-}
-
 impl Choice {
-    /// What the run's progress line and `paja run --check` say about it.
-    pub fn describe(&self) -> String {
-        let var = PROGRAM_VAR;
-        match (&self.program, self.why) {
-            (Some(program), Why::Detected) => format!(
-                "the sandbox, with `{program}` found on PATH ({var}=off runs on the host instead)"
-            ),
-            (Some(program), _) => format!("the sandbox, with {var}={program}"),
-            (None, Why::Off) => format!("no sandbox, as {var} is off"),
-            (None, _) => format!("no sandbox, as there is no `{DEFAULT_PROGRAM}` on PATH"),
-        }
-    }
-
     /// The host, when this choice is no sandbox; nothing has to be started for it.
     pub fn host(&self) -> Option<Arc<dyn Sandbox>> {
         match self.program {
@@ -608,173 +529,6 @@ impl Choice {
     }
 }
 
-/// Which backend to use, read from [`PROGRAM_VAR`] and `PATH` without starting anything: the
-/// program it names; the host when it is `off` or empty; when it is unset, `sbx` on `PATH`, or
-/// the host when there is none. A detected `sbx` is [`probe`]d before it is used; a named one
-/// fails, if it does, when it starts.
-pub fn chosen() -> Choice {
-    PINNED.get().cloned().unwrap_or_else(chosen_by_var)
-}
-
-/// Make `cmd`, a child Paja, use `choice`, made once by its parent, instead of choosing again:
-/// a pool whose workers chose each for themselves could start one on the host after another
-/// in the sandbox, were `sbx` to leave `PATH` while it runs. A detected `sbx` is probed again
-/// in the child, which fails closed when it stopped working.
-pub fn pass_to(choice: &Choice, cmd: &mut Command) {
-    let value = match &choice.program {
-        Some(program) => format!("{}:{program}", choice.why.as_str()),
-        None => choice.why.as_str().to_string(),
-    };
-    cmd.env(PASSED_VAR, value);
-}
-
-fn chosen_by_var() -> Choice {
-    match std::env::var_os(PROGRAM_VAR) {
-        Some(value) => {
-            let value = value.to_string_lossy().trim().to_string();
-            if value.is_empty() || value.eq_ignore_ascii_case("off") {
-                Choice {
-                    program: None,
-                    why: Why::Off,
-                }
-            } else {
-                Choice {
-                    program: Some(value),
-                    why: Why::Set,
-                }
-            }
-        }
-        None => match crate::platform::program_on_path(DEFAULT_PROGRAM) {
-            Some(path) => Choice {
-                program: Some(path.to_string_lossy().into_owned()),
-                why: Why::Detected,
-            },
-            None => Choice {
-                program: None,
-                why: Why::NotFound,
-            },
-        },
-    }
-}
-
-/// Whether this process has used an `sbx` it found on `PATH`: once it has, a later step that
-/// finds none stops rather than run on the host (`sbx` mid-upgrade, say).
-static DETECTED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Why the last step [`choose`] chose for ran on the host, for [`current`]: what was chosen,
-/// never what `PATH` holds later.
-static LAST_HOST_WHY: std::sync::Mutex<Option<Why>> = std::sync::Mutex::new(None);
-
-/// Whether a run nobody confirms may run its agents and checks on the host: the person's
-/// `unattended-host` setting (see `settings`), [`UnattendedHost::Refuse`] unless they chose.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum UnattendedHost {
-    /// Such a run doesn't start ([`may_start`]).
-    #[default]
-    Refuse,
-    /// Such a run starts, as this user, with nobody asked first.
-    Allow,
-}
-
-/// Whether a run may start where `why` puts its agents and checks. One the person confirmed
-/// (`confirmed`) starts anywhere: they read the summary's "no sandbox" line before answering.
-/// One nobody confirms starts in a sandbox, or on the host only when `setting` allows it; the
-/// error says why it is the host and both ways out.
-pub fn may_start(confirmed: bool, why: Why, setting: UnattendedHost) -> Result<(), String> {
-    match (confirmed, why, setting) {
-        (true, _, _) | (_, Why::Set | Why::Detected, _) | (_, _, UnattendedHost::Allow) => Ok(()),
-        (false, Why::Off | Why::NotFound, UnattendedHost::Refuse) => Err(format!(
-            "this run asks nobody before it starts and has no sandbox, as {}, so its agents and \
-             the code they write would run as this user, with this user's files and sign-ins; \
-             {}",
-            host_cause(why),
-            unattended_host_fix(why)
-        )),
-    }
-}
-
-/// Why the host was chosen, as the refusal says it.
-fn host_cause(why: Why) -> String {
-    match why {
-        Why::Off => format!("{PROGRAM_VAR} is off"),
-        _ => format!("there is no `{DEFAULT_PROGRAM}` on PATH"),
-    }
-}
-
-/// The two ways out of [`may_start`]'s refusal on the host, for `why`.
-pub fn unattended_host_fix(why: Why) -> String {
-    let sandboxed = match why {
-        Why::Off => format!(
-            "unset {PROGRAM_VAR} and install Docker Sandboxes (`{DEFAULT_PROGRAM}`) if it isn't, \
-             so runs are sandboxed"
-        ),
-        _ => format!("install Docker Sandboxes (`{DEFAULT_PROGRAM}`) so runs are sandboxed"),
-    };
-    format!(
-        "{sandboxed}, or allow unattended runs on the host with `paja settings set \
-         unattended-host allow` (in Paja Desk: Settings)"
-    )
-}
-
-/// What `paja run --check` says to do about the program [`PROGRAM_VAR`] names, when it
-/// `started` but `version` failed, or didn't run at all.
-pub fn named_program_fix(started: bool) -> String {
-    let var = PROGRAM_VAR;
-    let what = if started {
-        "fix or reinstall"
-    } else {
-        "install"
-    };
-    format!(
-        "{what} `{DEFAULT_PROGRAM}` and point {var} at it, or set {var}=off to run without a sandbox"
-    )
-}
-
-/// What `paja run --check` suggests on the host, chosen for `why`, when runs nobody confirms
-/// may start there.
-pub fn host_allowed_fix(why: Why) -> String {
-    match why {
-        Why::Off => format!(
-            "unset {PROGRAM_VAR} to use `{DEFAULT_PROGRAM}` when it is installed (see docs/setup.md)"
-        ),
-        _ => format!("install `{DEFAULT_PROGRAM}`, which Paja then uses (see docs/setup.md)"),
-    }
-}
-
-/// [`chosen`], with a detected `sbx` [`probe`]d first: one that is installed but doesn't work
-/// is an error that names the fix, never a silent fall back to the host. Neither is an `sbx`
-/// that this process detected before and that has left `PATH` since.
-pub fn choose() -> Result<Choice> {
-    use std::sync::atomic::Ordering;
-    let choice = chosen();
-    match (&choice.program, choice.why) {
-        (Some(program), Why::Detected) => {
-            probe(program)?;
-            DETECTED_ONCE.store(true, Ordering::Relaxed);
-        }
-        (None, Why::NotFound) if detected_earlier() => bail!("{}", lost_sbx()),
-        _ => {}
-    }
-    if choice.program.is_none() {
-        *LAST_HOST_WHY.lock().unwrap_or_else(|e| e.into_inner()) = Some(choice.why);
-    }
-    Ok(choice)
-}
-
-/// Whether this process has used an `sbx` it found on `PATH`, so finding none now is an error.
-pub fn detected_earlier() -> bool {
-    DETECTED_ONCE.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// The error for an `sbx` this process used and no longer finds on `PATH`.
-pub fn lost_sbx() -> String {
-    format!(
-        "`{DEFAULT_PROGRAM}` was on PATH earlier in this run, so its agents ran in the sandbox, \
-         and now it isn't; put Docker Sandboxes (`{DEFAULT_PROGRAM}`) back on PATH, or set \
-         {PROGRAM_VAR}=off and start Paja again (`paja mcp` too) to use the host"
-    )
-}
-
 /// The sandbox's name: `PAJA_SBX_NAME`, or `paja`.
 pub fn sandbox_name() -> String {
     std::env::var(NAME_VAR)
@@ -782,29 +536,6 @@ pub fn sandbox_name() -> String {
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| NAME.to_string())
-}
-
-/// Whether `program` (an `sbx`) works: `version` succeeds, and so does `ls`, which needs the
-/// Docker engine. Both together are stopped after [`PROBE_LIMIT`]. The error names the fix.
-pub fn probe(program: &str) -> Result<()> {
-    let Err(cause) = probe_within(program, PROBE_LIMIT) else {
-        return Ok(());
-    };
-    bail!(
-        "`{program}` was found on PATH, so Paja runs agents and checks in its sandbox, but {cause}. \
-         {}",
-        probe_fix(program)
-    )
-}
-
-/// What to do about an `sbx` that fails [`probe`].
-pub fn probe_fix(program: &str) -> String {
-    let name = sandbox_name();
-    format!(
-        "Start Docker Desktop (the engine `sbx` needs) and run again; if the sandbox `{name}` \
-         exists and isn't signed in, run `{program} exec -it {name} claude` and type `/login`; or \
-         set {PROGRAM_VAR}=off to run on the host, behind the deny-list hook only"
-    )
 }
 
 /// The project's setup script, read from the default branch.
@@ -832,10 +563,19 @@ fn script_hash(text: &str) -> String {
 /// a silent fallback, when it can't start. `setup` is the project's `.paja/setup` from the
 /// default branch; without it the sandbox gets the Rust toolchain.
 /// For a choice of the host ([`Choice::host`]), nothing is started and `mounts` and `setup` are
-/// not used.
-pub fn start(choice: &Choice, mounts: &[PathBuf], setup: Option<&str>) -> Result<Arc<dyn Sandbox>> {
+/// not used. For `bwrap` ([`Why::Bwrap`]) neither is either: its checks use the host's tools,
+/// read-only, from the system, the toolchain and the folders of `programs` (`.paja/commands`).
+pub fn start(
+    choice: &Choice,
+    mounts: &[PathBuf],
+    setup: Option<&str>,
+    programs: &[String],
+) -> Result<Arc<dyn Sandbox>> {
     if let Some(host) = choice.host() {
         return Ok(host);
+    }
+    if choice.why == Why::Bwrap {
+        return Ok(Arc::new(native::start(choice, programs)?));
     }
     Ok(Arc::new(sbx::start(choice, mounts, setup)?))
 }
@@ -974,31 +714,6 @@ mod tests {
             (None, None) => true,
             _ => false,
         }
-    }
-
-    #[test]
-    fn a_run_nobody_confirms_starts_on_the_host_only_when_the_person_allowed_it() {
-        use UnattendedHost::{Allow, Refuse};
-        for why in [Why::Set, Why::Detected, Why::Off, Why::NotFound] {
-            for setting in [Refuse, Allow] {
-                // Confirmed, the person decided for this run.
-                assert_eq!(may_start(true, why, setting), Ok(()), "{why:?} {setting:?}");
-                let unconfirmed = may_start(false, why, setting);
-                let host = matches!(why, Why::Off | Why::NotFound);
-                if host && setting == Refuse {
-                    let err = unconfirmed.unwrap_err();
-                    assert!(err.contains("Docker Sandboxes (`sbx`)"), "{err}");
-                    assert!(
-                        err.contains("paja settings set unattended-host allow"),
-                        "{err}"
-                    );
-                    assert_eq!(err.contains("unset PAJA_SBX"), why == Why::Off, "{err}");
-                } else {
-                    assert_eq!(unconfirmed, Ok(()), "{why:?} {setting:?}");
-                }
-            }
-        }
-        assert_eq!(UnattendedHost::default(), Refuse);
     }
 
     #[test]
@@ -1991,86 +1706,5 @@ mod tests {
         let script = setup_root();
         assert!(script.contains("apt_retry apt-get update"), "{script}");
         assert!(script.contains("apt_retry apt-get install"), "{script}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_working_sbx_passes_the_probe_and_a_broken_one_names_the_fix() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let script = |name: &str, body: &str| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path.to_string_lossy().into_owned()
-        };
-        assert!(probe(&script("ok", "exit 0")).is_ok());
-        let engine = script(
-            "engine",
-            "[ \"$1\" = version ] && exit 0; echo 'engine down' >&2; exit 1",
-        );
-        let err = probe(&engine).unwrap_err().to_string();
-        assert!(
-            err.contains("ls` failed: engine down") && err.contains("Start Docker Desktop"),
-            "{err}"
-        );
-        assert!(
-            err.contains("/login") && err.contains("PAJA_SBX=off"),
-            "{err}"
-        );
-        // A daemon that never answers is stopped at the limit, with its children.
-        let stuck = script("stuck", "[ \"$1\" = version ] && exit 0; sleep 30");
-        let started = std::time::Instant::now();
-        let err = probe_within(&stuck, std::time::Duration::from_secs(1)).unwrap_err();
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "{err}"
-        );
-        assert!(
-            err.contains("ls` failed") && err.contains("still running after"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn a_choice_passed_to_a_child_comes_back_whole() {
-        let choices = [
-            Choice {
-                program: Some("/opt/bin/sbx".to_string()),
-                why: Why::Detected,
-            },
-            Choice {
-                program: Some(r"C:\Tools\sbx.exe".to_string()),
-                why: Why::Set,
-            },
-            Choice {
-                program: None,
-                why: Why::NotFound,
-            },
-            Choice {
-                program: None,
-                why: Why::Off,
-            },
-        ];
-        for choice in choices {
-            let mut cmd = Command::new("paja");
-            pass_to(&choice, &mut cmd);
-            let vars: Vec<_> = cmd.get_envs().collect();
-            // Only Paja's own variable: `PAJA_SBX` stays as the person set it.
-            assert_eq!(vars.len(), 1, "{vars:?}");
-            assert_eq!(vars[0].0, PASSED_VAR);
-            let value = vars[0].1.unwrap().to_string_lossy().into_owned();
-            assert_eq!(parse_passed(&value), Some(choice.clone()), "{value}");
-        }
-        for bad in [
-            "",
-            "maybe",
-            "off:/opt/bin/sbx",
-            "detected",
-            "detected:",
-            "not_found:sbx",
-        ] {
-            assert_eq!(parse_passed(bad), None, "{bad}");
-        }
     }
 }

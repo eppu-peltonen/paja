@@ -14,8 +14,8 @@ use serde_json::Value;
 use crate::ahjo;
 use crate::home::Home;
 use crate::jono;
-use crate::sandbox::UnattendedHost;
 
+mod sandbox;
 mod vasara;
 
 /// How one check came out.
@@ -176,7 +176,7 @@ pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     let unattended = crate::settings::Settings::read(home)
         .unwrap_or_default()
         .unattended_host();
-    sandbox(&mut checks, unattended);
+    sandbox::sandbox(&mut checks, unattended);
     // Grouped by part; within a part, in the order they ran (`gh` before its sign-in).
     checks.sort_by_key(|c| c.part);
     let ok = checks.iter().all(|c| c.status != Status::Failed);
@@ -740,6 +740,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         }
     }
     checks.push(vasara::checks(proof.path(), &commit, &rev));
+    checks.extend(sandbox::unreadable(proof.path(), &commit, &rev));
     checks.push(vasara::structure(proof.path(), &commit, &rev));
     // The model per role: a role this Paja doesn't know is skipped on every pass, which only
     // stderr would otherwise say.
@@ -862,71 +863,6 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             format!("fix {ci_file} on the default branch"),
         ),
     });
-}
-
-fn sandbox(checks: &mut Vec<Check>, unattended: UnattendedHost) {
-    use crate::sandbox::Why;
-    let var = crate::sandbox::PROGRAM_VAR;
-    let choice = crate::sandbox::chosen();
-    let said = choice.describe();
-    match (&choice.program, choice.why) {
-        (Some(program), Why::Detected) => {
-            match crate::sandbox::probe_within(program, crate::sandbox::PROBE_LIMIT) {
-                Ok(()) => checks.push(ok(SANDBOX, said)),
-                Err(cause) => checks.push(failed(
-                    SANDBOX,
-                    format!("{said}, but {cause}"),
-                    crate::sandbox::probe_fix(program),
-                )),
-            }
-        }
-        (Some(program), _) => match run(crate::platform::command(program).arg("version")) {
-            Ok(out) if out.status.success() => checks.push(ok(SANDBOX, said)),
-            // It started but failed: a broken or wrong sandbox program must not look set up.
-            Ok(out) => checks.push(failed(
-                SANDBOX,
-                format!(
-                    "{var} is {program}, and `{program} version` failed: {}",
-                    text(&out)
-                ),
-                crate::sandbox::named_program_fix(true),
-            )),
-            Err(err) => checks.push(failed(
-                SANDBOX,
-                format!("{var} is {program}, which did not run: {err}"),
-                crate::sandbox::named_program_fix(false),
-            )),
-        },
-        (None, Why::NotFound) if crate::sandbox::detected_earlier() => checks.push(failed(
-            SANDBOX,
-            format!("{said}, though this Paja ran agents in it earlier"),
-            crate::sandbox::lost_sbx(),
-        )),
-        (None, why) => checks.push(on_host(why, unattended)),
-    }
-}
-
-/// The sandbox check on the host: a warning, since a run the person confirms still starts, that
-/// says whether runs nobody confirms are allowed (`unattended`) or will be refused.
-fn on_host(why: crate::sandbox::Why, unattended: UnattendedHost) -> Check {
-    let said = crate::sandbox::Choice { program: None, why }.describe();
-    let said =
-        format!("{said}, so agents and checks run as this user, with your files and sign-ins");
-    match unattended {
-        UnattendedHost::Allow => warning(
-            SANDBOX,
-            format!("{said}; runs nobody confirms start too, as unattended-host is allow"),
-            crate::sandbox::host_allowed_fix(why),
-        ),
-        UnattendedHost::Refuse => warning(
-            SANDBOX,
-            format!(
-                "{said}; runs nobody confirms (--every, --workers, --yes, Paja Desk) will be \
-                 refused"
-            ),
-            crate::sandbox::unattended_host_fix(why),
-        ),
-    }
 }
 
 #[cfg(test)]

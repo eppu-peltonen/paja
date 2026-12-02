@@ -296,7 +296,10 @@ failure says how to fix it. The report lists them part by part:
     no `sbx` or `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the
     deny-list hook only. It also says whether runs nobody confirms (`--every`, `--workers`, `--yes`, Paja Desk) will
     be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja settings
-    set unattended-host allow`.
+    set unattended-host allow`. On Linux with no `sbx`, a working `bwrap` (bubblewrap, which Paja doesn't install)
+    confines Vasara's checks while the agents still run as you under the hook (the report says "checks only"); a
+    `bwrap` that fails its probe is a warning that says why (some distributions restrict unprivileged user
+    namespaces), and a check command whose program isn't under a folder the sandbox can read is named, with the fix.
 - **Mestari**:
   - `claude` runs and is signed in (`claude auth status`). It is a warning when Claude Code is older than the latest
     release (`claude update` fixes it): agents get Anthropic's safety updates only through Claude Code updates. The
@@ -337,7 +340,8 @@ the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check an
 - **The sandbox** (Docker Sandboxes, `sbx`). Used whenever `sbx` is installed, unless `PAJA_SBX=off`. Install it
   when people outside your team can write the repository's issues or code, and for long unattended runs (`paja run
   --every`, `--workers` pools). Nothing requires Docker; see [`safety.md`](./safety.md). In the sandbox the hook does
-  not run: the sandbox and auto mode are the guard.
+  not run: the sandbox and auto mode are the guard. On Linux without Docker, `bwrap` confines the checks only; see
+  [`safety.md`](./safety.md).
 - **Unattended runs need one of the two.** A run nobody confirms (`--every`, `--workers`, `--yes`, `--stop-on-stdin`,
   one without a terminal, or one Paja Desk starts) refuses to start without a sandbox, before it claims anything, until
   you allow it with `paja settings set unattended-host allow` (in Paja Desk: Settings). A single run on a terminal

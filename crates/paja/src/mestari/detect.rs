@@ -79,7 +79,12 @@ fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
     }
     let envs = home.envs_dir();
     std::fs::create_dir_all(&envs).with_context(|| format!("creating {}", envs.display()))?;
-    crate::sandbox::start(&choice, &[envs, dir.to_path_buf()], None)
+    // The skeleton's own `.paja/commands`, not yet committed, names the programs its checks run.
+    let commands = std::fs::read_to_string(dir.join(crate::hook::COMMANDS_FILE)).ok();
+    let programs = crate::hook::Commands::parse(commands.as_deref())
+        .map(|c| c.builder)
+        .unwrap_or_else(|_| vec!["cargo".to_string()]);
+    crate::sandbox::start(&choice, &[envs, dir.to_path_buf()], None, &programs)
 }
 
 /// Run the skeleton agent in `dir`, a fresh clone with no commit, and wait for it to finish: it
