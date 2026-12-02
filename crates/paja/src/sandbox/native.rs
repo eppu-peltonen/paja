@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 
 use super::host::Host;
 use super::{Backend, Choice, Run, Sandbox, Step, Why, PROBE_LIMIT};
@@ -70,6 +70,8 @@ pub fn bwrap_hint() -> Option<String> {
 pub(super) struct Native {
     program: String,
     reach: Reach,
+    /// The git directories every check may write, fixed when the run started.
+    git_dirs: Vec<PathBuf>,
 }
 
 /// What a check may read besides the system, and the variables that say where it is.
@@ -192,8 +194,12 @@ pub fn unreadable_checks(checks: &[String], programs: &[String]) -> Vec<String> 
         .collect()
 }
 
-/// `bwrap` for `choice`, its checks reaching the folders of `programs`.
-pub(super) fn start(choice: &Choice, programs: &[String]) -> Result<Native> {
+/// `bwrap` for `choice`, its checks reaching the folders of `programs` and writing, besides
+/// their worktree, the git directories among `mounts` (the repository's, as Mestari found it
+/// from the repository's path when the run started). They are fixed here, for the whole run:
+/// never read again from files a check can change (a worktree's `.git`, a `commondir`). One
+/// that is or holds the person's home or Paja's home stops the run.
+pub(super) fn start(choice: &Choice, mounts: &[PathBuf], programs: &[String]) -> Result<Native> {
     let program = choice
         .program
         .clone()
@@ -201,7 +207,38 @@ pub(super) fn start(choice: &Choice, programs: &[String]) -> Result<Native> {
     Ok(Native {
         program,
         reach: Reach::find(programs),
+        git_dirs: git_dirs(mounts, &kept_out())?,
     })
+}
+
+/// The git directories among `mounts` (a `HEAD` file and an `objects` folder), each as spelled
+/// and with links resolved; an error when one is or holds a folder of `keep_out`.
+fn git_dirs(mounts: &[PathBuf], keep_out: &KeepOut) -> Result<Vec<PathBuf>> {
+    let mut dirs = Vec::new();
+    for mount in mounts {
+        if !(mount.join("HEAD").is_file() && mount.join("objects").is_dir()) {
+            continue;
+        }
+        for dir in [mount.canonicalize().ok(), Some(mount.clone())]
+            .into_iter()
+            .flatten()
+        {
+            let holds = |k: &PathBuf| k.starts_with(&dir);
+            if !dir.is_absolute() || keep_out.home.iter().chain(&keep_out.paja_home).any(holds) {
+                bail!(
+                    "the repository's git directory {} is, or holds, your home folder or Paja's \
+                     home, so Vasara's checks can't be given it to write under `bwrap`; move the \
+                     repository into a folder of its own, or set {PROGRAM_VAR}=off to run the \
+                     checks on the host",
+                    dir.display()
+                );
+            }
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    Ok(dirs)
 }
 
 impl Sandbox for Native {
@@ -265,7 +302,7 @@ impl Native {
             }
         }
         let mut writable = vec![step.dir.to_path_buf(), step.home.path().to_path_buf()];
-        writable.extend(git_common_dir(step.dir));
+        writable.extend(self.git_dirs.iter().cloned());
         let cargo_home = self.reach.toolchain[0].as_deref();
         cmd.args(profile(&self.reach.readable, &writable, cargo_home))
             .arg("--chdir")
@@ -285,19 +322,6 @@ fn join(parts: &[OsString]) -> OsString {
         joined.push(part);
     }
     joined
-}
-
-/// The repository's git directory for the worktree `dir`, when it is outside it: the common
-/// directory a linked worktree's `.git` file leads to.
-fn git_common_dir(dir: &Path) -> Option<PathBuf> {
-    let dot_git = std::fs::read_to_string(dir.join(".git")).ok()?;
-    let gitdir = dot_git.lines().next()?.strip_prefix("gitdir:")?.trim();
-    let gitdir = dir.join(gitdir);
-    let common = match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(text) => gitdir.join(text.trim()),
-        Err(_) => gitdir,
-    };
-    Some(common.canonicalize().unwrap_or(common))
 }
 
 /// One thing put in place inside, in the order `bwrap` is given them.
@@ -453,21 +477,32 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_worktree_writes_its_repositorys_git_directory() {
+    fn the_writable_git_directory_is_the_mounted_one_and_never_a_home() {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("repo");
-        let gitdir = repo.join(".git").join("worktrees").join("w");
-        std::fs::create_dir_all(&gitdir).unwrap();
-        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
-        let work = tmp.path().join("w");
-        std::fs::create_dir_all(&work).unwrap();
-        std::fs::write(work.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
-        assert_eq!(
-            git_common_dir(&work),
-            Some(repo.join(".git").canonicalize().unwrap())
-        );
-        // A plain repository keeps its git directory inside: nothing more to write.
-        assert_eq!(git_common_dir(&repo), None);
+        let envs = tmp.path().join("envs");
+        let git = tmp.path().join("repo").join(".git");
+        std::fs::create_dir_all(&envs).unwrap();
+        std::fs::create_dir_all(git.join("objects")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let none = KeepOut::default();
+        // Only the git directory among the mounts; the environments folder is not one.
+        let dirs = git_dirs(&[envs.clone(), git.clone()], &none).unwrap();
+        assert!(dirs.contains(&git), "{dirs:?}");
+        assert!(dirs.iter().all(|d| d.ends_with(".git")), "{dirs:?}");
+        // A git directory that is, or holds, a home is refused.
+        for keep_out in [
+            KeepOut {
+                home: vec![git.join("me")],
+                ..KeepOut::default()
+            },
+            KeepOut {
+                paja_home: vec![git.clone()],
+                ..KeepOut::default()
+            },
+        ] {
+            let err = git_dirs(std::slice::from_ref(&git), &keep_out).unwrap_err().to_string();
+            assert!(err.contains("PAJA_BWRAP=off"), "{err}");
+        }
     }
 
     #[test]

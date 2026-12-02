@@ -14565,6 +14565,39 @@ fn a_check_under_bwrap_that_changes_git_configuration_still_stops_the_run() {
     assert!(!f.gh_log().contains("pr create"));
 }
 
+#[test]
+fn a_check_that_points_dot_git_elsewhere_gets_no_new_writable_folder_and_stops_the_run() {
+    let Some(bwrap) = real_bwrap() else {
+        return;
+    };
+    // Outside `/tmp` (an empty tmpfs inside `bwrap`), so only a mount could reach it.
+    let target_tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(target_tmp).unwrap();
+    let tmp = tempfile::tempdir_in(target_tmp).unwrap();
+    let person = tmp.path().join("person");
+    // A folder in the person's home that looks like a worktree's git directory.
+    let lure = person.join("lure");
+    std::fs::create_dir_all(&lure).unwrap();
+    std::fs::write(lure.join("commondir"), ".\n").unwrap();
+    let lure_s = slash(&lure);
+    // The first check redirects the worktree's `.git`; the second tries to write where it
+    // now leads, which it may do only if the redirect made that folder writable.
+    let checks = format!(
+        "printf 'gitdir: {lure_s}\\n' > .git\n\
+         ! touch {lure_s}/written\n"
+    );
+    let f = Factory::new(&checks, "land");
+    let (report, stderr) = run_with_bwrap(&f, &bwrap, &person, &[]);
+    assert!(!lure.join("written").exists(), "{report} {stderr}");
+    assert!(!f.gh_log().contains("pr create"), "{report} {stderr}");
+    // The rewritten `.git` is caught as tampering, as a changed `.git/config` is.
+    let error = report["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("git's configuration, hooks or attributes") && error.contains("/.git)"),
+        "{report} {stderr}"
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_broken_bwrap_puts_the_run_on_the_host_before_it_starts_and_says_why() {

@@ -575,7 +575,7 @@ pub fn start(
         return Ok(host);
     }
     if choice.why == Why::Bwrap {
-        return Ok(Arc::new(native::start(choice, programs)?));
+        return Ok(Arc::new(native::start(choice, mounts, programs)?));
     }
     Ok(Arc::new(sbx::start(choice, mounts, setup)?))
 }
