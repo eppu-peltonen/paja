@@ -564,18 +564,20 @@ fn script_hash(text: &str) -> String {
 /// default branch; without it the sandbox gets the Rust toolchain.
 /// For a choice of the host ([`Choice::host`]), nothing is started and `mounts` and `setup` are
 /// not used. For `bwrap` ([`Why::Bwrap`]) neither is either: its checks use the host's tools,
-/// read-only, from the system, the toolchain and the folders of `programs` (`.paja/commands`).
+/// read-only, from the system, the toolchain and the folders of `programs` (`.paja/commands`),
+/// and write `git_dir`, the repository's git directory, wherever it is (also under a mount).
 pub fn start(
     choice: &Choice,
     mounts: &[PathBuf],
     setup: Option<&str>,
     programs: &[String],
+    git_dir: &Path,
 ) -> Result<Arc<dyn Sandbox>> {
     if let Some(host) = choice.host() {
         return Ok(host);
     }
     if choice.why == Why::Bwrap {
-        return Ok(Arc::new(native::start(choice, mounts, programs)?));
+        return Ok(Arc::new(native::start(choice, git_dir, programs)?));
     }
     Ok(Arc::new(sbx::start(choice, mounts, setup)?))
 }

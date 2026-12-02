@@ -61,9 +61,12 @@ pub(super) fn start_sandbox(home: &Home, repo: &Path, base: &str) -> Result<Arc<
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
     let common = git(repo, &args)?;
     let setup = read_from_base(repo, base, crate::sandbox::SETUP_FILE)?;
-    let mounts = sandbox_mounts(envs, PathBuf::from(common));
-    let programs = super::checks::builder_programs(repo, base)?;
-    crate::sandbox::start(&choice, &mounts, setup.as_deref(), &programs)
+    let (common, programs) = (
+        PathBuf::from(common),
+        super::checks::builder_programs(repo, base)?,
+    );
+    let mounts = sandbox_mounts(envs, common.clone());
+    crate::sandbox::start(&choice, &mounts, setup.as_deref(), &programs, &common)
 }
 
 /// The folders the sandbox mounts: the home's environments and the repository's git data. Git

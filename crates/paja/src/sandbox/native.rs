@@ -195,11 +195,12 @@ pub fn unreadable_checks(checks: &[String], programs: &[String]) -> Vec<String> 
 }
 
 /// `bwrap` for `choice`, its checks reaching the folders of `programs` and writing, besides
-/// their worktree, the git directories among `mounts` (the repository's, as Mestari found it
-/// from the repository's path when the run started). They are fixed here, for the whole run:
-/// never read again from files a check can change (a worktree's `.git`, a `commondir`). One
-/// that is or holds the person's home or Paja's home stops the run.
-pub(super) fn start(choice: &Choice, mounts: &[PathBuf], programs: &[String]) -> Result<Native> {
+/// their worktree, `git_dir` (the repository's, as Mestari found it from the repository's path
+/// when the run started, wherever it is: under the environments folder too). It is fixed here,
+/// for the whole run: never read again from files a check can change (a worktree's `.git`, a
+/// `commondir`). One that isn't a git directory, or is or holds the person's home or Paja's
+/// home, stops the run.
+pub(super) fn start(choice: &Choice, git_dir: &Path, programs: &[String]) -> Result<Native> {
     let program = choice
         .program
         .clone()
@@ -207,19 +208,24 @@ pub(super) fn start(choice: &Choice, mounts: &[PathBuf], programs: &[String]) ->
     Ok(Native {
         program,
         reach: Reach::find(programs),
-        git_dirs: git_dirs(mounts, &kept_out())?,
+        git_dirs: git_dirs(git_dir, &kept_out())?,
     })
 }
 
-/// The git directories among `mounts` (a `HEAD` file and an `objects` folder), each as spelled
-/// and with links resolved; an error when one is or holds a folder of `keep_out`.
-fn git_dirs(mounts: &[PathBuf], keep_out: &KeepOut) -> Result<Vec<PathBuf>> {
+/// `git_dir` (a `HEAD` file and an `objects` folder), as spelled and with links resolved; an
+/// error when it isn't a git directory, or is or holds a folder of `keep_out`.
+fn git_dirs(git_dir: &Path, keep_out: &KeepOut) -> Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
-    for mount in mounts {
-        if !(mount.join("HEAD").is_file() && mount.join("objects").is_dir()) {
-            continue;
-        }
-        for dir in [mount.canonicalize().ok(), Some(mount.clone())]
+    if !(git_dir.join("HEAD").is_file() && git_dir.join("objects").is_dir()) {
+        bail!(
+            "{} is not a git directory (no HEAD and objects in it), so Vasara's checks can't be \
+             given it to write under `bwrap`; run Paja in a checkout of a repository, or set \
+             {PROGRAM_VAR}=off to run the checks on the host",
+            git_dir.display()
+        );
+    }
+    {
+        for dir in [git_dir.canonicalize().ok(), Some(git_dir.to_path_buf())]
             .into_iter()
             .flatten()
         {
@@ -477,18 +483,25 @@ mod tests {
     }
 
     #[test]
-    fn the_writable_git_directory_is_the_mounted_one_and_never_a_home() {
+    fn the_writable_git_directory_is_the_given_one_and_never_a_home() {
         let tmp = tempfile::tempdir().unwrap();
+        // The repository's git directory inside Paja's environments folder, which is then
+        // mounted as a whole and leaves it out of the sandbox's mounts: still writable.
         let envs = tmp.path().join("envs");
-        let git = tmp.path().join("repo").join(".git");
-        std::fs::create_dir_all(&envs).unwrap();
+        let git = envs.join("scratch").join(".git");
         std::fs::create_dir_all(git.join("objects")).unwrap();
         std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        let none = KeepOut::default();
-        // Only the git directory among the mounts; the environments folder is not one.
-        let dirs = git_dirs(&[envs.clone(), git.clone()], &none).unwrap();
+        let inside = KeepOut {
+            paja_home: vec![tmp.path().to_path_buf()],
+            ..KeepOut::default()
+        };
+        let dirs = git_dirs(&git, &inside).unwrap();
         assert!(dirs.contains(&git), "{dirs:?}");
-        assert!(dirs.iter().all(|d| d.ends_with(".git")), "{dirs:?}");
+        // Not a git directory: said, not silently skipped.
+        let err = git_dirs(&envs, &KeepOut::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("is not a git directory"), "{err}");
         // A git directory that is, or holds, a home is refused.
         for keep_out in [
             KeepOut {
@@ -500,9 +513,7 @@ mod tests {
                 ..KeepOut::default()
             },
         ] {
-            let err = git_dirs(std::slice::from_ref(&git), &keep_out)
-                .unwrap_err()
-                .to_string();
+            let err = git_dirs(&git, &keep_out).unwrap_err().to_string();
             assert!(err.contains("PAJA_BWRAP=off"), "{err}");
         }
     }

@@ -84,7 +84,8 @@ fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
     let programs = crate::hook::Commands::parse(commands.as_deref())
         .map(|c| c.builder)
         .unwrap_or_else(|_| vec!["cargo".to_string()]);
-    crate::sandbox::start(&choice, &[envs, dir.to_path_buf()], None, &programs)
+    let mounts = [envs, dir.to_path_buf()];
+    crate::sandbox::start(&choice, &mounts, None, &programs, &dir.join(".git"))
 }
 
 /// Run the skeleton agent in `dir`, a fresh clone with no commit, and wait for it to finish: it
