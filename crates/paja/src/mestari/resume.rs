@@ -197,9 +197,29 @@ pub(super) fn resume_point(
     point
 }
 
+/// How many rounds of item `number` went back to the builder for a conflict since it was last
+/// queued, answered or reopened: what its latest runs raised the round limit to, kept after they
+/// landed or escalated, unlike [`ResumePoint::merge_rounds`], for the view of a finished run.
+pub(super) fn merge_rounds_reached(
+    events: &[crate::events::Event],
+    repo: &str,
+    number: u64,
+) -> u32 {
+    let mut count = 0;
+    for event in jono::item_events(events, repo, number) {
+        match event.kind.as_str() {
+            jono::EV_ANSWERED | jono::EV_REOPENED => count = 0,
+            jono::EV_STATUS if event.data["status"] == "queued" => count = 0,
+            EV_ROUND if back_for_a_conflict(&event.data) => count += 1,
+            _ => {}
+        }
+    }
+    count
+}
+
 /// Whether a `run.round`'s `data` is a round that went back to the builder for a conflict with
 /// the default branch, which raises the run's round limit.
-pub(super) fn back_for_a_conflict(data: &serde_json::Value) -> bool {
+fn back_for_a_conflict(data: &serde_json::Value) -> bool {
     data.get("next").is_some_and(|next| next.is_object())
         && RoundVerdict::read(data) == Some(RoundVerdict::Conflict)
 }

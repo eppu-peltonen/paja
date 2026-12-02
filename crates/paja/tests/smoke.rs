@@ -10216,6 +10216,35 @@ fn the_arbiter_is_overruled_when_the_change_touches_a_guard_file() {
     );
 }
 
+/// A change whose only edit to a guard file is a path added to `.paja/high-risk` can still be
+/// settled by the arbiter: an added prefix only makes more code need two reviewers. Changing a
+/// line there is a person's call, as for any other guard.
+#[test]
+fn the_arbiter_may_answer_when_a_change_only_adds_high_risk_paths() {
+    for (edit, stands) in [
+        ("printf 'src/new/\\n' >> .paja/high-risk", true),
+        ("printf 'other.txt\\n' > .paja/high-risk", false),
+    ] {
+        let f = Factory::new("test -f feature.txt\n", "escalate");
+        f.on_main(".paja/high-risk", "feature.txt\n");
+        std::fs::write(
+            f.tmp.path().join("build-extra.sh"),
+            format!("{edit}\ngit add .paja/high-risk\n"),
+        )
+        .unwrap();
+        arbiter_answers(&f, "Use v2.");
+        let (ok, report) = f.run();
+        assert!(ok, "{report}");
+        if stands {
+            assert_arbitrated(&f, &report, "Use v2.");
+        } else {
+            assert_eq!(report["outcome"], "escalated", "{report}");
+            let question = report["question"].as_str().unwrap();
+            assert!(question.contains("touches .paja/high-risk"), "{question}");
+        }
+    }
+}
+
 #[test]
 fn the_arbiter_is_overruled_when_the_change_touches_a_ci_workflow() {
     let f = Factory::new("true\n", "escalate");

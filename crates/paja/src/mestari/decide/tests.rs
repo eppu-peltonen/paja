@@ -3,7 +3,7 @@
 
 use super::{
     decide, Approval, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Prior,
-    Reviewed, RoundEnd, RunState, Then, MERGE_ROUNDS,
+    Reviewed, RoundEnd, RunState, Then, CI_WAITS, MERGE_ROUNDS,
 };
 use crate::mestari::follow_ups::{Finding, FindingKind};
 use crate::mestari::{Review, ReviewVerdict, RoundVerdict, RunReport, MAX_ROUNDS};
@@ -119,6 +119,22 @@ fn a_conflict_with_the_default_branch_adds_a_round_up_to_three() {
     let nit = review(ReviewVerdict::Land, &[(FindingKind::Nit, "Rename x")]);
     let (then, _) = reviewed(merged, MAX_ROUNDS, vec![nit]);
     assert!(!back(then).last);
+}
+
+#[test]
+fn the_waits_for_ci_count_per_landing() {
+    let late = || Happened::Landing(Landed::CiLate("no CI checks appeared".into()));
+    let (then, state) = decide(state(), 1, late());
+    assert!(matches!(then, Then::Land(None)));
+    // A conflict sends the change back to the builder: its next landing waits afresh.
+    let conflict = Happened::Landing(Landed::Conflict(vec!["a.rs".into()]));
+    let (_, mut state) = decide(state, 1, conflict);
+    for _ in 1..CI_WAITS {
+        let (then, next) = decide(state, 2, late());
+        assert!(matches!(then, Then::Land(None)), "expected another wait");
+        state = next;
+    }
+    assert!(matches!(decide(state, 2, late()).0, Then::Ask(_)));
 }
 
 #[test]
