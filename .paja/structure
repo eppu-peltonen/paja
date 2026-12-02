@@ -14,7 +14,12 @@ file-lines 600 crates/paja/src/**
 # them to zero.
 forbid crates/paja/src/** !crates/paja/src/platform.rs !crates/paja/src/home.rs !crates/paja/src/main.rs std::env::var -- read the environment in platform.rs, home.rs or main.rs and pass the value in
 forbid crates/paja/src/mestari/** ^\s*use super::\*; -- import what you use by name
-forbid crates/paja/src/mestari/** !crates/paja/src/mestari/agent.rs !crates/paja/src/mestari/agent/** !crates/paja/src/mestari/ready.rs PAJA_CLAUDE|"--(resume|session-id|json-schema|allowedTools|permission-mode|max-turns|model|effort)"|\["(structured_output|api_error_status|rate_limit_info|total_cost_usd|num_turns|modelUsage)"\] -- run the agent through the Agent trait (mestari/session.rs); Claude Code's flags and result fields belong to mestari/agent/
+# Claude Code's flags, its program name and the fields of its result are known to mestari/agent/ alone
+# (the Agent trait, mestari/session.rs, is what steps use). Fields are matched as an index or `.get`
+# on the names a result goes by, and the names `kept_result` keeps. Counted as a ratchet: the
+# transcript rendering in records.rs still reads the raw stream's `result` and is inherited, to be
+# moved into agent/ in a change of its own.
+forbid crates/paja/src/mestari/** !crates/paja/src/mestari/agent.rs !crates/paja/src/mestari/agent/** \bPAJA_CLAUDE\b|"--(resume|session-id|json-schema|allowedTools|permission-mode|max-turns|model|effort)"|\b(result|out|folded|value|m)(\["|\.get\(")(result|session_id|structured_output|api_error_status|rate_limit_info|total_cost_usd|num_turns|modelUsage)"|"(rate_limit_info|modelUsage|api_error_status|total_cost_usd)" -- run the agent through the Agent trait (mestari/session.rs); Claude Code's flags and result fields belong to mestari/agent/
 forbid crates/paja/src/jono*/** gh_program|run_gh -- ask GitHub through the Forge trait (forge.rs) and add a method there if Jono needs one
 forbid crates/paja/src/mestari/pool.rs \.data\[ -- parse an event's payload once, into a typed value, where it is read
 forbid crates/paja/src/mestari/decide*/** \b(Home|Path|PathBuf|Command|Env|std::fs|std::process|std::env|now_ms)\b -- the round's rules take data and return data: run the process, read the file or the clock in the phase in mod.rs and hand decide what it found

@@ -55,7 +55,9 @@ pub use triage::{
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 #[cfg(test)]
-use agent::{claude_code::program_tools, config_entries, reset_time, usage_limit, ClaudeFailed};
+use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT_MAX};
+#[cfg(test)]
+use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
     git_identity, has_index_flags, hidden_by_flags, hook_settings, in_sandbox, keep_streams,
     live_scope, live_step, outside_the_cone, put_back, start_sandbox, take_streams, tempfile_dir,
@@ -1081,7 +1083,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
                 RoundVerdict::Error,
                 &error,
                 &mut run.steps,
-                printed_result(&err).map(|r| ("claude_result", kept_result(&r))),
+                printed_result(&err).map(|r| ("claude_result", r)),
             )?;
             record(
                 home,
@@ -2280,7 +2282,7 @@ fn usage_stopped(
     }
     // Claude Code's failed result as Paja read it, and Paja's error text, so the format a real
     // limit has can be read back from the log (and kept as a test fixture).
-    data["claude_result"] = json!(limit.result.as_ref().map(kept_result));
+    data["claude_result"] = json!(limit.result);
     data["claude_error"] = json!(limit.error.as_deref().map(clip));
     record(home, EV_ROUND, data)?;
     if again {
@@ -3472,72 +3474,6 @@ fn lines(text: &str) -> Vec<String> {
         .map(str::to_string)
         .collect()
 }
-
-/// Claude Code's result as a round keeps it: [`clip_json`]; when that is still over
-/// [`KEPT_MAX`] bytes, its fields that aren't lists or objects plus [`KEPT_ALWAYS`]; and when
-/// even that is over, [`KEPT_ALWAYS`] and the plain fields reading a limit needs. The last is
-/// about `KEPT_ALWAYS`' clipped size at most, since Claude Code's `rate_limit_info` is small.
-fn kept_result(result: &Value) -> Value {
-    let size = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len());
-    let clipped = clip_json(result);
-    if size(&clipped) <= KEPT_MAX {
-        return clipped;
-    }
-    let Value::Object(map) = clipped else {
-        return clipped;
-    };
-    let plain: serde_json::Map<String, Value> = map
-        .iter()
-        .filter(|(k, v)| KEPT_ALWAYS.contains(&k.as_str()) || !(v.is_array() || v.is_object()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    if size(&Value::Object(plain.clone())) <= KEPT_MAX {
-        return Value::Object(plain);
-    }
-    Value::Object(
-        map.into_iter()
-            .filter(|(k, _)| KEPT_ALWAYS.contains(&k.as_str()) || KEPT_PLAIN.contains(&k.as_str()))
-            .collect(),
-    )
-}
-
-/// What a kept result always keeps: the window and what the step spent.
-const KEPT_ALWAYS: [&str; 3] = ["rate_limit_info", "usage", "modelUsage"];
-
-/// The plain fields reading a limit needs, kept when nothing else fits.
-const KEPT_PLAIN: [&str; 7] = [
-    "type",
-    "subtype",
-    "is_error",
-    "api_error_status",
-    "result",
-    "resets_at",
-    "total_cost_usd",
-];
-
-/// The most bytes of Claude Code's result a round keeps whole.
-const KEPT_MAX: usize = 32 * 1024;
-
-/// `value` with every string [`clip`]ped and every list cut to its last [`CLIP_ITEMS`] items:
-/// the same shape, bounded, for a result kept in the log that never shrinks.
-fn clip_json(value: &Value) -> Value {
-    match value {
-        Value::String(s) => Value::String(clip(s)),
-        Value::Array(items) => Value::Array(
-            items[items.len().saturating_sub(CLIP_ITEMS)..]
-                .iter()
-                .map(clip_json)
-                .collect(),
-        ),
-        Value::Object(map) => {
-            Value::Object(map.iter().map(|(k, v)| (k.clone(), clip_json(v))).collect())
-        }
-        other => other.clone(),
-    }
-}
-
-/// How many items of a list [`clip_json`] keeps.
-const CLIP_ITEMS: usize = 20;
 
 fn clip(text: &str) -> String {
     const MAX: usize = 4000;

@@ -13,7 +13,8 @@ use super::{
     claude_with, not_retried, usage_check_result, usage_limit, ClaudeFailed, Session, TurnLimit,
 };
 use crate::home::Home;
-use crate::mestari::session::{Access, Agent, Answer, Ended, Request, Start};
+use crate::mestari::clip;
+use crate::mestari::session::{Access, Agent, Answer, Ended, Request, Start, UsageLimit};
 use crate::mestari::Models;
 use crate::run::StepUsage;
 
@@ -156,7 +157,7 @@ fn answer_of(request: &Request, ran: Result<Value>) -> Result<Answer> {
     };
     if let Some(TurnLimit(result)) = err.chain().find_map(|e| e.downcast_ref::<TurnLimit>()) {
         let stopped = answer(request, Ended::TurnLimit, Some(result));
-        return Ok(stopped.with_failure(err.to_string(), Some(result.clone())));
+        return Ok(stopped.with_failure(err.to_string(), Some(kept_result(result))));
     }
     let Some(ClaudeFailed(text, result)) =
         err.chain().find_map(|e| e.downcast_ref::<ClaudeFailed>())
@@ -164,12 +165,15 @@ fn answer_of(request: &Request, ran: Result<Value>) -> Result<Answer> {
         return Err(err);
     };
     let ended = match (usage_limit(&err), result.as_ref().and_then(not_retried)) {
-        (Some(limit), _) => Ended::UsageLimit(limit),
+        (Some(limit), _) => Ended::UsageLimit(UsageLimit {
+            result: limit.result.as_ref().map(kept_result),
+            ..limit
+        }),
         (None, Some(fix)) => Ended::SignInRefused(fix.to_string()),
         (None, None) => Ended::Failed,
     };
     let failed = answer(request, ended, result.as_ref());
-    Ok(failed.with_failure(text.clone(), result.clone()))
+    Ok(failed.with_failure(text.clone(), result.as_ref().map(kept_result)))
 }
 
 /// An answer that ended as `ended`, read from Claude Code's `result` when it printed one.
@@ -204,6 +208,72 @@ pub(in crate::mestari) fn usage_check(envs: &Path) -> Result<UsageReading> {
         limited: result["api_error_status"].as_u64() == Some(429),
     })
 }
+
+/// Claude Code's result as a round keeps it: [`clip_json`]; when that is still over
+/// [`KEPT_MAX`] bytes, its fields that aren't lists or objects plus [`KEPT_ALWAYS`]; and when
+/// even that is over, [`KEPT_ALWAYS`] and the plain fields reading a limit needs. The last is
+/// about `KEPT_ALWAYS`' clipped size at most, since Claude Code's `rate_limit_info` is small.
+pub(in crate::mestari) fn kept_result(result: &Value) -> Value {
+    let size = |v: &Value| serde_json::to_string(v).map_or(0, |s| s.len());
+    let clipped = clip_json(result);
+    if size(&clipped) <= KEPT_MAX {
+        return clipped;
+    }
+    let Value::Object(map) = clipped else {
+        return clipped;
+    };
+    let plain: serde_json::Map<String, Value> = map
+        .iter()
+        .filter(|(k, v)| KEPT_ALWAYS.contains(&k.as_str()) || !(v.is_array() || v.is_object()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if size(&Value::Object(plain.clone())) <= KEPT_MAX {
+        return Value::Object(plain);
+    }
+    Value::Object(
+        map.into_iter()
+            .filter(|(k, _)| KEPT_ALWAYS.contains(&k.as_str()) || KEPT_PLAIN.contains(&k.as_str()))
+            .collect(),
+    )
+}
+
+/// What a kept result always keeps: the window and what the step spent.
+const KEPT_ALWAYS: [&str; 3] = ["rate_limit_info", "usage", "modelUsage"];
+
+/// The plain fields reading a limit needs, kept when nothing else fits.
+const KEPT_PLAIN: [&str; 7] = [
+    "type",
+    "subtype",
+    "is_error",
+    "api_error_status",
+    "result",
+    "resets_at",
+    "total_cost_usd",
+];
+
+/// The most bytes of Claude Code's result a round keeps whole.
+pub(in crate::mestari) const KEPT_MAX: usize = 32 * 1024;
+
+/// `value` with every string [`clip`]ped and every list cut to its last [`CLIP_ITEMS`] items:
+/// the same shape, bounded, for a result kept in the log that never shrinks.
+pub(in crate::mestari) fn clip_json(value: &Value) -> Value {
+    match value {
+        Value::String(s) => Value::String(clip(s)),
+        Value::Array(items) => Value::Array(
+            items[items.len().saturating_sub(CLIP_ITEMS)..]
+                .iter()
+                .map(clip_json)
+                .collect(),
+        ),
+        Value::Object(map) => {
+            Value::Object(map.iter().map(|(k, v)| (k.clone(), clip_json(v))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many items of a list [`clip_json`] keeps.
+pub(in crate::mestari) const CLIP_ITEMS: usize = 20;
 
 #[cfg(test)]
 mod tests;
