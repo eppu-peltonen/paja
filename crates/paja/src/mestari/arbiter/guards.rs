@@ -1,6 +1,11 @@
 //! The files and rules that judge a change ("guards"), and which of a change's edits to them
 //! leave the arbiter unable to answer: a decision about them is a person's.
 
+use std::path::Path;
+
+use anyhow::Result;
+
+use crate::mestari::vcs::git;
 use crate::mestari::{CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE};
 
 /// Files whose change would weaken the checks that judge a change: Vasara's commands, the
@@ -25,26 +30,48 @@ fn is_guard(path: &str) -> bool {
     })
 }
 
-/// The `git diff` arguments, before the range, whose output [`touched_guard`] reads. Line ends
-/// don't count: a Windows checkout may commit a guard back with CRLF ones, which changes no line.
-pub(super) const NUMSTAT: [&str; 5] = [
-    "diff",
-    "--numstat",
-    "--no-renames",
-    "--ignore-cr-at-eol",
-    "-z",
-];
+/// The guard the change on `dir`'s branch edits against `base` so that a person must decide
+/// anything about it; see [`touched_guard`]. Without the diff no guard can be ruled out, so a
+/// failing `git` is an error, never "no guard".
+pub(super) fn guard_touched(dir: &Path, base: &str) -> Result<Option<String>> {
+    let range = format!("{base}...HEAD");
+    let all = git(dir, &["diff", "--numstat", "--no-renames", "-z", &range])?;
+    // Line ends don't count in `.paja/high-risk`, whose lines are read trimmed: a Windows
+    // checkout may commit it back with CRLF ones, which changes no path in it.
+    let cr = "--ignore-cr-at-eol";
+    let args = [
+        "diff",
+        "--numstat",
+        "--no-renames",
+        cr,
+        "-z",
+        &range,
+        "--",
+        HIGH_RISK_FILE,
+    ];
+    let high_risk = git(dir, &args)?;
+    Ok(touched_guard(&all, &high_risk).map(str::to_string))
+}
 
 /// The guard a change edits so that a person must decide anything about it, from the change's
-/// [`NUMSTAT`] diff against the default branch: any change to a guard, except lines only
-/// added to `.paja/high-risk`. Its lines are path prefixes, so a line added there only makes
-/// more of the code need two reviewers, which weakens no check; a removed or changed line can.
-pub(super) fn touched_guard(numstat: &str) -> Option<&str> {
-    numstat.split('\0').find_map(|entry| {
+/// `git diff --numstat -z` against the default branch (`numstat`) and the same diff of
+/// `.paja/high-risk` alone with line ends ignored (`high_risk`): any change to a guard, line
+/// ends alone included, except lines only added to `.paja/high-risk`. Its lines are path
+/// prefixes, so a line added there only makes more of the code need two reviewers, which
+/// weakens no check; a removed or changed line can.
+fn touched_guard<'a>(numstat: &'a str, high_risk: &str) -> Option<&'a str> {
+    let only_added = !entries(high_risk).any(|(deleted, _)| deleted != "0");
+    entries(numstat)
+        .find(|&(_, path)| is_guard(path) && !(path == HIGH_RISK_FILE && only_added))
+        .map(|(_, path)| path)
+}
+
+/// Each `(deleted, path)` of a `git diff --numstat -z`.
+fn entries(numstat: &str) -> impl Iterator<Item = (&str, &str)> {
+    numstat.split('\0').filter_map(|entry| {
         let mut fields = entry.splitn(3, '\t');
         let (_added, deleted, path) = (fields.next()?, fields.next()?, fields.next()?);
-        let only_added = path == HIGH_RISK_FILE && deleted == "0";
-        (is_guard(path) && !only_added).then_some(path)
+        Some((deleted, path))
     })
 }
 
@@ -106,9 +133,20 @@ mod tests {
     #[test]
     fn only_lines_added_to_the_high_risk_paths_leave_the_arbiter_free_to_answer() {
         let stat = |entries: &[&str]| entries.join("\0") + "\0";
+        // The high-risk diff of a branch with no line-end changes: its row of the whole diff.
+        let touched = |entries: &[&str]| {
+            let high_risk: Vec<&str> = entries
+                .iter()
+                .copied()
+                .filter(|e| e.ends_with("\t.paja/high-risk"))
+                .collect();
+            touched_guard(&stat(entries), &stat(&high_risk)).map(str::to_string)
+        };
         // Code, and paths added to `.paja/high-risk`: nothing for a person to decide.
-        let added = stat(&["12\t3\tsrc/lib.rs", "2\t0\t.paja/high-risk"]);
-        assert_eq!(touched_guard(&added), None);
+        assert_eq!(
+            touched(&["12\t3\tsrc/lib.rs", "2\t0\t.paja/high-risk"]),
+            None
+        );
         // A path removed or changed there, any edit to another guard, or a binary one, is.
         for (entries, guard) in [
             (vec!["1\t1\t.paja/high-risk"], ".paja/high-risk"),
@@ -127,8 +165,24 @@ mod tests {
                 "crates/paja/src/hook.rs",
             ),
         ] {
-            assert_eq!(touched_guard(&stat(&entries)), Some(guard), "{entries:?}");
+            assert_eq!(touched(&entries).as_deref(), Some(guard), "{entries:?}");
         }
-        assert_eq!(touched_guard(""), None);
+        assert_eq!(touched_guard("", ""), None);
+    }
+
+    #[test]
+    fn line_ends_are_ignored_in_the_high_risk_paths_only() {
+        let stat = |entry: &str| format!("{entry}\0");
+        // Turned to CRLF with a path added: the diff without line ends shows only the addition.
+        let (all, ignoring) = (stat("2\t1\t.paja/high-risk"), stat("1\t0\t.paja/high-risk"));
+        assert_eq!(touched_guard(&all, &ignoring), None);
+        // Line ends alone: no row at all once they are ignored.
+        assert_eq!(touched_guard(&stat("3\t3\t.paja/high-risk"), ""), None);
+        // Turned to CRLF with a path removed: still a removed line.
+        let ignoring = stat("1\t2\t.paja/high-risk");
+        assert_eq!(touched_guard(&all, &ignoring), Some(".paja/high-risk"));
+        // Line ends alone in another guard are still a change to it.
+        let checks = stat("2\t2\t.paja/checks");
+        assert_eq!(touched_guard(&checks, ""), Some(".paja/checks"));
     }
 }

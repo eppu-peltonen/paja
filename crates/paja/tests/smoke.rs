@@ -10229,6 +10229,7 @@ fn the_arbiter_may_answer_when_a_change_only_adds_high_risk_paths() {
             true,
         ),
         ("printf 'other.txt\\n' > .paja/high-risk", false),
+        ("printf 'other.txt\\r\\n' > .paja/high-risk", false),
     ] {
         let f = Factory::new("test -f feature.txt\n", "escalate");
         f.on_main(".paja/high-risk", "feature.txt\n");

@@ -26,7 +26,7 @@ use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 use crate::run::{Arbitrated, ReviewVerdict, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
-use guards::{names_a_guard, touched_guard, NUMSTAT};
+use guards::names_a_guard;
 
 mod guards;
 
@@ -408,21 +408,18 @@ fn overruled(
     if ruling.answer.trim().is_empty() {
         return Some("the arbiter gave no answer".into());
     }
-    let range = format!("{}...HEAD", scene.base);
-    let args = [NUMSTAT.as_slice(), &[range.as_str()]].concat();
-    // Without the diff, no guard can be ruled out.
-    let stat = match git(&scene.env.path, &args) {
-        Ok(stat) => stat,
+    match guards::guard_touched(&scene.env.path, scene.base) {
+        Ok(Some(path)) => {
+            return Some(format!(
+                "the change touches {path}, so a person decides anything about it"
+            ))
+        }
+        Ok(None) => {}
         Err(err) => {
             return Some(format!(
                 "couldn't tell which files the change touches: {err:#}"
             ))
         }
-    };
-    if let Some(path) = touched_guard(&stat) {
-        return Some(format!(
-            "the change touches {path}, so a person decides anything about it"
-        ));
     }
     if ruling.weakens_a_check != Some(false) {
         return Some(
