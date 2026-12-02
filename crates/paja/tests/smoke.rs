@@ -14421,10 +14421,20 @@ fn real_bwrap() -> Option<std::path::PathBuf> {
     let found = std::env::split_paths(&path)
         .map(|dir| dir.join("bwrap"))
         .find(|p| p.is_file());
-    if found.is_none() {
+    let Some(found) = found else {
         eprintln!("skipped: no `bwrap` on PATH; install bubblewrap to run this");
+        return None;
+    };
+    // Installed is not working: a system may restrict the user namespaces it needs.
+    let works = Command::new(&found)
+        .args(["--unshare-all", "--ro-bind", "/", "/", "--", "true"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !works {
+        eprintln!("skipped: `bwrap` can't start here (user namespaces restricted?)");
+        return None;
     }
-    found
+    Some(found)
 }
 
 /// A `bwrap` stand-in in `dir` that works as `real` (or `true`, without one) for its first
