@@ -1,10 +1,11 @@
-//! Owns the transcripts of `paja run`'s agent steps, published when `.paja/open` on the default branch
-//! says `sessions = full`. Each step's stream-json is rendered as Markdown, redacted (failing
-//! closed: a transcript Paja can't make safe is left out, with the reason), capped in size and
-//! committed to the orphan branch `paja-records` on origin as `records/<issue>/<round>-<role>.md`.
-//! The commit is built with git plumbing in the item's repository, never checked out, and pushed
-//! with a lease on the tip Paja saw, so Paja only ever adds commits on top. Publishing never
-//! stops the run: every failure is recorded as `published: false` with its reason.
+//! Owns the transcripts of `paja run`'s agent steps, published when `.paja/open` on the default
+//! branch says `sessions = full`. Each step's stream-json is rendered as Markdown, redacted
+//! (failing closed: a transcript Paja can't make safe is left out, with the reason), capped in
+//! size and committed to the orphan branch `paja-records` on origin as
+//! `records/<issue>/<round>-<role>.md`. The commit is built with git plumbing in the item's
+//! repository, never checked out, and pushed with a lease on the tip Paja saw, so Paja only ever
+//! adds commits on top. Publishing never stops the run: every failure is recorded as
+//! `published: false` with its reason.
 //!
 //! High risk: this is secrets handling.
 //!

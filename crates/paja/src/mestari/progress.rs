@@ -1,6 +1,7 @@
 //! Owns the progress lines `paja run` writes on stderr, and how a time is shown in them.
 //!
-//! Used by: `mod`, `agent`, `arbiter`, `land`, `pool`, `publish`, `records`, `resume`, `triage`.
+//! Used by: `mod` (which re-exports it for `pool`, `publish` and `resume`), `agent`, `arbiter`,
+//! `land`, `records`, `triage`.
 
 /// Tell the person watching what `paja run` is doing now: one line on stderr, so stdout keeps
 /// its one JSON value per item. A long step says so, since silence reads as broken.

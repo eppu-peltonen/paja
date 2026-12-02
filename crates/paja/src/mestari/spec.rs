@@ -1,5 +1,5 @@
-//! Owns `paja work draft`: the "agent drafts spec" step before an issue is filed. The person says in
-//! a few words what they want; one fresh read-only agent session on the `spec` role reads the
+//! Owns `paja work draft`: the "agent drafts spec" step before an issue is filed. The person says
+//! in a few words what they want; one fresh read-only agent session on the `spec` role reads the
 //! default branch and turns it into a spec issue (goal, scope, acceptance criteria, the files it
 //! will touch), which comes back for the person to edit and file with `paja work file`. Nothing
 //! is filed here: filing is the person's approval of the spec.
@@ -9,7 +9,7 @@
 //! `<issue>` block, never as the request, and the drafted body links the issue and credits its
 //! author without quoting its text.
 //!
-//! Used by: `mod`, `record`.
+//! Used by: `mod`; `record` reads its event name through `mod`.
 
 use std::path::Path;
 

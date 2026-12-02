@@ -1,10 +1,10 @@
-//! Owns `paja triage`: one cheap agent sorts the open follow-up issues into keep, duplicate, already
-//! fixed on the default branch, or not worth doing. Duplicates and already-fixed issues are closed
-//! with a comment that gives the reason and the evidence; "not worth doing" is only reported, for
-//! the person to decide. The agent reads the default branch only, under the read-only deny-list
-//! hook, and Paja checks what it says before it closes anything.
+//! Owns `paja triage`: one cheap agent sorts the open follow-up issues into keep, duplicate,
+//! already fixed on the default branch, or not worth doing. Duplicates and already-fixed issues
+//! are closed with a comment that gives the reason and the evidence; "not worth doing" is only
+//! reported, for the person to decide. The agent reads the default branch only, under the
+//! read-only deny-list hook, and Paja checks what it says before it closes anything.
 //!
-//! Used by: `mod`, `pool`, `spec`, `survey`.
+//! Used by: `mod` (which re-exports it for `pool`), `spec`, `survey`.
 
 use std::collections::BTreeMap;
 use std::path::Path;

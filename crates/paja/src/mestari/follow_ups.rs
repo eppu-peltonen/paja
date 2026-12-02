@@ -1,7 +1,8 @@
 //! Owns a reviewer's findings beside its verdict: their kinds, which go back to the builder,
 //! and the findings outside the change, recorded and noted on the issue.
 //!
-//! Used by: `mod`, `arbiter`, `land`, `record`, `resume`, `review`, `triage`.
+//! Used by: `mod` (which re-exports `Finding` for `record` and `resume`), `arbiter`, `land`,
+//! `review`, `triage`.
 
 use std::path::Path;
 
