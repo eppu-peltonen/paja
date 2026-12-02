@@ -129,6 +129,9 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
     // itself could run on the host after another ran in the sandbox.
     let backend = crate::sandbox::choose()?;
     crate::sandbox::pin(&backend);
+    // Nobody confirms a pool: on the host it starts only by the person's choice, decided here
+    // once for its workers, planners and triage.
+    super::may_run_here(home, false, backend.why)?;
     record(home, &ev_workers(name.clone(), opts.workers))?;
     let started = ev::Started {
         repo: name.clone(),

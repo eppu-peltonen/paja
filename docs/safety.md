@@ -6,12 +6,14 @@ Read this before your first `paja run` on a computer that holds anything you car
 ## What the agents can and can't do
 
 Every agent Paja starts (builder and reviewers) runs under these limits. Claude Code's auto mode is the base layer: its
-safety improvements arrive with Claude Code updates, so keep Claude Code current. The deny-list hook only adds to it.
+safety improvements arrive with Claude Code updates, so keep Claude Code current. On your machine the deny-list hook
+adds to it; in the sandbox the hook does not run, and the sandbox and auto mode are the guard.
 
-- **The deny-list hook.** A thin extra layer for what only Paja knows (no `git push`, the programs in `.paja/commands`,
-  fail closed); it is not a sandbox and does not replace auto mode. Each tool call goes to `paja hook`, which allows the file tools, local `git` and the programs
-  in `.paja/commands` (`cargo` when the file is missing), in plain shapes, and blocks the rest. It fails closed. Reviewers
-  run it read-only. No settings file or MCP server loads, so neither your settings nor a file on the branch can loosen it.
+- **The deny-list hook (on your machine).** A thin extra layer for what only Paja knows (no `git push`, the programs in
+  `.paja/commands`, fail closed); it is not a sandbox and does not replace auto mode. Each tool call goes to `paja
+  hook`, which allows the file tools, local `git` and the programs in `.paja/commands` (`cargo` when the file is
+  missing), in plain shapes, and blocks the rest. It fails closed. Reviewers run it read-only. No settings file or MCP
+  server loads, so neither your settings nor a file on the branch can loosen it.
 - **`--tools`.** An agent is given only the built-in tools its role needs. There are no web or subagent tools.
 - **Auto mode.** Claude Code always starts with `--permission-mode auto`, never a weaker mode. A Claude Code that rejects
   it stops the step with an error telling you to update it.
@@ -27,12 +29,20 @@ Tests and build scripts on the branch run as your user, with your files and your
 in your home folder). Paja detects changes to git's configuration and hooks and stops (see below), but it cannot see
 everything such code does. `paja run --check` warns while there is no sandbox, and `paja run` says so before it starts.
 
+**A run nobody confirms needs a sandbox, unless you allowed it.** A single `paja run` on a terminal shows a summary with
+a "no sandbox" line and asks "Go ahead?"; your answer is your decision for that run. A run that asks nobody (`paja run
+--every`, `--workers`, `--yes`, `--stop-on-stdin`, one without a terminal, or one Paja Desk starts) refuses to start on
+your machine, before it claims anything, and its error names both ways out: install Docker Sandboxes (`sbx`), or allow
+it with `paja settings set unattended-host allow` (in Paja Desk: Settings). `PAJA_SBX=off` alone doesn't allow it; the
+setting does, and the event log records when you set it. A pool decides once, for its workers and its daily triage.
+Each `run.started` of a run nobody confirmed records `unattended: true`.
+
 ## The sandbox
 
 When [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) is installed, `paja run` (and `paja run
 --workers`, `paja triage` and `paja init`'s agents) runs every agent and every check inside one sandbox named `paja`.
 You don't set anything: Paja finds `sbx` on your `PATH`. Nothing requires Docker either; without `sbx`, agents and
-checks run on your machine as described above.
+checks run on your machine as described above, and a run nobody confirms starts only once you allowed it.
 
 1. Install Docker Sandboxes (`sbx`). Before a run uses it, Paja checks that `sbx version` and `sbx ls` work (`sbx ls`
    needs the Docker engine), for at most about 10 seconds. If they don't, `paja run` stops with an error that says to

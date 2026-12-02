@@ -14,6 +14,7 @@ use serde_json::Value;
 use crate::ahjo;
 use crate::home::Home;
 use crate::jono;
+use crate::sandbox::UnattendedHost;
 
 mod vasara;
 
@@ -172,7 +173,10 @@ pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     machine(home, &repo, &mut checks);
     repository(home, &repo, &mut checks);
     checks.push(left_over_environments(home, &repo));
-    sandbox(&mut checks);
+    let unattended = crate::settings::Settings::read(home)
+        .unwrap_or_default()
+        .unattended_host();
+    sandbox(&mut checks, unattended);
     // Grouped by part; within a part, in the order they ran (`gh` before its sign-in).
     checks.sort_by_key(|c| c.part);
     let ok = checks.iter().all(|c| c.status != Status::Failed);
@@ -860,7 +864,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
     });
 }
 
-fn sandbox(checks: &mut Vec<Check>) {
+fn sandbox(checks: &mut Vec<Check>, unattended: UnattendedHost) {
     use crate::sandbox::Why;
     let var = crate::sandbox::PROGRAM_VAR;
     let choice = crate::sandbox::chosen();
@@ -895,16 +899,36 @@ fn sandbox(checks: &mut Vec<Check>) {
             format!("{said}, though this Paja ran agents in it earlier"),
             crate::sandbox::lost_sbx(),
         )),
-        (None, Why::Off) => checks.push(warning(
+        (None, why) => checks.push(on_host(why, unattended)),
+    }
+}
+
+/// The sandbox check on the host: a warning, since a run the person confirms still starts, that
+/// says whether runs nobody confirms are allowed (`unattended`) or will be refused.
+fn on_host(why: crate::sandbox::Why, unattended: UnattendedHost) -> Check {
+    let var = crate::sandbox::PROGRAM_VAR;
+    let said = crate::sandbox::Choice { program: None, why }.describe();
+    let said =
+        format!("{said}, so agents and checks run as this user, with your files and sign-ins");
+    match unattended {
+        UnattendedHost::Allow => warning(
             SANDBOX,
-            format!("{said}, so agents and checks run as this user, with your files and sign-ins"),
-            format!("unset {var} to use `sbx` when it is installed (see docs/setup.md)"),
-        )),
-        (None, _) => checks.push(warning(
+            format!("{said}; runs nobody confirms start too, as unattended-host is allow"),
+            match why {
+                crate::sandbox::Why::Off => {
+                    format!("unset {var} to use `sbx` when it is installed (see docs/setup.md)")
+                }
+                _ => "install `sbx`, which Paja then uses (see docs/setup.md)".to_string(),
+            },
+        ),
+        UnattendedHost::Refuse => warning(
             SANDBOX,
-            format!("{said}, so agents and checks run as this user, with your files and sign-ins"),
-            "install `sbx`, which Paja then uses (see docs/setup.md)".to_string(),
-        )),
+            format!(
+                "{said}; runs nobody confirms (--every, --workers, --yes, Paja Desk) will be \
+                 refused"
+            ),
+            crate::sandbox::unattended_host_fix(why),
+        ),
     }
 }
 

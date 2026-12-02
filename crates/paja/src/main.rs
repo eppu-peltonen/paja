@@ -806,6 +806,7 @@ fn run(cli: &Cli) -> Result<()> {
                         item: *item,
                         confirm,
                         sync: !*worker,
+                        host_decided: *worker,
                     },
                 );
                 let Some(minutes) = every else {

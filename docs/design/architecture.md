@@ -1256,6 +1256,7 @@ and agents run with a throwaway home, so they can't change them.
 | `check-every` | 1 to 1440 (minutes) | 5 | How often a run Desk keeps going (**Keep running**, **Start**) checks an empty queue: Desk passes it as `--every` |
 | `notifications` | `auto`, `desktop`, `off` | `auto` | Posti's local channel when `PAJA_NOTIFIER` is unset |
 | `push-url` | an `https://` URL (`http://` only for this machine) | none | Posti's push channel when `PAJA_NOTIFY` is unset; it wins over `.paja/notify` |
+| `unattended-host` | `refuse`, `allow` | `refuse` | Whether a run nobody confirms may start on the host (see The sandbox) |
 
 The limits are read again before each build, so a running `paja run` uses a change from its next build, and a change of
 either releases a usage-window hold recorded before it (`usage_pause_why` skips a `window_hold` round older than the
@@ -1316,9 +1317,21 @@ locks, which a new sandbox holds while it starts.
   partway through. On the host, `paja run` says so on stderr and runs as described above, behind the deny-list hook
   only. The sandbox is named `paja`; `PAJA_SBX_NAME` names another one (the real-`sbx` test uses it, so it never removes
   the person's own). `.paja/setup` runs with stderr merged into stdout, so a failure's last lines keep their order, and
-  writes a progress line to stderr while it runs. Paja has no Docker dependency: with no `sbx` it runs on the host, and
-  its tests use a fake `sbx` (the smoke tests set `PAJA_SBX=off` unless a test chooses otherwise, and clear
+  writes a progress line to stderr while it runs. Paja has no Docker dependency: with no `sbx` it runs on the host
+  (unattended only when allowed, below), and its tests use a fake `sbx` (the smoke tests set `PAJA_SBX=off` unless a test chooses otherwise, and clear
   `PAJA_SBX_NAME` and `PAJA_SBX_PASSED`, so a developer's own `sbx` is never used).
+- **Unattended on the host.** A run nobody confirms (`confirm` is false in `main.rs`: `--every`, `--yes`,
+  `--stop-on-stdin`, or no terminal, which covers every run Paja Desk starts) starts on the host (`backend_why` `off`
+  or `not_found`) only when the `unattended-host` setting is `allow`. The decision is `sandbox::may_start`, which takes
+  whether the run is confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes
+  it with the pass's other checks, once the backend is chosen and before anything is claimed, so nothing is claimed on
+  GitHub. The refusal (`mestari::HostRefused`) names both ways out, installing `sbx` or `paja settings set
+  unattended-host allow`, and `PAJA_SBX=off` when that is why the host was chosen; `PAJA_SBX=off` alone never allows
+  it, since it is easy to leave set and is not in the log. No wait changes it, so `--every` and a pool end with it
+  (`is_fatal`) rather than trying again. A pool decides once, as it chooses its backend, for itself, its daily triage
+  and its workers, which (`--worker`) aren't asked again. A single run that asks is the person's decision for that run.
+  `paja run --check`'s sandbox check says, on the host, whether such runs are allowed or will be refused, with the
+  same fix, as a warning. Each `run.started` of a run nobody confirmed records `unattended: true`.
 - **One step's sandbox.** The sandbox a step starts is in use for that step's agents and checks only, on the thread
   that runs it, and is put back when the step ends, an error included. So two calls at once in one long-lived `paja mcp`
   never start an agent in each other's sandbox, or with none once the other has finished.

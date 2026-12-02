@@ -5,6 +5,14 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Unattended runs without a sandbox now need your say-so.** A run that asks nobody before it starts (`paja run
+  --every`, `--workers`, `--yes`, `--stop-on-stdin`, one without a terminal, or one Paja Desk starts) no longer falls
+  back to your machine silently when Docker Sandboxes (`sbx`) isn't installed or `PAJA_SBX=off`: it stops before
+  claiming anything, and a loop or pool ends, with an error naming both fixes. Install `sbx`, or allow it with the new
+  setting `paja settings set unattended-host allow` (in Paja Desk: Settings). **If you run a loop or pool on the host
+  today, your next one stops with this error until you choose.** A single run on a terminal still asks "Go ahead?" as
+  before. `paja run --check` says which applies, and each `run.started` records `unattended: true` for a run nobody
+  confirmed.
 - Lanes are now **workers** and runners are now **factories**, everywhere you read them. One factory (one Paja home)
   works the queue, and it has one or more workers. Renamed: `paja pool lanes [N]` is `paja pool workers [N]`; the MCP
   tool `pool_lanes` (argument `lanes`) is `pool_workers` (argument `workers`); JSON keys `lanes`, `lane` and `runner`

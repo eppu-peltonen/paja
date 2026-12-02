@@ -336,6 +336,11 @@ def _one_case(issue, harness, paja, fake_tool, base_env, scratch, home):
                PAJA_SBX="off")
     for name in ("XDG_CONFIG_HOME", "PAJA_SBX_NAME", "PAJA_SBX_PASSED"):
         env.pop(name, None)
+    # `--yes` asks nobody, so on the host the run starts only once this throwaway home allows it.
+    allowed = run([paja, "--json", "settings", "set", "unattended-host", "allow"], repo, env)
+    if allowed.returncode != 0:
+        return {"passed": False, "error": "`paja settings set unattended-host allow` failed: "
+                + (allowed.stdout.strip() or allowed.stderr.strip())[-800:]}
 
     try:
         done = run([paja, "--json", "run", "--once", "--yes", "--repo", repo], repo, env,

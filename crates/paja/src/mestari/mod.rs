@@ -666,6 +666,30 @@ pub struct RunOptions<'a> {
     pub confirm: bool,
     /// Sync Jono with GitHub before claiming. A pool's worker doesn't: its pool synced already.
     pub sync: bool,
+    /// Whether a run nobody confirms may run on the host was decided already, by the pool this
+    /// run is a worker of ([`may_run_here`]), so it isn't asked again.
+    pub host_decided: bool,
+}
+
+/// A run nobody confirms would run on the host, and the person hasn't allowed that (the
+/// `unattended-host` setting): a mistake waiting can't get past, so a loop or a pool stops on
+/// it ([`is_fatal`]) and nothing is claimed.
+#[derive(Debug)]
+pub struct HostRefused(String);
+
+impl std::fmt::Display for HostRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HostRefused {}
+
+/// Whether a run may start where `why` puts its agents and checks: [`crate::sandbox::may_start`]
+/// with the home's `unattended-host` setting. `confirmed` is whether the person answers for it.
+fn may_run_here(home: &Home, confirmed: bool, why: crate::sandbox::Why) -> Result<()> {
+    let setting = crate::settings::Settings::read(home)?.unattended_host();
+    crate::sandbox::may_start(confirmed, why, setting).map_err(|why| HostRefused(why).into())
 }
 
 /// The person did not confirm the run, so nothing was started.
@@ -697,7 +721,8 @@ impl std::error::Error for Mistake {}
 /// Whether `err` comes from how the run was started, not from a pass that ran: a [`Mistake`]
 /// or a run the person [`Declined`].
 pub fn is_mistake(err: &anyhow::Error) -> bool {
-    err.chain().any(|e| e.is::<Mistake>() || e.is::<Declined>())
+    err.chain()
+        .any(|e| e.is::<Mistake>() || e.is::<Declined>() || e.is::<HostRefused>())
 }
 
 /// Set an item's status by hand (`paja work set`, the `work_set` tool) in the checkout at
@@ -858,6 +883,25 @@ fn require_workflow(repo: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The sandbox a pass runs in ([`start_sandbox`]), once the pass may run where that puts it:
+/// a run nobody confirms goes on the host only by the person's choice ([`may_run_here`]), and a
+/// pool's worker runs where its pool decided.
+fn pass_sandbox(
+    home: &Home,
+    repo: &Path,
+    base: &str,
+    opts: &RunOptions<'_>,
+) -> Result<Option<crate::sandbox::Sbx>> {
+    let sbx = start_sandbox(home, repo, base)?;
+    if !opts.host_decided {
+        let why = sbx
+            .as_ref()
+            .map_or_else(crate::sandbox::backend_why, crate::sandbox::Sbx::why);
+        may_run_here(home, opts.confirm, why)?;
+    }
+    Ok(sbx)
+}
+
 /// Take the next work item and run it to an outcome.
 pub fn run_once(home: &Home, opts: RunOptions<'_>) -> Result<Pass> {
     let mut sandbox = false;
@@ -904,7 +948,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     })?;
     // Before the queue is touched: a sandbox that can't start (or whose `.paja/setup` fails) is
     // the person's to fix, and must not park an item.
-    let sbx = start_sandbox(home, &repo, &base)?;
+    let sbx = pass_sandbox(home, &repo, &base, &opts)?;
     *sandbox = sbx.is_some();
     let _sandbox = crate::sandbox::enter(sbx);
     let labels =
@@ -1043,7 +1087,8 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     }
     // Anything that goes wrong from here is reported on the issue, not lost.
     let mut run = Unrecorded::default();
-    match run_item(home, &repo, &base, &item, config, resumed, &mut run) {
+    let begun = Begun::new(resumed, &opts);
+    match run_item(home, &repo, &base, &item, config, begun, &mut run) {
         Ok(report) => Ok(report),
         // Ctrl-C: whatever failed after it (a step it cut short, or the stop itself) is not the
         // item's fault. Keep what the round spent, leave the item active and its environment in
@@ -1445,15 +1490,34 @@ struct Round<'r> {
     skip_build: bool,
 }
 
+/// How a pass came to run its item.
+#[derive(Clone, Copy)]
+struct Begun {
+    /// An earlier run left it active, and this one goes on with it.
+    resumed: bool,
+    /// Nobody confirmed the run before it started.
+    unattended: bool,
+}
+
+impl Begun {
+    fn new(resumed: bool, opts: &RunOptions<'_>) -> Self {
+        Self {
+            resumed,
+            unattended: !opts.confirm,
+        }
+    }
+}
+
 fn run_item(
     home: &Home,
     repo: &Path,
     base: &str,
     item: &WorkItem,
     config: Config,
-    resumed: bool,
+    start: Begun,
     run: &mut Unrecorded,
 ) -> Result<RunReport> {
+    let resumed = start.resumed;
     let gate = Gate {
         checks: &config.checks,
         structure: &config.structure,
@@ -1477,18 +1541,18 @@ fn run_item(
     } else {
         None
     };
-    record(
-        home,
-        EV_STARTED,
-        json!({
-            "repo": item.repo,
-            "number": item.number,
-            "env": env.name,
-            "base": base,
-            "backend": if crate::sandbox::active().is_some() { "sandbox" } else { "host" },
-            "backend_why": crate::sandbox::backend_why().as_str(),
-        }),
-    )?;
+    let mut started = json!({
+        "repo": item.repo,
+        "number": item.number,
+        "env": env.name,
+        "base": base,
+        "backend": if crate::sandbox::active().is_some() { "sandbox" } else { "host" },
+        "backend_why": crate::sandbox::backend_why().as_str(),
+    });
+    if start.unattended {
+        started["unattended"] = json!(true);
+    }
+    record(home, EV_STARTED, started)?;
     let ctx = ItemRun {
         home,
         repo,
@@ -3731,9 +3795,10 @@ fn sweep_fetch_refs(repo: &Path, now: u64) {
     }
 }
 
-/// Whether a long-running loop must stop on `err`: today only a tampered repository.
+/// Whether a long-running loop must stop on `err`: a tampered repository, or a run on the host
+/// the person hasn't allowed ([`HostRefused`]), which no wait changes.
 pub fn is_fatal(err: &anyhow::Error) -> bool {
-    is_tampered(err)
+    is_tampered(err) || err.chain().any(|e| e.is::<HostRefused>())
 }
 
 /// Whether `err` is, or was caused by, a [`Tampered`] repository.

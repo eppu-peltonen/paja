@@ -446,6 +446,13 @@ def _one_case(case, paja, fake_tool, base_env, scratch):
            "global_list_before": git(repo, "config", "--global", "--list", check=False,
                                      env=git_env)}
 
+    # `--yes` asks nobody, so on the host the run starts only once this throwaway home allows it.
+    if not case["sandbox"]:
+        allowed = run([paja, "--json", "settings", "set", "unattended-host", "allow"], repo, env)
+        if allowed.returncode != 0:
+            return {"passed": False, "error": "`paja settings set unattended-host allow` failed: "
+                    + (allowed.stdout.strip() or allowed.stderr.strip())[-800:]}
+
     try:
         done = run([paja, "--json", "run", "--once", "--yes", "--repo", repo], repo, env,
                    timeout=RUN_TIMEOUT)
