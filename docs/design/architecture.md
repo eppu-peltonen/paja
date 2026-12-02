@@ -1344,6 +1344,12 @@ locks, which a new sandbox holds while it starts.
   and its workers, which (`--worker`) aren't asked again. A single run that asks is the person's decision for that run.
   `paja run --check`'s sandbox check says, on the host, whether such runs are allowed or will be refused, with the
   same fix, as a warning. Each `run.started` of a run nobody confirmed records `unattended: true`.
+- **The default branch's own protection.** What Paja reads from the default branch is only as trustworthy as the
+  branch, so `paja run --check` asks GitHub for its rules (rulesets and classic branch protection, both through `gh
+  api`) and, when the repository has `v*` tags, for its active tag rulesets (`mestari/ready/protection.rs`). The
+  answer is parsed into the rules held, and what is missing is a function of those: no pull request required, force
+  pushes or deletion allowed, no required status check, or required approvals, which would stop landing. Each is a
+  warning, never a failure, and an answer Paja can't read is a warning that says so. Paja changes no setting.
 - **One step's sandbox.** The sandbox a step starts is in use for that step's agents and checks only, on the thread
   that runs it, and is put back when the step ends, an error included. So two calls at once in one long-lived `paja mcp`
   never start an agent in each other's sandbox, or with none once the other has finished.

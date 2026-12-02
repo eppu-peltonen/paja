@@ -83,6 +83,18 @@ In PowerShell: `$env:GH_TOKEN = "<the token>"`. Your other terminals keep your o
 and `paja run --check`. Paja needs the token to merge pull requests, so the repository's settings must let it; if you
 protect the default branch, a token cannot get around that. Don't write the token in a file in the repository.
 
+## Protect the default branch and the release tags
+
+Everything Paja trusts comes from the default branch: the checks Vasara runs, the programs agents may run and the list
+of high-risk paths that calls for two reviewers. Every change is meant to reach it through the build, check and review
+loop. But any account or process holding a token that can write the repository (yours, Paja's, a CI job's) could push
+straight to it, or move a release tag to another commit, and one command that escapes on the host would then go
+around the whole loop and change what the next run trusts. GitHub's branch and tag rules close that door: with a pull
+request and a status check required, force pushes and deletion blocked, and release tags locked, the only way in is
+the one Paja reviews. Required approvals stay at zero, since agents review and no person would be there to approve.
+[`setup.md`](./setup.md#protect-the-default-branch-and-the-release-tags) lists the rules; `paja run --check` warns
+while they are missing.
+
 ## Stopping and undoing
 
 - **Stop a run:** Ctrl-C. The first lets the step in flight finish and then stops; the item stays active and the next
