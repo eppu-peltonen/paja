@@ -5,31 +5,17 @@
 
 use super::*;
 
-/// What the arbiter is shown about a run and what it needs to start: the checkout of the item,
-/// the default branch's commit its diff is read against, and the models.
-pub(super) struct Scene<'a> {
-    pub home: &'a Home,
-    pub repo: &'a Path,
-    pub env: &'a Env,
-    pub base: &'a str,
-    pub item: &'a WorkItem,
-    pub models: &'a Models,
-    /// How much of the arbiter's session is published (`.paja/open`).
-    pub open: Sessions,
-}
-
 /// The arbiter's own verdict, as its schema shapes it.
 #[derive(Debug, Deserialize)]
 struct Ruling {
-    /// `answer` or `escalate`.
-    verdict: String,
-    /// The decision, when the verdict is `answer`.
+    verdict: RulingVerdict,
+    /// The decision, when the verdict is [`RulingVerdict::Answer`].
     #[serde(default)]
     answer: String,
     /// Why it decided so.
     #[serde(default)]
     reason: String,
-    /// The question for the person, when the verdict is `escalate`.
+    /// The question for the person, when the verdict is [`RulingVerdict::Escalate`].
     #[serde(default)]
     question: String,
     /// Two to four options for the person to choose from.
@@ -308,9 +294,10 @@ fn reviewer_prefix(text: &str) -> Option<&str> {
     let rest = text.strip_prefix("reviewer ")?;
     let digits = rest.chars().take_while(char::is_ascii_digit).count();
     let rest = rest[digits..].strip_prefix(": ").filter(|_| digits > 0)?;
-    ["land", "changes", "escalate"]
+    let dash = " \u{2014} ";
+    ReviewVerdict::SCHEMA
         .iter()
-        .find_map(|verdict| rest.strip_prefix(verdict)?.strip_prefix(" \u{2014} "))
+        .find_map(|v| rest.strip_prefix(v.as_str())?.strip_prefix(dash))
 }
 
 /// `text` cut into sentences, each keeping its closing mark: after a `.`, `!` or `?` that is
@@ -724,7 +711,7 @@ fn consult(
     let schema = json!({
         "type": "object",
         "properties": {
-            "verdict": {"type": "string", "enum": ["answer", "escalate"]},
+            "verdict": {"type": "string", "enum": RulingVerdict::SCHEMA},
             "answer": {"type": "string"},
             "reason": {"type": "string"},
             "question": {"type": "string"},
@@ -738,25 +725,15 @@ fn consult(
         "required": ["verdict", "weakens_a_check"]
     });
     let tools = READ_ONLY_TOOLS;
-    record_step(
-        scene.home,
-        scene.item,
-        round,
-        "arbiter",
-        Some(scene.models),
-        None,
-        None,
-    )?;
-    let out = claude(
-        scene.home,
-        scene.env,
-        scene.base,
-        &prompt,
-        &tools,
-        Some(&schema),
-        true,
-        &scene.models.args("arbiter"),
-    );
+    record_step(scene, round, "arbiter", None, None)?;
+    let session = Session {
+        prompt: &prompt,
+        tools: &tools,
+        schema: Some(&schema),
+        read_only: true,
+        model_args: &scene.models.args("arbiter"),
+    };
+    let out = claude(scene.home, scene.env, scene.base, &session);
     // With `sessions = full`, the arbiter's session is published like any other step's, however
     // it ended.
     if scene.open == Sessions::Full {
@@ -791,8 +768,7 @@ fn consult(
     let ruling = out
         .get("structured_output")
         .cloned()
-        .and_then(|v| serde_json::from_value::<Ruling>(v).ok())
-        .filter(|r| matches!(r.verdict.as_str(), "answer" | "escalate"));
+        .and_then(|v| serde_json::from_value::<Ruling>(v).ok());
     if ruling.is_none() {
         progress("the arbiter gave no usable verdict; asking the person directly");
     }
@@ -822,7 +798,7 @@ fn arbiter_account(
         text.push_str(&format!("\n\n## Reasoning\n\n{reason}"));
     }
     let answer = ruling.answer.trim();
-    if ruling.verdict == "answer" && !answer.is_empty() {
+    if ruling.verdict.answers() && !answer.is_empty() {
         text.push_str(&format!("\n\n## Answer\n\n{answer}"));
     }
     if let Some(why) = overruled {
@@ -869,7 +845,7 @@ pub(super) fn settle(
         return escalated(home, repo, env, item, question, Some(&brief), round);
     };
     let model = models.chosen("arbiter").map(|m| m.model.clone());
-    let event = |verdict: &str, extra: Value| {
+    let event = |verdict: RulingVerdict, extra: Value| {
         let mut data = json!({
             "repo": item.repo, "number": item.number, "round": round,
             "verdict": verdict, "model": model, "steps": [used],
@@ -881,26 +857,25 @@ pub(super) fn settle(
     };
     let account = |ruling: Option<&Ruling>, asked: Option<&str>, overruled: Option<&str>| {
         let text = arbiter_account(ruling, &said, asked, overruled);
-        record_account(
-            home, item, scene.open, &env.path, round, "arbiter", None, &text,
-        )
+        record_account(scene, &Account::of(round, "arbiter", &text))
     };
     let Some(ruling) = ruling else {
         account(None, None, None)?;
-        event("escalate", json!({ "question": clip(question) }))?;
+        let asked = json!({ "question": clip(question) });
+        event(RulingVerdict::Escalate, asked)?;
         let brief = brief(item, None, question, context, round, None);
         return escalated(home, repo, env, item, question, Some(&brief), round);
     };
-    let refusal = if ruling.verdict == "answer" {
+    let refusal = if ruling.verdict.answers() {
         overruled(scene, question, quoted, context, &ruling)
     } else {
         None
     };
-    if ruling.verdict == "answer" && refusal.is_none() {
+    if ruling.verdict.answers() && refusal.is_none() {
         let answer = ruling.answer.trim().to_string();
         account(Some(&ruling), None, None)?;
         event(
-            "answer",
+            RulingVerdict::Answer,
             json!({ "answer": answer, "reason": clip(&ruling.reason) }),
         )?;
         jono::answer_by_arbiter(home, &item.repo, item.number, question, &answer)?;
@@ -944,7 +919,7 @@ pub(super) fn settle(
     };
     account(Some(&ruling), Some(&asked), refusal.as_deref())?;
     event(
-        "escalate",
+        RulingVerdict::Escalate,
         json!({
             "question": clip(&asked),
             "overruled": refusal,
@@ -1270,16 +1245,14 @@ fn talk_session(
             },
             "required": ["reply"]
         });
-        claude(
-            home,
-            &env,
-            base,
+        let session = Session {
             prompt,
-            &READ_ONLY_TOOLS,
-            Some(&schema),
-            true,
-            &models.args("arbiter"),
-        )
+            tools: &READ_ONLY_TOOLS,
+            schema: Some(&schema),
+            read_only: true,
+            model_args: &models.args("arbiter"),
+        };
+        claude(home, &env, base, &session)
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The talk's checkout holds nothing: removed, so the next message starts fresh.
@@ -1325,7 +1298,7 @@ mod tests {
 
     fn ruling(question: &str, options: &[&str], recommendation: &str) -> Ruling {
         Ruling {
-            verdict: "escalate".into(),
+            verdict: RulingVerdict::Escalate,
             answer: String::new(),
             reason: String::new(),
             question: question.into(),
@@ -1429,7 +1402,7 @@ mod tests {
         assert!(b.options.is_empty() && b.recommended.is_none());
         // An overruled answer says why it comes to the person.
         let r = Ruling {
-            verdict: "answer".into(),
+            verdict: RulingVerdict::Answer,
             ..ruling("", &[], "")
         };
         let b = brief(

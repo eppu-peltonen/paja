@@ -9,6 +9,7 @@ pub mod ahjo;
 mod comment;
 pub mod describe;
 pub mod events;
+pub mod forge;
 mod gh;
 pub mod home;
 pub mod hook;

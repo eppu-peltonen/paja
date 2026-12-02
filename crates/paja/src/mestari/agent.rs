@@ -534,29 +534,19 @@ pub(super) const COMMAND_LINE_BUDGET: usize = 30_000;
 
 /// Run headless Claude Code in the environment and return its JSON result. The programs it may
 /// run besides local git are the ones `.paja/commands` on `base` lists.
-#[expect(clippy::too_many_arguments, reason = "a type for the session settings")]
-pub(super) fn claude(
-    home: &Home,
-    env: &Env,
-    base: &str,
-    prompt: &str,
-    tools: &[&str],
-    schema: Option<&Value>,
-    read_only: bool,
-    model_args: &[String],
-) -> Result<Value> {
-    claude_with(
-        home,
-        env,
-        base,
-        prompt,
-        tools,
-        schema,
-        read_only,
-        model_args,
-        None,
-        Harness::DefaultBranch,
-    )
+pub(super) fn claude(home: &Home, env: &Env, base: &str, session: &Session) -> Result<Value> {
+    claude_with(home, env, base, session, None, Harness::DefaultBranch)
+}
+
+/// How an agent session starts: what it is asked, the tools it may use without asking, the
+/// schema its answer is held to (if any), whether it only reads, and its model's arguments.
+#[derive(Clone, Copy)]
+pub(super) struct Session<'a> {
+    pub(super) prompt: &'a str,
+    pub(super) tools: &'a [&'a str],
+    pub(super) schema: Option<&'a Value>,
+    pub(super) read_only: bool,
+    pub(super) model_args: &'a [String],
 }
 
 /// Whether an agent's system prompt carries the default branch's `CLAUDE.md`.
@@ -626,20 +616,22 @@ impl Drop for RemoveOnDrop {
 /// [`claude`], with `programs` (when given) as the programs the hook lets it run instead of
 /// `.paja/commands`: for a repository that has no such file yet; and `harness`, whether the
 /// default branch's `CLAUDE.md` goes in the system prompt.
-#[expect(clippy::too_many_arguments, reason = "a type for the session settings")]
 #[expect(clippy::too_many_lines, reason = "split: command, session, trust")]
 pub(super) fn claude_with(
     home: &Home,
     env: &Env,
     base: &str,
-    prompt: &str,
-    tools: &[&str],
-    schema: Option<&Value>,
-    read_only: bool,
-    model_args: &[String],
+    session: &Session,
     programs: Option<&[String]>,
     harness: Harness,
 ) -> Result<Value> {
+    let Session {
+        prompt,
+        tools,
+        schema,
+        read_only,
+        model_args,
+    } = *session;
     let program = claude_program();
     let harness = match (harness == Harness::DefaultBranch)
         .then(|| read_from_base(&env.path, base, "CLAUDE.md"))

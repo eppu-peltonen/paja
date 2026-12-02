@@ -2,6 +2,9 @@
 //! events, and what an agent step spent. Mestari writes them; Jono, the usage report and Desk
 //! read them, so they live below all of those.
 
+mod verdict;
+pub use verdict::{ReviewVerdict, RoundVerdict, RulingVerdict};
+
 use serde::{Deserialize, Serialize};
 
 use crate::events::Event;
@@ -13,8 +16,7 @@ pub const EV_ROUND: &str = "run.round";
 /// CI) or `land` (no CI) once the pull request `pr` is open. What a finished step spent is
 /// still in `run.round`. A review step also has `reviewers`, how many reviewers the round has.
 pub const EV_STEP: &str = "run.step";
-/// A reviewer's verdict (`land`, `changes` or `escalate`) is in: `{repo, number, round,
-/// reviewer, verdict}`.
+/// A reviewer's [`ReviewVerdict`] is in: `{repo, number, round, reviewer, verdict}`.
 pub const EV_REVIEWED: &str = "run.reviewed";
 /// A builder session is about to start: its session id, recorded before it runs, so a run
 /// that is killed mid-session can resume it.
@@ -33,9 +35,8 @@ pub const EV_PUSHED: &str = "run.pushed";
 pub const EV_CHANGED: &str = "run.changed";
 pub const EV_ESCALATED: &str = "run.escalated";
 /// The arbiter agent looked at an escalation before it reached the person: `{repo, number,
-/// round, verdict, model}` with the `answer` (verdict `answer`: the item is queued again with it
-/// recorded) or the `question` (verdict `escalate`: the person is asked it), and `overruled`
-/// when Mestari turned an `answer` into `escalate`.
+/// round, verdict, model}`, its [`RulingVerdict`], with the `answer` or the `question`, and
+/// `overruled` when Mestari overruled a [`RulingVerdict::Answer`].
 pub const EV_ARBITRATED: &str = "run.arbitrated";
 /// A review finding the change landed without (`not filed: ...`). No issue is filed for it; older
 /// logs hold ones that were.

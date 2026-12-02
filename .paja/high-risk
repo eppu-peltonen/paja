@@ -8,6 +8,7 @@ crates/paja/src/redact/
 crates/paja/src/comment.rs
 crates/paja/src/run.rs
 crates/paja/src/mestari/mod.rs
+crates/paja/src/mestari/resume.rs
 crates/paja/src/mestari/agent.rs
 crates/paja/src/mestari/arbiter.rs
 crates/paja/src/mestari/land.rs
@@ -41,6 +42,7 @@ crates/paja/Cargo.toml
 Cargo.toml
 build.rs
 crates/paja/src/ahjo.rs
+crates/paja/src/forge.rs
 crates/paja/src/sandbox.rs
 crates/paja/src/platform.rs
 .gitattributes

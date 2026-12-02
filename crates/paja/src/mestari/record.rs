@@ -18,8 +18,8 @@ use serde_json::Value;
 use super::plan::EV_POOL_PLANNED;
 use super::pool::{EV_POOL_ADMITTED, EV_POOL_DRIFT, EV_POOL_WORKER};
 use super::{
-    Finding, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_DRAFTED,
-    EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
+    Finding, RoundVerdict, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED,
+    EV_DRAFTED, EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
     EV_STEP_DISCARDED, EV_TRANSCRIPT,
 };
 use crate::events::Event;
@@ -535,7 +535,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     kind: "worker".to_string(),
                     round: None,
                     worker: data["worker"].as_u64(),
-                    verdict: Some("error".to_string()),
+                    verdict: Some(RoundVerdict::Error.to_string()),
                     detail: text(&data["error"]),
                 })
             }
@@ -609,13 +609,13 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                                 findings: findings(&approved["findings"]),
                             });
                         }
-                        let verdict = round.verdict.clone();
-                        if matches!(verdict.as_deref(), Some("error" | "stopped")) {
+                        let failed = round.verdict.as_deref().map(RoundVerdict::of);
+                        if failed.is_some_and(|v| v.is_error_or_stopped()) {
                             record.failures.push(Failure {
                                 kind: "round".to_string(),
                                 round: Some(round.round),
                                 worker: None,
-                                verdict,
+                                verdict: round.verdict.clone(),
                                 detail: round.detail.clone(),
                             });
                         }
@@ -813,14 +813,13 @@ fn settle(runs: &mut [Run]) {
     }
 }
 
-/// The round's review approved: every reviewer's verdict, as the round recorded it, is `land`,
-/// and it sent nothing back.
+/// The round's review approved ([`RoundVerdict::approved`]), and it sent nothing back.
 fn all_land(round: &Round) -> bool {
     round.findings.blockers.is_none()
         && round
             .verdict
             .as_deref()
-            .is_some_and(|v| !v.is_empty() && v.split(',').all(|v| v.trim() == "land"))
+            .is_some_and(|v| RoundVerdict::of(v).approved())
 }
 
 /// Text on one line, for a list item.

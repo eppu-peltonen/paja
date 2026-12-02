@@ -421,7 +421,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         (&labels.work, "Work for Paja"),
         (&labels.follow_up, "A non-blocking finding Paja filed"),
     ] {
-        match jono::gh(
+        match crate::forge::gh(
             &ok,
             &["label", "create", label, "--description", description],
         ) {

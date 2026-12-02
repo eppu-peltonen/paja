@@ -234,13 +234,9 @@ pub(super) enum Landing {
 /// and the reviewers saw, or that commit with the latest default branch merged in, which the
 /// checks saw again; not whatever the branch points at now, since code run in the worktree could
 /// have moved it. The caller holds the repository's turn to land.
-#[expect(clippy::too_many_arguments, reason = "a type for what was judged")]
 #[expect(clippy::too_many_lines, reason = "split: push, PR, CI, merge")]
 pub(super) fn land(
-    home: &Home,
-    repo: &Path,
-    env: &Env,
-    item: &WorkItem,
+    scene: &Scene,
     rounds: u32,
     judged: &str,
     ci: CiMode,
@@ -248,6 +244,7 @@ pub(super) fn land(
     target: &RepoSettings,
     unsettled: &[String],
 ) -> Result<Landing> {
+    let (home, repo, env, item) = (scene.home, scene.repo, scene.env, scene.item);
     let gh = crate::gh::program();
     let branch = env.branch.as_str();
     let Some(merge_flag) = target.merge_flag() else {

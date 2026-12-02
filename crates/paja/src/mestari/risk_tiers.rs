@@ -28,6 +28,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Pushes the first commit of a brand-new repository, not a landing.
         "init/scaffold.rs",
         "jono.rs",
+        // Jono's tests' in-memory forge; built only under `cfg(test)`.
+        "jono/fake_forge.rs",
         "kaava.rs",
         "mcp.rs",
         "mcp/args.rs",
@@ -44,6 +46,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/record.rs",
         "mestari/usage.rs",
         "posti.rs",
+        "run/verdict.rs",
         "settings.rs",
         "settings/models.rs",
         "usage.rs",

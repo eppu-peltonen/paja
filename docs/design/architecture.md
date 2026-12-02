@@ -40,6 +40,7 @@ sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths take
   public comment's quoted text and body file), run (the `run.*` event names
   and what a step spent)
 ahjo
+forge (Jono's interface to GitHub)
 jono
 settings (with the roles and models), usage, structure
 posti
@@ -57,6 +58,7 @@ with Mestari's live view (`mestari::live::show`), so Jono never reaches up into 
 | --- | --- | --- |
 | **Ahjo** (environments) | An isolated environment per chunk: git worktree, ports, database, services, seed data. Each one sandboxed and failing closed (no run if the sandbox can't start, hooks block when they fail), with a GitHub token that reaches only the repository being worked on | git worktrees, Docker Compose |
 | **Jono** (queue and scheduler) | Work items with dependencies (`Depends on #N`); lease each chunk to one worker; pick the next one with plain rules; enforce a diff-size budget per chunk; pace work to the account's usage limits | GitHub issues with the work label (`.paja/labels`, `paja` in this repository), event log |
+| Forge interface (`forge.rs`) | What Jono asks of the place its issues live, in Jono's terms and as typed values: the repository's name, the open issues with a label, an issue's labels and comments, whether an issue or pull request is open, its reopen times, adding (creating when missing) and removing a label, posting, editing and deleting a comment, opening an issue, and reading an issue to draft a spec from. Every Jono function that reaches GitHub takes `&dyn Forge`; the public ones build a `GhForge`. Jono's tests use an in-memory forge, so its claim race, sync limit and dependency rules run with no process. Mestari's and `init`'s `gh` calls move behind it one module per change | `GhForge`: the GitHub CLI (`gh`, or `PAJA_GH`), the only code that knows its arguments, JSON and error texts; a body with a line break or over 1,000 characters goes in a file |
 | **Kaava** (specs and harness) | Versioned specs with acceptance criteria and a risk tier; held-out scenarios the builder never sees; an eval suite of real chunks that tests the harness itself; the domain harness and canon rules (Paja's own in [`canon.md`](./canon.md)), the `CLAUDE.md` and skills each environment reads from the project's default branch rather than from outside the repository | Markdown in the repo |
 | **Mestari** (orchestrator) | Run workflow graphs: spec, plan, build, verify, review, land, post-land verify. Fix loops are capped at three rounds, after which the builder rethinks the approach instead of patching. Planner, builder, reviewer and evaluator are separate roles. A learn step after landing drafts harness rules from failures. Before a run, `paja run --check` asks every part whether the run can start (Jono's `gh` and work label, Ahjo's git, checkout, environments and sandbox, Mestari's `claude`, hook, usage window and models, Vasara's checks and CI, Paja's home folder), each check tagged with its part and carrying its fix | YAML graphs; `claude -p` subprocesses |
 | **Vasara** (verifier) | Load rules and scenarios from the default branch, never from the branch under review; boot the environment and run deterministic and end-to-end checks; an independent, skeptical evaluator agent grades the running app against the acceptance criteria and held-out scenarios; after landing, re-run on `main` and revert on failure | The app's own test commands, Playwright |
@@ -259,7 +261,7 @@ escalated one's.
 
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
-verdicts), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
+verdicts), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
 escalation), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
@@ -270,6 +272,15 @@ follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`build
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
 named as normal risk on purpose.
+
+`run_item` runs one item: it makes the environment, records `run.started`, resumes (`resume.rs` turns where a stopped
+run left the item into the `RunState` the loop carries from round to round: the base, the builder's feedback, the
+latest review's blockers and findings, the turn-limit counts and what a resumed round may reuse), then runs each round's
+phases in order: the build (the builder makes or fixes the change, which must be a finished merge with commits of its
+own), the catch-up with the default branch, Vasara's checks, the review and the landing. Each phase ends in one
+`Ended`: go on to the next phase, go back to the builder with the round's verdict and detail, or the run is over
+(landed, escalated or settled by the arbiter, stopped, or paused at a usage limit). A round that goes back is recorded
+in one place, from that value, with what the next round starts from.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
 `gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`,
@@ -1179,7 +1190,7 @@ aren't both written yet, is left to the next snapshot, and one removed meanwhile
 checked that repository (found by its shared git directory, however its path is spelled) and runs `paja tamper-checked`
 (MCP `tamper_checked`; `paja run --tamper-checked` does the same and goes on to run), every command and MCP tool that
 runs git or gh there refuses: later runs, `work sync`, `work answer`, `work file`, `env create` and `env remove`. The
-check lives in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and Jono's gh helper
+check lives in Ahjo: `ahjo::untampered` returns a proof (`Untampered`) that Ahjo's git helper and the gh helper in `forge.rs`
 require, so a new command there can't run either without the check; in debug builds (the tests) Ahjo's helper also
 panics when the directory it is given is in another repository than the proof's, so one proof can't stand in for another
 repository. The proof is a check at one moment, not a lease: `work sync` and `work answer` check outside the home lock
