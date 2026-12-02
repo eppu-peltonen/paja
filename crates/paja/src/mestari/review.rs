@@ -39,46 +39,8 @@ pub(super) fn review_prompt(
     checks: &[String],
     programs: &[String],
 ) -> String {
-    let (checked, prior, noted) = (reviewing.checked, reviewing.prior, reviewing.noted);
-    // A first review reads the whole change, and the interface around it; a later one judges
-    // only the fix for the blockers an earlier review named, so review rounds converge instead
-    // of starting over.
-    let full = format!(
-        "The change is the diff above (`git diff {base}...HEAD`). Read it cold against the \
-         issue. Read the public surface of each module it touches, and the callers of anything \
-         it makes public, not only the diff."
-    );
-    let scope = match prior {
-        None if noted.is_empty() => full,
-        None => format!(
-            "{full} An earlier review of it noted these findings outside the change; repeat in \
-             your `follow_ups` the ones that still apply:\n\n{}\n",
-            noted
-                .iter()
-                .map(Finding::shown)
-                .collect::<Vec<_>>()
-                .join("\n\n")
-        ),
-        Some(prior) => format!(
-            "An earlier review of this change (at {reviewed}) asked for these fixes:\n\n{blockers}\n\n\
-             Judge only the fix, the diff above (`git diff {reviewed}..HEAD`). Check that each of \
-             those is settled and that the fix adds no problem. That review read the whole change \
-             and named every finding it had, so don't reopen the rest. It also noted these \
-             findings outside the change; repeat in your `follow_ups` the ones that still apply:\n\n{follow_ups}\n",
-            reviewed = prior.reviewed,
-            blockers = prior.blockers,
-            follow_ups = if prior.follow_ups.is_empty() {
-                "(none)".to_string()
-            } else {
-                prior
-                    .follow_ups
-                    .iter()
-                    .map(Finding::shown)
-                    .collect::<Vec<_>>()
-                    .join("\n\n")
-            }
-        ),
-    };
+    let checked = reviewing.checked;
+    let scope = scope(base, reviewing);
     // What every reviewer of a round shares comes first (issue, answers, diff), and the
     // role-specific text last, so a second reviewer on the same model reuses the cached prefix.
     format!(
@@ -88,22 +50,33 @@ pub(super) fn review_prompt(
          code you need. Judge it by the rules in CLAUDE.md as they are on the default branch: the CLAUDE.md in \
          your system prompt is the default branch's copy, not the branch's, so don't read it again.\n\n\
          Judge the change against its issue. Verdicts: `land` if it does what the issue asks and \
-         has no blocker; `changes` only for blockers, naming every blocker in the whole diff in \
-         `comments` (a later review reads only the fix); `escalate` with a question only when the issue's \
+         has no blocker; `changes` only for blockers, with every blocker in the whole diff as a \
+         `blocker` item in `follow_ups` (a later review reads only the fix), so at least one; \
+         `escalate` with a question only when the issue's \
          intent is unclear or the change would weaken a check (a person must decide). A blocker \
          is a bug in what the issue asks for, a security hole the change opens, a broken \
          CLAUDE.md rule, missing tests for the new behaviour, or a design rule the change \
          breaks: one of the project's design rules in CLAUDE.md, or, when it has none, one of \
-         the rules below. For a design blocker, `comments` names the rule, the place in the \
-         code and the change that settles it; a design opinion that names no rule is a `nit` \
-         or is left out. Too much structure breaks the rules as surely as too little: an \
+         the rules below. For a design blocker, the item names the design rule in `finding`, \
+         the place in the code in `where` and the change that settles it in `fix`; a design \
+         opinion that names no rule is a `nit` \
+         or is left out. `comments` is an optional overview, not where blockers go. Too much \
+         structure breaks the rules as surely as too little: an \
          interface nothing else implements, a layer that only passes calls on, an option \
          nobody asked for. Judge only the code the change adds or edits: code already there \
          that breaks a rule is `outside`, unless the change makes it worse (adds a case to a \
          function already too long, adds a caller to a leak).\n\n{departure}\
          The design rules when CLAUDE.md has none:\n{floor}\n\n\
-         Anything else goes in \
-         `follow_ups`, one finding each, starting with a short title line, at most five, each \
+         Your `follow_ups` are the fix plan the builder follows, one step per finding: the \
+         builder makes the change each step names and no other, so decide how each finding is \
+         fixed. Each item has `finding` (a short title line, then the problem), `where` (the \
+         repository-relative path, with a line or the function name when there is one), `fix` \
+         (the exact change: what to edit, in which function, and how, concrete enough that the \
+         builder doesn't choose between approaches; where you see more than one fix, pick one \
+         and say why) and `check` (how the builder and the re-review see it is done: a test to \
+         add or run, or the behaviour to observe); `fix` is optional only for `outside`. Besides \
+         the blockers, anything else goes in \
+         `follow_ups` too, at most five, each \
          marked with its `kind`: `bug` for a wrong result in the change, `risk` for a security \
          or data-loss risk or a missing test for behaviour that could break, `design` for a \
          real design improvement in the change that breaks no rule, `nit` for style, \
@@ -144,9 +117,80 @@ pub(super) fn review_prompt(
     )
 }
 
+/// What the review reads: a first review the whole change, and the interface around it; a later
+/// one only the fix for the plan an earlier review handed the builder, with where the builder
+/// said it left a step, so review rounds converge instead of starting over.
+fn scope(base: &str, reviewing: &Reviewing) -> String {
+    let full = format!(
+        "The change is the diff above (`git diff {base}...HEAD`). Read it cold against the \
+         issue. Read the public surface of each module it touches, and the callers of anything \
+         it makes public, not only the diff."
+    );
+    let shown = |findings: &[Finding]| {
+        findings
+            .iter()
+            .map(Finding::shown)
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    };
+    let Some(prior) = reviewing.prior else {
+        if reviewing.noted.is_empty() {
+            return full;
+        }
+        return format!(
+            "{full} An earlier review of it noted these findings outside the change; repeat in \
+             your `follow_ups` the ones that still apply:\n\n{}\n",
+            shown(reviewing.noted)
+        );
+    };
+    let deviated = if reviewing.deviated.is_empty() {
+        "The builder's final message said it left none of the steps.".to_string()
+    } else {
+        format!(
+            "The builder's final message said it left these steps, each with its reason:\n\n{}",
+            reviewing.deviated.join("\n")
+        )
+    };
+    format!(
+        "An earlier review of this change (at {reviewed}) handed the builder this fix \
+         plan:\n\n{blockers}\n\n{deviated}\n\n\
+         Judge only the fix, the diff above (`git diff {reviewed}..HEAD`). Check that each \
+         step was done as written, or, where the builder said with a `Deviated:` line that \
+         it left one, that its reason is sound and its change is the nearest one that meets \
+         the step's check; that each step's check holds; and that the fix adds no problem. \
+         That review read the whole change \
+         and named every finding it had, so don't reopen the rest. It also noted these \
+         findings outside the change; repeat in your `follow_ups` the ones that still apply:\n\n{follow_ups}\n",
+        reviewed = prior.reviewed,
+        blockers = prior.blockers,
+        follow_ups = if prior.follow_ups.is_empty() {
+            "(none)".to_string()
+        } else {
+            shown(&prior.follow_ups)
+        }
+    )
+}
+
+/// The kinds of finding in the change, each a step of the fix plan with its `fix` and `check`.
+const IN_THE_CHANGE: [&str; 5] = ["blocker", "bug", "risk", "design", "nit"];
+
 /// The schema a reviewer's answer is held to: its verdict, and its findings each marked with a
-/// kind [`Finding`] reads.
+/// kind [`Finding`] reads, and written as a step of the fix plan: every one names where, and
+/// one in the change also the fix and its check.
 pub(super) fn review_schema() -> Value {
+    let item = |kinds: &[&str], required: &[&str]| {
+        json!({
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": kinds},
+                "finding": {"type": "string"},
+                "where": {"type": "string"},
+                "fix": {"type": "string"},
+                "check": {"type": "string"}
+            },
+            "required": required
+        })
+    };
     json!({
         "type": "object",
         "properties": {
@@ -157,15 +201,10 @@ pub(super) fn review_schema() -> Value {
             "follow_ups": {
                 "type": "array",
                 "items": {
-                    "type": "object",
-                    "properties": {
-                        "kind": {
-                            "type": "string",
-                            "enum": ["bug", "risk", "design", "nit", "outside"]
-                        },
-                        "finding": {"type": "string"}
-                    },
-                    "required": ["kind", "finding"]
+                    "anyOf": [
+                        item(&IN_THE_CHANGE, &["kind", "finding", "where", "fix", "check"]),
+                        item(&["outside"], &["kind", "finding", "where", "check"])
+                    ]
                 }
             }
         },
@@ -204,6 +243,7 @@ mod tests {
             checked,
             prior,
             noted: &[],
+            deviated: &[],
         }
     }
 
@@ -220,7 +260,8 @@ mod tests {
         );
         assert!(
             prompt.contains(
-                "`comments` names the rule, the place in the code and the change that settles it"
+                "the item names the design rule in `finding`, the place in the code in `where` \
+                 and the change that settles it in `fix`"
             ),
             "{prompt}"
         );
@@ -292,12 +333,118 @@ mod tests {
     }
 
     #[test]
+    fn every_finding_is_a_plan_step_and_only_outside_may_leave_out_the_fix() {
+        let schema = review_schema();
+        let shapes = schema["properties"]["follow_ups"]["items"]["anyOf"]
+            .as_array()
+            .unwrap();
+        assert_eq!(shapes.len(), 2);
+        assert_eq!(
+            shapes[0]["required"],
+            json!(["kind", "finding", "where", "fix", "check"])
+        );
+        assert_eq!(
+            shapes[0]["properties"]["kind"]["enum"],
+            json!(["blocker", "bug", "risk", "design", "nit"])
+        );
+        assert_eq!(shapes[1]["properties"]["kind"]["enum"], json!(["outside"]));
+        assert_eq!(
+            shapes[1]["required"],
+            json!(["kind", "finding", "where", "check"])
+        );
+        let prompt = first_review();
+        for point in [
+            "Your `follow_ups` are the fix plan the builder follows, one step per finding",
+            "where you see more than one fix, pick one and say why",
+            "with every blocker in the whole diff as a `blocker` item in `follow_ups`",
+            "`comments` is an optional overview, not where blockers go.",
+            "listed in the public pull request, so never copy secrets",
+        ] {
+            assert!(prompt.contains(point), "{point}\n\n{prompt}");
+        }
+    }
+
+    #[test]
+    fn a_re_review_checks_each_step_and_each_deviation() {
+        let prior = Prior {
+            reviewed: "old456".into(),
+            blockers: "1. [blocker] a.rs:3: Wrong sum. Fix: Add y. Check: Test z".into(),
+            follow_ups: Vec::new(),
+        };
+        let deviated = ["Deviated: 1 — y lives in b.rs now".to_string()];
+        let reviewing = Reviewing {
+            checked: "c",
+            prior: Some(&prior),
+            noted: &[],
+            deviated: &deviated,
+        };
+        let prompt = review_prompt(&item(), "b", &reviewing, "D", &[], &[]);
+        assert!(prompt.contains(&prior.blockers), "{prompt}");
+        assert!(prompt.contains(&deviated[0]), "{prompt}");
+        assert!(prompt.contains("Check that each step was done as written"));
+        let none = review_prompt(&item(), "b", &judging("c", Some(&prior)), "D", &[], &[]);
+        assert!(none.contains("said it left none of the steps"), "{none}");
+    }
+
+    #[test]
+    fn two_reviewers_findings_are_one_numbered_plan_for_the_fix_and_the_re_review() {
+        use super::super::decide::{decide, Happened, Reviewed, RunState};
+        use super::super::{Review, ReviewVerdict};
+        let answer = |findings: Value| -> Review {
+            serde_json::from_value(json!({"verdict": "changes", "summary": "s",
+                "follow_ups": findings}))
+            .unwrap()
+        };
+        let first = answer(json!([
+            {"kind": "blocker", "finding": "Drops the last line", "where": "src/parse.rs:12",
+             "fix": "Keep the remainder in `split`.", "check": "A test parses `a\\nb`."},
+            {"kind": "outside", "finding": "Old bug", "where": "src/old.rs", "check": "None."}
+        ]));
+        let second = answer(json!([
+            {"kind": "blocker", "finding": "No test for the end", "where": "src/parse.rs:12",
+             "fix": "Add `parses_the_last_line`.", "check": "`cargo test parses` passes."}
+        ]));
+        assert_eq!(second.verdict, ReviewVerdict::Changes);
+        let mut state = RunState::new("base1", "main");
+        state.checked = "head1".into();
+        state.risky = true;
+        let (_, state) = decide(
+            state,
+            1,
+            Happened::Review(Reviewed::Verdicts(vec![first, second])),
+        );
+        let plan = "1. (reviewer 1) [blocker] src/parse.rs:12: Drops the last line. Fix: Keep \
+             the remainder in `split`. Check: A test parses `a\\nb`.\n\n\
+             2. (reviewer 2) [blocker] src/parse.rs:12: No test for the end. Fix: Add \
+             `parses_the_last_line`. Check: `cargo test parses` passes.\n\n\
+             Steps 1 and 2 name the same place (src/parse.rs:12): follow the one whose fix \
+             meets both checks, and if you drop the other, say so with a `Deviated:` line.";
+        // The fix round's feedback is the plan, with how to follow it.
+        assert!(state.feedback.contains(plan), "{}", state.feedback);
+        assert!(state.feedback.contains(
+            "If a step is wrong or can't be done as written, make the nearest change that meets \
+             its check, and end your final message with a line `Deviated: <step> — <reason>`"
+        ));
+        assert!(!state.feedback.contains("Old bug"), "{}", state.feedback);
+        // The re-review is handed the same plan.
+        let prior = state.prior.expect("a prior");
+        assert_eq!(prior.blockers, plan);
+        let prompt = review_prompt(&item(), "b", &judging("c", Some(&prior)), "D", &[], &[]);
+        assert!(prompt.contains(plan), "{prompt}");
+    }
+
+    #[test]
     fn every_kind_in_the_schema_reads_as_a_finding() {
         let schema = review_schema();
-        let kinds = &schema["properties"]["follow_ups"]["items"]["properties"]["kind"]["enum"];
-        let kinds = kinds.as_array().unwrap();
+        let shapes = schema["properties"]["follow_ups"]["items"]["anyOf"]
+            .as_array()
+            .unwrap();
+        let kinds: Vec<Value> = shapes
+            .iter()
+            .flat_map(|s| s["properties"]["kind"]["enum"].as_array().unwrap().clone())
+            .collect();
         assert!(kinds.contains(&json!("design")), "{kinds:?}");
-        for kind in kinds {
+        for kind in &kinds {
             let finding: Finding =
                 serde_json::from_value(json!({"kind": kind, "finding": "x"})).unwrap();
             assert_eq!(json!(finding.kind), *kind);

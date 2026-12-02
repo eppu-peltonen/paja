@@ -23,22 +23,36 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   kind of step escalates.
 - **Every finding in the change is fixed in it.** A reviewer judges the change against its item. It answers `changes`
   for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule,
-  missing tests for the new behaviour, or a design rule the change breaks) and lists every other finding beside its
-  verdict, marked `bug` (a wrong result in the change), `risk` (a security or data-loss risk, or a missing test for
-  behaviour that could break), `design` (a real design improvement in the change that breaks no rule), `nit` (style,
-  naming, comment wording, a small refactor) or `outside` (a real bug in code the change doesn't touch); anything
-  that is none of these is left out, and so is a nit not worth a round. Every finding except `outside` goes
-  back to the builder as the next round's feedback, even when the verdict is `ReviewVerdict::Land`; the change
-  lands when a round has nothing left to fix, CI is green and, for a high-risk change, both reviewers agree. A
-  re-review reads the fix and checks the earlier findings are settled (high risk: the whole change). Mestari files no
-  follow-up issue.
+  missing tests for the new behaviour, or a design rule the change breaks) and lists every finding beside its
+  verdict, marked `blocker`, `bug` (a wrong result in the change), `risk` (a security or data-loss risk, or a missing
+  test for behaviour that could break), `design` (a real design improvement in the change that breaks no rule), `nit`
+  (style, naming, comment wording, a small refactor) or `outside` (a real bug in code the change doesn't touch);
+  anything that is none of these is left out, and so is a nit not worth a round. `comments` is an optional overview.
+  Every finding except `outside` goes back to the builder as the next round's feedback, even when the verdict is
+  `ReviewVerdict::Land`; the change lands when a round has nothing left to fix, CI is green and, for a high-risk
+  change, both reviewers agree. A re-review reads the fix and checks the earlier findings are settled (high risk: the
+  whole change). Mestari files no follow-up issue.
+- **Reviews hand the fixer a plan.** The reviewer, which read the whole change, decides how each finding is fixed, so
+  the cheaper fix step carries it out rather than choosing. Each finding is one step of a fix plan: `finding` (a title
+  line and the problem), `where` (the path, with a line or function), `fix` (the exact change; where the reviewer sees
+  more than one, it picks one and says why) and `check` (a test to add or run, or behaviour to observe). The schema
+  requires `where`, `fix` and `check`, except `fix` on an `outside` finding, and a `changes` verdict names at least
+  one `blocker`. Mestari renders the steps as one numbered plan (`1. [blocker] path:line: problem. Fix: … Check: …`);
+  with two reviewers each step is marked with its reviewer, and two steps at the same place are both shown, the
+  builder following the one whose fix meets both checks. The builder follows the plan step by step and makes no other
+  change; a step that is wrong or can't be done as written gets the nearest change that meets its check and a
+  `Deviated: <step> — <reason>` line at the end of the builder's final message. The re-review gets the same plan
+  (`Prior.blockers`) and those `Deviated:` lines, and checks each step was done as written, or that its deviation is
+  sound, and that each check holds. A `changes` verdict with no `blocker` item, as reviews before plans were, is one
+  step made from its `comments` (or its summary). Findings keep `where`, `fix` and `check` in the log, left out when
+  empty, so older logs still read and resume; the pull request's list of findings shows each with its place and fix.
 - **A broken design rule is a blocker.** The rules are the project's design rules in `CLAUDE.md`, or, when it has
   none, a floor the review prompt carries: one owner per decision; code that decides doesn't start processes or touch
   files, network or clock; outside data is parsed once where it enters; a new case is not appended to a unit already
   too long; no check is switched off to pass; an abstraction with one implementation that hides nothing is not added.
   Too much structure breaks them as surely as too little (an interface nothing else implements, a layer that only
-  passes calls on, an option nobody asked for). A design blocker's `comments` name the rule, the place in the code
-  and the change that settles it, so the next round has one thing to fix and review converges; a design opinion that
+  passes calls on, an option nobody asked for). A design blocker names the rule in its `finding`, the place in the
+  code in `where` and the change that settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that
   names no rule is a `nit` or left out. The reviewer judges only the code the change adds or edits: code already there
   that breaks a rule is `outside`, unless the change makes it worse. A first, full review reads the public surface of
   each module the change touches and the callers of anything it makes public; a re-review still reads only the fix.

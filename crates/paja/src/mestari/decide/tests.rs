@@ -22,10 +22,7 @@ fn review(verdict: ReviewVerdict, findings: &[(FindingKind, &str)]) -> Review {
         question: "Which way?".into(),
         follow_ups: findings
             .iter()
-            .map(|(kind, text)| Finding {
-                kind: *kind,
-                text: text.to_string(),
-            })
+            .map(|(kind, text)| Finding::new(*kind, *text))
             .collect(),
     }
 }

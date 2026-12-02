@@ -2661,6 +2661,7 @@ impl Factory {
                  git add $file\n\
                  if [ -f {d}/build-extra.sh ]; then sh {d}/build-extra.sh; rm {d}/build-extra.sh; if [ -f {d}/build-next.sh ]; then mv {d}/build-next.sh {d}/build-extra.sh; fi; fi\n\
                  git -c user.name=t -c user.email=t@example.com commit -qm built >/dev/null\n\
+                 case \"$*\" in *\"another round\"*) if [ -f {d}/fix-answer.json ]; then cat {d}/fix-answer.json; exit 0; fi ;; esac\n\
                  if [ -f {d}/stream.jsonl ]; then cat {d}/stream.jsonl; exit 0; fi\n\
                  if [ -f {d}/window-warning ]; then echo \"{{\\\"is_error\\\": false, \\\"result\\\": \\\"done\\\", \\\"session_id\\\": \\\"s-1\\\", \\\"total_cost_usd\\\": 0.25, \\\"rate_limit_info\\\": {{\\\"status\\\": \\\"allowed_warning\\\", \\\"utilization\\\": 0.93, \\\"resetsAt\\\": $(cat {d}/reset-at)}}}}\"; exit 0; fi\n\
                  if [ -f {d}/no-session ]; then echo '{{\"is_error\": false, \"result\": \"done\"}}'; exit 0; fi\n\
@@ -5748,13 +5749,53 @@ fn a_re_review_after_changes_checks_the_findings_in_the_change_as_fixes() {
         .split_once("findings outside the change")
         .unwrap_or_else(|| panic!("{rereview}"));
     let asked = asked
-        .rsplit_once("asked for these fixes")
+        .rsplit_once("handed the builder this fix plan")
         .map_or("", |(_, a)| a);
     assert!(asked.contains("Tidy the helper"), "{rereview}");
     assert!(!asked.contains("The parser drops a line"), "{rereview}");
     let outside = outside.split("Judge").next().unwrap_or(outside);
     assert!(outside.contains("The parser drops a line"), "{rereview}");
     assert!(!outside.contains("Tidy the helper"), "{rereview}");
+}
+
+#[test]
+fn a_blocker_reaches_the_fixer_as_a_plan_step_and_its_deviation_reaches_the_re_review() {
+    let f = Factory::new("true\n", "changes");
+    f.reviewer_finds(
+        serde_json::json!([{
+            "kind": "blocker",
+            "finding": "The parser drops the last line",
+            "where": "src/parse.rs:12",
+            "fix": "Keep the remainder in split",
+            "check": "A test parses two lines"
+        }]),
+        true,
+    );
+    std::fs::write(f.tmp.path().join("then-land"), "").unwrap();
+    let deviated = "Deviated: 1 — split moved to lex.rs, so the remainder is kept there";
+    std::fs::write(
+        f.tmp.path().join("fix-answer.json"),
+        serde_json::json!({"is_error": false, "result": format!("Fixed.\n{deviated}")}).to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let calls = f.claude_calls();
+    let (reviews, builds): (Vec<&String>, Vec<&String>) =
+        calls.iter().partition(|c| c.contains("--json-schema"));
+    assert_eq!(builds.len(), 2, "{calls:?}");
+    let step = "1. [blocker] src/parse.rs:12: The parser drops the last line. Fix: Keep the \
+                remainder in split. Check: A test parses two lines";
+    assert!(builds[1].contains(step), "{}", builds[1]);
+    assert!(
+        builds[1].contains("Follow this fix plan step by step and make no other change"),
+        "{}",
+        builds[1]
+    );
+    let rereview = reviews.get(1).unwrap_or_else(|| panic!("{calls:#?}"));
+    assert!(rereview.contains(step), "{rereview}");
+    assert!(rereview.contains(deviated), "{rereview}");
 }
 
 #[test]
@@ -5779,7 +5820,7 @@ fn a_fix_round_hands_the_builder_the_findings() {
     assert_eq!(builds.len(), 2, "{calls:?}");
     assert!(!builds[0].contains("Rename the variable"), "{}", builds[0]);
     assert!(
-        builds[1].contains("also noted these findings")
+        builds[1].contains("Follow this fix plan")
             && builds[1].contains("Rename the variable")
             && builds[1].contains("Tidy the helper"),
         "{}",
@@ -12049,7 +12090,10 @@ fn a_second_review_judges_only_the_fix() {
     assert!(first.contains("...HEAD`"), "{args}");
     assert!(first.contains("+++ b/feature.txt"), "{args}");
     let rereview = reviews.get(1).copied().unwrap_or_default();
-    assert!(rereview.contains("asked for these fixes"), "{args}");
+    assert!(
+        rereview.contains("handed the builder this fix plan"),
+        "{args}"
+    );
     assert!(rereview.contains("add more"), "{args}");
     assert!(
         rereview.contains("Judge only the fix, the diff above (`git diff "),

@@ -7,7 +7,7 @@
 //! turn to land moved to, the builder's session); every choice of what follows is made here.
 
 use super::builder::{end_with_shape, names_a_design_rule};
-use super::follow_ups::to_fix;
+use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, FOLLOW_THE_PLAN};
 use super::{Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
 mod state;
@@ -297,21 +297,18 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
     let verdicts: Vec<ReviewVerdict> = reviews.iter().map(|r| r.verdict.clone()).collect();
     let all_land = verdicts.iter().all(ReviewVerdict::lands);
     // Every finding in the change is fixed in it: a clean `land` with some still open goes
-    // back to the builder, until the last round, which lands with them listed.
-    let fixes: Vec<String> = to_fix(&state.follow_ups)
-        .iter()
-        .map(|f| f.shown())
-        .collect();
-    if all_land && !fixes.is_empty() && round < MAX_ROUNDS {
-        let list = fixes.join("\n\n");
+    // back to the builder as a fix plan, until the last round, which lands with them listed.
+    let steps = plan_steps(reviews);
+    if all_land && !steps.is_empty() && round < MAX_ROUNDS {
+        let plan = plan_of(&steps);
         state.tell("review left findings; sending them back to the builder");
         state.feedback = format!(
-            "The reviewers would land this once these findings are fixed. Fix each one, or \
-             leave one only when it is plainly wrong, and commit:\n\n{list}"
+            "The reviewers would land this once these findings are fixed. {FOLLOW_THE_PLAN} \
+             Commit the fix.\n\n{plan}"
         );
         state.prior = Some(Prior {
             reviewed: state.checked.clone(),
-            blockers: list,
+            blockers: plan,
             follow_ups: outside(&state.follow_ups),
         });
         return back(round, RoundVerdict::Reviewed(verdicts), summaries(reviews));
@@ -350,55 +347,71 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
             end,
         });
     }
-    changes_asked(state, round, reviews)
+    changes_asked(state, round, reviews, &steps)
 }
 
-/// A reviewer asked for changes: its blockers, and every other finding in the change, go back
-/// to the builder, and the next review narrows itself to them.
-fn changes_asked(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
-    // A `changes` verdict without comments still names something: its summary.
-    let blockers = reviews
-        .iter()
-        .filter(|r| r.verdict.wants_changes())
-        .map(|r| {
-            if r.comments.trim().is_empty() {
-                r.summary.as_str()
-            } else {
-                r.comments.as_str()
+/// The fix plan's findings, each with its reviewer when there are two, in the reviewers' order:
+/// every finding in the change, and for a `changes` verdict that marked no `blocker` (a
+/// reviewer that named its blockers in `comments`, as before findings were plan steps) one
+/// blocker made from its comments, or its summary when it wrote none. A finding both reviewers
+/// wrote is one step.
+fn plan_steps(reviews: &[Review]) -> Vec<(Option<usize>, Finding)> {
+    let two = reviews.len() > 1;
+    let mut steps: Vec<(Option<usize>, Finding)> = Vec::new();
+    for (i, review) in reviews.iter().enumerate() {
+        let reviewer = two.then_some(i + 1);
+        let marked = review
+            .follow_ups
+            .iter()
+            .any(|f| f.kind == FindingKind::Blocker);
+        if review.verdict.wants_changes() && !marked {
+            let text = match review.comments.trim() {
+                "" => review.summary.trim(),
+                comments => comments,
+            };
+            if !text.is_empty() {
+                steps.push((reviewer, Finding::new(FindingKind::Blocker, text)));
             }
-        })
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    state.feedback = format!("A reviewer asked for changes:\n\n{blockers}");
-    // Every other finding in the change is fixed in it too. A nit that needs more than a
-    // rename or a comment may be left.
-    let others: Vec<String> = to_fix(&state.follow_ups)
-        .iter()
-        .map(|f| f.shown())
-        .collect();
-    if !others.is_empty() {
-        state.feedback.push_str(&format!(
-            "\n\nThe reviewers also noted these findings. Fix each one; a nit that needs \
-             more than a rename or a comment may be left:\n\n{}",
-            others.join("\n\n")
-        ));
+        }
+        for finding in to_fix(&review.follow_ups) {
+            if !finding.text.trim().is_empty() && !steps.iter().any(|(_, s)| s == finding) {
+                steps.push((reviewer, finding.clone()));
+            }
+        }
     }
-    end_with_shape(&mut state.feedback, names_a_design_rule(&blockers));
-    // Without named blockers there is nothing to narrow the next review to. The other
-    // findings in the change join the fixes it checks; only those outside it are kept or
-    // dropped.
+    steps
+}
+
+/// The numbered fix plan of `steps` ([`plan`]).
+fn plan_of(steps: &[(Option<usize>, Finding)]) -> String {
+    let steps: Vec<Step> = steps
+        .iter()
+        .map(|(reviewer, finding)| Step {
+            finding,
+            reviewer: *reviewer,
+        })
+        .collect();
+    plan(&steps)
+}
+
+/// A reviewer asked for changes: the fix plan of its blockers and every other finding in the
+/// change goes back to the builder, and the next review narrows itself to it.
+fn changes_asked(
+    state: &mut RunState,
+    round: u32,
+    reviews: &[Review],
+    steps: &[(Option<usize>, Finding)],
+) -> Then {
+    let plan = plan_of(steps);
+    state.feedback = format!("A reviewer asked for changes. {FOLLOW_THE_PLAN}\n\n{plan}");
+    end_with_shape(&mut state.feedback, names_a_design_rule(&plan));
+    // Without a plan there is nothing to narrow the next review to. Only the findings outside
+    // the change are left for it to keep or drop.
     let follow_ups = outside(&state.follow_ups);
-    state.prior = (!blockers.is_empty()).then(|| {
-        let mut asked = blockers;
-        if !others.is_empty() {
-            asked.push_str(&format!("\n\n{}", others.join("\n\n")));
-        }
-        Prior {
-            reviewed: state.checked.clone(),
-            blockers: asked,
-            follow_ups,
-        }
+    state.prior = (!plan.is_empty()).then(|| Prior {
+        reviewed: state.checked.clone(),
+        blockers: plan,
+        follow_ups,
     });
     let verdict = RoundVerdict::Reviewed(reviews.iter().map(|r| r.verdict.clone()).collect());
     back(round, verdict, summaries(reviews))

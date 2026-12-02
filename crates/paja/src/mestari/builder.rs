@@ -98,6 +98,16 @@ pub(super) fn question_in(text: &str) -> Option<String> {
     (!question.is_empty()).then(|| question.to_string())
 }
 
+/// The lines of the builder's final message `text` that say it left a step of the fix plan:
+/// each starts with `Deviated:` (`Deviated: <step> — <reason>`), as the fix plan asks.
+pub(super) fn deviations(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("Deviated:"))
+        .map(str::to_string)
+        .collect()
+}
+
 /// The builder's own account of its session: its final message `text`, and the question it
 /// asked when it asked one, each under a heading. None when the session said nothing.
 pub(super) fn account_of(text: &str) -> Option<String> {
@@ -243,6 +253,20 @@ mod tests {
         assert!(!prompt.contains("structure rules"), "{prompt}");
         assert!(prompt.contains("Switching a lint off is never the fix."));
         assert!(prompt.contains("make room first"), "{prompt}");
+    }
+
+    #[test]
+    fn a_left_step_of_the_plan_is_read_from_the_final_message() {
+        let text = "Fixed steps 1 and 3.\n  Deviated: 2 — the function moved to lex.rs\n\
+                    Not Deviated: here\nDeviated: 3 — kept the test name";
+        assert_eq!(
+            deviations(text),
+            [
+                "Deviated: 2 — the function moved to lex.rs",
+                "Deviated: 3 — kept the test name"
+            ]
+        );
+        assert!(deviations("All steps done.").is_empty());
     }
 
     #[test]

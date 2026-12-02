@@ -29,6 +29,9 @@ pub(in crate::mestari) struct RunState {
     /// running totals come off the next step's. Not kept across runs: an earlier run's session
     /// comes from the event log instead (`carried`).
     pub(in crate::mestari) builder: Option<StepUsage>,
+    /// The `Deviated:` lines of the builder's last final message in this run: where it left a
+    /// step of the fix plan, and why, for the re-review to judge.
+    pub(in crate::mestari) deviated: Vec<String>,
     /// How often each kind of step hit its turn limit in this run: a second hit escalates.
     pub(in crate::mestari) builder_limits: u32,
     pub(in crate::mestari) review_limits: u32,
@@ -59,6 +62,7 @@ impl RunState {
             approved: None,
             carried: None,
             builder: None,
+            deviated: Vec::new(),
             builder_limits: 0,
             review_limits: 0,
             ci_red: false,
@@ -106,7 +110,8 @@ impl RunState {
 pub(in crate::mestari) struct Prior {
     /// The commit those reviewers judged.
     pub(in crate::mestari) reviewed: String,
-    /// The blockers they named.
+    /// The fix plan they handed the builder, one numbered step per finding in the change (or,
+    /// in a log written before plans, the blockers they named); after a red CI, its failure.
     pub(in crate::mestari) blockers: String,
     /// Their findings outside the change, for the next reviewer to keep or drop. Findings in
     /// the change are among the fixes asked for (`blockers`), which the next review checks.
