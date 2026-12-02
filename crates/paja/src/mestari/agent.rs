@@ -58,17 +58,12 @@ pub(super) fn start_sandbox(home: &Home, repo: &Path, base: &str) -> Result<Arc<
     let envs = home.envs_dir();
     std::fs::create_dir_all(&envs).with_context(|| format!("creating {}", envs.display()))?;
     // The worktrees keep their git data in the repository's own `.git`, which commits need.
-    let common = git(
-        repo,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let common = git(repo, &args)?;
     let setup = read_from_base(repo, base, crate::sandbox::SETUP_FILE)?;
-    crate::sandbox::start(
-        &choice,
-        &sandbox_mounts(envs, PathBuf::from(common)),
-        setup.as_deref(),
-        &super::checks::builder_programs(repo, base)?,
-    )
+    let mounts = sandbox_mounts(envs, PathBuf::from(common));
+    let programs = super::checks::builder_programs(repo, base)?;
+    crate::sandbox::start(&choice, &mounts, setup.as_deref(), &programs)
 }
 
 /// The folders the sandbox mounts: the home's environments and the repository's git data. Git
