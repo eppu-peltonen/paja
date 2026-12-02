@@ -681,7 +681,7 @@ impl Pool<'_> {
                 .or_insert(json!(worker.number));
         }
         if self.opts.json {
-            let report = crate::compat::with_old_keys(report);
+            let report = crate::events::compat::with_old_keys(report);
             crate::platform::print_line(format_args!("{report}"));
         } else {
             crate::platform::print_line(describe_report(n, worker.number, &report));

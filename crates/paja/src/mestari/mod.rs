@@ -41,16 +41,16 @@ mod spec;
 mod survey;
 mod triage;
 mod usage;
-mod verdict;
 
 pub use arbiter::{discuss, Discussion};
-pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks};
+pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, Survey, SurveyFinding, EV_SURVEYED};
 pub use triage::{
     triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
 };
 
+pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 use agent::*;
 use arbiter::*;
 use builder::*;
@@ -59,14 +59,13 @@ use land::*;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
 use usage::*;
-pub use verdict::{ReviewVerdict, RoundVerdict, RulingVerdict};
 
-pub(crate) use follow_ups::{body_file, redact_for_comment, QUOTED_CHARS};
+use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
 use progress::*;
 pub use progress::{format_utc, progress};
 pub use usage::{
-    check_usage, cleared_at as usage_cleared_at, live_spend, shares_on, LiveSpend, ModelUsage,
-    StepUsage, UsageCheck, WindowHold, WindowShares, EV_USAGE_CHECKED, EV_USAGE_LIVE,
+    check_usage, cleared_at as usage_cleared_at, live_spend, shares_on, LiveSpend, UsageCheck,
+    WindowHold, WindowShares, EV_USAGE_CHECKED, EV_USAGE_LIVE,
 };
 
 /// Most build rounds before a run escalates instead of trying again.
@@ -89,69 +88,16 @@ const FALLBACK_BRANCH: &str = "main";
 const SQUASH: &str = "--squash";
 const REBASE: &str = "--rebase";
 const MERGE: &str = "--merge";
-/// The roles `.paja/models` may name, besides `fallback`.
-pub const ROLES: [&str; 11] = [
-    "build",
-    "fix",
-    "review",
-    "re-review",
-    "review-2",
-    "triage",
-    "plan",
-    "init",
-    "arbiter",
-    "spec",
-    "survey",
-];
-/// The effort levels Claude Code takes.
-pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-pub const EV_STARTED: &str = "run.started";
-pub const EV_ROUND: &str = "run.round";
-/// A step of a round starts: `{repo, number, round, role, model, reviewer, pr}`. The role is a
-/// `.paja/models` role for an agent step, `checks` for Vasara's checks, or `ci` (waiting for
-/// CI) or `land` (no CI) once the pull request `pr` is open. What a finished step spent is
-/// still in `run.round`. A review step also has `reviewers`, how many reviewers the round has.
-pub const EV_STEP: &str = "run.step";
-/// A reviewer's [`ReviewVerdict`] is in: `{repo, number, round, reviewer, verdict}`.
-pub const EV_REVIEWED: &str = "run.reviewed";
-/// A builder session is about to start: its session id, recorded before it runs, so a run
-/// that is killed mid-session can resume it.
-pub const EV_STEP_STARTED: &str = "run.step_started";
-/// Vasara's checks passed on a commit: `{repo, number, round, commit, base, checks_passed,
-/// structure: {over, inherited}}` (`structure` on new events only).
-pub const EV_CHECKED: &str = "run.checked";
-/// A builder session's work was thrown away (the hook never ran), so it is never resumed.
-pub const EV_STEP_DISCARDED: &str = "run.step_discarded";
-pub const EV_LANDED: &str = "run.landed";
-/// Mestari pushed an item's branch to land it: `{repo, number, commit}`. A later landing of the
-/// item may push over that commit (see `land::choose_lease`).
-pub const EV_PUSHED: &str = "run.pushed";
-/// The files a round's change touches against the default branch, once its checks passed:
-/// `{repo, number, round, paths}`.
-pub const EV_CHANGED: &str = "run.changed";
-pub const EV_ESCALATED: &str = "run.escalated";
-/// The arbiter agent looked at an escalation before it reached the person: `{repo, number,
-/// round, verdict, model}`, its [`RulingVerdict`], with the `answer` or the `question`, and
-/// `overruled` when Mestari overruled a [`RulingVerdict::Answer`].
-pub const EV_ARBITRATED: &str = "run.arbitrated";
-/// A review finding the change landed without (`not filed: ...`). No issue is filed for it; older
-/// logs hold ones that were.
-pub const EV_FOLLOW_UP: &str = "run.follow_up";
-/// An agent step's own final account, published in the run record unless `.paja/open` on the
-/// default branch says `sessions = off`: `{repo, number, round, role, reviewer, text, cut}`,
-/// (older logs hold `transcript: "not published"` with `sessions = full`). The role is `plan` (round 0: the
-/// paths the planning agent chose and why), `build` or `fix` (the session's closing result, and
-/// its question when it asked one), `review`, `re-review` or `review-2` (the whole review, with
-/// `reviewer` as in `run.reviewed`) or `arbiter` (its reasoning, and its answer or question).
-/// `text` went through [`redact_for_comment`] and was cut at [`QUOTED_CHARS`] when `cut`.
-pub const EV_ACCOUNT: &str = "run.account";
-/// Whether an agent step's transcript was published to `paja-records`, recorded when the step
-/// ends and only with `sessions = full`: `{repo, number, round, role, reviewer, published}`, plus
-/// `path` and `commit` when it was, or `reason` when it was not.
-pub const EV_TRANSCRIPT: &str = "run.transcript";
 /// The tamper lock lives in Ahjo, next to the git every command runs.
 pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
+use crate::run::WindowUse;
+use crate::run::{
+    ModelUsage, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED, EV_ESCALATED,
+    EV_FOLLOW_UP, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
+    EV_STEP_DISCARDED, EV_STEP_STARTED, EV_TRANSCRIPT,
+};
+use crate::settings::{plain_word, RoleModel, EFFORTS, ROLES};
 
 /// One pass of `paja run`: how it ended, and whether it started a sandbox.
 #[derive(Debug, Clone)]
@@ -456,13 +402,6 @@ fn unknown_role(at: &str, role: &str) {
     ));
 }
 
-/// The model, and optionally the effort, one role runs on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoleModel {
-    pub model: String,
-    pub effort: Option<String>,
-}
-
 /// `.paja/models` as it is on the default branch: one line per role, `role model [effort]`, plus an optional
 /// `fallback model` line. A role with no line runs on the account's default model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -482,16 +421,6 @@ pub struct Models {
     /// The roles whose model the person chose in Paja's settings for this repository
     /// ([`Models::with_choices`]), which win over the file's line.
     pub chosen_in_settings: Vec<String>,
-}
-
-/// Whether `word` is a plain model or effort name: letters, digits, `.`, `-`, `_`, `[`, `]`,
-/// and no leading `-`, which would reach `claude` as a flag of its own.
-pub fn plain_word(word: &str) -> bool {
-    !word.is_empty()
-        && !word.starts_with('-')
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']'))
 }
 
 /// `.paja/models` as the default branch's commit `base` has it, with the models the person
@@ -1357,7 +1286,7 @@ struct RepoSettings {
 
 impl RepoSettings {
     fn read(repo: &Path) -> Result<Self> {
-        let gh = crate::forge::gh_program();
+        let gh = crate::gh::program();
         let out = run_gh(
             repo,
             &[
@@ -1773,8 +1702,8 @@ fn out_of_rounds(ctx: &ItemRun, state: &RunState) -> Result<RunReport> {
     let (home, repo) = (ctx.home, ctx.repo);
     // A CI log can hold anything the build printed, and the question goes to a public issue.
     let (reason, feedback) = if state.ci_red {
-        let quoted = follow_ups::QUOTED_CHARS;
-        let redacted = follow_ups::redact_for_comment(&state.feedback, repo, home.root(), quoted);
+        let quoted = QUOTED_CHARS;
+        let redacted = redact_for_comment(&state.feedback, repo, home.root(), quoted);
         ("CI still failed", redacted)
     } else {
         ("the change still isn't ready", state.feedback.clone())
@@ -4196,7 +4125,7 @@ fn unmerged(dir: &Path) -> Result<Vec<String>> {
 }
 
 fn run_gh(repo: &Path, args: &[&str]) -> Result<String> {
-    let gh = crate::forge::gh_program();
+    let gh = crate::gh::program();
     let output = crate::platform::own_process_group(
         crate::platform::command(&gh).env("GH_PROMPT_DISABLED", "1"),
     )

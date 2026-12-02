@@ -138,14 +138,9 @@ rule again.
 - **`run_item` and its phases in `mestari/mod.rs`** (rule 3): each phase of a round decides how the round goes on
   while it starts the processes itself.
 - **`use super::*` in `mestari/`** (rule 2): the submodules of `mestari/` import their parent's insides wholesale.
-- **The `jono` and `mestari` cycle** (rule 3): `jono.rs` uses `mestari`'s event kinds, step usage, live view and
-  comment helpers, and `mestari` uses `jono`'s work items.
-- **The `home` and `events` cycle** (rule 3): `home.rs` uses `events::EventLog` and `events.rs` uses `home::HomeLock`.
-- **The `ahjo` and `forge` cycle** (rule 3): `forge.rs` takes Ahjo's `Untampered` proof, and `ahjo::github_default_branch`
-  runs `gh` through `forge::gh_within`. Fixed by a `Forge::default_branch` method that Ahjo's lookup asks through.
 - **Event payloads read by raw key** (rule 4): modules across the core read `e.data["..."]` instead of a typed payload
   owned by the module that writes the event.
-- **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`mestari/verdict.rs`) type
+- **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`run/verdict.rs`) type
   the reviewer's, the arbiter's and a round's verdicts; `live.rs` and `record.rs` still hold a round's verdict as
   the string they show, and `triage.rs` keeps its own.
 - **`git`, `gh` and `claude` started from policy code** (rule 3): the code that decides rounds, landing and escalation

@@ -3,13 +3,13 @@
 //! the only code that knows `gh`'s arguments, its JSON, its error texts and `PAJA_GH`. Jono's
 //! tests put an in-memory forge in its place.
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
 use crate::ahjo::Untampered;
+use crate::comment::body_file;
 use crate::home::Home;
 
 /// What Jono asks of the forge that holds its repository's issues.
@@ -141,30 +141,6 @@ pub struct GhForge<'a> {
     limit: Option<Duration>,
 }
 
-/// Write `body` to a new file of its own in the factory home's `tmp`, out of the way of its
-/// state, for a `gh ... --body-file`: a long body would not fit a Windows command line. The name
-/// is unique to this call (the process id and a counter), and the file is created new, so two
-/// posts at once, in one process or two, never share one. The caller removes it.
-pub(crate) fn body_file(home: &Home, stem: &str, body: &str) -> Result<PathBuf> {
-    use std::io::Write as _;
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = home.root().join("tmp");
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = dir.join(format!("{stem}-{}-{n}.md", std::process::id()));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .with_context(|| format!("creating {}", path.display()))?;
-    if let Err(err) = file.write_all(body.as_bytes()) {
-        drop(file);
-        let _ = std::fs::remove_file(&path);
-        return Err(err).with_context(|| format!("writing {}", path.display()));
-    }
-    Ok(path)
-}
-
 /// A body longer than this, or with a line break, goes to `gh` in a file: a long one would not
 /// fit a Windows command line.
 const INLINE_BODY_CHARS: usize = 1000;
@@ -221,7 +197,7 @@ impl Forge for GhForge<'_> {
                 format!(
                     "`{} repo view` did not name the repository of {}; check `gh auth status` \
                      and that this checkout has a GitHub remote",
-                    gh_program(),
+                    crate::gh::program(),
                     self.ok.path().display()
                 )
             })
@@ -243,7 +219,7 @@ impl Forge for GhForge<'_> {
         serde_json::from_str(&out).with_context(|| {
             format!(
                 "`{} issue list` printed something that is not a list of issues",
-                gh_program()
+                crate::gh::program()
             )
         })
     }
@@ -260,7 +236,7 @@ impl Forge for GhForge<'_> {
             format!(
                 "`{} issue view {number}` printed something that is not an issue's labels and \
                  comments; check `gh auth status`",
-                gh_program()
+                crate::gh::program()
             )
         })
     }
@@ -277,13 +253,13 @@ impl Forge for GhForge<'_> {
             format!(
                 "`{} issue view {number}` printed something that is not an issue; check `gh \
                  auth status` and the issue number",
-                gh_program()
+                crate::gh::program()
             )
         })?;
         if issue.number != number {
             bail!(
                 "`{} issue view {number}` printed issue #{}; check the issue number",
-                gh_program(),
+                crate::gh::program(),
                 issue.number
             );
         }
@@ -292,7 +268,11 @@ impl Forge for GhForge<'_> {
 
     fn state(&self, number: u64) -> Result<IssueState> {
         let path = format!("repos/{{owner}}/{{repo}}/issues/{number}");
-        let output = gh_output_within(self.ok, &["api", &path, "--jq", ".state"], self.limit)?;
+        let output = crate::gh::output_within(
+            self.ok.path(),
+            &["api", &path, "--jq", ".state"],
+            self.limit,
+        )?;
         let state = String::from_utf8_lossy(&output.stdout)
             .trim()
             .to_ascii_lowercase();
@@ -375,65 +355,15 @@ fn label_missing(err: &anyhow::Error, label: &str) -> bool {
     text.lines().any(|line| line.contains(&quoted))
 }
 
-/// `gh args` in the checkout the tamper lock allowed (`ok`): taking the proof means no command
-/// can run it without the check. With a `limit`, gh is stopped once it has run that long, and
-/// that is an error.
-fn gh_output_within(
-    ok: &Untampered,
-    args: &[&str],
-    limit: Option<Duration>,
-) -> Result<std::process::Output> {
-    let gh = gh_program();
-    let mut cmd = crate::platform::command(&gh);
-    crate::platform::own_process_group(cmd.env("GH_PROMPT_DISABLED", "1"))
-        .current_dir(ok.path())
-        .args(args);
-    match limit {
-        None => cmd.output().with_context(|| {
-            format!("running `{gh}` (install the GitHub CLI and run `gh auth login`)")
-        }),
-        Some(limit) => crate::platform::output_within(&mut cmd, limit).with_context(|| {
-            format!(
-                "running `{gh} {}` (if it didn't start, install the GitHub CLI and run `gh \
-                     auth login`)",
-                args.join(" ")
-            )
-        }),
-    }
-}
-
-/// `gh args` in the checkout: its output, trimmed, or an error with what it printed.
+/// `gh args` in the checkout: its output, trimmed, or an error with what it printed. Taking the
+/// tamper lock's proof (`ok`) means no command can run it without the check.
 pub(crate) fn gh(ok: &Untampered, args: &[&str]) -> Result<String> {
     gh_within(ok, args, None)
 }
 
 /// [`gh`], stopped once it has run for `limit`.
 pub(crate) fn gh_within(ok: &Untampered, args: &[&str], limit: Option<Duration>) -> Result<String> {
-    let repo = ok.path();
-    if !repo.is_dir() {
-        bail!(
-            "{} is not a directory; pass --repo with a path inside the checkout",
-            repo.display()
-        );
-    }
-    let gh = gh_program();
-    let output = gh_output_within(ok, args, limit)?;
-    if !output.status.success() {
-        bail!(
-            "`{gh} {} {}` failed in {}: {}; check `gh auth status` and that this checkout has a \
-             GitHub remote",
-            args[0],
-            args[1],
-            repo.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// `gh`, or the program named by `PAJA_GH` (tests point it at a fake).
-pub(crate) fn gh_program() -> String {
-    std::env::var("PAJA_GH").unwrap_or_else(|_| "gh".to_string())
+    crate::gh::run_within(ok.path(), args, limit)
 }
 
 #[cfg(test)]

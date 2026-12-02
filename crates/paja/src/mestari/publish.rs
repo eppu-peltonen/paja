@@ -14,8 +14,8 @@ use std::sync::OnceLock;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use super::follow_ups::GITHUB_COMMENT_CHARS;
 use super::{body_file, progress, record, redact_for_comment, run_gh, OpenFile, OPEN_FILE};
+use crate::comment::GITHUB_COMMENT_CHARS;
 use crate::home::Home;
 use crate::jono::{self, WorkItem};
 

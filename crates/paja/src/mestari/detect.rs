@@ -5,6 +5,9 @@
 
 use super::*;
 
+/// The branch `paja init`'s pull request comes from, which the init agent's environment is on.
+pub const INIT_BRANCH: &str = "paja/init";
+
 /// Run the init agent in `work`, a checkout of `base` (the default branch's tip) that Paja made
 /// for it, and return its `structured_output`. `repo` is the repository's top level; `branch` the
 /// default branch's name, for messages about `.paja/models`.
@@ -28,7 +31,7 @@ pub fn init_agent(
         name: "init".to_string(),
         repo: repo.to_path_buf(),
         path: work.to_path_buf(),
-        branch: crate::init::BRANCH.to_string(),
+        branch: INIT_BRANCH.to_string(),
         base_commit: base.to_string(),
         port_base: 0,
         port_count: 0,

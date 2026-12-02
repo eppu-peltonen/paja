@@ -4,16 +4,81 @@
 //! Current state (which environments exist, and later the queue and the inbox) is derived by
 //! replaying the log.
 
-use std::fs::{self, OpenOptions};
-use std::io::{Seek, SeekFrom, Write};
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+pub mod compat;
 
-use anyhow::{Context, Result};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::home::HomeLock;
+/// The home lock, held while writing; released when this is dropped or the process exits.
+/// [`EventLog::append`] takes one, and only `Home::lock` makes one (through this type's
+/// crate-private `take`, which `.paja/structure` lets only `home.rs` call), so the compiler
+/// keeps every write under the home's own lock. Outside the core, a lock can't be built:
+///
+/// ```compile_fail
+/// fn forge(file: std::fs::File) -> paja::events::HomeLock {
+///     paja::events::HomeLock { _file: file }
+/// }
+/// ```
+///
+/// nor taken on a file of the caller's choosing:
+///
+/// ```compile_fail
+/// use paja::events::HomeLock as Lock;
+/// let lock = Lock::take(std::path::Path::new("lock"), std::time::Duration::ZERO);
+/// ```
+#[derive(Debug)]
+pub struct HomeLock {
+    _file: File,
+}
+
+impl HomeLock {
+    /// Take the OS file lock at `path` (the home's `lock`), waiting up to `limit` for another
+    /// `paja` process to release it. The operating system releases it if the process dies,
+    /// even on Ctrl-C or a crash. Only the home calls this, with its own lock file.
+    pub(crate) fn take(path: &Path, limit: Duration) -> Result<HomeLock> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .with_context(|| format!("opening {}", path.display()))?;
+        let started = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(HomeLock { _file: file }),
+                Err(TryLockError::WouldBlock) => {
+                    if started.elapsed() > limit {
+                        bail!(
+                            "timed out after {}s waiting for another paja process to release {}",
+                            limit.as_secs(),
+                            path.display()
+                        );
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(TryLockError::Error(err)) => {
+                    return Err(err).with_context(|| format!("locking {}", path.display()))
+                }
+            }
+        }
+    }
+}
+
+/// Unlocks explicitly before the file closes, as the home's run locks do: closing releases a
+/// lock only once every copy of the handle is closed, and a child another thread is starting
+/// holds a copy until it runs its program.
+impl Drop for HomeLock {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
+    }
+}
 
 /// Version of the event envelope. Bump only with a migration plan: old logs must stay readable.
 pub const EVENT_VERSION: u32 = 1;
@@ -49,11 +114,11 @@ impl EventLog {
     /// corruption. Any bad line that ends in a newline is an error naming its line.
     ///
     /// Events an older release wrote under names since renamed are read under today's names
-    /// ([`crate::compat::upgrade`]), so every replay sees one spelling. The lines themselves
+    /// ([`compat::upgrade`]), so every replay sees one spelling. The lines themselves
     /// are never changed; [`EventLog::tail`] shows them as written.
     pub fn read_all(&self) -> Result<Vec<Event>> {
         let mut events = self.read_as_written()?;
-        events.iter_mut().for_each(crate::compat::upgrade);
+        events.iter_mut().for_each(compat::upgrade);
         Ok(events)
     }
 

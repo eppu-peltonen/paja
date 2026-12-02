@@ -25,69 +25,6 @@
 
 use super::*;
 
-/// What one agent step spent, kept from the `claude -p` result. A field the result doesn't
-/// have (an older Claude Code, a fake in tests) stays `None`: unknown, never zero.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct StepUsage {
-    /// `build` or `review`.
-    pub step: String,
-    /// Which reviewer of the round (1 or 2), for a review.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reviewer: Option<u32>,
-    /// The role's line in `.paja/models` (`build`, `fix`, `review` and so on).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-    /// The model `.paja/models` asked for, or None for the account's default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    /// What each model the session used spent, by model name (Claude Code's `modelUsage`).
-    #[serde(default)]
-    pub models: std::collections::BTreeMap<String, ModelUsage>,
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cache_read_input_tokens: Option<u64>,
-    pub cache_creation_input_tokens: Option<u64>,
-    /// Claude Code's estimate of the step's cost in US dollars.
-    pub cost_usd: Option<f64>,
-    pub num_turns: Option<u64>,
-    pub duration_ms: Option<u64>,
-    pub session_id: Option<String>,
-    /// The step resumed an earlier session of the same run (a builder's fix round).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resumed: bool,
-    /// The `--fallback-model` the step was given, if any.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<String>,
-    /// The fallback model served part of the step: it spent something in `models`, so the role
-    /// didn't run only on the model `.paja/models` chose for it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub fell_back: bool,
-    /// The usage window's status as the step's result reported it (`allowed`, `allowed_warning`,
-    /// `rejected`), if it reported one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_status: Option<String>,
-    /// How much of the window was used, in percent, if the result said.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_used_percent: Option<f64>,
-    /// When the window resets, in milliseconds since the epoch, if the result said.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub window_resets_at: Option<u64>,
-    /// Each window the result named (`five_hour`, `seven_day` and so on), with its own share
-    /// and reset time. Empty for a result that named none, and in steps recorded before it was
-    /// kept.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub windows: std::collections::BTreeMap<String, WindowUse>,
-}
-
-/// One usage window's state as a step recorded it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct WindowUse {
-    /// The share used, in percent.
-    pub used_percent: f64,
-    /// When it resets, in milliseconds since the epoch.
-    pub resets_at: u64,
-}
-
 /// The window lengths Paja tells apart: a session window lasts five hours, so one that resets
 /// further out than this after the step is a weekly one.
 const SESSION_SPAN_MS: u64 = 5 * 60 * 60 * 1000 + 10 * 60 * 1000;
@@ -163,25 +100,6 @@ pub fn window_of(info: &Value) -> (Option<String>, Option<f64>, Option<u64>) {
     match fullest {
         Some((used, resets)) => (status, Some(used * 100.0), Some(as_ms(resets))),
         None => (status, None, top_reset),
-    }
-}
-
-impl StepUsage {
-    /// Whether the step's result reported the usage window at all.
-    pub fn reports_window(&self) -> bool {
-        self.window_status.is_some()
-            || self.window_used_percent.is_some()
-            || self.window_resets_at.is_some()
-    }
-
-    /// The agent steps the log's `run.round` events recorded, oldest first.
-    pub fn recorded(events: &[crate::events::Event]) -> impl Iterator<Item = StepUsage> + '_ {
-        events
-            .iter()
-            .filter(|e| e.kind == EV_ROUND)
-            .filter_map(|e| e.data["steps"].as_array())
-            .flatten()
-            .filter_map(|s| serde_json::from_value::<StepUsage>(s.clone()).ok())
     }
 }
 
@@ -636,16 +554,6 @@ pub(super) fn served_by(
         name.contains(fallback)
             && (used.output_tokens.is_some_and(|n| n > 0) || used.cost_usd.is_some_and(|c| c > 0.0))
     })
-}
-
-/// One model's share of a step, from Claude Code's `modelUsage`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ModelUsage {
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cache_read_input_tokens: Option<u64>,
-    pub cache_creation_input_tokens: Option<u64>,
-    pub cost_usd: Option<f64>,
 }
 
 impl StepUsage {

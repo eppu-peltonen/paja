@@ -30,6 +30,30 @@ flowchart TB
 
 ## Units
 
+The core's modules have one dependency order, lowest first; a module names only modules before it, and `forbid` rules
+in `.paja/structure` (zero each) hold it:
+
+```
+platform
+events (with its submodule compat), home
+sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
+  public comment's quoted text and body file), run (the `run.*` event names
+  and what a step spent)
+ahjo
+forge (Jono's interface to GitHub)
+jono
+settings (with the roles and models), usage, structure
+posti
+mestari
+kaava, describe
+init, mcp, main
+```
+
+`EventLog::append` takes a `HomeLock`, which only `Home::lock` makes: `HomeLock::take` is crate-private, a `forbid` rule
+lets only `home.rs` call it, and a `compile_fail` doc test shows it can't be forged, so a write without the home lock
+still doesn't compile. `paja work show` joins Jono's item with Mestari's live view (`mestari::live::show`), so Jono
+never reaches up into Mestari.
+
 | Unit | Job | First version built with |
 | --- | --- | --- |
 | **Ahjo** (environments) | An isolated environment per chunk: git worktree, ports, database, services, seed data. Each one sandboxed and failing closed (no run if the sandbox can't start, hooks block when they fail), with a GitHub token that reaches only the repository being worked on | git worktrees, Docker Compose |
@@ -1172,8 +1196,8 @@ panics when the directory it is given is in another repository than the proof's,
 repository. The proof is a check at one moment, not a lease: `work sync` and `work answer` check outside the home lock
 and run gh afterwards, so a stop recorded meanwhile by another process is seen by their next call, not this one. Ahjo
 checks under the home lock with the events it read under it, since a stop recorded meanwhile must be seen. Mestari runs
-git and gh through its own helpers after `ahjo::ensure_untampered`, and keeps them (Ahjo's `git_command` and the forge's
-`gh_program` are crate-private, so nothing outside the core reaches git or gh around the proof): between its steps the
+git and gh through its own helpers after `ahjo::ensure_untampered`, and keeps them (Ahjo's `git_command` and
+`gh::program` are crate-private, so nothing outside the core reaches git or gh around the proof): between its steps the
 guard below snapshots and compares the very files a tamper changes, which is the stronger, continuous check, and a
 tamper it finds stops the run before Mestari's next git call. Configuration files are compared by the entries git reads,
 leaving out `branch.*`, which ordinary git work writes; every other file byte for byte. The hook's copy is checked again

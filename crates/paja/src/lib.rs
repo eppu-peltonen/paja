@@ -6,10 +6,11 @@
 #![cfg_attr(test, allow(clippy::too_many_lines, clippy::cognitive_complexity))]
 
 pub mod ahjo;
-pub mod compat;
+mod comment;
 pub mod describe;
 pub mod events;
 pub mod forge;
+mod gh;
 pub mod home;
 pub mod hook;
 pub mod init;
@@ -19,6 +20,8 @@ pub mod mcp;
 pub mod mestari;
 pub mod platform;
 pub mod posti;
+mod redact;
+pub mod run;
 pub mod sandbox;
 pub mod settings;
 pub mod structure;

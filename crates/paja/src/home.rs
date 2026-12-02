@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 
 use crate::events::EventLog;
+/// The home lock belongs to the event log it guards; the home only says where its file is.
+pub use crate::events::HomeLock;
 
 /// How long to wait for another `paja` process to release the home lock. Generous, because a
 /// writer may hold it through a full checkout of a large repository.
@@ -67,32 +69,7 @@ impl Home {
     /// Take the home lock as [`Home::lock`] does, but give up after `limit`: for a write that
     /// matters less than not holding up the caller, such as a Posti notice's record.
     pub fn lock_within(&self, limit: Duration) -> Result<HomeLock> {
-        let path = self.root.join("lock");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
-        let started = Instant::now();
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(HomeLock { _file: file }),
-                Err(TryLockError::WouldBlock) => {
-                    if started.elapsed() > limit {
-                        bail!(
-                            "timed out after {}s waiting for another paja process to release {}",
-                            limit.as_secs(),
-                            path.display()
-                        );
-                    }
-                    thread::sleep(Duration::from_millis(25));
-                }
-                Err(TryLockError::Error(err)) => {
-                    return Err(err).with_context(|| format!("locking {}", path.display()))
-                }
-            }
-        }
+        HomeLock::take(&self.root.join("lock"), limit)
     }
 }
 
@@ -323,19 +300,6 @@ impl Drop for RunLock {
     }
 }
 
-/// Held while writing; the lock is released when this is dropped or the process exits.
-#[derive(Debug)]
-pub struct HomeLock {
-    _file: File,
-}
-
-/// Unlocks explicitly, as [`RunLock`] does.
-impl Drop for HomeLock {
-    fn drop(&mut self) {
-        let _ = self._file.unlock();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,6 +321,26 @@ mod tests {
         // A probe leaves the lock free for the next taker at once.
         assert!(home.try_merging_lock("o/r", 5).unwrap().is_some());
         drop(working);
+    }
+
+    #[test]
+    fn the_lock_an_append_takes_comes_from_the_homes_own_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("a")).unwrap();
+        let lock: HomeLock = home.lock().unwrap();
+        let event = home
+            .events()
+            .append(&lock, "test.one", serde_json::json!({}))
+            .unwrap();
+        assert_eq!(event.seq, 1);
+        assert!(dir.path().join("a").join("lock").is_file());
+        // Held, it holds every handle on this home, and no other home.
+        let same = Home::at(dir.path().join("a")).unwrap();
+        assert!(same.lock_within(Duration::from_millis(50)).is_err());
+        let other = Home::at(dir.path().join("b")).unwrap();
+        assert!(other.lock_within(Duration::from_millis(50)).is_ok());
+        drop(lock);
+        assert!(same.lock_within(Duration::from_millis(50)).is_ok());
     }
 
     #[test]

@@ -1274,7 +1274,7 @@ fn comment_answer(
     reason: &str,
 ) -> Result<()> {
     let public = |text: &str| {
-        follow_ups::redact_for_comment(text, repo, home.root(), follow_ups::QUOTED_CHARS)
+        crate::comment::redact_for_comment(text, repo, home.root(), crate::comment::QUOTED_CHARS)
     };
     let (answer, reason) = (public(answer), public(reason));
     let why = if reason.trim().is_empty() {

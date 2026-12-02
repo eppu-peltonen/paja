@@ -42,9 +42,9 @@ fn checkout(repo: Option<String>) -> Result<PathBuf> {
 
 /// Run blocking core work (git, the home lock) off the async runtime, and shape the result
 /// the way `paja --json` prints it, old keys of renamed fields included
-/// ([`crate::compat::with_old_keys`]).
+/// ([`crate::events::compat::with_old_keys`]).
 async fn call(work: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<String, String> {
-    call_as_is(move || work().map(crate::compat::with_old_keys)).await
+    call_as_is(move || work().map(crate::events::compat::with_old_keys)).await
 }
 
 /// [`call`] without the old keys: for `log`, which returns events as written.
@@ -151,7 +151,7 @@ impl PajaMcp {
         let home = self.home.clone();
         call(move || {
             let name = jono::repo_name(&home, &checkout(args.repo)?)?;
-            jono::show(&home, &name, args.number)
+            crate::mestari::live::show(&home, &name, args.number)
         })
         .await
     }

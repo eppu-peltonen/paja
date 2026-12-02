@@ -245,7 +245,7 @@ pub(super) fn land(
     unsettled: &[String],
 ) -> Result<Landing> {
     let (home, repo, env, item) = (scene.home, scene.repo, scene.env, scene.item);
-    let gh = crate::forge::gh_program();
+    let gh = crate::gh::program();
     let branch = env.branch.as_str();
     let Some(merge_flag) = target.merge_flag() else {
         return Ok(Landing::Ask {
@@ -721,8 +721,7 @@ pub(super) fn tell_with(home: &Home, repo: &Path, item: &WorkItem, notice: &crat
 /// Ask the person on the issue. The question can quote CI logs or review text, so it is
 /// redacted first: the issue is public.
 pub(super) fn comment(home: &Home, repo: &Path, item: &WorkItem, question: &str) -> Result<()> {
-    let question =
-        follow_ups::redact_for_comment(question, repo, home.root(), follow_ups::QUOTED_CHARS);
+    let question = redact_for_comment(question, repo, home.root(), QUOTED_CHARS);
     let body = format!(
         "**Paja needs a decision on this issue.**\n\n{question}\n\nAnswer with \
          `paja work answer {n} \"<your answer>\"` (or `/paja:answer` in Claude Code). That records \
@@ -779,7 +778,7 @@ pub(super) fn wait_for_ci(repo: &Path, pr: &str, minutes: u64) -> Result<()> {
         );
     let start = std::time::Instant::now();
     let deadline = start + limit;
-    let gh = crate::forge::gh_program();
+    let gh = crate::gh::program();
     let args = ["pr", "checks", pr, "--watch", "--fail-fast"];
     loop {
         let mut cmd = crate::platform::command(&gh);

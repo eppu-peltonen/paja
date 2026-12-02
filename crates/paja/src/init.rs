@@ -35,8 +35,8 @@ pub use scaffold::{run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
 use table::{detect_stacks, Stack};
 
-/// The branch the pull request comes from.
-pub const BRANCH: &str = "paja/init";
+// The branch the pull request comes from (Mestari's init agent works on it too).
+use crate::mestari::INIT_BRANCH as BRANCH;
 
 const CHECKS_FILE: &str = ".paja/checks";
 const COMMANDS_FILE: &str = ".paja/commands";
