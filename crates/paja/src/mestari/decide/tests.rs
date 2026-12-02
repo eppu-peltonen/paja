@@ -3,7 +3,7 @@
 
 use super::{
     decide, Approval, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Prior,
-    Reviewed, RoundEnd, RunState, Then,
+    Reviewed, RoundEnd, RunState, Then, CI_WAITS, MERGE_ROUNDS,
 };
 use crate::mestari::follow_ups::{Finding, FindingKind};
 use crate::mestari::{Review, ReviewVerdict, RoundVerdict, RunReport, MAX_ROUNDS};
@@ -84,6 +84,57 @@ fn at_most_five_rounds() {
         back.verdict,
         RoundVerdict::Reviewed(vec![ReviewVerdict::Changes])
     );
+}
+
+#[test]
+fn a_conflict_with_the_default_branch_adds_a_round_up_to_three() {
+    let conflict = || Happened::Landing(Landed::Conflict(vec!["a.rs".into()]));
+    // A conflict in the fifth round is not the last: it adds the round it used.
+    let (then, mut state) = decide(state(), MAX_ROUNDS, conflict());
+    assert!(!back(then).last);
+    let mut round = MAX_ROUNDS + 1;
+    for _ in 1..MERGE_ROUNDS {
+        let (then, next) = decide(state, round, conflict());
+        assert!(!back(then).last, "round {round}");
+        (state, round) = (next, round + 1);
+    }
+    // Past the cap a conflict uses up a round like any other, so the last round is the eighth.
+    assert_eq!(state.round_limit(), MAX_ROUNDS + MERGE_ROUNDS);
+    let (then, state) = reviewed(state, round, vec![changes()]);
+    assert!(back(then).last && round == MAX_ROUNDS + MERGE_ROUNDS);
+    // CI that GitHub didn't run because the branch conflicts with the default branch is such
+    // a conflict too, not a red CI.
+    let no_ci = Happened::Landing(Landed::CiRed {
+        commit: "head1".into(),
+        why: "CI did not run".into(),
+        left: Vec::new(),
+        conflict: true,
+    });
+    let (then, conflicted) = decide(super::RunState::new("b", "main"), MAX_ROUNDS, no_ci);
+    let then = back(then);
+    assert!(!then.last && then.verdict == RoundVerdict::Conflict && !conflicted.ci_red);
+    // Nor does a review that left only findings to fix lose its round to the conflicts.
+    let mut merged = state;
+    merged.merge_rounds = 1;
+    let nit = review(ReviewVerdict::Land, &[(FindingKind::Nit, "Rename x")]);
+    let (then, _) = reviewed(merged, MAX_ROUNDS, vec![nit]);
+    assert!(!back(then).last);
+}
+
+#[test]
+fn the_waits_for_ci_count_per_landing() {
+    let late = || Happened::Landing(Landed::CiLate("no CI checks appeared".into()));
+    let (then, state) = decide(state(), 1, late());
+    assert!(matches!(then, Then::Land(None)));
+    // A conflict sends the change back to the builder: its next landing waits afresh.
+    let conflict = Happened::Landing(Landed::Conflict(vec!["a.rs".into()]));
+    let (_, mut state) = decide(state, 1, conflict);
+    for _ in 1..CI_WAITS {
+        let (then, next) = decide(state, 2, late());
+        assert!(matches!(then, Then::Land(None)), "expected another wait");
+        state = next;
+    }
+    assert!(matches!(decide(state, 2, late()).0, Then::Ask(_)));
 }
 
 #[test]
@@ -281,6 +332,7 @@ fn at_the_round_limit_a_red_ci_escalates_with_what_did_not_land() {
             commit: "head1".into(),
             why: "test x failed".into(),
             left: vec!["[nit] Rename x".into()],
+            conflict: false,
         })
     };
     let (then, state) = decide(state(), MAX_ROUNDS - 1, red());

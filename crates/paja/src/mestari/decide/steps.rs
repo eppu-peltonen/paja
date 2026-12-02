@@ -94,7 +94,13 @@ pub(in crate::mestari) enum Landed {
         commit: String,
         why: String,
         left: Vec<String>,
+        /// GitHub ran no CI because the default branch moved on in a way the change conflicts
+        /// with: a conflict with the default branch, not a failure of the change.
+        conflict: bool,
     },
+    /// The wait for CI ended with no checks yet, with checks still going, or without an answer
+    /// from GitHub: why, in words for the person.
+    CiLate(String),
     /// The run is over: the change landed, or the landing escalated.
     Over(RunReport),
 }
@@ -109,6 +115,8 @@ pub(in crate::mestari) enum Then {
     Back(Back),
     /// Ask the arbiter, then the person.
     Escalate(Escalation),
+    /// Ask the person at once, with Mestari's own brief: no agent can settle it.
+    Ask(Ask),
     /// The run is over.
     Stop(RunReport),
     /// The usage window paused the run: the item stays active.
@@ -134,6 +142,14 @@ pub(in crate::mestari) struct Escalation {
     /// What else the arbiter reads.
     pub(in crate::mestari) context: String,
     pub(in crate::mestari) end: RoundEnd,
+}
+
+/// A question for the person that skips the arbiter: what happened, and the one answer
+/// Mestari recommends when there is one.
+pub(in crate::mestari) struct Ask {
+    pub(in crate::mestari) question: String,
+    pub(in crate::mestari) happened: String,
+    pub(in crate::mestari) option: Option<String>,
 }
 
 /// How the round's `run.round` is recorded when no round follows it.

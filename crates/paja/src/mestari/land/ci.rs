@@ -4,6 +4,7 @@
 
 use anyhow::Result;
 
+use super::{stopped, Landing, Pushed};
 use crate::forge::{Checks, Forge};
 use crate::mestari::CI_FILE;
 
@@ -20,8 +21,8 @@ pub(super) enum Ci {
 }
 
 /// CI still going at the limit `.paja/ci`'s `wait` sets, or no checks at all within [`APPEAR`]:
-/// the question for the person. Never the builder's to fix, so the run escalates it whatever
-/// else happened during the wait.
+/// the question for the person, once the run has waited for CI again as often as Mestari's rules
+/// allow. Never the builder's to fix, whatever else happened during the wait.
 #[derive(Debug)]
 pub(super) struct CiTimedOut(String);
 
@@ -107,6 +108,52 @@ pub(super) fn wait_for_ci(
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
+}
+
+/// Wait for CI on `pr`: None when it is green, else how the landing ends. A red CI is the
+/// builder's to fix, like a failed check: the pull request stays open and the next round
+/// pushes to it. So is a pull request GitHub runs no CI on because the default branch moved on
+/// in a way the change conflicts with: the next round merges it in.
+pub(super) fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
+    let moved = || on.vcs.conflicts_past(on.target, on.judged);
+    let why = match wait_for_ci(on.forge, pr, ci_wait, &moved) {
+        Ok(Ci::Passed) => return Ok(None),
+        Ok(Ci::Failed { checks, log }) => {
+            let mut why = format!(
+                "CI failed on {pr}, so Paja did not land it. CI runs on GitHub's machines, which \
+                 differ from this one (no git identity, a fresh checkout, other temp folders), so \
+                 fix the cause so the change passes there too:\n\n{checks}"
+            );
+            if let Some(log) = log {
+                why.push_str(&format!("\n\nThe end of the failed job's log:\n\n{log}"));
+            }
+            why
+        }
+        Ok(Ci::Conflicts(text)) => {
+            let why = format!(
+                "CI did not run on {pr}, so Paja did not land it: {text}. Merge the default \
+                 branch in and resolve the conflicts, so GitHub runs the checks."
+            );
+            return Ok(Some(Landing::Retry {
+                why,
+                conflict: true,
+            }));
+        }
+        // `stop now` ended the wait: the run stops, and the next one resumes the item.
+        Err(err) if stopped(&err) => return Err(err),
+        // A `gh` or network error is not the builder's to fix either.
+        Err(err) => {
+            let why = match err.downcast_ref::<CiTimedOut>() {
+                Some(late) => late.to_string(),
+                None => format!("CI did not report on {pr}, so Paja did not land it:\n\n{err:#}"),
+            };
+            return Ok(Some(Landing::Late(why)));
+        }
+    };
+    Ok(Some(Landing::Retry {
+        why,
+        conflict: false,
+    }))
 }
 
 /// What a wait whose pull request has no checks yet does next.

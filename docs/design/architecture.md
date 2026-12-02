@@ -291,7 +291,8 @@ escalated one's.
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
-(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing and
+(the arbiter that settles an escalation, and the rules that overrule it; `arbiter/guards.rs`, the files a person
+decides about), `land.rs` (landing and
 escalation; `land/ci.rs`, the wait for CI), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
@@ -354,7 +355,8 @@ ends. An
 item a `paja run` claimed (its status change carries `"run": true`) that is still `active` while its lock is free was
 left by a run that stopped (Ctrl-C, a closed terminal, a reboot): the next pass resumes it first, in its environment,
 and says so on stderr. The resumed run goes on in the round that was cut off ("resuming #5 in round 2: the review of
-abc1234 was interrupted"), never past `MAX_ROUNDS` counted across all runs of the item. When the environment or its
+abc1234 was interrupted"), never past the round limit counted across all runs of the item (`MAX_ROUNDS`, plus a round
+for each that went back for a conflict with the default branch, up to three). When the environment or its
 branch is gone, the item starts again on a new branch with a build, but in the round it had reached ("resuming #5 in
 round 2 on a new branch"), so the rounds already spent still count toward the cap. It rebuilds where it stood from every
 run event of the item since it was last queued, claimed or answered, not only the last run's, so an item interrupted
@@ -422,7 +424,8 @@ the turn or stops waiting, so a `run.merging` left by a run that stopped or died
 builder after a conflict or failed checks at the turn waits again from the back. With the turn it merges the latest
 default branch in again: when that branch moved on while it waited, Vasara's checks run again on the merge commit, and
 only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for another round
-(`conflict` or `checks_failed`) within the five rounds, and the next review reads the whole change. A pool admits an
+(`conflict` or `checks_failed`) within the round limit, which a conflict raises by a round (up to three), and the
+next review reads the whole change. A pool admits an
 item to a worker only when the files it will touch don't overlap a running item's (`crates/paja/src/mestari/plan.rs`).
 Before a worker starts it, the pool plans the item in a `paja pool plan <number>` of its own, so its ticks go on
 meanwhile, recorded as `pool.planning`. With a worker free, it runs at most as many plans at once as there are free workers.
@@ -493,7 +496,7 @@ is gone, stops the same way.
 from each worker's latest `run.merging`, `run.landing`, `run.round` or `run.landed`.
 
 `pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
-MCP tool and Paja Desk, which only draws it. Each worker has `round` (1 up to the five rounds a change gets: the review round, from `run.step` and the
+MCP tool and Paja Desk, which only draws it. Each worker has `round` (1 up to the eight rounds a change can get: the review round, from `run.step` and the
 `next` of a `run.round` that goes on), `admitted_ms` (its `pool.admitted`), `tokens` (input, output and cache of the
 item's finished rounds, counted as `paja usage` does, plus what its round under way spent so far) next to `spent_usd`
 and `uncosted_tokens` (the part of `tokens` whose cost isn't in `spent_usd` yet), `area` (the longest directory its `paths`
@@ -548,7 +551,8 @@ settings, else the `window` lines of `.paja/models`, else 90 and 95, as `Models:
 and checks nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the
 checkout has an origin remote, which is an error that says what to fetch.
 
-Then, for at most five rounds:
+Then, for at most five rounds (one more for each round that goes back for a conflict with the default branch, up to
+three more):
 
 1. A headless `claude -p` builder implements the issue and commits. It may use only file tools, local git and the programs `.paja/commands` lists (`cargo` by default).
    Its prompt (`builder.rs`) starts with a design step: before writing, it finds the module that owns what the issue
@@ -799,14 +803,17 @@ On `land`, Mestari pushes the exact commit the checks and reviewers judged as th
 `forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and merge it, and marks
 the item landed. The wait has a limit, 120 minutes unless
 `.paja/ci` names a `wait <minutes>` and counting the wait for checks to appear, since the run holds the repository's
-turn to land through it: CI still going at the limit always escalates, with the checks as `gh` last showed them, and
-`stop now` ends the wait like any other step. A red CI goes back to the builder as another round, like a failed check,
+turn to land through it: CI still going at the limit lets the turn go and waits again from the back, and after the
+third wait asks the person with the checks as `gh` last showed them; `stop now` ends the wait like any other step. A
+red CI goes back to the builder as another round, like a failed check,
 with the failing checks and the end of the first failed job's log (`gh run view --job <id> --log-failed`); the pull
 request stays open and the next round pushes to it. So do checks that never start because the default branch moved on
 meanwhile (GitHub runs none on a conflicting pull request), looked for every five minutes without checks and when the
-wait ends: the next round merges it in. Otherwise checks get up to 30 minutes to appear, since GitHub is sometimes that
-slow to start a workflow; none by then escalates, saying the change needs nothing and an answer lands it once they have
-run. Any other CI error (a `gh` or network failure) escalates, as another round can't fix it. The merge is a squash when
+wait ends: the next round merges it in, as a `conflict` round. Otherwise checks get up to 30 minutes to appear, since
+GitHub is sometimes that
+slow to start a workflow; none by then, or any other CI error (a `gh` or network failure), is waited for again like CI
+still going, since another round can't fix it. The third such wait asks the person with Mestari's own brief, saying
+the change needs nothing and recommending another wait; the arbiter is skipped. The merge is a squash when
 the repository allows it, otherwise a rebase, otherwise a merge commit; a repository that allows none escalates with the
 setting to change. When `gh pr merge` fails, Mestari asks `gh repo view` why rather than reading the error's wording: an
 account below write access, or the chosen method now off (an answer is enough when another is still on), escalates

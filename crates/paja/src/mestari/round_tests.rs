@@ -135,6 +135,8 @@ struct Bench {
     checks_run: Cell<usize>,
     claims_renewed: Cell<usize>,
     landed: RefCell<Vec<String>>,
+    /// How many landings in a row find CI late, before one lands.
+    late: Cell<usize>,
 }
 
 impl World for Bench {
@@ -154,6 +156,10 @@ impl World for Bench {
             &format!("refs/heads/{}", scene.env.branch),
             "",
         )?;
+        if self.late.get() > 0 {
+            self.late.set(self.late.get() - 1);
+            return Ok(Landing::Late("no CI checks appeared".into()));
+        }
         self.landed.borrow_mut().push(change.judged.to_string());
         Ok(Landing::Done(RunReport::Landed {
             number: scene.item.number,
@@ -369,6 +375,38 @@ fn a_conflict_with_the_default_branch_at_the_turn_to_land_goes_back_to_the_build
         .collect();
     assert_eq!(on, [("c1", "b0"), ("c2", "b1")]);
     assert_eq!(*bench.landed.borrow(), ["c2"]);
+}
+
+#[test]
+fn late_ci_after_a_merge_at_the_turn_to_land_is_waited_for_again_on_that_merge() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            // While the review runs, main moves on cleanly: the turn to land merges it in.
+            (lands("r-1"), Some(Work::Moves("b1", &[]))),
+        ],
+    );
+    let bench = Bench::default();
+    bench.late.set(1);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    // The second wait lands the merge the checks passed on, not the commit it merged.
+    let checked = table.events(EV_CHECKED);
+    let merge = checked.last().unwrap()["commit"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(checked.last().unwrap()["base"], "b1");
+    assert_ne!(merge, "c1");
+    assert_eq!(*bench.landed.borrow(), std::slice::from_ref(&merge));
+    let pushed: Vec<String> = vcs.pushed().into_iter().map(|(commit, _)| commit).collect();
+    assert_eq!(pushed, [merge.clone(), merge], "{pushed:?}");
 }
 
 #[test]

@@ -37,6 +37,11 @@ pub(in crate::mestari) struct RunState {
     pub(in crate::mestari) review_limits: u32,
     /// Whether the last round ended on a red CI, whose feedback holds a CI log.
     pub(in crate::mestari) ci_red: bool,
+    /// How many waits for the pull request's CI in this run ended with it late or still going.
+    pub(in crate::mestari) ci_waits: u32,
+    /// How many rounds since the item was last queued went back to the builder for a conflict
+    /// with the default branch: each adds a round to the run's limit, up to a cap.
+    pub(in crate::mestari) merge_rounds: u32,
     /// The round under way: the approval of the run that stopped, which holds only while the
     /// build is skipped.
     pub(in crate::mestari) approval: Option<Approval>,
@@ -66,11 +71,18 @@ impl RunState {
             builder_limits: 0,
             review_limits: 0,
             ci_red: false,
+            ci_waits: 0,
+            merge_rounds: 0,
             approval: None,
             checked: String::new(),
             risky: false,
             told: Vec::new(),
         }
+    }
+
+    /// The last round this run may reach ([`super::round_limit`]).
+    pub(in crate::mestari) fn round_limit(&self) -> u32 {
+        super::round_limit(self.merge_rounds)
     }
 
     /// How many reviewers the round's change needs: two that must agree when it is high risk.
