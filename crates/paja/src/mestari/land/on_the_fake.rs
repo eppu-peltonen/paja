@@ -3,6 +3,7 @@
 
 use std::ops::ControlFlow;
 
+use super::ci::{wait_for_ci, Ci, CiTimedOut};
 use super::{merge_method, open_and_check, Description, Landing, Pushed};
 use crate::forge::fake::{FakeForge, REPO};
 use crate::forge::{Checks, MergeMethod, RepoSettings, Unmergeable};
@@ -270,4 +271,22 @@ fn required_ci_needs_a_workflow_and_the_default_settings_squash() {
     assert!(crate::mestari::require_workflow(&forge).is_ok());
     let settings = crate::forge::Forge::settings(&forge).unwrap();
     assert_eq!(settings.merge_method(), Some(MergeMethod::Squash));
+}
+
+#[test]
+fn checks_that_never_start_go_to_the_builder_only_when_the_default_branch_moved() {
+    let forge = FakeForge::default();
+    let pr = forge.put_pull(BRANCH, "");
+    forge.0.borrow_mut().checks = vec![Checks::NoneYet];
+    // A wait of no minutes gives up at the first try, so nothing sleeps.
+    let Ci::Conflicts(text) = wait_for_ci(&forge, &pr, 0, &|| true).unwrap() else {
+        panic!("expected the builder's round");
+    };
+    assert!(text.contains("the default branch moved on"), "{text}");
+    let err = wait_for_ci(&forge, &pr, 0, &|| false).unwrap_err();
+    let question = err.downcast_ref::<CiTimedOut>().unwrap().to_string();
+    assert!(
+        question.contains("so Paja did not land it") && question.contains("needs nothing"),
+        "{question}"
+    );
 }

@@ -55,8 +55,8 @@ the real repository, to the smoke tests.
   file or clock), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),
   `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue, `GitGuard`),
   `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that overrule it,
-  and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs` (landing, waiting
-  for CI, escalation), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs`
+  and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs` (landing and
+  escalation; `land/ci.rs`, the wait for CI), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs`
   (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
   sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by, and
   whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
