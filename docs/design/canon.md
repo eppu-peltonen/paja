@@ -141,12 +141,13 @@ rule again.
 - **`verdict: String`** (rule 4): `ReviewVerdict`, `RulingVerdict` and `RoundVerdict` (`run/verdict.rs`) type
   the reviewer's, the arbiter's and a round's verdicts; `live.rs` and `record.rs` still hold a round's verdict as
   the string they show, and `triage.rs` keeps its own.
-- **`git` and `gh` started from policy code** (rule 3): the code that decides rounds, landing and escalation
-  (`mestari/`) and `init/` start the tools themselves instead of asking an edge interface. Jono and landing
-  (`mestari/land.rs`, the repository's settings and workflow check in `mestari/mod.rs`, `mestari/follow_ups.rs`) ask
-  GitHub through `forge::Forge` and start no `gh`, though landing still pushes with `git`; `paja triage`, `paja init`,
+- **`git` and `gh` started from policy code** (rule 3): the steps around the round loop (`mestari/`'s arbiter,
+  triage, planner and the rest) and `init/` start the tools themselves instead of asking an edge interface. Jono and
+  landing (`mestari/land.rs`, the repository's settings and workflow check in `mestari/mod.rs`,
+  `mestari/follow_ups.rs`) ask GitHub through `forge::Forge` and start no `gh`; `paja triage`, `paja init`,
   `paja run --check` and the run record (`mestari/publish.rs`) still start `gh`. Mestari's steps ask Claude Code
-  through `mestari::session::Agent` and start no `claude`.
+  through `mestari::session::Agent` and start no `claude`; the round loop and the landing (`mestari/mod.rs`,
+  `land.rs`) ask the branch through `mestari::vcs::Vcs` and start no `git`.
 - **The `#[expect(clippy::too_many_lines | cognitive_complexity)]`** (rule 6): the functions over
   clippy's budgets when the budgets were switched on, each with the split it needs as its reason. No function in
   `mestari/` is over the argument budget: a step takes the run's `Scene` first, and what else travels together is a

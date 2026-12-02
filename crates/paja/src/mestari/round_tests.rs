@@ -1,0 +1,404 @@
+//! Whole rounds of an item's run in memory: the branch is an in-memory one ([`FakeVcs`]), the
+//! agent is scripted, and the checks and GitHub are a [`Bench`] that starts nothing. The
+//! environment's worktree doesn't exist, so a step that reached for git or any other program
+//! would fail the test.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::path::Path;
+
+use anyhow::Result;
+use serde_json::{json, Value};
+
+use super::land::Landing;
+use super::resume::{resume, resume_point};
+use super::session::scripted::Scripted;
+use super::session::{Agent, Answer, Ended, Request};
+use super::vcs::fake::FakeVcs;
+use super::vcs::Vcs;
+use super::world::{ToLand, World};
+use super::{
+    run_rounds, Allowed, CiMode, Config, Gate, ItemRun, Models, RepoSettings, RunReport, Scene,
+    Sessions, Unrecorded, EV_CHECKED, EV_ROUND, EV_STARTED,
+};
+use crate::ahjo::Env;
+use crate::home::Home;
+use crate::jono::WorkItem;
+use crate::run::StepUsage;
+
+/// The default branch's commit the item's branch starts from.
+const BASE: &str = "b0";
+
+fn item() -> WorkItem {
+    WorkItem {
+        repo: "acme/app".into(),
+        number: 9,
+        title: "Parse the config".into(),
+        body: "Parse it.".into(),
+        url: String::new(),
+        open: true,
+        status: crate::jono::Status::Active,
+        note: None,
+        usage: None,
+        answers: Vec::new(),
+        waiting_on: Vec::new(),
+        priority: Default::default(),
+        claim: None,
+        brief: None,
+        talk: Vec::new(),
+    }
+}
+
+fn env() -> Env {
+    Env {
+        name: "acme-9".to_string(),
+        repo: "repo".into(),
+        path: "no-such-worktree".into(),
+        branch: "paja/acme-9".to_string(),
+        base_commit: BASE.to_string(),
+        port_base: 0,
+        port_count: 0,
+        created_ms: 0,
+    }
+}
+
+/// The default branch's configuration: one check, no structure rules, no CI.
+fn config() -> Config {
+    Config {
+        ci: CiMode::None,
+        ci_wait: 1,
+        checks: vec!["cargo test".to_string()],
+        structure: Vec::new(),
+        high_risk: Vec::new(),
+        models: Models::default(),
+        commands: crate::hook::Commands {
+            builder: Vec::new(),
+            reviewer: Vec::new(),
+        },
+        target: RepoSettings {
+            branch: "main".to_string(),
+            squash: true,
+            merge_commit: false,
+            rebase: false,
+        },
+        open: Sessions::Summary,
+    }
+}
+
+/// What a session does to the branch while it runs, besides answering.
+enum Work {
+    /// The builder commits a change to these paths.
+    Commit(&'static [&'static str]),
+    /// The builder finishes the merge under way.
+    Resolve,
+    /// The default branch moves on to a tip that conflicts on these files.
+    Moves(&'static str, &'static [&'static str]),
+}
+
+/// The scripted agent, with what each session does to the fake branch, in order.
+struct Working<'a> {
+    agent: Scripted,
+    vcs: &'a FakeVcs,
+    work: RefCell<VecDeque<Option<Work>>>,
+}
+
+impl<'a> Working<'a> {
+    fn new(vcs: &'a FakeVcs, sessions: Vec<(Answer, Option<Work>)>) -> Self {
+        let (answers, work): (Vec<Answer>, VecDeque<Option<Work>>) = sessions.into_iter().unzip();
+        Working {
+            agent: Scripted::new(answers),
+            vcs,
+            work: RefCell::new(work),
+        }
+    }
+}
+
+impl Agent for Working<'_> {
+    fn run(&self, request: &Request) -> Result<Answer> {
+        match self.work.borrow_mut().pop_front().flatten() {
+            Some(Work::Commit(paths)) => {
+                self.vcs.commit(paths);
+            }
+            Some(Work::Resolve) => self.vcs.resolve(),
+            Some(Work::Moves(tip, conflicts)) => self.vcs.move_default_branch(tip, conflicts),
+            None => {}
+        }
+        self.agent.run(request)
+    }
+}
+
+/// Vasara's checks and GitHub, in memory: each run of the checks takes the next failure (none
+/// once they run out), and a landing pushes the commit and merges it.
+#[derive(Default)]
+struct Bench {
+    failures: RefCell<VecDeque<String>>,
+    checks_run: Cell<usize>,
+    claims_renewed: Cell<usize>,
+    landed: RefCell<Vec<String>>,
+}
+
+impl World for Bench {
+    fn run_checks(&self, _dir: &Path, _checks: &[String]) -> Result<Option<String>> {
+        self.checks_run.set(self.checks_run.get() + 1);
+        Ok(self.failures.borrow_mut().pop_front())
+    }
+
+    fn renew_claim(&self, _home: &Home, _repo: &Path, _number: u64) -> Result<()> {
+        self.claims_renewed.set(self.claims_renewed.get() + 1);
+        Ok(())
+    }
+
+    fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing> {
+        vcs.push(
+            change.judged,
+            &format!("refs/heads/{}", scene.env.branch),
+            "",
+        )?;
+        self.landed.borrow_mut().push(change.judged.to_string());
+        Ok(Landing::Done(RunReport::Landed {
+            number: scene.item.number,
+            pr: "https://github.com/acme/app/pull/1".to_string(),
+            rounds: change.rounds,
+        }))
+    }
+}
+
+/// A finished session that said `text` and spent `cost` in `session`.
+fn finished(session: &str, cost: f64, text: &str) -> Answer {
+    Answer::new(Ended::Finished, text).with_spent(StepUsage {
+        session_id: Some(session.to_string()),
+        cost_usd: Some(cost),
+        ..StepUsage::default()
+    })
+}
+
+/// A reviewer's verdict that the change lands.
+fn lands(session: &str) -> Answer {
+    finished(session, 0.1, "").with_output(json!({"verdict": "land", "summary": "Good."}))
+}
+
+/// The factory's home for one test, and what the run is of.
+struct Table {
+    _dir: tempfile::TempDir,
+    home: Home,
+    env: Env,
+    item: WorkItem,
+}
+
+fn table() -> Table {
+    let dir = tempfile::tempdir().unwrap();
+    let home = Home::at(dir.path().join("home")).unwrap();
+    Table {
+        _dir: dir,
+        home,
+        env: env(),
+        item: item(),
+    }
+}
+
+impl Table {
+    /// Run the item's rounds on `agent`, `vcs` and `bench`; `resumed`: an earlier run left it
+    /// active, with its environment kept.
+    fn run(
+        &self,
+        agent: &dyn Agent,
+        vcs: &dyn Vcs,
+        bench: &Bench,
+        resumed: bool,
+    ) -> Result<RunReport> {
+        let config = config();
+        let gate = Gate {
+            checks: &config.checks,
+            structure: &config.structure,
+            branch: &config.target.branch,
+        };
+        let to_build = Allowed {
+            programs: &config.commands.builder,
+            gate: &gate,
+        };
+        let to_review = Allowed {
+            programs: &config.commands.reviewer,
+            gate: &gate,
+        };
+        let ctx = ItemRun {
+            home: &self.home,
+            repo: Path::new("repo"),
+            env: &self.env,
+            item: &self.item,
+            config: &config,
+            gate: &gate,
+            to_build: &to_build,
+            to_review: &to_review,
+            agent,
+            vcs,
+            world: bench,
+            kept: resumed,
+            resumed,
+        };
+        let events = self.home.events().read_all()?;
+        let point = resumed.then(|| resume_point(&events, &self.item.repo, self.item.number));
+        let state = resume(point, &ctx, BASE, None)?;
+        run_rounds(&ctx, state, &mut Unrecorded::default())
+    }
+
+    /// The data of every event of `kind`, oldest first.
+    fn events(&self, kind: &str) -> Vec<Value> {
+        let events = self.home.events().read_all().unwrap();
+        events
+            .into_iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| e.data)
+            .collect()
+    }
+
+    fn append(&self, kind: &str, data: Value) {
+        let lock = self.home.lock().unwrap();
+        self.home.events().append(&lock, kind, data).unwrap();
+    }
+}
+
+fn landed_in(report: &RunReport) -> u32 {
+    match report {
+        RunReport::Landed { rounds, .. } => *rounds,
+        other => panic!("the change didn't land: {other:?}"),
+    }
+}
+
+#[test]
+fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            (
+                finished("s-1", 1.5, "Fixed it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            (lands("r-1"), None),
+        ],
+    );
+    let bench = Bench::default();
+    bench
+        .failures
+        .borrow_mut()
+        .push_back("`cargo test` failed:\n\nconfig::parses ... FAILED".into());
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 2);
+    // Round 1 went back to the builder with the failure; round 2's fix passed and landed.
+    let rounds = table.events(EV_ROUND);
+    let verdicts: Vec<&str> = rounds
+        .iter()
+        .map(|r| r["verdict"].as_str().unwrap())
+        .collect();
+    assert_eq!(verdicts, ["checks_failed", "land"]);
+    assert!(rounds[0]["next"]["feedback"]
+        .as_str()
+        .unwrap()
+        .contains("config::parses ... FAILED"));
+    assert_eq!(bench.checks_run.get(), 2);
+    let checked = table.events(EV_CHECKED);
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0]["commit"], "c2");
+    assert_eq!(bench.claims_renewed.get(), 1);
+    // The fix resumed the builder's session with the failure; the reviewer read the whole
+    // change; the commit the checks passed on is the one that landed.
+    let asked = agent.agent.asked();
+    let steps: Vec<(&str, &str)> = asked
+        .iter()
+        .map(|a| (a.role.as_str(), a.start.as_str()))
+        .collect();
+    assert_eq!(steps[1..], [("fix", "resume s-1"), ("review", "fresh")]);
+    assert!(asked[1].prompt.contains("config::parses ... FAILED"));
+    assert!(asked[2].prompt.contains("The diff since b0: src/config.rs"));
+    assert_eq!(*bench.landed.borrow(), ["c2"]);
+    assert_eq!(
+        vcs.pushed(),
+        [("c2".into(), "refs/heads/paja/acme-9".into())]
+    );
+}
+
+#[test]
+fn a_conflict_with_the_default_branch_at_the_turn_to_land_goes_back_to_the_builder() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            // While the review runs, main moves on with a change to the same file.
+            (lands("r-1"), Some(Work::Moves("b1", &["src/config.rs"]))),
+            (finished("s-1", 1.2, "Merged main in."), Some(Work::Resolve)),
+            (lands("r-2"), None),
+        ],
+    );
+    let bench = Bench::default();
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 2);
+    let rounds = table.events(EV_ROUND);
+    let verdicts: Vec<&str> = rounds
+        .iter()
+        .map(|r| r["verdict"].as_str().unwrap())
+        .collect();
+    assert_eq!(verdicts, ["land", "conflict", "land"]);
+    assert_eq!(rounds[1]["detail"], "src/config.rs");
+    // The builder was handed the merge, naming the file, in its own session.
+    let asked = agent.agent.asked();
+    assert_eq!(asked.len(), 4);
+    assert_eq!(
+        (asked[2].role.as_str(), asked[2].start.as_str()),
+        ("fix", "resume s-1")
+    );
+    assert!(
+        asked[2].prompt.contains("src/config.rs"),
+        "{}",
+        asked[2].prompt
+    );
+    // What lands is the builder's merge, checked on main's new tip.
+    let checked = table.events(EV_CHECKED);
+    let on: Vec<(&str, &str)> = checked
+        .iter()
+        .map(|c| (c["commit"].as_str().unwrap(), c["base"].as_str().unwrap()))
+        .collect();
+    assert_eq!(on, [("c1", "b0"), ("c2", "b1")]);
+    assert_eq!(*bench.landed.borrow(), ["c2"]);
+}
+
+#[test]
+fn a_resumed_run_whose_checked_commit_is_unchanged_skips_the_checks() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    // An earlier run built c1 and its checks passed there, then it stopped in the review.
+    let built = vcs.commit(&["src/config.rs"]);
+    let (repo, number) = ("acme/app", 9);
+    table.append(
+        EV_STARTED,
+        json!({ "repo": repo, "number": number, "env": "acme-9", "base": BASE }),
+    );
+    table.append(
+        EV_CHECKED,
+        json!({
+            "repo": repo, "number": number, "round": 1, "commit": built, "base": BASE,
+            "checks_passed": 1, "landing": false,
+        }),
+    );
+    let agent = Working::new(&vcs, vec![(lands("r-1"), None)]);
+    let bench = Bench::default();
+    let report = table.run(&agent, &vcs, &bench, true).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    // Neither the build nor the checks ran again: only the review.
+    assert_eq!(bench.checks_run.get(), 0);
+    let asked = agent.agent.asked();
+    let roles: Vec<&str> = asked.iter().map(|a| a.role.as_str()).collect();
+    assert_eq!(roles, ["review"]);
+    assert_eq!(table.events(EV_CHECKED).len(), 1);
+    assert_eq!(bench.claims_renewed.get(), 1);
+    assert_eq!(*bench.landed.borrow(), [built]);
+}
