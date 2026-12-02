@@ -183,6 +183,24 @@ fn from_classic(body: &str) -> Result<BranchRules, RulesUnreadable> {
     })
 }
 
+/// The rules the branch's rulesets and its classic protection hold together. Rulesets bind
+/// administrators too, so classic protection's exemption of them (`admins_exempt`) counts only
+/// when the rulesets alone leave a gap in what the check asks for.
+fn combine(rulesets: BranchRules, classic: BranchRules) -> BranchRules {
+    let covered = rulesets.pull_request
+        && rulesets.force_push_blocked
+        && rulesets.deletion_blocked
+        && rulesets.status_check;
+    BranchRules {
+        admins_exempt: classic.admins_exempt && !covered,
+        ..classic
+    }
+    .and(BranchRules {
+        admins_exempt: false,
+        ..rulesets
+    })
+}
+
 /// `name` as a part of a URL path: everything but letters, digits, `-._~` and the `/` branch
 /// names hold is percent-encoded, so a `#`, `?` or `%` in a branch name stays in the name.
 fn path_part(name: &str) -> String {
@@ -302,11 +320,13 @@ impl GhForge<'_> {
             Err(err) => Err(err),
         };
         let mut read = BranchRead::default();
-        for answer in [rulesets, classic] {
-            match answer {
-                Ok(rules) => read.rules = read.rules.and(rules),
-                Err(err) => read.unreadable.push(err),
-            }
+        match rulesets {
+            Ok(rules) => read.rules = rules,
+            Err(err) => read.unreadable.push(err),
+        }
+        match classic {
+            Ok(rules) => read.rules = combine(read.rules, rules),
+            Err(err) => read.unreadable.push(err),
         }
         read
     }
@@ -452,6 +472,38 @@ mod tests {
             }
         );
         assert!(active_tag_ids("nope").is_err());
+    }
+
+    #[test]
+    fn classic_protection_that_exempts_admins_matters_only_when_rulesets_leave_a_gap() {
+        let rulesets = BranchRules {
+            pull_request: true,
+            approvals: 0,
+            force_push_blocked: true,
+            deletion_blocked: true,
+            status_check: true,
+            admins_exempt: false,
+        };
+        let classic = BranchRules {
+            pull_request: true,
+            admins_exempt: true,
+            ..BranchRules::default()
+        };
+        // The rulesets bind administrators and cover everything: nothing to warn about.
+        assert_eq!(combine(rulesets, classic), rulesets);
+        // Without the rulesets' help, the exemption is a gap, whatever else holds.
+        let partial = BranchRules {
+            status_check: false,
+            ..rulesets
+        };
+        assert!(combine(partial, classic).admins_exempt);
+        assert!(combine(BranchRules::default(), classic).admins_exempt);
+        // Approvals from either source still count.
+        let reviews = BranchRules {
+            approvals: 1,
+            ..classic
+        };
+        assert_eq!(combine(rulesets, reviews).approvals, 1);
     }
 
     #[test]
