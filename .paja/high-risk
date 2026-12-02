@@ -31,6 +31,10 @@ crates/paja/src/mestari/publish.rs
 crates/paja/src/mestari/records.rs
 crates/paja/src/mestari/review.rs
 crates/paja/src/mestari/risk_tiers.rs
+crates/paja/src/mestari/vcs.rs
+crates/paja/src/mestari/vcs/
+crates/paja/src/mestari/world.rs
+crates/paja/src/mestari/round_tests.rs
 crates/paja/src/init/generate.rs
 crates/paja/src/hook.rs
 crates/paja/src/structure.rs

@@ -43,11 +43,12 @@ pub(crate) fn boundary_list(file: Option<&str>) -> Vec<String> {
 /// The safety boundary paths among `paths`, the files a change touches: each that an entry of
 /// `list` ([`boundary_list`]) names, matched as a high-risk path is. A change that touches any
 /// lands only once the person approves it.
-pub(super) fn boundary_touched(paths: &[&str], list: &[String]) -> Vec<String> {
+pub(super) fn boundary_touched(paths: &[impl AsRef<str>], list: &[String]) -> Vec<String> {
     paths
         .iter()
+        .map(AsRef::as_ref)
         .filter(|path| is_high_risk(path, list))
-        .map(|path| path.to_string())
+        .map(str::to_string)
         .collect()
 }
 

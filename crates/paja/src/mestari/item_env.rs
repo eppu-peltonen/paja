@@ -5,7 +5,8 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-use super::{git, progress};
+use super::progress::progress;
+use super::vcs::{branch_exists, checked_out_in_a_worktree, on_branch, rename_branch};
 use crate::ahjo::{self, CreateOptions, Env};
 use crate::home::Home;
 use crate::jono::{self, WorkItem};
@@ -56,18 +57,14 @@ pub(super) fn free_after_error(home: &Home, repo: &Path, item: &WorkItem) {
                  discard them",
                 env.name
             );
-            if legacy {
-                let head = git(&env.path, &["symbolic-ref", "-q", "HEAD"]);
-                let wanted = format!("refs/heads/{}", env.branch);
-                if !head.as_deref().is_ok_and(|head| head.trim() == wanted) {
-                    progress(&format!(
-                        "kept the environment {}: its worktree {} isn't on {}; {fix}",
-                        env.name,
-                        env.path.display(),
-                        env.branch
-                    ));
-                    return;
-                }
+            if legacy && !on_branch(&env.path, &env.branch) {
+                progress(&format!(
+                    "kept the environment {}: its worktree {} isn't on {}; {fix}",
+                    env.name,
+                    env.path.display(),
+                    env.branch
+                ));
+                return;
             }
             if let Err(err) = ahjo::remove(home, &env.name, !legacy) {
                 progress(&format!(
@@ -98,18 +95,7 @@ pub(super) fn environment(
     if let Some(env) = existing_environment(home, repo, item)? {
         return Ok((env, true));
     }
-    let kept = |branch: &str| {
-        git(
-            repo,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ],
-        )
-        .is_ok()
-    };
+    let kept = |branch: &str| branch_exists(repo, branch);
     let own = format!("paja/{name}");
     let legacy = format!("paja/work-{}", item.number);
     // The old branch becomes the item's own, so it is carried over once: a later run (after a
@@ -120,7 +106,7 @@ pub(super) fn environment(
         || (kept(&legacy)
             && match legacy_left_behind(home, repo, item, &legacy)? {
                 None => {
-                    git(repo, &["branch", "-m", &legacy, &own])
+                    rename_branch(repo, &legacy, &own)
                         .with_context(|| format!("renaming {legacy} to {own} to resume it"))?;
                     true
                 }
@@ -166,9 +152,7 @@ fn legacy_left_behind(
             repo.display()
         )));
     }
-    let worktrees = git(repo, &["worktree", "list", "--porcelain"])?;
-    let wanted = format!("branch refs/heads/{legacy}");
-    if worktrees.lines().any(|line| line.trim() == wanted) {
+    if checked_out_in_a_worktree(repo, legacy)? {
         return Ok(Some(format!(
             "a worktree has it checked out (see `git -C {repo} worktree list`; if its folder is \
              gone, `git -C {repo} worktree prune` frees the branch)",
