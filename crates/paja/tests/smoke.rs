@@ -2495,6 +2495,13 @@ fn work_sync_says_what_to_do_when_gh_fails() {
     );
 }
 
+/// `paja settings set unattended-host allow` in `home`, so runs nobody confirms start on the
+/// host there.
+fn allow_unattended_host(home: &Path, cwd: &Path) {
+    let (ok, report) = paja(home, cwd, &["settings", "set", "unattended-host", "allow"]);
+    assert!(ok, "{report}");
+}
+
 /// A repo with a bare `origin`, `.paja/checks` on main, and fake `gh` and `claude` programs.
 /// The fake reviewer's verdict is read from `verdict.txt`; the fake builder writes
 /// `feature.txt` and commits it.
@@ -2668,6 +2675,8 @@ impl Factory {
                  echo '{{\"is_error\": false, \"result\": \"done\", \"num_turns\": 4, \"duration_ms\": 900, \"session_id\": \"s-1\", \"total_cost_usd\": 0.25, \"usage\": {{\"input_tokens\": 100, \"output_tokens\": 20, \"cache_read_input_tokens\": 3000, \"cache_creation_input_tokens\": 400}}, \"modelUsage\": {{\"claude-test\": {{\"inputTokens\": 100, \"outputTokens\": 20, \"cacheReadInputTokens\": 3000, \"cacheCreationInputTokens\": 400, \"costUSD\": 0.25}}}}}}' ;;\nesac\n"
             ),
         );
+        // Its runs ask nobody and have no sandbox: the person allowed that in this home.
+        allow_unattended_host(&home, &repo);
         Factory {
             tmp,
             repo,
@@ -3055,6 +3064,7 @@ fn run_lands_over_a_commit_it_pushed_itself_that_the_change_no_longer_holds() {
         ) + "\n",
     )
     .unwrap();
+    allow_unattended_host(&f.home, &f.repo);
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
     let origin = f.tmp.path().join("origin.git");
@@ -3863,9 +3873,34 @@ fn run_check_says_which_backend_agents_run_in_and_why() {
             .contains("no `sbx` on PATH"),
         "{none}"
     );
+    // On the host, it says whether runs nobody confirms are refused, with both ways out, or
+    // allowed by the setting.
+    let detail = none["detail"].as_str().unwrap();
+    assert!(detail.contains("will be refused"), "{none}");
+    let fix = none["fix"].as_str().unwrap();
+    for part in [
+        "install Docker Sandboxes (`sbx`)",
+        "paja settings set unattended-host allow",
+    ] {
+        assert!(fix.contains(part), "missing {part:?} in {none}");
+    }
     assert!(
-        none["fix"].as_str().unwrap().contains("install `sbx`"),
-        "{none}"
+        off["fix"].as_str().unwrap().contains("unset PAJA_SBX"),
+        "{off}"
+    );
+    allow_unattended_host(&home, tmp.path());
+    let allowed = sandbox(None, None);
+    assert_eq!(allowed["status"], "warning", "{allowed}");
+    assert!(
+        allowed["detail"]
+            .as_str()
+            .unwrap()
+            .contains("runs nobody confirms start too"),
+        "{allowed}"
+    );
+    assert!(
+        allowed["fix"].as_str().unwrap().contains("install `sbx`"),
+        "{allowed}"
     );
 }
 
@@ -8784,6 +8819,7 @@ fn another_homes_factory_leaves_an_item_labelled_waiting_alone() {
     let claimed_home = f.tmp.path().join("claimed-home");
     let (ok, synced) = paja_with(&claimed_home, &f.repo, &["work", "sync"], &vars);
     assert!(ok, "{synced}");
+    allow_unattended_host(&claimed_home, &f.repo);
     std::fs::write(f.tmp.path().join("gh.log"), "").unwrap();
     let (ok, report) = paja_with(&claimed_home, &f.repo, &["run"], &vars);
     assert!(ok, "{report}");
@@ -8805,6 +8841,7 @@ fn another_homes_factory_leaves_an_item_labelled_waiting_alone() {
     )
     .unwrap();
     let late_home = f.tmp.path().join("late-home");
+    allow_unattended_host(&late_home, &f.repo);
     std::fs::write(f.tmp.path().join("gh.log"), "").unwrap();
     let (ok, report) = paja_with(&late_home, &f.repo, &["run"], &vars);
     assert!(ok, "{report}");
@@ -11517,6 +11554,7 @@ fn a_run_that_errors_frees_the_work_n_environment_it_resumed() {
     // Item 5 was started by a release that named its environment `work-5`.
     std::fs::create_dir_all(&f.home).unwrap();
     std::fs::write(f.home.join("events.jsonl"), "").unwrap();
+    allow_unattended_host(&f.home, &f.repo);
     let path = f.tmp.path().join("work-5");
     git(
         &f.repo,
@@ -12689,8 +12727,16 @@ fn settings_show_their_defaults_and_are_set_checked_and_reset() {
             "weekly-limit",
             "check-every",
             "notifications",
-            "push-url"
+            "push-url",
+            "unattended-host"
         ]
+    );
+    let unattended = value_of(&shown, "unattended-host");
+    assert_eq!(unattended["default"], "refuse", "{unattended}");
+    assert_eq!(
+        unattended["takes"],
+        json!(["refuse", "allow"]),
+        "{unattended}"
     );
     let session = value_of(&shown, "session-limit");
     assert_eq!(session["value"], Value::Null, "{session}");
@@ -12768,12 +12814,13 @@ fn settings_show_their_defaults_and_are_set_checked_and_reset() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains("session-limit  90 (default)"), "{text}");
-    assert!(text.contains("check-every    15\n"), "{text}");
+    assert!(text.contains("session-limit    90 (default)"), "{text}");
+    assert!(text.contains("check-every      15\n"), "{text}");
     assert!(
-        text.contains("push-url       https://ntfy.example/paja"),
+        text.contains("push-url         https://ntfy.example/paja"),
         "{text}"
     );
+    assert!(text.contains("unattended-host  refuse (default)"), "{text}");
 }
 
 #[test]
@@ -14359,6 +14406,174 @@ fn without_an_sbx_agents_run_on_the_host_and_say_why() {
         started_backend(&f),
         (Value::from("host"), Value::from("not_found"))
     );
+}
+
+/// The forms of `paja run` that ask nobody before they start.
+const UNCONFIRMED: [&[&str]; 4] = [
+    &["--every", "1"],
+    &["--every", "1", "--workers", "2"],
+    &["--yes"],
+    &["--stop-on-stdin"],
+];
+
+/// `paja settings set unattended-host <value>` in the factory's home.
+fn set_unattended_host(f: &Factory, value: &str) {
+    let (ok, report) = paja(
+        &f.home,
+        &f.repo,
+        &["settings", "set", "unattended-host", value],
+    );
+    assert!(ok, "{report}");
+}
+
+/// `paja --json run <args>` on the factory's checkout with no terminal, `PAJA_SBX` as `sbx_var`
+/// says (`None`: unset), and `bin`, when given, first on a PATH that otherwise holds no `sbx`.
+fn run_where(f: &Factory, bin: Option<&Path>, sbx_var: Option<&str>, args: &[&str]) -> Command {
+    let mut cmd = paja_command();
+    match sbx_var {
+        Some(value) => cmd.env("PAJA_SBX", value),
+        None => cmd.env_remove("PAJA_SBX"),
+    };
+    cmd.current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PATH", path_without_sbx(bin))
+        .args(["--json", "run"])
+        .args(args)
+        .stdin(Stdio::null());
+    cmd
+}
+
+#[test]
+fn a_run_nobody_confirms_refuses_to_start_on_the_host_unless_the_person_allowed_it() {
+    let f = Factory::new("true\n", "land");
+    set_unattended_host(&f, "refuse");
+    // `PAJA_SBX=off`, then no `sbx` on PATH.
+    for sbx_var in [Some("off"), None] {
+        for args in UNCONFIRMED {
+            let output = run_where(&f, None, sbx_var, args).output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(!output.status.success(), "{args:?} {sbx_var:?}: {stdout}");
+            let report: Value = serde_json::from_str(stdout.trim())
+                .unwrap_or_else(|e| panic!("{args:?}: not one JSON value ({e}): {stdout}"));
+            let error = report["error"].as_str().unwrap_or_default();
+            for fix in [
+                "install Docker Sandboxes (`sbx`)",
+                "paja settings set unattended-host allow",
+            ] {
+                assert!(error.contains(fix), "{args:?} {sbx_var:?}: {report}");
+            }
+            // `PAJA_SBX=off` is named when it is why the host was chosen.
+            assert_eq!(
+                error.contains("PAJA_SBX"),
+                sbx_var.is_some(),
+                "{args:?}: {report}"
+            );
+        }
+    }
+    let gh = f.gh_log();
+    assert!(!gh.contains(CLAIM_POSTED), "{gh}");
+    assert!(!gh.contains("--add-label factory-claimed"), "{gh}");
+    assert!(events_of(&f, "run.started").is_empty());
+    assert!(events_of(&f, "pool.started").is_empty());
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "queued", "{item}");
+    assert!(
+        !f.tmp.path().join("claude-args.log").exists(),
+        "an agent started"
+    );
+
+    // A single run the person confirms is their decision for that run.
+    let (ok, report, stderr) = run_args(&f, &[], Some("y"));
+    assert!(ok, "{report}\n{stderr}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let started = events_of(&f, "run.started");
+    assert_eq!(started[0]["data"]["backend"], "host", "{started:?}");
+    assert_eq!(started[0]["data"].get("unattended"), None, "{started:?}");
+}
+
+/// Run `args`, one of [`UNCONFIRMED`], until its item #5 is done: a single run to its end, a
+/// loop until it waits, a pool until #5 landed; then stop it. Returns the `run.started` events.
+#[cfg(unix)]
+fn started_unconfirmed(
+    f: &Factory,
+    bin: Option<&Path>,
+    sbx_var: Option<&str>,
+    args: &[&str],
+) -> Vec<Value> {
+    use std::io::{BufRead, BufReader};
+    if args.contains(&"--workers") {
+        let path = path_without_sbx(bin);
+        let pool = start_pool_with(f, "2", |cmd| {
+            match sbx_var {
+                Some(value) => cmd.env("PAJA_SBX", value),
+                None => cmd.env_remove("PAJA_SBX"),
+            };
+            cmd.env("PATH", &path);
+        });
+        wait_until(f, "#5 landing", || landed(f) == 1);
+        stop_pool(f, pool);
+    } else if args.contains(&"--every") {
+        let mut every = run_where(f, bin, sbx_var, args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines: Vec<String> = BufReader::new(every.stderr.take().unwrap())
+            .lines()
+            .map(|line| line.unwrap())
+            .take_while(|line| !line.contains("checking again in"))
+            .collect();
+        let still_running = every.try_wait().unwrap().is_none();
+        every.kill().unwrap();
+        every.wait().unwrap();
+        assert!(still_running, "{args:?}: {}", lines.join("\n"));
+    } else {
+        let output = run_where(f, bin, sbx_var, args).output().unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["outcome"], "landed",
+            "{args:?} {sbx_var:?}: {report}"
+        );
+    }
+    events_of(f, "run.started")
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_nobody_confirms_starts_on_the_host_once_the_person_allowed_it() {
+    for sbx_var in [Some("off"), None] {
+        for args in UNCONFIRMED {
+            // `Factory::new` allows it, as `paja settings set unattended-host allow` does.
+            let f = Factory::new("true\n", "land");
+            let started = started_unconfirmed(&f, None, sbx_var, args);
+            assert!(!started.is_empty(), "{args:?} {sbx_var:?}");
+            for run in &started {
+                assert_eq!(run["data"]["backend"], "host", "{args:?}: {run}");
+                assert_eq!(run["data"]["unattended"], true, "{args:?}: {run}");
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_nobody_confirms_starts_in_a_sandbox_whatever_the_setting() {
+    for setting in ["refuse", "allow"] {
+        for args in UNCONFIRMED {
+            let f = Factory::new("true\n", "land");
+            set_unattended_host(&f, setting);
+            let bin = f.tmp.path().join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            fake_sbx(&bin);
+            let started = started_unconfirmed(&f, Some(&bin), None, args);
+            assert!(!started.is_empty(), "{args:?} {setting}");
+            for run in &started {
+                assert_eq!(run["data"]["backend"], "sandbox", "{args:?}: {run}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -18964,6 +19179,7 @@ fn a_home_whose_path_is_not_utf8_stops_the_run_before_any_agent() {
     use std::os::unix::ffi::OsStrExt;
     let f = Factory::new("true\n", "land");
     let home = f.tmp.path().join(std::ffi::OsStr::from_bytes(b"home-\xff"));
+    allow_unattended_host(&home, &f.repo);
     let (ok, report) = paja_with(
         &home,
         &f.repo,

@@ -56,6 +56,28 @@ up-to-date checkout of `main`, and make sure nothing moved or deleted the hook's
 `Claude Code never called Paja's deny-list hook during the agent's run`; look for settings that disable hooks, such as
 `disableAllHooks` in managed settings.
 
+### A run nobody confirms has no sandbox
+
+```text
+this run asks nobody before it starts and has no sandbox, as there is no `sbx` on PATH, so its agents and the code
+they write would run as this user, with this user's files and sign-ins; install Docker Sandboxes (`sbx`) so runs are
+sandboxed, or allow unattended runs on the host with `paja settings set unattended-host allow` (in Paja Desk: Settings)
+```
+
+`paja run --every`, `--workers`, `--yes`, `--stop-on-stdin`, a run without a terminal and every run Paja Desk starts
+ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a pool ends
+instead of trying again. Two ways out:
+
+- Install [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), so agents and checks run in a sandbox (see
+  [`safety.md`](./safety.md)). When the error says `PAJA_SBX is off`, unset `PAJA_SBX` too: `off` keeps runs on your
+  machine even with `sbx` installed.
+- Or allow unattended runs on your machine: `paja settings set unattended-host allow` (in Paja Desk: Settings). Agents
+  and the code they write then run as you, with your files and sign-ins, with nobody asked first. `paja settings reset
+  unattended-host` takes it back.
+
+A single `paja run` on a terminal still asks "Go ahead?" and starts when you answer yes. `paja run --check` says which
+it will be.
+
 ### `.paja/checks` is missing on the default branch
 
 ```text

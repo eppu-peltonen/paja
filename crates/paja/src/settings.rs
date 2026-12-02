@@ -16,6 +16,8 @@
 //! - `push-url`: an `https://` URL, such as an ntfy topic, that Posti POSTs each notice to. It
 //!   is kept in the event log, so one with a name or password (`user:secret@`) is refused.
 //!   `PAJA_NOTIFY`, when set, wins; unset, `.paja/notify` on the default branch is used.
+//! - `unattended-host`: whether a run nobody confirms may start without a sandbox (`refuse`,
+//!   the default, or `allow`); see `sandbox::may_start`.
 //!
 //! The settings are the home's, not a repository's: they apply to every repository this home
 //! runs. Agents Mestari starts run with a throwaway home, so they can't change them.
@@ -31,6 +33,7 @@ use serde_json::{json, Value};
 
 use crate::events::Event;
 use crate::home::Home;
+use crate::sandbox::UnattendedHost;
 
 mod models;
 pub use models::{
@@ -75,6 +78,7 @@ struct Spec {
 }
 
 const NOTIFICATIONS: &[&str] = &["auto", "desktop", "off"];
+const UNATTENDED_HOST: &[&str] = &["refuse", "allow"];
 
 const SPECS: &[Spec] = &[
     Spec {
@@ -118,6 +122,16 @@ const SPECS: &[Spec] = &[
                 set, wins; unset, .paja/notify on the default branch is used.",
         kind: Kind::Url,
         default: || Value::Null,
+    },
+    Spec {
+        key: "unattended-host",
+        about: "Whether a run nobody confirms (paja run --every, --workers, --yes, or one Paja \
+                Desk starts) may start without a sandbox, when Docker Sandboxes (sbx) isn't \
+                installed or PAJA_SBX is off: refuse, or allow, which means agents and the code \
+                they write run as this user, with this user's files and sign-ins, with nobody \
+                asked first.",
+        kind: Kind::Choice(UNATTENDED_HOST),
+        default: || json!("refuse"),
     },
 ];
 
@@ -290,6 +304,7 @@ pub struct Settings {
     pub check_every: Option<u32>,
     pub notifications: Option<Notifications>,
     pub push_url: Option<String>,
+    pub unattended_host: Option<UnattendedHost>,
 }
 
 impl Settings {
@@ -308,7 +323,16 @@ impl Settings {
                 _ => Notifications::Auto,
             }),
             push_url: get("push-url").and_then(|v| v.as_str().map(str::to_string)),
+            unattended_host: get("unattended-host").map(|v| match v.as_str() {
+                Some("allow") => UnattendedHost::Allow,
+                _ => UnattendedHost::Refuse,
+            }),
         }
+    }
+
+    /// Whether a run nobody confirms may run on the host.
+    pub fn unattended_host(&self) -> UnattendedHost {
+        self.unattended_host.unwrap_or_default()
     }
 
     /// The home's settings.
@@ -466,8 +490,14 @@ mod tests {
             set_event(4, "weekly-limit", Value::Null),
             set_event(5, "notifications", json!("desktop")),
             set_event(6, "push-url", json!("https://ntfy.sh/topic")),
+            set_event(7, "unattended-host", json!("allow")),
         ];
+        assert_eq!(
+            Settings::from_events(&events[..6]).unattended_host(),
+            UnattendedHost::Refuse
+        );
         let settings = Settings::from_events(&events);
+        assert_eq!(settings.unattended_host(), UnattendedHost::Allow);
         assert_eq!(settings.session_limit, Some(85));
         assert_eq!(settings.weekly_limit, None);
         assert_eq!(settings.notifications, Some(Notifications::Desktop));

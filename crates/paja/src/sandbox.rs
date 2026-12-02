@@ -535,6 +535,57 @@ static DETECTED_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// chosen, never what `PATH` holds later.
 static LAST_HOST_WHY: std::sync::Mutex<Option<Why>> = std::sync::Mutex::new(None);
 
+/// Whether a run nobody confirms may run its agents and checks on the host: the person's
+/// `unattended-host` setting (see `settings`), [`UnattendedHost::Refuse`] unless they chose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnattendedHost {
+    /// Such a run doesn't start ([`may_start`]).
+    #[default]
+    Refuse,
+    /// Such a run starts, as this user, with nobody asked first.
+    Allow,
+}
+
+/// Whether a run may start where `why` puts its agents and checks. One the person confirmed
+/// (`confirmed`) starts anywhere: they read the summary's "no sandbox" line before answering.
+/// One nobody confirms starts in a sandbox, or on the host only when `setting` allows it; the
+/// error says why it is the host and both ways out.
+pub fn may_start(confirmed: bool, why: Why, setting: UnattendedHost) -> Result<(), String> {
+    match (confirmed, why, setting) {
+        (true, _, _) | (_, Why::Set | Why::Detected, _) | (_, _, UnattendedHost::Allow) => Ok(()),
+        (false, Why::Off | Why::NotFound, UnattendedHost::Refuse) => Err(format!(
+            "this run asks nobody before it starts and has no sandbox, as {}, so its agents and \
+             the code they write would run as this user, with this user's files and sign-ins; \
+             {}",
+            host_cause(why),
+            unattended_host_fix(why)
+        )),
+    }
+}
+
+/// Why the host was chosen, as the refusal says it.
+fn host_cause(why: Why) -> String {
+    match why {
+        Why::Off => format!("{PROGRAM_VAR} is off"),
+        _ => format!("there is no `{DEFAULT_PROGRAM}` on PATH"),
+    }
+}
+
+/// The two ways out of [`may_start`]'s refusal on the host, for `why`.
+pub fn unattended_host_fix(why: Why) -> String {
+    let sandboxed = match why {
+        Why::Off => format!(
+            "unset {PROGRAM_VAR} and install Docker Sandboxes (`{DEFAULT_PROGRAM}`) if it isn't, \
+             so runs are sandboxed"
+        ),
+        _ => format!("install Docker Sandboxes (`{DEFAULT_PROGRAM}`) so runs are sandboxed"),
+    };
+    format!(
+        "{sandboxed}, or allow unattended runs on the host with `paja settings set \
+         unattended-host allow` (in Paja Desk: Settings)"
+    )
+}
+
 /// [`chosen`], with a detected `sbx` [`probe`]d first: one that is installed but doesn't work
 /// is an error that names the fix, never a silent fall back to the host. Neither is an `sbx`
 /// that this process detected before and that has left `PATH` since.
@@ -812,6 +863,11 @@ pub fn backend_why() -> Why {
 }
 
 impl Sbx {
+    /// Why this sandbox was chosen.
+    pub fn why(&self) -> Why {
+        self.why
+    }
+
     fn unavailable(&self) -> String {
         let named = match self.why {
             Why::Detected => "found on PATH".to_string(),
@@ -1031,6 +1087,31 @@ mod tests {
 
     fn active_name() -> Option<String> {
         active().map(|s| s.name)
+    }
+
+    #[test]
+    fn a_run_nobody_confirms_starts_on_the_host_only_when_the_person_allowed_it() {
+        use UnattendedHost::{Allow, Refuse};
+        for why in [Why::Set, Why::Detected, Why::Off, Why::NotFound] {
+            for setting in [Refuse, Allow] {
+                // Confirmed, the person decided for this run.
+                assert_eq!(may_start(true, why, setting), Ok(()), "{why:?} {setting:?}");
+                let unconfirmed = may_start(false, why, setting);
+                let host = matches!(why, Why::Off | Why::NotFound);
+                if host && setting == Refuse {
+                    let err = unconfirmed.unwrap_err();
+                    assert!(err.contains("Docker Sandboxes (`sbx`)"), "{err}");
+                    assert!(
+                        err.contains("paja settings set unattended-host allow"),
+                        "{err}"
+                    );
+                    assert_eq!(err.contains("unset PAJA_SBX"), why == Why::Off, "{err}");
+                } else {
+                    assert_eq!(unconfirmed, Ok(()), "{why:?} {setting:?}");
+                }
+            }
+        }
+        assert_eq!(UnattendedHost::default(), Refuse);
     }
 
     #[test]

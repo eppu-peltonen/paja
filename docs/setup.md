@@ -294,7 +294,9 @@ failure says how to fix it. The report lists them part by part:
   - The sandbox: which way agents run and why. With `sbx` on `PATH` (and `PAJA_SBX` unset), it checks that
     `sbx version` and `sbx ls` work, and fails with the fix when they don't. A warning, not a failure, when there is
     no `sbx` or `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the
-    deny-list hook only.
+    deny-list hook only. It also says whether runs nobody confirms (`--every`, `--workers`, `--yes`, Paja Desk) will
+    be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja settings
+    set unattended-host allow`.
 - **Mestari**:
   - `claude` runs and is signed in (`claude auth status`). It is a warning when Claude Code is older than the latest
     release (`claude update` fixes it): agents get Anthropic's safety updates only through Claude Code updates. The
@@ -334,7 +336,12 @@ the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check an
   programs in `.paja/commands`, and fail closed. It is not a sandbox and does not stand in for auto mode.
 - **The sandbox** (Docker Sandboxes, `sbx`). Used whenever `sbx` is installed, unless `PAJA_SBX=off`. Install it
   when people outside your team can write the repository's issues or code, and for long unattended runs (`paja run
-  --every`, `--workers` pools). Nothing requires Docker; see [`safety.md`](./safety.md).
+  --every`, `--workers` pools). Nothing requires Docker; see [`safety.md`](./safety.md). In the sandbox the hook does
+  not run: the sandbox and auto mode are the guard.
+- **Unattended runs need one of the two.** A run nobody confirms (`--every`, `--workers`, `--yes`, `--stop-on-stdin`,
+  one without a terminal, or one Paja Desk starts) refuses to start without a sandbox, before it claims anything, until
+  you allow it with `paja settings set unattended-host allow` (in Paja Desk: Settings). A single run on a terminal
+  asks you instead.
 
 ## Using Paja from Claude Code
 
@@ -493,7 +500,8 @@ it is done. Before the first agent starts, every `paja run` prints on stderr the
 branch it merges into (by squash), whether CI is required and whether a sandbox is in use. Without a sandbox it adds
 that agents and the checks run as you, with your files and sign-ins, and that the deny-list hook is a guardrail, not a
 sandbox. On a terminal, `--once` then asks for confirmation; `--yes` skips the question, and `--every` and runs without
-a terminal never ask. With `--json`, the report gains a `sandbox` field.
+a terminal never ask. A run that asks nobody and has no sandbox stops before it claims anything, unless you allowed it
+with `paja settings set unattended-host allow`. With `--json`, the report gains a `sandbox` field.
 
 `paja run --every 5` does the same in a loop. It builds the change, runs Vasara's checks, has it
 reviewed and lands it, or asks a question on the issue when it can't decide. Then it takes the next issue. When the
