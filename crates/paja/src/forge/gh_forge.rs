@@ -184,19 +184,20 @@ impl Forge for GhForge<'_> {
         })
     }
 
-    fn can_write(&self, login: &str) -> bool {
+    fn can_write(&self, login: &str) -> Option<bool> {
         if !is_user_login(login) {
-            return false;
+            return Some(false);
         }
         let path = format!("repos/{{owner}}/{{repo}}/collaborators/{login}/permission");
-        crate::gh::output_within(
+        let out = crate::gh::output_within(
             self.ok.path(),
             &["api", &path, "--jq", ".permission"],
             self.limit,
         )
-        .is_ok_and(|out| {
-            out.status.success() && permits_writing(&String::from_utf8_lossy(&out.stdout))
-        })
+        .ok()?;
+        out.status
+            .success()
+            .then(|| permits_writing(&String::from_utf8_lossy(&out.stdout)))
     }
 
     fn issue(&self, number: u64) -> Result<Outside> {

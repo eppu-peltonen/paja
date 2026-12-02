@@ -54,6 +54,8 @@ pub(crate) struct State {
     pub(crate) next_id: u64,
     /// The accounts that can't write to the repository; every other one can.
     pub(crate) read_only: BTreeSet<String>,
+    /// The accounts whose permission can't be read.
+    pub(crate) unreadable: BTreeSet<String>,
     /// Each login whose permission was asked, in turn.
     pub(crate) asked: Vec<String>,
     /// The calls that fail, by method name.
@@ -235,10 +237,10 @@ impl Forge for FakeForge {
         })
     }
 
-    fn can_write(&self, login: &str) -> bool {
+    fn can_write(&self, login: &str) -> Option<bool> {
         let mut state = self.0.borrow_mut();
         state.asked.push(login.into());
-        !state.read_only.contains(login)
+        (!state.unreadable.contains(login)).then(|| !state.read_only.contains(login))
     }
 
     fn issue(&self, number: u64) -> Result<Outside> {

@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    claim_on_github, get, replay_repo, sync_on, Claim, Labels, QueueRules, Race, CLAIM_SECS,
-    EV_CLOSED, FETCH_LIMIT,
+    claim_on_github, get, replay_repo, sync_on, Claim, Freeing, Labels, QueueRules, Race,
+    CLAIM_SECS, EV_CLOSED, FETCH_LIMIT,
 };
 use crate::forge::fake::{FakeForge, LOGIN, REPO};
 use crate::forge::Forge;
@@ -137,6 +137,54 @@ fn a_factory_signed_in_as_an_app_is_told_it_cannot_claim() {
     assert!(text.contains("installation token can't claim"), "{text}");
     assert!(forge.comments(5).is_empty());
     assert!(!forge.labels(5).contains(&labels.claimed()));
+}
+
+/// An issue holding factory aaaa's live claim by [`LOGIN`], whose permission can't be read,
+/// and a comment with the same factory id by an account that can only read: the claim's id.
+fn own_claim_unreadable(labels: &Labels) -> (FakeForge, u64) {
+    let forge = FakeForge::default();
+    forge.put(5, "", &["factory", &labels.claimed()]);
+    let own = forge.comment(5, &live_claim("aaaa"));
+    forge.comment_by(5, FOREVER_AS_AAAA, Some("mallory"));
+    let mut state = forge.0.borrow_mut();
+    state.read_only.insert("mallory".into());
+    state.unreadable.insert(LOGIN.into());
+    drop(state);
+    (forge, own)
+}
+
+/// A claim worded with factory aaaa's id, which anyone can read off an issue.
+const FOREVER_AS_AAAA: &str =
+    "Claimed by factory aaaa at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z";
+
+#[test]
+fn renewing_edits_its_own_claim_when_its_permission_cannot_be_read() {
+    let labels = Labels::default();
+    let (forge, own) = own_claim_unreadable(&labels);
+    let later = super::now_secs() + 60;
+    super::renew_on(&forge, &labels, 5, "aaaa", later).unwrap();
+    // Its own comment is edited, no second one posted, and the look-alike is left alone.
+    assert_eq!(
+        forge.comments(5),
+        [super::claim_text("aaaa", later), FOREVER_AS_AAAA.into()]
+    );
+    assert_eq!(
+        forge.0.borrow().comments[&own].author.as_deref(),
+        Some(LOGIN)
+    );
+}
+
+#[test]
+fn freeing_deletes_its_own_claim_when_its_permission_cannot_be_read() {
+    let labels = Labels::default();
+    for freeing in [Freeing::Own, Freeing::Every] {
+        let (forge, _) = own_claim_unreadable(&labels);
+        let mut failures = Vec::new();
+        let stays = super::free_on(&forge, &labels, 5, "aaaa", freeing, &mut failures).unwrap();
+        assert_eq!((stays, failures), (None, Vec::new()), "{freeing:?}");
+        assert_eq!(forge.comments(5), [FOREVER_AS_AAAA], "{freeing:?}");
+        assert!(!forge.labels(5).contains(&labels.claimed()), "{freeing:?}");
+    }
 }
 
 #[test]

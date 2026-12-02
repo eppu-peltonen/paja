@@ -94,7 +94,7 @@ pub(super) fn judge(comment: &Comment, author_writes: bool) -> Judged {
 /// Who can write to the repository, asked of the forge once per login.
 pub(super) struct Writers<'a> {
     forge: &'a dyn Forge,
-    known: RefCell<BTreeMap<String, bool>>,
+    known: RefCell<BTreeMap<String, Option<bool>>>,
 }
 
 impl<'a> Writers<'a> {
@@ -105,7 +105,12 @@ impl<'a> Writers<'a> {
         }
     }
 
-    fn can_write(&self, login: &str) -> bool {
+    /// Whether `comment`'s author can write: None when the forge couldn't say. A comment with
+    /// no author is a no.
+    fn author_writes(&self, comment: &Comment) -> Option<bool> {
+        let Some(login) = comment.author_login() else {
+            return Some(false);
+        };
         if let Some(known) = self.known.borrow().get(login) {
             return *known;
         }
@@ -130,9 +135,7 @@ pub(super) fn claims(view: &View, writers: &Writers) -> Claims {
         if parse_claim_comment(&comment.body, &comment.url).is_none() {
             continue;
         }
-        let writes = comment
-            .author_login()
-            .is_some_and(|login| writers.can_write(login));
+        let writes = writers.author_writes(comment) == Some(true);
         match judge(comment, writes) {
             Judged::Counts(claim) => claims.counted.push(claim),
             Judged::Ignored => claims.ignored.push(comment.url.clone()),
@@ -140,6 +143,26 @@ pub(super) fn claims(view: &View, writers: &Writers) -> Claims {
         }
     }
     claims
+}
+
+/// The claims factory `me` goes by when it renews or frees its own: those that count, and its
+/// own whose author the forge couldn't be asked about, oldest first. A lookup that fails once
+/// must not hide a factory's claim from itself. One the forge answered no about stays out: the
+/// factory id is public, so anyone can word a comment with it.
+pub(super) fn claims_for(view: &View, writers: &Writers, me: &str) -> Vec<ClaimComment> {
+    view.comments
+        .iter()
+        .filter_map(|comment| {
+            let claim = parse_claim_comment(&comment.body, &comment.url)?;
+            match writers.author_writes(comment) {
+                None if claim.factory == me => Some(claim),
+                answer => match judge(comment, answer == Some(true)) {
+                    Judged::Counts(claim) => Some(claim),
+                    Judged::Ignored | Judged::NotAClaim => None,
+                },
+            }
+        })
+        .collect()
 }
 
 /// Whether the claim this factory just posted is among the ignored ones, so it can never win:

@@ -226,8 +226,8 @@ mod claims;
 mod events;
 mod queue;
 use claims::{
-    claim_text, holder, label_is_another_factories, own_claim_ignored, race_result, race_winner,
-    to_free, ClaimComment, Writers,
+    claim_text, claims_for, holder, label_is_another_factories, own_claim_ignored, race_result,
+    race_winner, to_free, ClaimComment, Writers,
 };
 use events::{checkouts, placed, unplaced, Fact, Placed};
 pub use events::{
@@ -1328,12 +1328,24 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
     let me = factory_id(home)?;
     let ok = crate::ahjo::untampered(home, checkout)?;
     let labels = Labels::of_default_branch(&ok)?;
-    let claimed = labels.claimed();
     let forge = GhForge::new(home, &ok);
-    let view = forge.thread(number)?;
     let now = now_secs();
-    let text = claim_text(&me, now);
-    let claims = counted_claims(&view, &Writers::of(&forge));
+    renew_on(&forge, &labels, number, &me, now)?;
+    let mine = Claim {
+        factory: me,
+        stale_after: Some(format_utc(now + CLAIM_SECS)),
+    };
+    let name = forge.repo_name()?;
+    claim_event(&name, number, Some(&mine)).record(home)?;
+    Ok(())
+}
+
+/// What [`renew_claim`] writes on the forge for factory `me` at `now`.
+fn renew_on(forge: &dyn Forge, labels: &Labels, number: u64, me: &str, now: u64) -> Result<()> {
+    let claimed = labels.claimed();
+    let view = forge.thread(number)?;
+    let text = claim_text(me, now);
+    let claims = claims_for(&view, &Writers::of(forge), me);
     let mine = claims.iter().rev().find(|c| c.factory == me);
     // A stale claim is posted again rather than edited: edited, it would keep its old place
     // in comment order and win the race against a claim posted while it was stale.
@@ -1367,12 +1379,6 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
             },
         )?;
     }
-    let mine = Claim {
-        factory: me,
-        stale_after: Some(format_utc(now + CLAIM_SECS)),
-    };
-    let name = forge.repo_name()?;
-    claim_event(&name, number, Some(&mine)).record(home)?;
     Ok(())
 }
 
@@ -1407,37 +1413,10 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
     let result = (|| -> Result<()> {
         let ok = crate::ahjo::untampered(home, checkout)?;
         let labels = Labels::of_default_branch(&ok)?;
-        let me = match freeing {
-            Freeing::Every => None,
-            Freeing::Own => Some(factory_id(home)?),
-        };
-        // Looked at first: the label may be gone already, or this repository may never have
-        // had it, and removing a label that doesn't exist is an error.
+        let me = factory_id(home)?;
         let forge = GhForge::new(home, &ok);
-        let view = forge.thread(number)?;
-        // The live claim comments go too: left behind, one would win every other factory's race
-        // check until it went stale.
-        let now = now_secs();
-        let live: Vec<ClaimComment> = counted_claims(&view, &Writers::of(&forge))
-            .into_iter()
-            .filter(|c| !c.is_stale(now))
-            .collect();
-        let escalated = labels.parked(&view);
-        let (delete, stays) = to_free(&live, me.as_deref(), escalated);
-        for id in delete {
-            // Carry on past a delete that fails (another account's comment answers 403), so
-            // the label still comes off and the rest still go.
-            if let Err(err) = forge.delete_comment(id) {
-                failures.push(format!("deleting claim comment {id}: {err:#}"));
-            }
-        }
+        let stays = free_on(&forge, &labels, number, &me, freeing, &mut failures)?;
         let name = forge.repo_name()?;
-        let labelled = view.has_label(&labels.claimed());
-        if stays.is_none() && labelled {
-            forge.remove_label(number, &labels.claimed())?;
-        }
-        // Recorded as a sync would read it: an issue without the label holds nothing.
-        let stays = stays.filter(|_| labelled);
         claim_event(&name, number, stays.as_ref()).record(home)?;
         Ok(())
     })();
@@ -1452,6 +1431,43 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
             failures.join("; ")
         );
     }
+}
+
+/// What freeing does on the forge for factory `me`: the claim that stays on the issue, as a
+/// sync would read it. A comment that couldn't be deleted is added to `failures`.
+fn free_on(
+    forge: &dyn Forge,
+    labels: &Labels,
+    number: u64,
+    me: &str,
+    freeing: Freeing,
+    failures: &mut Vec<String>,
+) -> Result<Option<Claim>> {
+    // Looked at first: the label may be gone already, or this repository may never have had
+    // it, and removing a label that doesn't exist is an error.
+    let view = forge.thread(number)?;
+    // The live claim comments go too: left behind, one would win every other factory's race
+    // check until it went stale.
+    let now = now_secs();
+    let live: Vec<ClaimComment> = claims_for(&view, &Writers::of(forge), me)
+        .into_iter()
+        .filter(|c| !c.is_stale(now))
+        .collect();
+    let own = (freeing == Freeing::Own).then_some(me);
+    let (delete, stays) = to_free(&live, own, labels.parked(&view));
+    for id in delete {
+        // Carry on past a delete that fails (another account's comment answers 403), so the
+        // label still comes off and the rest still go.
+        if let Err(err) = forge.delete_comment(id) {
+            failures.push(format!("deleting claim comment {id}: {err:#}"));
+        }
+    }
+    let labelled = view.has_label(&labels.claimed());
+    if stays.is_none() && labelled {
+        forge.remove_label(number, &labels.claimed())?;
+    }
+    // An issue without the label holds nothing.
+    Ok(stays.filter(|_| labelled))
 }
 
 /// What a `paja run` could take now, in the order it takes them: the items earlier runs left

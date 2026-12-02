@@ -154,7 +154,8 @@ repository may be public. `paja run` claims an item by adding the label `<work l
 `paja`; created when the repository lacks it) and posting one comment, `Claimed by factory <id> at <UTC time>; stale
 after <time>`, six hours on. It then reads the issue again. Every reader of a race goes by one rule: the first live
 claim comment wins. Only a claim whose author can write to the repository counts (GitHub's permission for the account
-is `admin`, `maintain` or `write`; an answer that can't be read is no, and each reader asks once per login): anyone may
+is `admin`, `maintain` or `write`; an answer that can't be read is no, except that a factory renewing or freeing its
+own claim still counts it, and each reader asks once per login): anyone may
 comment on a public repository, and a claim by a reader or a deleted account is read as if it weren't there. A sync
 lists the ones it read under `claims_ignored` (their URLs) in `paja work sync --json`. So a factory needs a user
 account's token: an app's installation token writes as `name[bot]`, which has no such permission, and a factory whose

@@ -25,9 +25,9 @@ pub trait Forge {
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;
     /// Issue `number`'s labels and comments, oldest comment first, each with its author.
     fn thread(&self, number: u64) -> Result<Thread>;
-    /// Whether the account `login` can write to the repository. An answer that can't be read
-    /// is no.
-    fn can_write(&self, login: &str) -> bool;
+    /// Whether the account `login` can write to the repository: None when the answer can't be
+    /// read, which every caller takes as no, except for a factory's own claim.
+    fn can_write(&self, login: &str) -> Option<bool>;
     /// Issue `number` as its author wrote it.
     fn issue(&self, number: u64) -> Result<Outside>;
     /// Whether issue or pull request `number` is open.
