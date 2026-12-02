@@ -142,6 +142,23 @@ pub(super) fn claims(view: &View, writers: &Writers) -> Claims {
     claims
 }
 
+/// Whether the claim this factory just posted is among the ignored ones, so it can never win:
+/// the comment `own`, or, when the forge gave no id and no claim of `me` counts, any that names
+/// `me`.
+pub(super) fn own_claim_ignored(view: &View, read: &Claims, me: &str, own: Option<u64>) -> bool {
+    if own.is_none() && read.counted.iter().any(|c| c.factory == me) {
+        return false;
+    }
+    view.comments
+        .iter()
+        .filter(|c| read.ignored.contains(&c.url))
+        .filter_map(|c| parse_claim_comment(&c.body, &c.url))
+        .any(|c| match own {
+            Some(own) => c.id == Some(own),
+            None => c.factory == me,
+        })
+}
+
 /// Who holds an issue, from its labels and the claims that count, when the issue has the
 /// claimed label: the factory in the first live claim comment, the one that won the race (a
 /// loser whose comment couldn't be deleted is later), else in the latest claim comment. An

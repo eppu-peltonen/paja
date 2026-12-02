@@ -119,6 +119,16 @@ pub(super) fn label_missing(err: &anyhow::Error, label: &str) -> bool {
     text.lines().any(|line| line.contains(&quoted))
 }
 
+/// Whether `login` is a user account's, whose permission on a repository can be asked: letters,
+/// digits, hyphens, and the `_` of a managed user's `name_shortcode`, all safe in a URL path.
+/// An app's `name[bot]` is no user's.
+pub(super) fn is_user_login(login: &str) -> bool {
+    !login.is_empty()
+        && login
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// Whether an account's permission on a repository, as GitHub's collaborator permission answer
 /// names it, lets it write there.
 pub(super) fn permits_writing(permission: &str) -> bool {
@@ -129,6 +139,16 @@ pub(super) fn permits_writing(permission: &str) -> bool {
 mod tests {
     use super::*;
     use crate::forge::MergeMethod;
+
+    #[test]
+    fn a_managed_users_login_is_asked_about_and_an_apps_is_not() {
+        for yes in ["jane", "paja-bot", "jane_acme"] {
+            assert!(is_user_login(yes), "{yes}");
+        }
+        for no in ["", "my-app[bot]", "a/b", "..", "a?b"] {
+            assert!(!is_user_login(no), "{no}");
+        }
+    }
 
     #[test]
     fn only_admin_maintain_and_write_permit_writing() {

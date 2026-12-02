@@ -108,6 +108,9 @@ In PowerShell: `$env:GH_TOKEN = "<the token>"`. Your other terminals keep your o
 and `paja run --check`. Paja needs the token to merge pull requests, so the repository's settings must let it; if you
 protect the default branch, a token cannot get around that. Don't write the token in a file in the repository.
 
+The token must be a user account's, with write access to the repository: a factory's claims count only then (see
+[Whose claims count](#whose-claims-count)), so a GitHub App's installation token can't claim work.
+
 ## Whose claims count
 
 Factories that share a queue claim an item with a `Claimed by` comment on its issue. On a public repository anyone can

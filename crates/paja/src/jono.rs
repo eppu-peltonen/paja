@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -226,8 +226,8 @@ mod claims;
 mod events;
 mod queue;
 use claims::{
-    claim_text, holder, label_is_another_factories, race_result, race_winner, to_free,
-    ClaimComment, Writers,
+    claim_text, holder, label_is_another_factories, own_claim_ignored, race_result, race_winner,
+    to_free, ClaimComment, Writers,
 };
 use events::{checkouts, placed, unplaced, Fact, Placed};
 pub use events::{
@@ -1251,7 +1251,12 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
             return Err(not_taken(err));
         }
     };
-    let claims = counted_claims(&view, &Writers::of(forge));
+    let read = claims::claims(&view, &Writers::of(forge));
+    if own_claim_ignored(&view, &read, me, own) {
+        take_back(forge, &claimed, number, me, own);
+        return Err(not_taken(anyhow!(OWN_CLAIM_IGNORED)));
+    }
+    let claims = read.counted;
     // Set waiting by some home since the last sync: not this factory's to take. Only this
     // factory's comment goes, and the claimed label only when no other claim is on the issue:
     // a waiting item's claim stays however old it is.
@@ -1285,6 +1290,12 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
     }
     Ok(race)
 }
+
+/// Why a factory's own claim doesn't count, and what to do.
+const OWN_CLAIM_IGNORED: &str = "GitHub didn't say the account that wrote this factory's claim \
+     comment can write to the repository. Sign `gh` (or set `GH_TOKEN`) in as a user account \
+     with write access; a GitHub App's installation token can't claim. Check with `gh auth \
+     status`, then run again";
 
 /// The colour of the claimed label, when Paja creates it.
 const CLAIMED_COLOR: &str = "fbca04";

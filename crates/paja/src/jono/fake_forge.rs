@@ -125,6 +125,21 @@ fn two_factories_that_can_write_settle_on_the_earlier_claim() {
 }
 
 #[test]
+fn a_factory_signed_in_as_an_app_is_told_it_cannot_claim() {
+    let labels = Labels::default();
+    let forge = FakeForge::default();
+    forge.put(5, "", &["factory"]);
+    // The forge says no for the account this factory's comments are written by.
+    forge.0.borrow_mut().read_only.insert(LOGIN.into());
+    let err = claim_on_github(&forge, &labels, 5, "aaaa").unwrap_err();
+    let text = format!("{err:#}");
+    assert!(text.contains("so it was not taken"), "{text}");
+    assert!(text.contains("installation token can't claim"), "{text}");
+    assert!(forge.comments(5).is_empty());
+    assert!(!forge.labels(5).contains(&labels.claimed()));
+}
+
+#[test]
 fn a_claim_that_cannot_be_read_back_is_taken_back() {
     let labels = Labels::default();
     let forge = FakeForge::default();
