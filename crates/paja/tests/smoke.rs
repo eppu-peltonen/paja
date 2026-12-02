@@ -17291,7 +17291,8 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
 }
 
 /// A pull request whose checks never appear within a short `wait` says so, as it does past
-/// five minutes, not that CI was still going.
+/// thirty minutes, not that CI was still going. They may only be late on GitHub's side, so the
+/// question also says the change needs nothing and that an answer lands it once they have run.
 #[test]
 fn checks_that_never_appear_within_a_short_wait_say_so() {
     let f = Factory::new("test -f feature.txt\n", "land");
@@ -17302,7 +17303,11 @@ fn checks_that_never_appear_within_a_short_wait_say_so() {
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
         question.contains("no CI checks appeared on")
-            && question.contains("within 3 seconds; check the workflows")
+            && question.contains("within 3 seconds, so Paja did not land it")
+            && question.contains("GitHub is sometimes slow to start them")
+            && question.contains("The change itself needs nothing")
+            && question.contains("Paja checks this pull request's CI again before it lands")
+            && !question.contains("CI did not report")
             && !question.contains("still going"),
         "{question}"
     );
