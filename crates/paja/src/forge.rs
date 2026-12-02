@@ -11,9 +11,11 @@ use serde::Deserialize;
 #[cfg(test)]
 pub(crate) mod fake;
 mod gh_forge;
+mod rules;
 
 pub(crate) use gh_forge::gh;
 pub use gh_forge::GhForge;
+pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
 
 /// What Jono and landing ask of the forge that holds their repository.
 pub trait Forge {
@@ -60,6 +62,14 @@ pub trait Forge {
     fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged>;
     /// The commit merged pull request `pr` landed as, when the forge says.
     fn merge_commit(&self, pr: &str) -> Option<String>;
+
+    /// The rules that hold for `branch`, from the repository's rulesets and its classic branch
+    /// protection together, and why either couldn't be read.
+    fn branch_rules(&self, branch: &str) -> BranchRead;
+    /// The first tag whose name starts with `prefix`, as a full ref (`refs/tags/v1.0.0`), if any.
+    fn first_release_tag(&self, prefix: &str) -> Result<Option<String>, RulesUnreadable>;
+    /// The repository's active rulesets that target tags.
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable>;
 }
 
 /// A label to put on an issue, with how the repository shows it if it has to be created.

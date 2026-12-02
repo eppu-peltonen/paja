@@ -9,8 +9,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    comment_id, Checks, Forge, IssueState, MergeMethod, NewLabel, NewPullRequest, OpenIssue,
-    Outside, RepoSettings, Thread, Unmergeable, Unmerged,
+    comment_id, BranchRead, Checks, Forge, IssueState, MergeMethod, NewLabel, NewPullRequest,
+    OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread, Unmergeable, Unmerged,
 };
 use crate::ahjo::Untampered;
 use crate::comment::body_file;
@@ -58,7 +58,8 @@ impl<'a> GhForge<'a> {
         GhForge { limit, ..self }
     }
 
-    fn gh(&self, args: &[&str]) -> Result<String> {
+    /// `gh args` in the checkout, within the limit; also how `rules.rs` asks for the rules.
+    pub(super) fn gh(&self, args: &[&str]) -> Result<String> {
         gh_within(self.ok, args, self.limit)
     }
 
@@ -425,6 +426,19 @@ impl Forge for GhForge<'_> {
         .ok()
         .map(|oid| oid.trim().to_string())
         .filter(|oid| (7..=64).contains(&oid.len()) && oid.chars().all(|c| c.is_ascii_hexdigit()))
+    }
+
+    // The paths, JSON and error texts of the rules are in `forge/rules.rs`.
+    fn branch_rules(&self, branch: &str) -> BranchRead {
+        self.read_branch_rules(branch)
+    }
+
+    fn first_release_tag(&self, prefix: &str) -> Result<Option<String>, RulesUnreadable> {
+        self.read_first_release_tag(prefix)
+    }
+
+    fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
+        self.read_tag_rulesets()
     }
 }
 

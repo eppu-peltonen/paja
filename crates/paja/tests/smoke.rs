@@ -4620,7 +4620,13 @@ fn run_check_reports_each_check_and_the_fix_for_a_failure() {
              \"auth status\") if [ -f {d}/gh-signed-out ]; then echo 'You are not logged into any GitHub hosts' >&2; exit 1; fi ;;\n\
              \"repo view\") echo '{{\"viewerPermission\": \"ADMIN\"}}' ;;\n\
              \"label list\") echo '[{{\"name\": \"factory\"}}]' ;;\n\
-             \"workflow list\") echo 'CI	active	1' ;;\nesac\n"
+             \"workflow list\") echo 'CI	active	1' ;;\n\
+             \"api \"*) if [ -f {d}/gh-refuses ]; then echo 'gh: Must have admin rights to Repository. (HTTP 403)' >&2; exit 1; fi\n\
+               case \"$2\" in\n\
+               *rules/branches/*) echo '[]' ;;\n\
+               */protection) echo '{{\"message\": \"Branch not protected\"}}'; echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1 ;;\n\
+               *matching-refs/tags/v) echo '[]' ;;\n\
+               esac ;;\nesac\n"
         ),
     );
     let claude = program(
@@ -4758,6 +4764,44 @@ fn run_check_reports_each_check_and_the_fix_for_a_failure() {
         sandbox["detail"].as_str().unwrap().contains("as this user"),
         "{sandbox}"
     );
+    // GitHub has no rules for the default branch: one warning that names what is missing and
+    // the fix, and the report is still ready. No release tags, so no tag check.
+    let branch = check(&report, "branch protection");
+    assert_eq!(branch["status"], "warning", "{branch}");
+    assert_eq!(branch["part"], "Ahjo", "{branch}");
+    let detail = branch["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("direct pushes are allowed") && detail.contains("no status check"),
+        "{branch}"
+    );
+    assert!(
+        branch["fix"]
+            .as_str()
+            .unwrap()
+            .contains("required approvals at 0"),
+        "{branch}"
+    );
+    assert!(
+        !report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "tag protection"),
+        "{report}"
+    );
+    // A gh that may not see the rules: the check says it can't tell, and is no ok.
+    std::fs::write(tmp.path().join("gh-refuses"), "").unwrap();
+    let (refused_success, refused) = run_check();
+    assert_eq!(refused_success, home_ok, "{refused}");
+    let branch = check(&refused, "branch protection");
+    assert_eq!(branch["status"], "warning", "{branch}");
+    let detail = branch["detail"].as_str().unwrap();
+    assert!(
+        detail.starts_with("can't tell whether main is protected") && detail.contains("HTTP 403"),
+        "{branch}"
+    );
+    assert_eq!(check(&refused, "tag protection")["status"], "warning");
+    std::fs::remove_file(tmp.path().join("gh-refuses")).unwrap();
 
     // A signed-out gh and a default branch without `.paja/checks`.
     std::fs::write(tmp.path().join("gh-signed-out"), "").unwrap();
