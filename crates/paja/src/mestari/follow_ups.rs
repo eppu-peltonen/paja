@@ -1,5 +1,6 @@
 use super::*;
-use crate::redact::{body_file, public_places, redact, user_homes, GITHUB_COMMENT_CHARS};
+use crate::comment::{body_file, GITHUB_COMMENT_CHARS};
+use crate::redact::{public_places, redact, user_homes};
 
 /// What kind of finding a reviewer reports beside its verdict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

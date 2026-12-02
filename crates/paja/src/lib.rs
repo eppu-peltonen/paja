@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::too_many_lines, clippy::cognitive_complexity))]
 
 pub mod ahjo;
+mod comment;
 pub mod describe;
 pub mod events;
 mod gh;

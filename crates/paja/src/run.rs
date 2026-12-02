@@ -46,8 +46,8 @@ pub const EV_FOLLOW_UP: &str = "run.follow_up";
 /// paths the planning agent chose and why), `build` or `fix` (the session's closing result, and
 /// its question when it asked one), `review`, `re-review` or `review-2` (the whole review, with
 /// `reviewer` as in `run.reviewed`) or `arbiter` (its reasoning, and its answer or question).
-/// `text` went through [`crate::redact::redact_for_comment`] and was cut at
-/// [`crate::redact::QUOTED_CHARS`] when `cut`.
+/// `text` went through [`crate::comment::redact_for_comment`] and was cut at
+/// [`crate::comment::QUOTED_CHARS`] when `cut`.
 pub const EV_ACCOUNT: &str = "run.account";
 /// Whether an agent step's transcript was published to `paja-records`, recorded when the step
 /// ends and only with `sessions = full`: `{repo, number, round, role, reviewer, published}`, plus

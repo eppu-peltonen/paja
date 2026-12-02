@@ -36,7 +36,7 @@ the real repository, to the smoke tests.
 
 - **Dependency order**, lowest first; a module names only modules before it, and `forbid` rules in `.paja/structure`
   hold it at zero: `platform`; `events` (with `events/compat.rs`), `home`; `sandbox`, `hook`, `gh` (runs `gh`), `redact`
-  (text safe for a public comment), `run` (the `run.*` event names, `StepUsage`); `ahjo`; `jono`; `settings`, `usage`,
+  (secrets and local paths out of text), `comment` (a public comment's text), `run` (the `run.*` event names, `StepUsage`); `ahjo`; `jono`; `settings`, `usage`,
   `structure`; `posti`; `mestari`; `kaava`, `describe`; `init`, `mcp`, `main`. Move what two modules need below both.
 - `crates/paja/src/events.rs`: the append-only event log, the core's only source of truth.
 - `crates/paja/src/home.rs`: the state directory (`$PAJA_HOME`, default `~/.paja`) and its lock.

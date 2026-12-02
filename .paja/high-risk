@@ -4,6 +4,8 @@
 # letter case.
 crates/paja/src/events.rs
 crates/paja/src/redact.rs
+crates/paja/src/redact/
+crates/paja/src/comment.rs
 crates/paja/src/run.rs
 crates/paja/src/mestari/mod.rs
 crates/paja/src/mestari/agent.rs

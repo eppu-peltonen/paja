@@ -724,8 +724,12 @@ pub(super) fn tell_with(home: &Home, repo: &Path, item: &WorkItem, notice: &crat
 /// Ask the person on the issue. The question can quote CI logs or review text, so it is
 /// redacted first: the issue is public.
 pub(super) fn comment(home: &Home, repo: &Path, item: &WorkItem, question: &str) -> Result<()> {
-    let question =
-        crate::redact::redact_for_comment(question, repo, home.root(), crate::redact::QUOTED_CHARS);
+    let question = crate::comment::redact_for_comment(
+        question,
+        repo,
+        home.root(),
+        crate::comment::QUOTED_CHARS,
+    );
     let body = format!(
         "**Paja needs a decision on this issue.**\n\n{question}\n\nAnswer with \
          `paja work answer {n} \"<your answer>\"` (or `/paja:answer` in Claude Code). That records \

@@ -17,13 +17,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// The home lock, held while writing; released when this is dropped or the process exits.
-/// [`EventLog::append`] takes one, and only [`HomeLock::take`] makes one, so the compiler
-/// keeps every write under it:
+/// [`EventLog::append`] takes one, and only `Home::lock` makes one (through this type's
+/// crate-private `take`, which `.paja/structure` lets only `home.rs` call), so the compiler
+/// keeps every write under the home's own lock. Outside the core, a lock can't be built:
 ///
 /// ```compile_fail
 /// fn forge(file: std::fs::File) -> paja::events::HomeLock {
 ///     paja::events::HomeLock { _file: file }
 /// }
+/// ```
+///
+/// nor taken on a file of the caller's choosing:
+///
+/// ```compile_fail
+/// use paja::events::HomeLock as Lock;
+/// let lock = Lock::take(std::path::Path::new("lock"), std::time::Duration::ZERO);
 /// ```
 #[derive(Debug)]
 pub struct HomeLock {
@@ -33,8 +41,8 @@ pub struct HomeLock {
 impl HomeLock {
     /// Take the OS file lock at `path` (the home's `lock`), waiting up to `limit` for another
     /// `paja` process to release it. The operating system releases it if the process dies,
-    /// even on Ctrl-C or a crash.
-    pub fn take(path: &Path, limit: Duration) -> Result<HomeLock> {
+    /// even on Ctrl-C or a crash. Only the home calls this, with its own lock file.
+    pub(crate) fn take(path: &Path, limit: Duration) -> Result<HomeLock> {
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)

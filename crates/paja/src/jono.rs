@@ -2985,10 +2985,10 @@ pub fn answer(home: &Home, repo: &Path, number: u64, text: &str) -> Result<WorkI
     // From a file: a long answer would not fit a Windows command line.
     let top = crate::ahjo::top_level(&ok).unwrap_or_else(|_| ok.path().to_path_buf());
     let text =
-        crate::redact::redact_for_comment(text, &top, home.root(), crate::redact::QUOTED_CHARS);
+        crate::comment::redact_for_comment(text, &top, home.root(), crate::comment::QUOTED_CHARS);
     let body = format!("**Answer to Paja's question.**\n\n{text}");
     let posted =
-        crate::redact::body_file(home, &format!("answer-{number}"), &body).and_then(|file| {
+        crate::comment::body_file(home, &format!("answer-{number}"), &body).and_then(|file| {
             let posted = gh(
                 &ok,
                 &[

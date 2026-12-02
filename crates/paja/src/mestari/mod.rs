@@ -56,7 +56,7 @@ use land::*;
 use review::{review_prompt, review_schema};
 use usage::*;
 
-use crate::redact::{body_file, redact_for_comment, QUOTED_CHARS};
+use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
 use progress::*;
 pub use progress::{format_utc, progress};
 pub use usage::{
@@ -2428,11 +2428,11 @@ fn run_item(
     let (reason, feedback) = if ci_red {
         (
             "CI still failed",
-            crate::redact::redact_for_comment(
+            crate::comment::redact_for_comment(
                 &feedback,
                 repo,
                 home.root(),
-                crate::redact::QUOTED_CHARS,
+                crate::comment::QUOTED_CHARS,
             ),
         )
     } else {

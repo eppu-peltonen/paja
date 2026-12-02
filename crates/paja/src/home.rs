@@ -324,6 +324,26 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_an_append_takes_comes_from_the_homes_own_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("a")).unwrap();
+        let lock: HomeLock = home.lock().unwrap();
+        let event = home
+            .events()
+            .append(&lock, "test.one", serde_json::json!({}))
+            .unwrap();
+        assert_eq!(event.seq, 1);
+        assert!(dir.path().join("a").join("lock").is_file());
+        // Held, it holds every handle on this home, and no other home.
+        let same = Home::at(dir.path().join("a")).unwrap();
+        assert!(same.lock_within(Duration::from_millis(50)).is_err());
+        let other = Home::at(dir.path().join("b")).unwrap();
+        assert!(other.lock_within(Duration::from_millis(50)).is_ok());
+        drop(lock);
+        assert!(same.lock_within(Duration::from_millis(50)).is_ok());
+    }
+
+    #[test]
     fn a_lock_taken_within_a_limit_gives_up_at_it() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path()).unwrap();

@@ -36,7 +36,8 @@ in `.paja/structure` (zero each) hold it:
 ```
 platform
 events (with its submodule compat), home
-sandbox, hook, gh (running the GitHub CLI), redact (text safe for a public comment), run (the `run.*` event names
+sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
+  public comment's quoted text and body file), run (the `run.*` event names
   and what a step spent)
 ahjo
 jono
@@ -47,7 +48,8 @@ kaava, describe
 init, mcp, main
 ```
 
-`EventLog::append` takes a `HomeLock`, which only `events::HomeLock::take` makes (a `compile_fail` doc test on it
+`EventLog::append` takes a `HomeLock`, which only `Home::lock` makes (`HomeLock::take` is crate-private, and a `forbid` rule lets only `home.rs` call
+it) (a `compile_fail` doc test on it
 shows it can't be forged), so a write without the home lock still doesn't compile. `paja work show` joins Jono's item
 with Mestari's live view (`mestari::live::show`), so Jono never reaches up into Mestari.
 
