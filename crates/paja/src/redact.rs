@@ -1,5 +1,5 @@
 //! Text made safe to show in public: tokens redacted and local paths named, not shown. A
-//! comment ([`crate::comment`]) and a published transcript are both built on it.
+//! public comment (`comment.rs`) and a published transcript are both built on it.
 
 use std::path::{Path, PathBuf};
 
