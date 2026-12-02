@@ -539,7 +539,7 @@ changes, newest first, with `from`, the status before, null for an import, and `
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
 gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/structure`, `.paja/models`,
-`.paja/commands`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
+`.paja/commands`, `.paja/protected`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
 `max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out) and `limits` (`session` and
@@ -641,7 +641,7 @@ Then, for at most five rounds:
    `rule` as `forbid <glob> [!<glob>...] <regex>`; the command exits non-zero when `failed` isn't empty, so CI can run
    it.
 
-   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/models`,
+   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/protected`, `.paja/models`,
    `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
    (`init/claude.rs`), which carries the ten design rules of `canon.md` in words that fit any project. Its
    `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
@@ -1151,10 +1151,21 @@ recommended; Paja uses it whenever `sbx` is installed.
   checkout shares. Its revisions and paths must stay inside the worktree. `cargo fmt` takes options only with
   `--check`, since `--all` and `-p` can reach path dependencies outside the worktree.
 - **Writes** stay in the environment: file edits and git's paths must resolve inside the root, with symlinks followed,
-  and never into a `.git`, `.cargo`, `.github` or `.claude` directory, a `rust-toolchain` or `.gitattributes` file or a
-  rustfmt or clippy configuration file at any depth, in any letter case, Unicode's included, and on every platform also
-  as Windows would open them: with trailing dots or spaces, a `:` stream, or an 8.3 short name (reading them is fine). A
-  file tool path may not hold `..`. `git rm` takes plain files only, and `git commit` needs `-m`. These rules cover
+  and never reach a protected name at any depth, in any letter case, Unicode's included, and on every platform also
+  as Windows would open them: with trailing dots or spaces, a `:` stream, or an 8.3 short name (reading them is fine).
+  Protected names come in two tiers (`hook/protected.rs`). Built in, and not removable by any file: `.git`, `.github`,
+  `.claude` and `.gitattributes`. The project's: `.paja/protected`, read from the default branch with the rest of
+  Kaava and never from the branch under review, one file or directory name per line, `#` comments allowed, naming the
+  files that only configure a linter, formatter, type checker or test runner. Mestari passes that list to every
+  agent's hook as `--protected` (comma-terminated like `--programs`); a hook given none uses the Rust names (`.cargo`,
+  `rust-toolchain`, `rust-toolchain.toml`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml`), and so
+  does a repository without the file, as before it existed. A file that can't be parsed stops the agent. The refusal
+  names the file and says the rule comes from `.paja/protected` on the default branch. The hook's self-test tries a
+  write to the list's first name and must see it blocked. `paja init` writes the file from each stack's names in
+  `init/table.rs` (the stack's standard configuration names, and the others it knows that the repository has) and from
+  the init agent's proposals, kept only when a file of that name is on the default branch; it lists every name in
+  `.paja/high-risk` too, and `paja run --check` warns about a name `.paja/high-risk` doesn't cover. A file that also
+  carries what a builder must edit (a package manifest) is high risk only. A file tool path may not hold `..`. `git rm` takes plain files only, and `git commit` needs `-m`. These rules cover
   paths an agent names; a file its code writes can still be staged by `git add -A`, and then makes the change high risk.
 - **Reads** of single files outside the worktree are limited to `/usr` and dependency sources (`$CARGO_HOME/registry`,
   `$CARGO_HOME/git` and `$RUSTUP_HOME`, from the hook's own environment); never `/proc`, `/sys`, `/dev`, other hidden

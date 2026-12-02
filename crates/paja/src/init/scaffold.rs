@@ -378,6 +378,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         (COMMANDS_FILE.into(), commands_file(&d)),
         (MODELS_FILE.into(), MODELS.into()),
         (HIGH_RISK_FILE.into(), high_risk_file(&stacks)),
+        (crate::hook::PROTECTED_FILE.into(), protected_file(&stacks)),
         (LABELS_FILE.into(), LABELS.into()),
         (STRUCTURE_FILE.into(), structure_file(&stacks)),
         (CLAUDE_FILE.into(), new_claude_file(&dir, &d, &labels)),

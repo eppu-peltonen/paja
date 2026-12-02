@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{anyhow, bail, Context, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::progress::progress;
 use super::session::{Harness, UsageLimit};
@@ -23,8 +23,10 @@ use spent::LiveTally;
 use std::sync::Arc;
 
 pub(super) mod claude_code;
+mod deny_list;
 pub(super) mod spent;
 pub(super) use claude_code::{usage_check, ClaudeCode};
+pub(super) use deny_list::{check_hook, hook_settings, Allowed};
 
 /// `claude`, or the program named by `PAJA_CLAUDE` (tests point it at a fake).
 pub(super) fn claude_program() -> String {
@@ -598,15 +600,21 @@ fn claude_with(
     let (settings, stamp, exe) = if !needs_hook {
         (String::new(), PathBuf::new(), PathBuf::new())
     } else {
-        // The programs the project allows, as main has them; a file that can't be read or
-        // parsed stops the agent before it starts.
+        // The programs the project allows and the names it protects, as main has them; a file
+        // that can't be read or parsed stops the agent before it starts.
         let programs = match programs {
             Some(given) => Ok(given.to_vec()),
             None => read_from_base(&env.path, base, crate::hook::COMMANDS_FILE)
                 .and_then(|text| crate::hook::Commands::parse(text.as_deref()))
                 .map(|c| if read_only { c.reviewer } else { c.builder }),
+        }?;
+        let protected = read_from_base(&env.path, base, crate::hook::PROTECTED_FILE)
+            .and_then(|text| crate::hook::parse_protected(text.as_deref()))?;
+        let allowed = Allowed {
+            programs: &programs,
+            protected: &protected,
         };
-        programs.and_then(|programs| hook_settings(&env.path, home, read_only, &programs))?
+        hook_settings(&env.path, home, read_only, &allowed)?
     };
     // The prompt goes on stdin, not the command line: a review prompt holds the diff, and
     // Windows refuses a command line over 32,767 characters (os error 206).
@@ -1075,161 +1083,6 @@ pub(super) fn discard(env: &Env, to: &str) -> Result<()> {
     Ok(())
 }
 
-/// Keeps stamp directory names unique within one process.
-static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Claude Code settings that run every tool call through `paja hook`, bounded to `root`.
-/// Before handing them out, check that the hook really blocks a push and allows `git status`; an
-/// agent never starts under a hook that doesn't.
-pub(super) fn hook_settings(
-    root: &Path,
-    home: &Home,
-    read_only: bool,
-    programs: &[String],
-) -> Result<(String, PathBuf, PathBuf)> {
-    refuse_hook_policies()?;
-    let exe = hook_binary(home)?;
-    // The stamp sits in a fresh directory only this user can enter, so nobody can plant it
-    // beforehand; creating the directory fails if the name is already taken.
-    let private = std::env::temp_dir().join(format!(
-        "paja-stamp-{}-{}-{}",
-        std::process::id(),
-        crate::events::now_ms(),
-        STAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    crate::platform::create_private_dir(&private)
-        .with_context(|| format!("creating the hook's stamp directory {}", private.display()))?;
-    let stamp = private.join("stamp");
-    // Test the very command Claude Code will run, with a throwaway stamp of its own, so a
-    // path the shell reads differently fails here and not on every tool call.
-    let trial = private.join("self-test");
-    // The shipped command is built once; the trial differs from it in the stamp word only.
-    let command = match hook_command(&exe, root, home.root(), &stamp, read_only, programs) {
-        Ok(command) => command,
-        Err(err) => {
-            let _ = std::fs::remove_dir(&private);
-            return Err(err);
-        }
-    };
-    let tested = crate::platform::quote_hook_word(&stamp)
-        .and_then(|real| Ok((real, crate::platform::quote_hook_word(&trial)?)))
-        .and_then(|(real, fake)| {
-            let swapped =
-                command.replacen(&format!("--stamp {real}"), &format!("--stamp {fake}"), 1);
-            if swapped == command {
-                bail!("the hook command `{command}` has no stamp word to test with");
-            }
-            self_test_hook(&swapped, root, read_only)
-        });
-    let _ = std::fs::remove_file(&trial);
-    if let Err(err) = tested {
-        let _ = std::fs::remove_dir(&private);
-        return Err(err);
-    }
-    // Claude Code's timeout also counts as "allow", so leave the hook's own deadline room.
-    let timeout = crate::hook::HOOK_DEADLINE_SECS * 3;
-    let settings = json!({
-        "hooks": {
-            "PreToolUse": [{
-                "matcher": "*",
-                "hooks": [{"type": "command", "command": command, "timeout": timeout}]
-            }]
-        }
-    })
-    .to_string();
-    Ok((settings, stamp, exe))
-}
-
-/// The shell command Claude Code runs for every tool call. It only blocks on exit 2, so a
-/// hook that can't start (127), is killed or fails in any other way must block too.
-fn hook_command(
-    exe: &Path,
-    root: &Path,
-    home: &Path,
-    stamp: &Path,
-    read_only: bool,
-    programs: &[String],
-) -> Result<String> {
-    Ok(format!(
-        "{} hook --root {} --home {} --stamp {}{} --programs {} || exit 2",
-        crate::platform::quote_hook_word(exe)?,
-        crate::platform::quote_hook_word(root)?,
-        crate::platform::quote_hook_word(home)?,
-        crate::platform::quote_hook_word(stamp)?,
-        if read_only { " --read-only" } else { "" },
-        crate::platform::quote_hook_word(Path::new(&crate::hook::encode_programs(programs)))?
-    ))
-}
-
-/// Run the hook `command` through the shell, as Claude Code does, and check that it blocks a
-/// push (a commit when `read_only`) and allows a build.
-fn self_test_hook(command: &str, root: &Path, read_only: bool) -> Result<()> {
-    let (blocked, build) = crate::hook::self_test_inputs(root, read_only);
-    let (code, stderr) = run_hook_once(command, &blocked)?;
-    let blocks = code == Some(2) && stderr.contains("Blocked by Paja's deny-list");
-    let (code, _) = run_hook_once(command, &build)?;
-    if !blocks || code != Some(0) {
-        bail!(
-            "the deny-list hook command `{command}` failed its self-test (it must block `{}` \
-             and allow `git status`), so no agent will start; rebuild paja from main, and \
-             check that every path in the command exists as written",
-            if read_only { "git commit" } else { "git push" }
-        );
-    }
-    Ok(())
-}
-
-/// Managed (administrator) settings load whatever `--setting-sources` says, and two of their
-/// keys would silently drop Mestari's hook. Refuse to start agents on such a machine.
-fn refuse_hook_policies() -> Result<()> {
-    let mut paths = Vec::new();
-    for dir in crate::platform::managed_settings_dirs() {
-        let dir = dir.as_path();
-        paths.push(dir.join("managed-settings.json"));
-        // Drop-in files next to it carry the same keys.
-        if let Ok(entries) = std::fs::read_dir(dir.join("managed-settings.d")) {
-            let mut drop_ins: Vec<PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|x| x == "json"))
-                .collect();
-            drop_ins.sort();
-            paths.extend(drop_ins);
-        }
-    }
-    for path in &paths {
-        let path = path.display();
-        let text = match std::fs::read_to_string(path.to_string()) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(err) => {
-                return Err(err).with_context(|| {
-                    format!(
-                        "reading Claude Code's managed settings {path}, which could switch off \
-                         Paja's deny-list hook; make it readable or run Paja elsewhere"
-                    )
-                })
-            }
-        };
-        let settings: Value = serde_json::from_str(&text).with_context(|| {
-            format!(
-                "reading Claude Code's managed settings {path}, which is not valid JSON; ask \
-                     the machine's administrator to fix it, or run Paja on another machine"
-            )
-        })?;
-        for key in ["disableAllHooks", "allowManagedHooksOnly"] {
-            if settings[key] == Value::Bool(true) {
-                bail!(
-                    "Claude Code's managed settings ({path}) set `{key}`, which would switch off \
-                     Paja's deny-list hook, so no agent will start; ask the machine's \
-                     administrator to drop it, or run Paja on another machine"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
 /// This paja's own bytes, read once per process: what the hook copy must match, whatever later
 /// happens to the file.
 static RUNNING: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
@@ -1564,65 +1417,6 @@ fn hook_binary(home: &Home) -> Result<PathBuf> {
     // Keep the copy fresh so another run's cleanup leaves it alone.
     crate::platform::touch(&exe);
     Ok(exe)
-}
-
-fn run_hook_once(command: &str, input: &str) -> Result<(Option<i32>, String)> {
-    let mut child = crate::platform::hook_shell(command)?
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .with_context(|| format!("starting the deny-list hook command `{command}`"))?;
-    // A hook that exits without reading its input is judged by its exit code, not the pipe.
-    if let Err(err) = std::io::Write::write_all(
-        child.stdin.as_mut().context("the hook's stdin")?,
-        input.as_bytes(),
-    ) {
-        if err.kind() != std::io::ErrorKind::BrokenPipe {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err).with_context(|| {
-                format!(
-                    "sending the self-test to the deny-list hook command `{command}`; rebuild \
-                     paja from main"
-                )
-            });
-        }
-    }
-    drop(child.stdin.take());
-    // Drain stderr while waiting, so a chatty hook can't fill the pipe and look hung.
-    let mut stderr = child.stderr.take().context("the hook's stderr")?;
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
-        text
-    });
-    // The hook blocks itself after its deadline; anything longer is a hung binary.
-    let deadline = std::time::Instant::now()
-        + std::time::Duration::from_secs(crate::hook::HOOK_DEADLINE_SECS + 10);
-    while child
-        .try_wait()
-        .inspect_err(|_| {
-            let _ = child.kill();
-        })
-        .with_context(|| format!("waiting for the deny-list hook command `{command}`"))?
-        .is_none()
-    {
-        if std::time::Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!(
-                "the deny-list hook command `{command}` hung in its self-test, so no agent \
-                 will start; rebuild paja from main"
-            );
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    let code = child
-        .wait()
-        .with_context(|| format!("waiting for the deny-list hook command `{command}`"))?
-        .code();
-    Ok((code, reader.join().unwrap_or_default()))
 }
 
 /// A snapshot of the git configuration, hooks and attributes a worktree's git reads, all of
@@ -2092,6 +1886,7 @@ impl GitGuard {
 
 #[cfg(test)]
 mod tests {
+    use super::deny_list::{hook_command, self_test_hook};
     use super::*;
 
     #[test]
@@ -2407,16 +2202,20 @@ mod tests {
     fn a_broken_hook_command_fails_the_self_test_and_is_named() {
         let tmp = tempfile::tempdir().unwrap();
         // The command Claude Code would run, pointing at a hook binary that isn't there.
+        let allowed = Allowed {
+            programs: &["cargo".to_string()],
+            protected: &[],
+        };
         let command = hook_command(
             &tmp.path().join("no-such-paja"),
             tmp.path(),
             tmp.path(),
             &tmp.path().join("stamp"),
             false,
-            &["cargo".to_string()],
+            &allowed,
         )
         .unwrap();
-        let why = self_test_hook(&command, tmp.path(), false)
+        let why = self_test_hook(&command, tmp.path(), false, &[])
             .unwrap_err()
             .to_string();
         assert!(why.contains("failed its self-test"), "{why}");
@@ -2425,8 +2224,8 @@ mod tests {
 
     /// A working hook command, built by `hook_command` and run through the shell by
     /// `self_test_hook`, passes: a quoting regression shows up here without a smoke run. The
-    /// stand-in hook blocks only a push and checks that it got every word, through paths with
-    /// a space and a quote.
+    /// stand-in hook blocks only a push and a write to `ruff.toml`, and checks that it got every
+    /// word, through paths with a space and a quote.
     #[cfg(unix)]
     #[test]
     fn a_working_hook_command_passes_the_self_test_through_the_shell() {
@@ -2441,10 +2240,10 @@ mod tests {
             &exe,
             format!(
                 "#!/bin/sh
-                 [ \"$1 $2 $4 $6 $8\" = 'hook --root --home --stamp --programs' ] || exit 1
-                 [ \"$3|$5|$7\" = '{}|{}|{}' ] || exit 1
+                 [ \"$1 $2 $4 $6 $8 ${{10}}\" = 'hook --root --home --stamp --programs --protected' ] || exit 1
+                 [ \"$3|$5|$7|$9\" = '{}|{}|{}|cargo,' ] || exit 1
                  input=$(cat)
-                 case \"$input\" in *'git push'*) echo \"Blocked by Paja's deny-list\" >&2; exit 2 ;; esac
+                 case \"$input\" in *'git push'*|*ruff.toml*) echo \"Blocked by Paja's deny-list\" >&2; exit 2 ;; esac
                  exit 0
 ",
                 root.display().to_string().replace('\'', "'\\''"),
@@ -2454,13 +2253,21 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let command =
-            hook_command(&exe, &root, &home, &stamp, false, &["cargo".to_string()]).unwrap();
-        self_test_hook(&command, &root, false).unwrap();
+        let (programs, ruff) = (["cargo".to_string()], ["ruff.toml".to_string()]);
+        let allowed = Allowed {
+            programs: &programs,
+            protected: &ruff,
+        };
+        let command = hook_command(&exe, &root, &home, &stamp, false, &allowed).unwrap();
+        self_test_hook(&command, &root, false, &ruff).unwrap();
         // A command whose words the stand-in doesn't get as expected (here `--read-only` where
         // it wants `--programs`) fails, so the pass above came from the words arriving intact.
-        let read_only = hook_command(&exe, &root, &home, &stamp, true, &[]).unwrap();
-        assert!(self_test_hook(&read_only, &root, true).is_err());
+        let read_only = hook_command(&exe, &root, &home, &stamp, true, &allowed).unwrap();
+        assert!(self_test_hook(&read_only, &root, true, &ruff).is_err());
+        // A hook that lets a write to the first protected name through fails too.
+        let mypy = ["mypy.ini".to_string()];
+        let why = self_test_hook(&command, &root, false, &mypy).unwrap_err();
+        assert!(why.to_string().contains("a write to `mypy.ini`"), "{why}");
     }
 
     #[test]
@@ -2675,7 +2482,11 @@ mod tests {
         let home = Home::at(tmp.path().join("home")).unwrap();
         let root = tmp.path().join(std::ffi::OsStr::from_bytes(b"work-\xff"));
         std::fs::create_dir_all(&root).unwrap();
-        let err = hook_settings(&root, &home, false, &[]).unwrap_err();
+        let none = Allowed {
+            programs: &[],
+            protected: &[],
+        };
+        let err = hook_settings(&root, &home, false, &none).unwrap_err();
         assert!(format!("{err:#}").contains("is not valid UTF-8"), "{err:#}");
     }
 

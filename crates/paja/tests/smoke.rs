@@ -3711,6 +3711,68 @@ fn run_check_reads_a_default_branch_that_is_not_main() {
     assert!(structure["fix"].is_null(), "{report}");
 }
 
+/// `paja run --check` judges main's `.paja/protected`: fine without it, a warning that names
+/// each entry `.paja/high-risk` doesn't cover, and a failure when it can't be parsed. The hook
+/// check tries a write to the list's first name.
+#[test]
+fn run_check_reports_protected_names_that_are_not_high_risk() {
+    let f = Factory::new("true\n", "land");
+    let check = |name: &str| {
+        let output = paja_command()
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .env("PAJA_GH", &f.gh)
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let found = checks.iter().find(|c| c["name"] == name);
+        found.unwrap_or_else(|| panic!("{report}")).clone()
+    };
+
+    let missing = check("protected");
+    assert_eq!(missing["part"], "Vasara", "{missing}");
+    assert_eq!(missing["status"], "ok", "{missing}");
+
+    // Covered as an exact entry and by a single-name prefix; `ruff.toml` is not covered.
+    f.on_main(".paja/high-risk", ".eslintrc.json\nrust-toolchain\n");
+    f.on_main(
+        ".paja/protected",
+        ".eslintrc.json\nrust-toolchain.toml\nruff.toml\n",
+    );
+    let warned = check("protected");
+    assert_eq!(warned["status"], "warning", "{warned}");
+    let detail = warned["detail"].as_str().unwrap();
+    assert!(detail.contains("names ruff.toml, which"), "{warned}");
+    let hook = check("deny-list hook");
+    assert_eq!(hook["status"], "ok", "{hook}");
+    let proved = hook["detail"].as_str().unwrap();
+    assert!(
+        proved.contains("refuses a write to `.eslintrc.json`"),
+        "{hook}"
+    );
+
+    f.on_main(
+        ".paja/high-risk",
+        ".eslintrc.json\nrust-toolchain\nruff.toml\n",
+    );
+    let covered = check("protected");
+    assert_eq!(covered["status"], "ok", "{covered}");
+    assert!(covered["fix"].is_null(), "{covered}");
+
+    f.on_main(".paja/protected", "a/b\n");
+    let broken = check("protected");
+    assert_eq!(broken["status"], "failed", "{broken}");
+    assert!(
+        broken["fix"].as_str().unwrap().contains(".paja/protected"),
+        "{broken}"
+    );
+}
+
 #[test]
 fn run_check_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();
@@ -8591,8 +8653,12 @@ fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_f
         "{kaava}"
     );
     let files = kaava["files"].as_array().unwrap();
-    assert_eq!(files.len(), 11, "{kaava}");
+    assert_eq!(files.len(), 12, "{kaava}");
     assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
+    assert!(
+        files.iter().any(|f| f["path"] == ".paja/protected"),
+        "{kaava}"
+    );
     // With an origin that names no default branch, it says what to fetch.
     git(
         &repo,
@@ -14070,6 +14136,58 @@ fn the_builder_may_run_what_paja_commands_lists_and_nothing_else() {
     assert_eq!(hook_verdict(reviewer, "fake-tool test").0, Some(2));
 }
 
+/// A name `.paja/protected` on main lists is one the builder's hook refuses to write, with a
+/// message that names the file, and the run record shows what the builder was told. The
+/// branch's own `.paja/protected` is never read: the reviewers that come after it still get
+/// main's list. The fake builder runs the very hook command its call carried, as Claude Code
+/// would before a Write (Unix only: the command is taken from the call with `sed`).
+#[cfg(unix)]
+#[test]
+fn the_hook_refuses_a_name_main_protects_and_never_reads_the_branchs_list() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".eslintrc.json", "{}\n");
+    f.on_main(
+        ".paja/protected",
+        "# the linter's own config\n.eslintrc.json\n",
+    );
+    let d = f.tmp.path().display();
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        format!(
+            "cmd=$(grep -o '\"command\":\"[^\"]*\"' {d}/claude-args.log | tail -n 1 | sed 's/^\"command\":\"//; s/\"$//')\n\
+             printf '{{\"tool_name\": \"Write\", \"tool_input\": {{\"file_path\": \"%s/.eslintrc.json\", \"content\": \"x\"}}, \"cwd\": \"%s\"}}' \"$PWD\" \"$PWD\" | sh -c \"$cmd\" 2> {d}/hook-said\n\
+             echo $? > {d}/hook-code\n\
+             said=$(tr -d '\"\\\\' < {d}/hook-said | tr '\\n' ' ')\n\
+             printf '{{\"is_error\": false, \"result\": \"Tried .eslintrc.json: %s\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.1}}\\n' \"$said\" > {d}/stream.jsonl\n\
+             printf 'nothing.toml\\n' > .paja/protected && git add .paja/protected\n"
+        ),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    let read = |name: &str| std::fs::read_to_string(f.tmp.path().join(name)).unwrap();
+    let said = read("hook-said");
+    assert_eq!(read("hook-code").trim(), "2", "{said}");
+    assert!(said.contains("Blocked by Paja's deny-list"), "{said}");
+    assert!(
+        said.contains("`.eslintrc.json` is listed in .paja/protected on the default branch"),
+        "{said}"
+    );
+    let record = record_of(&f, 5);
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("is listed in .paja/protected on the default branch"),
+        "{markdown}"
+    );
+    // The reviewers ran on the branch whose list says `nothing.toml`, and got main's.
+    let calls = f.claude_calls();
+    let reviewers: Vec<&String> = calls.iter().filter(|c| c.contains("--read-only")).collect();
+    assert!(!reviewers.is_empty(), "{calls:?}");
+    for call in reviewers {
+        assert!(call.contains("--protected '.eslintrc.json,'"), "{call}");
+    }
+}
+
 #[test]
 fn a_hook_without_mestaris_list_blocks_everything() {
     let tmp = tempfile::tempdir().unwrap();
@@ -15617,6 +15735,9 @@ fn init_sets_a_node_repository_up_in_a_pull_request_and_is_refused_twice() {
     assert!(checks.contains("npm test\n") && checks.contains("npm run lint\n"));
     assert!(show(&repo, "paja/init", ".paja/commands").contains("\nnpm\nreview npm\n"));
     assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\n.github/\n"));
+    let protected = show(&repo, "paja/init", ".paja/protected");
+    assert!(protected.contains("\neslint.config.js\n"), "{protected}");
+    assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\neslint.config.js\n"));
     assert!(show(&repo, "paja/init", ".paja/models").contains("build sonnet"));
     assert!(show(&repo, "paja/init", "CLAUDE.md").contains("## Working with Paja"));
     assert!(show(&repo, "paja/init", ".github/workflows/paja.yml").contains("run: npm test"));
@@ -16628,7 +16749,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     assert!(ok, "{out}");
     assert_eq!(
         out["files"],
-        serde_json::json!([".paja/structure", "CLAUDE.md"]),
+        serde_json::json!([".paja/protected", ".paja/structure", "CLAUDE.md"]),
         "{out}"
     );
     assert_eq!(show(&repo, "paja/init", ".paja/checks"), "make check\n");
@@ -16636,7 +16757,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     let log = std::fs::read_to_string(_tmp.path().join("gh.log")).unwrap();
     let create = log.lines().find(|l| l.starts_with("pr create")).unwrap();
     assert!(
-        create.contains("`.paja/structure`, `CLAUDE.md`."),
+        create.contains("`.paja/protected`, `.paja/structure`, `CLAUDE.md`."),
         "{create}"
     );
     assert!(!create.contains("`.paja/checks`"), "{create}");
