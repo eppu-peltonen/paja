@@ -2446,7 +2446,9 @@ mod tests {
     use crate::mestari::plan::EV_POOL_PLANNED;
     use std::process::Command;
 
-    /// Record an event as given, so a test can write any payload, old shapes included.
+    /// Record an event as given, so a test can write any payload, old shapes included. Only the
+    /// planner tests, which run where `true` and `sleep` are programs, use it.
+    #[cfg(unix)]
     fn record(home: &Home, kind: &str, data: Value) -> Result<Event> {
         let lock = home.lock()?;
         home.events().append(&lock, kind, data)
