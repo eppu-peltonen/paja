@@ -119,10 +119,26 @@ pub(super) fn label_missing(err: &anyhow::Error, label: &str) -> bool {
     text.lines().any(|line| line.contains(&quoted))
 }
 
+/// Whether an account's permission on a repository, as GitHub's collaborator permission answer
+/// names it, lets it write there.
+pub(super) fn permits_writing(permission: &str) -> bool {
+    matches!(permission.trim(), "admin" | "maintain" | "write")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::forge::MergeMethod;
+
+    #[test]
+    fn only_admin_maintain_and_write_permit_writing() {
+        for yes in ["admin", "maintain", "write\n"] {
+            assert!(permits_writing(yes), "{yes}");
+        }
+        for no in ["read", "triage", "none", "", "WRITE"] {
+            assert!(!permits_writing(no), "{no}");
+        }
+    }
 
     #[test]
     fn only_a_missing_label_is_taken_for_one() {

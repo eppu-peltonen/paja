@@ -2579,7 +2579,7 @@ impl Factory {
                  \"issue comment\") case \"$5\" in Claimed*) if [ -f {d}/claim-down ]; then echo 'HTTP 502' >&2; exit 1; fi\n\
                  if [ -f {d}/view-down-after-claim ]; then touch {d}/view-down; fi\n\
                  id=88; if [ -f {d}/comment-id ]; then id=$(cat {d}/comment-id); fi; echo $((id + 1)) > {d}/comment-id\n\
-                 if [ ! -f {d}/claim-vanishes ]; then printf '{{\"body\": \"%s\", \"url\": \"https://example.com/acme/app/issues/%s#issuecomment-%s\"}}\\n' \"$5\" \"$3\" \"$id\" >> {d}/posted-$3; fi\n\
+                 if [ ! -f {d}/claim-vanishes ]; then printf '{{\"body\": \"%s\", \"url\": \"https://example.com/acme/app/issues/%s#issuecomment-%s\", \"author\": {{\"login\": \"paja-bot\"}}}}\\n' \"$5\" \"$3\" \"$id\" >> {d}/posted-$3; fi\n\
                  echo https://example.com/acme/app/issues/$3#issuecomment-$id ;; *) if [ -f {d}/gh-down ]; then exit 1; fi ;; esac ;;\n\
                  \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'factory-needs-answer' not found\" >&2; exit 1; fi\n\
                  if [ -f {d}/no-claimed-label ] && case \"$*\" in *\"--add-label factory-claimed\"*) true ;; *) false ;; esac; then printf \"failed to update https://github.com/acme/app/issues/$3: 'factory-claimed' not found\\nfailed to update 1 issue\\n\" >&2; exit 1; fi\n\
@@ -2590,6 +2590,7 @@ impl Factory {
                  \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  if [ \"$3\" = factory-claimed ]; then rm -f {d}/no-claimed-label; fi ;;\n\
                  \"api user\") echo paja-bot ;;\n\
+                 \"api repos/\"*/permission) l=${{2%/permission}}; l=${{l##*/}}; if grep -qx \"$l\" {d}/read-only 2>/dev/null; then echo read; else echo write; fi ;;\n\
                  \"api repos/\"*/comments) n=$(echo \"$2\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ -f {d}/records-$n ]; then cat {d}/records-$n; fi ;;\n\
                  \"api -X\") body=; for a in \"$@\"; do case \"$a\" in body=@*) body=${{a#body=@}} ;; esac; done\n\
                  if [ -n \"$body\" ]; then if [ -f {d}/record-down ] || {{ [ -f {d}/record-down-later ] && [ -f {d}/record-writes ]; }}; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cp \"$body\" {d}/record-body; echo \"$3 $4\" >> {d}/record-writes\n\
@@ -2600,7 +2601,7 @@ impl Factory {
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
                  if [ -f {d}/claim-goes-stale ] && [ -f {d}/race-read ]; then p=$(echo \"$p\" | sed 's/stale after [^\"]*/stale after 2020-01-02T00:00:00Z/')\n\
-                 if [ -f {d}/then-claimed ]; then if [ -n \"$p\" ]; then p=\"$p,\"; fi; p=\"$p{{\\\"body\\\": \\\"Claimed by factory abc123 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z\\\", \\\"url\\\": \\\"https://example.com/acme/app/issues/5#issuecomment-77\\\"}}\"; fi; fi\n\
+                 if [ -f {d}/then-claimed ]; then if [ -n \"$p\" ]; then p=\"$p,\"; fi; p=\"$p{{\\\"body\\\": \\\"Claimed by factory abc123 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z\\\", \\\"url\\\": \\\"https://example.com/acme/app/issues/5#issuecomment-77\\\", \\\"author\\\": {{\\\"login\\\": \\\"other-bot\\\"}}}}\"; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-before ]; then b=$(cat {d}/after-race-before); if [ -n \"$p\" ]; then p=\"$b,$p\"; else p=$b; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-after ]; then a=$(cat {d}/after-race-after); if [ -n \"$p\" ]; then p=\"$p,$a\"; else p=$a; fi; fi\n\
                  if [ -n \"$p\" ]; then touch {d}/race-read; fi\n\
@@ -8854,7 +8855,7 @@ fn another_homes_factory_leaves_an_item_labelled_waiting_alone() {
     // Labelled waiting and claimed by another factory: backing off keeps that factory's label.
     std::fs::write(
         f.tmp.path().join("view-5.json"),
-        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by factory other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60"}]}"#,
+        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by factory other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60", "author": {"login": "other-bot"}}]}"#,
     )
     .unwrap();
     std::fs::write(
@@ -11694,6 +11695,7 @@ fn claim_comment(factory: &str, stale_after: &str) -> Value {
     serde_json::json!({
         "body": format!("Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after {stale_after}"),
         "url": "https://example.com/acme/app/issues/5#issuecomment-77",
+        "author": {"login": "other-bot"},
     })
 }
 
@@ -11787,6 +11789,22 @@ fn a_stale_claim_is_taken_and_the_run_claims_the_item_on_github() {
     let factories = events_of(&f, "factory.created");
     assert_eq!(factories.len(), 1, "{factories:?}");
     assert_eq!(factories[0]["data"]["id"], id);
+}
+
+#[test]
+fn a_claim_by_an_account_that_cannot_write_does_not_hold_the_item() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    // The same live claim as in the race below, but by an account GitHub says can only read.
+    f.claimed_by_other(false, "2999-01-01T00:00:00Z");
+    std::fs::write(f.tmp.path().join("read-only"), "other-bot\n").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let log = f.gh_log();
+    assert!(
+        log.contains("api repos/{owner}/{repo}/collaborators/other-bot/permission"),
+        "{log}"
+    );
 }
 
 #[test]
@@ -11945,7 +11963,7 @@ fn claim_patched(log: &str) -> bool {
 /// says it is on.
 fn live_claim(factory: &str, id: u64) -> String {
     format!(
-        r#"{{"body": "Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-{id}"}}"#
+        r#"{{"body": "Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-{id}", "author": {{"login": "other-bot"}}}}"#
     )
 }
 

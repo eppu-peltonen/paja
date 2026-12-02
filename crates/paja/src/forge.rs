@@ -23,8 +23,11 @@ pub trait Forge {
     fn repo_name(&self) -> Result<String>;
     /// The open issues that carry `label`, oldest first, at most `limit` of them.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;
-    /// Issue `number`'s labels and comments, oldest comment first.
+    /// Issue `number`'s labels and comments, oldest comment first, each with its author.
     fn thread(&self, number: u64) -> Result<Thread>;
+    /// Whether the account `login` can write to the repository. An answer that can't be read
+    /// is no.
+    fn can_write(&self, login: &str) -> bool;
     /// Issue `number` as its author wrote it.
     fn issue(&self, number: u64) -> Result<Outside>;
     /// Whether issue or pull request `number` is open.
@@ -120,6 +123,19 @@ pub struct Comment {
     /// Where the comment is on the web; its id is the end of it.
     #[serde(default)]
     pub url: String,
+    /// Who wrote it; None for a deleted account.
+    #[serde(default)]
+    pub author: Option<Author>,
+}
+
+impl Comment {
+    /// Its author's login, None when the forge names none.
+    pub fn author_login(&self) -> Option<&str> {
+        self.author
+            .as_ref()
+            .map(|a| a.login.as_str())
+            .filter(|login| !login.is_empty())
+    }
 }
 
 /// The id of the comment at `url` (`…#issuecomment-<id>`), or None when the URL names none.

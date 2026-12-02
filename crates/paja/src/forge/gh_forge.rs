@@ -21,6 +21,7 @@ mod reads;
 
 use reads::{
     cut_short, failed_checks, failed_job, label_missing, last_table, merge_refusal, parse_settings,
+    permits_writing,
 };
 
 /// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
@@ -180,6 +181,23 @@ impl Forge for GhForge<'_> {
                  comments; check `gh auth status`",
                 program()
             )
+        })
+    }
+
+    fn can_write(&self, login: &str) -> bool {
+        // A user's login is letters, digits and hyphens; anything else (an app's `name[bot]`)
+        // has no collaborator permission to ask about, and doesn't belong in the path.
+        if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return false;
+        }
+        let path = format!("repos/{{owner}}/{{repo}}/collaborators/{login}/permission");
+        crate::gh::output_within(
+            self.ok.path(),
+            &["api", &path, "--jq", ".permission"],
+            self.limit,
+        )
+        .is_ok_and(|out| {
+            out.status.success() && permits_writing(&String::from_utf8_lossy(&out.stdout))
         })
     }
 

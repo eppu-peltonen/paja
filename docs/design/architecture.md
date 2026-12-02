@@ -153,7 +153,10 @@ home claims anything it records a random factory id (`factory.created`); the id 
 repository may be public. `paja run` claims an item by adding the label `<work label>-claimed` (`paja-claimed` for
 `paja`; created when the repository lacks it) and posting one comment, `Claimed by factory <id> at <UTC time>; stale
 after <time>`, six hours on. It then reads the issue again. Every reader of a race goes by one rule: the first live
-claim comment wins. If another factory's live claim comment is ahead of its own, that factory won, so the run deletes its
+claim comment wins. Only a claim whose author can write to the repository counts (GitHub's permission for the account
+is `admin`, `maintain` or `write`; an answer that can't be read is no, and each reader asks once per login): anyone may
+comment on a public repository, and a claim by a reader or a deleted account is read as if it weren't there. A sync
+lists the ones it read under `claims_ignored` (their URLs) in `paja work sync --json`. If another factory's live claim comment is ahead of its own, that factory won, so the run deletes its
 own comment and tries the next item. If its own comment is gone (a factory giving the item back deleted it as a later
 claim) it lost too, and leaves the item, taking the label off unless another factory's live claim is on the issue. When
 it lost to another factory the label stays: it is shared, and it now marks the winner's claim (taking it off would make

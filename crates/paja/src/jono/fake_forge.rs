@@ -7,7 +7,7 @@ use super::{
     claim_on_github, get, replay_repo, sync_on, Claim, Labels, QueueRules, Race, CLAIM_SECS,
     EV_CLOSED, FETCH_LIMIT,
 };
-use crate::forge::fake::{FakeForge, REPO};
+use crate::forge::fake::{FakeForge, LOGIN, REPO};
 use crate::forge::Forge;
 use crate::home::Home;
 
@@ -59,6 +59,69 @@ fn the_first_live_claim_wins_and_the_loser_deletes_its_own() {
         claim_on_github(&forge, &labels, 5, "aaaa").unwrap(),
         Race::Won
     );
+}
+
+/// A claim that never goes stale, as anyone may post it on a public repository.
+const FOREVER: &str =
+    "Claimed by factory evil at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z";
+
+#[test]
+fn a_non_writers_claim_holds_nothing_and_a_sync_lists_it() {
+    let (_dir, home) = home();
+    let labels = Labels::default();
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().read_only.insert("mallory".into());
+    // Another factory's claim went stale; then someone who can't write posted one that never
+    // does, and another with no account behind it.
+    forge.put(5, "", &["factory", &labels.claimed()]);
+    forge.comment(
+        5,
+        &super::claim_text("bbbb", super::now_secs() - CLAIM_SECS - 1),
+    );
+    let ignored = forge.comment_by(5, FOREVER, Some("mallory"));
+    let ghost = forge.comment_by(5, FOREVER, None);
+    let report = sync_on(&home, &forge, &labels, &QueueRules::default()).unwrap();
+    let url = |id| format!("https://example.com/{REPO}/issues/5#issuecomment-{id}");
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["claims_ignored"],
+        serde_json::json!([url(ignored), url(ghost)]),
+        "{json}"
+    );
+    // The holder is the stale claim, as if the other two weren't there: the item is free.
+    let item = get_item(&home, 5);
+    assert_eq!(item.claim.as_ref().unwrap().factory, "bbbb");
+    assert_eq!(super::held_by_other(&[], &item, super::now_secs()), None);
+    assert_eq!(
+        claim_on_github(&forge, &labels, 5, "aaaa").unwrap(),
+        Race::Won
+    );
+
+    // Without the claimed label a sync doesn't read the issue, and the claim race is won all
+    // the same.
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().read_only.insert("mallory".into());
+    forge.put(6, "", &["factory"]);
+    forge.comment_by(6, FOREVER, Some("mallory"));
+    assert_eq!(
+        claim_on_github(&forge, &labels, 6, "aaaa").unwrap(),
+        Race::Won
+    );
+    // Each author is asked about once per read.
+    assert_eq!(forge.0.borrow().asked, ["mallory", LOGIN]);
+}
+
+#[test]
+fn two_factories_that_can_write_settle_on_the_earlier_claim() {
+    let labels = Labels::default();
+    let forge = FakeForge::default();
+    forge.put(5, "", &["factory"]);
+    forge.comment_by(5, &live_claim("bbbb"), Some("other-account"));
+    match claim_on_github(&forge, &labels, 5, "aaaa").unwrap() {
+        Race::LostTo(Claim { factory, .. }) => assert_eq!(factory, "bbbb"),
+        other => panic!("expected a loss, got {other:?}"),
+    }
+    assert_eq!(forge.comments(5), [live_claim("bbbb")]);
 }
 
 #[test]

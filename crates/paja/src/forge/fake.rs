@@ -9,8 +9,9 @@ use std::time::Instant;
 use anyhow::{anyhow, bail, Result};
 
 use super::{
-    BranchRead, Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel, NewPullRequest,
-    OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread, Unmergeable, Unmerged,
+    Author, BranchRead, Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel,
+    NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread,
+    Unmergeable, Unmerged,
 };
 
 pub(crate) const REPO: &str = "acme/app";
@@ -34,12 +35,27 @@ pub(crate) struct FakePull {
     pub(crate) merged: Option<MergeMethod>,
 }
 
+/// The account comments are posted by unless a test names another; it can write.
+pub(crate) const LOGIN: &str = "factory-account";
+
+/// A comment on an issue.
+#[derive(Clone)]
+pub(crate) struct FakeComment {
+    pub(crate) issue: u64,
+    pub(crate) body: String,
+    pub(crate) author: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) issues: BTreeMap<u64, FakeIssue>,
-    /// By id, which is the order they were posted in: `(issue, body)`.
-    pub(crate) comments: BTreeMap<u64, (u64, String)>,
+    /// By id, which is the order they were posted in.
+    pub(crate) comments: BTreeMap<u64, FakeComment>,
     pub(crate) next_id: u64,
+    /// The accounts that can't write to the repository; every other one can.
+    pub(crate) read_only: BTreeSet<String>,
+    /// Each login whose permission was asked, in turn.
+    pub(crate) asked: Vec<String>,
     /// The calls that fail, by method name.
     pub(crate) failing: BTreeSet<&'static str>,
     /// A comment someone else posts right after this factory's next one: `(issue, body)`.
@@ -81,11 +97,22 @@ impl FakeForge {
         self.0.borrow_mut().failing.insert(call);
     }
 
+    /// A comment by [`LOGIN`]: its id.
     pub(crate) fn comment(&self, number: u64, body: &str) -> u64 {
+        self.comment_by(number, body, Some(LOGIN))
+    }
+
+    /// A comment by `author` (None: a deleted account): its id.
+    pub(crate) fn comment_by(&self, number: u64, body: &str, author: Option<&str>) -> u64 {
         let mut state = self.0.borrow_mut();
         state.next_id += 1;
         let id = state.next_id;
-        state.comments.insert(id, (number, body.into()));
+        let comment = FakeComment {
+            issue: number,
+            body: body.into(),
+            author: author.map(str::to_string),
+        };
+        state.comments.insert(id, comment);
         id
     }
 
@@ -94,8 +121,8 @@ impl FakeForge {
         state
             .comments
             .values()
-            .filter(|(n, _)| *n == number)
-            .map(|(_, body)| body.clone())
+            .filter(|c| c.issue == number)
+            .map(|c| c.body.clone())
             .collect()
     }
 
@@ -198,13 +225,20 @@ impl Forge for FakeForge {
             comments: state
                 .comments
                 .iter()
-                .filter(|(_, (n, _))| *n == number)
-                .map(|(id, (_, body))| Comment {
-                    body: body.clone(),
+                .filter(|(_, c)| c.issue == number)
+                .map(|(id, c)| Comment {
+                    body: c.body.clone(),
                     url: format!("{}#issuecomment-{id}", url(number)),
+                    author: c.author.clone().map(|login| Author { login }),
                 })
                 .collect(),
         })
+    }
+
+    fn can_write(&self, login: &str) -> bool {
+        let mut state = self.0.borrow_mut();
+        state.asked.push(login.into());
+        !state.read_only.contains(login)
     }
 
     fn issue(&self, number: u64) -> Result<Outside> {
@@ -254,7 +288,7 @@ impl Forge for FakeForge {
     fn edit_comment(&self, id: u64, body: &str) -> Result<()> {
         self.check("edit_comment")?;
         match self.0.borrow_mut().comments.get_mut(&id) {
-            Some(comment) => comment.1 = body.into(),
+            Some(comment) => comment.body = body.into(),
             None => bail!("no comment {id}"),
         }
         Ok(())
