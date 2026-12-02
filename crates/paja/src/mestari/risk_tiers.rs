@@ -28,8 +28,14 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Pushes the first commit of a brand-new repository, not a landing.
         "init/scaffold.rs",
         "jono.rs",
+        // The `work.*` events' types and the queue's fold over them, and their tests.
+        "jono/events.rs",
+        "jono/events/tests.rs",
         // Jono's tests' in-memory forge; built only under `cfg(test)`.
         "jono/fake_forge.rs",
+        "jono/queue.rs",
+        "jono/queue/tests.rs",
+        "jono/replay_tests.rs",
         "kaava.rs",
         "mcp.rs",
         "mcp/args.rs",

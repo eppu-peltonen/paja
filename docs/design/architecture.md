@@ -80,9 +80,17 @@ types, never by key, so a reader and a writer can't disagree on a shape. A field
 optional or has a default, a field the type doesn't know is ignored, and a payload that can't be read is skipped,
 never an error that stops a replay. The pool's events (`pool.*`, in `crates/paja/src/mestari/pool_events.rs`) are
 typed so, and so are the run's (`run.*`, in `crates/paja/src/run/events.rs`, as `RunEvent`, which also reads the
-legacy `pool.merging` and `pool.landing` kinds as `run.merging` and `run.landing`); the other families still read
-their payloads by key, and each moves to types of its own in the module that owns it. Writers of `run.*` events build
-the types; the readers of Mestari, Jono and the usage report are moved to them file by file.
+legacy `pool.merging` and `pool.landing` kinds as `run.merging` and `run.landing`), and so are the queue's
+(`work.*`, in `crates/paja/src/jono/events.rs`, as `WorkEvent`, `work.drafted` and `work.discussed` included). The
+queue is the one reader that refuses a `work.*` payload it can't read, naming the event, as it always has; a
+`work.synced`, `work.checkout` or `work.drafted` it can't read is skipped, and a talk it can't read counts as a failed
+message so its spend still counts. The other families still read their payloads by key, and each moves to types of
+its own in the module that owns it. Writers of `run.*` and `work.*` events build the types; the readers of Mestari
+and the usage report are moved to them file by file.
+
+Jono rebuilds the queue as a fold (`crates/paja/src/jono/queue.rs`): one function takes the queue so far and one
+fact, a `WorkEvent` or what a `run.round` or `run.arbitrated` spent, and gives the queue after, reading no file.
+The log is read into those facts in one place, where each is given its repository (below).
 
 A write cut off by a crash leaves bytes after the last newline. Those were never acknowledged, so the next append
 cuts them off and keeps them in `events.jsonl.torn`; a bad line that ends in a newline is an error, never repaired.
@@ -91,7 +99,8 @@ One home serves many repositories. Every `work.*` and `run.*` event about an ite
 `owner/name` (from `gh repo view --json nameWithOwner` in the checkout), so an item is keyed by repository and issue
 number. (`run.tampered` and `run.tamper_checked` are about a checkout and use `repo` for its git directory; the first
 also carries `work_repo`, so the queue stays readable there without running gh.) Logs written before that stay readable
-because replay migrates them and nothing is rewritten: an event without a repository belongs to the repository of the
+because they are migrated where they are read and nothing is rewritten (for the queue, where the log is read into
+typed facts, so the fold never sees an event without one): an event without a repository belongs to the repository of the
 first `work.*` event that names one (the first `paja work sync` the log records), or, when none does yet, to the
 repository of the checkout the command runs in. The first write from a repository to a log that still holds such older
 events appends a `work.synced` event naming it, so a later command from another checkout can't move them.
