@@ -25,7 +25,7 @@ The design lives in [`docs/`](docs/index.md): start with the [overview](docs/des
 To use Paja on your own project, start with the [quickstart](docs/quickstart.md): install, set up the repository,
 write the first issue and watch Paja land it.
 
-Paja runs natively on Windows, Linux and macOS. Each [GitHub release](https://github.com/eppu-peltonen/paja/releases)
+Paja runs natively on Windows and Linux. Each [GitHub release](https://github.com/eppu-peltonen/paja/releases)
 has a prebuilt `paja` per platform with a `SHA256SUMS` file, plus Paja Desk's installers; the steps are in
 [Install a release](docs/setup.md#install-a-release), or [build from source](docs/setup.md#build-from-source) with
 Rust. [`docs/setup.md`](docs/setup.md) also covers setting up a repository and starting Paja on its queue

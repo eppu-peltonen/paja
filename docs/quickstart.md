@@ -20,15 +20,6 @@ Then run Desk's installer, `paja-desk_<version>_x64-setup.exe` from the
 [latest release](https://github.com/eppu-peltonen/paja/releases/latest), and open a new PowerShell window. Windows
 may stop the unsigned installer: choose **More info**, then **Run anyway**.
 
-**macOS**: install Git (`xcode-select --install`), the GitHub CLI (`brew install gh`) and Claude Code
-(`curl -fsSL https://claude.ai/install.sh | bash`). Then open `paja-desk_<version>_aarch64.dmg` (Apple silicon) or
-`_x64.dmg` (Intel), drag Paja Desk to Applications, open it the first time by right-clicking it and choosing
-**Open**, and put its `paja` on your `PATH`:
-
-```sh
-sudo ln -sf "/Applications/Paja Desk.app/Contents/MacOS/paja" /usr/local/bin/paja
-```
-
 **Linux** (Debian or Ubuntu): install Git, the GitHub CLI and Claude Code, then Desk's package, which puts `paja` in
 `/usr/bin`:
 
