@@ -162,10 +162,10 @@ impl Priority {
     }
 }
 
-/// Jono's order: by repository, work items before follow-ups, then oldest first (the sort is
-/// stable and items arrive by number).
+/// Jono's order: by repository, work before follow-ups, begun before untouched (a run spent on
+/// it: it lands before main moves on), then oldest first (stable sort; items come by number).
 fn queue_order(items: &mut [WorkItem]) {
-    items.sort_by(|a, b| (&a.repo, a.priority).cmp(&(&b.repo, b.priority)));
+    items.sort_by_key(|i| (i.repo.clone(), i.priority, i.usage.is_none()));
 }
 
 mod claims;
@@ -730,8 +730,8 @@ pub fn repo_name_within(
     }
 }
 
-/// The work items of `repo` in the order Jono starts them: work items oldest first, then
-/// follow-ups oldest first.
+/// The work items of `repo` in the order Jono starts them: work items, then follow-ups; begun
+/// before untouched in each, then oldest first (see [`queue_order`]).
 pub fn list(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
     let mut items: Vec<WorkItem> = replay_repo(&home.events().read_all()?, repo)?
         .into_values()
@@ -1478,7 +1478,7 @@ pub fn left_active(home: &Home, repo: &str) -> Result<Vec<u64>> {
 
 /// The items of `repo` a run may take, before their run locks are looked at: those an earlier
 /// `paja run` left active (its latest status change was a run's claim), and the ready ones in
-/// priority order. Items a person or another worker claimed with `paja work claim` are in
+/// queue order. Items a person or another worker claimed with `paja work claim` are in
 /// neither.
 fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<WorkItem>)> {
     // Which items' latest status change was a run's claim. Only this repository's items are
@@ -1502,7 +1502,7 @@ fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<Wo
         .filter(is_ready)
         .filter(|item| held_by_other(events, item, now).is_none())
         .collect();
-    ready.sort_by_key(|item| item.priority);
+    queue_order(&mut ready);
     Ok((left, ready))
 }
 
