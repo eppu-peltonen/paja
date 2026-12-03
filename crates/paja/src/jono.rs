@@ -730,8 +730,8 @@ pub fn repo_name_within(
     }
 }
 
-/// The work items of `repo` in the order Jono starts them: work items oldest first, then
-/// follow-ups oldest first.
+/// The work items of `repo` in the order Jono starts them: work items, then follow-ups; begun
+/// before untouched in each, then oldest first (see [`queue_order`]).
 pub fn list(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
     let mut items: Vec<WorkItem> = replay_repo(&home.events().read_all()?, repo)?
         .into_values()
@@ -1478,7 +1478,7 @@ pub fn left_active(home: &Home, repo: &str) -> Result<Vec<u64>> {
 
 /// The items of `repo` a run may take, before their run locks are looked at: those an earlier
 /// `paja run` left active (its latest status change was a run's claim), and the ready ones in
-/// priority order. Items a person or another worker claimed with `paja work claim` are in
+/// queue order. Items a person or another worker claimed with `paja work claim` are in
 /// neither.
 fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<WorkItem>)> {
     // Which items' latest status change was a run's claim. Only this repository's items are
@@ -3528,37 +3528,6 @@ mod tests {
         assert_eq!(claim(&home).unwrap().unwrap().number, 2);
         assert!(claim(&home).unwrap().is_none());
         assert_eq!(get(&home, 1).unwrap().status, Status::Active);
-    }
-
-    #[test]
-    fn begun_items_go_before_untouched_ones_so_they_land_before_main_moves_on() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path()).unwrap();
-        let follow_up = Issue {
-            priority: Priority::FollowUp,
-            ..issue(4, "tidy")
-        };
-        apply(
-            &home,
-            &[issue(1, "a"), issue(2, "b"), issue(3, "c"), follow_up],
-        )
-        .unwrap();
-        // #3 and the follow-up #4 had runs: a build, a review and a pull request each.
-        let lock = home.lock().unwrap();
-        let step = json!({ "step": "build", "input_tokens": 1, "output_tokens": 1,
-            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "cost_usd": 0.1,
-            "num_turns": 1, "duration_ms": 1, "session_id": "s" });
-        for number in [3, 4] {
-            let round = json!({ "number": number, "round": 1, "steps": [step.clone()] });
-            home.events().append(&lock, EV_ROUND, round).unwrap();
-        }
-        drop(lock);
-        let numbers = |items: Vec<WorkItem>| items.iter().map(|i| i.number).collect::<Vec<_>>();
-        // Work before follow-ups still; within each, begun before untouched, then oldest first.
-        assert_eq!(numbers(list(&home).unwrap()), [3, 1, 2, 4]);
-        assert_eq!(numbers(runnable(&home, R).unwrap()), [3, 1, 2, 4]);
-        assert_eq!(claim(&home).unwrap().unwrap().number, 3);
-        assert_eq!(claim(&home).unwrap().unwrap().number, 1);
     }
 
     #[test]

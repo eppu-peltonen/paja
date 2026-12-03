@@ -358,7 +358,7 @@ enum WorkCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// List the checkout's repository's work items, oldest first.
+    /// List the checkout's repository's work items in the order Jono takes them.
     List {
         /// List every repository's items, each with its repository.
         #[arg(long)]

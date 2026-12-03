@@ -128,7 +128,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: list the work items of the checkout's repository, oldest first, or of every repository with all. An escalated item carries `brief`: {about, happened, decision, options, recommended (index from 0), why}, what Mestari tells the person about the decision."
+        description = "Jono: list the work items of the checkout's repository in the order Jono takes them (work before follow-ups, begun before untouched, then oldest first), or of every repository with all. An escalated item carries `brief`: {about, happened, decision, options, recommended (index from 0), why}, what Mestari tells the person about the decision."
     )]
     async fn work_list(&self, Parameters(args): Parameters<ListArgs>) -> Result<String, String> {
         let home = self.home.clone();

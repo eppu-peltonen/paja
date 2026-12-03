@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use super::{queue_order, replay, replay_with_hidden, WorkItem};
+use super::{queue_order, replay, replay_with_hidden, run_candidates, WorkItem};
 use crate::events::Event;
 
 const APP: &str = "acme/app";
@@ -278,4 +278,34 @@ fn every_shape_of_every_work_event_replays_to_the_same_queue() {
     let after: Vec<String> = after.iter().map(Value::to_string).collect();
     let before: Vec<&str> = BEFORE.lines().collect();
     assert_eq!(after, before, "\n{}\n", after.join("\n"));
+}
+
+/// Begun items (a run recorded a step for them) go before untouched ones, within work items and
+/// within follow-ups, in the queue's order and in what a run takes, so a requeued item lands
+/// before fresh work moves main under its pull request.
+#[test]
+fn begun_items_go_before_untouched_ones_so_they_land_before_main_moves_on() {
+    let item = |n: u64, priority: &str| {
+        event(
+            n,
+            "work.imported",
+            json!({"repo": APP, "number": n, "title": "t", "body": "",
+                   "url": format!("https://example.com/{n}"), "priority": priority}),
+        )
+    };
+    let priorities = ["work", "work", "work", "follow-up", "follow-up"];
+    let mut events: Vec<Event> = (1..).zip(priorities).map(|(n, p)| item(n, p)).collect();
+    // A run recorded a step for #3 and the follow-up #5.
+    for (seq, n) in [(6, 3), (7, 5)] {
+        let round = json!({"repo": APP, "number": n, "round": 1, "steps": [step(0.1)]});
+        events.push(event(seq, "run.round", round));
+    }
+    let numbers = |items: &[WorkItem]| items.iter().map(|i| i.number).collect::<Vec<_>>();
+    // Work before follow-ups still; within each, begun before untouched, then oldest first.
+    let mut items: Vec<WorkItem> = replay(&events, APP).unwrap().into_values().collect();
+    queue_order(&mut items);
+    assert_eq!(numbers(&items), [3, 1, 2, 5, 4]);
+    let (left, ready) = run_candidates(&events, APP).unwrap();
+    assert!(left.is_empty());
+    assert_eq!(numbers(&ready), [3, 1, 2, 5, 4]);
 }
