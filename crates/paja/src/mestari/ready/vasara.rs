@@ -13,10 +13,15 @@ const CHECKS: Name = (Part::Vasara, "checks");
 const STRUCTURE: Name = (Part::Vasara, "structure");
 const BOUNDARY: Name = (Part::Vasara, "boundary");
 
+/// Each of Vasara's files as `commit` (the default branch, `rev` by name) has it.
+pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 4] {
+    [checks, structure, boundary, protected].map(|check| check(repo, commit, rev))
+}
+
 /// `.paja/boundary` as `commit` has it: none means no change waits for the person, and every
 /// entry it has must be high risk in `.paja/high-risk` there, so two reviewers read a change to
 /// it before the person does.
-pub(super) fn boundary(repo: &Path, commit: &str, rev: &str) -> Check {
+fn boundary(repo: &Path, commit: &str, rev: &str) -> Check {
     let unreadable = |file: &str, err: String| {
         failed(
             BOUNDARY,
@@ -68,7 +73,7 @@ const PROTECTED: Name = (Part::Vasara, "protected");
 /// `.paja/protected` as `commit` has it: one Paja can't read stops every agent, and each name in
 /// it must be high risk too, since in a sandbox, where the hook doesn't run, the reviewers are
 /// the only guard of those files.
-pub(super) fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
+fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
     let read = show(repo, commit, PROTECTED_FILE).and_then(|text| {
         let missing = text.is_none();
         let names = crate::hook::parse_protected(text.as_deref()).map_err(|e| format!("{e:#}"))?;
@@ -118,7 +123,7 @@ pub(super) fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
 }
 
 /// `.paja/checks` as `commit` (the default branch, `rev` by name) has it: a run needs a command.
-pub(super) fn checks(repo: &Path, commit: &str, rev: &str) -> Check {
+fn checks(repo: &Path, commit: &str, rev: &str) -> Check {
     let file = crate::mestari::CHECKS_FILE;
     match show(repo, commit, file) {
         Ok(Some(t)) if !lines(&t).is_empty() => ok(
@@ -146,7 +151,7 @@ pub(super) fn checks(repo: &Path, commit: &str, rev: &str) -> Check {
 
 /// `.paja/structure` as `commit` has it: none is a warning, since Paja then builds with no
 /// budgets; one Paja can't read stops every run.
-pub(super) fn structure(repo: &Path, commit: &str, rev: &str) -> Check {
+fn structure(repo: &Path, commit: &str, rev: &str) -> Check {
     match show(repo, commit, STRUCTURE_FILE) {
         Ok(None) => warning(
             STRUCTURE,
