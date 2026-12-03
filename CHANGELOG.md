@@ -42,7 +42,6 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   before any agent runs.
 - `CONTRIBUTING.md` and issue forms for ideas, specs and harness improvements: Paja takes outside contributions as
   these rather than code, and an outside issue never becomes work until the maintainer files the spec.
-
 - **Changes to the safety boundary wait for you.** `.paja/boundary` on the default branch lists the files that set what
   an agent may do. An approved change that touches one is pushed, its pull request opened and CI waited for, and then
   Paja asks you (reason `boundary`, never the arbiter) instead of merging. `paja work answer <n> approve` lands the
@@ -66,8 +65,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   - Reviewers block a change that breaks a design rule from `CLAUDE.md` (or a short built-in floor), naming the rule,
     the place and the fix. The builder decides where a change belongs before writing it, and drafted specs gain a
     `## Design` section.
-  - `paja init` writes `.paja/structure` for the stacks it finds: loose file budgets and a rule against each
-    lint-suppression comment.
+  - `paja init` writes `.paja/structure` for the stacks it finds (loose file budgets and a rule against each
+    lint-suppression comment), adds the ten design rules to its `CLAUDE.md` section, and gives `--new` skeletons
+    their linter's limits; `--force` on an older setup adds only the missing parts. `paja run --check` warns when
+    the default branch has no `.paja/structure`.
   - `paja survey` (MCP `survey`, new `survey` role) reads the whole default branch and drafts at most three refactor
     specs for you to file; nothing is filed for you. An idle loop or pool runs it once a week when ten changes have
     landed since the last one; `survey = off` in `.paja/queue` turns that off.
@@ -85,7 +86,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   other back), and a running worker holds every file its change has touched so far. A paused pool checks the usage
   window again and goes on after an early reset. A running agent's tokens and cost show live in the workers and Spend.
 - **Paja Desk:** a board view (`paja pool board`, MCP `pool_board`) with each item as a card in the column of its
-  state (backlog, ready, needs you, running, done), its stages and spend, and a top bar, navigation and side panel.
+  state (backlog, ready, needs you, running, done), its stages and spend, and a top bar, navigation and side panel;
+  Desk opens on it. An item's detail has a read-only **Run record** section.
   Buttons show they were pressed and stay busy while they work. **New work** closes after filing and says what was
   filed. Settings keeps Save and Close in view and closes after a save. The factory box is capped, and you can drag the
   borders between the factory, workers and next boxes (double-click to reset).
