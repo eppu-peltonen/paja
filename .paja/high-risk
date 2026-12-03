@@ -18,6 +18,7 @@ crates/paja/src/mestari/agent/
 crates/paja/src/mestari/session.rs
 crates/paja/src/mestari/session/
 crates/paja/src/mestari/arbiter.rs
+crates/paja/src/mestari/arbiter/
 crates/paja/src/mestari/land.rs
 crates/paja/src/mestari/land/
 crates/paja/src/mestari/boundary.rs
@@ -33,6 +34,9 @@ crates/paja/src/mestari/review.rs
 crates/paja/src/mestari/risk_tiers.rs
 crates/paja/src/mestari/vcs.rs
 crates/paja/src/mestari/vcs/
+crates/paja/src/hook/
+crates/paja/src/init/files.rs
+crates/paja/src/init/detect/ask.rs
 crates/paja/src/mestari/world.rs
 crates/paja/src/mestari/round_tests.rs
 crates/paja/src/init/generate.rs

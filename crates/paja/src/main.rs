@@ -214,24 +214,7 @@ enum Command {
     /// tool call on stdin; exits 2 to block, also on any error, and 0 to allow. Prints no
     /// JSON: Claude Code reads only its exit code and stderr.
     #[command(hide = true)]
-    Hook {
-        /// The agent's environment: the only place it may change files.
-        #[arg(long)]
-        root: Option<PathBuf>,
-        /// The factory's home, which agents never touch.
-        #[arg(long)]
-        home: Option<PathBuf>,
-        /// A file the hook touches on every call, so Mestari can tell it really ran.
-        #[arg(long)]
-        stamp: Option<PathBuf>,
-        /// For reviewers: block every change, inside the worktree too.
-        #[arg(long)]
-        read_only: bool,
-        /// The programs besides local git the agent may run, comma-terminated (`cargo,npm,`;
-        /// `,` for none). Without it the hook blocks every call.
-        #[arg(long)]
-        programs: Option<String>,
-    },
+    Hook(paja::hook::Args),
     /// Serve the same commands as MCP tools on stdin/stdout, for Claude Code.
     ///
     /// stdout carries the MCP protocol, so this is the one command that never prints a
@@ -536,21 +519,8 @@ fn main() -> ExitCode {
             return code;
         }
     };
-    if let Command::Hook {
-        root,
-        home,
-        stamp,
-        read_only,
-        programs,
-    } = &cli.command
-    {
-        return paja::hook::run(
-            root.clone(),
-            home.clone(),
-            stamp.clone(),
-            *read_only,
-            programs.clone(),
-        );
+    if let Command::Hook(args) = &cli.command {
+        return paja::hook::run(args.clone());
     }
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -570,7 +540,7 @@ fn main() -> ExitCode {
 fn run(cli: &Cli) -> Result<()> {
     let home = Home::from_env()?;
     match &cli.command {
-        Command::Hook { .. } => unreachable!("handled before the home is opened"),
+        Command::Hook(_) => unreachable!("handled before the home is opened"),
         Command::Mcp => {
             // Once the session is up, stdout is the protocol: report a later failure on
             // stderr so it can't be read as a frame.
@@ -870,14 +840,10 @@ fn run(cli: &Cli) -> Result<()> {
                 if paja::platform::interrupts() > 0 {
                     break;
                 }
-                // An idle queue is the time for the daily triage of the follow-up issues.
+                // An idle queue is the time for the daily triage, else the weekly survey.
                 if idle {
-                    match mestari::triage_if_due(&home, repo) {
-                        Ok(Some(report)) => emit(
-                            cli,
-                            json!({ "outcome": "triage", "triage": report }),
-                            || paja::describe::triage(&report),
-                        ),
+                    match mestari::idle_work(&home, repo).map_err(|failed| failed.error) {
+                        Ok(Some(done)) => emit(cli, done.to_json(), || paja::describe::idle(&done)),
                         Ok(None) => {}
                         Err(err) if mestari::is_fatal(&err) => {
                             paja::posti::stopped(&home, repo);
@@ -964,19 +930,9 @@ fn run(cli: &Cli) -> Result<()> {
         }
         Command::Work { command } => match command {
             WorkCommand::Sync { repo } => {
-                let report = jono::sync(&home, repo)?;
+                let report = paja::mestari::sync(&home, repo)?;
                 emit(cli, serde_json::to_value(&report)?, || {
-                    let mut text = format!(
-                        "imported {:?}, changed {:?}, closed {:?}, reopened {:?}",
-                        report.imported, report.changed, report.closed, report.reopened
-                    );
-                    if !report.freed.is_empty() {
-                        text.push_str(&format!("\nfreed {}", report.freed.join(", ")));
-                    }
-                    for kept in &report.kept {
-                        text.push_str(&format!("\nkept {}: {}", kept.env, kept.why));
-                    }
-                    text
+                    paja::describe::sync(&report)
                 });
             }
             WorkCommand::List { all, repo } => {

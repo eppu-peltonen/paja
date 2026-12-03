@@ -20,7 +20,8 @@ use crate::home::Home;
 mod reads;
 
 use reads::{
-    cut_short, failed_checks, failed_job, label_missing, last_table, merge_refusal, parse_settings,
+    cut_short, failed_checks, failed_job, is_user_login, label_missing, last_table, merge_refusal,
+    parse_settings, permits_writing,
 };
 
 /// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
@@ -156,7 +157,7 @@ impl Forge for GhForge<'_> {
             "--limit",
             &limit.to_string(),
             "--json",
-            "number,title,body,url,labels",
+            "number,title,body,url,labels,author",
         ])?;
         serde_json::from_str(&out).with_context(|| {
             format!(
@@ -181,6 +182,22 @@ impl Forge for GhForge<'_> {
                 program()
             )
         })
+    }
+
+    fn can_write(&self, login: &str) -> Option<bool> {
+        if !is_user_login(login) {
+            return Some(false);
+        }
+        let path = format!("repos/{{owner}}/{{repo}}/collaborators/{login}/permission");
+        let out = crate::gh::output_within(
+            self.ok.path(),
+            &["api", &path, "--jq", ".permission"],
+            self.limit,
+        )
+        .ok()?;
+        out.status
+            .success()
+            .then(|| permits_writing(&String::from_utf8_lossy(&out.stdout)))
     }
 
     fn issue(&self, number: u64) -> Result<Outside> {

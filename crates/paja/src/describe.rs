@@ -1,9 +1,38 @@
-//! The text `paja settings`, `paja triage` and `paja survey` print without `--json`.
+//! The text `paja settings`, `paja work sync`, `paja triage` and `paja survey` print without
+//! `--json`, and an idle `paja run --every` pass's triage or survey.
 
 use serde_json::Value;
 
-use crate::mestari::{Survey, TriageReport, Verdict};
+use crate::jono::SyncReport;
+use crate::mestari::{IdleWork, Survey, TriageReport, Verdict};
 use crate::settings::Report;
+
+/// `paja work sync`: what changed in the queue, the environments freed and kept, and each
+/// labelled issue left out with what to do.
+pub fn sync(report: &SyncReport) -> String {
+    let mut text = format!(
+        "imported {:?}, changed {:?}, closed {:?}, reopened {:?}",
+        report.imported, report.changed, report.closed, report.reopened
+    );
+    if !report.freed.is_empty() {
+        text.push_str(&format!("\nfreed {}", report.freed.join(", ")));
+    }
+    for kept in &report.kept {
+        text.push_str(&format!("\nkept {}: {}", kept.env, kept.why));
+    }
+    for skipped in &report.not_trusted {
+        let author = match skipped.author.as_str() {
+            "" => "a deleted account",
+            login => login,
+        };
+        text.push_str(&format!(
+            "\nnot work: #{} by {author}, who can't write to the repository; if you trust it, \
+             run `{}`",
+            skipped.number, skipped.fix
+        ));
+    }
+    text
+}
 
 /// `paja settings`: one line per setting.
 pub fn settings(report: &Report) -> String {
@@ -114,4 +143,12 @@ pub fn survey(survey: &Survey) -> String {
     }
     text.push_str("\nFile the ones you want: paja work file --title \"<title>\" --body \"<spec>\"");
     text
+}
+
+/// What an idle `paja run --every` pass did: its triage or its survey, as those commands say it.
+pub fn idle(work: &IdleWork) -> String {
+    match work {
+        IdleWork::Triage(report) => triage(report),
+        IdleWork::Survey(found) => survey(found),
+    }
 }

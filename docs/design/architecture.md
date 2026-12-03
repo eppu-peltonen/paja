@@ -154,9 +154,18 @@ home claims anything it records a random factory id (`factory.created`); the id 
 repository may be public. `paja run` claims an item by adding the label `<work label>-claimed` (`paja-claimed` for
 `paja`; created when the repository lacks it) and posting one comment, `Claimed by factory <id> at <UTC time>; stale
 after <time>`, six hours on. It then reads the issue again. Every reader of a race goes by one rule: the first live
-claim comment wins. If another factory's live claim comment is ahead of its own, that factory won, so the run deletes its
-own comment and tries the next item. If its own comment is gone (a factory giving the item back deleted it as a later
-claim) it lost too, and leaves the item, taking the label off unless another factory's live claim is on the issue. When
+claim comment wins. Only a claim whose author can write to the repository counts (GitHub's permission for the account
+is `admin`, `maintain` or `write`; an answer that can't be read is no, except that a factory renewing or freeing still
+counts a claim naming it that its own account wrote, and each reader asks once per login): anyone may
+comment on a public repository, and a claim by a reader or a deleted account is read as if it weren't there. A lookup
+that fails can therefore lead to duplicate work: another factory's live claim doesn't count for that read, so a second
+factory can win the race and build the item too. A sync
+lists the ones it read under `claims_ignored` (their URLs) in `paja work sync --json`. So a factory needs a user
+account's token: an app's installation token writes as `name[bot]`, which has no such permission, and a factory whose
+own claim doesn't count takes it back and fails the claim with an error that says so. If another factory's live claim
+comment is ahead of its own, that factory won, so the run deletes its own comment and tries the next item. If its own
+comment is gone (a factory giving the item back deleted it as a later claim) it lost too, and leaves the item, taking
+the label off unless another factory's live claim is on the issue. When
 it lost to another factory the label stays: it is shared, and it now marks the winner's claim (taking it off would make
 the item look free until the winner's next renewal). When `gh` can't write the claim the item is not taken, and the
 run's error says why. The run deletes its comment if posted, and takes the label off unless another factory's live claim
@@ -196,8 +205,13 @@ fails with that error and records nothing, so the next sync asks again. The same
 landed item the log still has open whose issue the sync lists: its pull request closed the issue, and a person reopened
 it before any sync saw it closed. If its events show a reopen since a minute before the landing (the close comes with
 the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
-again; otherwise it stays landed until a sync sees the issue close. A line Jono can't read is an error naming the
-line.
+again; otherwise it stays landed until a sync sees the issue close. `.paja/queue`'s other rule is `survey = off`
+(`weekly` is the default), which stops an idle `paja run --every` pass or pool from surveying the codebase once a week
+(see `paja survey` below). `authors = anyone` (`writers` is the default) takes labelled issues from every author;
+otherwise `sync` lists and imports only those whose author can write to the repository (`jono/trust.rs`, which asks
+`Forge::can_write`), reports the rest under `not_trusted`, and Posti sends one `not_trusted` notice per issue. Mestari
+asks `jono::still_work` before each build and before landing. Each setting takes one line; a line Jono can't read is an
+error naming the line and the fix. `QueueRules` (`jono/rules.rs`) owns the file.
 
 An issue declares what it needs first with a line in its body that starts with `Depends on` or `Blocked by`, followed by
 issue numbers (`Depends on #12, #14`), after optional quote, list or number markers. Lines in fenced code blocks don't
@@ -259,7 +273,12 @@ the drafted-spec format (a first piece for one pull request, behaviour unchanged
 list, "nothing worth doing", is a good answer. Nothing is filed: the person files the specs they want with `paja work
 file`, which is their approval. Each survey is recorded as `survey.ran` (`{repo, base, findings: [{rule, title,
 paths}], model, steps}`, or `failed` with what a survey without an answer spent), and Posti sends one `surveyed`
-notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec.
+notice when it has specs to read. `--json` prints `{repo, base, findings}` with each finding's full spec. An idle
+`paja run --every` pass or pool surveys on its own (`mestari/survey/due.rs`, through `mestari::idle_work`, which runs
+the daily triage first when it is due): when the last `survey.ran` or `survey.failed` (`{repo, error}`, recorded when
+such a survey fails) is a week old, at least ten `run.landed` events of the repository came after it, no usage hold is
+in force and `.paja/queue` doesn't say `survey = off`, asked again under the survey's lock; a survey already running is
+skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed one's error line.
 `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
 read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
 answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
@@ -284,8 +303,8 @@ escalated one's.
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
-(the arbiter that settles an escalation, and the rules that overrule it), `land.rs` (landing, waiting for CI,
-escalation), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
+(the arbiter that settles an escalation, and the rules that overrule it; `arbiter/guards.rs`, the files a person
+decides about), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
 works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
@@ -352,7 +371,8 @@ ends. An
 item a `paja run` claimed (its status change carries `"run": true`) that is still `active` while its lock is free was
 left by a run that stopped (Ctrl-C, a closed terminal, a reboot): the next pass resumes it first, in its environment,
 and says so on stderr. The resumed run goes on in the round that was cut off ("resuming #5 in round 2: the review of
-abc1234 was interrupted"), never past `MAX_ROUNDS` counted across all runs of the item. When the environment or its
+abc1234 was interrupted"), never past the round limit counted across all runs of the item (`MAX_ROUNDS`, plus a round
+for each that went back for a conflict with the default branch, up to three). When the environment or its
 branch is gone, the item starts again on a new branch with a build, but in the round it had reached ("resuming #5 in
 round 2 on a new branch"), so the rounds already spent still count toward the cap. It rebuilds where it stood from every
 run event of the item since it was last queued, claimed or answered, not only the last run's, so an item interrupted
@@ -420,7 +440,8 @@ the turn or stops waiting, so a `run.merging` left by a run that stopped or died
 builder after a conflict or failed checks at the turn waits again from the back. With the turn it merges the latest
 default branch in again: when that branch moved on while it waited, Vasara's checks run again on the merge commit, and
 only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for another round
-(`conflict` or `checks_failed`) within the five rounds, and the next review reads the whole change. A pool admits an
+(`conflict` or `checks_failed`) within the round limit, which a conflict raises by a round (up to three), and the
+next review reads the whole change. A pool admits an
 item to a worker only when the files it will touch don't overlap a running item's (`crates/paja/src/mestari/plan.rs`).
 Before a worker starts it, the pool plans the item in a `paja pool plan <number>` of its own, so its ticks go on
 meanwhile, recorded as `pool.planning`. With a worker free, it runs at most as many plans at once as there are free workers.
@@ -491,7 +512,7 @@ is gone, stops the same way.
 from each worker's latest `run.merging`, `run.landing`, `run.round` or `run.landed`.
 
 `pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
-MCP tool and Paja Desk, which only draws it. Each worker has `round` (1 up to the five rounds a change gets: the review round, from `run.step` and the
+MCP tool and Paja Desk, which only draws it. Each worker has `round` (1 up to the eight rounds a change can get: the review round, from `run.step` and the
 `next` of a `run.round` that goes on), `admitted_ms` (its `pool.admitted`), `tokens` (input, output and cache of the
 item's finished rounds, counted as `paja usage` does, plus what its round under way spent so far) next to `spent_usd`
 and `uncosted_tokens` (the part of `tokens` whose cost isn't in `spent_usd` yet), `area` (the longest directory its `paths`
@@ -537,7 +558,7 @@ changes, newest first, with `from`, the status before, null for an import, and `
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
 gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/boundary`, `.paja/structure`, `.paja/models`,
-`.paja/commands`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
+`.paja/commands`, `.paja/protected`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
 `max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out) and `limits` (`session` and
@@ -547,7 +568,8 @@ the path prefixes `.paja/boundary` lists, whose changes land only once the perso
 and checks nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the
 checkout has an origin remote, which is an error that says what to fetch.
 
-Then, for at most five rounds:
+Then, for at most five rounds (one more for each round that goes back for a conflict with the default branch, up to
+three more):
 
 1. A headless `claude -p` builder implements the issue and commits. It may use only file tools, local git and the programs `.paja/commands` lists (`cargo` by default).
    Its prompt (`builder.rs`) starts with a design step: before writing, it finds the module that owns what the issue
@@ -640,7 +662,7 @@ Then, for at most five rounds:
    `rule` as `forbid <glob> [!<glob>...] <regex>`; the command exits non-zero when `failed` isn't empty, so CI can run
    it.
 
-   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/models`,
+   `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/protected`, `.paja/models`,
    `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
    (`init/claude.rs`), which carries the ten design rules of `canon.md` in words that fit any project. Its
    `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
@@ -798,12 +820,17 @@ On `land`, Mestari pushes the exact commit the checks and reviewers judged as th
 `forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and merge it, and marks
 the item landed. The wait has a limit, 120 minutes unless
 `.paja/ci` names a `wait <minutes>` and counting the wait for checks to appear, since the run holds the repository's
-turn to land through it: CI still going at the limit always escalates, with the checks as `gh` last showed them, and
-`stop now` ends the wait like any other step. A red CI goes back to the builder as another round, like a failed check,
+turn to land through it: CI still going at the limit lets the turn go and waits again from the back, and after the
+third wait asks the person with the checks as `gh` last showed them; `stop now` ends the wait like any other step. A
+red CI goes back to the builder as another round, like a failed check,
 with the failing checks and the end of the first failed job's log (`gh run view --job <id> --log-failed`); the pull
 request stays open and the next round pushes to it. So do checks that never start because the default branch moved on
-meanwhile (GitHub runs none on a conflicting pull request): the next round merges it in. Any other CI error (a `gh` or
-network failure, workflows that never report) escalates, since another round can't fix it. The merge is a squash when
+meanwhile (GitHub runs none on a conflicting pull request), looked for every five minutes without checks and when the
+wait ends: the next round merges it in, as a `conflict` round. Otherwise checks get up to 30 minutes to appear, since
+GitHub is sometimes that
+slow to start a workflow; none by then, or any other CI error (a `gh` or network failure), is waited for again like CI
+still going, since another round can't fix it. The third such wait asks the person with Mestari's own brief, saying
+the change needs nothing and recommending another wait; the arbiter is skipped. The merge is a squash when
 the repository allows it, otherwise a rebase, otherwise a merge commit; a repository that allows none escalates with the
 setting to change. When `gh pr merge` fails, Mestari asks `gh repo view` why rather than reading the error's wording: an
 account below write access, or the chosen method now off (an answer is enough when another is still on), escalates
@@ -1148,10 +1175,21 @@ recommended; Paja uses it whenever `sbx` is installed.
   checkout shares. Its revisions and paths must stay inside the worktree. `cargo fmt` takes options only with
   `--check`, since `--all` and `-p` can reach path dependencies outside the worktree.
 - **Writes** stay in the environment: file edits and git's paths must resolve inside the root, with symlinks followed,
-  and never into a `.git`, `.cargo`, `.github` or `.claude` directory, a `rust-toolchain` or `.gitattributes` file or a
-  rustfmt or clippy configuration file at any depth, in any letter case, Unicode's included, and on every platform also
-  as Windows would open them: with trailing dots or spaces, a `:` stream, or an 8.3 short name (reading them is fine). A
-  file tool path may not hold `..`. `git rm` takes plain files only, and `git commit` needs `-m`. These rules cover
+  and never reach a protected name at any depth, in any letter case, Unicode's included, and on every platform also
+  as Windows would open them: with trailing dots or spaces, a `:` stream, or an 8.3 short name (reading them is fine).
+  Protected names come in two tiers (`hook/protected.rs`). Built in, and not removable by any file: `.git`, `.github`,
+  `.claude` and `.gitattributes`. The project's: `.paja/protected`, read from the default branch with the rest of
+  Kaava and never from the branch under review, one file or directory name per line, `#` comments allowed, naming the
+  files that only configure a linter, formatter, type checker or test runner. Mestari passes that list to every
+  agent's hook as `--protected` (comma-terminated like `--programs`); a hook given none uses the Rust names (`.cargo`,
+  `rust-toolchain`, `rust-toolchain.toml`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml`), and so
+  does a repository without the file, as before it existed. A file that can't be parsed stops the agent. The refusal
+  names the file and says the rule comes from `.paja/protected` on the default branch. The hook's self-test tries a
+  write to the list's first name and must see it blocked. `paja init` writes the file from each stack's names in
+  `init/table.rs` (the stack's standard configuration names, and the others it knows that the repository has) and from
+  the init agent's proposals, kept only when a file of that name is on the default branch; it lists every name in
+  `.paja/high-risk` too, and `paja run --check` warns about a name `.paja/high-risk` doesn't cover. A file that also
+  carries what a builder must edit (a package manifest) is high risk only. A file tool path may not hold `..`. `git rm` takes plain files only, and `git commit` needs `-m`. These rules cover
   paths an agent names; a file its code writes can still be staged by `git add -A`, and then makes the change high risk.
 - **Reads** of single files outside the worktree are limited to `/usr` and dependency sources (`$CARGO_HOME/registry`,
   `$CARGO_HOME/git` and `$RUSTUP_HOME`, from the hook's own environment); never `/proc`, `/sys`, `/dev`, other hidden

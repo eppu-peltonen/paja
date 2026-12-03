@@ -95,27 +95,3 @@ fn the_turn_to_land_goes_to_the_run_that_waited_longest() {
     mixed.push(ev(8, EV_LANDING, 6));
     assert_eq!(waiting_ahead(&mixed, "o/r", 5, Some(6), all), [7]);
 }
-
-#[test]
-fn the_timeout_question_shows_the_checks_in_a_fence_it_cannot_end() {
-    let question = super::still_going(
-        "https://example.com/pull/1",
-        std::time::Duration::from_secs(60),
-        1,
-        "odd ``` name\tpending\t0",
-    )
-    .to_string();
-    assert!(question.contains("after 1 minute,") && question.contains("(it is now 1 minute)"));
-    assert!(
-        question.ends_with("\n````\nodd ``` name\tpending\t0\n````"),
-        "{question}"
-    );
-    let quiet = super::still_going(
-        "https://example.com/pull/1",
-        std::time::Duration::from_secs(1),
-        1,
-        "",
-    );
-    assert!(!quiet.to_string().contains("The checks when"), "{quiet}");
-    assert!(quiet.to_string().contains("after 1 second,"), "{quiet}");
-}

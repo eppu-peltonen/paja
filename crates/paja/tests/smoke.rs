@@ -868,10 +868,13 @@ fn the_mcp_server_answers_and_files_issues() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") cat {d}/issues.json ;;\n\
+             \"issue list\") {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
-             *) ;;\nesac\n"
+             {permission}\
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
         ),
     );
     let mut mcp = Mcp::start(&home, &repo, &[("PAJA_GH", gh.as_path())]);
@@ -954,9 +957,13 @@ fn fake_gh(dir: &Path, issues: &str) -> std::path::PathBuf {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {log}\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {log}; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             \"issue list\") {listed} ;;\n\
+             {permission}\
              *) cat {issues} ;;\nesac\n",
             log = slash(&dir.join("gh.log")),
-            issues = slash(&dir.join("issues.json"))
+            issues = slash(&dir.join("issues.json")),
+            listed = list_issues(&slash(dir), "issues.json"),
+            permission = permission(&slash(dir)),
         ),
     )
 }
@@ -1275,10 +1282,13 @@ fn work_waits_on_open_dependencies_until_they_close() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") cat {d}/issues.json ;;\n\
+             \"issue list\") {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             {permission}\
              \"api repos/\"*) cat {d}/state-${{2##*/}} ;;\n\
-             *) ;;\nesac\n"
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];
@@ -1349,9 +1359,12 @@ fn work_answer_says_when_it_cannot_read_the_labels_file() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") cat {d}/issues.json ;;\n\
+             \"issue list\") {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
-             *) ;;\nesac\n"
+             {permission}\
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];
@@ -1411,10 +1424,13 @@ fn work_answer_comments_and_requeues_and_work_file_opens_an_issue() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") cat {d}/issues.json ;;\n\
+             \"issue list\") {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
-             *) ;;\nesac\n"
+             {permission}\
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];
@@ -1536,9 +1552,11 @@ fn a_repository_names_its_own_work_and_follow_up_labels() {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/game\"}}' ;;\n\
-             \"issue list\") case \"$*\" in *\"--label game \"*) echo '[{{\"number\": 4, \"title\": \"Add a boss\", \"body\": \"\", \"url\": \"https://example.com/4\"}}]' ;; *) echo '[]' ;; esac ;;\n\
+             \"issue list\") case \"$*\" in *\"--label game \"*) echo '[{{\"number\": 4, \"title\": \"Add a boss\", \"body\": \"\", \"url\": \"https://example.com/4\", \"author\": {{\"login\": \"paja-bot\"}}}}]' ;; *) echo '[]' ;; esac ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
-             *) ;;\nesac\n"
+             {permission}\
+             *) ;;\nesac\n",
+            permission = permission(&d),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];
@@ -1572,13 +1590,15 @@ fn queue_gh(dir: &std::path::Path) -> std::path::PathBuf {
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue list\") case \"$*\" in \
-             *\"--label factory-follow-up \"*) echo '[{{\"number\": 2, \"title\": \"Tidy\", \"body\": \"\", \"url\": \"https://example.com/2\"}}]' ;; \
-             *\"--label factory \"*) echo '[{{\"number\": 4, \"title\": \"Build\", \"body\": \"\", \"url\": \"https://example.com/4\"}}]' ;; \
+             *\"--label factory-follow-up \"*) echo '[{{\"number\": 2, \"title\": \"Tidy\", \"body\": \"\", \"url\": \"https://example.com/2\", \"author\": {{\"login\": \"paja-bot\"}}}}]' ;; \
+             *\"--label factory \"*) echo '[{{\"number\": 4, \"title\": \"Build\", \"body\": \"\", \"url\": \"https://example.com/4\", \"author\": {{\"login\": \"paja-bot\"}}}}]' ;; \
              *) echo '[]' ;; esac ;;\n\
+             {permission}\
              \"api \"*) case \"$2\" in *events) if [ -f {d}/events-down ]; then echo 'HTTP 503' >&2; exit 1; fi; \
              if [ -f {d}/reopened-on-github ]; then cat {d}/reopened-on-github; fi ;; \
              *) if [ -f {d}/closed-on-github ]; then echo closed; fi ;; esac ;;\n\
-             *) ;;\nesac\n"
+             *) ;;\nesac\n",
+            permission = permission(&d),
         ),
     )
 }
@@ -1948,8 +1968,11 @@ fn gh_naming(dir: &Path, name: &str, issues: &str) -> std::path::PathBuf {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"{name}\"}}' ;;\n\
-             \"issue list\") cat {d}/issues.json ;;\n\
-             *) ;;\nesac\n"
+             \"issue list\") {listed} ;;\n\
+             {permission}\
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
         ),
     )
 }
@@ -2504,6 +2527,25 @@ fn allow_unattended_host(home: &Path, cwd: &Path) {
     assert!(ok, "{report}");
 }
 
+/// What a fake `gh` prints for `issue list`: the issues in `{d}/{file}`, each opened by
+/// `paja-bot` (an account that can write, see [`permission`]) unless the file names authors
+/// itself, as GitHub names every issue's author.
+fn list_issues(d: &str, file: &str) -> String {
+    format!(
+        "if grep -q '\"author\"' {d}/{file}; then cat {d}/{file}; else sed 's/\"number\":/\"author\": \
+         {{\"login\": \"paja-bot\"}}, \"number\":/g' {d}/{file}; fi"
+    )
+}
+
+/// A fake `gh`'s case for whether an account can write to the repository: yes, unless its login
+/// is a line of `{d}/read-only`.
+fn permission(d: &str) -> String {
+    format!(
+        "\"api repos/\"*/permission) l=${{2%/permission}}; l=${{l##*/}}; if grep -qx \"$l\" \
+         {d}/read-only 2>/dev/null; then echo read; else echo write; fi ;;\n"
+    )
+}
+
 /// A repo with a bare `origin`, `.paja/checks` on main, and fake `gh` and `claude` programs.
 /// The fake reviewer's verdict is read from `verdict.txt`; the fake builder writes
 /// `feature.txt` and commits it.
@@ -2549,11 +2591,12 @@ impl Factory {
         let script = |name: &str, body: String| program(dir, name, &body);
         let d = slash(dir);
         let token = fake_token();
+        let (listed, permission) = (list_issues(&d, "issues.json"), permission(&d));
         let gh = script(
             "gh",
             format!(
                 "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-                 \"issue list\") cat {d}/issues.json ;;\n\
+                 \"issue list\") {listed} ;;\n\
                  \"repo view\") case \"$*\" in *viewerPermission*) if [ -f {d}/settings-after.json ]; then cat {d}/settings-after.json; exit 0; fi ;; esac\n\
                  echo '{view}' ;;\n\
                  \"workflow list\") if [ -f {d}/workflows-down ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi\n\
@@ -2579,7 +2622,7 @@ impl Factory {
                  \"issue comment\") case \"$5\" in Claimed*) if [ -f {d}/claim-down ]; then echo 'HTTP 502' >&2; exit 1; fi\n\
                  if [ -f {d}/view-down-after-claim ]; then touch {d}/view-down; fi\n\
                  id=88; if [ -f {d}/comment-id ]; then id=$(cat {d}/comment-id); fi; echo $((id + 1)) > {d}/comment-id\n\
-                 if [ ! -f {d}/claim-vanishes ]; then printf '{{\"body\": \"%s\", \"url\": \"https://example.com/acme/app/issues/%s#issuecomment-%s\"}}\\n' \"$5\" \"$3\" \"$id\" >> {d}/posted-$3; fi\n\
+                 if [ ! -f {d}/claim-vanishes ]; then printf '{{\"body\": \"%s\", \"url\": \"https://example.com/acme/app/issues/%s#issuecomment-%s\", \"author\": {{\"login\": \"paja-bot\"}}}}\\n' \"$5\" \"$3\" \"$id\" >> {d}/posted-$3; fi\n\
                  echo https://example.com/acme/app/issues/$3#issuecomment-$id ;; *) if [ -f {d}/gh-down ]; then exit 1; fi ;; esac ;;\n\
                  \"issue edit\") if [ -f {d}/no-label ] && case \"$*\" in *needs-answer*) true ;; *) false ;; esac; then rm {d}/no-label; echo \"could not add label: 'factory-needs-answer' not found\" >&2; exit 1; fi\n\
                  if [ -f {d}/no-claimed-label ] && case \"$*\" in *\"--add-label factory-claimed\"*) true ;; *) false ;; esac; then printf \"failed to update https://github.com/acme/app/issues/$3: 'factory-claimed' not found\\nfailed to update 1 issue\\n\" >&2; exit 1; fi\n\
@@ -2590,6 +2633,7 @@ impl Factory {
                  \"label create\") if [ -f {d}/label-create-fails ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  if [ \"$3\" = factory-claimed ]; then rm -f {d}/no-claimed-label; fi ;;\n\
                  \"api user\") echo paja-bot ;;\n\
+                 {permission}\
                  \"api repos/\"*/comments) n=$(echo \"$2\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ -f {d}/records-$n ]; then cat {d}/records-$n; fi ;;\n\
                  \"api -X\") body=; for a in \"$@\"; do case \"$a\" in body=@*) body=${{a#body=@}} ;; esac; done\n\
                  if [ -n \"$body\" ]; then if [ -f {d}/record-down ] || {{ [ -f {d}/record-down-later ] && [ -f {d}/record-writes ]; }}; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cp \"$body\" {d}/record-body; echo \"$3 $4\" >> {d}/record-writes\n\
@@ -2600,7 +2644,7 @@ impl Factory {
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
                  if [ -f {d}/claim-goes-stale ] && [ -f {d}/race-read ]; then p=$(echo \"$p\" | sed 's/stale after [^\"]*/stale after 2020-01-02T00:00:00Z/')\n\
-                 if [ -f {d}/then-claimed ]; then if [ -n \"$p\" ]; then p=\"$p,\"; fi; p=\"$p{{\\\"body\\\": \\\"Claimed by factory abc123 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z\\\", \\\"url\\\": \\\"https://example.com/acme/app/issues/5#issuecomment-77\\\"}}\"; fi; fi\n\
+                 if [ -f {d}/then-claimed ]; then if [ -n \"$p\" ]; then p=\"$p,\"; fi; p=\"$p{{\\\"body\\\": \\\"Claimed by factory abc123 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z\\\", \\\"url\\\": \\\"https://example.com/acme/app/issues/5#issuecomment-77\\\", \\\"author\\\": {{\\\"login\\\": \\\"other-bot\\\"}}}}\"; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-before ]; then b=$(cat {d}/after-race-before); if [ -n \"$p\" ]; then p=\"$b,$p\"; else p=$b; fi; fi\n\
                  if [ -f {d}/race-read ] && [ -f {d}/after-race-after ]; then a=$(cat {d}/after-race-after); if [ -n \"$p\" ]; then p=\"$p,$a\"; else p=$a; fi; fi\n\
                  if [ -n \"$p\" ]; then touch {d}/race-read; fi\n\
@@ -3113,14 +3157,16 @@ fn run_takes_a_work_item_before_an_older_follow_up_and_the_follow_up_next() {
     )
     .unwrap();
     let gh_script = f.tmp.path().join("gh");
-    let listed = format!("\"issue list\") cat {d}/issues.json ;;");
+    let listed = format!("\"issue list\") {} ;;", list_issues(&d, "issues.json"));
     let script = std::fs::read_to_string(&gh_script).unwrap();
     assert!(script.contains(&listed), "{script}");
     let script = script.replace(
         &listed,
         &format!(
-            "\"issue list\") case \"$*\" in *\"--label factory-follow-up \"*) cat {d}/follow-ups.json ;; \
-             *) cat {d}/issues.json ;; esac ;;"
+            "\"issue list\") case \"$*\" in *\"--label factory-follow-up \"*) {} ;; \
+             *) {} ;; esac ;;",
+            list_issues(&d, "follow-ups.json"),
+            list_issues(&d, "issues.json")
         ),
     );
     std::fs::write(&gh_script, script).unwrap();
@@ -3763,6 +3809,68 @@ fn run_check_reads_a_default_branch_that_is_not_main() {
     );
 }
 
+/// `paja run --check` judges main's `.paja/protected`: fine without it, a warning that names
+/// each entry `.paja/high-risk` doesn't cover, and a failure when it can't be parsed. The hook
+/// check tries a write to the list's first name.
+#[test]
+fn run_check_reports_protected_names_that_are_not_high_risk() {
+    let f = Factory::new("true\n", "land");
+    let check = |name: &str| {
+        let output = paja_command()
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .env("PAJA_GH", &f.gh)
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let found = checks.iter().find(|c| c["name"] == name);
+        found.unwrap_or_else(|| panic!("{report}")).clone()
+    };
+
+    let missing = check("protected");
+    assert_eq!(missing["part"], "Vasara", "{missing}");
+    assert_eq!(missing["status"], "ok", "{missing}");
+
+    // Covered as an exact entry and by a single-name prefix; `ruff.toml` is not covered.
+    f.on_main(".paja/high-risk", ".eslintrc.json\nrust-toolchain\n");
+    f.on_main(
+        ".paja/protected",
+        ".eslintrc.json\nrust-toolchain.toml\nruff.toml\n",
+    );
+    let warned = check("protected");
+    assert_eq!(warned["status"], "warning", "{warned}");
+    let detail = warned["detail"].as_str().unwrap();
+    assert!(detail.contains("names ruff.toml, which"), "{warned}");
+    let hook = check("deny-list hook");
+    assert_eq!(hook["status"], "ok", "{hook}");
+    let proved = hook["detail"].as_str().unwrap();
+    assert!(
+        proved.contains("refuses a write to `.eslintrc.json`"),
+        "{hook}"
+    );
+
+    f.on_main(
+        ".paja/high-risk",
+        ".eslintrc.json\nrust-toolchain\nruff.toml\n",
+    );
+    let covered = check("protected");
+    assert_eq!(covered["status"], "ok", "{covered}");
+    assert!(covered["fix"].is_null(), "{covered}");
+
+    f.on_main(".paja/protected", "a/b\n");
+    let broken = check("protected");
+    assert_eq!(broken["status"], "failed", "{broken}");
+    assert!(
+        broken["fix"].as_str().unwrap().contains(".paja/protected"),
+        "{broken}"
+    );
+}
+
 #[test]
 fn run_check_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();
@@ -4130,9 +4238,13 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
         &format!(
             "#!/bin/sh\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             \"issue list\") {listed} ;;\n\
+             {permission}\
              api*) echo closed ;;\n\
              *) cat {issues} ;;\nesac\n",
-            issues = slash(&tmp.path().join("issues.json"))
+            issues = slash(&tmp.path().join("issues.json")),
+            listed = list_issues(&slash(tmp.path()), "issues.json"),
+            permission = permission(&slash(tmp.path())),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];
@@ -4254,10 +4366,14 @@ fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
         &format!(
             "#!/bin/sh\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             \"issue list\") {listed} ;;\n\
+             {permission}\
              api*) n=${{2##*/}}; if grep -qx \"$n\" {open}; then echo open; else echo closed; fi ;;\n\
              *) cat {issues} ;;\nesac\n",
             open = slash(&tmp.path().join("open.txt")),
-            issues = slash(&tmp.path().join("issues.json"))
+            issues = slash(&tmp.path().join("issues.json")),
+            listed = list_issues(&slash(tmp.path()), "issues.json"),
+            permission = permission(&slash(tmp.path())),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];
@@ -5722,6 +5838,12 @@ fn first_wait_of_every(f: &Factory) -> (String, bool, Value) {
 
 /// [`first_wait_of_every`] with more environment variables.
 fn first_wait_of_every_with(f: &Factory, vars: &[(&str, &Path)]) -> (String, bool, Value) {
+    let (waiting, still_running, lines) = lines_to_first_wait_of_every(f, vars);
+    (waiting, still_running, lines.into_iter().next().unwrap())
+}
+
+/// [`first_wait_of_every_with`], with every JSON line on stdout up to the wait.
+fn lines_to_first_wait_of_every(f: &Factory, vars: &[(&str, &Path)]) -> (String, bool, Vec<Value>) {
     use std::io::{BufRead, BufReader};
     let mut every = paja_command()
         .current_dir(&f.repo)
@@ -5747,8 +5869,11 @@ fn first_wait_of_every_with(f: &Factory, vars: &[(&str, &Path)]) -> (String, boo
     let waiting = waiting.expect("no wait line before stderr closed");
     let mut stdout = String::new();
     std::io::Read::read_to_string(&mut every.stdout.take().unwrap(), &mut stdout).unwrap();
-    let first: Value = serde_json::from_str(stdout.lines().next().unwrap()).unwrap();
-    (waiting, still_running, first)
+    let lines = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (waiting, still_running, lines)
 }
 
 #[test]
@@ -8598,6 +8723,43 @@ fn an_escalation_reaches_the_notifier() {
 }
 
 #[test]
+fn an_outside_accounts_labelled_issue_is_no_work_and_is_told_once() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(
+        f.tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "Add a feature file", "body": "Please.", "url": "https://example.com/5", "author": {"login": "mallory"}}]"#,
+    )
+    .unwrap();
+    std::fs::write(f.tmp.path().join("read-only"), "mallory\n").unwrap();
+    let (notifier, log) = fake_notifier(&f);
+    let env = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+        ("PAJA_NOTIFIER", notifier.as_path()),
+    ];
+    for _ in 0..2 {
+        let (ok, report) = paja_with(&f.home, &f.repo, &["run"], &env);
+        assert!(ok, "{report}");
+        assert_eq!(report["outcome"], "idle", "{report}");
+    }
+    let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &env);
+    assert!(ok, "{synced}");
+    assert_eq!(
+        synced["not_trusted"],
+        serde_json::json!([{"number": 5, "author": "mallory", "fix": "paja work draft --from 5"}]),
+        "{synced}"
+    );
+    assert!(!f.tmp.path().join("claude-args.log").exists());
+    let notices = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(notices.lines().count(), 1, "{notices}");
+    assert!(notices.contains("paja work draft --from 5"), "{notices}");
+    let sent = events_of(&f, "notify.sent");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["data"]["kind"], "not_trusted");
+    assert_eq!(sent[0]["data"]["number"], 5);
+}
+
+#[test]
 fn a_skipped_models_role_reaches_the_notifier_once() {
     // An unattended factory's stderr goes unread, so Posti tells of a role main's `.paja/models`
     // names that this Paja doesn't know: once per role, not at every pass.
@@ -8745,9 +8907,27 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
         ".paja/models",
         "# roles\nbuild opus\nreview sonnet medium\nmax-turns build 80\nwindow 50\nfallback sonnet\n",
     );
+    f.on_main(
+        ".paja/queue",
+        "# queue\nfollow-ups = off\nsurvey = off\nauthors = anyone\n",
+    );
     let vars = [("PAJA_GH", f.gh.as_path())];
     let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
     assert!(ok, "{kaava}");
+    // Whose labelled issues are work, as main's `.paja/queue` says.
+    assert_eq!(kaava["authors"], "anyone", "{kaava}");
+    // `survey = off` is shown with the queue's other rules.
+    let queue = kaava["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == ".paja/queue")
+        .unwrap();
+    assert_eq!(
+        (queue["present"].clone(), queue["entries"].clone()),
+        (Value::Bool(true), 3.into()),
+        "{kaava}"
+    );
     let head = git_out(&f.repo, &["rev-parse", "origin/main"]);
     assert_eq!(kaava["commit"], head.trim(), "{kaava}");
     let models = kaava["files"]
@@ -8794,6 +8974,7 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
         .unwrap();
     let shown = String::from_utf8_lossy(&shown.stdout);
     assert!(shown.contains("notify (default)"), "{shown}");
+    assert!(shown.contains("queue: authors = anyone"), "{shown}");
     assert!(
         shown.contains("roles: build opus, review sonnet"),
         "{shown}"
@@ -8828,14 +9009,29 @@ fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_f
     let vars = [("PAJA_GH", gh.as_path())];
     let (ok, kaava) = paja_with(&home, &repo, &["kaava"], &vars);
     assert!(ok, "{kaava}");
+    // Without a `.paja/queue` on a default branch, only writers' issues are work.
+    assert_eq!(kaava["authors"], "writers", "{kaava}");
+    let shown = paja_command()
+        .args(["kaava"])
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_GH", &gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("queue: authors = writers"), "{shown}");
     assert_eq!(
         (kaava["commit"].clone(), kaava["branch"].clone()),
         (Value::Null, Value::Null),
         "{kaava}"
     );
     let files = kaava["files"].as_array().unwrap();
-    assert_eq!(files.len(), 12, "{kaava}");
+    assert_eq!(files.len(), 13, "{kaava}");
     assert!(files.iter().all(|f| f["present"] == false), "{kaava}");
+    assert!(
+        files.iter().any(|f| f["path"] == ".paja/protected"),
+        "{kaava}"
+    );
     // With an origin that names no default branch, it says what to fetch.
     git(
         &repo,
@@ -9119,7 +9315,7 @@ fn another_homes_factory_leaves_an_item_labelled_waiting_alone() {
     // Labelled waiting and claimed by another factory: backing off keeps that factory's label.
     std::fs::write(
         f.tmp.path().join("view-5.json"),
-        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by factory other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60"}]}"#,
+        r#"{"labels":[{"name": "factory-claimed"}, {"name": "factory-waiting"}],"comments":[{"body": "Claimed by factory other1 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-60", "author": {"login": "other-bot"}}]}"#,
     )
     .unwrap();
     std::fs::write(
@@ -10457,6 +10653,41 @@ fn the_arbiter_is_overruled_when_the_change_touches_a_guard_file() {
             .contains(".paja/checks"),
         "{arbitrated:?}"
     );
+}
+
+/// A change whose only edit to a guard file is a path added to `.paja/high-risk` can still be
+/// settled by the arbiter: an added prefix only makes more code need two reviewers. Changing a
+/// line there is a person's call, as for any other guard.
+#[test]
+fn the_arbiter_may_answer_when_a_change_only_adds_high_risk_paths() {
+    for (edit, stands) in [
+        ("printf 'src/new/\\n' >> .paja/high-risk", true),
+        // The same addition, with every line end turned to CRLF as a Windows checkout may.
+        (
+            "printf 'feature.txt\\r\\nsrc/new/\\r\\n' > .paja/high-risk",
+            true,
+        ),
+        ("printf 'other.txt\\n' > .paja/high-risk", false),
+        ("printf 'other.txt\\r\\n' > .paja/high-risk", false),
+    ] {
+        let f = Factory::new("test -f feature.txt\n", "escalate");
+        f.on_main(".paja/high-risk", "feature.txt\n");
+        std::fs::write(
+            f.tmp.path().join("build-extra.sh"),
+            format!("{edit}\ngit add .paja/high-risk\n"),
+        )
+        .unwrap();
+        arbiter_answers(&f, "Use v2.");
+        let (ok, report) = f.run();
+        assert!(ok, "{report}");
+        if stands {
+            assert_arbitrated(&f, &report, "Use v2.");
+        } else {
+            assert_eq!(report["outcome"], "escalated", "{report}");
+            let question = report["question"].as_str().unwrap();
+            assert!(question.contains("touches .paja/high-risk"), "{question}");
+        }
+    }
 }
 
 #[test]
@@ -11816,6 +12047,136 @@ fn a_second_pass_of_run_every_the_same_day_does_not_triage_again() {
     assert_eq!(events_of(&f, "triage.ran").len(), 1);
 }
 
+/// A factory with nothing queued, today's triage done and ten changes landed, so an idle pass
+/// surveys; with the fake notifier and its log.
+fn survey_due_factory() -> (Factory, std::path::PathBuf, std::path::PathBuf) {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let event = |seq: u64, kind: &str, data: Value| json!({"v": 1, "seq": seq, "ts_ms": now, "kind": kind, "data": data});
+    append_event(&f, |seq| {
+        event(seq, "triage.ran", json!({"repo": "acme/app"}))
+    });
+    for number in 101..=110 {
+        append_event(&f, |seq| {
+            event(
+                seq,
+                "run.landed",
+                json!({"repo": "acme/app", "number": number}),
+            )
+        });
+    }
+    let (notifier, notices) = fake_notifier(&f);
+    (f, notifier, notices)
+}
+
+/// How many survey agents the fake `claude` ran.
+fn survey_calls(f: &Factory) -> usize {
+    std::fs::read_to_string(f.tmp.path().join("claude-args.log"))
+        .unwrap_or_default()
+        .matches("PAJA-SURVEY")
+        .count()
+}
+
+#[test]
+fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
+    let (f, notifier, notices) = survey_due_factory();
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"findings": [{
+            "rule": "6", "title": "Split the round loop", "paths": ["feature.txt"],
+            "evidence": "one long function", "cost": "every change to a round",
+            "spec": "## Goal\n\nSplit it.\n\nTouches: feature.txt\n"}]}})
+        .to_string(),
+    )
+    .unwrap();
+    let vars = [("PAJA_NOTIFIER", notifier.as_path())];
+    let (_, running, lines) = lines_to_first_wait_of_every(&f, &vars);
+    assert!(running);
+    assert_eq!(lines[0]["outcome"], "idle", "{lines:?}");
+    let surveyed: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "survey").collect();
+    assert_eq!(surveyed.len(), 1, "{lines:?}");
+    assert_eq!(surveyed[0]["survey"]["repo"], "acme/app", "{lines:?}");
+    assert_eq!(
+        surveyed[0]["survey"]["findings"][0]["title"],
+        "Split the round loop"
+    );
+    assert_eq!(survey_calls(&f), 1);
+    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+    assert!(
+        told.starts_with("Paja: a survey of acme/app has 1 refactor spec to read|"),
+        "{told}"
+    );
+    // Nothing was filed.
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(!gh.contains("issue create"), "{gh}");
+    // The next idle pass: the week isn't over, so no survey starts.
+    let (_, running, lines) = lines_to_first_wait_of_every(&f, &vars);
+    assert!(running);
+    assert!(lines.iter().all(|l| l["outcome"] != "survey"), "{lines:?}");
+    assert_eq!(survey_calls(&f), 1, "surveyed twice in a week");
+    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert_eq!(told.lines().count(), 1, "{told}");
+}
+
+// Unix only, like every pool test: the pool is stopped with a `stop` line.
+#[cfg(unix)]
+#[test]
+fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
+    use std::io::Write as _;
+    let (f, notifier, notices) = survey_due_factory();
+    // An answer with no list of findings fails the survey.
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        r#"{"is_error": false, "total_cost_usd": 0.01, "structured_output": {"title": "x"}}"#,
+    )
+    .unwrap();
+    let mut pool = start_pool_with(&f, "1", |cmd| {
+        cmd.env("PAJA_NOTIFIER", &notifier);
+    });
+    wait_until(&f, "the idle pool's survey failing", || {
+        !events_of(&f, "survey.failed").is_empty()
+    });
+    let mut stdin = pool.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let output = pool.wait_with_output().unwrap();
+    let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap_or_default();
+    assert!(output.status.success(), "{err}");
+    let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    // The failure is the survey's line, tagged so it can't be read as a worker's.
+    let surveyed: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "survey").collect();
+    assert_eq!(surveyed.len(), 1, "{lines:?}");
+    let error = surveyed[0]["error"].as_str().unwrap();
+    assert!(error.contains("try `paja survey` again"), "{error}");
+    assert!(
+        lines
+            .iter()
+            .all(|l| l["error"].is_null() || l["outcome"] == "survey"),
+        "{lines:?}"
+    );
+    // Recorded as the week's attempt, once; no notice without findings.
+    let failed = events_of(&f, "survey.failed");
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0]["data"]["repo"], "acme/app");
+    assert!(failed[0]["data"]["error"]
+        .as_str()
+        .unwrap()
+        .contains("try `paja survey` again"));
+    assert_eq!(survey_calls(&f), 1, "{err}");
+    let told = std::fs::read_to_string(&notices).unwrap_or_default();
+    assert!(!told.contains("survey"), "{told}");
+}
+
 #[test]
 fn run_checks_come_from_main_not_the_branch() {
     // The builder can't make its change pass by editing .paja/checks on its branch.
@@ -11959,6 +12320,7 @@ fn claim_comment(factory: &str, stale_after: &str) -> Value {
     serde_json::json!({
         "body": format!("Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after {stale_after}"),
         "url": "https://example.com/acme/app/issues/5#issuecomment-77",
+        "author": {"login": "other-bot"},
     })
 }
 
@@ -12052,6 +12414,21 @@ fn a_stale_claim_is_taken_and_the_run_claims_the_item_on_github() {
     let factories = events_of(&f, "factory.created");
     assert_eq!(factories.len(), 1, "{factories:?}");
     assert_eq!(factories[0]["data"]["id"], id);
+}
+
+#[test]
+fn a_claim_by_an_account_that_cannot_write_does_not_hold_the_item() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    // The same live claim as in the race below, but by an account GitHub says can only read.
+    f.claimed_by_other(false, "2999-01-01T00:00:00Z");
+    std::fs::write(f.tmp.path().join("read-only"), "other-bot\n").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    // Only the path's end: on Windows the shell that runs the fake strips the braces from
+    // `gh`'s `{owner}/{repo}` placeholders before the fake logs them.
+    let log = f.gh_log();
+    assert!(log.contains("/collaborators/other-bot/permission"), "{log}");
 }
 
 #[test]
@@ -12210,7 +12587,7 @@ fn claim_patched(log: &str) -> bool {
 /// says it is on.
 fn live_claim(factory: &str, id: u64) -> String {
     format!(
-        r#"{{"body": "Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-{id}"}}"#
+        r#"{{"body": "Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z", "url": "https://example.com/acme/app/issues/5#issuecomment-{id}", "author": {{"login": "other-bot"}}}}"#
     )
 }
 
@@ -12360,6 +12737,9 @@ fn work_set_queued_frees_the_claimed_label() {
     // The label comes off, and the next sync (which finds none) clears the claim in the log.
     let (_, item) = f.with_gh(&["work", "show", "5"]);
     assert!(item.get("claim").is_none(), "{item}");
+    // This home never claimed anything, and putting an item back doesn't make it a factory.
+    let factories = events_of(&f, "factory.created");
+    assert!(factories.is_empty(), "{factories:?}");
 }
 
 #[test]
@@ -14183,6 +14563,58 @@ fn the_builder_may_run_what_paja_commands_lists_and_nothing_else() {
     assert_eq!(hook_verdict(reviewer, "fake-tool test").0, Some(2));
 }
 
+/// A name `.paja/protected` on main lists is one the builder's hook refuses to write, with a
+/// message that names the file, and the run record shows what the builder was told. The
+/// branch's own `.paja/protected` is never read: the reviewers that come after it still get
+/// main's list. The fake builder runs the very hook command its call carried, as Claude Code
+/// would before a Write (Unix only: the command is taken from the call with `sed`).
+#[cfg(unix)]
+#[test]
+fn the_hook_refuses_a_name_main_protects_and_never_reads_the_branchs_list() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".eslintrc.json", "{}\n");
+    f.on_main(
+        ".paja/protected",
+        "# the linter's own config\n.eslintrc.json\n",
+    );
+    let d = f.tmp.path().display();
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        format!(
+            "cmd=$(grep -o '\"command\":\"[^\"]*\"' {d}/claude-args.log | tail -n 1 | sed 's/^\"command\":\"//; s/\"$//')\n\
+             printf '{{\"tool_name\": \"Write\", \"tool_input\": {{\"file_path\": \"%s/.eslintrc.json\", \"content\": \"x\"}}, \"cwd\": \"%s\"}}' \"$PWD\" \"$PWD\" | sh -c \"$cmd\" 2> {d}/hook-said\n\
+             echo $? > {d}/hook-code\n\
+             said=$(tr -d '\"\\\\' < {d}/hook-said | tr '\\n' ' ')\n\
+             printf '{{\"is_error\": false, \"result\": \"Tried .eslintrc.json: %s\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.1}}\\n' \"$said\" > {d}/stream.jsonl\n\
+             printf 'nothing.toml\\n' > .paja/protected && git add .paja/protected\n"
+        ),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    let read = |name: &str| std::fs::read_to_string(f.tmp.path().join(name)).unwrap();
+    let said = read("hook-said");
+    assert_eq!(read("hook-code").trim(), "2", "{said}");
+    assert!(said.contains("Blocked by Paja's deny-list"), "{said}");
+    assert!(
+        said.contains("`.eslintrc.json` is listed in .paja/protected on the default branch"),
+        "{said}"
+    );
+    let record = record_of(&f, 5);
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains("is listed in .paja/protected on the default branch"),
+        "{markdown}"
+    );
+    // The reviewers ran on the branch whose list says `nothing.toml`, and got main's.
+    let calls = f.claude_calls();
+    let reviewers: Vec<&String> = calls.iter().filter(|c| c.contains("--read-only")).collect();
+    assert!(!reviewers.is_empty(), "{calls:?}");
+    for call in reviewers {
+        assert!(call.contains("--protected '.eslintrc.json,'"), "{call}");
+    }
+}
+
 #[test]
 fn a_hook_without_mestaris_list_blocks_everything() {
     let tmp = tempfile::tempdir().unwrap();
@@ -15730,6 +16162,9 @@ fn init_sets_a_node_repository_up_in_a_pull_request_and_is_refused_twice() {
     assert!(checks.contains("npm test\n") && checks.contains("npm run lint\n"));
     assert!(show(&repo, "paja/init", ".paja/commands").contains("\nnpm\nreview npm\n"));
     assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\n.github/\n"));
+    let protected = show(&repo, "paja/init", ".paja/protected");
+    assert!(protected.contains("\neslint.config.js\n"), "{protected}");
+    assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\neslint.config.js\n"));
     assert!(show(&repo, "paja/init", ".paja/models").contains("build sonnet"));
     assert!(show(&repo, "paja/init", "CLAUDE.md").contains("## Working with Paja"));
     assert!(show(&repo, "paja/init", ".github/workflows/paja.yml").contains("run: npm test"));
@@ -16741,7 +17176,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     assert!(ok, "{out}");
     assert_eq!(
         out["files"],
-        serde_json::json!([".paja/structure", "CLAUDE.md"]),
+        serde_json::json!([".paja/protected", ".paja/structure", "CLAUDE.md"]),
         "{out}"
     );
     assert_eq!(show(&repo, "paja/init", ".paja/checks"), "make check\n");
@@ -16749,7 +17184,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     let log = std::fs::read_to_string(_tmp.path().join("gh.log")).unwrap();
     let create = log.lines().find(|l| l.starts_with("pr create")).unwrap();
     assert!(
-        create.contains("`.paja/structure`, `CLAUDE.md`."),
+        create.contains("`.paja/protected`, `.paja/structure`, `CLAUDE.md`."),
         "{create}"
     );
     assert!(!create.contains("`.paja/checks`"), "{create}");
@@ -17348,62 +17783,76 @@ fn init_no_agent_never_runs_the_agent_and_uses_the_table() {
     assert!(!tmp.path().join("claude-calls").exists());
 }
 
+/// CI that never reports is not the builder's to fix: the run waits for it again from the back
+/// of the queue to land, and after the third wait asks the person with Mestari's own brief,
+/// recommending another wait. The arbiter, which can't make GitHub run CI, is not asked.
 #[test]
-fn ci_that_never_reports_escalates_instead_of_spending_a_round() {
+fn ci_that_never_reports_is_waited_for_three_times_then_asked_without_the_arbiter() {
     let f = Factory::new("test -f feature.txt\n", "land");
     std::fs::write(f.tmp.path().join("ci-silent"), "").unwrap();
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let question = report["question"].as_str().unwrap();
     assert!(
-        report["question"]
-            .as_str()
-            .unwrap()
-            .contains("CI did not report"),
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("CI did not report"),
         "{report}"
     );
     assert!(
-        !stderr.contains("sending the failure back to the builder"),
+        stderr.contains("waiting for it again (2 of 3 waits)")
+            && stderr.contains("waiting for it again (3 of 3 waits)"),
         "{stderr}"
     );
-    // Mestari's arbiter reads it first, and the person gets a brief either way.
     assert!(
-        stderr.contains("the arbiter is reading the escalation"),
+        !stderr.contains("sending the failure back to the builder")
+            && !stderr.contains("the arbiter is reading the escalation"),
         "{stderr}"
     );
+    assert!(events_of(&f, "run.arbitrated").is_empty());
+    // One round: the waits spent none.
+    assert_eq!(report["rounds"], 1, "{report}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    let brief = &item["brief"];
     assert!(
-        item["brief"]["decision"]
+        brief["decision"]
             .as_str()
             .unwrap()
             .contains("CI did not report"),
+        "{item}"
+    );
+    assert_eq!(brief["recommended"], 0, "{item}");
+    assert!(
+        brief["options"][0]
+            .as_str()
+            .unwrap()
+            .contains("wait for it and land the change"),
         "{item}"
     );
 }
 
+/// The person's answer to CI that never reports queues the item again, and CI that stays
+/// silent is waited for again before the person is asked a second time, still without the
+/// arbiter.
 #[test]
-fn ci_that_never_reports_twice_gets_one_arbiter_retry_then_reaches_the_person() {
+fn ci_that_never_reports_after_an_answer_is_waited_for_again_then_asked_again() {
     let f = Factory::new("test -f feature.txt\n", "land");
     std::fs::write(f.tmp.path().join("ci-silent"), "").unwrap();
-    arbiter_answers(&f, "Run it again; CI may have been slow to start.");
     let (first, _) = f.run_with_stderr();
-    assert_arbitrated(&f, &first, "Run it again; CI may have been slow to start.");
-    // CI stays silent: the arbiter's second answer is overruled, so it can't loop.
+    assert_eq!(first["outcome"], "escalated", "{first}");
+    let (ok, answered) = paja(
+        &f.home,
+        &f.repo,
+        &["work", "answer", "5", "CI ran; land it."],
+    );
+    assert!(ok, "{answered}");
     let (second, stderr) = f.run_with_stderr();
     assert_eq!(second["outcome"], "escalated", "{second}\n{stderr}");
-    let arbitrated = events_of(&f, "run.arbitrated");
-    assert_eq!(arbitrated.len(), 2, "{arbitrated:?}");
-    assert!(arbitrated[1]["data"]["overruled"]
-        .as_str()
-        .unwrap()
-        .contains("at most once"));
-    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
     assert!(
-        item["brief"]["happened"]
-            .as_str()
-            .unwrap()
-            .contains("wanted to answer it, but a person has to"),
-        "{item}"
+        stderr.contains("waiting for it again (3 of 3 waits)"),
+        "{stderr}"
     );
+    assert!(events_of(&f, "run.arbitrated").is_empty());
+    assert_eq!(events_of(&f, "run.escalated").len(), 2);
 }
 
 /// `paja run` in the factory's checkout with `vars` set, its stdout and stderr read, ended
@@ -17426,9 +17875,10 @@ fn run_with_vars(f: &Factory, vars: &[(&str, &str)], args: &[&str]) -> (Value, S
     (report, String::from_utf8_lossy(&output.stderr).into_owned())
 }
 
-/// CI still going at `.paja/ci`'s `wait` escalates, naming the setting and showing the checks,
-/// instead of holding the repository's turn to land for as long as the CI hangs, also when
-/// the default branch moved during the wait. The `gh` that was waiting is ended.
+/// CI still going at `.paja/ci`'s `wait` is waited for again from the back of the queue to
+/// land, and after the third wait escalates, naming the setting and showing the checks, instead
+/// of holding the repository's turn to land for as long as the CI hangs, also when the default
+/// branch moved during a wait. The `gh` that was waiting is ended.
 // Unix only, like `stop_now_on_stdin_stops_at_once_and_ends_the_agent`: on Windows CI the fake
 // `gh`'s Git Bash processes can outlive `taskkill /T` and hold paja's output open, so the run
 // would now and then not read as ended. The deadline path on Windows is covered by
@@ -17528,7 +17978,8 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
     );
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
-        question.contains("was still going after 8 seconds")
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("was still going after 8 seconds")
             && question.contains("put `wait <minutes>` in .paja/ci")
             && question.contains("it is now 30 minutes")
             && question.contains("The change itself needs nothing")
@@ -17556,7 +18007,8 @@ fn ci_still_going_at_its_wait_escalates_naming_the_setting() {
 }
 
 /// A pull request whose checks never appear within a short `wait` says so, as it does past
-/// five minutes, not that CI was still going.
+/// thirty minutes, not that CI was still going. They may only be late on GitHub's side, so the
+/// question also says the change needs nothing and that an answer lands it once they have run.
 #[test]
 fn checks_that_never_appear_within_a_short_wait_say_so() {
     let f = Factory::new("test -f feature.txt\n", "land");
@@ -17566,8 +18018,13 @@ fn checks_that_never_appear_within_a_short_wait_say_so() {
     assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
     let question = report["question"].as_str().unwrap_or_default();
     assert!(
-        question.contains("no CI checks appeared on")
-            && question.contains("within 3 seconds; check the workflows")
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("no CI checks appeared on")
+            && question.contains("within 3 seconds, so Paja did not land it")
+            && question.contains("GitHub is sometimes slow to start them")
+            && question.contains("The change itself needs nothing")
+            && question.contains("Paja checks this pull request's CI again before it lands")
+            && !question.contains("CI did not report")
             && !question.contains("still going"),
         "{question}"
     );
@@ -19848,10 +20305,13 @@ fn a_tamper_locked_repository_refuses_work_answer_and_work_file() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
-             \"issue list\") cat {d}/issues.json ;;\n\
+             \"issue list\") {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
-             *) ;;\nesac\n"
+             {permission}\
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
         ),
     );
     let with_gh = [("PAJA_GH", gh.as_path())];

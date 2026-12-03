@@ -6,8 +6,9 @@
 use std::ops::ControlFlow;
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 
+use super::decide::Ask;
 use super::progress::progress;
 use super::vcs::{choose_lease, Vcs};
 use super::world::ToLand;
@@ -15,8 +16,7 @@ use super::{stop_point, CiMode, RunReport, Scene, CI_FILE};
 use crate::ahjo::{self, Env};
 use crate::comment::{redact_for_comment, QUOTED_CHARS};
 use crate::forge::{
-    no_merge_method, Checks, Forge, MergeMethod, NewPullRequest, RepoSettings, Unmergeable,
-    Unmerged,
+    no_merge_method, Forge, MergeMethod, NewPullRequest, RepoSettings, Unmergeable, Unmerged,
 };
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -197,19 +197,16 @@ fn lease(
 pub(super) enum Landing {
     /// Landed.
     Done(RunReport),
-    /// It can't land without a decision: the question, which Mestari's arbiter reads before it
-    /// goes to the person.
-    Escalate(String),
+    /// CI was late to start or still going when the wait ended, or GitHub gave no answer: why.
+    /// The run waits again before it asks the person.
+    Late(String),
     /// A question no agent can settle (a repository setting, or a merge found after the worktree
     /// was freed, which leaves the arbiter nothing to read): it goes straight to the person with
     /// Mestari's own brief, `happened` and, when there is one obvious answer, that `option`.
-    Ask {
-        question: String,
-        happened: String,
-        option: Option<String>,
-    },
-    /// CI failed on the pull request: what the builder needs to fix it in another round.
-    Retry(String),
+    Ask(Ask),
+    /// CI failed on the pull request, or GitHub ran none on it because it conflicts with the
+    /// default branch (`conflict`): what the builder needs to fix it in another round.
+    Retry { why: String, conflict: bool },
     /// Held at the safety boundary: CI passed on this pull request, and only the person's
     /// approval merges it.
     Held(String),
@@ -269,12 +266,14 @@ pub(super) fn land(
 
 /// The merge method `target` allows, or the question for a repository `repo` that allows none.
 fn merge_method(target: &RepoSettings, repo: &str) -> Result<MergeMethod, Landing> {
-    target.merge_method().ok_or_else(|| Landing::Ask {
-        question: no_merge_method(repo),
-        happened: "Paja built, checked and reviewed the change, but the repository allows no \
+    target.merge_method().ok_or_else(|| {
+        Landing::Ask(Ask {
+            question: no_merge_method(repo),
+            happened: "Paja built, checked and reviewed the change, but the repository allows no \
                    merge method it can use, which only a person can change."
-            .to_string(),
-        option: None,
+                .to_string(),
+            option: None,
+        })
     })
 }
 
@@ -394,7 +393,7 @@ fn open_and_check(
         return Ok(ControlFlow::Continue(pr));
     }
     progress(&format!("opened {pr}; waiting for CI"));
-    Ok(match await_ci(on, &pr, ci_wait)? {
+    Ok(match ci::await_ci(on, &pr, ci_wait)? {
         Some(landing) => ControlFlow::Break(landing),
         None => ControlFlow::Continue(pr),
     })
@@ -456,52 +455,13 @@ fn open_pr(on: &Pushed, description: &Description, ci: CiMode) -> Result<String>
     Ok(pr)
 }
 
-/// Wait for CI on `pr`: None when it is green, else how the landing ends. A red CI is the
-/// builder's to fix, like a failed check: the pull request stays open and the next round
-/// pushes to it.
-fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
-    let (checks, log) = match wait_for_ci(on.forge, pr, ci_wait) {
-        Ok(None) => return Ok(None),
-        Ok(Some(red)) => red,
-        // `stop now` ended the wait: the run stops, and the next one resumes the item.
-        Err(err) if stopped(&err) => return Err(err),
-        Err(err) => {
-            if let Some(late) = err.downcast_ref::<CiTimedOut>() {
-                return Ok(Some(Landing::Escalate(late.to_string())));
-            }
-            // Only a failed check, or checks that never start because the default branch
-            // moved on (GitHub runs none on a conflicting pull request), is the builder's to
-            // fix. A `gh` or network error, or a repository whose workflows never run, is not.
-            let text = format!("{err:#}");
-            let never_started = text.contains("no CI checks appeared");
-            // A fetch that fails counts as not moved, so this escalates rather than spending
-            // a round.
-            if !(never_started && on.vcs.moved_past(on.target, on.judged)) {
-                let question =
-                    format!("CI did not report on {pr}, so Paja did not land it:\n\n{text}");
-                return Ok(Some(Landing::Escalate(question)));
-            }
-            (text, None)
-        }
-    };
-    let mut why = format!(
-        "CI failed on {pr}, so Paja did not land it. CI runs on GitHub's machines, which differ \
-         from this one (no git identity, a fresh checkout, other temp folders), so fix the cause \
-         so the change passes there too:\n\n{checks}"
-    );
-    if let Some(log) = log {
-        why.push_str(&format!("\n\nThe end of the failed job's log:\n\n{log}"));
-    }
-    Ok(Some(Landing::Retry(why)))
-}
-
 /// Merge `pr` with `method`, and record the landing. A merge the forge refuses, or that no
 /// longer applies, is a question for the person; any other failure is an error.
 fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landing> {
     let (home, item) = (on.home, on.item);
     if let Err(Unmerged { why, error, advice }) = on.forge.merge(&item.repo, pr, method) {
         return match why {
-            Unmergeable::Refused(why) => Ok(Landing::Ask {
+            Unmergeable::Refused(why) => Ok(Landing::Ask(Ask {
                 question: format!(
                     "GitHub refused to merge {pr} {}:\n\n{error:#}\n\n{why}",
                     by(method)
@@ -511,10 +471,10 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                      GitHub refused the merge."
                 ),
                 option: None,
-            }),
+            })),
             // The default branch moved again after the catch-up. The branch is kept; the
             // person can queue the item again and Paja merges the new tip in.
-            Unmergeable::Conflict => Ok(Landing::Ask {
+            Unmergeable::Conflict => Ok(Landing::Ask(Ask {
                 question: format!(
                     "{pr} no longer merges: the default branch moved while the review and CI \
                      ran, so Paja did not land it:\n\n{error:#}\n\nAnswer that it should try \
@@ -527,7 +487,7 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                 option: Some(
                     "Try again: merge the new tip into the branch and check it again.".to_string(),
                 ),
-            }),
+            })),
             // Only a hint on top of the error, for a repository with no CI.
             Unmergeable::ChecksRequired if ci == CiMode::None => Err(error).with_context(|| {
                 format!(
@@ -699,110 +659,7 @@ fn stopped(err: &anyhow::Error) -> bool {
     })
 }
 
-/// CI still going at the limit `.paja/ci`'s `wait` sets: the question for the person. Never
-/// the builder's to fix, so the run escalates it whatever else happened during the wait.
-#[derive(Debug)]
-struct CiTimedOut(String);
-
-impl std::fmt::Display for CiTimedOut {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for CiTimedOut {}
-
-/// Wait until GitHub has registered checks on the pull request, then until they finish, for
-/// at most `minutes` in all (`.paja/ci`'s `wait`; debug builds: `PAJA_TEST_CI_WAIT_MS`). A
-/// pull request that gets no checks at all is not treated as green, and neither is CI still
-/// going at the limit, which is a [`CiTimedOut`]: the run holds the repository's turn to land
-/// while it waits, so a CI that hangs would otherwise hold up every landing there. `stop now`
-/// ends the wait at once.
-///
-/// None when the checks passed; when one failed, the failed checks and the end of the failed
-/// job's log, the builder's to fix. Checks that end otherwise (cancelled) are an error and
-/// escalate.
-fn wait_for_ci(
-    forge: &dyn Forge,
-    pr: &str,
-    minutes: u64,
-) -> Result<Option<(String, Option<String>)>> {
-    const APPEAR: std::time::Duration = std::time::Duration::from_secs(300);
-    const AGAIN: std::time::Duration = std::time::Duration::from_secs(10);
-    let limit = std::env::var("PAJA_TEST_CI_WAIT_MS")
-        .ok()
-        .filter(|_| cfg!(debug_assertions))
-        .and_then(|ms| ms.parse().ok())
-        .map_or(
-            std::time::Duration::from_secs(minutes * 60),
-            std::time::Duration::from_millis,
-        );
-    let start = std::time::Instant::now();
-    let deadline = start + limit;
-    loop {
-        match forge.watch_checks(pr, deadline)? {
-            Checks::Passed => return Ok(None),
-            Checks::Failed { checks, log } => return Ok(Some((checks, log))),
-            Checks::Running(table) => return Err(still_going(pr, limit, minutes, &table).into()),
-            Checks::NoneYet => {}
-        }
-        // No checks yet: that is the workflows' to fix, not a hung CI, so it keeps its own
-        // message, cut to the limit when that is shorter.
-        let waited = start.elapsed();
-        if waited > APPEAR || waited + AGAIN >= limit {
-            bail!(
-                "no CI checks appeared on {pr} within {}; check the workflows",
-                long(APPEAR.min(limit))
-            );
-        }
-        // In short steps, so `stop now` isn't left waiting between two tries.
-        let next = std::time::Instant::now() + AGAIN;
-        while std::time::Instant::now() < next {
-            if crate::platform::interrupts() >= 2 {
-                return Err(crate::platform::stopped_error().into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    }
-}
-
-/// The question for CI on `pr` still going after `limit`, with the checks as the forge last
-/// showed them.
-fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str) -> CiTimedOut {
-    let mut text = format!(
-        "CI on {pr} was still going after {}, so Paja stopped waiting for it and did not land \
-         it. Look at the pull request's checks on GitHub: a job may be stuck, or queued with no \
-         runner to take it. If this repository's CI takes longer, put `wait <minutes>` in \
-         {CI_FILE} on the default branch (it is now {}).\n\nThe change itself needs nothing: \
-         once the checks are unstuck or the wait is raised, answer, and Paja checks this pull \
-         request's CI again before it lands.",
-        long(limit),
-        long(std::time::Duration::from_secs(minutes * 60))
-    );
-    let checks = checks.trim();
-    if !checks.is_empty() {
-        // A fence longer than any run of backticks in the table, so none can end it.
-        let mut fence = "```".to_string();
-        while checks.contains(fence.as_str()) {
-            fence.push('`');
-        }
-        text.push_str(&format!(
-            "\n\nThe checks when Paja stopped waiting:\n\n{fence}\n{checks}\n{fence}"
-        ));
-    }
-    CiTimedOut(text)
-}
-
-/// `limit` as a person reads it: whole minutes, or seconds below one.
-fn long(limit: std::time::Duration) -> String {
-    match limit.as_secs() {
-        1 => "1 second".to_string(),
-        s if s < 60 => format!("{s} seconds"),
-        60..=119 => "1 minute".to_string(),
-        s => format!("{} minutes", s / 60),
-    }
-}
-
+mod ci;
 #[cfg(test)]
 mod on_the_fake;
 

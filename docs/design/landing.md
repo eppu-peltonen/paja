@@ -21,14 +21,15 @@ decision between review and the merge, and nothing else does. `.paja/boundary` o
 path prefixes, in the format of `.paja/high-risk`; it is never read from the branch under review, so a change that
 empties it still waits. A missing or empty file names no path. Every entry must be high risk too: `paja run --check`
 reports one `.paja/high-risk` doesn't cover as failed, and in Paja's own repository a test fails on an entry that
-names no file. Paja's list is the deny-list hook, the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
+names no file. Paja's list is the deny-list hook (`hook.rs` and `hook/`), the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
 `.paja/checks`, `.paja/commands`, `.paja/high-risk`, `.paja/boundary` and `.github/`; files that change often
 (`.paja/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
 
 - **When.** Whether a change needs the person is a function of the paths it touches (the list its risk tier is decided
   from) and the list, in `decide.rs`: an approved change that touches a boundary path goes on as `Then::Hold` instead
   of `Then::Land`. It is pushed, its pull request opened and CI waited for as for any landing (a red CI goes back to
-  the builder), and then, instead of the merge, the run escalates with reason `boundary`: `run.escalated` records
+  the builder, and a late one is waited for again with the change still held), and then, instead of the merge, the run
+  escalates with reason `boundary`: `run.escalated` records
   `boundary` with the paths, the pull request, the base the checks passed on and the approval (the commit, the
   reviewers, the findings), and `paja run` reports `reason: "boundary"`.
 - **Only the person answers.** The arbiter is never asked; Posti tells the person as for any escalation, and `paja
@@ -47,11 +48,16 @@ names no file. Paja's list is the deny-list hook, the sandbox, how agents start 
 
 Review has to converge, or a fresh reviewer finding one more edge case each time keeps a change open forever.
 
-- **At most five rounds.** A change gets at most five build, check and review rounds, since every finding takes a
-  round, not only blockers. After the fifth it lands only if the reviewers say `land`; otherwise it is escalated. A
-  round that fails on a turn limit (the builder's, or a reviewer's after its one focused retry) counts against the
-  five without a verdict. Builder and reviewer limit hits are counted separately: a second round failed by the same
-  kind of step escalates.
+- **At most five rounds.** A change gets at most five build, check and review rounds, since every finding takes a round,
+  not only blockers. After the fifth it lands only if the reviewers say `land`; otherwise it is escalated. A round that
+  fails on a turn limit (the builder's, or a reviewer's after its one focused retry) counts against the five without a
+  verdict. Builder and reviewer limit hits are counted separately: a second round failed by the same kind of step
+  escalates. A round that goes back to the builder only because the branch conflicts with the default branch (at the
+  catch-up, at the turn to land, a merge the builder left unfinished, which it is still merging in, or CI that GitHub
+  didn't run because of a conflict) adds a round to the limit, up to three in all, since the default branch moving on is
+  no sign the review isn't converging; past three, a conflict uses up a round like any other. The count holds across a
+  resumed run and starts over when the item is answered, as the rounds do, and `paja work show` and Paja Desk show the
+  raised limit.
 - **Every finding in the change is fixed in it.** A reviewer judges the change against its item. It answers `changes`
   for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule,
   missing tests for the new behaviour, or a design rule the change breaks) and lists every finding beside its
@@ -156,18 +162,19 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   repository's turn to land, in the order the changes began to wait, merges in whatever landed meanwhile, and lands
   only if Vasara's checks pass again on that merge. A conflict, or checks that fail there, is a round for the builder
   like any other, and the change then waits again from the back. It holds the turn through the CI wait, which has a
-  limit (120 minutes, or `.paja/ci`'s `wait <minutes>`): CI still going at the limit escalates, since another round
-  can't unstick it, so one hung CI doesn't hold up every landing in the repository.
+  limit (120 minutes, or `.paja/ci`'s `wait <minutes>`), so one hung CI doesn't hold up every landing in the
+  repository. CI still going at the limit, checks that never appear within 30 minutes, or a CI wait GitHub gives no
+  answer to is not the builder's to fix: the run lets the turn go and waits again from the back, merging in whatever
+  landed meanwhile as before. After the third such wait it asks the person straight away, with Mestari's own brief
+  and one recommended answer (wait for CI again); no agent can make GitHub run CI, so the arbiter is skipped.
 
 ## Escalate, don't wait
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
-third failed round, a second turn-limit hit, and at landing CI that times out or never reports; never a change held at
-the safety boundary, which only the person answers), it first starts one
-fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter
-runs under the reviewers' hook and tools, so it changes no file and writes nothing to GitHub. Its prompt holds the
-issue, the escalation, what led to it (the reviewers' verdicts), the diff stat, earlier answers and main's `CLAUDE.md`,
-and it returns a `RulingVerdict`.
+third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
+answers), it first starts one fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
+changes no file and writes nothing to GitHub. Its prompt holds the issue, the escalation, what led to it (the reviewers'
+verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns a `RulingVerdict`.
 
 - **`RulingVerdict::Answer`** is for a reviewer split whose blocker the diff and the issue settle, a scope or wording
   call the repository's rules already decide (`Part of` versus `Closes` for a bundle issue), a builder question the
@@ -186,13 +193,15 @@ and it returns a `RulingVerdict`.
   and the raw question one click away.
 - **Always escalated, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` when the arbiter already
   answered the same question on this item (word for word, ignoring surrounding white space: this stops a repeat of
-  Paja's own escalations, such as a second turn limit or CI that never reports; a reviewer or builder that rewords its
-  question gets a new answer, and the three-answer cap is what bounds that), when it already gave the item three answers
-  (so an item that keeps escalating with new questions reaches the person; a person's answers count toward neither
-  limit), when the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list
-  hook or anything under `.github/workflows/`, or when the escalation or the answer may weaken a check. The arbiter's
-  own `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as `false`.
-  Word and path rules back it up:
+  Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its question gets a new
+  answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an item that
+  keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when the
+  change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or anything
+  under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so an added one
+  only makes more of the code need two reviewers; an answer that names the file still goes to the person, so this
+  settles escalations about the rest of such a change), or when the escalation or the answer may weaken a check. The
+  arbiter's own `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as
+  `false`. Word and path rules back it up:
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
     summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
     and the summaries are written by reviewers, who are asked whether a change weakens a check, so one kind of
@@ -214,12 +223,12 @@ and it returns a `RulingVerdict`.
   the person's preference.
 - An arbiter that can't run or gives no usable verdict leaves the escalation as it was, and Mestari writes the brief
   from what it knows: the issue's title and first paragraph, what led to the question, and the question, with no
-  options. Three landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
-  use (a setting only a person can change), and a merge GitHub refuses or that no longer merges, found after the
-  worktree was freed for the merge, which leaves the arbiter nothing to read. A merge that no longer merges offers its
-  one answer, to try again, as the recommended option. A second usage limit with no reset time skips the arbiter (it
-  would hit the same limit); its brief offers the one answer, that the window has reset. An error Mestari can't fix
-  fails the run rather than escalating.
+  options. Four landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
+  use (a setting only a person can change), CI that is still late after three waits, and a merge GitHub refuses or that
+  no longer merges, found after the worktree was freed for the merge, which leaves the arbiter nothing to read. A merge
+  that no longer merges offers its one answer, to try again, as the recommended option. A second usage limit with no
+  reset time skips the arbiter (it would hit the same limit); its brief offers the one answer, that the window has
+  reset. An error Mestari can't fix fails the run rather than escalating.
 
 Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict`), `answer` or `question`, `model`,
 `overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own

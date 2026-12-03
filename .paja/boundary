@@ -3,6 +3,7 @@
 # its reviewers did. Every entry must be high risk too. Read from main, never from the branch
 # under review.
 crates/paja/src/hook.rs
+crates/paja/src/hook/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/paja/src/mestari/agent.rs

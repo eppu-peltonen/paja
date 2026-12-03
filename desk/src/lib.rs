@@ -330,7 +330,7 @@ pub fn repos_in(home: &Home, launcher: &Launcher, cwd: &Path) -> Value {
 async fn repo_add(path: String) -> Value {
     off_main(move |home| {
         let path = PathBuf::from(path.trim());
-        jono::sync(home, &path)
+        paja::mestari::sync(home, &path)
             .and_then(|report| Ok(serde_json::to_value(report)?))
             .unwrap_or_else(error)
     })

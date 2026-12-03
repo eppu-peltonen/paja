@@ -35,8 +35,8 @@ impl Escalated {
 }
 
 /// An approved change that waits for the person because it touches the safety boundary: `{paths,
-/// pr, base, approval}`. The person's approval lands `approval.commit` while the branch is still
-/// at it.
+/// pr, base, approval}`, with `merge_rounds` when there were any. The person's approval lands
+/// `approval.commit` while the branch is still at it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Held {
     /// The boundary paths the change touches.
@@ -47,4 +47,13 @@ pub struct Held {
     pub base: String,
     /// The reviewers' approval; its `commit` is the one the person is asked to approve.
     pub approval: Approval,
+    /// How many rounds of the run had gone back for a conflict with the default branch, each of
+    /// which raises its round limit: the approved change lands under the same limit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub merge_rounds: u32,
+}
+
+/// Whether a count is left out of the payload.
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }

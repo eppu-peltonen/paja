@@ -41,6 +41,7 @@ pub(super) fn hold(
         paths: state.boundary.clone(),
         pr: pr.to_string(),
         base: state.base.clone(),
+        merge_rounds: state.merge_rounds,
         approval: Approval {
             reviewed: state.checked.clone(),
             commit: judged.to_string(),

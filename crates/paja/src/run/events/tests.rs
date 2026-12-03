@@ -390,6 +390,7 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                     paths: vec!["src/hook.rs".into()],
                     pr: "u/1".into(),
                     base: "b1".into(),
+                    merge_rounds: 0,
                     approval: Approval {
                         reviewed: "c1".into(),
                         commit: "c2".into(),

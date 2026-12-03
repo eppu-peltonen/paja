@@ -273,8 +273,8 @@ fn machine(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         )),
     }
     // The hook and the home folder.
-    match crate::mestari::check_hook(home, repo) {
-        Ok(()) => checks.push(ok(HOOK, "blocks `git push` and allows `git status`")),
+    match super::agent::check_hook(home, repo) {
+        Ok(proved) => checks.push(ok(HOOK, proved)),
         Err(err) => checks.push(failed(
             HOOK,
             format!("{err:#}"),
@@ -660,9 +660,14 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             }
         }
     }
-    checks.push(vasara::checks(proof.path(), &commit, &rev));
     checks.extend(sandbox::unreadable(proof.path(), &commit, &rev));
-    checks.extend(vasara::rules(proof.path(), &commit, &rev));
+    let vasara = [
+        vasara::checks,
+        vasara::structure,
+        vasara::boundary,
+        vasara::protected,
+    ];
+    checks.extend(vasara.map(|check| check(proof.path(), &commit, &rev)));
     // `origin/HEAD` stands for whatever branch it points at; GitHub is asked by that name.
     let named = if rev == "origin/HEAD" {
         git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])

@@ -17,8 +17,14 @@ mod tests;
 
 pub(super) use state::{outside, Approval, Prior, RunState};
 pub(super) use steps::{
-    Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd, Then,
+    Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,
+    Then,
 };
+
+/// How many times a run waits for a pull request's CI before it asks the person, when each wait
+/// ends with CI late to start or still going. GitHub can start a workflow many minutes late or
+/// keep a job queued for a while, and another wait is what a person would answer then.
+pub(super) const CI_WAITS: u32 = 3;
 
 /// What round `round` does next, now that `happened`, and the state it goes on with.
 pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, RunState) {
@@ -53,22 +59,40 @@ pub(super) fn boundary_touched(paths: &[impl AsRef<str>], list: &[String]) -> Ve
 }
 
 /// The turn to land an approved change, after recording `end`: one that touches the safety
-/// boundary is held for the person at its merge, unless `by_person` they already approved it.
-fn to_land(state: &RunState, end: Option<RoundEnd>, by_person: bool) -> Then {
-    if state.boundary.is_empty() || by_person {
+/// boundary is held for the person at its merge. [`checked`] empties [`RunState::boundary`] once
+/// the person approved the change.
+fn to_land(state: &RunState, end: Option<RoundEnd>) -> Then {
+    if state.boundary.is_empty() {
         Then::Land(end)
     } else {
         Then::Hold(end)
     }
 }
 
-/// Back to the builder with the round's verdict and detail; the fifth round is the last.
-fn back(round: u32, verdict: RoundVerdict, detail: String) -> Then {
+/// The most rounds a run adds to [`MAX_ROUNDS`] for merging the default branch in: a round that
+/// went back to the builder only because the branch conflicts with it doesn't use up one of the
+/// rounds the change gets to settle its review, up to this many times.
+pub(super) const MERGE_ROUNDS: u32 = 3;
+
+/// The last round a run may reach once `merge_rounds` of its rounds went back to the builder
+/// for a conflict with the default branch.
+pub(super) fn round_limit(merge_rounds: u32) -> u32 {
+    MAX_ROUNDS + merge_rounds.min(MERGE_ROUNDS)
+}
+
+/// Back to the builder with the round's verdict and detail. A conflict with the default branch
+/// adds a round to the run's limit, up to [`MERGE_ROUNDS`]; the round at the limit is the last.
+fn back(round: u32, verdict: RoundVerdict, detail: String, state: &mut RunState) -> Then {
+    if verdict == RoundVerdict::Conflict {
+        state.merge_rounds += 1;
+    }
+    // The waits for CI count for one landing: a change back from the builder lands afresh.
+    state.ci_waits = 0;
     Then::Back(Back {
         verdict,
         detail,
         unlanded: Vec::new(),
-        last: round >= MAX_ROUNDS,
+        last: round >= state.round_limit(),
     })
 }
 
@@ -88,13 +112,13 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 "The previous round made no new commits. Fix these blockers and commit:\n\n{blockers}"
             );
             state.tell("the builder committed no fix; asking again");
-            back(round, RoundVerdict::NoChange, state.feedback.clone())
+            back(round, RoundVerdict::NoChange, state.feedback.clone(), state)
         }
         Build::Nothing => {
             state.feedback =
                 "The previous round made no commits. Make the change and commit it.".into();
             state.tell("the builder committed nothing; asking again");
-            back(round, RoundVerdict::NoChange, state.feedback.clone())
+            back(round, RoundVerdict::NoChange, state.feedback.clone(), state)
         }
         Build::Unfinished(caught) => {
             let branch = &state.branch;
@@ -116,7 +140,7 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
             };
             state.blockers_too();
             state.tell("the builder left the merge unfinished; asking again");
-            back(round, RoundVerdict::Conflict, state.feedback.clone())
+            back(round, RoundVerdict::Conflict, state.feedback.clone(), state)
         }
         Build::Asked(asked) => Then::Escalate(Escalation {
             question: format!("Paja's builder needs a decision before it can go on:\n\n{asked}"),
@@ -144,7 +168,7 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 state.feedback.push_str(&format!("\n\n{merge}"));
             }
             state.blockers_too();
-            back(round, RoundVerdict::TurnLimit, note)
+            back(round, RoundVerdict::TurnLimit, note, state)
         }
         Build::UsageLimit(limit) => Then::Pause(limit),
     }
@@ -185,7 +209,7 @@ fn caught_up(state: &mut RunState, round: u32, caught: CatchUp) -> Then {
                 "the branch conflicts with {}; sending the merge to the builder",
                 state.branch
             ));
-            back(round, RoundVerdict::Conflict, files.join(", "))
+            back(round, RoundVerdict::Conflict, files.join(", "), state)
         }
     }
 }
@@ -198,7 +222,7 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
         Checks::Hidden(hidden) => {
             state.feedback = hidden.clone();
             state.blockers_too();
-            back(round, RoundVerdict::IndexFlags, hidden)
+            back(round, RoundVerdict::IndexFlags, hidden, state)
         }
         Checks::Failed { verdict, failure } => {
             let what = failed_check(&verdict);
@@ -216,7 +240,7 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
             state.tell(format!(
                 "{what} failed; sending the failure back to the builder"
             ));
-            back(round, verdict, failure)
+            back(round, verdict, failure, state)
         }
         Checks::Passed {
             risky,
@@ -248,9 +272,11 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
                     state.tell("the review already approved this change; skipping it");
                     if by_person && !state.boundary.is_empty() {
                         state.tell("the person approved it at the safety boundary; landing it");
+                        // Nothing is left to ask in this landing, a wait for late CI included.
+                        state.boundary.clear();
                     }
                     state.follow_ups = approval.findings;
-                    to_land(state, None, by_person)
+                    to_land(state, None)
                 }
                 None => Then::Run(Phase::Review),
             }
@@ -315,7 +341,7 @@ fn judged(state: &mut RunState, round: u32, reviewed: Reviewed) -> Then {
                  review: drop anything the issue doesn't need, and commit."
             );
             state.blockers_too();
-            back(round, RoundVerdict::TurnLimit, note)
+            back(round, RoundVerdict::TurnLimit, note, state)
         }
         Reviewed::UsageLimit(limit) => Then::Pause(limit),
     }
@@ -338,7 +364,7 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
     // Every finding in the change is fixed in it: a clean `land` with some still open goes
     // back to the builder as a fix plan, until the last round, which lands with them listed.
     let steps = plan_steps(reviews);
-    if all_land && !steps.is_empty() && round < MAX_ROUNDS {
+    if all_land && !steps.is_empty() && round < state.round_limit() {
         let plan = plan_of(&steps);
         state.tell("review left findings; sending them back to the builder");
         state.feedback = format!(
@@ -350,7 +376,12 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
             blockers: plan,
             follow_ups: outside(&state.follow_ups),
         });
-        return back(round, RoundVerdict::Reviewed(verdicts), summaries(reviews));
+        return back(
+            round,
+            RoundVerdict::Reviewed(verdicts),
+            summaries(reviews),
+            state,
+        );
     }
     // The approved review's findings go in the log too: a run stopped at the turn to land, or
     // in the CI wait, resumes with them and without reviewing again.
@@ -374,7 +405,7 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
         });
     }
     if all_land {
-        return to_land(state, Some(end), false);
+        return to_land(state, Some(end));
     }
     if state.risky && verdicts.iter().any(ReviewVerdict::lands) {
         // High-risk reviewers must agree; a split is a question, not another round.
@@ -453,12 +484,13 @@ fn changes_asked(
         follow_ups,
     });
     let verdict = RoundVerdict::Reviewed(reviews.iter().map(|r| r.verdict.clone()).collect());
-    back(round, verdict, summaries(reviews))
+    back(round, verdict, summaries(reviews), state)
 }
 
 /// The turn to land: a conflict or failed checks on the latest default branch, or a red CI, is
 /// a round for the builder like any other. A red CI at the round limit keeps what the change
-/// would have landed without.
+/// would have landed without. CI late to start or still going is waited for again, from the
+/// back of the queue to land, until [`CI_WAITS`] waits; then the person is asked.
 fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
     let branch = state.branch.clone();
     match landed {
@@ -469,7 +501,7 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
                 "{branch} moved on after the review and conflicts with the branch; sending the \
                  merge to the builder"
             ));
-            back(round, RoundVerdict::Conflict, files.join(", "))
+            back(round, RoundVerdict::Conflict, files.join(", "), state)
         }
         Landed::Failed { verdict, failure } => {
             let what = failed_check(&verdict);
@@ -484,20 +516,36 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
                 "{what} failed on the latest default branch; sending the failure back to the \
                  builder"
             ));
-            back(round, verdict, failure)
+            back(round, verdict, failure, state)
         }
-        Landed::CiRed { commit, why, left } => {
-            state.tell("CI failed; sending the failure back to the builder");
-            state.ci_red = true;
+        Landed::CiRed {
+            commit,
+            why,
+            left,
+            conflict,
+        } => {
             state.feedback = why.clone();
-            // Every finding in the change was fixed before landing, so only those outside
-            // it are left for the re-reviewer to keep or drop.
-            state.prior = Some(Prior {
-                reviewed: commit,
-                blockers: why.clone(),
-                follow_ups: outside(&state.follow_ups),
-            });
-            let mut then = back(round, RoundVerdict::CiFailed, why);
+            let verdict = if conflict {
+                state.tell(format!(
+                    "{branch} moved on and conflicts with the branch, so CI didn't run; sending \
+                     the merge to the builder"
+                ));
+                // As for any conflict at the turn to land, the next review reads all of it.
+                state.prior = None;
+                RoundVerdict::Conflict
+            } else {
+                state.tell("CI failed; sending the failure back to the builder");
+                state.ci_red = true;
+                // Every finding in the change was fixed before landing, so only those outside
+                // it are left for the re-reviewer to keep or drop.
+                state.prior = Some(Prior {
+                    reviewed: commit,
+                    blockers: why.clone(),
+                    follow_ups: outside(&state.follow_ups),
+                });
+                RoundVerdict::CiFailed
+            };
+            let mut then = back(round, verdict, why, state);
             if let Then::Back(back) = &mut then {
                 if back.last {
                     back.unlanded = left;
@@ -505,8 +553,35 @@ fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
             }
             then
         }
+        Landed::CiLate(why) => ci_late(state, why),
         Landed::Over(report) => Then::Stop(report),
     }
+}
+
+/// CI was late or still going when a wait ended: wait again, or ask the person once the run has
+/// waited [`CI_WAITS`] times. No agent can make GitHub run CI, so the arbiter is skipped.
+fn ci_late(state: &mut RunState, why: String) -> Then {
+    state.ci_waits += 1;
+    if state.ci_waits < CI_WAITS {
+        state.tell(format!(
+            "CI hasn't reported yet; waiting for it again ({} of {CI_WAITS} waits)",
+            state.ci_waits + 1
+        ));
+        // The wait is a landing like the first: one held at the safety boundary stays held.
+        return to_land(state, None);
+    }
+    Then::Ask(Ask {
+        question: format!("Paja waited for CI {CI_WAITS} times. The last wait: {why}"),
+        happened: format!(
+            "The reviewers approved the change and its checks passed, but each of {CI_WAITS} \
+             waits for the pull request's CI ended without a result."
+        ),
+        option: Some(
+            "CI has run now, or was started again: wait for it and land the change if it is \
+             green."
+                .into(),
+        ),
+    })
 }
 
 /// Each review's verdict and summary, one line per reviewer.

@@ -144,11 +144,11 @@ impl Vcs for GitVcs<'_> {
         }))
     }
 
-    fn moved_past(&self, branch: &str, judged: &str) -> bool {
+    fn conflicts_past(&self, branch: &str, judged: &str) -> bool {
         let Ok(tip) = fetch_tip(self.repo, branch) else {
             return false;
         };
-        git(self.repo, &["merge-base", "--is-ancestor", &tip, judged]).is_err()
+        conflicts_past(self.repo, &tip, judged)
     }
 
     fn is_ancestor(&self, ancestor: &str, commit: &str) -> bool {
@@ -394,4 +394,65 @@ pub(in crate::mestari) fn checked_out_in_a_worktree(repo: &Path, branch: &str) -
     let worktrees = git(repo, &["worktree", "list", "--porcelain"])?;
     let wanted = format!("branch refs/heads/{branch}");
     Ok(worktrees.lines().any(|line| line.trim() == wanted))
+}
+
+/// Whether the default branch's `tip` has moved past `judged` in a way `judged` can't merge
+/// with (`git merge-tree --write-tree`). A git too old for `--write-tree` counts any move.
+fn conflicts_past(repo: &Path, tip: &str, judged: &str) -> bool {
+    if git(repo, &["merge-base", "--is-ancestor", tip, judged]).is_ok() {
+        return false;
+    }
+    let merged = git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(["merge-tree", "--write-tree", tip, judged])
+        .output();
+    // 0: merges cleanly; 1: conflicts; anything else: no answer, so the move counts.
+    !matches!(merged.map(|out| out.status.code()), Ok(Some(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Only a move of the default branch that the change can't merge with counts: GitHub runs
+    /// CI on a pull request whose base merely moved on, so missing checks there are only late.
+    #[test]
+    fn only_a_default_branch_the_change_conflicts_with_counts_as_moved_past_it() {
+        use std::process::Command;
+        // A git older than 2.38 has no `merge-tree --write-tree`, and counts any move.
+        let usage = Command::new("git")
+            .args(["merge-tree", "-h"])
+            .output()
+            .unwrap();
+        if !String::from_utf8_lossy(&usage.stdout).contains("--write-tree") {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let commit = |file: &str, text: &str| {
+            std::fs::write(repo.join(file), text).unwrap();
+            run(&["add", file]);
+            run(&["commit", "-qm", file]);
+            run(&["rev-parse", "HEAD"])
+        };
+        run(&["init", "-q", "-b", "main"]);
+        let base = commit("a.txt", "base\n");
+        let judged = commit("a.txt", "change\n");
+        assert!(!super::conflicts_past(repo, &base, &judged));
+        run(&["checkout", "-q", "-b", "moved", &base]);
+        let clean = commit("b.txt", "elsewhere\n");
+        assert!(!super::conflicts_past(repo, &clean, &judged));
+        let conflicting = commit("a.txt", "conflicting\n");
+        assert!(super::conflicts_past(repo, &conflicting, &judged));
+    }
 }

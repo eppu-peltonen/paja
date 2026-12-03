@@ -14,6 +14,15 @@ adds to it; in the sandbox the hook does not run, and the sandbox and auto mode 
   hook`, which allows the file tools, local `git` and the programs in `.paja/commands` (`cargo` when the file is
   missing), in plain shapes, and blocks the rest. It fails closed. Reviewers run it read-only. No settings file or MCP
   server loads, so neither your settings nor a file on the branch can loosen it.
+- **Protected files (on your machine).** The hook refuses an agent's write to a file or directory whose name
+  `.paja/protected` on the default branch lists, at any depth and in any letter case: the files that only configure a
+  linter, formatter, type checker or test runner, so a builder can't loosen the checks that judge it. `.git`, `.github`,
+  `.claude` and `.gitattributes` are always protected; without the file the list is Rust's (`.cargo`,
+  `rust-toolchain`, `rustfmt.toml`, `clippy.toml` and their variants). The agent is told the file and that the rule
+  comes from `.paja/protected`. `paja init` fills the list for the stacks it knows, and every name in it belongs in
+  `.paja/high-risk` too (`paja run --check` warns otherwise): in the sandbox the hook doesn't run, and the two
+  reviewers of a high-risk change are the guard. A file that also holds what a change may need, such as a package
+  manifest, is only high risk.
 - **`--tools`.** An agent is given only the built-in tools its role needs. There are no web or subagent tools.
 - **Auto mode.** Claude Code always starts with `--permission-mode auto`, never a weaker mode. A Claude Code that rejects
   it stops the step with an error telling you to update it.
@@ -114,6 +123,31 @@ paja run --every 5
 In PowerShell: `$env:GH_TOKEN = "<the token>"`. Your other terminals keep your own sign-in. Check with `gh auth status`
 and `paja run --check`. Paja needs the token to merge pull requests, so the repository's settings must let it; if you
 protect the default branch, a token cannot get around that. Don't write the token in a file in the repository.
+
+The token must be a user account's, with write access to the repository: a factory's claims count only then (see
+[Whose claims count](#whose-claims-count)), so a GitHub App's installation token can't claim work.
+
+## Whose issues are work
+
+An issue with the work label (or the follow-up label) is built only when its author can write to the repository. Its
+author can edit the text after you label it, so the label alone doesn't make an outside account's issue safe to build
+from. Paja skips such an issue, lists it under `not_trusted` in `paja work sync --json` and tells you once. If you want
+what it asks for, run `paja work draft --from <number>`: the issue's text is read as data, and only the spec you file
+becomes work. A run checks the author and the text again before it builds and before it lands. A permission lookup
+that fails counts as a no. For a private repository whose every reader you trust, `authors = anyone` in `.paja/queue`
+on the default branch turns the check off.
+
+## Whose claims count
+
+Factories that share a queue claim an item with a `Claimed by` comment on its issue. On a public repository anyone can
+comment, so a claim counts only when its author can write to the repository (admin, maintain or write permission, as
+GitHub answers it for the token in use); any other claim comment holds nothing, and `paja work sync --json` lists the
+ones it read under `claims_ignored`, so you can see when someone posts them. Paja doesn't delete or hide them: do that
+on GitHub, and block the account if it keeps on.
+
+A permission lookup that fails, for a brief GitHub API error say, counts as a no, so it can lead to duplicate work:
+another factory's live claim doesn't count for that read, and a factory racing for the item then can win it and build it
+too. A factory renewing or freeing its own claim still counts the claim its own account wrote.
 
 ## Protect the default branch and the release tags
 

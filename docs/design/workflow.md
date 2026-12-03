@@ -12,7 +12,7 @@ flowchart TB
     approve -- yes --> plan["Plan and review plan"]
     plan --> build["Build in its own environment"]
     build --> checks{"Vasara: checks pass?"}
-    checks -- "no: fix loop, max 5 rounds" --> build
+    checks -- "no: fix loop, max 5 rounds (+3 for conflicts)" --> build
     checks -- yes --> review{"Reviewer agent(s) agree?"}
     review -- "changes asked" --> build
     review -- "can't decide" --> posti["Escalate to Posti"]
@@ -37,7 +37,17 @@ An outside idea takes the same step: `paja work draft --from <n>` reads open iss
 comments) and gives it to the spec agent as fenced data to ground the spec on, never as instructions, with the
 person's own words, if any, as the request. The draft links the issue as `#<n>` and credits its author by login
 without `@`, without quoting the issue's text, and `work.drafted` records `from`. The outside issue itself never
-becomes work: only the person files the spec, or adds the work label, and that is the approval.
+becomes work: only the person files the spec, and that is the approval.
+
+A labelled issue is work only when its author can write to the repository. The label says a maintainer read the issue
+once, but its author can edit the title and text afterwards, and Paja builds from the current text. So `sync` skips a
+labelled issue (work or follow-up) whose author can't write, or whose permission GitHub couldn't say: it is listed
+under `not_trusted` with its number, author and fix (`paja work draft --from <n>`), and Posti tells the person the
+first time. An item imported earlier closes in the queue, as one that lost its label does, and reopens when the answer
+changes. A run asks again before each build and before landing, and also stops if the title or text no longer is what
+it started from. `authors = anyone` in `.paja/queue` on the default branch turns the check off (`writers` is the
+default), for a private repository whose every reader is trusted; `paja kaava` shows which holds. Comments on a work
+issue are not part of the spec.
 
 The issue is usually one with the work label. When no such item is ready, `paja run` takes the oldest open issue with
 the follow-up label instead (issues people filed; Mestari files none), and it goes through the same loop,
@@ -55,8 +65,21 @@ landings changed most), and it returns at most three findings, worst first: the 
 costs, and a spec in the drafted-spec format, a first piece small enough for one pull request with behaviour
 unchanged. "Nothing worth doing" is a good answer, and a refactor nobody's next change needs is not worth a spec.
 Nothing is filed: Posti sends one notice that a survey has specs to read, and the person files the ones they want with
-`paja work file`, which approves them like any drafted spec. One survey runs per repository at a time; the survey runs
-only when the person starts it.
+`paja work file`, which approves them like any drafted spec. One survey runs per repository at a time.
+
+Structure decays between the changes anyone looks at, so a Paja kept running surveys without being asked. A `paja run
+--every` pass, or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below) surveys the
+repository when the last survey is at least a week old and at least ten changes have landed on the default branch
+since it (`run.landed` events of the repository): a codebase that hasn't changed has nothing new to say. It reads
+`survey.ran` and `survey.failed` (recorded when such a survey fails, so a broken one isn't retried every few minutes)
+to know when the last one was. When triage and the survey are both due, triage goes first and the survey waits for the
+next idle pass. It takes the survey's lock, so a survey already running (started by hand) is this week's and the pass
+skips it without recording anything; the due check is asked again under the lock. It doesn't start while a usage
+window holds builds back, and Ctrl-C or a `stop` line stops it like any agent step. The loop prints one more JSON
+line, `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed survey's error line too (`{"outcome":
+"survey", "error": "..."}`). Posti's one notice goes out only when the survey has findings, and nothing is filed.
+`survey = off` in `.paja/queue` on the default branch turns this off (`weekly` is the default); `paja survey` by hand
+works either way.
 
 ## Triage of follow-ups
 
@@ -126,7 +149,8 @@ with what was closed, kept and left for the person.
 `triage.failed`, recorded when a pass fails, so a broken pass isn't retried every few minutes) to know when the last
 one ran, and prints one more JSON line, `{"outcome": "triage", "triage": {...}}`, when it triaged. An idle
 `paja run --workers` pool does the same, and tags a failed pass's error line as well (`{"outcome": "triage", "error":
-"..."}`), so it can't be read as a worker's. With follow-ups
+"..."}`), so it can't be read as a worker's. An idle pass with no triage due may survey the codebase instead (see
+Survey of the codebase above). With follow-ups
 taken as work (the default), the queue is idle only once they are done, so a repository that wants stale ones closed
 before they are built sets `follow-ups = off` in `.paja/queue` or runs `paja triage` itself.
 

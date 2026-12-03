@@ -136,6 +136,13 @@ struct Bench {
     checks_run: Cell<usize>,
     claims_renewed: Cell<usize>,
     landed: RefCell<Vec<String>>,
+    /// How many landings in a row find CI late, before one lands.
+    late: Cell<usize>,
+    /// How many times the issue was read again to see it is still the run's work.
+    still_asked: Cell<usize>,
+    /// After how many of those reads the issue is no longer the work the run started from;
+    /// never when None.
+    changes_after: Cell<Option<usize>>,
 }
 
 impl World for Bench {
@@ -149,12 +156,25 @@ impl World for Bench {
         Ok(())
     }
 
+    fn still_work(&self, _home: &Home, _repo: &Path, item: &WorkItem) -> Result<()> {
+        let asked = self.still_asked.get();
+        self.still_asked.set(asked + 1);
+        if self.changes_after.get().is_some_and(|after| asked >= after) {
+            anyhow::bail!("issue #{}'s title or text changed", item.number);
+        }
+        Ok(())
+    }
+
     fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing> {
         vcs.push(
             change.judged,
             &format!("refs/heads/{}", scene.env.branch),
             "",
         )?;
+        if self.late.get() > 0 {
+            self.late.set(self.late.get() - 1);
+            return Ok(Landing::Late("no CI checks appeared".into()));
+        }
         self.landed.borrow_mut().push(change.judged.to_string());
         Ok(Landing::Done(RunReport::Landed {
             number: scene.item.number,
@@ -306,6 +326,8 @@ fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
     assert_eq!(checked.len(), 1);
     assert_eq!(checked[0]["commit"], "c2");
     assert_eq!(bench.claims_renewed.get(), 1);
+    // The issue was read again before the build, before the fix and before landing.
+    assert_eq!(bench.still_asked.get(), 3);
     // The fix resumed the builder's session with the failure; the reviewer read the whole
     // change; the commit the checks passed on is the one that landed.
     let asked = agent.agent.asked();
@@ -321,6 +343,48 @@ fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
         vcs.pushed(),
         [("c2".into(), "refs/heads/paja/acme-9".into())]
     );
+}
+
+#[test]
+fn an_issue_that_is_no_longer_the_runs_work_stops_it_before_the_builder() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(&vcs, Vec::new());
+    let bench = Bench::default();
+    bench.changes_after.set(Some(0));
+    let err = table.run(&agent, &vcs, &bench, false).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("#9's title or text changed"),
+        "{err:#}"
+    );
+    // No agent ran, and nothing was pushed or landed.
+    assert!(agent.agent.asked().is_empty());
+    assert!(vcs.pushed().is_empty());
+    assert!(bench.landed.borrow().is_empty());
+}
+
+#[test]
+fn an_issue_that_changes_while_the_change_is_reviewed_stops_it_before_landing() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            (lands("r-1"), None),
+        ],
+    );
+    let bench = Bench::default();
+    // The read before the build finds the issue as it was; the one before landing doesn't.
+    bench.changes_after.set(Some(1));
+    let err = table.run(&agent, &vcs, &bench, false).unwrap_err();
+    assert!(format!("{err:#}").contains("changed"), "{err:#}");
+    assert_eq!(bench.still_asked.get(), 2);
+    assert!(vcs.pushed().is_empty());
+    assert!(bench.landed.borrow().is_empty());
 }
 
 #[test]
@@ -373,6 +437,38 @@ fn a_conflict_with_the_default_branch_at_the_turn_to_land_goes_back_to_the_build
 }
 
 #[test]
+fn late_ci_after_a_merge_at_the_turn_to_land_is_waited_for_again_on_that_merge() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            // While the review runs, main moves on cleanly: the turn to land merges it in.
+            (lands("r-1"), Some(Work::Moves("b1", &[]))),
+        ],
+    );
+    let bench = Bench::default();
+    bench.late.set(1);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    // The second wait lands the merge the checks passed on, not the commit it merged.
+    let checked = table.events(EV_CHECKED);
+    let merge = checked.last().unwrap()["commit"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(checked.last().unwrap()["base"], "b1");
+    assert_ne!(merge, "c1");
+    assert_eq!(*bench.landed.borrow(), std::slice::from_ref(&merge));
+    let pushed: Vec<String> = vcs.pushed().into_iter().map(|(commit, _)| commit).collect();
+    assert_eq!(pushed, [merge.clone(), merge], "{pushed:?}");
+}
+
+#[test]
 fn a_resumed_run_whose_checked_commit_is_unchanged_skips_the_checks() {
     let table = table();
     let vcs = FakeVcs::new(BASE);
@@ -401,5 +497,34 @@ fn a_resumed_run_whose_checked_commit_is_unchanged_skips_the_checks() {
     assert_eq!(roles, ["review"]);
     assert_eq!(table.events(EV_CHECKED).len(), 1);
     assert_eq!(bench.claims_renewed.get(), 1);
+    assert_eq!(*bench.landed.borrow(), [built]);
+}
+
+#[test]
+fn a_change_held_past_five_rounds_by_a_conflict_round_lands_once_approved() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    // Round 6, which a conflict round allowed, was held at the boundary, and the person approved.
+    let built = vcs.commit(&["src/config.rs"]);
+    let (repo, number) = ("acme/app", 9);
+    table.append(
+        crate::run::EV_ESCALATED,
+        json!({
+            "repo": repo, "number": number, "rounds": 6,
+            "boundary": {
+                "paths": ["src/config.rs"], "pr": "u/1", "base": BASE, "merge_rounds": 1,
+                "approval": {"reviewed": built, "commit": built, "reviewers": 1, "findings": []},
+            },
+        }),
+    );
+    table.append(
+        crate::jono::EV_ANSWERED,
+        json!({ "repo": repo, "number": number, "answer": "approve" }),
+    );
+    let agent = Working::new(&vcs, Vec::new());
+    let bench = Bench::default();
+    let report = table.run(&agent, &vcs, &bench, true).unwrap();
+    assert_eq!(landed_in(&report), 6);
+    assert!(agent.agent.asked().is_empty());
     assert_eq!(*bench.landed.borrow(), [built]);
 }

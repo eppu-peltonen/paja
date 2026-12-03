@@ -31,6 +31,7 @@ mod checks;
 mod decide;
 mod detect;
 mod follow_ups;
+mod idle;
 mod item_env;
 mod land;
 pub mod live;
@@ -53,6 +54,7 @@ mod run_replay_tests;
 mod session;
 mod spec;
 mod survey;
+mod sync;
 mod triage;
 mod usage;
 mod vcs;
@@ -61,11 +63,12 @@ mod world;
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
+pub use idle::{idle_work, IdleFailed, IdleWork};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, Survey, SurveyFinding, EV_SURVEYED};
-pub use triage::{
-    triage, triage_if_due, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN,
-};
+use sync::synced;
+pub use sync::{sync, sync_queue, sync_queue_on};
+pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 #[cfg(test)]
@@ -73,10 +76,9 @@ use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT
 #[cfg(test)]
 use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
-    hook_settings, keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode,
-    HookNeverRan,
+    keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
-use arbiter::settle;
+use arbiter::{ask_person, settle};
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
 pub(crate) use decide::boundary_list;
 use decide::{
@@ -978,7 +980,11 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // The work items of this checkout's repository only: other repositories' items sharing the
     // home are never claimed.
     let name = if opts.sync {
-        synced(jono::sync_with(home, &repo, Some(&labels), Some(&queue))?)
+        synced(
+            home,
+            &repo,
+            jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,
+        )
     } else {
         jono::repo_name(home, &repo)?
     };
@@ -1175,57 +1181,6 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
             })
         }
     }
-}
-
-/// Sync Jono for the repository of the checkout `repo` as a run does before it claims: with the
-/// labels and queue rules on the fetched default branch, never on a repository whose git
-/// configuration was tampered with. Returns the repository's name (`owner/name`).
-pub fn sync_queue(home: &Home, repo: &Path) -> Result<String> {
-    Ok(sync_queue_on(home, repo)?.0)
-}
-
-/// [`sync_queue`], with the commit of the default branch's tip it fetched, so a caller can read
-/// main's configuration from that commit, as the sync read its labels and queue rules, without
-/// another `gh repo view` or fetch.
-pub fn sync_queue_on(home: &Home, repo: &Path) -> Result<(String, String)> {
-    let repo = std::path::absolute(repo)?;
-    let target = repo_settings(home, &repo)?;
-    let branch = target.branch.as_str();
-    let base = fetch_tip(&repo, branch).with_context(|| {
-        format!(
-            "fetching origin/{branch}; check the network and that `origin` is the GitHub \
-             repository"
-        )
-    })?;
-    let labels =
-        jono::Labels::parse(&read_from_base(&repo, &base, jono::LABELS_FILE)?.unwrap_or_default())?;
-    let queue = jono::QueueRules::parse(
-        &read_from_base(&repo, &base, jono::QUEUE_FILE)?.unwrap_or_default(),
-    )?;
-    let name = synced(jono::sync_with(home, &repo, Some(&labels), Some(&queue))?);
-    Ok((name, base))
-}
-
-/// The repository a run's sync was of, after telling on stderr which environments of closed,
-/// parked items it freed or kept and why, since a run prints no sync report.
-fn synced(report: jono::SyncReport) -> String {
-    for env in &report.freed {
-        progress(&format!("freed {env}: its parked item's issue was closed"));
-    }
-    for kept in &report.kept {
-        progress(&format!("kept {}: {}", kept.env, kept.why));
-    }
-    report.repo
-}
-
-/// For `paja run --check`: the deny-list hook a builder would run under passes its self-test in
-/// `root`. Changes nothing but the hook's binary copy in the home, as a run does.
-pub fn check_hook(home: &Home, root: &Path) -> Result<()> {
-    let (_, stamp, _) = hook_settings(root, home, false, &[])?;
-    if let Some(dir) = stamp.parent() {
-        let _ = std::fs::remove_dir(dir);
-    }
-    Ok(())
 }
 
 /// Where a run is, so an error can still record what the round spent: the round it is in and
@@ -1555,7 +1510,8 @@ fn run_item(
 /// or pauses, or the rounds run out.
 fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Result<RunReport> {
     let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
-    for round in state.start..=MAX_ROUNDS {
+    let mut round = state.start;
+    while round <= state.round_limit() {
         run.round = round;
         let mut now = begin_round(ctx, &mut state, round, &mut run.steps)?;
         let mut then = Then::Run(Phase::Build);
@@ -1581,6 +1537,11 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
                 }
+                Then::Ask(ask) => {
+                    let report = ask_person(&ctx.scene(&state.base), round, ask);
+                    record_left(ctx, &report, &unsettled(home, repo, &state.follow_ups));
+                    return report;
+                }
                 Then::Stop(report) => return Ok(report),
                 Then::Pause(limit) => {
                     return usage_stopped(home, repo, item, round, &limit, now.steps);
@@ -1592,6 +1553,7 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                 progress(&line);
             }
         }
+        round += 1;
     }
     out_of_rounds(ctx, &state)
 }
@@ -1708,17 +1670,12 @@ fn out_of_rounds(ctx: &ItemRun, state: &RunState) -> Result<RunReport> {
     } else {
         ("the change still isn't ready", state.feedback.clone())
     };
+    let rounds = state.round_limit();
     let question = format!(
-        "Paja tried {MAX_ROUNDS} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
+        "Paja tried {rounds} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
          Answer with what should change, or what is out of scope."
     );
-    settle(
-        &ctx.scene(&state.base),
-        &question,
-        &feedback,
-        "",
-        MAX_ROUNDS,
-    )
+    settle(&ctx.scene(&state.base), &question, &feedback, "", rounds)
 }
 
 /// With `sessions = full`, publish a step's transcript; `reviewer` is a reviewer's number and
@@ -1741,14 +1698,14 @@ fn publish(ctx: &ItemRun, round: u32, role: &str, reviewer: Option<(u32, u32)>, 
 /// The build: the builder makes the change, or fixes it, unless the cut-off round already
 /// committed it. What the round leaves must be a finished change with commits of its own.
 fn build_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Build> {
-    let round = now.number;
+    let (round, limit) = (now.number, state.round_limit());
     if now.skip_build {
         progress(&format!(
-            "round {round} of {MAX_ROUNDS}: the build is already committed; skipping it"
+            "round {round} of {limit}: the build is already committed; skipping it"
         ));
     } else {
         progress(&format!(
-            "round {round} of {MAX_ROUNDS}: Claude is building the change (often 5 to 30 minutes)"
+            "round {round} of {limit}: Claude is building the change (often 5 to 30 minutes)"
         ));
         if let Some(stopped) = run_builder(ctx, state, now)? {
             return Ok(stopped);
@@ -1784,6 +1741,8 @@ fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<O
         };
         return Ok(Some(Build::UsageLimit(limit)));
     }
+    // The builder is given the text the run started from, which must still be the issue's.
+    ctx.world.still_work(home, ctx.repo, ctx.item)?;
     // An earlier run's session is offered to the first build only.
     let earlier = state.carried.take();
     // What an earlier build said it left is not about this one's fix.
@@ -2109,6 +2068,7 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round, held: bool) 
         unsettled: &notes,
         held,
     };
+    ctx.world.still_work(ctx.home, ctx.repo, ctx.item)?;
     let landed = ctx.world.land(&scene, ctx.vcs, &change);
     drop(landing);
     let report = match landed {
@@ -2117,27 +2077,19 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round, held: bool) 
         Ok(Landing::Held(pr)) => {
             return boundary::hold(&scene, state, &judged, &pr, round).map(Landed::Over);
         }
-        Ok(Landing::Retry(why)) => {
+        Ok(Landing::Retry { why, conflict }) => {
             let left = left.into_iter().map(|(text, _)| text).collect();
             let commit = judged;
-            return Ok(Landed::CiRed { commit, why, left });
+            return Ok(Landed::CiRed {
+                commit,
+                why,
+                left,
+                conflict,
+            });
         }
+        Ok(Landing::Late(why)) => return Ok(Landed::CiLate(why)),
         Ok(Landing::Done(report)) => Ok(report),
-        // A CI or merge problem: the arbiter reads it before the person does.
-        Ok(Landing::Escalate(question)) => settle(&scene, &question, &question, "", round),
-        Ok(Landing::Ask {
-            question,
-            happened,
-            option,
-        }) => {
-            let mut brief = arbiter::own_brief(ctx.item, &question, &happened, round);
-            if let Some(option) = option {
-                brief.options = vec![option];
-                brief.recommended = Some(0);
-            }
-            let (home, repo, env, item) = (ctx.home, ctx.repo, ctx.env, ctx.item);
-            land::escalated(home, repo, env, item, &question, Some(&brief), round)
-        }
+        Ok(Landing::Ask(ask)) => ask_person(&scene, round, ask),
         Err(err) => Err(err),
     };
     record_left(ctx, &report, &left);
@@ -2166,6 +2118,8 @@ fn merge_at_landing(
                 Judged::Passed(passed) => {
                     let scene = ctx.scene(&state.base);
                     record_checked(&scene, round, &judged, &passed, true)?;
+                    // Another wait for CI in this round lands this merge, not what it merged.
+                    state.checked.clone_from(&judged);
                     Ok(ControlFlow::Continue(judged))
                 }
                 Judged::Failed { verdict, failure } => {
@@ -2867,14 +2821,18 @@ fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
 /// configuration counts as much as the top level.
 fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|prefix| {
-        let name = prefix.trim_end_matches('/').to_lowercase();
         path.to_lowercase().starts_with(&prefix.to_lowercase())
-            || !name.contains('/')
-                && path
-                    .split('/')
-                    .map(str::to_lowercase)
-                    .any(|part| part == name || part.starts_with(&format!("{name}.")))
+            || path.split('/').any(|part| names_part(prefix, part))
     })
+}
+
+/// Whether `prefix` is a single name that `part`, one directory or file name, is at any depth.
+fn names_part(prefix: &str, part: &str) -> bool {
+    let (name, part) = (
+        prefix.trim_end_matches('/').to_lowercase(),
+        part.to_lowercase(),
+    );
+    !name.contains('/') && (part == name || part.starts_with(&format!("{name}.")))
 }
 
 /// Before the checks: rebuild the index when the branch left files hidden behind

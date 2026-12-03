@@ -42,7 +42,7 @@ the real repository, to the smoke tests.
 - `crates/paja/src/home.rs`: the state directory (`$PAJA_HOME`, default `~/.paja`) and its lock.
 - `crates/paja/src/ahjo.rs`: environments, i.e. git worktrees with their own port blocks.
 - `crates/paja/src/jono.rs`: the work queue, imported from GitHub issues with the work label (`paja` here; `gh`,
-  or `$PAJA_GH`).
+  or `$PAJA_GH`). `jono/claims.rs` is the claim comments: their wording, whose count, and who wins a claim race.
 - `crates/paja/src/forge.rs` and `forge/`: the `Forge` trait Jono and landing ask GitHub through, and `GhForge`, the only
   code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's and landing's tests use the in-memory forge
   in `forge/fake.rs`.
@@ -57,7 +57,7 @@ the real repository, to the smoke tests.
   schema of a reviewer's answer), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue,
   `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that
   overrule it, and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs`
-  (landing, waiting for CI, escalation), `boundary.rs` (an approved change that touches the safety boundary waits for
+  (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that touches the safety boundary waits for
   the person at its merge; their approval, read from the log), `item_env.rs` (the environment an item's run works in),
   `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs` (the `init` agents'
   sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
@@ -79,10 +79,11 @@ the real repository, to the smoke tests.
   default branch or grew; a `forbid` rule fails when the lines its regex matches rise in number over the tree. What
   was already so there and didn't get worse is `inherited`.
 - `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`, `.paja/commands`,
-  `.paja/labels`, `.paja/open`: Vasara's check commands, its structure rules (`file-lines <most lines> <path glob>...`,
+  `.paja/protected`, `.paja/labels`, `.paja/open`: Vasara's check commands, its structure rules (`file-lines <most lines> <path glob>...`,
   `forbid <path glob> [!<path glob>...] <regex> -- <fix>`, `skip-from <regex>`), the high-risk
   path prefixes, the safety boundary's path prefixes (same format; each must be high risk too), the model per agent
   role, the programs agents may run besides local git (`review <program>` for reviewers too; `cargo` when missing), the
+  names of the check configuration files agents may never write (one per line; Rust's names when missing), the
   repository's `work`, `follow-up` and `needs-answer` issue labels (`factory`, `factory-follow-up` and
   `factory-needs-answer` when missing) and how much of each agent session is published (`sessions = summary`, an
   account in the run record; `full`, also a transcript on `paja-records`; or `off`; `summary` when missing).
@@ -90,7 +91,8 @@ the real repository, to the smoke tests.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
   Windows, no automatic `git maintenance`).
 - `crates/paja/src/hook.rs`: the deny-list hook (`paja hook`) every agent Mestari starts runs under. It allows local
-  git and the programs Mestari passes from `.paja/commands`, and it fails closed.
+  git and the programs Mestari passes from `.paja/commands`, refuses writes to the built-in names and those from
+  `.paja/protected` (`hook/protected.rs`), and fails closed.
 - `crates/paja/src/posti.rs`: Posti, the notices that tell the person a run needs them (desktop, `PAJA_NOTIFIER`,
   a push URL), each recorded as `notify.sent` or `notify.failed`.
 - `crates/paja/src/settings.rs`: Paja's settings (`paja settings`, Desk's Settings), the person's choices for the

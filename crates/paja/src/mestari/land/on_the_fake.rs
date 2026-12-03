@@ -3,12 +3,14 @@
 
 use std::ops::ControlFlow;
 
+use super::ci::{wait_for_ci, Ci, CiTimedOut};
 use super::{merge_method, open_and_check, Description, Landing, Pushed};
 use crate::forge::fake::{FakeForge, REPO};
 use crate::forge::{Checks, MergeMethod, RepoSettings, Unmergeable};
 use crate::home::Home;
 use crate::jono::WorkItem;
-use crate::mestari::decide::{decide, Happened, Landed, RunState, Then};
+use crate::mestari::decide::CI_WAITS;
+use crate::mestari::decide::{decide, Ask, Happened, Landed, RunState, Then};
 use crate::mestari::vcs::fake::FakeVcs;
 use crate::mestari::{CiMode, CI_FILE, MAX_ROUNDS};
 
@@ -77,7 +79,11 @@ fn a_red_ci_goes_back_to_the_builder_and_escalates_at_the_round_limit() {
         CiMode::Required,
         None,
     );
-    let ControlFlow::Break(Landing::Retry(why)) = flow else {
+    let ControlFlow::Break(Landing::Retry {
+        why,
+        conflict: false,
+    }) = flow
+    else {
         panic!("expected a red CI to go back to the builder");
     };
     let pr = format!("https://example.com/{REPO}/pull/1");
@@ -96,6 +102,7 @@ fn a_red_ci_goes_back_to_the_builder_and_escalates_at_the_round_limit() {
             commit: "head1".into(),
             why: why.clone(),
             left: Vec::new(),
+            conflict: false,
         })
     };
     let (then, state) = decide(RunState::new("base1", "main"), MAX_ROUNDS - 1, landed());
@@ -113,9 +120,9 @@ fn a_repository_that_allows_no_merge_method_escalates() {
         rebase: false,
     };
     match merge_method(&none, REPO) {
-        Err(Landing::Ask {
+        Err(Landing::Ask(Ask {
             question, option, ..
-        }) => {
+        })) => {
             assert!(
                 question.contains("acme/app allows no merge method"),
                 "{question}"
@@ -220,9 +227,9 @@ fn merge_on(forge: &FakeForge, ci: CiMode) -> anyhow::Result<Landing> {
 fn a_merge_github_refuses_asks_the_person_and_a_moved_branch_offers_to_try_again() {
     let forge = FakeForge::default();
     forge.0.borrow_mut().unmergeable = Some(Unmergeable::Refused("Allow squash merging.".into()));
-    let Ok(Landing::Ask {
+    let Ok(Landing::Ask(Ask {
         question, option, ..
-    }) = merge_on(&forge, CiMode::Required)
+    })) = merge_on(&forge, CiMode::Required)
     else {
         panic!("expected a question");
     };
@@ -231,9 +238,9 @@ fn a_merge_github_refuses_asks_the_person_and_a_moved_branch_offers_to_try_again
     assert!(option.is_none());
 
     forge.0.borrow_mut().unmergeable = Some(Unmergeable::Conflict);
-    let Ok(Landing::Ask {
+    let Ok(Landing::Ask(Ask {
         question, option, ..
-    }) = merge_on(&forge, CiMode::Required)
+    })) = merge_on(&forge, CiMode::Required)
     else {
         panic!("expected a question");
     };
@@ -270,4 +277,60 @@ fn required_ci_needs_a_workflow_and_the_default_settings_squash() {
     assert!(crate::mestari::require_workflow(&forge).is_ok());
     let settings = crate::forge::Forge::settings(&forge).unwrap();
     assert_eq!(settings.merge_method(), Some(MergeMethod::Squash));
+}
+
+#[test]
+fn checks_that_never_start_go_to_the_builder_only_when_the_default_branch_moved() {
+    let forge = FakeForge::default();
+    let pr = forge.put_pull(BRANCH, "");
+    forge.0.borrow_mut().checks = vec![Checks::NoneYet];
+    // A wait of no minutes gives up at the first try, so nothing sleeps.
+    let Ci::Conflicts(text) = wait_for_ci(&forge, &pr, 0, &|| true).unwrap() else {
+        panic!("expected the builder's round");
+    };
+    assert!(text.contains("the default branch moved on"), "{text}");
+    let err = wait_for_ci(&forge, &pr, 0, &|| false).unwrap_err();
+    let question = err.downcast_ref::<CiTimedOut>().unwrap().to_string();
+    assert!(
+        question.contains("so Paja did not land it") && question.contains("needs nothing"),
+        "{question}"
+    );
+}
+
+#[test]
+fn ci_still_going_is_waited_for_again_and_asked_about_after_the_last_wait() {
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().checks = vec![Checks::Running("test\tpending\t0".into())];
+    let flow = open_and_check_on(
+        &forge,
+        &described(&[], CiMode::Required),
+        CiMode::Required,
+        None,
+    );
+    let ControlFlow::Break(Landing::Late(why)) = flow else {
+        panic!("expected CI still going to be late, not a question or a builder's round");
+    };
+    assert!(why.contains("was still going after 1 minute"), "{why}");
+    // The round loop takes the turn to land again, without a round for the builder, until the
+    // last wait; then it asks the person itself, recommending another wait.
+    let late = || Happened::Landing(Landed::CiLate(why.clone()));
+    let mut state = RunState::new("base1", "main");
+    for _ in 1..CI_WAITS {
+        let (then, next) = decide(state, 1, late());
+        assert!(matches!(then, Then::Land(None)), "expected another wait");
+        state = next;
+    }
+    let (then, _) = decide(state, 1, late());
+    let Then::Ask(Ask {
+        question, option, ..
+    }) = then
+    else {
+        panic!("expected a question for the person after the last wait");
+    };
+    assert!(
+        question.starts_with(&format!("Paja waited for CI {CI_WAITS} times."))
+            && question.contains("was still going after 1 minute"),
+        "{question}"
+    );
+    assert!(option.unwrap().contains("wait for it and land"));
 }

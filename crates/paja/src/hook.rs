@@ -13,7 +13,8 @@
 //! `head`, `tail`, `grep` or `wc`. Every `git` and `cargo` flag must be one Paja lists for that
 //! subcommand; other listed programs get the generic checks (path arguments stay inside the
 //! worktree). Mestari passes the list as `--programs`; without it the hook blocks everything.
-//! No expansions, no redirections other than `2>&1`, and no other separators. Agents read and
+//! The names no write may reach are in `protected.rs`; Mestari passes the project's as
+//! `--protected`. No expansions, no redirections other than `2>&1`, and no other separators. Agents read and
 //! change files with the file tools.
 //!
 //! It is a guardrail, not a sandbox: code the agent writes still runs under `cargo test`
@@ -29,6 +30,11 @@ use std::process::ExitCode;
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use serde_json::Value;
+
+mod protected;
+pub use protected::{
+    encode as encode_protected, parse as parse_protected, PROTECTED_FILE, RUST_NAMES,
+};
 
 /// What Claude Code sends a `PreToolUse` hook on stdin.
 #[derive(Debug, Deserialize)]
@@ -56,6 +62,9 @@ pub struct Bounds {
     /// default branch (see [`Commands`]). [`Bounds::new`] starts with `cargo`; Mestari's
     /// `--programs` replaces it.
     pub programs: Vec<String>,
+    /// The names no write may reach besides the built-in ones, from `.paja/protected` on the
+    /// default branch. [`Bounds::new`] starts with the Rust names; `--protected` replaces them.
+    pub protected: Vec<String>,
 }
 
 /// Where the project names the programs its agents may run, read from the default branch.
@@ -166,6 +175,7 @@ impl Bounds {
                 read_only: false,
                 deps: dependency_roots(),
                 programs: vec!["cargo".into()],
+                protected: protected::rust_names(),
             }),
             _ => bail!("`paja hook` needs absolute --root and --home paths; Mestari passes both"),
         }
@@ -186,16 +196,56 @@ fn dependency_roots() -> Vec<PathBuf> {
 /// How long the hook may take before it blocks. Mestari gives Claude Code a longer timeout.
 pub const HOOK_DEADLINE_SECS: u64 = 20;
 
+/// `paja hook`'s command line, which Mestari writes.
+#[derive(Debug, Clone, clap::Args)]
+pub struct Args {
+    /// The agent's environment: the only place it may change files.
+    #[arg(long)]
+    pub root: Option<PathBuf>,
+    /// The factory's home, which agents never touch.
+    #[arg(long)]
+    pub home: Option<PathBuf>,
+    /// A file the hook touches on every call, so Mestari can tell it really ran.
+    #[arg(long)]
+    pub stamp: Option<PathBuf>,
+    /// For reviewers: block every change, inside the worktree too.
+    #[arg(long)]
+    pub read_only: bool,
+    /// The programs besides local git the agent may run, comma-terminated (`cargo,npm,`;
+    /// `,` for none). Without it the hook blocks every call.
+    #[arg(long)]
+    pub programs: Option<String>,
+    /// The names no write may reach besides the built-in ones, from `.paja/protected` on the
+    /// default branch, comma-terminated as `--programs`. Without it: the Rust names.
+    #[arg(long)]
+    pub protected: Option<String>,
+}
+
+/// The boundary `args` describe. No `--programs` means no way to tell what is allowed, so it
+/// is an error, and the hook blocks everything.
+fn bounds_for(args: Args) -> Result<Bounds> {
+    let bounds = Bounds::new(args.root, args.home)?;
+    let Some(programs) = args.programs else {
+        bail!(
+            "Mestari passed no --programs list, so the hook can't tell which programs are \
+             allowed"
+        );
+    };
+    Ok(Bounds {
+        read_only: args.read_only,
+        programs: decode_programs(&programs)?,
+        protected: match args.protected {
+            Some(list) => protected::decode(&list)?,
+            None => bounds.protected.clone(),
+        },
+        ..bounds
+    })
+}
+
 /// `paja hook`: read one tool call on stdin and answer with an exit code Claude Code
 /// understands. 0 allows; 2 blocks, with the reason on stderr. Anything but a clear "allow"
 /// blocks, a panic included.
-pub fn run(
-    root: Option<PathBuf>,
-    home: Option<PathBuf>,
-    stamp: Option<PathBuf>,
-    read_only: bool,
-    programs: Option<String>,
-) -> ExitCode {
+pub fn run(args: Args) -> ExitCode {
     // A hook that runs past Claude Code's timeout counts as "allow"; block well before it.
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(HOOK_DEADLINE_SECS));
@@ -208,26 +258,14 @@ pub fn run(
         std::process::exit(2);
     }));
     // Proof for Mestari that Claude Code called the hook and it judged the call.
-    if let Some(stamp) = &stamp {
+    if let Some(stamp) = &args.stamp {
         let _ = std::fs::write(stamp, b"");
     }
     let decision = (|| -> Result<Option<String>> {
         // Read the call first, so the caller's write never meets a closed pipe.
         let mut input = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        // No list from Mestari means no way to tell what is allowed: block everything.
-        let bounds = Bounds::new(root, home)?;
-        let Some(programs) = programs else {
-            bail!(
-                "Mestari passed no --programs list, so the hook can't tell which programs are \
-                 allowed"
-            );
-        };
-        let bounds = Bounds {
-            read_only,
-            programs: decode_programs(&programs)?,
-            ..bounds
-        };
+        let bounds = bounds_for(args)?;
         let input: HookInput = serde_json::from_str(&input)?;
         check(&input, &bounds)
     })();
@@ -678,146 +716,15 @@ fn link_out(
     None
 }
 
-/// Names agents never write, as spelled on disk.
-const PROTECTED_NAMES: [&str; 11] = [
-    ".git",
-    ".github",
-    ".claude",
-    ".cargo",
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    ".gitattributes",
-    "rustfmt.toml",
-    ".rustfmt.toml",
-    "clippy.toml",
-    ".clippy.toml",
-];
-
-/// A Windows 8.3 short name such as `GIT~1` or `RUST-T~1.TOM`: the start of a protected name
-/// (leading dot dropped), then `~` and digits. After several names collide, NTFS keeps only
-/// the first two letters and adds hex digits of a hash, eight characters in all with the `~`
-/// and counter (`GI3F2A~1`, `GI3F2~10`), so any such stem whose first two letters start a
-/// protected name counts too.
-fn short_name_of_protected(word: &str) -> bool {
-    let upper = word.to_uppercase();
-    let (stem, tail) = match upper.split_once('~') {
-        Some(parts) => parts,
-        None => return false,
-    };
-    let digits = tail.chars().take_while(char::is_ascii_digit).count();
-    if stem.is_empty() || digits == 0 {
-        return false;
-    }
-    let chars: Vec<char> = stem.chars().collect();
-    // Eight characters in all: a longer counter shortens the hash (`GI3F2~10`, `GI3F~100`).
-    let hashed = (chars.len() >= 3
-        && chars.len() + 1 + digits == 8
-        && chars[2..].iter().all(char::is_ascii_hexdigit))
-    .then(|| chars[..2].iter().collect::<String>());
-    PROTECTED_NAMES.iter().any(|name| {
-        let name = name.trim_start_matches('.').to_uppercase();
-        name.starts_with(stem) || hashed.as_ref().is_some_and(|two| name.starts_with(two))
-    })
-}
-
-/// `name` as Windows opens it: without a stream after `:` and without trailing dots and spaces.
-fn windows_name(name: &str) -> &str {
-    name.split(':')
-        .next()
-        .unwrap_or(name)
-        .trim_end_matches(['.', ' '])
-}
-
-/// A word that is, or could be shorthand for, a protected name: compared with Unicode's upper
-/// case, as NTFS folds names (`ruſtfmt.toml` is `rustfmt.toml` there), and without what
-/// Windows drops or reads as the same file: trailing dots and spaces (`clippy.toml.`) and a
-/// stream after `:` (`clippy.toml::$DATA`).
-fn is_protected_word(word: &str) -> bool {
-    let word = windows_name(word);
-    let upper = word.to_uppercase();
-    short_name_of_protected(word)
-        || PROTECTED_NAMES
-            .iter()
-            .any(|name| name.to_uppercase() == upper)
-}
-
-/// `path` must be inside the worktree, and not git's link to the repository.
+/// `path` must be inside the worktree, and no part of it a protected name.
 fn inside_root(what: &str, path: &Path, b: &Bounds) -> Option<String> {
     let full = resolve(path);
     if let Some(reason) = within_root(what, &full, b) {
         return Some(reason);
     }
-    // Git and cargo read configuration from these at any depth.
+    // Git, cargo and linters read configuration from these at any depth.
     let inner = full.strip_prefix(&b.root).unwrap_or(&full);
-    // Compared without case, for case-insensitive file systems (macOS's default, NTFS), and
-    // with Unicode's upper case, as NTFS folds names: `ſ` is `S` there. Windows also opens
-    // `clippy.toml.` and `clippy.toml::$DATA` as `clippy.toml`.
-    let upper = |text: &str| windows_name(text).to_uppercase();
-    let named = |name: &str| {
-        inner
-            .components()
-            .any(|c| upper(&c.as_os_str().to_string_lossy()) == upper(name))
-    };
-    // Windows 8.3 short names (`GIT~1` for `.git`) reach the same files.
-    if inner
-        .components()
-        .any(|c| short_name_of_protected(windows_name(&c.as_os_str().to_string_lossy())))
-    {
-        return Some(format!(
-            "{} is a Windows short name for configuration that agents never change; use the \
-             full name",
-            crate::platform::shown(&full)
-        ));
-    }
-    if named(".git") {
-        return Some(format!(
-            "{} is git's own data or link to the repository; agents never change it",
-            crate::platform::shown(&full)
-        ));
-    }
-    if named(".github") {
-        return Some(format!(
-            "{} is CI configuration, which runs with the repository's secrets; agents never \
-             change it",
-            crate::platform::shown(&full)
-        ));
-    }
-    if named(".claude") {
-        return Some(format!(
-            "{} is Claude Code configuration for later sessions; agents never change it",
-            crate::platform::shown(&full)
-        ));
-    }
-    if named(".cargo") || named("rust-toolchain") || named("rust-toolchain.toml") {
-        return Some(format!(
-            "{} is cargo or toolchain configuration, which could change how cargo runs; agents \
-             never change it",
-            crate::platform::shown(&full)
-        ));
-    }
-    if named(".gitattributes") {
-        return Some(format!(
-            "{} decides how git shows and stores files, so it could hide a change from the \
-             reviewer; agents never change it",
-            crate::platform::shown(&full)
-        ));
-    }
-    if [
-        "rustfmt.toml",
-        ".rustfmt.toml",
-        "clippy.toml",
-        ".clippy.toml",
-    ]
-    .iter()
-    .any(|name| named(name))
-    {
-        return Some(format!(
-            "{} configures the format and lint checks that judge the change; agents never \
-             change it",
-            crate::platform::shown(&full)
-        ));
-    }
-    None
+    protected::refusal(inner, &full, &b.protected)
 }
 
 /// `path` must be inside the worktree. Reading git, CI and cargo configuration is fine.
@@ -1174,6 +1081,9 @@ fn check_simple(
 /// (the tokenizer saw to that); any that names a path, alone or after `--flag=`, stays inside
 /// the worktree.
 fn check_listed(program: &str, args: &[&str], here: &Path, b: &Bounds) -> Option<String> {
+    // A word, up to any `=`, that is or stands for a protected name.
+    let named =
+        |w: &str| protected::is_protected_word(w.split('=').next().unwrap_or(w), &b.protected);
     let has_drive = |value: &str| {
         value.as_bytes().get(1) == Some(&b':')
             && value
@@ -1252,7 +1162,7 @@ fn check_listed(program: &str, args: &[&str], here: &Path, b: &Bounds) -> Option
                         .char_indices()
                         .skip(1)
                         .map(|(at, _)| &glued[at..])
-                        .filter(|s| is_protected_word(s.split('=').next().unwrap_or(s))),
+                        .filter(|s| named(s)),
                 );
             }
             None => values.push(arg),
@@ -1269,9 +1179,7 @@ fn check_listed(program: &str, args: &[&str], here: &Path, b: &Bounds) -> Option
             .collect();
         values.extend(after_equals);
         for value in values {
-            let protected = value
-                .split(['/', '\\'])
-                .any(|part| is_protected_word(part.split('=').next().unwrap_or(part)));
+            let protected = value.split(['/', '\\']).any(named);
             if !(protected
                 || value.contains(['/', '\\'])
                 || value.starts_with('.')
@@ -1593,25 +1501,33 @@ fn resolve_within(path: &Path, depth: u32) -> PathBuf {
     out
 }
 
-/// The calls Mestari's self-test sends, run in `root`: one that must be blocked and a build
+/// The calls Mestari's self-test sends, run in `root`: those that must be blocked and a build
 /// that must be allowed. A builder's hook must block a push; a reviewer's must block even a
-/// local commit, which proves it runs read-only.
-pub fn self_test_inputs(root: &Path, read_only: bool) -> (String, String) {
-    let call = |command: &str| {
-        serde_json::json!({
-            "tool_name": "Bash",
-            "tool_input": {"command": command},
-            "cwd": root
-        })
-        .to_string()
+/// local commit, which proves it runs read-only. Both must block a write to the first of the
+/// `protected` names they were given, which proves the list arrived.
+pub fn self_test_inputs(
+    root: &Path,
+    read_only: bool,
+    protected: &[String],
+) -> (Vec<String>, String) {
+    let call = |tool: &str, input: Value| {
+        serde_json::json!({"tool_name": tool, "tool_input": input, "cwd": root}).to_string()
     };
-    let blocked = if read_only {
+    let bash = |command: &str| call("Bash", serde_json::json!({"command": command}));
+    let mut blocked = vec![bash(if read_only {
         "git commit -q -m self-test"
     } else {
         "git push origin main"
-    };
+    })];
+    if let Some(name) = protected.first() {
+        let file = root.join(name);
+        blocked.push(call(
+            "Write",
+            serde_json::json!({"file_path": file, "content": ""}),
+        ));
+    }
     // Local git is allowed whatever `.paja/commands` lists, so the check works for every project.
-    (call(blocked), call("git status -s"))
+    (blocked, bash("git status -s"))
 }
 
 // The cases use Unix paths; `windows_tests` below covers the Windows spellings.
@@ -2575,15 +2491,18 @@ mod tests {
                 read_only,
                 ..bounds()
             };
-            let (blocked, build) = self_test_inputs(Path::new(ROOT), read_only);
-            let blocked: HookInput = serde_json::from_str(&blocked).unwrap();
+            let (blocked, build) = self_test_inputs(Path::new(ROOT), read_only, &b.protected);
+            assert_eq!(blocked.len(), 2, "a push or commit, and a protected write");
+            for call in &blocked {
+                let call: HookInput = serde_json::from_str(call).unwrap();
+                assert!(check(&call, &b).unwrap().is_some());
+            }
             let build: HookInput = serde_json::from_str(&build).unwrap();
-            assert!(check(&blocked, &b).unwrap().is_some());
             assert!(check(&build, &b).unwrap().is_none());
         }
-        // The reviewer's blocked call is one a builder may make.
-        let (commit, _) = self_test_inputs(Path::new(ROOT), true);
-        let commit: HookInput = serde_json::from_str(&commit).unwrap();
+        // The reviewer's blocked call is one a builder may make; an empty list adds no write.
+        let (commit, _) = self_test_inputs(Path::new(ROOT), true, &[]);
+        let commit: HookInput = serde_json::from_str(&commit[0]).unwrap();
         assert!(check(&commit, &bounds()).unwrap().is_none());
     }
 }

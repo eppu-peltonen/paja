@@ -31,7 +31,8 @@ pub struct Notice {
     pub repo: Option<String>,
     /// The work item, when the notice is about one.
     pub number: Option<u64>,
-    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role` or `surveyed`.
+    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role`, `surveyed` or
+    /// `not_trusted`.
     pub kind: &'static str,
     /// What the notice is about beyond the item, recorded with it: the roles a `skipped_role`
     /// notice names, so each role is told once.
@@ -115,6 +116,28 @@ impl Notice {
             text: format!(
                 "paja survey read the default branch and drafted {count} refactor {specs}; \
                  nothing was filed. File the ones you want with paja work file."
+            ),
+        }
+    }
+
+    /// A labelled issue Jono doesn't take as work, because its author can't write to `repo`.
+    pub fn not_trusted(repo: &str, skipped: &crate::jono::NotTrusted) -> Self {
+        let (number, fix) = (skipped.number, &skipped.fix);
+        let author = match skipped.author.as_str() {
+            "" => "a deleted account, which".to_string(),
+            login => format!("{login}, who"),
+        };
+        Self {
+            repo: Some(repo.to_string()),
+            number: Some(number),
+            kind: "not_trusted",
+            subject: None,
+            title: format!("Paja: {repo}#{number} is labelled but isn't work"),
+            text: format!(
+                "It was opened by {author} can't write to {repo}, and could change its text after \
+                 it was labelled, so Paja doesn't build it. If you trust it, run {fix} and file \
+                 the spec it drafts. A private repository whose every reader is trusted can set \
+                 authors = anyone in .paja/queue."
             ),
         }
     }
@@ -214,6 +237,40 @@ pub fn skipped_roles(home: &Home, checkout: &Path, repo: &str, branch: &str, ski
     if !new.is_empty() {
         send(home, checkout, &Notice::skipped_roles(repo, branch, &new));
     }
+}
+
+/// Tell the person, one notice per issue, of the labelled issues a sync of `checkout` left out
+/// because their author can't write to the repository, each the first time it is left out: a
+/// notice tried for the issue before, delivered or not, counts. Held under Posti's lock for the
+/// repository, as [`skipped_roles`] is, so a pool's workers tell it once.
+pub fn not_trusted(home: &Home, checkout: &Path, report: &crate::jono::SyncReport) {
+    let repo = report.repo.as_str();
+    if report.not_trusted.is_empty() {
+        return;
+    }
+    let Ok(Some(_lock)) = home.posti_lock_within(repo, LIMIT) else {
+        return;
+    };
+    let told = told_items(home, repo, "not_trusted");
+    for skipped in &report.not_trusted {
+        if !told.contains(&skipped.number) {
+            send(home, checkout, &Notice::not_trusted(repo, skipped));
+        }
+    }
+}
+
+/// The items earlier notices of `kind` for `repo` were about, from the log. A log that can't
+/// be read tells nothing, so the notice goes (again, at worst).
+fn told_items(home: &Home, repo: &str, kind: &str) -> Vec<u64> {
+    let Ok(events) = home.events().read_all() else {
+        return Vec::new();
+    };
+    events
+        .iter()
+        .filter(|e| e.kind == EV_SENT || e.kind == EV_FAILED)
+        .filter(|e| e.data["kind"] == kind && e.data["repo"] == repo)
+        .filter_map(|e| e.data["number"].as_u64())
+        .collect()
 }
 
 /// The roles earlier `skipped_role` notices for `repo` named, from the log. A log that can't be
@@ -457,6 +514,32 @@ mod tests {
         assert_eq!(n.title, "Paja: acme/app#7 needs a decision");
         assert!(n.text.starts_with("Add a login page."), "{}", n.text);
         assert!(n.text.contains("paja work answer 7"), "{}", n.text);
+    }
+
+    #[test]
+    fn an_issue_left_out_names_its_author_and_the_fix() {
+        let skipped = |author: &str| crate::jono::NotTrusted {
+            number: 7,
+            author: author.into(),
+            fix: "paja work draft --from 7".into(),
+        };
+        let n = Notice::not_trusted("acme/app", &skipped("mallory"));
+        assert_eq!((n.kind, n.number), ("not_trusted", Some(7)));
+        assert!(n
+            .text
+            .contains("opened by mallory, who can't write to acme/app"));
+        assert!(
+            n.text.contains("run paja work draft --from 7"),
+            "{}",
+            n.text
+        );
+        assert!(n.text.contains("authors = anyone"), "{}", n.text);
+        let n = Notice::not_trusted("acme/app", &skipped(""));
+        assert!(
+            n.text.contains("a deleted account, which can't"),
+            "{}",
+            n.text
+        );
     }
 
     #[test]
