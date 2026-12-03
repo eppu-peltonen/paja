@@ -70,6 +70,7 @@ fn config() -> Config {
         checks: vec!["cargo test".to_string()],
         structure: Vec::new(),
         high_risk: Vec::new(),
+        boundary: Vec::new(),
         models: Models::default(),
         commands: crate::hook::Commands {
             builder: Vec::new(),
@@ -496,5 +497,34 @@ fn a_resumed_run_whose_checked_commit_is_unchanged_skips_the_checks() {
     assert_eq!(roles, ["review"]);
     assert_eq!(table.events(EV_CHECKED).len(), 1);
     assert_eq!(bench.claims_renewed.get(), 1);
+    assert_eq!(*bench.landed.borrow(), [built]);
+}
+
+#[test]
+fn a_change_held_past_five_rounds_by_a_conflict_round_lands_once_approved() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    // Round 6, which a conflict round allowed, was held at the boundary, and the person approved.
+    let built = vcs.commit(&["src/config.rs"]);
+    let (repo, number) = ("acme/app", 9);
+    table.append(
+        crate::run::EV_ESCALATED,
+        json!({
+            "repo": repo, "number": number, "rounds": 6,
+            "boundary": {
+                "paths": ["src/config.rs"], "pr": "u/1", "base": BASE, "merge_rounds": 1,
+                "approval": {"reviewed": built, "commit": built, "reviewers": 1, "findings": []},
+            },
+        }),
+    );
+    table.append(
+        crate::jono::EV_ANSWERED,
+        json!({ "repo": repo, "number": number, "answer": "approve" }),
+    );
+    let agent = Working::new(&vcs, Vec::new());
+    let bench = Bench::default();
+    let report = table.run(&agent, &vcs, &bench, true).unwrap();
+    assert_eq!(landed_in(&report), 6);
+    assert!(agent.agent.asked().is_empty());
     assert_eq!(*bench.landed.borrow(), [built]);
 }

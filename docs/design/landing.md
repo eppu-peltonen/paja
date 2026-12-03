@@ -1,6 +1,7 @@
 # How changes land
 
-No human reviews pull requests. People set intent, approve specs and answer escalations; agents review and land code.
+No human reviews pull requests, except at the safety boundary (below). People set intent, approve specs and answer
+escalations; agents review and land code.
 
 ## Gates
 
@@ -11,6 +12,37 @@ No human reviews pull requests. People set intent, approve specs and answer esca
 
 Automation sets the tier from the files and areas a change touches. A tier earns more autonomy only while its revert
 rate stays low. Every landed change is re-verified on `main` and reverted automatically if it turns `main` red.
+
+### The safety boundary
+
+A builder and two reviewers are the same kind of agent reading the same issue, and a change that loosens what an
+agent may do loosens it for every later run. So the few files that set an agent's limits wait for one person's
+decision between review and the merge, and nothing else does. `.paja/boundary` on the default branch lists them as
+path prefixes, in the format of `.paja/high-risk`; it is never read from the branch under review, so a change that
+empties it still waits. A missing or empty file names no path. Every entry must be high risk too: `paja run --check`
+reports one `.paja/high-risk` doesn't cover as failed, and in Paja's own repository a test fails on an entry that
+names no file. Paja's list is the deny-list hook (`hook.rs` and `hook/`), the sandbox, how agents start (`mestari/agent.rs` and `agent/`),
+`.paja/checks`, `.paja/commands`, `.paja/high-risk`, `.paja/boundary` and `.github/`; files that change often
+(`.paja/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
+
+- **When.** Whether a change needs the person is a function of the paths it touches (the list its risk tier is decided
+  from) and the list, in `decide.rs`: an approved change that touches a boundary path goes on as `Then::Hold` instead
+  of `Then::Land`. It is pushed, its pull request opened and CI waited for as for any landing (a red CI goes back to
+  the builder, and a late one is waited for again with the change still held), and then, instead of the merge, the run
+  escalates with reason `boundary`: `run.escalated` records
+  `boundary` with the paths, the pull request, the base the checks passed on and the approval (the commit, the
+  reviewers, the findings), and `paja run` reports `reason: "boundary"`.
+- **Only the person answers.** The arbiter is never asked; Posti tells the person as for any escalation, and `paja
+  work discuss` stays read-only. The question names the files, the commit and the pull request, which the person reads
+  on GitHub.
+- **Approve.** An answer whose first word is `approve` approves. The next run lands that commit without building or
+  reviewing it again, in the round it was held in, on the condition an earlier approval always holds by: the item's
+  branch is still at that very commit, untouched. Paja's own merge of a moved default branch is checked again, as at
+  any turn to land, and the approval moves to that merge once it passes. If the branch moved otherwise, the approval is
+  void and the round loop starts over, which ends at the person again. The approval is used once: any round, escalation
+  or landing of the item after it takes it back.
+- **Reject.** Any other answer is a rejection: the item is queued again and the builder gets the person's words, as
+  with any answer.
 
 ## Review rounds
 
@@ -139,8 +171,8 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 ## Escalate, don't wait
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
-third failed round, a second turn-limit hit), it first starts one fresh read-only session of the `arbiter` role in
-`.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
+third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
+answers), it first starts one fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
 changes no file and writes nothing to GitHub. Its prompt holds the issue, the escalation, what led to it (the reviewers'
 verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns a `RulingVerdict`.
 

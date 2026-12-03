@@ -8,7 +8,7 @@
 
 use super::builder::{end_with_shape, names_a_design_rule};
 use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, FOLLOW_THE_PLAN};
-use super::{Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
+use super::{is_high_risk, lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
 mod state;
 mod steps;
@@ -37,6 +37,36 @@ pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, 
         Happened::Landing(landed) => landing(&mut state, round, landed),
     };
     (then, state)
+}
+
+/// The safety boundary as `.paja/boundary` on the default branch lists it (`file`, None when it
+/// is missing): path prefixes, one per line, in the format of `.paja/high-risk`. A missing or
+/// empty file names no path.
+pub(crate) fn boundary_list(file: Option<&str>) -> Vec<String> {
+    file.map(lines).unwrap_or_default()
+}
+
+/// The safety boundary paths among `paths`, the files a change touches: each that an entry of
+/// `list` ([`boundary_list`]) names, matched as a high-risk path is. A change that touches any
+/// lands only once the person approves it.
+pub(super) fn boundary_touched(paths: &[impl AsRef<str>], list: &[String]) -> Vec<String> {
+    paths
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|path| is_high_risk(path, list))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The turn to land an approved change, after recording `end`: one that touches the safety
+/// boundary is held for the person at its merge. [`checked`] empties [`RunState::boundary`] once
+/// the person approved the change.
+fn to_land(state: &RunState, end: Option<RoundEnd>) -> Then {
+    if state.boundary.is_empty() {
+        Then::Land(end)
+    } else {
+        Then::Hold(end)
+    }
 }
 
 /// The most rounds a run adds to [`MAX_ROUNDS`] for merging the default branch in: a round that
@@ -212,8 +242,15 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
             ));
             back(round, verdict, failure, state)
         }
-        Checks::Passed { risky, rewritten } => {
+        Checks::Passed {
+            risky,
+            rewritten,
+            boundary,
+        } => {
             state.risky = risky;
+            state.boundary = boundary;
+            // The person's approval goes with the review's: taken here, used only with it.
+            let by_person = std::mem::take(&mut state.person_approved);
             let reviewers = state.reviewers();
             // `.paja/high-risk` on the default branch may have changed since the approval.
             if let Some(fewer) = state.approval.as_ref().filter(|a| a.reviewers < reviewers) {
@@ -233,8 +270,13 @@ fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
             match state.approval.take() {
                 Some(approval) => {
                     state.tell("the review already approved this change; skipping it");
+                    if by_person && !state.boundary.is_empty() {
+                        state.tell("the person approved it at the safety boundary; landing it");
+                        // Nothing is left to ask in this landing, a wait for late CI included.
+                        state.boundary.clear();
+                    }
                     state.follow_ups = approval.findings;
-                    Then::Land(None)
+                    to_land(state, None)
                 }
                 None => Then::Run(Phase::Review),
             }
@@ -363,7 +405,7 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
         });
     }
     if all_land {
-        return Then::Land(Some(end));
+        return to_land(state, Some(end));
     }
     if state.risky && verdicts.iter().any(ReviewVerdict::lands) {
         // High-risk reviewers must agree; a split is a question, not another round.
@@ -525,7 +567,8 @@ fn ci_late(state: &mut RunState, why: String) -> Then {
             "CI hasn't reported yet; waiting for it again ({} of {CI_WAITS} waits)",
             state.ci_waits + 1
         ));
-        return Then::Land(None);
+        // The wait is a landing like the first: one held at the safety boundary stays held.
+        return to_land(state, None);
     }
     Then::Ask(Ask {
         question: format!("Paja waited for CI {CI_WAITS} times. The last wait: {why}"),

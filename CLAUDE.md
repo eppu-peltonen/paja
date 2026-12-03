@@ -52,13 +52,16 @@ the real repository, to the smoke tests.
   only these name `sbx`.
 - `crates/paja/src/mestari/`: `paja run`, the build, check, review and land loop for one work item. Only the high-risk
   parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
-  verdicts), `checks.rs` (Vasara's checks, run through the sandbox in use), `decide.rs` (the loop's rules: what a round does next, from what its last phase found; no process,
-  file or clock), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the schema of a reviewer's answer),
-  `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue, `GitGuard`),
-  `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that overrule it,
-  and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs` (landing and
-  escalation; `land/ci.rs`, the wait for CI), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs`
-  (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
+  verdicts), `checks.rs` (Vasara's checks, run through the sandbox in use), `decide.rs` (the loop's rules: what a round
+  does next, from what its last phase found; no process, file or clock), `resume.rs` (where a stopped run goes on, and
+  whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the
+  schema of a reviewer's answer), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue,
+  `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that
+  overrule it, and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs`
+  (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that touches the safety boundary waits for
+  the person at its merge; their approval, read from the log), `item_env.rs` (the environment an item's run works in),
+  `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs` (the `init` agents'
+  sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
   sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by, and
   whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
   a spec issue before filing, its tools and its checkout), `survey.rs` (`paja survey`: the read-only agent that reads
@@ -76,15 +79,15 @@ the real repository, to the smoke tests.
   in `.paja/structure` judged as a ratchet: a file over budget fails when it is new, was within the budget on the
   default branch or grew; a `forbid` rule fails when the lines its regex matches rise in number over the tree. What
   was already so there and didn't get worse is `inherited`.
-- `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, `.paja/protected`, `.paja/labels`,
-  `.paja/open`: Vasara's check commands, its structure rules (`file-lines <most lines> <path glob>...`, `forbid <path
-  glob> [!<path glob>...] <regex> -- <fix>`, `skip-from <regex>`), the high-risk
-  path prefixes, the model per agent role, the programs agents may run besides local git
-  (`review <program>` for reviewers too; `cargo` when missing), the names of the check configuration files agents may
-  never write (one per line; Rust's names when missing), the repository's `work`, `follow-up` and
-  `needs-answer` issue labels (`factory`, `factory-follow-up` and `factory-needs-answer` when missing) and how much of
-  each agent session is published (`sessions = summary`, an account in the run record; `full`, also a transcript on
-  `paja-records`; or `off`; `summary` when missing).
+- `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`, `.paja/commands`,
+  `.paja/protected`, `.paja/labels`, `.paja/open`: Vasara's check commands, its structure rules (`file-lines <most lines> <path glob>...`,
+  `forbid <path glob> [!<path glob>...] <regex> -- <fix>`, `skip-from <regex>`), the high-risk
+  path prefixes, the safety boundary's path prefixes (same format; each must be high risk too), the model per agent
+  role, the programs agents may run besides local git (`review <program>` for reviewers too; `cargo` when missing), the
+  names of the check configuration files agents may never write (one per line; Rust's names when missing), the
+  repository's `work`, `follow-up` and `needs-answer` issue labels (`factory`, `factory-follow-up` and
+  `factory-needs-answer` when missing) and how much of each agent session is published (`sessions = summary`, an
+  account in the run record; `full`, also a transcript on `paja-records`; or `off`; `summary` when missing).
   `paja run` reads them from `main`, never from the branch under review.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
   Windows, no automatic `git maintenance`).
@@ -166,8 +169,8 @@ to break them again.
 
 ## How changes land
 
-No human reviews pull requests. The person sets intent, approves specs and answers escalations; agents review and land
-code.
+No human reviews pull requests, with one exception, the safety boundary below. The person sets intent, approves specs
+and answers escalations; agents review and land code.
 
 - **Every change** needs green CI and an independent reviewer agent that did not write it. The reviewer reads the
   diff cold, against the spec or issue, and decides whether it lands.
@@ -175,6 +178,11 @@ code.
   must agree, plus the full eval suite once it exists. High risk means anything touching sandbox and secrets
   handling, the deny-list hook, landing and revert logic, Vasara's rules, the harness evals, or the event log's
   format (`events.rs`). Automation decides the tier from the files a change touches.
+- **The safety boundary waits for the person.** A change that touches a path in `.paja/boundary` on `main` (the
+  files that set what an agent may do: the hook, the sandbox, how agents start, the check and program lists,
+  `.github/`) is reviewed as high risk, then, with CI green and before the merge, escalates with reason `boundary`.
+  Only the person answers it, never the arbiter: `approve` lands that very commit on the next run without building or
+  reviewing it again, while the branch is still at it; any other answer sends it back to the builder.
 - **Escalate, don't wait.** If reviewers disagree, a check can't decide, or a change would weaken a check, the
   question goes to Posti (until Posti exists: a comment on the issue or pull request) as an intent decision, with
   options and a recommendation. Details: `docs/design/landing.md`.

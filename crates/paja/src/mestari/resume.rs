@@ -4,8 +4,8 @@
 use anyhow::Result;
 
 use super::{
-    progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RoundVerdict, RunState,
-    EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_ROUND,
+    boundary, progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RoundVerdict,
+    RunState, EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_ROUND,
 };
 use crate::jono;
 
@@ -20,6 +20,9 @@ pub(super) fn resume(
 ) -> Result<RunState> {
     let mut state = RunState::new(base, &ctx.config.target.branch);
     state.carried = carried;
+    if approved_by_person(&mut state, ctx)? {
+        return Ok(state);
+    }
     let Some(point) = point else {
         return Ok(state);
     };
@@ -77,6 +80,40 @@ pub(super) fn resume(
     };
     progress(&format!("resuming #{number} in round {start}: {was}"));
     Ok(state)
+}
+
+/// A change the person approved at the safety boundary goes on to land without being built or
+/// reviewed again, on the condition an earlier approval holds by: the branch is still at the very
+/// commit approved, untouched since. True when it does; when the branch moved, the approval is
+/// void and the run starts over.
+fn approved_by_person(state: &mut RunState, ctx: &ItemRun) -> Result<bool> {
+    let events = ctx.home.events().read_all()?;
+    let (repo, number) = (&ctx.item.repo, ctx.item.number);
+    let Some((round, held)) = boundary::approved(&events, repo, number) else {
+        return Ok(false);
+    };
+    let commit = held.approval.commit.clone();
+    if !(ctx.kept && untouched_at(ctx.vcs, &commit)?) {
+        progress(&format!(
+            "#{number}: the person approved {} at the safety boundary, but the branch moved \
+             since, so the approval no longer holds; starting a new round",
+            short(&commit)
+        ));
+        return Ok(false);
+    }
+    progress(&format!(
+        "#{number}: the person approved {} at the safety boundary; landing it without building \
+         or reviewing it again",
+        short(&commit)
+    ));
+    // It lands in the round it was held in, so the run's record and the round cap go on.
+    state.start = round.max(1);
+    state.merge_rounds = held.merge_rounds;
+    state.follow_ups = held.approval.findings.clone();
+    state.reuse = Some((commit, held.base));
+    state.approved = Some(held.approval);
+    state.person_approved = true;
+    Ok(true)
 }
 
 /// Where a run that stopped left an item, rebuilt from the item's events.

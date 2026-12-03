@@ -49,6 +49,12 @@ pub(in crate::mestari) struct RunState {
     pub(in crate::mestari) checked: String,
     /// The round under way: the change touches a high-risk path, so two reviewers must agree.
     pub(in crate::mestari) risky: bool,
+    /// The round under way: the safety boundary paths the change touches, so it lands only once
+    /// the person approves it.
+    pub(in crate::mestari) boundary: Vec<String>,
+    /// The person approved the change the cut-off round's approval names, at the safety
+    /// boundary. It holds only with that approval: the first checks that pass take it.
+    pub(in crate::mestari) person_approved: bool,
     /// What was decided, in lines for the person, which the loop prints and clears.
     pub(in crate::mestari) told: Vec<String>,
 }
@@ -76,6 +82,8 @@ impl RunState {
             approval: None,
             checked: String::new(),
             risky: false,
+            boundary: Vec::new(),
+            person_approved: false,
             told: Vec::new(),
         }
     }

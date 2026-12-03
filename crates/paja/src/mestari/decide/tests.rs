@@ -1,6 +1,8 @@
 //! Each rule of the round loop ("Review rounds" in `docs/design/landing.md`) as a state, what
 //! happened and the step that follows. No process, repository or home directory.
 
+mod boundary;
+
 use super::{
     decide, Approval, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Prior,
     Reviewed, RoundEnd, RunState, Then, CI_WAITS, MERGE_ROUNDS,
@@ -354,6 +356,7 @@ fn a_re_review_judges_the_fix() {
     let passed = Checks::Passed {
         risky: false,
         rewritten: false,
+        boundary: Vec::new(),
     };
     let (then, fix) = decide(fix, 2, Happened::Checks(passed));
     assert!(matches!(then, Then::Run(Phase::Review)));
@@ -367,6 +370,7 @@ fn a_re_review_judges_the_fix_except_high_risk() {
     let passed = Checks::Passed {
         risky: true,
         rewritten: false,
+        boundary: Vec::new(),
     };
     let (_, risky) = decide(risky, 2, Happened::Checks(passed));
     assert!(risky.fix_only().is_none());
@@ -380,6 +384,7 @@ fn a_re_review_judges_the_fix_unless_it_merged_or_rewrote_history() {
     let passed = Checks::Passed {
         risky: false,
         rewritten: true,
+        boundary: Vec::new(),
     };
     let (_, rewritten) = decide(rewritten, 2, Happened::Checks(passed));
     assert!(rewritten.prior.is_none());
@@ -447,6 +452,7 @@ fn an_approval_from_a_stopped_run_lands_without_another_review() {
     let passed = Checks::Passed {
         risky: false,
         rewritten: false,
+        boundary: Vec::new(),
     };
     let (then, _) = decide(resumed, 2, Happened::Checks(passed));
     assert!(matches!(then, Then::Land(None)));
@@ -456,6 +462,7 @@ fn an_approval_from_a_stopped_run_lands_without_another_review() {
     let passed = Checks::Passed {
         risky: true,
         rewritten: false,
+        boundary: Vec::new(),
     };
     let (then, fewer) = decide(fewer, 2, Happened::Checks(passed));
     assert!(matches!(then, Then::Run(Phase::Review)));

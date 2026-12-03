@@ -376,9 +376,34 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                 repo: repo.clone(),
                 number: 7,
                 rounds: 3,
+                boundary: None,
             }),
             EV_ESCALATED,
             key(json!({"rounds": 3})),
+        ),
+        (
+            RunEvent::Escalated(Escalated {
+                repo: repo.clone(),
+                number: 7,
+                rounds: 2,
+                boundary: Some(Held {
+                    paths: vec!["src/hook.rs".into()],
+                    pr: "u/1".into(),
+                    base: "b1".into(),
+                    merge_rounds: 0,
+                    approval: Approval {
+                        reviewed: "c1".into(),
+                        commit: "c2".into(),
+                        reviewers: 2,
+                        findings: Vec::new(),
+                    },
+                }),
+            }),
+            EV_ESCALATED,
+            key(json!({"rounds": 2, "boundary": {
+                "paths": ["src/hook.rs"], "pr": "u/1", "base": "b1",
+                "approval": {"reviewed": "c1", "commit": "c2", "reviewers": 2, "findings": []}
+            }})),
         ),
         (
             arbitrated(RulingVerdict::Escalate, None, None, Some("q"), None),

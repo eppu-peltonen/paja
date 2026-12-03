@@ -661,8 +661,7 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         }
     }
     checks.extend(sandbox::unreadable(proof.path(), &commit, &rev));
-    let vasara = [vasara::checks, vasara::structure, vasara::protected];
-    checks.extend(vasara.map(|check| check(proof.path(), &commit, &rev)));
+    checks.extend(vasara::files(proof.path(), &commit, &rev));
     // `origin/HEAD` stands for whatever branch it points at; GitHub is asked by that name.
     let named = if rev == "origin/HEAD" {
         git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])

@@ -304,8 +304,9 @@ Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/hi
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the rules that overrule it; `arbiter/guards.rs`, the files a person
-decides about), `land.rs` (landing and
-escalation; `land/ci.rs`, the wait for CI), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
+decides about), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
+the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
+works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
@@ -324,15 +325,18 @@ the catch-up with the default branch, Vasara's checks, the review and the landin
 `Happened`: the build committed, committed nothing, left a merge unfinished, asked a question or hit a turn or usage
 limit; the catch-up found the branch current, merged or in conflict; the checks passed, failed or found hidden index
 flags; the reviewers' verdicts and findings, or a turn or usage limit; the landing's conflict, failed checks, red CI or
-end) and returns what follows (a `Then`: run the next phase, land, go back to the builder with the round's verdict and
-detail, escalate with a question, stop, or pause), with the state to go on with. It reads no clock, starts nothing,
+end) and returns what follows (a `Then`: run the next phase, land, hold an approved change that touches the safety
+boundary for the person at its merge, go back to the builder with the round's verdict and detail, escalate with a
+question, stop, or pause), with the state to go on with. Which paths need the person is `decide.rs`'s too
+(`boundary_touched`, from the paths and `.paja/boundary`); a held change escalates with reason `boundary` straight to
+the person, and their `approve` lands the held commit on the next run while the branch is still at it (`resume.rs`). It reads no clock, starts nothing,
 records nothing and touches no file, and a `forbid` rule in `.paja/structure` holds it to that; each rule of [Review
 rounds](landing.md#review-rounds) is a unit test of it. The phases in `mod.rs` run git and the agents and say what
 happened, and the loop runs the phase `decide` names, records the round from what it returned, and prints the lines
 it left for the person. A resumed run builds its `RunState` from the log and goes through the same `decide`.
 
 `paja run` is Mestari's first graph. It reads the repository's default branch and allowed merge methods once from
-`gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/models`,
+`gh repo view`, fetches `origin/<default branch>`, syncs Jono, reads `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`,
 `.paja/ci` and `.paja/open` (see [What a step publishes](#what-a-step-publishes-pajaopen)) from the default branch and
 checks them (`.paja/ci` is `required`, the default, with an optional
 `wait <minutes>` for CI, or `none` for a repository without CI; with `required` a repository with no GitHub Actions workflow stops the run before it claims
@@ -553,13 +557,14 @@ changes, newest first, with `from`, the status before, null for an import, and `
 
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
-gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/structure`, `.paja/models`,
+gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/boundary`, `.paja/structure`, `.paja/models`,
 `.paja/commands`, `.paja/protected`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
 `entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
 `.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
 `max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out) and `limits` (`session` and
 `weekly`, the usage limits in percent a run of the repository stops at: Paja's `session-limit` and `weekly-limit`
-settings, else the `window` lines of `.paja/models`, else 90 and 95, as `Models::window_shares` judges). It only reads,
+settings, else the `window` lines of `.paja/models`, else 90 and 95, as `Models::window_shares` judges) and `boundary`,
+the path prefixes `.paja/boundary` lists, whose changes land only once the person approves them. It only reads,
 and checks nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the
 checkout has an origin remote, which is an error that says what to fetch.
 

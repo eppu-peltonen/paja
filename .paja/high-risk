@@ -21,6 +21,8 @@ crates/paja/src/mestari/arbiter.rs
 crates/paja/src/mestari/arbiter/
 crates/paja/src/mestari/land.rs
 crates/paja/src/mestari/land/
+crates/paja/src/mestari/boundary.rs
+crates/paja/src/mestari/item_env.rs
 crates/paja/src/mestari/triage.rs
 crates/paja/src/mestari/detect.rs
 crates/paja/src/mestari/plan.rs

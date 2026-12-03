@@ -18,12 +18,14 @@ use crate::home::Home;
 use crate::jono::WorkItem;
 
 /// What lands: in round `rounds`, the commit `judged`, with the default branch's configuration
-/// (merge methods, CI) and the findings it lands without (`unsettled`).
+/// (merge methods, CI) and the findings it lands without (`unsettled`). A change `held` at the
+/// safety boundary stops before the merge.
 pub(super) struct ToLand<'a> {
     pub(super) rounds: u32,
     pub(super) judged: &'a str,
     pub(super) config: &'a Config,
     pub(super) unsettled: &'a [String],
+    pub(super) held: bool,
 }
 
 /// Where the round's checks run and its change lands.
@@ -63,12 +65,6 @@ impl World for Live {
     fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing> {
         let ok = crate::ahjo::untampered(scene.home, scene.repo)?;
         let forge = GhForge::new(scene.home, &ok);
-        let ToLand {
-            rounds,
-            judged,
-            config,
-            unsettled,
-        } = *change;
-        land(scene, &forge, vcs, rounds, judged, config, unsettled)
+        land(scene, &forge, vcs, change)
     }
 }
