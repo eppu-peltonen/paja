@@ -5,25 +5,61 @@ on:
     branches: [main]
   pull_request:
 
+# Every job always starts, and its first step (`.github/ci/affected.sh`) decides whether the
+# rest runs: a pull request that changes no file a job checks passes it without building
+# anything. A job is never skipped as a whole, because Paja's CI wait reads a pull request's
+# checks as they are created, and a job started only after another finished would let the wait
+# end too soon. Pushes to main check everything.
+
 jobs:
   check:
-    # Windows is the owner's platform, so it is a first-class target, not an extra.
+    # Windows is the owner's platform, so it is a first-class target, not an extra. The tests
+    # are split across runners (`cargo nextest run --partition`), more on Windows, where
+    # starting a process costs most; the first slice also runs fmt, clippy and the doctests.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        include:
+          - { os: windows-latest, slice: 1, of: 4 }
+          - { os: windows-latest, slice: 2, of: 4 }
+          - { os: windows-latest, slice: 3, of: 4 }
+          - { os: windows-latest, slice: 4, of: 4 }
+          - { os: ubuntu-latest, slice: 1, of: 2 }
+          - { os: ubuntu-latest, slice: 2, of: 2 }
+    name: check (${{ matrix.os }}, ${{ matrix.slice }}/${{ matrix.of }})
     runs-on: ${{ matrix.os }}
     # A test that hangs fails the job instead of holding it for hours.
     timeout-minutes: 45
+    env:
+      PARTITION: slice:${{ matrix.slice }}/${{ matrix.of }}
+      # Each failure's output again at the end, after the summary, and no line per passing
+      # test: Mestari reads only the end of a failed job's log.
+      NEXTEST_STATUS_LEVEL: fail
+      NEXTEST_FAILURE_OUTPUT: immediate-final
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # The pull request's merge commit and its first parent, the base.
+          fetch-depth: 2
+      - run: .github/ci/affected.sh core
+        shell: bash
+      - if: env.AFFECTED == 'true'
+        uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - if: env.AFFECTED == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          # The slices build the same; one of them saves the cache for all.
+          shared-key: check-${{ matrix.os }}
+          save-if: ${{ matrix.slice == 1 }}
+      - if: env.AFFECTED == 'true'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
       # The `bwrap` sandbox's smoke tests run against the real one on Linux (they skip without
       # it). Ubuntu restricts the unprivileged user namespaces it needs unless allowed.
-      - if: runner.os == 'Linux'
+      - if: env.AFFECTED == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
@@ -31,16 +67,21 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 -- /usr/bin/true
-      - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - if: runner.os != 'Windows'
-        run: cargo test
+      - if: env.AFFECTED == 'true' && matrix.slice == 1
+        run: cargo fmt --all --check
+      - if: env.AFFECTED == 'true' && matrix.slice == 1
+        run: cargo clippy --all-targets -- -D warnings
+      # nextest doesn't run doctests.
+      - if: env.AFFECTED == 'true' && matrix.slice == 1
+        run: cargo test --doc
+      - if: env.AFFECTED == 'true' && runner.os != 'Windows'
+        run: cargo nextest run --no-fail-fast --partition "$PARTITION"
       # The tests start tens of thousands of gits, and the git.exe Git for Windows puts on PATH
       # (`bin\` or `cmd\`) is a launcher that starts the real one: two process starts each. Only
       # the tests get the real one first, after the build, which still finds the tools it did.
-      - if: runner.os == 'Windows'
+      - if: env.AFFECTED == 'true' && runner.os == 'Windows'
         run: |
-          cargo test --no-run
+          cargo nextest run --no-run
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # git's own directory (`git --exec-path`, <prefix>\libexec\git-core) holds the real
           # git.exe; its DLLs are in <prefix>\bin (`ucrt64\bin` or `mingw64\bin`, depending on
@@ -57,7 +98,7 @@ jobs:
             exit 1
           }
           Write-Output "git: $git"
-          cargo test
+          cargo nextest run --no-fail-fast --partition "$env:PARTITION"
 
   desk:
     # Paja Desk needs a webview to build: WebView2 on Windows, WebKitGTK on Linux. It isn't a
@@ -70,13 +111,24 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - if: runner.os == 'Linux'
+        with:
+          fetch-depth: 2
+      - run: .github/ci/affected.sh desk
+        shell: bash
+      - if: env.AFFECTED == 'true' && runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - if: env.AFFECTED == 'true'
+        uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p paja-desk --all-targets -- -D warnings
-      - run: cargo test -p paja-desk
+          components: rustfmt, clippy
+      - if: env.AFFECTED == 'true'
+        uses: Swatinem/rust-cache@v2
+      # `check` formats the whole workspace too, but doesn't run for a change to Desk alone.
+      - if: env.AFFECTED == 'true'
+        run: cargo fmt -p paja-desk --check
+      - if: env.AFFECTED == 'true'
+        run: cargo clippy -p paja-desk --all-targets -- -D warnings
+      - if: env.AFFECTED == 'true'
+        run: cargo test -p paja-desk

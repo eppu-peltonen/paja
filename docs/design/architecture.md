@@ -1691,8 +1691,16 @@ run, and Desk refuses it while a pool already runs for the repository. The view 
 shows is the event log's.
 
 Desk is a workspace member but not a default one, since it needs the webview's development files to build (WebKitGTK
-on Linux): plain `cargo build` and `cargo test` cover the core, and CI's `desk` job runs clippy and the tests for
-`-p paja-desk` on Windows and Linux.
+on Linux): plain `cargo build` and `cargo test` cover the core, and CI's `desk` job runs fmt, clippy and the tests
+for `-p paja-desk` on Windows and Linux.
+
+CI (`.github/workflows/ci.yml`) splits the core's tests across runners with `cargo nextest run --partition`, four on
+Windows and two on Linux, and checks on a pull request only what its files can affect: the first step of every job,
+`.github/ci/affected.sh`, reads the files the pull request's merge commit changes, a moved file by both its paths.
+Markdown and `LICENSE` outside `crates/`, `plugin/` and `desk/` run neither the core's checks nor Desk's, files under
+`desk/` run only Desk's, and any other file runs both. A job whose files didn't change still starts and passes without
+building, never skipped as a whole, since Mestari's CI wait reads a pull request's checks as GitHub creates them, and a
+job that only started after another finished would let the wait end early. Every push to `main` runs everything.
 
 Each `v*` release also builds Desk's installers with Tauri's bundler (the `desk` job in `release.yml`): NSIS on
 Windows, a dmg per Mac architecture, an AppImage and a deb on Linux, unsigned for now. The installer carries the

@@ -1,0 +1,2 @@
+# Scripts CI runs with bash, on Windows too.
+*.sh text eol=lf
