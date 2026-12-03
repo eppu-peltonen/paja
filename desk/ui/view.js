@@ -328,7 +328,7 @@ function talkLines(item) {
   }));
 }
 
-// How the Settings dialog names each of Paja's settings, the group it sits in and its unit.
+// How the Settings page names each of Paja's settings, the group it sits in and its unit.
 const SETTING_LOOK = {
   "session-limit": { group: "Usage limits", label: "Session limit", unit: "% of the five-hour window", unset: "the repository's .paja/models, else" },
   "weekly-limit": { group: "Usage limits", label: "Weekly limit", unit: "% of the seven-day window", unset: "the repository's .paja/models, else" },
@@ -342,7 +342,7 @@ function settingText(value) {
   return value == null ? "" : String(value);
 }
 
-// The Settings dialog's fields, from `paja --json settings`: one per setting, in its order, each
+// The Settings page's fields, from `paja --json settings`: one per setting, in its order, each
 // `{ key, group, label, unit, kind, min, max, options, value, fallback, placeholder, unset,
 // about }`. `kind` is `number`, `choice` or `text`; `value` is what is set ("" at the default),
 // `fallback` the default as text, `placeholder` how an empty field shows it (the default, or
@@ -403,7 +403,7 @@ function settingsChanges(report, entered) {
   return changes;
 }
 
-// The Settings dialog's model rows for one repository, from `paja --json settings models` and
+// The Settings page's model rows for one repository, from `paja --json settings models` and
 // that repository's Kaava (`kaava`, for what `.paja/models` says; null when it couldn't be
 // read): one per role, each `{ role, about, model, effort, file }`. `model` and `effort` are what
 // is chosen ("" when the role follows the file); `file` says what the role runs on with nothing
@@ -482,19 +482,70 @@ function boardColumns(board) {
   });
 }
 
-// The top bar's counts, from `pool_board`: `workers` is `up/kept`, the workers a running pool
-// keeps of all it has.
-function barCounts(board) {
-  const workers = board?.workers || [];
-  return {
-    needs: (board?.needs_you || []).length,
-    running: (board?.running || []).length,
-    ready: (board?.ready || []).length,
-    done: board?.done_total ?? 0,
-    workers: `${workers.filter((r) => r.up).length}/${workers.length}`,
-    today: usd(board?.spend?.today?.cost_usd),
-    yesterday: usd(board?.spend?.yesterday?.cost_usd),
-  };
+// The header's workers, from `pool_board`: `up/all`, the workers a running pool keeps of all it
+// has; `-` before the board is read.
+function workersUp(board) {
+  if (!board) return "-";
+  const workers = board.workers || [];
+  return `${workers.filter((r) => r.up).length}/${workers.length}`;
+}
+
+// The items that landed on `now`'s UTC day (the days the spend is counted in), from the done
+// cards `pool_board` returns. It returns the newest only, so when every one it returned landed
+// today and there are more, the count is at least that: `30+`.
+const DAY_MS = 24 * 60 * 60 * 1000;
+function landedToday(board, now) {
+  const done = board?.done || [];
+  const day = Math.floor(now / DAY_MS);
+  const today = done.filter((c) => c.landed_ms != null && Math.floor(c.landed_ms / DAY_MS) === day).length;
+  const more = today > 0 && today === done.length && (board?.done_total ?? done.length) > done.length;
+  return `${today}${more ? "+" : ""}`;
+}
+
+// The figure tiles on Board and Factory, from `pool_board`, in order: each `{ key, label, value,
+// note, title }`, `note` the line under the value ("" for none). Needs you is a figure like the
+// others: what waits on the person is said by `needsNotice`.
+function figureTiles(board, now) {
+  const count = (key) => String((board?.[key] || []).length);
+  return [
+    { key: "needs", label: "Needs you", value: count("needs_you"), note: "", title: "Items Paja stopped on until you answer (y opens the first)" },
+    { key: "running", label: "Running", value: count("running"), note: "", title: "Items a run is working on" },
+    { key: "ready", label: "Ready", value: count("ready"), note: "", title: "Items that wait only for a free worker" },
+    { key: "landed", label: "Landed today", value: landedToday(board, now), note: "", title: "Items landed since midnight UTC" },
+    {
+      key: "spend", label: "Spend today", value: usd(board?.spend?.today?.cost_usd),
+      note: `yesterday ${usd(board?.spend?.yesterday?.cost_usd)}`, title: "What the agent steps spent (UTC days)",
+    },
+  ];
+}
+
+// The warning that items wait on the person, from `pool_board` and the work items (for the
+// question): null when none waits, else `{ count, number, repo, text }`, `number` and `repo` the
+// first item's (`repo` its card's, else the picked one), `text` one line naming it and its
+// question, and with more than one how many.
+function needsNotice(board, items, repo) {
+  const held = board?.needs_you || [];
+  if (!held.length) return null;
+  const first = held[0];
+  const from = first.repo ?? repo;
+  const item = (items || []).find((i) => i.repo === from && i.number === first.number);
+  const about = `#${first.number} ${short(first.title, 60)}: ${short(firstLine(heldPreview(item)), 120)}`;
+  const text = held.length === 1 ? about : `${held.length} items wait for you. The first is ${about}`;
+  return { count: held.length, number: first.number, repo: from, text };
+}
+
+// The inline notifications above the page, top first: each `{ key, kind, title, text, action }`,
+// `kind` `error`, `warning` or `info` and `action` the button it offers (`dismiss`, `open`,
+// `check-usage`) or null. `shown` is `{ error, dismiss, needs, versions, paused }`: the core's
+// error and whether the person may dismiss it, `needsNotice`'s result, the version warning and
+// `pauseLine`'s text, each empty or null when there is none.
+function notifications(shown) {
+  const list = [];
+  if (shown.error) list.push({ key: "error", kind: "error", title: "Error", text: shown.error, action: shown.dismiss ? "dismiss" : null });
+  if (shown.needs) list.push({ key: "needs", kind: "warning", title: "Needs you", text: shown.needs.text, action: "open" });
+  if (shown.versions) list.push({ key: "versions", kind: "warning", title: "Versions", text: shown.versions, action: null });
+  if (shown.paused) list.push({ key: "paused", kind: "info", title: "Paused", text: shown.paused, action: "check-usage" });
+  return list;
 }
 
 // How a stage's state reads, for its segment's tooltip.
@@ -728,7 +779,7 @@ const exported = {
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor, filedNotice, recordText, barButtons, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
-  boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
+  boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

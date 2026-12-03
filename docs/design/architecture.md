@@ -1544,26 +1544,32 @@ it makes later goes through the core and holds the home lock. The HTTP API, so D
 v0.1.
 
 The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
-resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
-inside itself. It shows one repository at a time, or all of them: the repository filter on the right of the nav (when
-Desk knows more than one) picks one or `all repositories`. With all, the board, the top bar and the side panel add the
+resizable, and is one screen with no window scroll above Carbon's large breakpoint (1056px): each region sizes to the
+window and scrolls inside itself. It follows Carbon's UI shell, four regions whose rules are in
+[`desk.md`](./desk.md) (Where things go): a header, a side navigation on the left, the page, and a side panel on the
+right. It shows one repository at a time, or all of them: the repository switcher in the header picks one, or, when
+Desk knows more than one, `all repositories`. With all, the board, the tiles, the header and the side panel add the
 repositories up (`pool_board` of each, merged in `view.js`: every card names its repository, the columns, counts and
-spend are sums, done is the newest 30 of all, and factories and feed lines name their repository); the Factory, Runs /
-history and Events views, which show one repository's pool, are unavailable, and so are Start and Stop, until one is
-picked. The look is one dark, monospace screen: each region below the bar is a box with a cyan frame and its name set in
-the top border, column heads are dim cyan capitals, and the bar's labels are amber. Under the bar a line of nav buttons
-opens one view at a time beside the side panel: **Board** (the default), **Factory** (the factory, workers and next
-boxes), **Runs / history** and **Events**; **Repositories** and **Settings** open their dialogs.
+spend are sums, done is the newest 30 of all, and factories and feed lines name their repository); the Factory, Runs
+and Events views, which show one repository's pool, are unavailable, and so are Start and Stop, until one is picked.
+The navigation opens one page at a time beside the side panel: on top the views, **Board** (the default),
+**Factory** (the factory, workers and next boxes), **Runs** and **Events**; at the bottom **Repositories** and
+**Settings**, which are pages too. Under 1056px wide the navigation folds to its icons and the side panel moves under
+the page. Each box of a view has a frame with its name set in the top border.
 
-- **Top bar.** One line of counts, from `pool_board`: `Needs you:` (amber while above 0; a click opens the first such
-  card), `Running:`, `Ready:`, `Done:` (every landed item), `Workers up:` (the workers a running pool keeps, of all it
-  has, `3/4`), and what the repository spent `Today:` and `Yesterday:`. Then the pool's dot, `running` or `stopped`
-  and how long it has been up, and the actions: `New work`, then `Start` (keep running, with the workers the pool
-  keeps; or `Stop now` and `Stop after this step` while Desk's own pool runs, only `Stop now` once a stop after this
-  step was asked; `Stop now` asks once, naming what it cuts off), which wrap under the counts when the window is
-  narrow. Which buttons show is `view.js`'s `barButtons`; their kinds and order are in [`desk.md`](./desk.md).
-  Dialogs close on Escape or a click outside. An error from the core shows as one line under the bar with the
-  text the CLI prints, laid over the top of the regions so it doesn't push them down.
+- **Header.** The product name, the repository switcher, the pool's dot, `running`, `paused` or `stopped`, and the
+  workers up of all it has (`3/4`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
+  the workers the pool keeps; or `Stop now` and `Stop after this step` while Desk's own pool runs, only `Stop now` once
+  a stop after this step was asked; `Stop now` asks once, naming what it cuts off), in one row that never wraps. Which
+  buttons show is `view.js`'s `barButtons`; their kinds and order are in [`desk.md`](./desk.md). Dialogs close on
+  Escape or a click outside.
+- **Page.** Above every page's title, inline notifications, stacked and pushing the page down: the core's error
+  (with the text the CLI prints; an action's error can be dismissed, a refresh's goes with the next good refresh),
+  `Needs you` while any item waits for the person (the first item and its question in one line, how many with more,
+  and Open, which opens that item's card), a version mismatch and a usage pause (with Check usage now). Under the
+  title of Board and Factory, figure tiles from `pool_board`: Needs you, Running, Ready, Landed today (the done cards
+  landed on today's UTC day; `30+` when every done card the board returns landed today and there are more) and Spend
+  today with yesterday's.
 - **Board**: five columns, `backlog`, `ready`, `needs you` (framed amber while it holds any), `running` and `done`,
   each with its count in its border, holding the board's cards. A card shows the item's tag (linking to its issue) and
   title, wrapped to three lines (the card's detail has all of it), what holds a backlog item back, the stage progress
@@ -1572,7 +1578,8 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
   and what it spent in dollars and tokens. Done is a group that folds, newest first, saying how many of all it shows.
   Clicking a card opens its detail in a dialog: the whole title, the stage bar, for an escalated item what it asks of
   the person (below), and the item's run view.
-- **Side panel**, beside every view: **spend** (today and yesterday in dollars, tokens in and out, then each usage
+- **Side panel**, beside every page (under it in a narrow window), folded to its button and opened again by it:
+  **spend** (today and yesterday in dollars, tokens in and out, then each usage
   window the latest step reported with how much is used, a bar, the limit Paja stops at (the repository's Kaava
   `limits`: the setting, else its `.paja/models` line, else the default; with all repositories shown, only a limit set
   in Settings, since the repositories' files may differ), amber at or over it, and when it resets), **factories**, titled
@@ -1580,7 +1587,7 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
   last hour, green where it worked) and **activity** (the feed, one line each: time, the item's tag and the change,
   `queued → running`, `running → needs you`, `new → queued`).
 
-- **Runs / history**: the latest items that left a worker with their outcome (`landed`, `needs your answer` for the
+- **Runs**: the latest items that left a worker with their outcome (`landed`, `needs your answer` for the
   core's `held`, `failed`, `retired`) and time, then the landed cards with their stage bars, how long each took and
   what it spent, and how long ago it landed.
 - **Factory**: one station per part, in the order work flows, each with its name, what it does in a few words, a count
@@ -1613,7 +1620,7 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
   rows `Add a worker` adds one; both call `pool_workers` with one more or less (a running pool reads it on its next tick,
   a stopped one starts with it); busy workers beyond the count finish their item first, and the box says the pool is
   shrinking by that many (the core closes whichever worker frees first, so no row is named). The core's refusal (0 to 32
-  workers) shows under the bar. Clicking a row opens the item's card detail.
+  workers) shows as the error notification. Clicking a row opens the item's card detail.
 - **Next**, in the factory view, titled `next[ready]`: the ready items (`ready`, waiting only for a free worker) with
   their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
   what they wait for (from `pool status`; they never show under needs you).
@@ -1632,14 +1639,15 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
 Everything comes from `pool_status`, `pool_board`, `pool_events`, `work_list`, `repos`, `work_run` and `kaava` (and
 `settings`, every minute, for the limits), read again every two seconds and whenever `events.jsonl` changes (polling
 its size and time); only the open view is drawn. The commands run off the window's thread, and a refresh that finishes
-late never draws over a newer one. Desk holds only the picked repository, the open view, card and dialog, whether done
+late never draws over a newer one. Desk holds only the picked repository, the open page, card and dialog, whether done
 is folded, the answers being typed, and the factory view's box sizes once the person drags them, only while the
-window is open (never on disk or in `localStorage`). Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
+window is open. The one thing it keeps across restarts is whether the side panel is folded, in the webview's
+`localStorage`: how the window looks, never Paja's state, which stays in the event log. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
 and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's
-theme. Keys `b`, `f` and `e` (the board, factory and events views), `n` (new work), `s` (settings), `+` (add a worker)
+theme. Keys `b`, `f`, `e` and `s` (the board, factory, events and settings pages), `n` (new work), `+` (add a worker)
 and `y` (the first card that needs the person) do nothing while a text box has focus or a dialog is open; Escape
 closes a card or dialog. What is computed from the core's JSON (durations, token counts, file lists, colour tags and
-glyphs, the workers, columns and counts, the card and spend lines, the windows against the limits, the activity and
+glyphs, the workers, columns, tiles and notifications, the card and spend lines, the windows against the limits, the activity and
 feed lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of
 `cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
 

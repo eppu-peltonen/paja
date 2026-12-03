@@ -8,85 +8,137 @@
     <link rel="stylesheet" href="desk.css" />
   </head>
   <body>
+    <!-- The shell (docs/design/desk.md, Where things go): the header, the navigation, the page and
+         the side panel. -->
     <header id="bar">
-      <dl id="figures">
-        <div id="fig-needs-box" title="Items Paja stopped on until you answer a question (y opens the first)"><dt>Needs you:</dt><dd id="fig-needs" class="num">0</dd></div>
-        <div><dt>Running:</dt><dd id="fig-running" class="num">0</dd></div>
-        <div><dt>Ready:</dt><dd id="fig-ready" class="num">0</dd></div>
-        <div><dt>Done:</dt><dd id="fig-done" class="num">0</dd></div>
-        <div title="Workers a running pool keeps, of all it has"><dt>Workers up:</dt><dd id="fig-up" class="num">-</dd></div>
-        <div title="What the repository's agent steps spent (UTC days)"><dt>Today:</dt><dd id="fig-today" class="num">$0.00</dd></div>
-        <div><dt>Yesterday:</dt><dd id="fig-yesterday" class="num">$0.00</dd></div>
-      </dl>
+      <span id="product">Paja Desk</span>
+      <select id="repo-pick" title="Repository" aria-label="Repository"></select>
+      <span id="state" title="The pool's state, and its workers up of all it has">
+        <span id="state-dot" class="dot"></span><span id="state-word">stopped</span>
+        <span id="state-workers" class="num muted">-</span><span class="muted">workers up</span>
+      </span>
       <div id="bar-actions">
-        <span id="state"><span id="state-dot" class="dot"></span><span id="state-word">stopped</span><span id="fig-up" class="num muted"></span></span>
         <button id="new-work" type="button" class="ghost" title="New work (n)">New work</button>
         <button id="stop-now" type="button" class="danger" hidden title="End the agent or check each run is in, partway through">Stop now</button>
         <button id="stop" type="button" class="primary" hidden title="Let each run finish the step it is in, then stop">Stop after this step</button>
         <button id="start" type="button" class="primary" hidden title="Keep running: work through the queue with the workers the pool keeps">Start</button>
       </div>
-      <p id="error" class="error" hidden></p>
     </header>
-    <nav id="views">
-      <button type="button" class="ghost view-tab" data-view="board" title="Board (b)">Board</button>
-      <button type="button" class="ghost view-tab" data-view="factory" title="Factory (f)">Factory</button>
-      <button type="button" class="ghost view-tab" data-view="runs">Runs / history</button>
-      <button type="button" class="ghost view-tab" data-view="events" title="Events (e)">Events</button>
-      <button id="show-repos" type="button" class="ghost view-tab">Repositories</button>
-      <button id="show-settings" type="button" class="ghost view-tab" title="Settings (s)">Settings</button>
-      <select id="repo-pick" title="Repository" hidden></select>
-    </nav>
-    <p id="paused" class="notice" hidden><span id="paused-text"></span> <button id="check-usage" type="button" class="ghost" title="Ask Claude Code how much of the usage window is used now">Check usage now</button></p>
-    <p id="versions" class="warning" hidden></p>
-    <div id="screen">
-      <main id="view-board" class="view">
-        <div id="board"></div>
-      </main>
-      <div id="view-factory" class="view" hidden>
-        <section id="factory" class="box">
-          <h2 class="box-title">factory</h2>
-          <div id="stations" class="box-body"></div>
-          <p id="kaava" title="Kaava: the rules every agent works from, read from the default branch"></p>
-        </section>
-        <div class="box-handle" data-handle="0" role="separator" aria-orientation="horizontal" tabindex="0"
-          title="Drag to resize the boxes beside it (or Up and Down when focused); double-click to reset"></div>
-        <section id="workers-region" class="box">
-          <h2 id="workers-title" class="box-title">workers</h2>
-          <div id="workers" class="box-body"></div>
-        </section>
-        <div class="box-handle" data-handle="1" role="separator" aria-orientation="horizontal" tabindex="0"
-          title="Drag to resize the boxes beside it (or Up and Down when focused); double-click to reset"></div>
-        <section id="next" class="box">
-          <h2 id="next-title" class="box-title">next</h2>
-          <div id="next-body" class="box-body"></div>
-        </section>
+    <div id="shell">
+      <nav id="nav" aria-label="Views">
+        <ul class="nav-group">
+          <li><button type="button" class="ghost nav-item active" data-view="board" title="Board (b)" aria-current="page">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1" y="2" width="4" height="12" /><rect x="6" y="2" width="4" height="9" /><rect x="11" y="2" width="4" height="6" /></svg>
+            <span class="nav-label">Board</span></button></li>
+          <li><button type="button" class="ghost nav-item" data-view="factory" title="Factory (f)">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1 15V6l4 3V6l4 3V1h3v14z" /></svg>
+            <span class="nav-label">Factory</span></button></li>
+          <li><button type="button" class="ghost nav-item" data-view="runs" title="Runs">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 1.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM7.25 4v4.4l3 1.8.75-1.3-2.25-1.3V4z" /></svg>
+            <span class="nav-label">Runs</span></button></li>
+          <li><button type="button" class="ghost nav-item" data-view="events" title="Events (e)">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1" y="3" width="2" height="2" /><rect x="5" y="3" width="10" height="2" /><rect x="1" y="7" width="2" height="2" /><rect x="5" y="7" width="10" height="2" /><rect x="1" y="11" width="2" height="2" /><rect x="5" y="11" width="10" height="2" /></svg>
+            <span class="nav-label">Events</span></button></li>
+        </ul>
+        <ul class="nav-group">
+          <li><button type="button" class="ghost nav-item" data-view="repos" title="Repositories">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M1 3h5l1.5 2H15v8H1z" /></svg>
+            <span class="nav-label">Repositories</span></button></li>
+          <li><button type="button" class="ghost nav-item" data-view="settings" title="Settings (s)">
+            <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="1" y="3" width="14" height="1.5" /><rect x="4" y="1.5" width="2" height="4.5" /><rect x="1" y="7.25" width="14" height="1.5" /><rect x="10" y="5.75" width="2" height="4.5" /><rect x="1" y="11.5" width="14" height="1.5" /><rect x="6" y="10" width="2" height="4.5" /></svg>
+            <span class="nav-label">Settings</span></button></li>
+        </ul>
+      </nav>
+      <div id="content">
+        <main id="page">
+          <ul id="notifications"></ul>
+          <h1 id="page-title">Board</h1>
+          <div id="tiles"></div>
+          <div id="view-board" class="view">
+            <div id="board"></div>
+          </div>
+          <div id="view-factory" class="view" hidden>
+            <section id="factory" class="box">
+              <h2 class="box-title">factory</h2>
+              <div id="stations" class="box-body"></div>
+              <p id="kaava" title="Kaava: the rules every agent works from, read from the default branch"></p>
+            </section>
+            <div class="box-handle" data-handle="0" role="separator" aria-orientation="horizontal" tabindex="0"
+              title="Drag to resize the boxes beside it (or Up and Down when focused); double-click to reset"></div>
+            <section id="workers-region" class="box">
+              <h2 id="workers-title" class="box-title">workers</h2>
+              <div id="workers" class="box-body"></div>
+            </section>
+            <div class="box-handle" data-handle="1" role="separator" aria-orientation="horizontal" tabindex="0"
+              title="Drag to resize the boxes beside it (or Up and Down when focused); double-click to reset"></div>
+            <section id="next" class="box">
+              <h2 id="next-title" class="box-title">next</h2>
+              <div id="next-body" class="box-body"></div>
+            </section>
+          </div>
+          <div id="view-runs" class="view" hidden>
+            <section id="runs" class="box">
+              <h2 class="box-title">runs / history</h2>
+              <div id="runs-body" class="box-body"></div>
+            </section>
+          </div>
+          <div id="view-events" class="view" hidden>
+            <section id="activity" class="box">
+              <h2 class="box-title">events <span id="about" class="muted"></span></h2>
+              <div id="activity-lines" class="box-body"></div>
+            </section>
+          </div>
+          <div id="view-repos" class="view page-view" hidden>
+            <p class="muted">
+              Runs start the installed <code>paja run</code> in the repository's checkout, exactly as in a terminal. Paja
+              checks the repository first with <code>paja run --check</code> and won't start while a check fails.
+            </p>
+            <ul id="repo-list"></ul>
+            <div class="actions page-actions">
+              <input id="repo-path" type="text" placeholder="Path to a repository's checkout folder" aria-label="Path to a repository's checkout folder" />
+              <button id="repo-add" type="button" class="primary">Add</button>
+            </div>
+            <p id="repo-result" hidden></p>
+          </div>
+          <div id="view-settings" class="view page-view" hidden>
+            <p class="muted">
+              Paja's settings for this computer. They apply to every repository and to runs started here, from Desk or a
+              terminal. Leave a field empty to use its default; for the usage limits that is a repository's own line in
+              <code>.paja/models</code>, when it has one. The models are the chosen repository's own: a model picked here wins
+              over that file's line for the role, and the <code>.paja/models</code> choice follows the file. They are kept on
+              this computer, so a change under review can't pick its own reviewers.
+            </p>
+            <form id="settings-form">
+              <div id="settings-fields"></div>
+              <div id="settings-models"></div>
+              <div class="settings-footer">
+                <p id="settings-result" hidden></p>
+                <div class="actions page-actions">
+                  <button id="settings-save" type="submit" class="primary">Save</button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </main>
+        <aside id="side" aria-label="Workers, spend and activity">
+          <button id="side-toggle" type="button" class="ghost icon" aria-controls="side-body" aria-expanded="true"
+            aria-label="Hide the side panel" title="Hide the side panel">»</button>
+          <div id="side-body">
+            <section id="spend-box" class="box">
+              <h2 class="box-title">spend</h2>
+              <div id="spend-body" class="box-body"></div>
+            </section>
+            <section id="activity-box" class="box">
+              <h2 id="activity-title" class="box-title">workers</h2>
+              <div id="activity-body" class="box-body"></div>
+            </section>
+            <section id="feed-box" class="box">
+              <h2 class="box-title">activity</h2>
+              <div id="feed-body" class="box-body"></div>
+            </section>
+          </div>
+        </aside>
       </div>
-      <div id="view-runs" class="view" hidden>
-        <section id="runs" class="box">
-          <h2 class="box-title">runs / history</h2>
-          <div id="runs-body" class="box-body"></div>
-        </section>
-      </div>
-      <div id="view-events" class="view" hidden>
-        <section id="activity" class="box">
-          <h2 class="box-title">events <span id="about" class="muted"></span></h2>
-          <div id="activity-lines" class="box-body"></div>
-        </section>
-      </div>
-      <aside id="side">
-        <section id="spend-box" class="box">
-          <h2 class="box-title">spend</h2>
-          <div id="spend-body" class="box-body"></div>
-        </section>
-        <section id="activity-box" class="box">
-          <h2 id="activity-title" class="box-title">workers</h2>
-          <div id="activity-body" class="box-body"></div>
-        </section>
-        <section id="feed-box" class="box">
-          <h2 class="box-title">activity</h2>
-          <div id="feed-body" class="box-body"></div>
-        </section>
-      </aside>
     </div>
     <ul id="notices"></ul>
 
@@ -111,42 +163,6 @@
         Each run ends the agent or check it is running and stops. One still going after 15 seconds is ended, with
         everything it started. Paja Desk closes once they have all ended.
       </p>
-    </dialog>
-
-    <dialog id="repos">
-      <h2>Repositories</h2>
-      <p class="muted">
-        Runs start the installed <code>paja run</code> in the repository's checkout, exactly as in a terminal. Paja
-        checks the repository first with <code>paja run --check</code> and won't start while a check fails.
-      </p>
-      <ul id="repo-list"></ul>
-      <div class="actions dialog-actions">
-        <input id="repo-path" type="text" placeholder="Path to a repository's checkout folder" />
-        <button id="repo-add" type="button" class="primary">Add</button>
-      </div>
-      <p id="repo-result" hidden></p>
-    </dialog>
-
-    <dialog id="settings">
-      <h2>Settings</h2>
-      <p class="muted">
-        Paja's settings for this computer. They apply to every repository and to runs started here, from Desk or a
-        terminal. Leave a field empty to use its default; for the usage limits that is a repository's own line in
-        <code>.paja/models</code>, when it has one. The models are the chosen repository's own: a model picked here wins
-        over that file's line for the role, and the <code>.paja/models</code> choice follows the file. They are kept on
-        this computer, so a change under review can't pick its own reviewers.
-      </p>
-      <form id="settings-form" method="dialog">
-        <div id="settings-fields"></div>
-        <div id="settings-models"></div>
-        <div class="settings-footer">
-          <p id="settings-result" hidden></p>
-          <div class="actions dialog-actions">
-            <button id="settings-cancel" type="button" class="ghost">Close</button>
-            <button id="settings-save" type="submit" class="primary">Save</button>
-          </div>
-        </div>
-      </form>
     </dialog>
 
     <dialog id="filing">

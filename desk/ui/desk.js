@@ -1,9 +1,12 @@
-// Paja Desk's window: a top bar of counts and controls, nav buttons for the views (the board of
-// work items, the factory, runs and history, the events), a side panel (spend, workers, the
-// activity feed) and a card's detail, all read from the core's commands (`work_list`, `repos`,
-// `pool_status`, `pool_board`, `pool_events`, `work_run`) and the event log. It keeps nothing of
-// its own beyond the picked repository, the open view, the open card and the answers being typed;
-// every refresh reads the log again. What is computed from the core's JSON lives in view.js.
+// Paja Desk's window, in the shell docs/design/desk.md lays out: a header (the repository, the
+// pool's state and the actions on the whole factory), a navigation of the pages (the board of
+// work items, the factory, runs and history, the events, then Repositories and Settings), the
+// open page under its notifications and title, a side panel (spend, workers, the activity feed)
+// and a card's detail, all read from the core's commands (`work_list`, `repos`, `pool_status`,
+// `pool_board`, `pool_events`, `work_run`) and the event log. It keeps nothing of its own beyond
+// the picked repository, the open page, the open card, the answers being typed and whether the
+// side panel is folded; every refresh reads the log again. What is computed from the core's JSON
+// lives in view.js.
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
@@ -30,13 +33,17 @@ function el(tag, props = {}, children = []) {
 }
 
 // What Desk holds: the picked repository, whether the filter is on all of them (`all`: the board,
-// the top bar and the side panel add the repositories up; the views and buttons that belong to one
-// repository wait until one is picked), the open view, the card whose detail is open (and its
+// the header, the tiles and the side panel add the repositories up; the views and buttons that
+// belong to one repository wait until one is picked), the open view, the card whose detail is open (and its
 // repository), whether the done column is open, and the last read of the core.
 const ui = { repo: null, all: false, view: "board", card: null, cardRepo: null, doneOpen: true, closedOpen: false };
 const ALL = "*";
 // The views that show one repository's pool.
 const POOL_VIEWS = ["factory", "runs", "events"];
+// Every page, as the navigation lists them, with the title it starts with.
+const PAGE_TITLES = { board: "Board", factory: "Factory", runs: "Runs", events: "Events", repos: "Repositories", settings: "Settings" };
+// The pages that show the figure tiles under their title.
+const TILE_VIEWS = ["board", "factory"];
 let data = { repos: [], items: [], status: null, board: null, events: [] };
 
 // ---- Busy buttons -----------------------------------------------------------------------------
@@ -78,17 +85,10 @@ async function busyKeyed(button, label, call) {
 
 // ---- Errors -----------------------------------------------------------------------------------
 
-// One line under the bar: the core's text. A refresh's error goes with the next good refresh; an
-// action's stays until the next action works or it is clicked.
+// The core's error, as the error notification above the page. A refresh's error goes with the
+// next good refresh; an action's stays until the next action works or the person dismisses it.
 let refreshError = null;
 let actionError = null;
-
-function paintError() {
-  const box = byId("error");
-  const text = refreshError ?? actionError;
-  box.textContent = text ?? "";
-  box.hidden = !text;
-}
 
 function messageOf(err) {
   return typeof err === "string" ? err : err?.message ?? String(err);
@@ -97,13 +97,8 @@ function messageOf(err) {
 function showError(err) {
   const text = messageOf(err);
   actionError = text.startsWith("error:") ? text : `error: ${text}`;
-  paintError();
+  paintNotifications();
 }
-
-byId("error").addEventListener("click", () => {
-  actionError = null;
-  paintError();
-});
 
 // A message in the panel that stays until dismissed, whatever the queue does meanwhile. With a
 // `url`, the text is a link that opens in the browser.
@@ -180,7 +175,7 @@ async function refresh() {
   const bad = failed(items) || failed(repos);
   if (bad) {
     refreshError = `error: ${bad}`;
-    paintError();
+    paintNotifications();
     return;
   }
   const names = [...new Set([...repos.map((r) => r.repo), ...items.map((i) => i.repo)])].filter(Boolean).sort();
@@ -196,7 +191,7 @@ async function refresh() {
     const bad = boards.map(failed).find(Boolean);
     if (bad) {
       refreshError = `error: ${bad}`;
-      paintError();
+      paintNotifications();
       return;
     }
     board = V.mergeBoards(Object.fromEntries(names.map((repo, i) => [repo, boards[i]])));
@@ -211,14 +206,14 @@ async function refresh() {
     const bad = failed(status) || failed(board);
     if (bad) {
       refreshError = `error: ${bad}`;
-      paintError();
+      paintNotifications();
       return;
     }
     if (!Array.isArray(events)) events = [];
   }
   refreshError = null;
   data = { repos, items, status, board, events, names };
-  paintError();
+  paintNotifications();
   render();
 }
 
@@ -227,92 +222,158 @@ function render() {
   renderViews();
   renderSide();
   renderDetail(false);
-  if (byId("repos").open) renderRepoList();
 }
 
-// Only the open view is drawn; the others are drawn when opened.
+// Only the open page is drawn; the others are drawn when opened. Settings is drawn when it opens,
+// not on every refresh, so a refresh never undoes what the person is typing in it.
 function renderViews() {
-  for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
-    tab.classList.toggle("active", tab.dataset.view === ui.view);
-  }
   // With every repository picked, the views of one repository's pool wait for a repository.
   if (ui.all && POOL_VIEWS.includes(ui.view)) ui.view = "board";
-  for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
-    // The tab's own hint (its key) is kept while the tab says why it is disabled.
-    if (tab.dataset.hint === undefined) tab.dataset.hint = tab.title;
-    tab.disabled = ui.all && POOL_VIEWS.includes(tab.dataset.view);
-    tab.title = tab.disabled ? "Pick one repository to see its pool" : tab.dataset.hint;
+  for (const entry of document.querySelectorAll(".nav-item[data-view]")) {
+    const open = entry.dataset.view === ui.view;
+    entry.classList.toggle("active", open);
+    if (open) entry.setAttribute("aria-current", "page");
+    else entry.removeAttribute("aria-current");
+    // The entry's own hint (its name and key) is kept while it says why it is disabled.
+    if (entry.dataset.hint === undefined) entry.dataset.hint = entry.title;
+    entry.disabled = ui.all && POOL_VIEWS.includes(entry.dataset.view);
+    entry.title = entry.disabled ? "Pick one repository to see its pool" : entry.dataset.hint;
   }
-  for (const view of ["board", "factory", "runs", "events"]) byId(`view-${view}`).hidden = view !== ui.view;
+  for (const view of Object.keys(PAGE_TITLES)) byId(`view-${view}`).hidden = view !== ui.view;
+  byId("page-title").textContent = PAGE_TITLES[ui.view];
+  renderTiles();
+  paintNotifications();
   if (ui.view === "board") renderBoard();
   else if (ui.view === "factory") {
     renderFactory();
     renderWorkers();
     renderNext();
   } else if (ui.view === "runs") renderRuns();
-  else renderActivity();
+  else if (ui.view === "events") renderActivity();
+  else if (ui.view === "repos") renderRepoList();
 }
 
 function showView(view) {
   if (ui.all && POOL_VIEWS.includes(view)) return;
+  const opening = view !== ui.view;
   ui.view = view;
   renderViews();
+  if (opening && view === "settings") openSettings().catch(showError);
 }
 
-for (const tab of document.querySelectorAll(".view-tab[data-view]")) {
-  tab.addEventListener("click", () => showView(tab.dataset.view));
+for (const entry of document.querySelectorAll(".nav-item[data-view]")) {
+  entry.addEventListener("click", () => showView(entry.dataset.view));
 }
 
-// ---- Top bar ----------------------------------------------------------------------------------
+// ---- Tiles and notifications ------------------------------------------------------------------
+
+// The figure tiles under the title of Board and Factory.
+function renderTiles() {
+  const box = byId("tiles");
+  box.hidden = !TILE_VIEWS.includes(ui.view);
+  if (box.hidden) return;
+  box.replaceChildren(...V.figureTiles(data.board, Date.now()).map((t) => el("div", { className: "tile", title: t.title }, [
+    el("div", { className: "tile-label" }, t.label),
+    el("div", { className: "tile-value num" }, t.value),
+    t.note ? el("div", { className: "tile-note" }, t.note) : "",
+  ])));
+}
+
+// The version warning `showAbout` found, "" when Desk and its paja agree.
+let versionsText = "";
+// What the notifications last drew, so a refresh that changes nothing leaves them (and the focus
+// on their buttons) alone.
+let notificationsDrawn = null;
+
+// The inline notifications above the page, on every page: the core's error, the items that need
+// the person, a version warning and a usage pause, stacked, pushing the page down.
+function paintNotifications() {
+  const status = data.status;
+  const paused = status?.state === "running" && status?.paused ? status.paused : null;
+  const needs = V.needsNotice(data.board, data.items, ui.repo);
+  const list = V.notifications({
+    error: refreshError ?? actionError,
+    dismiss: !refreshError && !!actionError,
+    needs,
+    versions: versionsText,
+    paused: V.pauseLine(paused, Date.now(), paused ? new Date(paused.until_ms).toLocaleString() : ""),
+  });
+  const drawn = JSON.stringify([list, needs]);
+  if (drawn === notificationsDrawn) return;
+  notificationsDrawn = drawn;
+  byId("notifications").replaceChildren(...list.map((n) => {
+    const action = notificationAction(n, needs);
+    return el("li", { className: `notification notification-${n.kind}`, role: n.kind === "error" ? "alert" : "status" }, [
+      el("span", { className: "notification-title" }, n.title),
+      el("span", { className: "notification-text", title: n.text }, n.text),
+      ...(action ? [action] : []),
+    ]);
+  }));
+}
+
+// A notification's button, or null: Open opens the first item that needs the person, Check usage
+// now asks Claude Code about the usage window, the close button dismisses an action's error.
+function notificationAction(n, needs) {
+  if (n.action === "open") {
+    const open = el("button", { type: "button", className: "ghost", title: "Open the item (y)" }, "Open");
+    open.addEventListener("click", () => openCard(needs.number, needs.repo));
+    return open;
+  }
+  if (n.action === "check-usage") {
+    const check = busyKey(el("button", { type: "button", className: "ghost", title: "Ask Claude Code how much of the usage window is used now" }, "Check usage now"), "check-usage");
+    check.addEventListener("click", async () => {
+      const result = await busyKeyed(check, "Checking…", () =>
+        invoke("pool_check_usage", { repo: ui.repo }).catch((err) => ({ error: String(err) })));
+      if (result !== undefined) settle(result);
+    });
+    return check;
+  }
+  if (n.action === "dismiss") {
+    const close = el("button", { type: "button", className: "ghost icon", "aria-label": "Dismiss the error", title: "Dismiss the error" }, "×");
+    close.addEventListener("click", () => {
+      actionError = null;
+      paintNotifications();
+    });
+    return close;
+  }
+  return null;
+}
+
+// ---- Header -----------------------------------------------------------------------------------
 
 function repoEntry() {
   return data.repos.find((r) => r.repo === ui.repo);
 }
 
-function renderBar() {
-  const status = data.status;
+// The repository switcher, shown with one repository too so the person always sees where they
+// are; `all repositories` is offered once there are two.
+function renderRepoPick() {
   const pick = byId("repo-pick");
   const names = data.names ?? [];
-  pick.hidden = names.length < 2;
+  pick.disabled = names.length === 0;
   // The options are rebuilt only when the list changes, so an open dropdown isn't reset.
   const listed = names.join("\n");
   if (pick.dataset.names !== listed) {
     pick.dataset.names = listed;
-    pick.replaceChildren(
-      el("option", { value: ALL }, "all repositories"),
-      ...names.map((n) => el("option", { value: n }, n)),
-    );
+    const options = names.map((n) => el("option", { value: n }, n));
+    if (names.length > 1) options.unshift(el("option", { value: ALL }, "all repositories"));
+    if (!names.length) options.push(el("option", { value: "" }, "no repository yet"));
+    pick.replaceChildren(...options);
   }
   const shown = ui.all ? ALL : ui.repo;
   if (shown && pick.value !== shown) pick.value = shown;
+}
 
+function renderBar() {
+  const status = data.status;
+  renderRepoPick();
   const running = status?.state === "running";
-  // A usage window that is used up holds the pool back until it resets: said in the bar and on
-  // a line under it, so a pool that starts nothing doesn't look stuck.
+  // A usage window that is used up holds the pool back until it resets: said here and in a
+  // notification above the page, so a pool that starts nothing doesn't look stuck.
   const paused = running && status?.paused ? status.paused : null;
   byId("state-dot").className = paused ? "dot paused" : running ? "dot running" : "dot";
   byId("state-word").textContent = paused ? "paused" : running ? "running" : "stopped";
-  const pauseNote = byId("paused");
-  const pauseText = V.pauseLine(paused, Date.now(), paused ? new Date(paused.until_ms).toLocaleString() : "");
-  byId("paused-text").textContent = pauseText;
-  pauseNote.hidden = !pauseText;
-  const up = byId("fig-up");
-  if (running && status.started_ms != null) {
-    up.dataset.since = String(status.started_ms);
-    up.textContent = V.duration(Date.now() - status.started_ms);
-  } else {
-    delete up.dataset.since;
-    up.textContent = "";
-  }
-  const counts = V.barCounts(data.board);
-  byId("fig-needs").textContent = String(counts.needs);
-  byId("fig-needs-box").classList.toggle("hot", counts.needs > 0);
-  byId("fig-running").textContent = String(counts.running);
-  byId("fig-ready").textContent = String(counts.ready);
-  byId("fig-done").textContent = String(counts.done);
-  byId("fig-up").textContent = data.board ? counts.workers : "-";
-  byId("fig-today").textContent = counts.today;
-  byId("fig-yesterday").textContent = counts.yesterday;
+  byId("state-workers").textContent = V.workersUp(data.board);
 
   const entry = repoEntry();
   const runs = (entry && entry.runs) || {};
@@ -353,6 +414,8 @@ byId("repo-pick").addEventListener("change", () => {
   if (byId("card").open) byId("card").close();
   ui.card = null;
   refresh().catch(showError);
+  // The Settings page shows the picked repository's models.
+  if (ui.view === "settings") loadModels().catch(showError);
 });
 
 byId("start").addEventListener("click", async () => {
@@ -373,23 +436,13 @@ for (const [id, now] of [["stop", false], ["stop-now", true]]) {
   });
 }
 
-// The usage window may have been reset early: ask Claude Code now. A window under its limit
-// releases the pause, and the pool goes on at its next tick.
-byId("check-usage").addEventListener("click", async () => {
-  const result = await V.busy(byId("check-usage"), "Checking…", () =>
-    invoke("pool_check_usage", { repo: ui.repo }).catch((err) => ({ error: String(err) })));
-  if (result !== undefined) settle(result);
-});
-
-// An action's reply: its error on the line under the bar, else the error goes; then read again.
+// An action's reply: its error in the error notification, else the error goes; then read again.
 function settle(result) {
   if (result && result.error) showError(`error: ${result.error}`);
   else actionError = null;
-  paintError();
+  paintNotifications();
   refresh().catch(showError);
 }
-
-byId("fig-needs-box").addEventListener("click", showHeld);
 
 // The board, with the first item that needs the person open.
 function showHeld() {
@@ -1137,7 +1190,7 @@ function renderActivity() {
 // ---- Clocks -----------------------------------------------------------------------------------
 
 setInterval(() => {
-  for (const node of document.querySelectorAll(".clock, #fig-up[data-since]")) {
+  for (const node of document.querySelectorAll(".clock")) {
     node.textContent = V.duration(Date.now() - Number(node.dataset.since));
   }
 }, 1000);
@@ -1191,7 +1244,7 @@ for (const dialog of document.querySelectorAll("dialog")) {
 
 // Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
 // Escape or its Cancel.
-for (const id of ["repos", "filing", "settings", "card", "ask"]) {
+for (const id of ["filing", "card", "ask"]) {
   const dialog = byId(id);
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
@@ -1328,7 +1381,7 @@ const repoNotes = new Map();
 
 function repoRow(repo) {
   const buttons = [];
-  // Each button is drawn again by every refresh while the dialog is open; its key keeps a copy busy.
+  // Each button is drawn again by every refresh while the page is open; its key keeps a copy busy.
   // `run(button)` makes the call through `busyKeyed` and returns its reply, undefined when it
   // made none.
   const act = (label, kind, run) => {
@@ -1375,9 +1428,11 @@ function renderRepoList() {
   byId("repo-list").replaceChildren(...data.repos.map(repoRow));
 }
 
-byId("show-repos").addEventListener("click", () => {
-  renderRepoList();
-  if (!byId("repos").open) byId("repos").showModal();
+// Enter in the path field is Add, the page's primary.
+byId("repo-path").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  if (!byId("repo-add").disabled) byId("repo-add").click();
 });
 
 byId("repo-add").addEventListener("click", async () => {
@@ -1445,7 +1500,7 @@ function settingsResult(text, isError) {
 }
 
 // The chosen repository's models (`models`) and the Kaava they are shown against: what the
-// dialog shows, and what Save compares the model rows with.
+// page shows, and what Save compares the model rows with.
 let modelsShown = null;
 let modelsKaava = null;
 
@@ -1499,11 +1554,8 @@ async function openSettings() {
     settingsResult(`error: ${report.error}`, true);
   } else renderSettings(report);
   await loadModels();
-  if (!byId("settings").open) byId("settings").showModal();
 }
 
-byId("show-settings").addEventListener("click", () => openSettings().catch(showError));
-byId("settings-cancel").addEventListener("click", () => byId("settings").close());
 byId("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   // Enter in a field submits too: a save on its way is not sent twice.
@@ -1528,8 +1580,7 @@ byId("settings-form").addEventListener("submit", async (event) => {
   }
   const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, picked) : [];
   if (!changes.length && !modelChanges.length) {
-    // Nothing to save: the person is done with the dialog.
-    byId("settings").close();
+    settingsResult("Nothing to save: every field is as it was.", false);
     return;
   }
   // One at a time: a value Paja refuses stops there, with its reason, and the rest stay as typed.
@@ -1563,10 +1614,10 @@ byId("settings-form").addEventListener("submit", async (event) => {
       refreshKaava();
       await loadModels();
     }
-    // Everything saved: close the dialog, and say when the change applies in a notice.
-    byId("settings").close();
-    notice(
+    // Everything saved: say when the change applies, beside Save.
+    settingsResult(
       "Saved. A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
+      false,
     );
   });
 });
@@ -1597,21 +1648,20 @@ byId("closing").addEventListener("cancel", (event) => {
 
 // ---- Keyboard ---------------------------------------------------------------------------------
 
-// b, f, e: the board, factory and events views, n: new work, s: settings, +: add a worker, y: the
+// b, f, e, s: the board, factory, events and settings pages, n: new work, +: add a worker, y: the
 // first item that needs you (Escape closes a card or a dialog itself). None of them does anything
 // while a text box has focus or a dialog is open.
-const VIEW_KEYS = { b: "board", f: "factory", e: "events" };
+const VIEW_KEYS = { b: "board", f: "factory", e: "events", s: "settings" };
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const typing = event.target.matches?.("input, textarea, select, [contenteditable]");
   if (typing || dialogOpen()) return;
-  if (VIEW_KEYS[event.key]) showView(VIEW_KEYS[event.key]);
-  else if (event.key === "n") {
+  if (VIEW_KEYS[event.key]) {
+    event.preventDefault();
+    showView(VIEW_KEYS[event.key]);
+  } else if (event.key === "n") {
     event.preventDefault();
     openNewWork();
-  } else if (event.key === "s") {
-    event.preventDefault();
-    openSettings().catch(showError);
   } else if (event.key === "+") changeWorkers(1, document.querySelector(".add-worker"));
   else if (event.key === "y") showHeld();
 });
@@ -1624,14 +1674,46 @@ async function showAbout() {
   if (about.error) throw new Error(about.error);
   const pajaText = about.paja ? `paja ${about.paja} (${about.paja_path})` : "no paja found next to Desk or on PATH";
   byId("about").textContent = `Paja Desk ${about.desk} · ${pajaText}`;
-  const warning = byId("versions");
   if (!about.paja) {
-    warning.textContent = "Desk found no paja program. Install Paja (or Desk's installer, which includes it) so runs and the plugin work.";
-    warning.hidden = false;
+    versionsText = "Desk found no paja program. Install Paja (or Desk's installer, which includes it) so runs and the plugin work.";
   } else if (!about.matches) {
-    warning.textContent = `Desk is ${about.desk} but paja is ${about.paja}. Install the same release of both.`;
-    warning.hidden = false;
+    versionsText = `Desk is ${about.desk} but paja is ${about.paja}. Install the same release of both.`;
   }
+  paintNotifications();
+}
+
+// ---- Side panel -------------------------------------------------------------------------------
+
+// Whether the side panel is folded: the one choice Desk remembers across restarts, in the
+// webview's local storage. It is how the window looks, not Paja's state, so it is never in the
+// event log; storage that can't be read or written leaves the panel open.
+const SIDE_KEY = "paja-desk.side-panel";
+
+function foldSide(folded) {
+  document.body.classList.toggle("side-folded", folded);
+  const toggle = byId("side-toggle");
+  const label = folded ? "Show the side panel" : "Hide the side panel";
+  toggle.textContent = folded ? "«" : "»";
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+  toggle.setAttribute("aria-expanded", String(!folded));
+  byId("side-body").hidden = folded;
+}
+
+byId("side-toggle").addEventListener("click", () => {
+  const folded = !document.body.classList.contains("side-folded");
+  foldSide(folded);
+  try {
+    localStorage.setItem(SIDE_KEY, folded ? "folded" : "open");
+  } catch {
+    // Not remembered; the panel still folds for this window.
+  }
+});
+
+try {
+  foldSide(localStorage.getItem(SIDE_KEY) === "folded");
+} catch {
+  foldSide(false);
 }
 
 listen("paja://events-changed", () => refresh().catch(showError));

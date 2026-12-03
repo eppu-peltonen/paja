@@ -41,53 +41,134 @@ h3 {
 ul { list-style: none; margin: 0; padding: 0; }
 pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
 
-/* Top bar: figures with their labels, then the actions; it wraps only in a narrow window. */
+/* The shell (docs/design/desk.md, Where things go): the header across the top; under it the
+   navigation on the left, then the page and the side panel. */
+
+/* Header: one row of the header's height that never wraps: the product name, the repository
+   switcher, the pool's state, and on the right the actions. */
 #bar {
-  position: relative;
   flex: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--cds-spacing-02) var(--cds-spacing-04);
+  gap: var(--cds-spacing-05);
+  height: var(--cds-header-height);
+  padding: 0 var(--cds-spacing-04) 0 var(--cds-spacing-05);
+  border-bottom: 1px solid var(--cds-border-subtle-01);
+  white-space: nowrap;
+}
+#product {
+  flex: none;
+  font-size: var(--cds-heading-compact-01-font-size);
+  line-height: var(--cds-heading-compact-01-line-height);
+  font-weight: var(--cds-heading-compact-01-font-weight);
+  letter-spacing: var(--cds-heading-compact-01-letter-spacing);
+}
+#repo-pick { flex: 0 1 auto; width: auto; min-width: 0; max-width: 16rem; margin: 0; min-height: var(--cds-size-small); }
+#state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
   font-size: var(--cds-label-01-font-size);
   line-height: var(--cds-label-01-line-height);
   letter-spacing: var(--cds-label-01-letter-spacing);
-  padding: var(--cds-spacing-02) var(--cds-spacing-04);
 }
-#state { display: inline-flex; align-items: center; gap: var(--cds-spacing-03); }
+#state-workers { font-size: var(--cds-code-01-font-size); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cds-status-gray); }
 .dot.running { background: var(--cds-support-success); }
 .dot.paused { background: var(--cds-support-warning); }
-#figures { display: flex; flex-wrap: wrap; gap: var(--cds-spacing-01) var(--cds-spacing-04); margin: 0; }
-#figures div { display: flex; gap: var(--cds-spacing-03); align-items: baseline; white-space: nowrap; }
-#figures dt { color: var(--cds-text-secondary); }
-#figures dd { margin: 0; color: var(--cds-text-primary); font-weight: var(--cds-font-weight-semibold); }
-#figures dd.num { min-width: 3ch; font-size: var(--cds-code-01-font-size); }
-#fig-up { min-width: 6ch; text-align: left; }
 #bar-actions { margin-left: auto; display: flex; gap: var(--cds-spacing-03); align-items: center; }
-/* Needs you: the warning colour while anything waits on the person; a click opens the first. */
-#fig-needs-box { cursor: pointer; padding: 0 var(--cds-spacing-02); border-radius: 2px; }
-#fig-needs-box.hot { background: var(--cds-support-warning); }
-#fig-needs-box.hot dt, #fig-needs-box.hot dd { color: var(--cds-text-inverse); }
 
-/* Nav: one button per view, the repository filter on the right. */
-#views { flex: none; display: flex; gap: var(--cds-spacing-02); align-items: center; padding: 0 var(--cds-spacing-04) var(--cds-spacing-02); }
-/* A view tab is a ghost button in neutral text; the open view's has the interactive edge. */
-#views .view-tab { color: var(--cds-text-secondary); padding: 0 var(--cds-spacing-03); }
-#views .view-tab:hover, #views .view-tab.active { color: var(--cds-text-primary); }
-#views .view-tab.active { border-color: var(--cds-border-interactive); }
-#views .view-tab:disabled { color: var(--cds-text-disabled); }
-#repo-pick { margin: 0 0 0 auto; width: auto; max-width: 260px; padding: var(--cds-spacing-01) var(--cds-spacing-03); }
-#fig-needs-box.hot:active { filter: brightness(0.8); }
-/* The core's error is laid over the top of the screen, under the bar, so it never moves a region. */
-#error {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
-  z-index: 10;
-  cursor: pointer;
+#shell { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); }
+
+/* Left navigation: Carbon's side navigation, 256px wide, the views on top and the configuration
+   at the bottom. An entry is a ghost button in neutral text with an icon and its label; the open
+   one is on the selected background with the interactive edge on its left. */
+#nav {
+  width: 16rem;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--cds-spacing-03) 0;
+  border-right: 1px solid var(--cds-border-subtle-01);
+  overflow: auto;
 }
+#nav .nav-item {
+  width: 100%;
+  gap: var(--cds-spacing-04);
+  padding: 0 var(--cds-spacing-05);
+  border-left: 3px solid transparent;
+  color: var(--cds-text-secondary);
+}
+#nav .nav-item:hover { color: var(--cds-text-primary); }
+#nav .nav-item.active { background: var(--cds-background-selected); color: var(--cds-text-primary); border-left-color: var(--cds-border-interactive); }
+#nav .nav-item:disabled { background: transparent; color: var(--cds-text-disabled); }
+.nav-icon { flex: none; width: 16px; height: 16px; fill: currentColor; }
+
+/* The page beside the side panel, each sized to the window; the open view's boxes scroll inside
+   themselves, and the Repositories and Settings pages scroll as one. */
+#content {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-04);
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 22%);
+}
+body.side-folded #content { grid-template-columns: minmax(0, 1fr) auto; }
+#page { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--cds-spacing-04); }
+#page > .view { flex: 1; }
+#page-title {
+  flex: none;
+  margin: 0;
+  font-size: var(--cds-heading-compact-02-font-size);
+  line-height: var(--cds-heading-compact-02-line-height);
+  font-weight: var(--cds-heading-compact-02-font-weight);
+  letter-spacing: var(--cds-heading-compact-02-letter-spacing);
+}
+#page > .page-view { display: block; overflow: auto; }
+#page > .page-view > p:first-child { margin-top: 0; }
+.page-actions button { min-height: var(--cds-size-medium); }
+
+/* Figure tiles: Carbon's tile, one per figure, in one row that wraps in a narrow window. */
+#tiles { flex: none; display: grid; gap: var(--cds-spacing-03); grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
+.tile { min-width: 0; padding: var(--cds-spacing-04) var(--cds-spacing-05); background: var(--cds-layer-01); }
+.tile-label { color: var(--cds-text-secondary); font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); letter-spacing: var(--cds-label-01-letter-spacing); }
+.tile .tile-value {
+  display: block;
+  text-align: left;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-02-font-size);
+  line-height: var(--cds-heading-compact-02-line-height);
+  font-weight: var(--cds-font-weight-semibold);
+}
+.tile-note { color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); line-height: var(--cds-helper-text-01-line-height); }
+
+/* Inline notifications: Carbon's inline notification, stacked above the page content and pushing
+   it down; a 3px edge on the left in the colour of its kind, its title, its text on one line, and
+   its action at the end. */
+#notifications { flex: none; display: flex; flex-direction: column; gap: var(--cds-spacing-03); }
+#notifications:empty { display: none; }
+.notification {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-04);
+  min-height: var(--cds-size-large);
+  padding: 0 var(--cds-spacing-03) 0 var(--cds-spacing-05);
+  background: var(--cds-layer-01);
+  border-left: 3px solid var(--cds-support-info);
+  color: var(--cds-text-primary);
+}
+.notification-error { border-left-color: var(--cds-support-error); }
+.notification-warning { border-left-color: var(--cds-support-warning); }
+.notification-info { border-left-color: var(--cds-support-info); }
+.notification-title { flex: none; font-weight: var(--cds-font-weight-semibold); }
+.notification-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The core's error is read whole: it wraps, up to about three lines, then scrolls. */
+.notification-error .notification-text { white-space: pre-wrap; overflow: auto; max-height: 4.5em; padding: var(--cds-spacing-03) 0; }
+
 .error {
   margin: 0;
   background: var(--cds-layer-01);
@@ -96,22 +177,6 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
   white-space: pre-wrap;
   max-height: 4.5em;
   overflow: auto;
-}
-/* A state the person should know of but that isn't an error, such as a usage-window pause. */
-.notice {
-  flex: none;
-  margin: 0;
-  padding: var(--cds-spacing-02) var(--cds-spacing-04);
-  border-bottom: 1px solid var(--cds-support-warning);
-  color: var(--cds-support-warning);
-}
-#check-usage { margin-left: var(--cds-spacing-03); }
-.warning {
-  flex: none;
-  margin: 0;
-  padding: var(--cds-spacing-02) var(--cds-spacing-04);
-  background: var(--cds-layer-01);
-  color: var(--cds-text-error);
 }
 
 /* Buttons: Carbon's four kinds, primary, secondary, ghost and danger (docs/design/desk.md,
@@ -185,15 +250,6 @@ textarea { resize: vertical; }
    danger button last. */
 .dialog-actions { justify-content: flex-end; }
 
-/* The screen: the open view beside the side panel. Each box scrolls inside itself. */
-#screen {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  gap: var(--cds-spacing-04);
-  padding: var(--cds-spacing-03) var(--cds-spacing-04) var(--cds-spacing-04);
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 22%);
-}
 .view { min-width: 0; min-height: 0; display: grid; gap: var(--cds-spacing-05) var(--cds-spacing-04); padding-top: var(--cds-spacing-03); }
 #view-board, #view-runs, #view-events { grid-template-rows: minmax(0, 1fr); }
 /* The factory view: the stations across the top, the workers under them, then what runs next,
@@ -239,8 +295,10 @@ textarea { resize: vertical; }
 .seg-now { background: var(--cds-support-info); }
 .seg-failed { background: var(--cds-support-error); }
 
-/* The side panel: spend, workers and the activity feed. */
-#side { min-width: 0; min-height: 0; display: grid; gap: var(--cds-spacing-05); padding-top: var(--cds-spacing-03); grid-template-rows: auto auto minmax(0, 1fr); }
+/* The side panel: spend, workers and the activity feed, under the button that folds it. Folded,
+   only that button is left, at the panel's edge. */
+#side { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--cds-spacing-03); }
+#side-body { align-self: stretch; flex: 1; min-height: 0; display: grid; gap: var(--cds-spacing-05); padding-top: var(--cds-spacing-03); grid-template-rows: auto auto minmax(0, 1fr); }
 #side .box-body { max-height: 34vh; }
 #feed-box .box-body { max-height: none; }
 #side .label { color: var(--cds-text-secondary); width: 9ch; flex: none; }
@@ -476,32 +534,32 @@ dialog::backdrop { background: var(--cds-overlay); }
 #card { width: min(820px, 92vw); }
 #repo-list li { padding: var(--cds-spacing-03) 0; border-bottom: 1px solid var(--cds-border-subtle-00); }
 #repo-list .row { display: flex; gap: var(--cds-spacing-03); align-items: baseline; }
-#repos .actions input { flex: 1; margin: 0; }
-#settings h3 {
+#view-repos .actions input { flex: 1; margin: 0; }
+#view-settings h3 {
   margin: var(--cds-spacing-05) 0 var(--cds-spacing-02);
   font-size: var(--cds-heading-compact-01-font-size);
   color: var(--cds-text-secondary);
 }
-#settings .setting { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: var(--cds-spacing-01) var(--cds-spacing-04); align-items: baseline; padding: var(--cds-spacing-03) 0; }
-#settings .setting .field { display: flex; gap: var(--cds-spacing-03); align-items: baseline; min-width: 0; }
-#settings .setting input[type="text"] { flex: 1; min-width: 0; margin: 0; }
-#settings .setting input.number { flex: none; width: 8ch; }
-#settings .setting select { margin: 0; width: auto; flex: none; }
-#settings .setting .about { grid-column: 2; font-size: var(--cds-helper-text-01-font-size); }
+#view-settings .setting { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: var(--cds-spacing-01) var(--cds-spacing-04); align-items: baseline; padding: var(--cds-spacing-03) 0; }
+#view-settings .setting .field { display: flex; gap: var(--cds-spacing-03); align-items: baseline; min-width: 0; }
+#view-settings .setting input[type="text"] { flex: 1; min-width: 0; margin: 0; }
+#view-settings .setting input.number { flex: none; width: 8ch; }
+#view-settings .setting select { margin: 0; width: auto; flex: none; }
+#view-settings .setting .about { grid-column: 2; font-size: var(--cds-helper-text-01-font-size); }
 #settings-result.error { margin-top: var(--cds-spacing-03); padding: var(--cds-spacing-03) var(--cds-spacing-04); }
-/* Save and Close, with a refused save's reason, stay at the bottom of the dialog; the form scrolls
-behind them. The dialog's bottom padding moves into the footer so nothing shows below it. */
-#settings { padding-bottom: 0; }
-#settings .settings-footer {
+/* Save, with what a save said, stays at the bottom of the page in view; the form scrolls behind
+   it. */
+#view-settings .settings-footer {
   position: sticky;
   bottom: 0;
   z-index: 1;
   background: var(--cds-background);
   border-top: 1px solid var(--cds-border-subtle-00);
   margin-top: var(--cds-spacing-03);
-  padding-bottom: var(--cds-spacing-05);
+  padding-bottom: var(--cds-spacing-03);
 }
-#settings .settings-footer #settings-result { margin: var(--cds-spacing-03) 0 0; }
+#view-settings .settings-footer #settings-result { margin: var(--cds-spacing-03) 0 0; }
+#view-settings .settings-footer .actions { justify-content: flex-end; }
 pre.output { max-height: 200px; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); }
 #file-result.error { margin-top: var(--cds-spacing-03); padding: var(--cds-spacing-03) var(--cds-spacing-04); }
 .box-body .talk { list-style: none; padding: 0; margin: var(--cds-spacing-03) 0; }
@@ -509,3 +567,23 @@ pre.output { max-height: 200px; overflow: auto; background: var(--cds-background
 .box-body .talk .said, .box-body .talk .reply { white-space: pre-wrap; }
 .box-body .talk .said { color: var(--cds-text-helper); }
 .box-body .talk .offered { margin-top: var(--cds-spacing-02); }
+
+/* Under Carbon's large breakpoint (1056px): the navigation folds to its icons, each named in its
+   tooltip, and the side panel moves under the page, which keeps the window's height so its boxes
+   still scroll inside themselves; the two scroll together. */
+@media (max-width: 1055px) {
+  #nav { width: var(--cds-size-large); }
+  #nav .nav-item { justify-content: center; padding: 0; }
+  #nav .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  #content, body.side-folded #content { display: flex; flex-direction: column; overflow: auto; }
+  #page { flex: none; height: calc(100vh - var(--cds-header-height) - 2 * var(--cds-spacing-04)); min-height: 24rem; }
+  #side { flex: none; }
+  #side-body { grid-template-rows: auto; }
+}

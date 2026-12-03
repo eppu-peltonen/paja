@@ -402,12 +402,69 @@ test("the board has five columns in the order work moves, needs you hot while it
   assert.deepEqual(v.boardColumns(null).map((c) => c.count), [0, 0, 0, 0, 0]);
 });
 
-test("the top bar counts the columns, the workers up and the spend", () => {
-  assert.deepEqual(v.barCounts(BOARD), {
-    needs: 1, running: 1, ready: 2, done: 40, workers: "2/3", today: "$1.50", yesterday: "$0.25",
-  });
-  assert.equal(v.barCounts(null).workers, "0/0");
+const DAY = 24 * 60 * 60 * 1000;
+const tileValues = (tiles) => tiles.map((t) => [t.label, t.value, t.note]);
+
+test("the header shows the workers up of all, and the tiles count the columns, today's landings and the spend", () => {
+  assert.equal(v.workersUp(BOARD), "2/3");
+  assert.equal(v.workersUp({ workers: [] }), "0/0");
+  assert.equal(v.workersUp(null), "-");
+  const now = 10 * DAY + 5000;
+  const board = { ...BOARD, done: [{ number: 7, landed_ms: 10 * DAY + 10 }, { number: 9, landed_ms: 9 * DAY + 10 }] };
+  assert.deepEqual(tileValues(v.figureTiles(board, now)), [
+    ["Needs you", "1", ""],
+    ["Running", "1", ""],
+    ["Ready", "2", ""],
+    ["Landed today", "1", ""],
+    ["Spend today", "$1.50", "yesterday $0.25"],
+  ]);
+  assert.deepEqual(tileValues(v.figureTiles(null, now)).map((t) => t[1]), ["0", "0", "0", "0", "$0.00"]);
   assert.equal(v.spendLine(BOARD.spend.today), "$1.50 · 1.2M in · 34.0k out");
+});
+
+test("landed today counts the UTC day's landings, and says when there may be more than the board returned", () => {
+  const now = 3 * DAY + 100;
+  const today = (n) => ({ number: n, landed_ms: 3 * DAY + n });
+  assert.equal(v.landedToday({ done: [today(1), today(2)], done_total: 2 }, now), "2");
+  assert.equal(v.landedToday({ done: [today(1), today(2)], done_total: 40 }, now), "2+");
+  assert.equal(v.landedToday({ done: [today(1), { number: 2, landed_ms: 2 * DAY }], done_total: 40 }, now), "1");
+  assert.equal(v.landedToday({ done: [{ number: 2, landed_ms: null }], done_total: 1 }, now), "0");
+  assert.equal(v.landedToday(null, now), "0");
+});
+
+test("the needs-you warning names the first item and its question, and how many wait", () => {
+  const items = [
+    { repo: "o/r", number: 5, status: "escalated", brief: { decision: "Which store?\nMore." } },
+    { repo: "o/b", number: 6, status: "escalated", note: "Pick a name" },
+  ];
+  // None: no warning.
+  assert.equal(v.needsNotice({ needs_you: [] }, items, "o/r"), null);
+  assert.equal(v.needsNotice(null, items, "o/r"), null);
+  // One: the item and its question, in one line.
+  assert.deepEqual(v.needsNotice({ needs_you: [{ number: 5, title: "Add a store" }] }, items, "o/r"), {
+    count: 1, number: 5, repo: "o/r", text: "#5 Add a store: Which store?",
+  });
+  // Several: how many, then the first, from its own repository when every repository is shown.
+  const several = v.needsNotice({ needs_you: [{ number: 6, title: "Name it", repo: "o/b" }, { number: 5, title: "Add a store", repo: "o/r" }] }, items, "o/r");
+  assert.deepEqual(several, { count: 2, number: 6, repo: "o/b", text: "2 items wait for you. The first is #6 Name it: Pick a name" });
+  // An item the list doesn't have yet still reads.
+  assert.equal(v.needsNotice({ needs_you: [{ number: 8, title: "T" }] }, [], "o/r").text, "#8 T: Paja is waiting for your answer.");
+});
+
+test("the notifications stack the error, the needs-you and version warnings and the pause, each with its action", () => {
+  assert.deepEqual(v.notifications({}), []);
+  const needs = { count: 1, number: 5, repo: "o/r", text: "#5 T: Q" };
+  const all = v.notifications({ error: "error: boom", dismiss: true, needs, versions: "Desk is 1 but paja is 2.", paused: "Paused until x" });
+  assert.deepEqual(all.map((n) => [n.key, n.kind, n.action]), [
+    ["error", "error", "dismiss"],
+    ["needs", "warning", "open"],
+    ["versions", "warning", null],
+    ["paused", "info", "check-usage"],
+  ]);
+  assert.equal(all[1].text, "#5 T: Q");
+  // A refresh's error goes with the next good refresh, so it offers no dismiss.
+  assert.equal(v.notifications({ error: "error: x", dismiss: false })[0].action, null);
+  assert.deepEqual(v.notifications({ needs: null, paused: "" }), []);
 });
 
 test("a card says where it runs, how long it took and what it spent", () => {
@@ -468,10 +525,10 @@ test("the boards of several repositories merge into one with every card keeping 
   assert.deepEqual(m.workers.map((r) => [r.repo, r.up]), [["a/a", true], ["z/b", false]]);
   assert.deepEqual(m.feed.map((l) => [l.repo, l.ts_ms]), [["z/b", 9], ["a/a", 5]]);
   assert.equal(m.windows.length, 1);
-  // The counts of the top bar and the columns read the merged board like any other.
-  assert.deepEqual(v.barCounts(m), {
-    needs: 1, running: 1, ready: 1, done: 7, workers: "1/2", today: "$1.50", yesterday: "$0.00",
-  });
+  // The header, the tiles and the columns read the merged board like any other.
+  assert.equal(v.workersUp(m), "1/2");
+  assert.deepEqual(v.figureTiles(m, 5 * DAY).map((t) => t.value), ["1", "1", "1", "0", "$1.50"]);
+  assert.equal(v.needsNotice(m, [], "z/b").repo, "a/a");
   assert.deepEqual(v.boardColumns(m).map((c) => c.count), [1, 1, 1, 1, 7]);
   assert.deepEqual(v.mergeBoards({}).ready, []);
 });
