@@ -5,11 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
-- **No more macOS builds.** Releases ship `paja` and Paja Desk for Windows and Linux only; the macOS archives and
-  dmg installers are gone, and the docs no longer cover macOS.
-
 ## 0.5.0
 
+- **No more macOS builds.** Releases ship `paja` and Paja Desk for Windows and Linux only; the macOS archives and
+  dmg installers are gone, and the docs no longer cover macOS.
 - **Begun work goes first.** Paja now takes an item a run already worked on (one your answer requeued, often with a
   reviewed pull request waiting) before items no run has touched, so it lands before other changes move `main` under
   it and its pull request gathers merge conflicts. Work items still go before follow-ups. `paja work list` shows the
