@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -166,8 +166,13 @@ fn queue_order(items: &mut [WorkItem]) {
     items.sort_by(|a, b| (&a.repo, a.priority).cmp(&(&b.repo, b.priority)));
 }
 
+mod claims;
 mod events;
 mod queue;
+use claims::{
+    claim_text, claims_for, holder, label_is_another_factories, own_claim_ignored, race_result,
+    race_winner, to_free, ClaimComment, Uncounted, Writers,
+};
 use events::{checkouts, placed, unplaced, Fact, Placed};
 pub use events::{
     event_repo, item_events, legacy_repo, Answered, Checkout, ClaimSeen, Closed, Discussed,
@@ -291,72 +296,10 @@ pub(crate) fn parse_utc(text: &str) -> Option<u64> {
     u64::try_from(days * 86_400 + h * 3600 + m * 60 + s).ok()
 }
 
-/// The word a claim comment this release posts names its factory with. Releases from before
-/// the factory had that name read only `runner`, so a home still on one would not see a
-/// claim worded `factory` and could take an item another home holds. This release still posts
-/// the old word; the next one sets this to [`CLAIM_WORDS`]' first, `factory` (see the
-/// CHANGELOG). [`parse_claim_comment`] reads both.
-const CLAIM_WORD: &str = "runner";
-
-/// Every word a claim comment may name its factory with: today's, then the old one, which
-/// claims posted by older releases (and by this one, see [`CLAIM_WORD`]) use.
-const CLAIM_WORDS: [&str; 2] = ["factory", "runner"];
-
-/// The text of a claim comment: `Claimed by <word> <id> at <UTC time>; stale after <time>`,
-/// `<word>` the [`CLAIM_WORD`].
-fn claim_text(factory: &str, now: u64) -> String {
-    format!(
-        "Claimed by {CLAIM_WORD} {factory} at {}; stale after {}",
-        format_utc(now),
-        format_utc(now + CLAIM_SECS)
-    )
-}
-
-/// A claim comment read back: the factory and the time it goes stale.
-struct ClaimComment {
-    factory: String,
-    stale_after: String,
-    /// The comment's id on GitHub, from its URL.
-    id: Option<u64>,
-}
-
-impl ClaimComment {
-    fn is_stale(&self, now: u64) -> bool {
-        parse_utc(&self.stale_after).is_none_or(|t| t <= now)
-    }
-}
-
-/// Read a comment as a claim, or None when it isn't one.
-fn parse_claim_comment(body: &str, url: &str) -> Option<ClaimComment> {
-    let line = body.lines().next()?.trim();
-    let rest = line.strip_prefix("Claimed by ")?;
-    let rest = CLAIM_WORDS
-        .iter()
-        .find_map(|word| rest.strip_prefix(word)?.strip_prefix(' '))?;
-    let (factory, rest) = rest.split_once(" at ")?;
-    let (at, stale_after) = rest.split_once("; stale after ")?;
-    parse_utc(at)?;
-    parse_utc(stale_after)?;
-    if factory.is_empty()
-        || !factory
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
-        return None;
-    }
-    Some(ClaimComment {
-        factory: factory.to_string(),
-        stale_after: stale_after.trim().to_string(),
-        id: crate::forge::comment_id(url),
-    })
-}
-
-/// An issue's claim comments, oldest first.
-fn claims(view: &View) -> Vec<ClaimComment> {
-    view.comments
-        .iter()
-        .filter_map(|c| parse_claim_comment(&c.body, &c.url))
-        .collect()
+/// An issue's claim comments that count, oldest first: those whose author can write to the
+/// repository (see [`claims::judge`]).
+fn counted_claims(view: &View, writers: &Writers) -> Vec<ClaimComment> {
+    claims::claims(view, writers).counted
 }
 
 /// An item's identity: its repository (`owner/name`) and its issue number.
@@ -643,6 +586,9 @@ pub struct SyncReport {
     /// The environments of closed, parked items, whenever they were closed, that this sync
     /// kept, and why; every sync tries them again.
     pub kept: Vec<Kept>,
+    /// The URLs of the claim comments this sync read and ignored: worded as claims, but by an
+    /// account that can't write to the repository, or by a deleted one.
+    pub claims_ignored: Vec<String>,
 }
 
 /// An environment a sync could have freed but kept.
@@ -1201,41 +1147,6 @@ fn claim_event(repo: &str, number: u64, claim: Option<&Claim>) -> WorkEvent {
 /// it while it waits.
 pub const WAITING_HOLDER: &str = "none (labelled waiting)";
 
-/// Who holds an issue, from its labels and comments, when the issue has the claimed label: the
-/// factory in the first live claim comment, the one that won the race (a loser whose comment
-/// couldn't be deleted is later), else in the latest claim comment. An escalated or waiting
-/// item (it carries `needs_answer` or the waiting label) stays claimed however old its claim is.
-fn holder(view: &View, labels: &Labels) -> Option<Claim> {
-    if !view.has_label(&labels.claimed()) {
-        return None;
-    }
-    let escalated = labels.parked(view);
-    let claims = claims(view);
-    let chosen = race_winner(&claims, now_secs()).or(claims.last());
-    Some(match chosen {
-        Some(c) => held(c, escalated),
-        None => Claim {
-            factory: "unknown".into(),
-            stale_after: None,
-        },
-    })
-}
-
-/// The claim that won the race for an issue: its first live claim comment. Every reader of a
-/// race (the claim check, `holder`, freeing) goes by this one rule.
-fn race_winner(claims: &[ClaimComment], now: u64) -> Option<&ClaimComment> {
-    claims.iter().find(|c| !c.is_stale(now))
-}
-
-/// The claim a comment records: its factory and stale time, with no stale time for an escalated
-/// item, which waits on a person and so can't go stale.
-fn held(c: &ClaimComment, escalated: bool) -> Claim {
-    Claim {
-        factory: c.factory.clone(),
-        stale_after: (!escalated).then(|| c.stale_after.clone()),
-    }
-}
-
 /// How a claim race on GitHub came out.
 #[derive(Debug, PartialEq, Eq)]
 enum Race {
@@ -1245,23 +1156,6 @@ enum Race {
     /// This factory's own comment was gone when it read the issue back: a factory giving the
     /// item back deleted it as a later claim. Nobody holds the item by this factory's reckoning.
     Gone,
-}
-
-/// Read a race back: `own` is the id of the comment this factory just posted, when `gh` printed
-/// it. The factory won only when its own live comment is still there and is the race's winner.
-fn race_result(claims: &[ClaimComment], me: &str, own: Option<u64>, now: u64) -> Race {
-    if let Some(w) = race_winner(claims, now).filter(|w| w.factory != me) {
-        return Race::LostTo(held(w, false));
-    }
-    let is_own = |c: &ClaimComment| match own {
-        Some(own) => c.id == Some(own),
-        None => c.factory == me,
-    };
-    if claims.iter().any(|c| is_own(c) && !c.is_stale(now)) {
-        Race::Won
-    } else {
-        Race::Gone
-    }
 }
 
 /// Write this factory's claim on issue `number` and check that it won (see `race_result`). On a
@@ -1301,19 +1195,29 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
             return Err(not_taken(err));
         }
     };
+    let writers = Writers::of(forge);
+    let read = claims::claims(&view, &writers);
+    if let Some(why) = own_claim_ignored(&view, &writers, &read, me, own) {
+        take_back(forge, &claimed, number, me, own);
+        return Err(not_taken(anyhow!(match why {
+            Uncounted::Refused => OWN_CLAIM_REFUSED,
+            Uncounted::Unread => OWN_CLAIM_UNREAD,
+        })));
+    }
+    let claims = read.counted;
     // Set waiting by some home since the last sync: not this factory's to take. Only this
     // factory's comment goes, and the claimed label only when no other claim is on the issue:
     // a waiting item's claim stays however old it is.
     if view.has_label(&labels.waiting()) {
         // Every comment of this factory's, also when gh printed no id for the one just posted.
-        let mine = claims(&view)
-            .into_iter()
+        let mine = claims
+            .iter()
             .filter(|c| c.factory == me)
             .filter_map(|c| c.id);
         for id in own.into_iter().chain(mine).collect::<BTreeSet<u64>>() {
             let _ = forge.delete_comment(id);
         }
-        let others = claims(&view).iter().any(|c| c.factory != me);
+        let others = claims.iter().any(|c| c.factory != me);
         if !others {
             let _ = forge.remove_label(number, &claimed);
         }
@@ -1322,7 +1226,7 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
             stale_after: None,
         }));
     }
-    let race = race_result(&claims(&view), me, own, now);
+    let race = race_result(&claims, me, own, now);
     match (&race, own) {
         (Race::LostTo(_), Some(id)) => {
             let _ = forge.delete_comment(id);
@@ -1334,6 +1238,17 @@ fn claim_on_github(forge: &dyn Forge, labels: &Labels, number: u64, me: &str) ->
     }
     Ok(race)
 }
+
+/// What to do when GitHub says this factory's account can't write.
+const OWN_CLAIM_REFUSED: &str = "the account that wrote this factory's claim comment can't \
+     write to the repository. Sign `gh` (or set `GH_TOKEN`) in as a user account with write \
+     access; a GitHub App's installation token can't claim. Check with `gh auth status`, then \
+     run again";
+
+/// What to do when GitHub's answer about this factory's account couldn't be read.
+const OWN_CLAIM_UNREAD: &str = "GitHub's permission answer for the account that wrote this \
+     factory's claim comment couldn't be read; run again, and if it keeps failing check \
+     `gh auth status`";
 
 /// The colour of the claimed label, when Paja creates it.
 const CLAIMED_COLOR: &str = "fbca04";
@@ -1348,27 +1263,13 @@ fn take_back(forge: &dyn Forge, claimed: &str, number: u64, me: &str, own: Optio
         let _ = forge.delete_comment(id);
     }
     let now = now_secs();
-    let other = forge
-        .thread(number)
-        .is_ok_and(|view| label_is_another_factories(&claims(&view), me, own, now));
+    let other = forge.thread(number).is_ok_and(|view| {
+        let claims = counted_claims(&view, &Writers::of(forge));
+        label_is_another_factories(&claims, me, own, now)
+    });
     if !other {
         let _ = forge.remove_label(number, claimed);
     }
-}
-
-/// Whether another factory's live claim holds the claimed label, so taking back this factory's
-/// claim leaves it on. With `own` (this factory's comment id) known, only a claim posted before
-/// it counts: a later one lost the race to this factory's comment and is about to delete itself.
-/// A claim whose id can't be read counts, which keeps the label.
-fn label_is_another_factories(
-    claims: &[ClaimComment],
-    me: &str,
-    own: Option<u64>,
-    now: u64,
-) -> bool {
-    claims.iter().any(|c| {
-        c.factory != me && !c.is_stale(now) && own.is_none_or(|own| c.id.is_none_or(|id| id < own))
-    })
 }
 
 /// Renew this factory's claim on `number`: move its live claim comment's times on (a stale one is
@@ -1380,17 +1281,29 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
     let me = factory_id(home)?;
     let ok = crate::ahjo::untampered(home, checkout)?;
     let labels = Labels::of_default_branch(&ok)?;
-    let claimed = labels.claimed();
     let forge = GhForge::new(home, &ok);
-    let view = forge.thread(number)?;
     let now = now_secs();
-    let text = claim_text(&me, now);
-    let mine = claims(&view).into_iter().rev().find(|c| c.factory == me);
+    renew_on(&forge, &labels, number, &me, now)?;
+    let mine = Claim {
+        factory: me,
+        stale_after: Some(format_utc(now + CLAIM_SECS)),
+    };
+    let name = forge.repo_name()?;
+    claim_event(&name, number, Some(&mine)).record(home)?;
+    Ok(())
+}
+
+/// What [`renew_claim`] writes on the forge for factory `me` at `now`.
+fn renew_on(forge: &dyn Forge, labels: &Labels, number: u64, me: &str, now: u64) -> Result<()> {
+    let claimed = labels.claimed();
+    let view = forge.thread(number)?;
+    let text = claim_text(me, now);
+    let claims = claims_for(&view, &Writers::of(forge), Some(me));
+    let mine = claims.iter().rev().find(|c| c.factory == me);
     // A stale claim is posted again rather than edited: edited, it would keep its old place
     // in comment order and win the race against a claim posted while it was stale.
-    let stale = mine.as_ref().filter(|c| c.is_stale(now)).and_then(|c| c.id);
-    let live_mine = mine.as_ref().is_some_and(|c| !c.is_stale(now));
-    let claims = claims(&view);
+    let stale = mine.filter(|c| c.is_stale(now)).and_then(|c| c.id);
+    let live_mine = mine.is_some_and(|c| !c.is_stale(now));
     if let Some(other) = race_winner(&claims, now).filter(|w| w.factory != me && !live_mine) {
         bail!(
             "#{number}'s claim lapsed and factory {} claimed it on GitHub since, so it holds the \
@@ -1419,12 +1332,6 @@ pub fn renew_claim(home: &Home, checkout: &Path, number: u64) -> Result<()> {
             },
         )?;
     }
-    let mine = Claim {
-        factory: me,
-        stale_after: Some(format_utc(now + CLAIM_SECS)),
-    };
-    let name = forge.repo_name()?;
-    claim_event(&name, number, Some(&mine)).record(home)?;
     Ok(())
 }
 
@@ -1453,65 +1360,28 @@ pub fn release_own_claim(home: &Home, checkout: &Path, number: u64) {
     free_claim(home, checkout, number, Freeing::Own);
 }
 
-/// What freeing does with an issue's live claim comments, oldest first: the ids to delete and
-/// the claim that stays, if any, which keeps the item that factory's, label included. With `me`
-/// None every claim goes. With `me`, this factory's own go, and so does every other factory's
-/// posted after its first one: those lost the race (the first live claim wins), and one left
-/// behind would win every later factory's race check while nobody builds the item. A claim
-/// posted before this factory's first stays; the first of those (the race's winner) holds the
-/// item.
-fn to_free(live: &[ClaimComment], me: Option<&str>, escalated: bool) -> (Vec<u64>, Option<Claim>) {
-    let first_mine = match me {
-        None => 0,
-        Some(me) => live
-            .iter()
-            .position(|c| c.factory == me)
-            .unwrap_or(live.len()),
-    };
-    let (ahead, rest) = live.split_at(first_mine);
-    let delete = rest.iter().filter_map(|c| c.id).collect();
-    // `live` holds live claims only, so the first ahead is the race's winner.
-    let stays = ahead.first().map(|c| held(c, escalated));
-    (delete, stays)
-}
-
 fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
     use std::io::Write as _;
     let mut failures = Vec::new();
     let result = (|| -> Result<()> {
         let ok = crate::ahjo::untampered(home, checkout)?;
         let labels = Labels::of_default_branch(&ok)?;
+        // Giving back an item needs this factory's id. Putting one back only uses an id the
+        // home already has, to find its own claim: it never creates one.
         let me = match freeing {
-            Freeing::Every => None,
             Freeing::Own => Some(factory_id(home)?),
+            Freeing::Every => factory_of(&home.events().read_all()?),
         };
-        // Looked at first: the label may be gone already, or this repository may never have
-        // had it, and removing a label that doesn't exist is an error.
         let forge = GhForge::new(home, &ok);
-        let view = forge.thread(number)?;
-        // The live claim comments go too: left behind, one would win every other factory's race
-        // check until it went stale.
-        let now = now_secs();
-        let live: Vec<ClaimComment> = claims(&view)
-            .into_iter()
-            .filter(|c| !c.is_stale(now))
-            .collect();
-        let escalated = labels.parked(&view);
-        let (delete, stays) = to_free(&live, me.as_deref(), escalated);
-        for id in delete {
-            // Carry on past a delete that fails (another account's comment answers 403), so
-            // the label still comes off and the rest still go.
-            if let Err(err) = forge.delete_comment(id) {
-                failures.push(format!("deleting claim comment {id}: {err:#}"));
-            }
-        }
+        let stays = free_on(
+            &forge,
+            &labels,
+            number,
+            me.as_deref(),
+            freeing,
+            &mut failures,
+        )?;
         let name = forge.repo_name()?;
-        let labelled = view.has_label(&labels.claimed());
-        if stays.is_none() && labelled {
-            forge.remove_label(number, &labels.claimed())?;
-        }
-        // Recorded as a sync would read it: an issue without the label holds nothing.
-        let stays = stays.filter(|_| labelled);
         claim_event(&name, number, stays.as_ref()).record(home)?;
         Ok(())
     })();
@@ -1526,6 +1396,44 @@ fn free_claim(home: &Home, checkout: &Path, number: u64, freeing: Freeing) {
             failures.join("; ")
         );
     }
+}
+
+/// What freeing does on the forge for factory `me` (None only with [`Freeing::Every`], on a
+/// home that never claimed): the claim that stays on the issue, as a sync would read it. A
+/// comment that couldn't be deleted is added to `failures`.
+fn free_on(
+    forge: &dyn Forge,
+    labels: &Labels,
+    number: u64,
+    me: Option<&str>,
+    freeing: Freeing,
+    failures: &mut Vec<String>,
+) -> Result<Option<Claim>> {
+    // Looked at first: the label may be gone already, or this repository may never have had
+    // it, and removing a label that doesn't exist is an error.
+    let view = forge.thread(number)?;
+    // The live claim comments go too: left behind, one would win every other factory's race
+    // check until it went stale.
+    let now = now_secs();
+    let live: Vec<ClaimComment> = claims_for(&view, &Writers::of(forge), me)
+        .into_iter()
+        .filter(|c| !c.is_stale(now))
+        .collect();
+    let own = me.filter(|_| freeing == Freeing::Own);
+    let (delete, stays) = to_free(&live, own, labels.parked(&view));
+    for id in delete {
+        // Carry on past a delete that fails (another account's comment answers 403), so the
+        // label still comes off and the rest still go.
+        if let Err(err) = forge.delete_comment(id) {
+            failures.push(format!("deleting claim comment {id}: {err:#}"));
+        }
+    }
+    let labelled = view.has_label(&labels.claimed());
+    if stays.is_none() && labelled {
+        forge.remove_label(number, &labels.claimed())?;
+    }
+    // An issue without the label holds nothing.
+    Ok(stays.filter(|_| labelled))
 }
 
 /// What a `paja run` could take now, in the order it takes them: the items earlier runs left
@@ -1706,24 +1614,7 @@ fn sync_on(
         follow_ups.retain(|(f, _)| !listed.iter().any(|(i, _)| i.number == f.number));
         listed.extend(follow_ups);
     }
-    // Who holds each item on GitHub: asked of the issues that carry the claimed label only. An
-    // issue with the waiting label and no claim is held all the same: some home set it waiting.
-    let mut held: BTreeMap<u64, Claim> = BTreeMap::new();
-    for (issue, carries) in &listed {
-        if carries.contains(&labels.claimed()) {
-            if let Some(claim) = holder(&forge.thread(issue.number)?, labels) {
-                held.insert(issue.number, claim);
-            }
-        } else if carries.contains(&labels.waiting()) {
-            held.insert(
-                issue.number,
-                Claim {
-                    factory: WAITING_HOLDER.into(),
-                    stale_after: None,
-                },
-            );
-        }
-    }
+    let (held, claims_ignored) = holders(forge, labels, &listed)?;
     let issues: Vec<Issue> = listed.into_iter().map(|(issue, _)| issue).collect();
     let seen: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
     // A dependency outside the queue (another label, or already closed) is asked about once
@@ -1779,9 +1670,40 @@ fn sync_on(
             reopened.insert(number);
         }
     }
-    let report = apply_listed(home, &name, &issues, &open_outside, &hidden, &reopened)?;
+    let mut report = apply_listed(home, &name, &issues, &open_outside, &hidden, &reopened)?;
     apply_claims(home, &name, &seen, &held)?;
+    report.claims_ignored = claims_ignored;
     Ok(report)
+}
+
+/// Who holds each listed item on GitHub, asked of the issues that carry the claimed label only,
+/// and the URLs of the claim comments there that don't count. An issue with the waiting label
+/// and no claim is held all the same: some home set it waiting. Each author is asked about once.
+fn holders(
+    forge: &dyn Forge,
+    labels: &Labels,
+    listed: &[(Issue, Vec<String>)],
+) -> Result<(BTreeMap<u64, Claim>, Vec<String>)> {
+    let writers = Writers::of(forge);
+    let mut held = BTreeMap::new();
+    let mut ignored = Vec::new();
+    for (issue, carries) in listed {
+        if carries.contains(&labels.claimed()) {
+            let view = forge.thread(issue.number)?;
+            let read = claims::claims(&view, &writers);
+            ignored.extend(read.ignored);
+            if let Some(claim) = holder(&view, labels, &read.counted, now_secs()) {
+                held.insert(issue.number, claim);
+            }
+        } else if carries.contains(&labels.waiting()) {
+            let waiting = Claim {
+                factory: WAITING_HOLDER.into(),
+                stale_after: None,
+            };
+            held.insert(issue.number, waiting);
+        }
+    }
+    Ok((held, ignored))
 }
 
 /// Remove the environments of the closed, parked (escalated) items of `repo` that were made in
@@ -2698,7 +2620,7 @@ mod fake_forge;
 mod replay_tests;
 // What the tests below name that the code above no longer does.
 #[cfg(test)]
-use {crate::run::EV_ROUND, serde_json::Value};
+use crate::run::EV_ROUND;
 
 #[cfg(test)]
 mod tests {
@@ -2715,37 +2637,6 @@ mod tests {
     }
 
     #[test]
-    fn the_holder_is_the_race_winner_not_a_loser_left_behind() {
-        let labels = Labels::default();
-        let comment = |factory: &str, stale: &str, id: u64| {
-            json!({
-                "body": format!("Claimed by factory {factory} at 2020-01-01T00:00:00Z; stale after {stale}"),
-                "url": format!("https://example.com/acme/app/issues/5#issuecomment-{id}"),
-            })
-        };
-        let view = |comments: Value| -> View {
-            serde_json::from_value(json!({
-                "labels": [{"name": labels.claimed()}],
-                "comments": comments,
-            }))
-            .unwrap()
-        };
-        // A stale claim, the winner, then a loser whose comment couldn't be deleted.
-        let raced = view(json!([
-            comment("old", "2020-01-02T00:00:00Z", 1),
-            comment("winner", "2999-01-01T00:00:00Z", 2),
-            comment("loser", "2999-01-01T00:00:00Z", 3),
-        ]));
-        assert_eq!(holder(&raced, &labels).unwrap().factory, "winner");
-        // With every claim stale, the latest still names who held it last.
-        let stale = view(json!([
-            comment("a", "2020-01-02T00:00:00Z", 1),
-            comment("b", "2020-01-03T00:00:00Z", 2),
-        ]));
-        assert_eq!(holder(&stale, &labels).unwrap().factory, "b");
-    }
-
-    #[test]
     fn a_labels_file_cannot_reuse_pajas_own_labels() {
         for text in [
             "follow-up factory-waiting\n",
@@ -2754,157 +2645,6 @@ mod tests {
             let err = Labels::parse(text).unwrap_err().to_string();
             assert!(err.contains("Paja puts on its own"), "{err}");
         }
-    }
-
-    #[test]
-    fn a_waiting_or_escalated_item_keeps_its_claim_however_old() {
-        let labels = Labels::default();
-        let view = |extra: &str| -> View {
-            serde_json::from_value(json!({
-                "labels": [{"name": labels.claimed()}, {"name": extra}],
-                "comments": [{
-                    "body": "Claimed by factory a at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z",
-                    "url": "https://example.com/acme/app/issues/5#issuecomment-1",
-                }],
-            }))
-            .unwrap()
-        };
-        for parked in [labels.waiting(), labels.needs_answer.clone()] {
-            assert_eq!(holder(&view(&parked), &labels).unwrap().stale_after, None);
-        }
-        let plain = holder(&view("bug"), &labels).unwrap();
-        assert_eq!(plain.stale_after.as_deref(), Some("2020-01-02T00:00:00Z"));
-    }
-
-    #[test]
-    fn claim_times_round_trip_and_claim_comments_read_back() {
-        for secs in [0, 951_782_400, 1_785_000_123, 4_102_444_799] {
-            assert_eq!(parse_utc(&format_utc(secs)), Some(secs), "{secs}");
-        }
-        assert_eq!(format_utc(951_782_400), "2000-02-29T00:00:00Z");
-        assert_eq!(parse_utc("2026-13-01T00:00:00Z"), None);
-        assert_eq!(parse_utc("yesterday"), None);
-        let text = claim_text("0a1b2c3d4e5f6071", 1_785_000_000);
-        let url = "https://github.com/a/b/issues/5#issuecomment-4242";
-        let claim = parse_claim_comment(&text, url).unwrap();
-        assert_eq!(claim.factory, "0a1b2c3d4e5f6071");
-        assert_eq!(claim.id, Some(4242));
-        assert!(!claim.is_stale(1_785_000_000 + CLAIM_SECS - 1));
-        assert!(claim.is_stale(1_785_000_000 + CLAIM_SECS));
-        assert!(parse_claim_comment("Claimed by someone", url).is_none());
-        assert!(parse_claim_comment("hello", url).is_none());
-        assert!(parse_claim_comment(
-            "Claimed by robot ab12 at 2020-01-01T00:00:00Z; stale after 2020-01-02T00:00:00Z",
-            url
-        )
-        .is_none());
-    }
-
-    #[test]
-    fn a_claim_in_the_old_wording_or_the_new_is_a_claim() {
-        let url = "https://github.com/a/b/issues/5#issuecomment-7";
-        // `runner` is how older releases (and this one, see CLAIM_WORD) word a claim.
-        for word in ["factory", "runner"] {
-            let body = format!(
-                "Claimed by {word} ab12 at 2020-01-01T00:00:00Z; stale after 2999-01-01T00:00:00Z"
-            );
-            let claim = parse_claim_comment(&body, url).unwrap();
-            assert_eq!(claim.factory, "ab12", "{word}");
-            assert_eq!(claim.stale_after, "2999-01-01T00:00:00Z", "{word}");
-        }
-        // This release posts the word older releases read, so their homes see its claims.
-        assert!(claim_text("ab12", 0).starts_with(&format!("Claimed by {CLAIM_WORD} ab12 at ")));
-        assert!(CLAIM_WORDS.contains(&CLAIM_WORD));
-    }
-
-    #[test]
-    fn freeing_deletes_every_live_claim_or_only_this_factories() {
-        let comment = |factory: &str, id: u64| {
-            let url = format!("https://github.com/a/b/issues/5#issuecomment-{id}");
-            parse_claim_comment(&claim_text(factory, 1_785_000_000), &url).unwrap()
-        };
-        let live = [comment("bbbb", 1), comment("aaaa", 2), comment("cccc", 3)];
-        // The person put the item back: every claim goes, and nothing stays.
-        assert_eq!(to_free(&live, None, false), (vec![1, 2, 3], None));
-        // A run gives back its own: factory bbbb's earlier claim stays, and with it the label;
-        // cccc's later one lost the race to aaaa and goes with it.
-        let (delete, stays) = to_free(&live, Some("aaaa"), false);
-        assert_eq!(delete, vec![2, 3]);
-        assert_eq!(stays.unwrap().factory, "bbbb");
-        // With no earlier claim, nothing stays and the label comes off too.
-        let (delete, stays) = to_free(&live[1..], Some("aaaa"), false);
-        assert_eq!((delete, stays), (vec![2, 3], None));
-        // A factory with no live claim of its own deletes nothing; the race's winner holds.
-        let (delete, stays) = to_free(&live, Some("dddd"), false);
-        assert!(delete.is_empty());
-        assert_eq!(stays.unwrap().factory, "bbbb");
-        // Two claims ahead of this factory's (cccc lost to bbbb, its comment left behind): the
-        // earlier one holds the item.
-        let raced = [comment("bbbb", 1), comment("cccc", 2), comment("aaaa", 3)];
-        let (delete, stays) = to_free(&raced, Some("aaaa"), false);
-        assert_eq!(delete, vec![3]);
-        assert_eq!(stays.unwrap().factory, "bbbb");
-        // An escalated item's claim stays with no stale time, as a sync records it.
-        let (_, stays) = to_free(&raced, Some("aaaa"), true);
-        assert_eq!(stays.unwrap().stale_after, None);
-    }
-
-    #[test]
-    fn a_race_is_won_only_by_a_live_own_comment_that_comes_first() {
-        let comment = |factory: &str, id: u64| {
-            let url = format!("https://github.com/a/b/issues/5#issuecomment-{id}");
-            parse_claim_comment(&claim_text(factory, 1_785_000_000), &url).unwrap()
-        };
-        let now = 1_785_000_001;
-        let mine = [comment("aaaa", 2)];
-        assert_eq!(race_result(&mine, "aaaa", Some(2), now), Race::Won);
-        // Without the comment's id (gh printed no URL) it is found by factory.
-        assert_eq!(race_result(&mine, "aaaa", None, now), Race::Won);
-        let lost = [comment("bbbb", 1), comment("aaaa", 2)];
-        match race_result(&lost, "aaaa", Some(2), now) {
-            Race::LostTo(c) => assert_eq!(c.factory, "bbbb"),
-            other => panic!("{other:?}"),
-        }
-        // A factory giving the item back deleted this one's comment as a later claim: no win.
-        assert_eq!(race_result(&[], "aaaa", Some(2), now), Race::Gone);
-        assert_eq!(
-            race_result(&[comment("aaaa", 1)], "aaaa", Some(2), now),
-            Race::Gone
-        );
-        // This factory's own comment, gone stale, wins nothing.
-        assert_eq!(
-            race_result(&mine, "aaaa", Some(2), now + CLAIM_SECS),
-            Race::Gone
-        );
-    }
-
-    #[test]
-    fn taking_back_a_claim_keeps_only_an_earlier_factories_label() {
-        let comment = |factory: &str, id: u64| {
-            let url = format!("https://github.com/a/b/issues/5#issuecomment-{id}");
-            parse_claim_comment(&claim_text(factory, 1_785_000_000), &url).unwrap()
-        };
-        let now = 1_785_000_001;
-        let earlier = [comment("bbbb", 1), comment("aaaa", 2)];
-        assert!(label_is_another_factories(&earlier, "aaaa", Some(2), now));
-        // A later claim lost the race to this factory's comment.
-        let later = [comment("aaaa", 2), comment("cccc", 3)];
-        assert!(!label_is_another_factories(&later, "aaaa", Some(2), now));
-        // With no comment of its own to order against, any other live claim keeps the label.
-        assert!(label_is_another_factories(&later, "aaaa", None, now));
-        // A stale claim holds nothing.
-        assert!(!label_is_another_factories(
-            &earlier,
-            "aaaa",
-            Some(2),
-            now + CLAIM_SECS
-        ));
-        assert!(!label_is_another_factories(
-            &[comment("aaaa", 2)],
-            "aaaa",
-            None,
-            now
-        ));
     }
 
     #[test]

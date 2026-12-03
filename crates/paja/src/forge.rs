@@ -23,8 +23,11 @@ pub trait Forge {
     fn repo_name(&self) -> Result<String>;
     /// The open issues that carry `label`, oldest first, at most `limit` of them.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;
-    /// Issue `number`'s labels and comments, oldest comment first.
+    /// Issue `number`'s labels and comments, oldest comment first, each with its author.
     fn thread(&self, number: u64) -> Result<Thread>;
+    /// Whether the account `login` can write to the repository: None when the answer can't be
+    /// read, which every caller takes as no, except for a factory's own claim.
+    fn can_write(&self, login: &str) -> Option<bool>;
     /// Issue `number` as its author wrote it.
     fn issue(&self, number: u64) -> Result<Outside>;
     /// Whether issue or pull request `number` is open.
@@ -120,6 +123,22 @@ pub struct Comment {
     /// Where the comment is on the web; its id is the end of it.
     #[serde(default)]
     pub url: String,
+    /// Who wrote it; None for a deleted account.
+    #[serde(default)]
+    pub author: Option<Author>,
+    /// Whether the account asking the forge wrote it.
+    #[serde(default, rename = "viewerDidAuthor")]
+    pub by_viewer: bool,
+}
+
+impl Comment {
+    /// Its author's login, None when the forge names none.
+    pub fn author_login(&self) -> Option<&str> {
+        self.author
+            .as_ref()
+            .map(|a| a.login.as_str())
+            .filter(|login| !login.is_empty())
+    }
 }
 
 /// The id of the comment at `url` (`…#issuecomment-<id>`), or None when the URL names none.
@@ -260,6 +279,20 @@ pub fn no_merge_method(repo: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_says_who_wrote_it_and_whether_that_is_the_one_asking() {
+        let thread: Thread = serde_json::from_str(
+            r#"{"comments": [{"author": {"login": "jane"}, "viewerDidAuthor": true}, {}]}"#,
+        )
+        .unwrap();
+        let read: Vec<_> = thread
+            .comments
+            .iter()
+            .map(|c| (c.author_login(), c.by_viewer))
+            .collect();
+        assert_eq!(read, [(Some("jane"), true), (None, false)]);
+    }
 
     #[test]
     fn a_comment_id_is_the_end_of_its_url() {

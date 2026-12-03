@@ -42,7 +42,7 @@ the real repository, to the smoke tests.
 - `crates/paja/src/home.rs`: the state directory (`$PAJA_HOME`, default `~/.paja`) and its lock.
 - `crates/paja/src/ahjo.rs`: environments, i.e. git worktrees with their own port blocks.
 - `crates/paja/src/jono.rs`: the work queue, imported from GitHub issues with the work label (`paja` here; `gh`,
-  or `$PAJA_GH`).
+  or `$PAJA_GH`). `jono/claims.rs` is the claim comments: their wording, whose count, and who wins a claim race.
 - `crates/paja/src/forge.rs` and `forge/`: the `Forge` trait Jono and landing ask GitHub through, and `GhForge`, the only
   code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's and landing's tests use the in-memory forge
   in `forge/fake.rs`.

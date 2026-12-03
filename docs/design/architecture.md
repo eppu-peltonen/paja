@@ -154,9 +154,18 @@ home claims anything it records a random factory id (`factory.created`); the id 
 repository may be public. `paja run` claims an item by adding the label `<work label>-claimed` (`paja-claimed` for
 `paja`; created when the repository lacks it) and posting one comment, `Claimed by factory <id> at <UTC time>; stale
 after <time>`, six hours on. It then reads the issue again. Every reader of a race goes by one rule: the first live
-claim comment wins. If another factory's live claim comment is ahead of its own, that factory won, so the run deletes its
-own comment and tries the next item. If its own comment is gone (a factory giving the item back deleted it as a later
-claim) it lost too, and leaves the item, taking the label off unless another factory's live claim is on the issue. When
+claim comment wins. Only a claim whose author can write to the repository counts (GitHub's permission for the account
+is `admin`, `maintain` or `write`; an answer that can't be read is no, except that a factory renewing or freeing still
+counts a claim naming it that its own account wrote, and each reader asks once per login): anyone may
+comment on a public repository, and a claim by a reader or a deleted account is read as if it weren't there. A lookup
+that fails can therefore lead to duplicate work: another factory's live claim doesn't count for that read, so a second
+factory can win the race and build the item too. A sync
+lists the ones it read under `claims_ignored` (their URLs) in `paja work sync --json`. So a factory needs a user
+account's token: an app's installation token writes as `name[bot]`, which has no such permission, and a factory whose
+own claim doesn't count takes it back and fails the claim with an error that says so. If another factory's live claim
+comment is ahead of its own, that factory won, so the run deletes its own comment and tries the next item. If its own
+comment is gone (a factory giving the item back deleted it as a later claim) it lost too, and leaves the item, taking
+the label off unless another factory's live claim is on the issue. When
 it lost to another factory the label stays: it is shared, and it now marks the winner's claim (taking it off would make
 the item look free until the winner's next renewal). When `gh` can't write the claim the item is not taken, and the
 run's error says why. The run deletes its comment if posted, and takes the label off unless another factory's live claim

@@ -117,6 +117,21 @@ In PowerShell: `$env:GH_TOKEN = "<the token>"`. Your other terminals keep your o
 and `paja run --check`. Paja needs the token to merge pull requests, so the repository's settings must let it; if you
 protect the default branch, a token cannot get around that. Don't write the token in a file in the repository.
 
+The token must be a user account's, with write access to the repository: a factory's claims count only then (see
+[Whose claims count](#whose-claims-count)), so a GitHub App's installation token can't claim work.
+
+## Whose claims count
+
+Factories that share a queue claim an item with a `Claimed by` comment on its issue. On a public repository anyone can
+comment, so a claim counts only when its author can write to the repository (admin, maintain or write permission, as
+GitHub answers it for the token in use); any other claim comment holds nothing, and `paja work sync --json` lists the
+ones it read under `claims_ignored`, so you can see when someone posts them. Paja doesn't delete or hide them: do that
+on GitHub, and block the account if it keeps on.
+
+A permission lookup that fails, for a brief GitHub API error say, counts as a no, so it can lead to duplicate work:
+another factory's live claim doesn't count for that read, and a factory racing for the item then can win it and build it
+too. A factory renewing or freeing its own claim still counts the claim its own account wrote.
+
 ## Protect the default branch and the release tags
 
 Everything Paja trusts comes from the default branch: the checks Vasara runs, the programs agents may run and the list
