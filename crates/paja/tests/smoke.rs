@@ -8642,11 +8642,16 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
         ".paja/models",
         "# roles\nbuild opus\nreview sonnet medium\nmax-turns build 80\nwindow 50\nfallback sonnet\n",
     );
-    f.on_main(".paja/queue", "# queue\nfollow-ups = off\nsurvey = off\n");
+    f.on_main(
+        ".paja/queue",
+        "# queue\nfollow-ups = off\nsurvey = off\nauthors = anyone\n",
+    );
     let vars = [("PAJA_GH", f.gh.as_path())];
     let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
     assert!(ok, "{kaava}");
-    // `survey = off` is shown with the queue's other rule.
+    // Whose labelled issues are work, as main's `.paja/queue` says.
+    assert_eq!(kaava["authors"], "anyone", "{kaava}");
+    // `survey = off` is shown with the queue's other rules.
     let queue = kaava["files"]
         .as_array()
         .unwrap()
@@ -8655,7 +8660,7 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
         .unwrap();
     assert_eq!(
         (queue["present"].clone(), queue["entries"].clone()),
-        (Value::Bool(true), 2.into()),
+        (Value::Bool(true), 3.into()),
         "{kaava}"
     );
     let head = git_out(&f.repo, &["rev-parse", "origin/main"]);
@@ -8704,6 +8709,7 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
         .unwrap();
     let shown = String::from_utf8_lossy(&shown.stdout);
     assert!(shown.contains("notify (default)"), "{shown}");
+    assert!(shown.contains("queue: authors = anyone"), "{shown}");
     assert!(
         shown.contains("roles: build opus, review sonnet"),
         "{shown}"
@@ -8738,6 +8744,17 @@ fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_f
     let vars = [("PAJA_GH", gh.as_path())];
     let (ok, kaava) = paja_with(&home, &repo, &["kaava"], &vars);
     assert!(ok, "{kaava}");
+    // Without a `.paja/queue` on a default branch, only writers' issues are work.
+    assert_eq!(kaava["authors"], "writers", "{kaava}");
+    let shown = paja_command()
+        .args(["kaava"])
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_GH", &gh)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(shown.contains("queue: authors = writers"), "{shown}");
     assert_eq!(
         (kaava["commit"].clone(), kaava["branch"].clone()),
         (Value::Null, Value::Null),
