@@ -32,6 +32,10 @@ jobs:
     timeout-minutes: 45
     env:
       PARTITION: slice:${{ matrix.slice }}/${{ matrix.of }}
+      # Each failure's output again at the end, after the summary, and no line per passing
+      # test: Mestari reads only the end of a failed job's log.
+      NEXTEST_STATUS_LEVEL: fail
+      NEXTEST_FAILURE_OUTPUT: immediate-final
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,12 +51,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           # The slices build the same; one of them saves the cache for all.
-          shared-key: check
+          shared-key: check-${{ matrix.os }}
           save-if: ${{ matrix.slice == 1 }}
       - if: env.AFFECTED == 'true'
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest
+          tool: cargo-nextest@0.9.152
       # The `bwrap` sandbox's smoke tests run against the real one on Linux (they skip without
       # it). Ubuntu restricts the unprivileged user namespaces it needs unless allowed.
       - if: env.AFFECTED == 'true' && runner.os == 'Linux'

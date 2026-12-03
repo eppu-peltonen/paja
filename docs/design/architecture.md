@@ -1696,8 +1696,8 @@ on Linux): plain `cargo build` and `cargo test` cover the core, and CI's `desk` 
 
 CI (`.github/workflows/ci.yml`) splits the core's tests across runners with `cargo nextest run --partition`, four
 on Windows and two on Linux, and checks on a pull request only what its files can affect: the first step of every
-job, `.github/ci/affected.sh`, reads the files the pull request's merge commit changes. Markdown outside `crates/`,
-`plugin/` and `desk/` runs neither the core's checks nor Desk's, files under `desk/` run only Desk's, and any other
+job, `.github/ci/affected.sh`, reads the files the pull request's merge commit changes, a moved file by both its
+paths. Markdown and `LICENSE` outside `crates/`, `plugin/` and `desk/` run neither the core's checks nor Desk's, files under `desk/` run only Desk's, and any other
 file runs both. A job whose files didn't change still starts and passes without building, never skipped as a whole,
 since Mestari's CI wait reads a pull request's checks as GitHub creates them, and a job that only started after
 another finished would let the wait end early. Every push to `main` runs everything.

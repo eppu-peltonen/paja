@@ -5,9 +5,10 @@
 #
 # Only a pull request skips anything: every push to main checks everything. A pull request's
 # checkout is the merge commit GitHub made, whose first parent is the base it merges into, so
-# the files it changes are the diff between the two. Markdown outside the code's own trees
-# changes neither the core nor Desk, files under desk/ only Desk, and anything else both (Desk
-# builds on the core). When the diff can't be read, everything runs.
+# the files it changes are the diff between the two, a moved file by both its paths. Markdown
+# outside the code's own trees changes neither the core nor Desk, files under desk/ only Desk,
+# and anything else both (Desk builds on the core). When the diff can't be read, everything
+# runs.
 set -euo pipefail
 
 want=${1:?usage: affected.sh core|desk}
@@ -32,7 +33,7 @@ if ! git rev-parse -q --verify HEAD^2 >/dev/null; then
   decide true "HEAD is not the pull request's merge commit, so everything runs"
   exit 0
 fi
-if ! files=$(git diff --name-only HEAD^1 HEAD) || [ -z "$files" ]; then
+if ! files=$(git diff --no-renames --name-only HEAD^1 HEAD) || [ -z "$files" ]; then
   decide true "the pull request's changed files couldn't be read, so everything runs"
   exit 0
 fi

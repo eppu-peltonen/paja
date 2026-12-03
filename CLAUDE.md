@@ -7,7 +7,8 @@ the matching file in `docs/design/` in the same pull request.
 
 ## Commands
 
-Run all three before saying a change is done; CI runs the same ones.
+Run all three before saying a change is done; CI runs the same checks, with the tests split across runners by `cargo
+nextest`.
 
 ```sh
 cargo fmt --all --check
