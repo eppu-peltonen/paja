@@ -22,6 +22,8 @@ pub(crate) struct FakeIssue {
     pub(crate) body: String,
     pub(crate) open: bool,
     pub(crate) labels: BTreeSet<String>,
+    /// Who opened it: [`LOGIN`] unless a test names another; None for a deleted account.
+    pub(crate) author: Option<String>,
 }
 
 /// A pull request: the branch it merges, its description, and how it ended.
@@ -87,8 +89,21 @@ impl FakeForge {
                 body: body.into(),
                 open: true,
                 labels: labels.iter().map(|l| l.to_string()).collect(),
+                author: Some(LOGIN.into()),
             },
         );
+    }
+
+    /// Issue `number`, opened by `author` instead.
+    pub(crate) fn put_by(&self, number: u64, body: &str, labels: &[&str], author: Option<&str>) {
+        self.put(number, body, labels);
+        self.with_issue(number, |i| i.author = author.map(str::to_string))
+            .unwrap();
+    }
+
+    /// Replace issue `number`'s text, as its author editing it.
+    pub(crate) fn edit(&self, number: u64, body: &str) {
+        self.with_issue(number, |i| i.body = body.into()).unwrap();
     }
 
     pub(crate) fn close(&self, number: u64) {
@@ -214,6 +229,7 @@ impl Forge for FakeForge {
                     .iter()
                     .map(|name| Label { name: name.clone() })
                     .collect(),
+                author: i.author.clone().map(|login| Author { login }),
             })
             .collect())
     }
@@ -246,7 +262,18 @@ impl Forge for FakeForge {
 
     fn issue(&self, number: u64) -> Result<Outside> {
         self.check("issue")?;
-        bail!("the fake forge doesn't draft specs (#{number})")
+        let issue = self.with_issue(number, |i| i.clone())?;
+        Ok(Outside {
+            number,
+            title: issue.title,
+            body: issue.body,
+            // A deleted account is `ghost` on GitHub.
+            author: Author {
+                login: issue.author.unwrap_or_else(|| "ghost".into()),
+            },
+            url: url(number),
+            state: if issue.open { "OPEN" } else { "CLOSED" }.into(),
+        })
     }
 
     fn state(&self, number: u64) -> Result<IssueState> {

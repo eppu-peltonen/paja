@@ -930,19 +930,9 @@ fn run(cli: &Cli) -> Result<()> {
         }
         Command::Work { command } => match command {
             WorkCommand::Sync { repo } => {
-                let report = jono::sync(&home, repo)?;
+                let report = paja::mestari::sync(&home, repo)?;
                 emit(cli, serde_json::to_value(&report)?, || {
-                    let mut text = format!(
-                        "imported {:?}, changed {:?}, closed {:?}, reopened {:?}",
-                        report.imported, report.changed, report.closed, report.reopened
-                    );
-                    if !report.freed.is_empty() {
-                        text.push_str(&format!("\nfreed {}", report.freed.join(", ")));
-                    }
-                    for kept in &report.kept {
-                        text.push_str(&format!("\nkept {}: {}", kept.env, kept.why));
-                    }
-                    text
+                    paja::describe::sync(&report)
                 });
             }
             WorkCommand::List { all, repo } => {

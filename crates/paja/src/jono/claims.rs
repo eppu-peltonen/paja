@@ -108,9 +108,14 @@ impl<'a> Writers<'a> {
     /// Whether `comment`'s author can write: None when the forge couldn't say. A comment with
     /// no author is a no.
     fn author_writes(&self, comment: &Comment) -> Option<bool> {
-        let Some(login) = comment.author_login() else {
-            return Some(false);
-        };
+        match comment.author_login() {
+            Some(login) => self.can_write(login),
+            None => Some(false),
+        }
+    }
+
+    /// Whether the account `login` can write: None when the forge couldn't say.
+    pub(super) fn can_write(&self, login: &str) -> Option<bool> {
         if let Some(known) = self.known.borrow().get(login) {
             return *known;
         }

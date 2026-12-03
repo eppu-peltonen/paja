@@ -137,6 +137,11 @@ struct Bench {
     landed: RefCell<Vec<String>>,
     /// How many landings in a row find CI late, before one lands.
     late: Cell<usize>,
+    /// How many times the issue was read again to see it is still the run's work.
+    still_asked: Cell<usize>,
+    /// After how many of those reads the issue is no longer the work the run started from;
+    /// never when None.
+    changes_after: Cell<Option<usize>>,
 }
 
 impl World for Bench {
@@ -147,6 +152,15 @@ impl World for Bench {
 
     fn renew_claim(&self, _home: &Home, _repo: &Path, _number: u64) -> Result<()> {
         self.claims_renewed.set(self.claims_renewed.get() + 1);
+        Ok(())
+    }
+
+    fn still_work(&self, _home: &Home, _repo: &Path, item: &WorkItem) -> Result<()> {
+        let asked = self.still_asked.get();
+        self.still_asked.set(asked + 1);
+        if self.changes_after.get().is_some_and(|after| asked >= after) {
+            anyhow::bail!("issue #{}'s title or text changed", item.number);
+        }
         Ok(())
     }
 
@@ -311,6 +325,8 @@ fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
     assert_eq!(checked.len(), 1);
     assert_eq!(checked[0]["commit"], "c2");
     assert_eq!(bench.claims_renewed.get(), 1);
+    // The issue was read again before the build, before the fix and before landing.
+    assert_eq!(bench.still_asked.get(), 3);
     // The fix resumed the builder's session with the failure; the reviewer read the whole
     // change; the commit the checks passed on is the one that landed.
     let asked = agent.agent.asked();
@@ -326,6 +342,48 @@ fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
         vcs.pushed(),
         [("c2".into(), "refs/heads/paja/acme-9".into())]
     );
+}
+
+#[test]
+fn an_issue_that_is_no_longer_the_runs_work_stops_it_before_the_builder() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(&vcs, Vec::new());
+    let bench = Bench::default();
+    bench.changes_after.set(Some(0));
+    let err = table.run(&agent, &vcs, &bench, false).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("#9's title or text changed"),
+        "{err:#}"
+    );
+    // No agent ran, and nothing was pushed or landed.
+    assert!(agent.agent.asked().is_empty());
+    assert!(vcs.pushed().is_empty());
+    assert!(bench.landed.borrow().is_empty());
+}
+
+#[test]
+fn an_issue_that_changes_while_the_change_is_reviewed_stops_it_before_landing() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Commit(&["src/config.rs"])),
+            ),
+            (lands("r-1"), None),
+        ],
+    );
+    let bench = Bench::default();
+    // The read before the build finds the issue as it was; the one before landing doesn't.
+    bench.changes_after.set(Some(1));
+    let err = table.run(&agent, &vcs, &bench, false).unwrap_err();
+    assert!(format!("{err:#}").contains("changed"), "{err:#}");
+    assert_eq!(bench.still_asked.get(), 2);
+    assert!(vcs.pushed().is_empty());
+    assert!(bench.landed.borrow().is_empty());
 }
 
 #[test]

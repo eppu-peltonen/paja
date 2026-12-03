@@ -42,6 +42,9 @@ pub struct Kaava {
     /// person's `session-limit` and `weekly-limit` settings, else the `window` lines of
     /// `.paja/models` on the default branch, else 90 and 95.
     pub limits: Limits,
+    /// Whose labelled issues are work (`authors` in `.paja/queue`): `writers`, the default, or
+    /// `anyone`. A file Paja can't read leaves the default; `paja run --check` reports it.
+    pub authors: crate::jono::Authors,
 }
 
 /// The shares of the usage windows after which no new build starts.
@@ -126,6 +129,7 @@ fn summary_with(
     let mut files = Vec::new();
     let mut roles = Vec::new();
     let mut models_text = None;
+    let mut authors = crate::jono::Authors::default();
     for path in FILES {
         let text = match &tip {
             Some((commit, branch)) => ahjo::show_at(ok.path(), commit, path)
@@ -137,6 +141,12 @@ fn summary_with(
             roles = text.as_deref().map(models_roles).unwrap_or_default();
             count = roles.len();
             models_text = text.clone();
+        }
+        if path == crate::jono::QUEUE_FILE {
+            let rules = text.as_deref().map(crate::jono::QueueRules::parse);
+            if let Some(Ok(rules)) = rules {
+                authors = rules.authors;
+            }
         }
         files.push(KaavaFile {
             path: path.to_string(),
@@ -174,6 +184,7 @@ fn summary_with(
         files,
         roles,
         limits,
+        authors,
     })
 }
 
@@ -258,6 +269,7 @@ pub fn describe(kaava: &Kaava) -> String {
             .collect();
         line.push_str(&format!("\n  roles: {}", roles.join(", ")));
     }
+    line.push_str(&format!("\n  queue: {}", kaava.authors.line()));
     line
 }
 

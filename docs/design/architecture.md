@@ -207,7 +207,10 @@ it before any sync saw it closed. If its events show a reopen since a minute bef
 the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
 again; otherwise it stays landed until a sync sees the issue close. `.paja/queue`'s other rule is `survey = off`
 (`weekly` is the default), which stops an idle `paja run --every` pass or pool from surveying the codebase once a week
-(see `paja survey` below). Each setting takes one line; a line Jono can't read is an error naming the line and the
+(see `paja survey` below). `authors = anyone` (`writers` is the default) takes labelled issues from every author;
+otherwise `sync` lists and imports only those whose author can write to the repository (`jono/trust.rs`, which asks
+`Forge::can_write`), reports the rest under `not_trusted`, and Posti sends one `not_trusted` notice per issue. Mestari
+asks `jono::still_work` before each build and before landing. Each setting takes one line; a line Jono can't read is an error naming the line and the
 fix. `QueueRules` (`jono/rules.rs`) owns the file.
 
 An issue declares what it needs first with a line in its body that starts with `Depends on` or `Blocked by`, followed by

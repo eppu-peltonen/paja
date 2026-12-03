@@ -120,6 +120,16 @@ protect the default branch, a token cannot get around that. Don't write the toke
 The token must be a user account's, with write access to the repository: a factory's claims count only then (see
 [Whose claims count](#whose-claims-count)), so a GitHub App's installation token can't claim work.
 
+## Whose issues are work
+
+An issue with the work label (or the follow-up label) is built only when its author can write to the repository. Its
+author can edit the text after you label it, so the label alone doesn't make an outside account's issue safe to build
+from. Paja skips such an issue, lists it under `not_trusted` in `paja work sync --json` and tells you once. If you want
+what it asks for, run `paja work draft --from <number>`: the issue's text is read as data, and only the spec you file
+becomes work. A run checks the author and the text again before it builds and before it lands. A permission lookup
+that fails counts as a no. For a private repository whose every reader you trust, `authors = anyone` in `.paja/queue`
+on the default branch turns the check off.
+
 ## Whose claims count
 
 Factories that share a queue claim an item with a `Claimed by` comment on its issue. On a public repository anyone can

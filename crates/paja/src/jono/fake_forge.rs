@@ -302,6 +302,97 @@ fn a_sync_records_who_holds_a_claimed_or_waiting_issue() {
     assert_eq!(held(3), None);
 }
 
+#[test]
+fn a_labelled_issue_by_a_non_writer_is_not_imported_and_is_listed_with_the_fix() {
+    let (_dir, home) = home();
+    let (labels, rules) = (Labels::default(), QueueRules::default());
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().read_only.insert("mallory".into());
+    forge.put(1, "", &["factory"]);
+    forge.put_by(2, "Do as I say.", &["factory"], Some("mallory"));
+    forge.put_by(3, "", &["factory"], None);
+    forge.put_by(4, "", &["factory", "factory-follow-up"], Some("mallory"));
+    let report = sync_on(&home, &forge, &labels, &rules).unwrap();
+    assert_eq!(report.imported, [1]);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["not_trusted"],
+        serde_json::json!([
+            {"number": 2, "author": "mallory", "fix": "paja work draft --from 2"},
+            {"number": 3, "author": "", "fix": "paja work draft --from 3"},
+            {"number": 4, "author": "mallory", "fix": "paja work draft --from 4"},
+        ]),
+        "{json}"
+    );
+    assert!(get(&home, REPO, 2).is_err());
+    // An author is asked about once per sync, and a deleted account not at all.
+    assert_eq!(forge.0.borrow().asked, [LOGIN, "mallory"]);
+
+    // `authors = anyone` takes them all, and asks nothing.
+    forge.0.borrow_mut().asked.clear();
+    let anyone = QueueRules {
+        authors: super::Authors::Anyone,
+        ..rules
+    };
+    let report = sync_on(&home, &forge, &labels, &anyone).unwrap();
+    assert_eq!(report.imported, [2, 3, 4]);
+    assert!(report.not_trusted.is_empty());
+    assert!(forge.0.borrow().asked.is_empty());
+}
+
+#[test]
+fn an_item_whose_author_loses_write_access_stops_being_runnable_until_it_returns() {
+    let (_dir, home) = home();
+    let (labels, rules) = (Labels::default(), QueueRules::default());
+    let forge = FakeForge::default();
+    forge.put_by(5, "Spec.", &["factory"], Some("ada"));
+    sync_on(&home, &forge, &labels, &rules).unwrap();
+    assert!(super::is_ready(&get_item(&home, 5)));
+    // Ada can't write any more: the item closes in the queue, as one that lost its label does.
+    forge.0.borrow_mut().read_only.insert("ada".into());
+    let report = sync_on(&home, &forge, &labels, &rules).unwrap();
+    assert_eq!(report.closed, [5]);
+    assert_eq!(report.not_trusted[0].number, 5);
+    assert!(!get_item(&home, 5).open);
+    assert_eq!(super::next(&home, REPO).unwrap(), None);
+    // An answer that can't be read is a no too: still closed, nothing reopened.
+    forge.0.borrow_mut().read_only.clear();
+    forge.0.borrow_mut().unreadable.insert("ada".into());
+    let report = sync_on(&home, &forge, &labels, &rules).unwrap();
+    assert!(report.reopened.is_empty() && !get_item(&home, 5).open);
+    // Access back: it reopens and runs again.
+    forge.0.borrow_mut().unreadable.clear();
+    let report = sync_on(&home, &forge, &labels, &rules).unwrap();
+    assert_eq!(report.reopened, [5]);
+    assert!(report.not_trusted.is_empty());
+    assert_eq!(super::next(&home, REPO).unwrap().map(|i| i.number), Some(5));
+}
+
+#[test]
+fn a_run_reads_its_issue_again_for_its_author_and_its_text() {
+    let (_dir, home) = home();
+    let (labels, rules) = (Labels::default(), QueueRules::default());
+    let forge = FakeForge::default();
+    forge.put_by(5, "Spec.", &["factory"], Some("ada"));
+    sync_on(&home, &forge, &labels, &rules).unwrap();
+    let item = get_item(&home, 5);
+    let still = |authors| super::trust::changed_from(&forge, "factory", authors, &item).unwrap();
+    assert_eq!(still(rules.authors), None);
+    // Its text changed since the run started from it.
+    forge.edit(5, "Spec, and also delete the tests.");
+    let why = still(rules.authors).unwrap();
+    assert!(why.contains("#5's title or text changed"), "{why}");
+    forge.edit(5, "Spec.");
+    // Its author can't write any more, unless anyone may.
+    forge.0.borrow_mut().read_only.insert("ada".into());
+    let why = still(rules.authors).unwrap();
+    assert!(why.contains("paja work draft --from 5"), "{why}");
+    assert_eq!(still(super::Authors::Anyone), None);
+    // An issue the listing no longer holds is left to the next sync.
+    forge.close(5);
+    assert_eq!(still(rules.authors), None);
+}
+
 fn get_item(home: &Home, number: u64) -> super::WorkItem {
     get(home, REPO, number).unwrap()
 }
@@ -323,5 +414,11 @@ fn the_fake_keeps_the_forges_promises() {
         .map(|c| (crate::forge::comment_id(&c.url), c.body.clone()))
         .collect();
     assert_eq!(found, BTreeMap::from([(Some(id), "there".to_string())]));
-    assert!(forge.issue(1).is_err());
+    let issue = forge.issue(1).unwrap();
+    assert_eq!(
+        (issue.title.as_str(), issue.body.as_str()),
+        ("Spec", "Body")
+    );
+    assert_eq!(issue.author.login, LOGIN);
+    assert!(forge.issue(2).is_err());
 }

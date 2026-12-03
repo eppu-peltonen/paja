@@ -116,13 +116,13 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Jono: import open GitHub issues with the repository's work label (.paja/labels on the default branch, factory when missing) into the work queue (uses gh). Removes the clean environment (worktree, not branch) of a parked item whose issue was closed, listed under freed; one it keeps is listed under kept with the reason."
+        description = "Jono: import open GitHub issues with the repository's work label (.paja/labels on the default branch, factory when missing) into the work queue (uses gh). Removes the clean environment (worktree, not branch) of a parked item whose issue was closed, listed under freed; one it keeps is listed under kept with the reason. A labelled issue whose author can't write to the repository isn't work (authors in .paja/queue): it is listed under not_trusted with the fix, and Posti tells the person once."
     )]
     async fn work_sync(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
             let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
-            Ok(serde_json::to_value(jono::sync(&home, &repo)?)?)
+            Ok(serde_json::to_value(crate::mestari::sync(&home, &repo)?)?)
         })
         .await
     }

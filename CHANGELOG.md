@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **A labelled issue is work only when its author can write to the repository.** If you label issues opened by outside
+  accounts today, Paja now skips them (and closes ones already queued) and tells you once per issue: run `paja work
+  draft --from <number>` and file the spec it drafts. `authors = anyone` in `.paja/queue` turns the check off, for a
+  private repository whose every reader is trusted.
 - **Unattended runs without a sandbox now need your say-so.** A run that asks nobody before it starts (`paja run
   --every`, `--workers`, `--yes`, `--stop-on-stdin`, one without a terminal, or one Paja Desk starts) no longer falls
   back to your machine silently when Docker Sandboxes (`sbx`) isn't installed or `PAJA_SBX=off`: it stops before

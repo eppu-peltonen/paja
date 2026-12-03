@@ -21,7 +21,8 @@ pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
 pub trait Forge {
     /// The repository's name, `owner/name`.
     fn repo_name(&self) -> Result<String>;
-    /// The open issues that carry `label`, oldest first, at most `limit` of them.
+    /// The open issues that carry `label`, oldest first, at most `limit` of them, each with
+    /// its author.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;
     /// Issue `number`'s labels and comments, oldest comment first, each with its author.
     fn thread(&self, number: u64) -> Result<Thread>;
@@ -93,6 +94,21 @@ pub struct OpenIssue {
     pub url: String,
     #[serde(default)]
     pub labels: Vec<Label>,
+    /// Who opened it; None when the forge names nobody (a deleted account).
+    #[serde(default)]
+    pub author: Option<Author>,
+}
+
+impl OpenIssue {
+    /// Its author's login, None when the forge names none.
+    pub fn author_login(&self) -> Option<&str> {
+        login_of(self.author.as_ref())
+    }
+}
+
+/// The login of `author`, None for no author or an empty login.
+fn login_of(author: Option<&Author>) -> Option<&str> {
+    author.map(|a| a.login.as_str()).filter(|l| !l.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -134,10 +150,7 @@ pub struct Comment {
 impl Comment {
     /// Its author's login, None when the forge names none.
     pub fn author_login(&self) -> Option<&str> {
-        self.author
-            .as_ref()
-            .map(|a| a.login.as_str())
-            .filter(|login| !login.is_empty())
+        login_of(self.author.as_ref())
     }
 }
 
@@ -178,8 +191,8 @@ impl Outside {
     }
 }
 
-/// An issue's author.
-#[derive(Debug, Clone, Deserialize)]
+/// An issue's or a comment's author.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Author {
     pub login: String,
 }
