@@ -210,8 +210,8 @@ again; otherwise it stays landed until a sync sees the issue close. `.paja/queue
 (see `paja survey` below). `authors = anyone` (`writers` is the default) takes labelled issues from every author;
 otherwise `sync` lists and imports only those whose author can write to the repository (`jono/trust.rs`, which asks
 `Forge::can_write`), reports the rest under `not_trusted`, and Posti sends one `not_trusted` notice per issue. Mestari
-asks `jono::still_work` before each build and before landing. Each setting takes one line; a line Jono can't read is an error naming the line and the
-fix. `QueueRules` (`jono/rules.rs`) owns the file.
+asks `jono::still_work` before each build and before landing. Each setting takes one line; a line Jono can't read is an
+error naming the line and the fix. `QueueRules` (`jono/rules.rs`) owns the file.
 
 An issue declares what it needs first with a line in its body that starts with `Depends on` or `Blocked by`, followed by
 issue numbers (`Depends on #12, #14`), after optional quote, list or number markers. Lines in fenced code blocks don't

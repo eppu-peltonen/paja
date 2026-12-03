@@ -1,7 +1,7 @@
 //! What a round reaches besides its branch ([`Vcs`]) and its agents (the `Agent` trait):
 //! Vasara's checks, which run the branch's code where the step's agents run, and GitHub, where
-//! the item's claim is renewed, its issue is read again, and the change lands. [`Live`] is the real one; the round tests
-//! use one that starts nothing.
+//! the item's claim is renewed, its issue is read again, and the change lands. [`Live`] is the
+//! real one; the round tests use one that starts nothing.
 //!
 //! Used by: `mod`.
 
