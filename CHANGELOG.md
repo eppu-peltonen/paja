@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Begun work goes first.** Paja now takes an item a run already worked on (one your answer requeued, often with a
+  reviewed pull request waiting) before items no run has touched, so it lands before other changes move `main` under
+  it and its pull request gathers merge conflicts. Work items still go before follow-ups. `paja work list` shows the
+  same order.
 - **A labelled issue is work only when its author can write to the repository.** If you label issues opened by outside
   accounts today, Paja now skips them (and closes ones already queued) and tells you once per issue: run `paja work
   draft --from <number>` and file the spec it drafts. `authors = anyone` in `.paja/queue` turns the check off, for a

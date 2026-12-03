@@ -162,10 +162,10 @@ impl Priority {
     }
 }
 
-/// Jono's order: by repository, work items before follow-ups, then oldest first (the sort is
-/// stable and items arrive by number).
+/// Jono's order: by repository, work before follow-ups, begun before untouched (a run spent on
+/// it: it lands before main moves on), then oldest first (stable sort; items come by number).
 fn queue_order(items: &mut [WorkItem]) {
-    items.sort_by(|a, b| (&a.repo, a.priority).cmp(&(&b.repo, b.priority)));
+    items.sort_by_key(|i| (i.repo.clone(), i.priority, i.usage.is_none()));
 }
 
 mod claims;
@@ -1502,7 +1502,7 @@ fn run_candidates(events: &[Event], repo: &str) -> Result<(Vec<WorkItem>, Vec<Wo
         .filter(is_ready)
         .filter(|item| held_by_other(events, item, now).is_none())
         .collect();
-    ready.sort_by_key(|item| item.priority);
+    queue_order(&mut ready);
     Ok((left, ready))
 }
 
@@ -3528,6 +3528,37 @@ mod tests {
         assert_eq!(claim(&home).unwrap().unwrap().number, 2);
         assert!(claim(&home).unwrap().is_none());
         assert_eq!(get(&home, 1).unwrap().status, Status::Active);
+    }
+
+    #[test]
+    fn begun_items_go_before_untouched_ones_so_they_land_before_main_moves_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path()).unwrap();
+        let follow_up = Issue {
+            priority: Priority::FollowUp,
+            ..issue(4, "tidy")
+        };
+        apply(
+            &home,
+            &[issue(1, "a"), issue(2, "b"), issue(3, "c"), follow_up],
+        )
+        .unwrap();
+        // #3 and the follow-up #4 had runs: a build, a review and a pull request each.
+        let lock = home.lock().unwrap();
+        let step = json!({ "step": "build", "input_tokens": 1, "output_tokens": 1,
+            "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "cost_usd": 0.1,
+            "num_turns": 1, "duration_ms": 1, "session_id": "s" });
+        for number in [3, 4] {
+            let round = json!({ "number": number, "round": 1, "steps": [step.clone()] });
+            home.events().append(&lock, EV_ROUND, round).unwrap();
+        }
+        drop(lock);
+        let numbers = |items: Vec<WorkItem>| items.iter().map(|i| i.number).collect::<Vec<_>>();
+        // Work before follow-ups still; within each, begun before untouched, then oldest first.
+        assert_eq!(numbers(list(&home).unwrap()), [3, 1, 2, 4]);
+        assert_eq!(numbers(runnable(&home, R).unwrap()), [3, 1, 2, 4]);
+        assert_eq!(claim(&home).unwrap().unwrap().number, 3);
+        assert_eq!(claim(&home).unwrap().unwrap().number, 1);
     }
 
     #[test]
