@@ -322,7 +322,7 @@ table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-
   width: 20px;
   height: 20px;
   padding: 0;
-  line-height: 1;
+  line-height: var(--cds-body-compact-01-line-height);
   background: transparent;
   color: var(--cds-text-helper);
   border: 1px solid var(--cds-border-subtle-01);
