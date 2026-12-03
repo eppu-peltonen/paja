@@ -109,7 +109,7 @@ byId("error").addEventListener("click", () => {
 // `url`, the text is a link that opens in the browser.
 const NOTICES = 20;
 function notice(text, url) {
-  const close = el("button", { type: "button", className: "quiet" }, "Dismiss");
+  const close = el("button", { type: "button", className: "ghost" }, "Dismiss");
   let shown = el("span", {}, text);
   if (url) {
     const link = el("a", { href: url }, text);
@@ -316,10 +316,34 @@ function renderBar() {
 
   const entry = repoEntry();
   const runs = (entry && entry.runs) || {};
-  byId("start").hidden = !status || running || !!runs.desk || !!runs.terminal || !(entry && entry.checkout);
+  // A stop asked of a run that has ended is forgotten.
+  for (const r of data.repos) if (!r.runs?.desk) stopAsked.delete(r.repo);
   // Stop is there for any run Desk started, a single item's included.
-  byId("stop").hidden = ui.all || !runs.desk;
-  byId("stop-now").hidden = ui.all || !runs.desk;
+  const shown = V.barButtons({
+    all: ui.all,
+    state: status?.state ?? null,
+    checkout: !!(entry && entry.checkout),
+    desk: !!runs.desk,
+    terminal: runs.terminal ?? null,
+    stopping: stopAsked.has(ui.repo),
+  });
+  byId("start").hidden = !shown.start;
+  byId("stop").hidden = !shown.stop;
+  byId("stop-now").hidden = !shown.stopNow;
+}
+
+// The repositories whose Desk run was asked to stop after this step: their Stop after this step
+// is not offered again, only Stop now, until the run ends.
+const stopAsked = new Set();
+
+// Ask Desk's run of `repo` to stop: after this step, or now once the person confirmed what that
+// loses. The reply, or undefined when nothing was sent.
+async function stopRun(button, repo, now, call = V.busy) {
+  if (now && !(await askDanger(V.stopNowAsk(repo)))) return undefined;
+  const result = await call(button, "Stopping…", () =>
+    invoke("run_stop", { repo, now }).catch((err) => ({ error: String(err) })));
+  if (result && !result.error && !now) stopAsked.add(repo);
+  return result;
 }
 
 byId("repo-pick").addEventListener("change", () => {
@@ -334,7 +358,7 @@ byId("repo-pick").addEventListener("change", () => {
 byId("start").addEventListener("click", async () => {
   const workers = data.status?.target ?? 1;
   if (workers < 1) {
-    showError("The pool has 0 workers: add a worker with + add worker (or the + key), then Start.");
+    showError("The pool has 0 workers: add a worker with Add a worker (or the + key), then Start.");
     return;
   }
   const result = await V.busy(byId("start"), "Starting…", () =>
@@ -344,8 +368,7 @@ byId("start").addEventListener("click", async () => {
 
 for (const [id, now] of [["stop", false], ["stop-now", true]]) {
   byId(id).addEventListener("click", async () => {
-    const result = await V.busy(byId(id), "Stopping…", () =>
-      invoke("run_stop", { repo: ui.repo, now }).catch((err) => ({ error: String(err) })));
+    const result = await stopRun(byId(id), ui.repo, now);
     if (result !== undefined) settle(result);
   });
 }
@@ -449,7 +472,7 @@ function clock(since) {
 const WORKER_COLUMNS = ["item", "title", "part", "doing", "round", "review", "step", "active", "tokens", "cost", ""];
 
 function workerRow(card) {
-  const minus = busyKey(el("button", { type: "button", className: "minus", title: "Remove a worker" }, "−"), "workers-remove");
+  const minus = busyKey(el("button", { type: "button", className: "ghost icon minus", title: "Remove a worker", "aria-label": "Remove a worker" }, "−"), "workers-remove");
   minus.disabled = working.has("workers-add") || working.has("workers-remove");
   minus.addEventListener("click", (event) => {
     event.stopPropagation();
@@ -500,7 +523,7 @@ function renderWorkers() {
   const cards = V.workerCards(data.status);
   const busy = cards.filter((c) => c.kind === "busy");
   title.textContent = `workers[${busy.length}/${cards.length}] + merging[${busy.filter((c) => c.merging).length}]`;
-  const add = busyKey(el("button", { type: "button", className: "quiet add-worker", title: "Add a worker (+)" }, "+ add worker"), "workers-add");
+  const add = busyKey(el("button", { type: "button", className: "ghost add-worker", title: "Add a worker (+)" }, "Add a worker"), "workers-add");
   add.disabled = working.has("workers-add") || working.has("workers-remove");
   add.addEventListener("click", () => changeWorkers(1, add));
   // The core lets every busy worker finish and closes whichever frees first, so the note is the
@@ -850,7 +873,7 @@ function talkBox(item) {
       const reply = el("div", { className: "reply" }, [`Mestari: ${t.reply}`, t.cost ? el("span", { className: "muted" }, ` (${t.cost})`) : ""]);
       const row = [...said, reply];
       if (t.answer) {
-        const use = el("button", { type: "button", className: "answers" }, "Use this answer");
+        const use = el("button", { type: "button", className: "ghost answers" }, "Use this answer");
         use.dataset.key = key;
         use.disabled = answering.has(key);
         busyKey(use, `answer ${key} ${t.answer}`);
@@ -865,7 +888,7 @@ function talkBox(item) {
   // Kept as sent while Mestari replies, so the reply answers what the box shows.
   text.disabled = talking.has(key);
   text.addEventListener("input", () => talkDrafts.set(key, text.value));
-  const ask = el("button", { type: "button" }, talking.has(key) ? "Mestari is thinking…" : "Ask Mestari");
+  const ask = el("button", { type: "button", className: "secondary" }, talking.has(key) ? "Mestari is thinking…" : "Ask Mestari");
   ask.disabled = talking.has(key);
   ask.addEventListener("click", () => {
     if (!text.value.trim()) {
@@ -902,7 +925,7 @@ async function sendTalk(item, text) {
 
 // One option of a brief, with a Choose button that sends it as the answer.
 function optionRow(item, option, why) {
-  const choose = el("button", { type: "button", className: "answers" }, "Choose");
+  const choose = el("button", { type: "button", className: "ghost answers" }, "Choose");
   choose.dataset.key = `${item.repo}#${item.number}`;
   choose.disabled = answering.has(`${item.repo}#${item.number}`);
   busyKey(choose, `answer ${choose.dataset.key} ${option.text}`);
@@ -948,7 +971,7 @@ function answerForm(item) {
   const text = el("textarea", { rows: "5", placeholder: "Or write your own answer" });
   text.value = drafts.get(key) ?? "";
   text.addEventListener("input", () => drafts.set(key, text.value));
-  const send = el("button", { type: "button", className: "answers" }, "Send answer");
+  const send = el("button", { type: "button", className: "primary answers" }, "Send answer");
   send.dataset.key = key;
   send.disabled = answering.has(key);
   busyKey(send, `answer ${key} form`);
@@ -994,7 +1017,7 @@ function renderDetail(force) {
   const number = ui.card;
   const repo = ui.cardRepo ?? ui.repo;
   const item = data.items.find((i) => i.repo === repo && i.number === number);
-  const close = el("button", { type: "button", className: "quiet" }, "Close");
+  const close = el("button", { type: "button", className: "ghost" }, "Close");
   close.addEventListener("click", () => byId("card").close());
   const parts = [
     el("div", { className: "line" }, [close, tagLink(number, item?.url ?? `https://github.com/${repo}/issues/${number}`), el("strong", { className: "grow" }, item ? item.title : "")]),
@@ -1132,9 +1155,43 @@ byId("filing").addEventListener("cancel", (event) => {
   if (drafting) event.preventDefault();
 });
 
+// A danger action asks once: `ask` is `{ title, text, verb }`, the text naming what is lost and
+// `verb` the danger button's label, the action's own. True when the person confirmed; Cancel,
+// Escape or a click outside is false. Cancel has the focus, so Enter alone confirms nothing.
+function askDanger(ask) {
+  const dialog = byId("ask");
+  if (dialog.open) return Promise.resolve(false);
+  byId("ask-title").textContent = ask.title;
+  byId("ask-text").textContent = ask.text;
+  byId("ask-go").textContent = ask.verb;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "go"), { once: true });
+    dialog.showModal();
+    byId("ask-cancel").focus();
+  });
+}
+
+byId("ask-cancel").addEventListener("click", () => byId("ask").close());
+byId("ask-go").addEventListener("click", () => byId("ask").close("go"));
+
+// Enter activates a dialog's primary button, the one showing, unless the key is for a button,
+// link, list or text area that has the focus (a text area takes it as a new line). Escape is the
+// dialog's own: it closes it, as Cancel does.
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
+    if (event.target.closest?.("button, a, select, textarea")) return;
+    const primary = [...dialog.querySelectorAll("button.primary")].find((b) => b.getClientRects().length > 0);
+    if (!primary) return;
+    event.preventDefault();
+    if (!primary.disabled) primary.click();
+  });
+}
+
 // Escape (the dialog's own) or a click outside closes a dialog; the close prompt only closes on
 // Escape or its Cancel.
-for (const id of ["repos", "filing", "settings", "card"]) {
+for (const id of ["repos", "filing", "settings", "card", "ask"]) {
   const dialog = byId(id);
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
@@ -1272,10 +1329,12 @@ const repoNotes = new Map();
 function repoRow(repo) {
   const buttons = [];
   // Each button is drawn again by every refresh while the dialog is open; its key keeps a copy busy.
-  const act = (label, doing, call, quiet) => {
-    const button = busyKey(el("button", { type: "button", className: quiet ? "quiet" : "" }, label), `repo ${repo.repo} ${label}`);
+  // `run(button)` makes the call through `busyKeyed` and returns its reply, undefined when it
+  // made none.
+  const act = (label, kind, run) => {
+    const button = busyKey(el("button", { type: "button", className: kind }, label), `repo ${repo.repo} ${label}`);
     button.addEventListener("click", async () => {
-      const result = await busyKeyed(button, doing, () => call().catch((err) => ({ error: String(err) })));
+      const result = await run(button);
       if (result === undefined) return;
       if (result && result.error) repoNotes.set(repo.repo, `error: ${result.error}`);
       else if (result && result.checks) repoNotes.set(repo.repo, checkText(result));
@@ -1284,15 +1343,16 @@ function repoRow(repo) {
     });
     buttons.push(button);
   };
+  const calling = (doing, call) => (button) => busyKeyed(button, doing, () => call().catch((err) => ({ error: String(err) })));
   const runs = repo.runs || {};
   if (runs.desk) {
-    act("Stop after this step", "Stopping…", () => invoke("run_stop", { repo: repo.repo, now: false }));
-    act("Stop now", "Stopping…", () => invoke("run_stop", { repo: repo.repo, now: true }), true);
+    if (!stopAsked.has(repo.repo)) act("Stop after this step", "ghost", (button) => stopRun(button, repo.repo, false, busyKeyed));
+    act("Stop now", "danger", (button) => stopRun(button, repo.repo, true, busyKeyed));
   } else if (!runs.terminal && repo.checkout) {
-    act("Run one item", "Starting…", () => invoke("run_start", { repo: repo.repo, every: false }));
-    act("Keep running", "Starting…", () => invoke("run_start", { repo: repo.repo, every: true }));
+    act("Run one item", "ghost", calling("Starting…", () => invoke("run_start", { repo: repo.repo, every: false })));
+    act("Keep running", "ghost", calling("Starting…", () => invoke("run_start", { repo: repo.repo, every: true })));
   }
-  if (repo.checkout) act("Check", "Checking…", () => invoke("repo_check", { repo: repo.repo }), true);
+  if (repo.checkout) act("Check", "ghost", calling("Checking…", () => invoke("repo_check", { repo: repo.repo })));
   const children = [
     el("div", { className: "row" }, [el("strong", {}, repo.repo), el("span", { className: "muted" }, repo.checkout ?? "checkout unknown: add it below")]),
     ...(repo.checkout_error ? [el("div", { className: "muted" }, "not confirmed with gh: " + repo.checkout_error)] : []),
@@ -1530,6 +1590,10 @@ byId("close-stop").addEventListener("click", () => {
   });
 });
 byId("close-cancel").addEventListener("click", () => byId("closing").close());
+// Escape is Cancel, so it does nothing while Cancel can't be used: the runs are being stopped.
+byId("closing").addEventListener("cancel", (event) => {
+  if (byId("close-cancel").disabled) event.preventDefault();
+});
 
 // ---- Keyboard ---------------------------------------------------------------------------------
 

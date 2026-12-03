@@ -20,23 +20,23 @@
       </dl>
       <div id="bar-actions">
         <span id="state"><span id="state-dot" class="dot"></span><span id="state-word">stopped</span><span id="fig-up" class="num muted"></span></span>
-        <button id="start" type="button" hidden title="Keep running: work through the queue with the workers the pool keeps">Start</button>
-        <button id="stop" type="button" hidden>Stop after this step</button>
-        <button id="stop-now" type="button" class="quiet" hidden>Stop now</button>
-        <button id="new-work" type="button" class="quiet" title="New work (n)">New work</button>
+        <button id="new-work" type="button" class="ghost" title="New work (n)">New work</button>
+        <button id="stop-now" type="button" class="danger" hidden title="End the agent or check each run is in, partway through">Stop now</button>
+        <button id="stop" type="button" class="primary" hidden title="Let each run finish the step it is in, then stop">Stop after this step</button>
+        <button id="start" type="button" class="primary" hidden title="Keep running: work through the queue with the workers the pool keeps">Start</button>
       </div>
       <p id="error" class="error" hidden></p>
     </header>
     <nav id="views">
-      <button type="button" class="view-tab" data-view="board" title="Board (b)">Board</button>
-      <button type="button" class="view-tab" data-view="factory" title="Factory (f)">Factory</button>
-      <button type="button" class="view-tab" data-view="runs">Runs / history</button>
-      <button type="button" class="view-tab" data-view="events" title="Events (e)">Events</button>
-      <button id="show-repos" type="button" class="view-tab">Repositories</button>
-      <button id="show-settings" type="button" class="view-tab" title="Settings (s)">Settings</button>
+      <button type="button" class="ghost view-tab" data-view="board" title="Board (b)">Board</button>
+      <button type="button" class="ghost view-tab" data-view="factory" title="Factory (f)">Factory</button>
+      <button type="button" class="ghost view-tab" data-view="runs">Runs / history</button>
+      <button type="button" class="ghost view-tab" data-view="events" title="Events (e)">Events</button>
+      <button id="show-repos" type="button" class="ghost view-tab">Repositories</button>
+      <button id="show-settings" type="button" class="ghost view-tab" title="Settings (s)">Settings</button>
       <select id="repo-pick" title="Repository" hidden></select>
     </nav>
-    <p id="paused" class="notice" hidden><span id="paused-text"></span> <button id="check-usage" type="button" class="quiet" title="Ask Claude Code how much of the usage window is used now">Check usage now</button></p>
+    <p id="paused" class="notice" hidden><span id="paused-text"></span> <button id="check-usage" type="button" class="ghost" title="Ask Claude Code how much of the usage window is used now">Check usage now</button></p>
     <p id="versions" class="warning" hidden></p>
     <div id="screen">
       <main id="view-board" class="view">
@@ -95,11 +95,17 @@
     </dialog>
 
     <dialog id="closing">
+      <h2>Close Paja Desk</h2>
       <p>Paja Desk is running <strong id="closing-repos"></strong>. What should happen to those runs?</p>
-      <div class="actions">
-        <button id="close-leave" type="button">Leave them running and close</button>
-        <button id="close-stop" type="button">Stop them now and close</button>
-        <button id="close-cancel" type="button" class="quiet">Cancel</button>
+      <p>
+        Stopping them now ends the agent or check each run is in, partway through, with everything it started: that
+        step's unfinished work is cut off, and the next run picks the item up from that step. Left running, they go on
+        without Desk.
+      </p>
+      <div class="actions dialog-actions">
+        <button id="close-cancel" type="button" class="ghost" autofocus>Cancel</button>
+        <button id="close-leave" type="button" class="secondary">Leave them running and close</button>
+        <button id="close-stop" type="button" class="danger">Stop them now and close</button>
       </div>
       <p id="closing-status" class="muted" hidden>
         Each run ends the agent or check it is running and stops. One still going after 15 seconds is ended, with
@@ -114,9 +120,9 @@
         checks the repository first with <code>paja run --check</code> and won't start while a check fails.
       </p>
       <ul id="repo-list"></ul>
-      <div class="actions">
+      <div class="actions dialog-actions">
         <input id="repo-path" type="text" placeholder="Path to a repository's checkout folder" />
-        <button id="repo-add" type="button">Add</button>
+        <button id="repo-add" type="button" class="primary">Add</button>
       </div>
       <p id="repo-result" hidden></p>
     </dialog>
@@ -135,9 +141,9 @@
         <div id="settings-models"></div>
         <div class="settings-footer">
           <p id="settings-result" hidden></p>
-          <div class="actions">
-            <button id="settings-save" type="submit">Save</button>
-            <button id="settings-cancel" type="button" class="quiet">Close</button>
+          <div class="actions dialog-actions">
+            <button id="settings-cancel" type="button" class="ghost">Close</button>
+            <button id="settings-save" type="submit" class="primary">Save</button>
           </div>
         </div>
       </form>
@@ -154,22 +160,31 @@
         <label>Repository <select id="file-repo"></select></label>
         <label>Title <input id="file-title" type="text" /></label>
         <label>Body <textarea id="file-body" rows="10"></textarea></label>
-        <div class="actions">
-          <button id="file-draft" type="button">Write spec</button>
-          <button id="file-review" type="button">Review</button>
-          <button id="file-cancel" type="button" class="quiet">Cancel</button>
+        <div class="actions dialog-actions">
+          <button id="file-cancel" type="button" class="ghost">Cancel</button>
+          <button id="file-draft" type="button" class="secondary">Write spec</button>
+          <button id="file-review" type="button" class="secondary">Review</button>
         </div>
       </div>
       <div id="file-confirm" hidden>
         <p>File this issue in <strong id="confirm-repo"></strong>?</p>
         <h3 id="confirm-title"></h3>
         <pre id="confirm-body"></pre>
-        <div class="actions">
-          <button id="file-send" type="button">File issue</button>
-          <button id="file-back" type="button" class="quiet">Edit</button>
+        <div class="actions dialog-actions">
+          <button id="file-back" type="button" class="secondary">Edit</button>
+          <button id="file-send" type="button" class="primary">File issue</button>
         </div>
       </div>
       <p id="file-result" hidden></p>
+    </dialog>
+
+    <dialog id="ask">
+      <h2 id="ask-title"></h2>
+      <p id="ask-text"></p>
+      <div class="actions dialog-actions">
+        <button id="ask-cancel" type="button" class="ghost">Cancel</button>
+        <button id="ask-go" type="button" class="danger"></button>
+      </div>
     </dialog>
     <script src="view.js"></script>
     <script src="desk.js"></script>

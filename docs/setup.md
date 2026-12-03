@@ -439,7 +439,7 @@ their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI 
 and what landed in the last 24 hours, with a Kaava line under them naming the commit, rules and models every agent works
 from. Each worker is a row in the **workers** box with its item, the part holding it and what it is doing, round, reviewers'
 verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click a row for the
-item's card. **+ add worker** adds a worker and each row's **−** removes one (as `paja pool workers <N>` does: a running pool
+item's card. **Add a worker** adds a worker and each row's **−** removes one (as `paja pool workers <N>` does: a running pool
 reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready items, then those waiting
 and why, including items set `waiting` with what they wait for (they never show under needs you). **Runs / history**
 shows what left a worker, and how, and what landed; **Events** shows the latest events. You can file new work with **New
@@ -456,7 +456,8 @@ syncs its issues there, as `paja work sync` does, and remembers the folder). For
   (the minutes are **Check for work every** in **Settings**).
   It is the installed `paja`, so the run is exactly the CLI's, with its own lock and hook. Its output shows under the
   repository and is kept in `desk/<owner>@<name>.log` in Paja's home.
-- **Stop after this step** and **Stop now** do what the first and second Ctrl-C do in a terminal.
+- **Stop after this step** and **Stop now** do what the first and second Ctrl-C do in a terminal. Stop now asks once
+  first, saying what it cuts off.
 - A run started in a terminal shows as running too, and Desk won't start a second one in the same repository; stop it
   where it was started.
 - **Start** in the top bar starts `paja run --every 5 --workers <N>` with the pool's worker count (and the same minutes).

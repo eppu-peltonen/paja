@@ -1558,9 +1558,11 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
 - **Top bar.** One line of counts, from `pool_board`: `Needs you:` (amber while above 0; a click opens the first such
   card), `Running:`, `Ready:`, `Done:` (every landed item), `Workers up:` (the workers a running pool keeps, of all it
   has, `3/4`), and what the repository spent `Today:` and `Yesterday:`. Then the pool's dot, `running` or `stopped`
-  and how long it has been up, and the actions: `Start` (keep running, with the workers the pool keeps; or `Stop after
-  this step` and `Stop now` while Desk's own pool runs) and `New work`, which wrap under the counts when the window is
-  narrow. Dialogs close on Escape or a click outside. An error from the core shows as one line under the bar with the
+  and how long it has been up, and the actions: `New work`, then `Start` (keep running, with the workers the pool
+  keeps; or `Stop now` and `Stop after this step` while Desk's own pool runs, only `Stop now` once a stop after this
+  step was asked; `Stop now` asks once, naming what it cuts off), which wrap under the counts when the window is
+  narrow. Which buttons show is `view.js`'s `barButtons`; their kinds and order are in [`desk.md`](./desk.md).
+  Dialogs close on Escape or a click outside. An error from the core shows as one line under the bar with the
   text the CLI prints, laid over the top of the regions so it doesn't push them down.
 - **Board**: five columns, `backlog`, `ready`, `needs you` (framed amber while it holds any), `running` and `done`,
   each with its count in its border, holding the board's cards. A card shows the item's tag (linking to its issue) and
@@ -1608,7 +1610,7 @@ boxes), **Runs / history** and **Events**; **Repositories** and **Settings** ope
   while in review, one mark each), step and active (clocks for the step and the worker), tokens and cost (with a `+`
   while a running agent's cost isn't known yet), and a `−` that removes a worker. The worker holding the turn to land and
   those waiting for it say `merging`. An idle worker, and every worker while the pool is stopped, says `idle`. Under the
-  rows `+ add worker` adds one; both call `pool_workers` with one more or less (a running pool reads it on its next tick,
+  rows `Add a worker` adds one; both call `pool_workers` with one more or less (a running pool reads it on its next tick,
   a stopped one starts with it); busy workers beyond the count finish their item first, and the box says the pool is
   shrinking by that many (the core closes whichever worker frees first, so no row is named). The core's refusal (0 to 32
   workers) shows under the bar. Clicking a row opens the item's card detail.
