@@ -5,6 +5,8 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.5.0
+
 - **Begun work goes first.** Paja now takes an item a run already worked on (one your answer requeued, often with a
   reviewed pull request waiting) before items no run has touched, so it lands before other changes move `main` under
   it and its pull request gathers merge conflicts. Work items still go before follow-ups. `paja work list` shows the
@@ -40,6 +42,55 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   before any agent runs.
 - `CONTRIBUTING.md` and issue forms for ideas, specs and harness improvements: Paja takes outside contributions as
   these rather than code, and an outside issue never becomes work until the maintainer files the spec.
+
+- **Changes to the safety boundary wait for you.** `.paja/boundary` on the default branch lists the files that set what
+  an agent may do. An approved change that touches one is pushed, its pull request opened and CI waited for, and then
+  Paja asks you (reason `boundary`, never the arbiter) instead of merging. `paja work answer <n> approve` lands the
+  held commit on the next run without building or reviewing it again; any other answer sends it back to the builder.
+  `paja run --check` fails a boundary entry that `.paja/high-risk` doesn't cover, and `paja kaava` shows the list.
+- **Only accounts that can write to the repository can claim work.** A claim comment by anyone else, or by a deleted
+  account, is ignored, so on a public repository nobody outside can block items with fake claims.
+- **The hook protects your project's own check configuration.** `.paja/protected` on the default branch names the
+  files that configure the checks (one per line); agents can never write them, beside the built-in `.git`, `.github`,
+  `.claude` and `.gitattributes`. `paja init` writes it, `paja run --check` warns about names `.paja/high-risk`
+  doesn't cover, and `paja kaava` shows it.
+- **Fewer questions about CI and merge conflicts.** Paja now waits up to 30 minutes (or `.paja/ci`'s shorter `wait`)
+  for a pull request's CI checks to appear, and looks meanwhile whether `main` moved on in a way the change conflicts
+  with. CI that is late or still going at the turn to land waits again, up to three times, before Paja asks you, with
+  "wait and land" recommended. A merge conflict with the default branch adds a round (up to three) instead of using
+  up one of the five. The arbiter may now answer when a change only adds paths to `.paja/high-risk`.
+- **Design rules.** Paja now holds code to a shape, not only to its tests:
+  - Vasara checks `.paja/structure` on the default branch: `file-lines <most lines> <glob>...` budgets and
+    `forbid <glob> [!<glob>...] <regex> -- <fix>` rules (with `skip-from <regex>`), judged as a ratchet, so only a
+    change that makes things worse fails. `paja structure` runs the check on a checkout.
+  - Reviewers block a change that breaks a design rule from `CLAUDE.md` (or a short built-in floor), naming the rule,
+    the place and the fix. The builder decides where a change belongs before writing it, and drafted specs gain a
+    `## Design` section.
+  - `paja init` writes `.paja/structure` for the stacks it finds: loose file budgets and a rule against each
+    lint-suppression comment.
+  - `paja survey` (MCP `survey`, new `survey` role) reads the whole default branch and drafts at most three refactor
+    specs for you to file; nothing is filed for you. An idle loop or pool runs it once a week when ten changes have
+    landed since the last one; `survey = off` in `.paja/queue` turns that off.
+- **Reviews hand the fixer a fix plan**, one numbered step per finding (what, where, the fix and how to check it), so
+  fix rounds settle the findings more reliably.
+- **Every item's run record is public by default.** `paja work record <n>` (MCP `work_record`) rebuilds how an item
+  was built from the event log: spec, plan, rounds, checks, reviews, spend, escalations and landing. Mestari posts it,
+  redacted, as one comment on the item's pull request (or its issue before there is one) and keeps it up to date.
+  `.paja/open` sets how much of each agent session is published: `sessions = summary` (the default: each step's own
+  account in the record), `full` (also a redacted transcript per step on the `paja-records` branch) or `off`;
+  `record = off` stops the comment.
+- **`paja run --check` warns** when the default branch or the release (`v*`) tags aren't protected on GitHub.
+- **On Linux without Docker, Vasara's checks run in a `bwrap` sandbox** when `bwrap` is installed.
+- **Pool:** items run side by side unless their plans name the same files (two high-risk items no longer hold each
+  other back), and a running worker holds every file its change has touched so far. A paused pool checks the usage
+  window again and goes on after an early reset. A running agent's tokens and cost show live in the workers and Spend.
+- **Paja Desk:** a board view (`paja pool board`, MCP `pool_board`) with each item as a card in the column of its
+  state (backlog, ready, needs you, running, done), its stages and spend, and a top bar, navigation and side panel.
+  Buttons show they were pressed and stay busy while they work. **New work** closes after filing and says what was
+  filed. Settings keeps Save and Close in view and closes after a save. The factory box is capped, and you can drag the
+  borders between the factory, workers and next boxes (double-click to reset).
+- Inside, Paja's core is reshaped along its own design rules (typed events, a `Forge`, `Sandbox`, `Agent` and `Vcs`
+  interface, a side-effect-free round loop) with no change in behaviour beyond the notes above.
 
 ## 0.4.1
 
