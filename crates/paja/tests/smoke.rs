@@ -12053,11 +12053,10 @@ fn a_claim_by_an_account_that_cannot_write_does_not_hold_the_item() {
     let (ok, report) = f.run();
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "landed", "{report}");
+    // Only the path's end: on Windows the shell that runs the fake strips the braces from
+    // `gh`'s `{owner}/{repo}` placeholders before the fake logs them.
     let log = f.gh_log();
-    assert!(
-        log.contains("api repos/{owner}/{repo}/collaborators/other-bot/permission"),
-        "{log}"
-    );
+    assert!(log.contains("/collaborators/other-bot/permission"), "{log}");
 }
 
 #[test]
