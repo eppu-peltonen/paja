@@ -194,7 +194,8 @@ An issue with both labels is a work item. `paja work list`, `work next`, `work c
 the queue by priority, then begun before untouched, then age, so every ready work item goes before any follow-up, and a
 work item that becomes ready wins at the next pick. An item is begun once a run recorded a step for it (it has spend):
 an item an answer requeued, often with a reviewed pull request waiting, goes ahead of items no run has touched, so it
-lands before other changes move main under it and its pull request gathers conflicts. A follow-up passes through the same loop, risk tier and `Depends on` rules as any item.
+lands before other changes move main under it and its pull request gathers conflicts. A follow-up passes through the same
+loop, risk tier and `Depends on` rules as any item.
 `.paja/queue`, read from the default branch like `.paja/labels`, turns this off with `follow-ups = off` (`on` is the
 default); a sync with it off doesn't list the follow-up label, so the follow-ups already imported close like any item
 whose label went away. The sync asks GitHub whether each such issue is still open; the `work.closed` events of those
