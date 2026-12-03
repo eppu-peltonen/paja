@@ -125,6 +125,37 @@ fn two_factories_that_can_write_settle_on_the_earlier_claim() {
 }
 
 #[test]
+fn another_factorys_claim_whose_author_cannot_be_looked_up_does_not_win_a_race() {
+    let (_dir, home) = home();
+    let labels = Labels::default();
+    let forge = FakeForge::default();
+    forge.put(5, "", &["factory", &labels.claimed()]);
+    let other = forge.comment_by(5, &live_claim("bbbb"), Some("other-account"));
+    // Only the other author's lookup fails; this factory's own is answered.
+    forge
+        .0
+        .borrow_mut()
+        .unreadable
+        .insert("other-account".into());
+    // A sync lists the claim as ignored, and the claimed label alone still holds the item.
+    let report = sync_on(&home, &forge, &labels, &QueueRules::default()).unwrap();
+    assert_eq!(
+        report.claims_ignored,
+        [format!(
+            "https://example.com/{REPO}/issues/5#issuecomment-{other}"
+        )]
+    );
+    assert_eq!(get_item(&home, 5).claim.unwrap().factory, "unknown");
+    // An answer that can't be read is a no, so a factory that goes on to claim wins the race,
+    // and leaves the other comment where it is.
+    assert_eq!(
+        claim_on_github(&forge, &labels, 5, "aaaa").unwrap(),
+        Race::Won
+    );
+    assert_eq!(forge.comments(5), [live_claim("bbbb"), live_claim("aaaa")]);
+}
+
+#[test]
 fn a_factory_signed_in_as_an_app_is_told_it_cannot_claim() {
     let labels = Labels::default();
     let forge = FakeForge::default();
