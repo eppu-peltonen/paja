@@ -52,6 +52,7 @@ mod run_replay_tests;
 mod session;
 mod spec;
 mod survey;
+mod sync;
 mod triage;
 mod usage;
 mod vcs;
@@ -62,6 +63,8 @@ pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, I
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, Survey, SurveyFinding, EV_SURVEYED};
+use sync::synced;
+pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
@@ -967,7 +970,11 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // The work items of this checkout's repository only: other repositories' items sharing the
     // home are never claimed.
     let name = if opts.sync {
-        synced(jono::sync_with(home, &repo, Some(&labels), Some(&queue))?)
+        synced(
+            home,
+            &repo,
+            jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,
+        )
     } else {
         jono::repo_name(home, &repo)?
     };
@@ -1163,47 +1170,6 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
             })
         }
     }
-}
-
-/// Sync Jono for the repository of the checkout `repo` as a run does before it claims: with the
-/// labels and queue rules on the fetched default branch, never on a repository whose git
-/// configuration was tampered with. Returns the repository's name (`owner/name`).
-pub fn sync_queue(home: &Home, repo: &Path) -> Result<String> {
-    Ok(sync_queue_on(home, repo)?.0)
-}
-
-/// [`sync_queue`], with the commit of the default branch's tip it fetched, so a caller can read
-/// main's configuration from that commit, as the sync read its labels and queue rules, without
-/// another `gh repo view` or fetch.
-pub fn sync_queue_on(home: &Home, repo: &Path) -> Result<(String, String)> {
-    let repo = std::path::absolute(repo)?;
-    let target = repo_settings(home, &repo)?;
-    let branch = target.branch.as_str();
-    let base = fetch_tip(&repo, branch).with_context(|| {
-        format!(
-            "fetching origin/{branch}; check the network and that `origin` is the GitHub \
-             repository"
-        )
-    })?;
-    let labels =
-        jono::Labels::parse(&read_from_base(&repo, &base, jono::LABELS_FILE)?.unwrap_or_default())?;
-    let queue = jono::QueueRules::parse(
-        &read_from_base(&repo, &base, jono::QUEUE_FILE)?.unwrap_or_default(),
-    )?;
-    let name = synced(jono::sync_with(home, &repo, Some(&labels), Some(&queue))?);
-    Ok((name, base))
-}
-
-/// The repository a run's sync was of, after telling on stderr which environments of closed,
-/// parked items it freed or kept and why, since a run prints no sync report.
-fn synced(report: jono::SyncReport) -> String {
-    for env in &report.freed {
-        progress(&format!("freed {env}: its parked item's issue was closed"));
-    }
-    for kept in &report.kept {
-        progress(&format!("kept {}: {}", kept.env, kept.why));
-    }
-    report.repo
 }
 
 /// Where a run is, so an error can still record what the round spent: the round it is in and
@@ -1758,6 +1724,8 @@ fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<O
         };
         return Ok(Some(Build::UsageLimit(limit)));
     }
+    // The builder is given the text the run started from, which must still be the issue's.
+    ctx.world.still_work(home, ctx.repo, ctx.item)?;
     // An earlier run's session is offered to the first build only.
     let earlier = state.carried.take();
     // What an earlier build said it left is not about this one's fix.
@@ -2075,6 +2043,7 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
         config: ctx.config,
         unsettled: &notes,
     };
+    ctx.world.still_work(ctx.home, ctx.repo, ctx.item)?;
     let landed = ctx.world.land(&scene, ctx.vcs, &change);
     drop(landing);
     let report = match landed {

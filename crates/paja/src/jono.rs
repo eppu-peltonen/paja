@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::ahjo::Untampered;
 use crate::events::Event;
 pub(crate) use crate::forge::Outside;
-use crate::forge::{Forge, GhForge, IssueState, NewLabel, OpenIssue, Thread as View};
+use crate::forge::{Forge, GhForge, IssueState, NewLabel, Thread as View};
 use crate::home::{Home, RunLock};
 use crate::run::{RunEvent, StepUsage};
 
@@ -140,7 +140,9 @@ impl Labels {
 }
 
 mod rules;
-pub use rules::{QueueRules, QUEUE_FILE};
+mod trust;
+pub use rules::{Authors, QueueRules, QUEUE_FILE};
+pub use trust::{still_work, NotTrusted};
 
 /// How an item ranks in the queue: work items first, then follow-ups.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -589,6 +591,10 @@ pub struct SyncReport {
     /// The URLs of the claim comments this sync read and ignored: worded as claims, but by an
     /// account that can't write to the repository, or by a deleted one.
     pub claims_ignored: Vec<String>,
+    /// The labelled issues not taken as work because their author can't write to the
+    /// repository (`authors` in `.paja/queue`), each with what to do; one imported earlier is
+    /// closed in the queue.
+    pub not_trusted: Vec<NotTrusted>,
 }
 
 /// An environment a sync could have freed but kept.
@@ -1607,10 +1613,13 @@ fn sync_on(
     rules: &QueueRules,
 ) -> Result<SyncReport> {
     let name = forge.repo_name()?;
-    let mut listed = fetch_issues(forge, &labels.work, Priority::Work)?;
+    // An issue whose author may not write work is not listed, so one imported earlier closes.
+    let mut admission = trust::Admission::new(forge, rules.authors);
+    let mut listed = trust::fetch_issues(forge, &labels.work, Priority::Work, &mut admission)?;
     if rules.follow_ups {
         // An issue with both labels is a work item.
-        let mut follow_ups = fetch_issues(forge, &labels.follow_up, Priority::FollowUp)?;
+        let (label, priority) = (&labels.follow_up, Priority::FollowUp);
+        let mut follow_ups = trust::fetch_issues(forge, label, priority, &mut admission)?;
         follow_ups.retain(|(f, _)| !listed.iter().any(|(i, _)| i.number == f.number));
         listed.extend(follow_ups);
     }
@@ -1639,6 +1648,7 @@ fn sync_on(
             if item.open
                 && item.priority == Priority::FollowUp
                 && !queued.contains(&item.number)
+                && !admission.left_out(item.number)
                 && issue_is_open(forge, item.number)?
             {
                 hidden.insert(item.number);
@@ -1673,6 +1683,7 @@ fn sync_on(
     let mut report = apply_listed(home, &name, &issues, &open_outside, &hidden, &reopened)?;
     apply_claims(home, &name, &seen, &held)?;
     report.claims_ignored = claims_ignored;
+    report.not_trusted = admission.not_trusted;
     Ok(report)
 }
 
@@ -2571,40 +2582,6 @@ pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Out
         );
     }
     Ok(issue)
-}
-
-/// The open issues with `label`, as items of `priority`, each with the labels it carries. As
-/// many as [`FETCH_LIMIT`] is an error: a full page may be cut short, and closing what is
-/// missing would drop real work.
-fn fetch_issues(
-    forge: &dyn Forge,
-    label: &str,
-    priority: Priority,
-) -> Result<Vec<(Issue, Vec<String>)>> {
-    let listed = forge.open_issues(label, FETCH_LIMIT)?;
-    if listed.len() >= FETCH_LIMIT {
-        bail!(
-            "{FETCH_LIMIT} or more open issues are labelled `{label}`, more than one sync reads; \
-             close or unlabel some, then rerun"
-        );
-    }
-    Ok(listed
-        .into_iter()
-        .map(|i: OpenIssue| {
-            let labels = i.labels.into_iter().map(|l| l.name).collect();
-            let (number, title, body, url) = (i.number, i.title, i.body, i.url);
-            (
-                Issue {
-                    number,
-                    title,
-                    body,
-                    url,
-                    priority,
-                },
-                labels,
-            )
-        })
-        .collect())
 }
 
 /// Whether issue or pull request `number` is open (a merged pull request is closed). One that

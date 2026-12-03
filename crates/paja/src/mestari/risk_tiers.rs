@@ -42,6 +42,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "jono/replay_tests.rs",
         // `.paja/queue`'s rules, read from the default branch; the queue's order is `jono.rs`'s.
         "jono/rules.rs",
+        // Whose labelled issues are work, as `claims.rs` judges whose claims count; asks the
+        // forge only through the `Forge` trait.
+        "jono/trust.rs",
         "kaava.rs",
         "mcp.rs",
         "mcp/args.rs",
@@ -73,6 +76,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // When an idle pass surveys, read from the log and `.paja/queue`; the survey's agent,
         // sandbox and checkout are `survey.rs`'s.
         "mestari/survey/due.rs",
+        // Jono's sync and Posti's notice, called in turn; the decisions are theirs.
+        "mestari/sync.rs",
         "mestari/usage.rs",
         "posti.rs",
         "run/verdict.rs",

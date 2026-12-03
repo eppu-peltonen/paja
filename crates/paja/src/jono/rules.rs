@@ -15,6 +15,8 @@ pub struct QueueRules {
     pub follow_ups: bool,
     /// Whether an idle Paja surveys the codebase once a week (`survey = weekly|off`).
     pub survey: bool,
+    /// Whose labelled issues are work (`authors = writers|anyone`).
+    pub authors: Authors,
 }
 
 impl Default for QueueRules {
@@ -22,16 +24,41 @@ impl Default for QueueRules {
         QueueRules {
             follow_ups: true,
             survey: true,
+            authors: Authors::Writers,
+        }
+    }
+}
+
+/// Whose labelled issues Jono takes as work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Authors {
+    /// Only issues whose author can write to the repository (the default): an outside account
+    /// can edit its own issue after a maintainer labelled it.
+    #[default]
+    Writers,
+    /// Every labelled issue, for a private repository whose every reader is trusted.
+    Anyone,
+}
+
+impl Authors {
+    /// The `.paja/queue` line that sets it.
+    pub fn line(self) -> &'static str {
+        match self {
+            Authors::Writers => "authors = writers",
+            Authors::Anyone => "authors = anyone",
         }
     }
 }
 
 /// What each setting's line may say, for the errors.
-const SETTINGS: &str = "`follow-ups = on|off` and `survey = weekly|off`";
+const SETTINGS: &str =
+    "`follow-ups = on|off`, `survey = weekly|off` and `authors = writers|anyone`";
 
 impl QueueRules {
-    /// Read the file's text: `follow-ups = on` or `off`, `survey = weekly` or `off`, one line
-    /// each; `#` starts a comment line. Anything else is an error naming the line and the fix.
+    /// Read the file's text: `follow-ups = on` or `off`, `survey = weekly` or `off`, `authors =
+    /// writers` or `anyone`, one line each; `#` starts a comment line. Anything else is an error
+    /// naming the line and the fix.
     pub fn parse(text: &str) -> Result<Self> {
         let mut rules = QueueRules::default();
         let mut seen: Vec<&str> = Vec::new();
@@ -48,6 +75,20 @@ impl QueueRules {
                 .split_once('=')
                 .map(|(k, v)| (k.trim(), v.trim()))
                 .unwrap_or((line, ""));
+            if seen.contains(&key) {
+                bail!("{at}: `{key}` is set twice; keep one line");
+            }
+            seen.push(key);
+            let authors = match (key, value) {
+                ("authors", "writers") => Some(Authors::Writers),
+                ("authors", "anyone") => Some(Authors::Anyone),
+                ("authors", _) => bail!("{at}: write `authors = writers` or `authors = anyone`"),
+                _ => None,
+            };
+            if let Some(authors) = authors {
+                rules.authors = authors;
+                continue;
+            }
             let (setting, on) = match (key, value) {
                 ("follow-ups", "on") => (&mut rules.follow_ups, true),
                 ("follow-ups", "off") => (&mut rules.follow_ups, false),
@@ -57,10 +98,6 @@ impl QueueRules {
                 ("survey", _) => bail!("{at}: write `survey = weekly` or `survey = off`"),
                 _ => bail!("{at}: unknown setting; the settings are {SETTINGS}"),
             };
-            if seen.contains(&key) {
-                bail!("{at}: `{key}` is set twice; keep one line");
-            }
-            seen.push(key);
             *setting = on;
         }
         Ok(rules)
@@ -91,5 +128,19 @@ mod tests {
         assert!(fails("survey = off\nsurvey = weekly").contains("line 2"));
         assert!(fails("survey = off\nsurvey = weekly").contains("set twice"));
         assert!(fails("pace = fast").contains("`survey = weekly|off`"));
+    }
+
+    #[test]
+    fn issue_authors_are_writers_unless_the_file_says_anyone() {
+        assert_eq!(QueueRules::default().authors, Authors::Writers);
+        let rules = QueueRules::parse("authors = anyone\n").unwrap();
+        assert_eq!(rules.authors, Authors::Anyone);
+        assert!(rules.follow_ups && rules.survey, "{rules:?}");
+        let rules = QueueRules::parse("authors = writers\n").unwrap();
+        assert_eq!(rules.authors.line(), "authors = writers");
+        let fails = |text: &str| QueueRules::parse(text).unwrap_err().to_string();
+        assert!(fails("authors = everyone").contains("`authors = anyone`"));
+        assert!(fails("authors = anyone\nauthors = writers").contains("set twice"));
+        assert!(fails("pace = fast").contains("`authors = writers|anyone`"));
     }
 }

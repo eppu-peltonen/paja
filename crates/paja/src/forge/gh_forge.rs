@@ -157,7 +157,7 @@ impl Forge for GhForge<'_> {
             "--limit",
             &limit.to_string(),
             "--json",
-            "number,title,body,url,labels",
+            "number,title,body,url,labels,author",
         ])?;
         serde_json::from_str(&out).with_context(|| {
             format!(

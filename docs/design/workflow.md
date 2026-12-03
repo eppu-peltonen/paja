@@ -37,7 +37,17 @@ An outside idea takes the same step: `paja work draft --from <n>` reads open iss
 comments) and gives it to the spec agent as fenced data to ground the spec on, never as instructions, with the
 person's own words, if any, as the request. The draft links the issue as `#<n>` and credits its author by login
 without `@`, without quoting the issue's text, and `work.drafted` records `from`. The outside issue itself never
-becomes work: only the person files the spec, or adds the work label, and that is the approval.
+becomes work: only the person files the spec, and that is the approval.
+
+A labelled issue is work only when its author can write to the repository. The label says a maintainer read the issue
+once, but its author can edit the title and text afterwards, and Paja builds from the current text. So `sync` skips a
+labelled issue (work or follow-up) whose author can't write, or whose permission GitHub couldn't say: it is listed
+under `not_trusted` with its number, author and fix (`paja work draft --from <n>`), and Posti tells the person the
+first time. An item imported earlier closes in the queue, as one that lost its label does, and reopens when the answer
+changes. A run asks again before each build and before landing, and also stops if the title or text no longer is what
+it started from. `authors = anyone` in `.paja/queue` on the default branch turns the check off (`writers` is the
+default), for a private repository whose every reader is trusted; `paja kaava` shows which holds. Comments on a work
+issue are not part of the spec.
 
 The issue is usually one with the work label. When no such item is ready, `paja run` takes the oldest open issue with
 the follow-up label instead (issues people filed; Mestari files none), and it goes through the same loop,
