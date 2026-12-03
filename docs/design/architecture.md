@@ -157,7 +157,9 @@ after <time>`, six hours on. It then reads the issue again. Every reader of a ra
 claim comment wins. Only a claim whose author can write to the repository counts (GitHub's permission for the account
 is `admin`, `maintain` or `write`; an answer that can't be read is no, except that a factory renewing or freeing still
 counts a claim naming it that its own account wrote, and each reader asks once per login): anyone may
-comment on a public repository, and a claim by a reader or a deleted account is read as if it weren't there. A sync
+comment on a public repository, and a claim by a reader or a deleted account is read as if it weren't there. A lookup
+that fails can therefore lead to duplicate work: another factory's live claim doesn't count for that read, so a second
+factory can win the race and build the item too. A sync
 lists the ones it read under `claims_ignored` (their URLs) in `paja work sync --json`. So a factory needs a user
 account's token: an app's installation token writes as `name[bot]`, which has no such permission, and a factory whose
 own claim doesn't count takes it back and fails the claim with an error that says so. If another factory's live claim

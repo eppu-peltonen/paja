@@ -128,6 +128,10 @@ GitHub answers it for the token in use); any other claim comment holds nothing, 
 ones it read under `claims_ignored`, so you can see when someone posts them. Paja doesn't delete or hide them: do that
 on GitHub, and block the account if it keeps on.
 
+A permission lookup that fails, for a brief GitHub API error say, counts as a no, so it can lead to duplicate work:
+another factory's live claim doesn't count for that read, and a factory racing for the item then can win it and build it
+too. A factory renewing or freeing its own claim still counts the claim its own account wrote.
+
 ## Protect the default branch and the release tags
 
 Everything Paja trusts comes from the default branch: the checks Vasara runs, the programs agents may run and the list
