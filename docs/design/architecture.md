@@ -1536,11 +1536,12 @@ Under `--json` every command prints exactly one JSON value on stdout. Failures, 
 ## Paja Desk
 
 Paja Desk (`desk/`, the `paja-desk` crate) is a Tauri 2 desktop app: a native window (WebView2 on Windows, WebKitGTK on
-Linux) with a plain HTML, CSS and JavaScript front end in `desk/ui/`, so `cargo build -p paja-desk` builds all of it with no npm step. Its Rust side depends on the `paja` crate and calls the same library functions as
-the CLI and the MCP server, in-process, through Tauri commands that return the JSON `paja --json` prints: it is another
-door to the one core. Desk keeps no state of its own. Everything it shows comes from replaying `$PAJA_HOME`'s event
-log, and any write it makes later goes through the core and holds the home lock. The HTTP API, so Desk's view reaches a
-phone, comes after v0.1.
+Linux) with a plain HTML, CSS and JavaScript front end in `desk/ui/`, so `cargo build -p paja-desk` builds all of it
+with no npm step. Its Rust side depends on the `paja` crate and calls the same library functions as the CLI and the MCP
+server, in-process, through Tauri commands that return the JSON `paja --json` prints: it is another door to the one
+core. Desk keeps no state of its own. Everything it shows comes from replaying `$PAJA_HOME`'s event log, and any write
+it makes later goes through the core and holds the home lock. The HTTP API, so Desk's view reaches a phone, comes after
+v0.1.
 
 The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
 resizable and remembers nothing, and is one screen with no page scroll: each region sizes to the window and scrolls
@@ -1709,9 +1710,11 @@ Markdown and `LICENSE` outside `crates/`, `plugin/` and `desk/` run neither the 
 building, never skipped as a whole, since Mestari's CI wait reads a pull request's checks as GitHub creates them, and a
 job that only started after another finished would let the wait end early. Every push to `main` runs everything.
 
-Each `v*` release also builds Desk's installers with Tauri's bundler (the `desk` job in `release.yml`): NSIS on
-Windows, an AppImage and a deb on Linux, unsigned for now (no macOS builds). The installer carries the `paja` built
-from the same commit as a Tauri sidecar (`desk/tauri.bundle.json`, which only the release build merges in, names
+Each `v*` release also builds Desk's installers with Tauri's bundler (the `desk` job in `release.yml`): NSIS on Windows,
+an AppImage and a deb on Linux, unsigned for now (no macOS builds). The installer carries the `paja` built from the same
+commit as a Tauri sidecar (`desk/tauri.bundle.json`, which only the release build merges in, names
 `desk/binaries/paja-<target>`), next to `paja-desk`: in the install folder on Windows, which the NSIS hooks in
-`desk/installer.nsh` put on the user's `PATH`, and in `/usr/bin` from the deb. Desk's activity strip header runs that `paja` (next to its own executable, else on `PATH`) with `--json --version`, shows its full path (a bare name
-is looked up on `PATH`), and warns when its version differs from Desk's; a test keeps `desk/tauri.conf.json`, Desk's crate and the core's crate at one version.
+`desk/installer.nsh` put on the user's `PATH`, and in `/usr/bin` from the deb. Desk's activity strip header runs that
+`paja` (next to its own executable, else on `PATH`) with `--json --version`, shows its full path (a bare name is looked
+up on `PATH`), and warns when its version differs from Desk's; a test keeps `desk/tauri.conf.json`, Desk's crate and the
+core's crate at one version.
