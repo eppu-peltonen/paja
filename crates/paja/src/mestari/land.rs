@@ -8,6 +8,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
+use super::decide::Ask;
 use super::progress::progress;
 use super::vcs::{choose_lease, Vcs};
 use super::{stop_point, CiMode, Config, RunReport, Scene, CI_FILE};
@@ -23,7 +24,6 @@ use crate::run::{
     EV_STARTED,
 };
 pub(super) use crate::run::{EV_LANDING, EV_MERGING, OLD_LANDING, OLD_MERGING};
-use ci::Ci;
 
 /// An event's kind with the turn-to-land events under their current names, so a log written
 /// before the rename reads the same.
@@ -196,19 +196,16 @@ fn lease(
 pub(super) enum Landing {
     /// Landed.
     Done(RunReport),
-    /// It can't land without a decision: the question, which Mestari's arbiter reads before it
-    /// goes to the person.
-    Escalate(String),
+    /// CI was late to start or still going when the wait ended, or GitHub gave no answer: why.
+    /// The run waits again before it asks the person.
+    Late(String),
     /// A question no agent can settle (a repository setting, or a merge found after the worktree
     /// was freed, which leaves the arbiter nothing to read): it goes straight to the person with
     /// Mestari's own brief, `happened` and, when there is one obvious answer, that `option`.
-    Ask {
-        question: String,
-        happened: String,
-        option: Option<String>,
-    },
-    /// CI failed on the pull request: what the builder needs to fix it in another round.
-    Retry(String),
+    Ask(Ask),
+    /// CI failed on the pull request, or GitHub ran none on it because it conflicts with the
+    /// default branch (`conflict`): what the builder needs to fix it in another round.
+    Retry { why: String, conflict: bool },
 }
 
 /// Push `judged` as the environment's branch and land it through `forge`. `judged` is the commit
@@ -256,12 +253,14 @@ pub(super) fn land(
 
 /// The merge method `target` allows, or the question for a repository `repo` that allows none.
 fn merge_method(target: &RepoSettings, repo: &str) -> Result<MergeMethod, Landing> {
-    target.merge_method().ok_or_else(|| Landing::Ask {
-        question: no_merge_method(repo),
-        happened: "Paja built, checked and reviewed the change, but the repository allows no \
+    target.merge_method().ok_or_else(|| {
+        Landing::Ask(Ask {
+            question: no_merge_method(repo),
+            happened: "Paja built, checked and reviewed the change, but the repository allows no \
                    merge method it can use, which only a person can change."
-            .to_string(),
-        option: None,
+                .to_string(),
+            option: None,
+        })
     })
 }
 
@@ -381,7 +380,7 @@ fn open_and_check(
         return Ok(ControlFlow::Continue(pr));
     }
     progress(&format!("opened {pr}; waiting for CI"));
-    Ok(match await_ci(on, &pr, ci_wait)? {
+    Ok(match ci::await_ci(on, &pr, ci_wait)? {
         Some(landing) => ControlFlow::Break(landing),
         None => ControlFlow::Continue(pr),
     })
@@ -443,51 +442,13 @@ fn open_pr(on: &Pushed, description: &Description, ci: CiMode) -> Result<String>
     Ok(pr)
 }
 
-/// Wait for CI on `pr`: None when it is green, else how the landing ends. A red CI is the
-/// builder's to fix, like a failed check: the pull request stays open and the next round
-/// pushes to it. So is a pull request GitHub runs no CI on because the default branch moved on
-/// in a way the change conflicts with: the next round merges it in.
-fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Landing>> {
-    let moved = || on.vcs.conflicts_past(on.target, on.judged);
-    let why = match ci::wait_for_ci(on.forge, pr, ci_wait, &moved) {
-        Ok(Ci::Passed) => return Ok(None),
-        Ok(Ci::Failed { checks, log }) => {
-            let mut why = format!(
-                "CI failed on {pr}, so Paja did not land it. CI runs on GitHub's machines, which \
-                 differ from this one (no git identity, a fresh checkout, other temp folders), so \
-                 fix the cause so the change passes there too:\n\n{checks}"
-            );
-            if let Some(log) = log {
-                why.push_str(&format!("\n\nThe end of the failed job's log:\n\n{log}"));
-            }
-            why
-        }
-        Ok(Ci::Conflicts(text)) => format!(
-            "CI did not run on {pr}, so Paja did not land it: {text}. Merge the default branch \
-             in and resolve the conflicts, so GitHub runs the checks."
-        ),
-        // `stop now` ended the wait: the run stops, and the next one resumes the item.
-        Err(err) if stopped(&err) => return Err(err),
-        Err(err) => {
-            if let Some(late) = err.downcast_ref::<ci::CiTimedOut>() {
-                return Ok(Some(Landing::Escalate(late.to_string())));
-            }
-            // A `gh` or network error is not the builder's to fix.
-            let question =
-                format!("CI did not report on {pr}, so Paja did not land it:\n\n{err:#}");
-            return Ok(Some(Landing::Escalate(question)));
-        }
-    };
-    Ok(Some(Landing::Retry(why)))
-}
-
 /// Merge `pr` with `method`, and record the landing. A merge the forge refuses, or that no
 /// longer applies, is a question for the person; any other failure is an error.
 fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landing> {
     let (home, item) = (on.home, on.item);
     if let Err(Unmerged { why, error, advice }) = on.forge.merge(&item.repo, pr, method) {
         return match why {
-            Unmergeable::Refused(why) => Ok(Landing::Ask {
+            Unmergeable::Refused(why) => Ok(Landing::Ask(Ask {
                 question: format!(
                     "GitHub refused to merge {pr} {}:\n\n{error:#}\n\n{why}",
                     by(method)
@@ -497,10 +458,10 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                      GitHub refused the merge."
                 ),
                 option: None,
-            }),
+            })),
             // The default branch moved again after the catch-up. The branch is kept; the
             // person can queue the item again and Paja merges the new tip in.
-            Unmergeable::Conflict => Ok(Landing::Ask {
+            Unmergeable::Conflict => Ok(Landing::Ask(Ask {
                 question: format!(
                     "{pr} no longer merges: the default branch moved while the review and CI \
                      ran, so Paja did not land it:\n\n{error:#}\n\nAnswer that it should try \
@@ -513,7 +474,7 @@ fn merge(on: &Pushed, pr: &str, method: MergeMethod, ci: CiMode) -> Result<Landi
                 option: Some(
                     "Try again: merge the new tip into the branch and check it again.".to_string(),
                 ),
-            }),
+            })),
             // Only a hint on top of the error, for a repository with no CI.
             Unmergeable::ChecksRequired if ci == CiMode::None => Err(error).with_context(|| {
                 format!(

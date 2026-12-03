@@ -12,7 +12,7 @@ flowchart TB
     approve -- yes --> plan["Plan and review plan"]
     plan --> build["Build in its own environment"]
     build --> checks{"Vasara: checks pass?"}
-    checks -- "no: fix loop, max 5 rounds" --> build
+    checks -- "no: fix loop, max 5 rounds (+3 for conflicts)" --> build
     checks -- yes --> review{"Reviewer agent(s) agree?"}
     review -- "changes asked" --> build
     review -- "can't decide" --> posti["Escalate to Posti"]

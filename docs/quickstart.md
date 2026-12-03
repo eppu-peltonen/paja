@@ -139,7 +139,7 @@ paja run --once
 ```
 
 Paja syncs the issues, says which item it picked and where it will work, and asks `Go ahead? [y/N]`. Then, for at
-most five rounds, it prints what each step is doing:
+most five rounds (more when the default branch moves on and conflicts), it prints what each step is doing:
 
 - `round 1 of 5: Claude is building the change`: a builder agent implements the issue in its own worktree and
   commits.

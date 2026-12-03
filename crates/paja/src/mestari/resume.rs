@@ -4,8 +4,8 @@
 use anyhow::Result;
 
 use super::{
-    progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RunState, EV_CHECKED,
-    EV_ESCALATED, EV_LANDED, EV_ROUND, MAX_ROUNDS,
+    progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RoundVerdict, RunState,
+    EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_ROUND,
 };
 use crate::jono;
 
@@ -25,18 +25,19 @@ pub(super) fn resume(
     };
     let number = ctx.item.number;
     state.start = point.round;
-    let start = state.start;
+    state.merge_rounds = point.merge_rounds;
+    let (start, limit) = (state.start, state.round_limit());
     if !ctx.kept {
         // The branch is made again, so nothing an earlier round had carries over, but the
         // rounds it spent still count: the cap holds across runs that lose their environment.
         // Past the cap, no round runs: the escalation quotes the last round's feedback.
-        if start > MAX_ROUNDS {
+        if start > limit {
             state.feedback = point.feedback;
         }
         if start > 1 {
             progress(&format!(
                 "resuming #{number} in round {start} on a new branch: the earlier rounds' work \
-                 wasn't kept, but they count toward the cap of {MAX_ROUNDS} rounds"
+                 wasn't kept, but they count toward the cap of {limit} rounds"
             ));
         }
         return Ok(state);
@@ -94,6 +95,9 @@ pub(super) struct ResumePoint {
     pub(super) approved: Option<Approval>,
     /// Where the run left off, in words.
     pub(super) stopped_in: String,
+    /// How many of its rounds went back to the builder for a conflict with the default branch
+    /// ([`RunState::merge_rounds`](super::RunState)).
+    pub(super) merge_rounds: u32,
 }
 
 /// The resume point of an item whose run stopped: every run event of the item since it was
@@ -112,6 +116,7 @@ pub(super) fn resume_point(
         checked: None,
         approved: None,
         stopped_in: String::new(),
+        merge_rounds: 0,
     };
     for event in jono::item_events(events, repo, number) {
         let data = &event.data;
@@ -125,6 +130,7 @@ pub(super) fn resume_point(
                     checked: None,
                     approved: None,
                     stopped_in: String::new(),
+                    merge_rounds: 0,
                 };
             }
             EV_ROUND => {
@@ -132,6 +138,7 @@ pub(super) fn resume_point(
                 match data.get("next").filter(|n| n.is_object()) {
                     Some(next) => {
                         point.round = round + 1;
+                        point.merge_rounds += u32::from(back_for_a_conflict(event));
                         point.feedback = next["feedback"].as_str().unwrap_or_default().to_string();
                         point.prior = serde_json::from_value(next["prior"].clone()).ok();
                         point.noted =
@@ -188,6 +195,44 @@ pub(super) fn resume_point(
         }
     }
     point
+}
+
+/// How many rounds of item `number` went back to the builder for a conflict since it was last
+/// queued, answered or reopened, kept after its runs landed or escalated, unlike
+/// [`ResumePoint::merge_rounds`]. With `from`, the `seq` of a run's `run.started`: the most that
+/// run reached, counting the runs it resumed, though an answer since has started the count over.
+pub(super) fn merge_rounds_reached(
+    events: &[crate::events::Event],
+    repo: &str,
+    number: u64,
+    from: Option<u64>,
+) -> u32 {
+    let (mut count, mut peak) = (0, 0);
+    for event in jono::item_events(events, repo, number) {
+        match event.kind.as_str() {
+            jono::EV_ANSWERED | jono::EV_REOPENED => count = 0,
+            jono::EV_STATUS if event.data["status"] == "queued" => count = 0,
+            _ if back_for_a_conflict(event) => count += 1,
+            _ => {}
+        }
+        if from.is_some_and(|seq| event.seq >= seq) {
+            peak = peak.max(count);
+        }
+    }
+    if from.is_some() {
+        peak
+    } else {
+        count
+    }
+}
+
+/// Whether `event` is a `run.round` that went back to the builder for a conflict with the
+/// default branch, which raises the run's round limit.
+fn back_for_a_conflict(event: &crate::events::Event) -> bool {
+    let data = &event.data;
+    event.kind == EV_ROUND
+        && data.get("next").is_some_and(|next| next.is_object())
+        && RoundVerdict::read(data) == Some(RoundVerdict::Conflict)
 }
 
 /// The first characters of a commit id, to name it in a progress line.

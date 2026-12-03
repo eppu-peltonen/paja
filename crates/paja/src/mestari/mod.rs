@@ -72,7 +72,7 @@ use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
     keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
-use arbiter::settle;
+use arbiter::{ask_person, settle};
 use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
 use decide::{
     decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed, Phase, Prior,
@@ -1529,7 +1529,8 @@ fn run_item(
 /// or pauses, or the rounds run out.
 fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Result<RunReport> {
     let (home, repo, item) = (ctx.home, ctx.repo, ctx.item);
-    for round in state.start..=MAX_ROUNDS {
+    let mut round = state.start;
+    while round <= state.round_limit() {
         run.round = round;
         let mut now = begin_round(ctx, &mut state, round, &mut run.steps)?;
         let mut then = Then::Run(Phase::Build);
@@ -1554,6 +1555,11 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
                 }
+                Then::Ask(ask) => {
+                    let report = ask_person(&ctx.scene(&state.base), round, ask);
+                    record_left(ctx, &report, &unsettled(home, repo, &state.follow_ups));
+                    return report;
+                }
                 Then::Stop(report) => return Ok(report),
                 Then::Pause(limit) => {
                     return usage_stopped(home, repo, item, round, &limit, now.steps);
@@ -1565,6 +1571,7 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                 progress(&line);
             }
         }
+        round += 1;
     }
     out_of_rounds(ctx, &state)
 }
@@ -1680,17 +1687,12 @@ fn out_of_rounds(ctx: &ItemRun, state: &RunState) -> Result<RunReport> {
     } else {
         ("the change still isn't ready", state.feedback.clone())
     };
+    let rounds = state.round_limit();
     let question = format!(
-        "Paja tried {MAX_ROUNDS} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
+        "Paja tried {rounds} rounds and {reason}. Last feedback:\n\n{feedback}\n\n\
          Answer with what should change, or what is out of scope."
     );
-    settle(
-        &ctx.scene(&state.base),
-        &question,
-        &feedback,
-        "",
-        MAX_ROUNDS,
-    )
+    settle(&ctx.scene(&state.base), &question, &feedback, "", rounds)
 }
 
 /// With `sessions = full`, publish a step's transcript; `reviewer` is a reviewer's number and
@@ -1713,14 +1715,14 @@ fn publish(ctx: &ItemRun, round: u32, role: &str, reviewer: Option<(u32, u32)>, 
 /// The build: the builder makes the change, or fixes it, unless the cut-off round already
 /// committed it. What the round leaves must be a finished change with commits of its own.
 fn build_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<Build> {
-    let round = now.number;
+    let (round, limit) = (now.number, state.round_limit());
     if now.skip_build {
         progress(&format!(
-            "round {round} of {MAX_ROUNDS}: the build is already committed; skipping it"
+            "round {round} of {limit}: the build is already committed; skipping it"
         ));
     } else {
         progress(&format!(
-            "round {round} of {MAX_ROUNDS}: Claude is building the change (often 5 to 30 minutes)"
+            "round {round} of {limit}: Claude is building the change (often 5 to 30 minutes)"
         ));
         if let Some(stopped) = run_builder(ctx, state, now)? {
             return Ok(stopped);
@@ -2076,27 +2078,19 @@ fn land_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<La
     let landed = ctx.world.land(&scene, ctx.vcs, &change);
     drop(landing);
     let report = match landed {
-        Ok(Landing::Retry(why)) => {
+        Ok(Landing::Retry { why, conflict }) => {
             let left = left.into_iter().map(|(text, _)| text).collect();
             let commit = judged;
-            return Ok(Landed::CiRed { commit, why, left });
+            return Ok(Landed::CiRed {
+                commit,
+                why,
+                left,
+                conflict,
+            });
         }
+        Ok(Landing::Late(why)) => return Ok(Landed::CiLate(why)),
         Ok(Landing::Done(report)) => Ok(report),
-        // A CI or merge problem: the arbiter reads it before the person does.
-        Ok(Landing::Escalate(question)) => settle(&scene, &question, &question, "", round),
-        Ok(Landing::Ask {
-            question,
-            happened,
-            option,
-        }) => {
-            let mut brief = arbiter::own_brief(ctx.item, &question, &happened, round);
-            if let Some(option) = option {
-                brief.options = vec![option];
-                brief.recommended = Some(0);
-            }
-            let (home, repo, env, item) = (ctx.home, ctx.repo, ctx.env, ctx.item);
-            land::escalated(home, repo, env, item, &question, Some(&brief), round)
-        }
+        Ok(Landing::Ask(ask)) => ask_person(&scene, round, ask),
         Err(err) => Err(err),
     };
     record_left(ctx, &report, &left);
@@ -2125,6 +2119,8 @@ fn merge_at_landing(
                 Judged::Passed(passed) => {
                     let scene = ctx.scene(&state.base);
                     record_checked(&scene, round, &judged, &passed, true)?;
+                    // Another wait for CI in this round lands this merge, not what it merged.
+                    state.checked.clone_from(&judged);
                     Ok(ControlFlow::Continue(judged))
                 }
                 Judged::Failed { verdict, failure } => {
