@@ -1,10 +1,69 @@
 //! How [`super::GhForge`] reads what `gh` prints: its JSON, its tables and its error texts,
 //! each into a typed value or a text for the person. No process runs here.
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{MERGE, REBASE, SQUASH};
-use crate::forge::{no_merge_method, RepoSettings};
+use crate::forge::{no_merge_method, Author, Label, OpenIssue, RepoSettings};
+
+/// One entry of GitHub's REST listing `repos/{owner}/{repo}/issues`. The listing holds pull
+/// requests too; theirs carry a `pull_request` key.
+#[derive(Deserialize)]
+struct RestIssue {
+    number: u64,
+    title: String,
+    #[serde(default)]
+    body: Option<String>,
+    html_url: String,
+    #[serde(default)]
+    labels: Vec<Label>,
+    /// Who opened it; null for a deleted account.
+    #[serde(default)]
+    user: Option<Author>,
+    #[serde(default)]
+    pull_request: Option<Value>,
+}
+
+/// The issues in what `gh api repos/{owner}/{repo}/issues --paginate` printed: one JSON array
+/// per page, pull requests left out, at most `limit` of them. None when it printed no page or
+/// something that is not one.
+pub(super) fn parse_open_issues(out: &str, limit: usize) -> Option<Vec<OpenIssue>> {
+    let mut pages = 0;
+    let mut issues = Vec::new();
+    for page in serde_json::Deserializer::from_str(out).into_iter::<Vec<RestIssue>>() {
+        pages += 1;
+        let entries = page.ok()?.into_iter();
+        issues.extend(
+            entries
+                .filter(|i| i.pull_request.is_none())
+                .map(|i| OpenIssue {
+                    number: i.number,
+                    title: i.title,
+                    body: i.body.unwrap_or_default(),
+                    url: i.html_url,
+                    labels: i.labels,
+                    author: i.user,
+                }),
+        );
+    }
+    issues.truncate(limit);
+    (pages > 0).then_some(issues)
+}
+
+/// `value` as a URL query value: everything but letters, digits and `-._~` is
+/// percent-encoded, so a space, `&`, `#` or `,` in a label stays in the label.
+pub(super) fn query_value(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
 
 /// The default branch when `gh` names none.
 const FALLBACK_BRANCH: &str = "main";
@@ -259,6 +318,50 @@ mod tests {
                        check\tpending\t10s\nlint\tpass\t5s\n";
         assert_eq!(last_table(watched), "check\tpending\t10s\nlint\tpass\t5s");
         assert_eq!(last_table("  \n"), "");
+    }
+
+    #[test]
+    fn open_issues_are_read_from_every_page_without_pull_requests() {
+        let issue = |n: u64| {
+            format!(
+                r#"{{"number": {n}, "title": "T{n}", "body": "b{n}",
+                     "html_url": "https://github.com/o/r/issues/{n}",
+                     "labels": [{{"name": "paja", "color": "fff"}}],
+                     "user": {{"login": "jane", "id": 1}}}}"#
+            )
+        };
+        let pr = r#"{"number": 9, "title": "PR", "body": "", "html_url": "u", "labels": [],
+                     "user": {"login": "jane"}, "pull_request": {"url": "p"}}"#;
+        let orphan = r#"{"number": 3, "title": "T3", "body": null, "html_url": "u3",
+                         "labels": [], "user": null}"#;
+        // `--paginate` prints one array per page, back to back.
+        let out = format!("[{}, {pr}]\n[{orphan},{}][]", issue(1), issue(2));
+        let issues = parse_open_issues(&out, 100).unwrap();
+        let numbers: Vec<u64> = issues.iter().map(|i| i.number).collect();
+        assert_eq!(numbers, [1, 3, 2]);
+        let first = &issues[0];
+        assert_eq!(first.title, "T1");
+        assert_eq!(first.body, "b1");
+        assert_eq!(first.url, "https://github.com/o/r/issues/1");
+        assert_eq!(first.labels[0].name, "paja");
+        assert_eq!(first.author_login(), Some("jane"));
+        assert_eq!(issues[1].body, "");
+        assert_eq!(issues[1].author_login(), None);
+        // Past `limit`, the rest is cut.
+        let cut = parse_open_issues(&out, 2).unwrap();
+        assert_eq!(cut.iter().map(|i| i.number).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(parse_open_issues("[]", 10).unwrap(), []);
+        for bad in ["", "not json", "[1]", "[]{}", r#"{"message": "Not Found"}"#] {
+            assert!(parse_open_issues(bad, 10).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_label_is_percent_encoded_as_a_query_value() {
+        assert_eq!(query_value("paja"), "paja");
+        assert_eq!(query_value("good first-issue"), "good%20first-issue");
+        assert_eq!(query_value("a&b,c#d"), "a%26b%2Cc%23d");
+        assert_eq!(query_value("ä"), "%C3%A4");
     }
 
     #[test]
