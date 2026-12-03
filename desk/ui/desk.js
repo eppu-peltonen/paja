@@ -281,8 +281,9 @@ function renderTiles() {
 
 // The version warning `showAbout` found, "" when Desk and its paja agree.
 let versionsText = "";
-// What the notifications last drew, so a refresh that changes nothing leaves them (and the focus
-// on their buttons) alone.
+// What the notifications were last built from: each one's key, kind, title and action, and the
+// item Open opens, but not the text, which can change on every refresh (a pause counts down).
+// While that is the same, only the texts are updated, so the focus stays on their buttons.
 let notificationsDrawn = null;
 
 // The inline notifications above the page, on every page: the core's error, the items that need
@@ -298,8 +299,15 @@ function paintNotifications() {
     versions: versionsText,
     paused: V.pauseLine(paused, Date.now(), paused ? new Date(paused.until_ms).toLocaleString() : ""),
   });
-  const drawn = JSON.stringify([list, needs]);
-  if (drawn === notificationsDrawn) return;
+  const drawn = JSON.stringify([list.map((n) => [n.key, n.kind, n.title, n.action]), needs?.number, needs?.repo]);
+  if (drawn === notificationsDrawn) {
+    [...byId("notifications").children].forEach((entry, i) => {
+      const text = entry.querySelector(".notification-text");
+      text.textContent = list[i].text;
+      text.title = list[i].text;
+    });
+    return;
+  }
   notificationsDrawn = drawn;
   byId("notifications").replaceChildren(...list.map((n) => {
     const action = notificationAction(n, needs);
