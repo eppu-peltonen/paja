@@ -16,6 +16,12 @@ pub(super) const DESIGN_FLOOR: &str = "- One owner per decision.\n\
      - No check is switched off to pass.\n\
      - An abstraction with one implementation that hides nothing is not added.";
 
+/// How a reviewer holds a change to Paja Desk's screen to the Desk rules in CLAUDE.md (and the
+/// design system `docs/design/desk.md` states), as it holds code to the design rules.
+const DESK_BLOCKER: &str = "A change under `desk/ui/` that breaks one of the Desk rules in \
+     CLAUDE.md, when it has them, is a blocker too, held as a design blocker is: the item names \
+     the Desk rule in `finding`, the place in `where` and the change that settles it in `fix`. ";
+
 /// How a reviewer holds a change to the design its issue's `## Design` section settled.
 const DEPARTURE: &str = "The issue has a `## Design` section: the design the person approved \
      with the spec. A change that departs from it (another module owns it, its interface or \
@@ -60,7 +66,7 @@ pub(super) fn review_prompt(
          the rules below. For a design blocker, the item names the design rule in `finding`, \
          the place in the code in `where` and the change that settles it in `fix`; a design \
          opinion that names no rule is a `nit` \
-         or is left out. `comments` is an optional overview, not where blockers go. Too much \
+         or is left out. {desk}`comments` is an optional overview, not where blockers go. Too much \
          structure breaks the rules as surely as too little: an \
          interface nothing else implements, a layer that only passes calls on, an option \
          nobody asked for. Judge only the code the change adds or edits: code already there \
@@ -91,6 +97,7 @@ pub(super) fn review_prompt(
          {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
          is fine; you can't change files.\n",
         floor = DESIGN_FLOOR,
+        desk = DESK_BLOCKER,
         departure = if has_design_section(&item.body) {
             DEPARTURE
         } else {
@@ -271,6 +278,26 @@ mod tests {
         );
         assert!(prompt.contains("`design` for a real design improvement"));
         assert!(prompt.contains("code already there that breaks a rule is `outside`"));
+    }
+
+    #[test]
+    fn a_change_to_desk_that_breaks_a_desk_rule_is_a_blocker_that_names_the_rule_the_place_and_the_fix(
+    ) {
+        let prompt = first_review();
+        assert!(
+            prompt.contains(
+                "A change under `desk/ui/` that breaks one of the Desk rules in CLAUDE.md, when it \
+                 has them, is a blocker too"
+            ),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(
+                "the item names the Desk rule in `finding`, the place in `where` and the change \
+                 that settles it in `fix`"
+            ),
+            "{prompt}"
+        );
     }
 
     #[test]

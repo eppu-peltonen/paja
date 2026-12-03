@@ -1,0 +1,192 @@
+/* Paja Desk's design tokens: the Carbon Design System's Gray 100 (dark) theme, under Carbon's own
+   token names. Every value is copied from desk/carbon/gray-100.json, which names the Carbon
+   releases it was read from. docs/design/desk.md says what each token is for; desk.css uses only
+   these, never a raw colour, font size or spacing length. */
+
+/* IBM Plex, bundled in fonts/ with its licence (OFL.txt); nothing is fetched at run time. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/IBMPlexSans-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/IBMPlexSans-Italic.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("fonts/IBMPlexMono-Regular.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("fonts/IBMPlexMono-SemiBold.woff2") format("woff2");
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Colour: backgrounds and layers. */
+  --cds-background: #161616;
+  --cds-background-hover: rgba(141, 141, 141, 0.16);
+  --cds-background-active: rgba(141, 141, 141, 0.4);
+  --cds-background-selected: rgba(141, 141, 141, 0.24);
+  --cds-layer-01: #262626;
+  --cds-layer-02: #393939;
+  --cds-layer-03: #525252;
+  --cds-layer-hover-01: #333333;
+  --cds-layer-hover-02: #474747;
+  --cds-field-01: #262626;
+  --cds-field-02: #393939;
+  --cds-field-hover-01: #333333;
+  --cds-overlay: rgba(0, 0, 0, 0.6);
+
+  /* Colour: text. */
+  --cds-text-primary: #f4f4f4;
+  --cds-text-secondary: #c6c6c6;
+  --cds-text-placeholder: rgba(244, 244, 244, 0.4);
+  --cds-text-helper: #a8a8a8;
+  --cds-text-error: #ff8389;
+  --cds-text-on-color: #ffffff;
+  --cds-text-inverse: #161616;
+  --cds-text-disabled: rgba(244, 244, 244, 0.25);
+
+  /* Colour: borders. */
+  --cds-border-subtle-00: #393939;
+  --cds-border-subtle-01: #525252;
+  --cds-border-strong-01: #6f6f6f;
+  --cds-border-interactive: #4589ff;
+  --cds-border-disabled: rgba(141, 141, 141, 0.5);
+
+  /* Colour: links, focus and the interactive colour. */
+  --cds-link-primary: #78a9ff;
+  --cds-link-primary-hover: #a6c8ff;
+  --cds-focus: #ffffff;
+  --cds-interactive: #4589ff;
+
+  /* Colour: support (state). */
+  --cds-support-error: #fa4d56;
+  --cds-support-success: #42be65;
+  --cds-support-warning: #f1c21b;
+  --cds-support-info: #4589ff;
+  --cds-status-gray: #8d8d8d;
+
+  /* Colour: buttons. */
+  --cds-button-primary: #0f62fe;
+  --cds-button-primary-hover: #0050e6;
+  --cds-button-primary-active: #002d9c;
+  --cds-button-secondary: #6f6f6f;
+  --cds-button-secondary-hover: #5e5e5e;
+  --cds-button-secondary-active: #393939;
+  --cds-button-tertiary: #ffffff;
+  --cds-button-tertiary-hover: #f4f4f4;
+  --cds-button-tertiary-active: #c6c6c6;
+  --cds-button-danger-primary: #da1e28;
+  --cds-button-danger-hover: #b81921;
+  --cds-button-danger-active: #750e13;
+  --cds-button-disabled: rgba(141, 141, 141, 0.3);
+
+  /* Spacing: Carbon's scale, 2px to 48px. */
+  --cds-spacing-01: 0.125rem;
+  --cds-spacing-02: 0.25rem;
+  --cds-spacing-03: 0.5rem;
+  --cds-spacing-04: 0.75rem;
+  --cds-spacing-05: 1rem;
+  --cds-spacing-06: 1.5rem;
+  --cds-spacing-07: 2rem;
+  --cds-spacing-08: 2.5rem;
+  --cds-spacing-09: 3rem;
+
+  /* Sizes: control heights and the header's. */
+  --cds-size-small: 2rem;
+  --cds-size-medium: 2.5rem;
+  --cds-size-large: 3rem;
+  --cds-header-height: 3rem;
+
+  /* Type: the font families and weights. */
+  --cds-font-family-sans: "IBM Plex Sans", system-ui, -apple-system, BlinkMacSystemFont, ".SFNSText-Regular", sans-serif;
+  --cds-font-family-mono: "IBM Plex Mono", "Menlo", "DejaVu Sans Mono", "Bitstream Vera Sans Mono", Courier, monospace;
+  --cds-font-weight-regular: 400;
+  --cds-font-weight-semibold: 600;
+
+  /* Type: the productive styles Desk uses, each as size, line height, weight and letter spacing. */
+  --cds-label-01-font-size: 0.75rem;
+  --cds-label-01-line-height: 1.33333;
+  --cds-label-01-font-weight: 400;
+  --cds-label-01-letter-spacing: 0.32px;
+
+  --cds-helper-text-01-font-size: 0.75rem;
+  --cds-helper-text-01-line-height: 1.33333;
+  --cds-helper-text-01-letter-spacing: 0.32px;
+
+  --cds-body-compact-01-font-size: 0.875rem;
+  --cds-body-compact-01-line-height: 1.28572;
+  --cds-body-compact-01-font-weight: 400;
+  --cds-body-compact-01-letter-spacing: 0.16px;
+
+  --cds-body-01-font-size: 0.875rem;
+  --cds-body-01-line-height: 1.42857;
+  --cds-body-01-font-weight: 400;
+  --cds-body-01-letter-spacing: 0.16px;
+
+  --cds-code-01-font-size: 0.75rem;
+  --cds-code-01-line-height: 1.33333;
+  --cds-code-01-font-weight: 400;
+  --cds-code-01-letter-spacing: 0.32px;
+
+  --cds-code-02-font-size: 0.875rem;
+  --cds-code-02-line-height: 1.42857;
+  --cds-code-02-font-weight: 400;
+  --cds-code-02-letter-spacing: 0.32px;
+
+  --cds-heading-compact-01-font-size: 0.875rem;
+  --cds-heading-compact-01-line-height: 1.28572;
+  --cds-heading-compact-01-font-weight: 600;
+  --cds-heading-compact-01-letter-spacing: 0.16px;
+
+  --cds-heading-compact-02-font-size: 1rem;
+  --cds-heading-compact-02-line-height: 1.375;
+  --cds-heading-compact-02-font-weight: 600;
+  --cds-heading-compact-02-letter-spacing: 0;
+}
+
+/* Item tags. An item's colour is data, not chrome: it tells one work item from another on every
+   part of the screen and means nothing else. Sixteen hues around the colour wheel, dark enough
+   for white text (--cds-text-on-color) to read on each; view.js's colourTag picks one per item. */
+:root {
+  --item-tag-0: hsl(0 70% 28%);
+  --item-tag-1: hsl(22.5 70% 28%);
+  --item-tag-2: hsl(45 70% 28%);
+  --item-tag-3: hsl(67.5 70% 28%);
+  --item-tag-4: hsl(90 70% 28%);
+  --item-tag-5: hsl(112.5 70% 28%);
+  --item-tag-6: hsl(135 70% 28%);
+  --item-tag-7: hsl(157.5 70% 28%);
+  --item-tag-8: hsl(180 70% 28%);
+  --item-tag-9: hsl(202.5 70% 28%);
+  --item-tag-10: hsl(225 70% 28%);
+  --item-tag-11: hsl(247.5 70% 28%);
+  --item-tag-12: hsl(270 70% 28%);
+  --item-tag-13: hsl(292.5 70% 28%);
+  --item-tag-14: hsl(315 70% 28%);
+  --item-tag-15: hsl(337.5 70% 28%);
+  /* A light edge keeps the darkest tags visible on the dark screen. */
+  --item-tag-edge: rgba(255, 255, 255, 0.28);
+}

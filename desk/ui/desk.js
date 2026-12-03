@@ -152,8 +152,7 @@ function tagLabel(number) {
 
 // The item's tag, linking to its issue.
 function tagLink(number, url = issueUrl(number)) {
-  const link = el("a", { href: url, className: "tag", title: `#${number}` }, tagLabel(number));
-  link.style.setProperty("--tag", V.colourTag(number));
+  const link = el("a", { href: url, className: `tag ${V.colourTag(number)}`, title: `#${number}` }, tagLabel(number));
   link.addEventListener("click", (event) => {
     event.preventDefault();
     openUrl(url);
@@ -162,9 +161,7 @@ function tagLink(number, url = issueUrl(number)) {
 }
 
 function tagText(number) {
-  const tag = el("span", { className: "tag" }, tagLabel(number));
-  tag.style.setProperty("--tag", V.colourTag(number));
-  return tag;
+  return el("span", { className: `tag ${V.colourTag(number)}` }, tagLabel(number));
 }
 
 // ---- Refresh ----------------------------------------------------------------------------------
@@ -631,16 +628,14 @@ function renderSide() {
   const stops = ui.all ? V.settingLimits(limits) : kaava.repo === ui.repo ? kaava.value?.limits ?? null : null;
   refreshKaava();
   const windows = V.windowRows(board.windows, stops, now).map((w) => {
-    // Set through the style object: the window's content security policy refuses style attributes.
-    const fill = el("span");
-    fill.style.width = `${Math.min(100, Math.max(0, w.used))}%`;
+    const used = Math.min(100, Math.max(0, w.used));
     return el("div", { className: w.near ? "window near" : "window" }, [
       el("div", { className: "line" }, [
         el("span", { className: "grow" }, w.label),
         el("span", { className: "num", title: "Paja starts no new build once the window is used up to this limit (Settings, else the repository's .paja/models, else the default)" },
           `${w.used}%${w.limit != null ? ` of ${w.limit}%` : ""}`),
       ]),
-      el("div", { className: "meter" }, fill),
+      el("progress", { className: "meter", max: 100, value: used }, `${used}%`),
       el("div", { className: "sub" }, w.resets),
     ]);
   });
@@ -718,9 +713,19 @@ let factoryBoxes = null;
 const HANDLE_STEP = 16;
 const FACTORY_BOXES = ["factory", "workers-region", "next"];
 
+// The dragged rows are one rule added at the end of desk.css's own sheet, which overrides the
+// default rows there; no element carries a style of its own (docs/design/desk.md). The rule's
+// index while there is one, else null.
+let factoryRule = null;
+
 function applyFactoryBoxes() {
-  const rows = factoryBoxes && factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" 16px ");
-  byId("view-factory").style.gridTemplateRows = rows || "";
+  const sheet = [...document.styleSheets].find((s) => s.href && s.href.endsWith("/desk.css"));
+  if (!sheet) return;
+  if (factoryRule !== null) sheet.deleteRule(factoryRule);
+  factoryRule = null;
+  if (!factoryBoxes) return;
+  const rows = factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" 16px ");
+  factoryRule = sheet.insertRule(`#view-factory { grid-template-rows: ${rows}; }`, sheet.cssRules.length);
 }
 
 // Move `handle` by `delta` pixels from the boxes' heights `from` (as drawn, when not given).
