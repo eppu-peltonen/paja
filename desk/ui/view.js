@@ -639,6 +639,34 @@ function pauseLine(paused, now, at) {
   return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
 }
 
+// Which of the header's run buttons show for the picked repository: `start` (Start, primary)
+// while nothing runs it, `stop` (Stop after this step, primary) while Desk's own run goes and no
+// stop was asked yet, and `stopNow` (Stop now, danger) while Desk's own run goes. So at most one
+// primary shows in every state. `pool` is `{ all, state, checkout, desk, terminal, stopping }`:
+// `all` while every repository is shown, `state` the pool's (`running` or `stopped`; null when
+// unknown), `checkout` whether Desk knows the repository's checkout, `desk` whether Desk's own run
+// goes, `terminal` the item a run from a terminal works on, `stopping` whether Stop after this
+// step was asked of Desk's run. A paused pool is a running one.
+function barButtons(pool) {
+  const one = !pool.all;
+  const desk = one && !!pool.desk;
+  return {
+    start: one && pool.state != null && pool.state !== "running" && !pool.desk && !pool.terminal && !!pool.checkout,
+    stop: desk && !pool.stopping,
+    stopNow: desk,
+  };
+}
+
+// The confirmation Stop now asks for `repo`'s run, naming what is lost: `{ title, text, verb }`,
+// `verb` the danger button's label.
+function stopNowAsk(repo) {
+  return {
+    title: `Stop ${repo} now?`,
+    text: `Stop now ends the agent or check each of Paja Desk's runs in ${repo} is in, partway through, with everything it started. That step's unfinished work is cut off; the next run picks the item up from that step. Stop after this step loses nothing.`,
+    verb: "Stop now",
+  };
+}
+
 // The buttons whose call is running, so a second click (or a key) while it runs does nothing.
 const busyButtons = new WeakSet();
 
@@ -699,7 +727,7 @@ const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
-  askedFor, filedNotice, recordText, BOX_MIN, fitBoxes, dragBoxes,
+  askedFor, filedNotice, recordText, barButtons, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, barCounts, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

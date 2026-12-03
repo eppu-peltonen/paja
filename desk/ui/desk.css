@@ -72,8 +72,11 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
 
 /* Nav: one button per view, the repository filter on the right. */
 #views { flex: none; display: flex; gap: var(--cds-spacing-02); align-items: center; padding: 0 var(--cds-spacing-04) var(--cds-spacing-02); }
-.view-tab { background: transparent; color: var(--cds-text-secondary); border: 1px solid var(--cds-border-subtle-01); padding: var(--cds-spacing-01) var(--cds-spacing-03); }
-.view-tab.active { color: var(--cds-text-primary); border-color: var(--cds-border-interactive); }
+/* A view tab is a ghost button in neutral text; the open view's has the interactive edge. */
+#views .view-tab { color: var(--cds-text-secondary); padding: 0 var(--cds-spacing-03); }
+#views .view-tab:hover, #views .view-tab.active { color: var(--cds-text-primary); }
+#views .view-tab.active { border-color: var(--cds-border-interactive); }
+#views .view-tab:disabled { color: var(--cds-text-disabled); }
 #repo-pick { margin: 0 0 0 auto; width: auto; max-width: 260px; padding: var(--cds-spacing-01) var(--cds-spacing-03); }
 #fig-needs-box.hot:active { filter: brightness(0.8); }
 /* The core's error is laid over the top of the screen, under the bar, so it never moves a region. */
@@ -102,7 +105,7 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
   border-bottom: 1px solid var(--cds-support-warning);
   color: var(--cds-support-warning);
 }
-#check-usage { margin-left: var(--cds-spacing-03); padding: 0 var(--cds-spacing-03); }
+#check-usage { margin-left: var(--cds-spacing-03); }
 .warning {
   flex: none;
   margin: 0;
@@ -111,23 +114,58 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
   color: var(--cds-text-error);
 }
 
+/* Buttons: Carbon's four kinds, primary, secondary, ghost and danger (docs/design/desk.md,
+   Buttons). Small (size-small) in the header and in rows, medium in a dialog's row of actions,
+   large with the class `large`. */
 button {
-  font: inherit;
-  padding: var(--cds-spacing-01) var(--cds-spacing-03);
-  border-radius: 3px;
-  border: 1px solid var(--cds-button-primary);
-  background: var(--cds-button-primary);
-  color: var(--cds-text-on-color);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: var(--cds-size-small);
+  margin: 0;
+  padding: 0 var(--cds-spacing-05);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: var(--cds-body-compact-01-font-weight);
+  line-height: var(--cds-body-compact-01-line-height);
+  letter-spacing: var(--cds-body-compact-01-letter-spacing);
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--cds-text-primary);
   cursor: pointer;
 }
-button.quiet { background: transparent; color: var(--cds-link-primary); border-color: var(--cds-border-interactive); }
-button:disabled { opacity: 0.6; cursor: default; }
-/* A press shows: darker and 1px down while held. Keyboard focus shows an outline. */
-button:not(:disabled):active { background: var(--cds-button-primary-active); border-color: var(--cds-button-primary-active); transform: translateY(1px); }
-button.quiet:not(:disabled):active, .tab:not(:disabled):active, .minus:not(:disabled):active { background: var(--cds-background-active); }
-button:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: 1px; }
+dialog .actions button { min-height: var(--cds-size-medium); }
+button.large { min-height: var(--cds-size-large); }
+button.primary { background: var(--cds-button-primary); color: var(--cds-text-on-color); }
+button.primary:hover { background: var(--cds-button-primary-hover); }
+button.primary:active { background: var(--cds-button-primary-active); }
+button.secondary { background: var(--cds-button-secondary); color: var(--cds-text-on-color); }
+button.secondary:hover { background: var(--cds-button-secondary-hover); }
+button.secondary:active { background: var(--cds-button-secondary-active); }
+button.ghost { background: transparent; color: var(--cds-link-primary); }
+button.ghost:hover { background: var(--cds-background-hover); color: var(--cds-link-primary-hover); }
+button.ghost:active { background: var(--cds-background-active); }
+button.danger { background: var(--cds-button-danger-primary); color: var(--cds-text-on-color); }
+button.danger:hover { background: var(--cds-button-danger-hover); }
+button.danger:active { background: var(--cds-button-danger-active); }
+/* Keyboard focus: the focus colour's 2px ring inside the edge, with a line of the background
+   between it and the fill, as Carbon draws it. */
+button:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 3px var(--cds-background);
+}
+button:disabled, button:disabled:hover, button:disabled:active {
+  background: var(--cds-button-disabled);
+  color: var(--cds-text-disabled);
+  cursor: not-allowed;
+}
+button.ghost:disabled, button.ghost:disabled:hover, button.ghost:disabled:active { background: transparent; }
+/* An icon-only button: square, its name in aria-label and its title. */
+button.icon { justify-content: center; min-width: var(--cds-size-small); padding: 0; }
 [hidden] { display: none !important; }
-#bar button { white-space: nowrap; padding: var(--cds-spacing-01) var(--cds-spacing-03); }
 label { display: block; margin: var(--cds-spacing-03) 0; }
 input, textarea, select {
   display: block;
@@ -142,7 +180,10 @@ input, textarea, select {
 }
 input::placeholder, textarea::placeholder { color: var(--cds-text-placeholder); }
 textarea { resize: vertical; }
-.actions { display: flex; gap: var(--cds-spacing-03); margin-top: var(--cds-spacing-03); }
+.actions { display: flex; gap: var(--cds-spacing-03); align-items: center; margin-top: var(--cds-spacing-03); }
+/* A dialog's own row of actions sits at its bottom, on the right: Cancel first, the primary or
+   danger button last. */
+.dialog-actions { justify-content: flex-end; }
 
 /* The screen: the open view beside the side panel. Each box scrolls inside itself. */
 #screen {
@@ -318,17 +359,7 @@ table.workers tr.busy:hover td { background: var(--cds-layer-hover-01); }
 table.workers tr.idle td { color: var(--cds-text-helper); }
 table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-01-font-size); }
 .flag { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
-.minus {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  line-height: var(--cds-body-compact-01-line-height);
-  background: transparent;
-  color: var(--cds-text-helper);
-  border: 1px solid var(--cds-border-subtle-01);
-}
-.minus:hover { color: var(--cds-link-primary); border-color: var(--cds-border-interactive); }
-.add-worker { margin-top: var(--cds-spacing-03); border-style: dashed; }
+.add-worker { margin-top: var(--cds-spacing-03); }
 .shrink-note { margin: 0 0 var(--cds-spacing-02); }
 .marks { letter-spacing: var(--cds-spacing-01); }
 .mark-pass { color: var(--cds-support-success); }
@@ -409,7 +440,6 @@ table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-
 #notices { max-height: 30%; overflow: auto; }
 #notices li { display: flex; gap: var(--cds-spacing-03); padding: var(--cds-spacing-02) var(--cds-spacing-03); background: var(--cds-layer-01); color: var(--cds-text-error); }
 #notices li span { flex: 1; white-space: pre-wrap; }
-#notices li button { padding: 0 var(--cds-spacing-03); }
 .answer textarea { margin-top: var(--cds-spacing-03); }
 .box-body .options li.option { padding: var(--cds-spacing-03) 0; }
 .box-body .options .recommended { display: block; color: var(--cds-support-info); font-size: var(--cds-label-01-font-size); margin-top: var(--cds-spacing-01); }

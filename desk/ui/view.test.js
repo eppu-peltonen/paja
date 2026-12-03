@@ -550,6 +550,36 @@ test("a busy button is disabled and says so until its call comes back, then is a
   assert.equal(await v.busy(button, "Filing…", async () => 7), 7, "a failed call leaves the button usable");
 });
 
+test("the header shows one primary run button for each state of the pool", () => {
+  const primaries = (b) => [b.start, b.stop].filter(Boolean).length;
+  const stopped = v.barButtons({ state: "stopped", checkout: true, desk: false, terminal: null });
+  assert.deepEqual(stopped, { start: true, stop: false, stopNow: false });
+  const running = v.barButtons({ state: "running", checkout: true, desk: true, terminal: null });
+  assert.deepEqual(running, { start: false, stop: true, stopNow: true }, "Stop after this step, with Stop now beside it");
+  const stopping = v.barButtons({ state: "running", checkout: true, desk: true, stopping: true });
+  assert.deepEqual(stopping, { start: false, stop: false, stopNow: true }, "a stop asked leaves only Stop now");
+  const paused = v.barButtons({ state: "running", checkout: true, desk: true, paused: { until_ms: 1 } });
+  assert.deepEqual(paused, running, "a paused pool is a running one");
+  for (const b of [stopped, running, stopping, paused]) assert.ok(primaries(b) <= 1);
+});
+
+test("the header offers nothing it can't do", () => {
+  const none = { start: false, stop: false, stopNow: false };
+  assert.deepEqual(v.barButtons({ state: "running", checkout: true, desk: false }), none, "a pool Desk didn't start");
+  assert.deepEqual(v.barButtons({ state: "stopped", checkout: true, terminal: 4 }), none, "a run from a terminal");
+  assert.deepEqual(v.barButtons({ state: "stopped", checkout: false }), none, "no checkout to run in");
+  assert.deepEqual(v.barButtons({ state: null, checkout: true }), none, "no pool read yet");
+  assert.deepEqual(v.barButtons({ all: true, state: "stopped", checkout: true, desk: true }), none, "every repository");
+  assert.deepEqual(v.barButtons({ state: "stopped", checkout: true, desk: true }), { start: false, stop: true, stopNow: true }, "Desk's run of one item");
+});
+
+test("Stop now's confirmation names what is lost, with the button's verb", () => {
+  const ask = v.stopNowAsk("acme/app");
+  assert.equal(ask.verb, "Stop now");
+  assert.match(ask.text, /acme\/app/);
+  assert.match(ask.text, /unfinished work is cut off/);
+});
+
 test("a cost still growing shows a plus and says why", () => {
   assert.equal(v.spend(0.5, 1200), "$0.50+");
   assert.equal(v.spend(0.5, 0), "$0.50");
