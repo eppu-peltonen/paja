@@ -48,11 +48,13 @@ function files(paths, shown = FILES_SHOWN) {
   return { shown: head, more, text };
 }
 
-// A hue from an item's number, so one item has one colour on every part of the screen.
-// Consecutive numbers land far apart (the golden angle).
+// The class of an item's colour, `tag-c0` to `tag-c15` (the item-tag palette in tokens.css), from
+// its number, so one item has one colour on every part of the screen. Consecutive numbers land far
+// apart (the golden angle around the palette's sixteen hues).
+const TAG_COLOURS = 16;
 function colourTag(number) {
-  const hue = Math.round((Number(number) * 137.508) % 360);
-  return `hsl(${hue} 70% 28%)`;
+  const hue = (Number(number) * 137.508) % 360;
+  return `tag-c${((Math.round(hue / (360 / TAG_COLOURS)) % TAG_COLOURS) + TAG_COLOURS) % TAG_COLOURS}`;
 }
 
 // A shape for an item's number, shown with its colour, so neighbours differ in two ways.

@@ -15,6 +15,7 @@ owns it. Instructions for agents working on Paja's own code live in [`../CLAUDE.
 | [`design/workflow.md`](./design/workflow.md) | You want to follow one piece of work from an issue to verified code on `main` |
 | [`design/landing.md`](./design/landing.md) | You need to know who decides whether a change lands, the risk tiers, and when a person is asked |
 | [`design/canon.md`](./design/canon.md) | You are building or reviewing a change and need the design rules code is shaped by, and where Paja breaks them today |
+| [`design/desk.md`](./design/desk.md) | You are building or reviewing a change to Paja Desk's screen and need its design system: the tokens, the rules, where things go and the components |
 | [`design/build-order.md`](./design/build-order.md) | You want to know what gets built next and the exit test for each step |
 | [`design/decisions.md`](./design/decisions.md) | You need a settled decision (language, work source, where workers run, budget) and why |
 | [`glossary.md`](./glossary.md) | You met a Finnish part name and want its meaning |

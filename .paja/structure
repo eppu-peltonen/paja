@@ -65,6 +65,15 @@ forbid crates/paja/src/kaava.rs crate::(describe|init|mcp)\b -- kaava.rs is belo
 forbid crates/paja/src/describe.rs crate::(init|mcp)\b -- describe.rs is below that module; move what both need below both
 forbid crates/paja/src/init*/** crate::mcp\b -- init is below the MCP server; move what both need below both
 
+# Paja Desk follows its design system (docs/design/desk.md): its stylesheets take every colour,
+# type size and spacing from the tokens in desk/ui/tokens.css, and no styling lives outside the
+# stylesheets (no `style` attribute, no write to an element's `.style`).
+forbid desk/ui/*.css !desk/ui/tokens.css #[0-9a-fA-F]{3,8}([^\w-]|$)|\b(rgba?|hsla?)\( -- use a colour token from desk/ui/tokens.css by its role (docs/design/desk.md, Colour); an item's own colour is a class from the item-tag palette
+forbid desk/ui/*.css !desk/ui/tokens.css \bfont(-size)?\s*:[^;}]*\d(px|r?em|pt|%|vw|vh)|\bfont-size\s*:\s*(\.?\d|x*-?small|medium|x*-?large|larger|smaller) -- use a type style's tokens from desk/ui/tokens.css (docs/design/desk.md, Type)
+forbid desk/ui/*.css !desk/ui/tokens.css \b(padding|margin|gap|row-gap|column-gap)(-[a-z-]+)?\s*:[^;}]*\d(\.\d+)?px -- use a spacing token from desk/ui/tokens.css (docs/design/desk.md, Spacing)
+forbid desk/ui/*.html \sstyle\s*=|<style\b -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
+forbid desk/ui/*.js \.style\b|setAttribute\(\s*["']style|\bstyle\s*:\s*["'`] -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
+
 forbid crates/paja/src/** !crates/paja/src/home.rs HomeLock::take -- take the home lock with Home::lock or Home::lock_within, so every write holds the home's own lock
 
 # Lines from the first match to the end of a file are not judged by `forbid` (a file's own tests).

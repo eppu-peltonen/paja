@@ -111,7 +111,9 @@ the real repository, to the smoke tests.
 - `desk/`: Paja Desk, a Tauri 2 app (`paja-desk`) that calls the core in-process; `desk/ui/` is plain HTML, CSS and
   JavaScript. Not a default workspace member: build and test it with `-p paja-desk` (on Linux it needs WebKitGTK's
   development packages). Its Tauri permissions (`desk/capabilities/`, `desk/tauri.conf.json`) and its installer
-  (`desk/tauri.bundle.json`, `desk/installer.nsh`, which edits PATH) are high risk.
+  (`desk/tauri.bundle.json`, `desk/installer.nsh`, which edits PATH) are high risk. Desk follows the design system in
+  `docs/design/desk.md`: `desk/ui/tokens.css`, loaded before `desk.css`, holds its tokens and loads the fonts bundled
+  in `desk/ui/fonts/`; the tokens' values come from `desk/carbon/gray-100.json`.
 - `crates/paja/tests/smoke.rs`: end-to-end test that drives the real binary. Its fake `gh` and `claude` are shell
   scripts; on Windows `crates/paja/examples/fake_tool.rs` runs them, so run the whole `cargo test`, which builds it.
 - `evals/`: harness evals that run headless Claude Code (need a signed-in `claude`; not run in CI).
@@ -139,7 +141,8 @@ the real repository, to the smoke tests.
   test that needs a token-shaped string (`ghp_…`, `Bearer …`, a JWT) builds it at run time from parts, never writes it
   as one literal, so secret scanners have nothing to flag.
 - **Docs describe Paja, nothing else.** `docs/` and other Markdown cover only how the system works and what agents
-  need to work in it. Leave out references to other projects, research, and notes on inspiration or lineage.
+  need to work in it. Leave out references to other projects, research, and notes on inspiration or lineage. A
+  standard the code follows is named where it is followed.
 
 ## Design rules
 
@@ -166,6 +169,22 @@ to break them again.
 9. **What a machine can check, a machine checks.** Mechanical rules live in `.paja/structure` or the linter; never
    suppress a check to pass it.
 10. **Tests go through the interface.** Test the public surface; decisions without the world; end-to-end proves wiring.
+
+## Desk rules
+
+What every change to Paja Desk's screen (`desk/ui/`) keeps; the detail is in
+[`docs/design/desk.md`](docs/design/desk.md).
+
+1. **Tokens only.** Every colour, type size and spacing comes from `desk/ui/tokens.css`; no raw value, no token of
+   Paja's own.
+2. **Components from the doc only.** Use a component as `docs/design/desk.md` writes it; one that isn't there is added
+   to the doc, from Carbon, in the same pull request first. Never a one-off style.
+3. **One primary action per view.**
+4. **Colour means state or action.** The support colours for state, the interactive colour for action, never
+   decoration.
+5. **A control goes in the region the doc gives its kind.**
+6. **The doc changes with Desk.** A change to how Desk looks or is laid out updates `docs/design/desk.md` in the same
+   pull request.
 
 ## How changes land
 
