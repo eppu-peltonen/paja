@@ -21,7 +21,7 @@ mod reads;
 
 use reads::{
     cut_short, failed_checks, failed_job, is_user_login, label_missing, last_table, merge_refusal,
-    parse_settings, permits_writing,
+    parse_open_issues, parse_settings, permits_writing, query_value,
 };
 
 /// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
@@ -146,22 +146,18 @@ impl Forge for GhForge<'_> {
             })
     }
 
+    /// Read from the REST issues listing, not `gh issue list --label`: gh answers that from
+    /// GitHub's search index, which can lag a label just added to an older issue.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>> {
-        let out = self.gh(&[
-            "issue",
-            "list",
-            "--label",
-            label,
-            "--state",
-            "open",
-            "--limit",
-            &limit.to_string(),
-            "--json",
-            "number,title,body,url,labels,author",
-        ])?;
-        serde_json::from_str(&out).with_context(|| {
+        let path = format!(
+            "repos/{{owner}}/{{repo}}/issues?state=open&labels={}&per_page=100",
+            query_value(label)
+        );
+        let out = self.gh(&["api", &path, "--paginate"])?;
+        parse_open_issues(&out, limit).with_context(|| {
             format!(
-                "`{} issue list` printed something that is not a list of issues",
+                "`{} api {path} --paginate` printed something that is not a list of issues; \
+                 check `gh auth status`",
                 program()
             )
         })

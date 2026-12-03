@@ -868,7 +868,7 @@ fn the_mcp_server_answers_and_files_issues() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
              {permission}\
@@ -957,7 +957,7 @@ fn fake_gh(dir: &Path, issues: &str) -> std::path::PathBuf {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {log}\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {log}; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              {permission}\
              *) cat {issues} ;;\nesac\n",
             log = slash(&dir.join("gh.log")),
@@ -1150,10 +1150,7 @@ fn work_sync_imports_labelled_issues_and_next_picks_the_oldest() {
     assert!(ok, "{report}");
     assert_eq!(report["imported"], serde_json::json!([7, 3]));
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
-    assert!(
-        log.contains("--label factory") && log.contains("--state open"),
-        "{log}"
-    );
+    assert!(log.contains(&list_call("factory")), "{log}");
 
     // The sync remembers its checkout once, so Paja Desk knows where the repository lives.
     let (ok, again) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
@@ -1282,7 +1279,7 @@ fn work_waits_on_open_dependencies_until_they_close() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              {permission}\
              \"api repos/\"*) cat {d}/state-${{2##*/}} ;;\n\
@@ -1359,7 +1356,7 @@ fn work_answer_says_when_it_cannot_read_the_labels_file() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              {permission}\
              *) ;;\nesac\n",
@@ -1424,7 +1421,7 @@ fn work_answer_comments_and_requeues_and_work_file_opens_an_issue() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
              {permission}\
@@ -1552,7 +1549,7 @@ fn a_repository_names_its_own_work_and_follow_up_labels() {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/game\"}}' ;;\n\
-             \"issue list\") case \"$*\" in *\"--label game \"*) echo '[{{\"number\": 4, \"title\": \"Add a boss\", \"body\": \"\", \"url\": \"https://example.com/4\", \"author\": {{\"login\": \"paja-bot\"}}}}]' ;; *) echo '[]' ;; esac ;;\n\
+             {LIST_CALL} case \"$2\" in *\"labels=game&\"*) echo '[{{\"number\": 4, \"title\": \"Add a boss\", \"body\": \"\", \"html_url\": \"https://example.com/4\", \"user\": {{\"login\": \"paja-bot\"}}}}]' ;; *) echo '[]' ;; esac ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
              {permission}\
              *) ;;\nesac\n",
@@ -1578,6 +1575,45 @@ fn a_repository_names_its_own_work_and_follow_up_labels() {
     assert!(!log.contains("factory"), "{log}");
 }
 
+/// An older issue just given the work label is missing from GitHub's search index, which `gh
+/// issue list --label` reads; the REST issues listing has it, and sync reads that.
+#[test]
+fn work_sync_imports_an_issue_the_search_index_has_not_seen_labelled_yet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("game"), tmp.path().join("home"));
+    init_repo(&repo);
+    std::fs::create_dir_all(repo.join(".paja")).unwrap();
+    std::fs::write(repo.join(".paja/labels"), "work game\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "labels"]);
+    let d = slash(tmp.path());
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/game\"}}' ;;\n\
+             \"issue list\") echo '[]' ;;\n\
+             {LIST_CALL} case \"$2\" in *\"labels=game&\"*) echo '[{{\"number\": 7, \"title\": \"Add a boss\", \"body\": \"Old idea.\", \"html_url\": \"https://example.com/7\", \"labels\": [{{\"name\": \"game\"}}], \"user\": {{\"login\": \"paja-bot\"}}}}]' ;; *) echo '[]' ;; esac ;;\n\
+             {permission}\
+             *) ;;\nesac\n",
+            permission = permission(&d),
+        ),
+    );
+    let with_gh = [("PAJA_GH", gh.as_path())];
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+    assert_eq!(report["imported"], serde_json::json!([7]), "{report}");
+    let (ok, items) = paja_with(&home, &repo, &["work", "list"], &with_gh);
+    assert!(ok, "{items}");
+    assert_eq!(items.as_array().map(Vec::len), Some(1), "{items}");
+    assert_eq!(items[0]["number"], 7, "{items}");
+    assert_eq!(items[0]["status"], "queued", "{items}");
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert!(log.contains(&list_call("game")), "{log}");
+    assert!(!log.contains("issue list"), "{log}");
+}
+
 /// A `gh` that lists one work issue (#4) and one follow-up issue (#2, older) by label, and
 /// counts a follow-up listed under both labels once. An issue's state reads `closed` once the
 /// file `closed-on-github` is in `dir`, and open before.
@@ -1589,9 +1625,9 @@ fn queue_gh(dir: &std::path::Path) -> std::path::PathBuf {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
-             \"issue list\") case \"$*\" in \
-             *\"--label factory-follow-up \"*) echo '[{{\"number\": 2, \"title\": \"Tidy\", \"body\": \"\", \"url\": \"https://example.com/2\", \"author\": {{\"login\": \"paja-bot\"}}}}]' ;; \
-             *\"--label factory \"*) echo '[{{\"number\": 4, \"title\": \"Build\", \"body\": \"\", \"url\": \"https://example.com/4\", \"author\": {{\"login\": \"paja-bot\"}}}}]' ;; \
+             {LIST_CALL} case \"$2\" in \
+             *\"labels=factory-follow-up&\"*) echo '[{{\"number\": 2, \"title\": \"Tidy\", \"body\": \"\", \"html_url\": \"https://example.com/2\", \"user\": {{\"login\": \"paja-bot\"}}}}]' ;; \
+             *\"labels=factory&\"*) echo '[{{\"number\": 4, \"title\": \"Build\", \"body\": \"\", \"html_url\": \"https://example.com/4\", \"user\": {{\"login\": \"paja-bot\"}}}}]' ;; \
              *) echo '[]' ;; esac ;;\n\
              {permission}\
              \"api \"*) case \"$2\" in *events) if [ -f {d}/events-down ]; then echo 'HTTP 503' >&2; exit 1; fi; \
@@ -1929,7 +1965,7 @@ fn work_sync_reads_the_labels_from_a_default_branch_not_called_main() {
     );
     assert!(ok, "{report}");
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
-    assert!(log.contains("issue list --label game"), "{log}");
+    assert!(log.contains(&list_call("game")), "{log}");
 }
 
 #[test]
@@ -1968,7 +2004,7 @@ fn gh_naming(dir: &Path, name: &str, issues: &str) -> std::path::PathBuf {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"{name}\"}}' ;;\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              {permission}\
              *) ;;\nesac\n",
             listed = list_issues(&d, "issues.json"),
@@ -2527,13 +2563,28 @@ fn allow_unattended_host(home: &Path, cwd: &Path) {
     assert!(ok, "{report}");
 }
 
-/// What a fake `gh` prints for `issue list`: the issues in `{d}/{file}`, each opened by
-/// `paja-bot` (an account that can write, see [`permission`]) unless the file names authors
-/// itself, as GitHub names every issue's author.
+/// A fake `gh`'s case pattern for the REST listing of a label's open issues, any label; the
+/// label is in `$2` as `labels=<label>&`. It skips `gh`'s `{owner}/{repo}` placeholders: on
+/// Windows the shell that runs the fake strips their braces.
+const LIST_CALL: &str = "\"api repos/\"*\"/issues?\"*)";
+
+/// What a fake `gh`'s log line for [`LIST_CALL`] holds after the placeholders, any label.
+const LIST_CALL_LOGGED: &str = "/issues?state=open&labels=";
+
+/// How a fake `gh`'s log line for listing the open issues labelled `label` ends.
+fn list_call(label: &str) -> String {
+    format!("{LIST_CALL_LOGGED}{label}&per_page=100 --paginate")
+}
+
+/// What a fake `gh` prints for [`LIST_CALL`]: the issues in `{d}/{file}` (written with `url`
+/// and `author`, as `gh issue list` names them) in the REST shape, each opened by `paja-bot`
+/// (an account that can write, see [`permission`]) unless the file names authors itself, as
+/// GitHub names every issue's author.
 fn list_issues(d: &str, file: &str) -> String {
     format!(
-        "if grep -q '\"author\"' {d}/{file}; then cat {d}/{file}; else sed 's/\"number\":/\"author\": \
-         {{\"login\": \"paja-bot\"}}, \"number\":/g' {d}/{file}; fi"
+        "if grep -q '\"author\"' {d}/{file}; then sed 's/\"author\":/\"user\":/g; \
+         s/\"url\":/\"html_url\":/g' {d}/{file}; else sed 's/\"number\":/\"user\": \
+         {{\"login\": \"paja-bot\"}}, \"number\":/g; s/\"url\":/\"html_url\":/g' {d}/{file}; fi"
     )
 }
 
@@ -2596,7 +2647,7 @@ impl Factory {
             "gh",
             format!(
                 "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-                 \"issue list\") {listed} ;;\n\
+                 {LIST_CALL} {listed} ;;\n\
                  \"repo view\") case \"$*\" in *viewerPermission*) if [ -f {d}/settings-after.json ]; then cat {d}/settings-after.json; exit 0; fi ;; esac\n\
                  echo '{view}' ;;\n\
                  \"workflow list\") if [ -f {d}/workflows-down ]; then echo 'HTTP 403: Resource not accessible' >&2; exit 1; fi\n\
@@ -2837,10 +2888,7 @@ fn a_run_uses_the_labels_main_names() {
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "landed", "{report}");
     let log = f.gh_log();
-    assert!(
-        log.contains("issue list --label game --state open"),
-        "{log}"
-    );
+    assert!(log.contains(&list_call("game")), "{log}");
     assert!(!log.contains("factory"), "{log}");
 }
 
@@ -3157,13 +3205,13 @@ fn run_takes_a_work_item_before_an_older_follow_up_and_the_follow_up_next() {
     )
     .unwrap();
     let gh_script = f.tmp.path().join("gh");
-    let listed = format!("\"issue list\") {} ;;", list_issues(&d, "issues.json"));
+    let listed = format!("{LIST_CALL} {} ;;", list_issues(&d, "issues.json"));
     let script = std::fs::read_to_string(&gh_script).unwrap();
     assert!(script.contains(&listed), "{script}");
     let script = script.replace(
         &listed,
         &format!(
-            "\"issue list\") case \"$*\" in *\"--label factory-follow-up \"*) {} ;; \
+            "{LIST_CALL} case \"$2\" in *\"labels=factory-follow-up&\"*) {} ;; \
              *) {} ;; esac ;;",
             list_issues(&d, "follow-ups.json"),
             list_issues(&d, "issues.json")
@@ -3610,7 +3658,7 @@ fn the_default_branch_github_names_is_read_without_origin_head_or_main() {
         &format!(
             "#!/bin/sh\necho \"$@\" >> {}\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\", \"defaultBranchRef\": {{\"name\": \"trunk\"}}}}' ;;\n\
-             \"issue list\") echo '[]' ;;\nesac\n",
+             {LIST_CALL} echo '[]' ;;\nesac\n",
             slash(tmp.path().join("gh.log").as_path())
         ),
     );
@@ -3632,7 +3680,7 @@ fn the_default_branch_github_names_is_read_without_origin_head_or_main() {
     assert!(
         calls
             .lines()
-            .any(|l| l.starts_with("issue list") && l.contains("game")),
+            .any(|l| l.starts_with("api repos/") && l.ends_with(&list_call("game"))),
         "{calls}"
     );
     // It read two files from the default branch, and asked GitHub for its name once.
@@ -4238,7 +4286,7 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
         &format!(
             "#!/bin/sh\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              {permission}\
              api*) echo closed ;;\n\
              *) cat {issues} ;;\nesac\n",
@@ -4366,7 +4414,7 @@ fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
         &format!(
             "#!/bin/sh\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              {permission}\
              api*) n=${{2##*/}}; if grep -qx \"$n\" {open}; then echo open; else echo closed; fi ;;\n\
              *) cat {issues} ;;\nesac\n",
@@ -11188,6 +11236,7 @@ fn triage_factory(answer: &str) -> (Factory, std::path::PathBuf) {
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"workflow list\") echo 'CI	active	1' ;;\n\
              \"issue list\") case \"$*\" in *\"--label factory-follow-up \"*) cat {d}/followups.json ;; *) echo '[]' ;; esac ;;\n\
+             {LIST_CALL} case \"$2\" in *\"labels=factory-follow-up&\"*) cat {d}/followups.json ;; *) echo '[]' ;; esac ;;\n\
              \"issue comment\") if [ -f {d}/comment-fails ] && grep -q 'as a duplicate of this issue' \"$5\"; then echo 'comment refused' >&2; exit 1; fi; \
              if [ -f {d}/close-comment-fails ] && ! grep -q 'as a duplicate of this issue' \"$5\"; then echo 'comment refused' >&2; exit 1; fi; \
              if [ -f {d}/comment-posts-then-fails ] && grep -q 'as a duplicate of this issue' \"$5\"; then head -n 1 \"$5\" >> {d}/posted-$3; echo 'connection reset' >&2; exit 1; fi ;;\n\
@@ -14427,7 +14476,7 @@ fn checks_that_change_git_configuration_stop_the_run() {
     );
     // Nor do the other commands that run git or gh there.
     let with_gh = [("PAJA_GH", f.gh.as_path())];
-    let sync_runs = || f.gh_log().matches("issue list").count();
+    let sync_runs = || f.gh_log().matches(LIST_CALL_LOGGED).count();
     let synced_before = sync_runs();
     for args in [
         &["work", "sync"][..],
@@ -20305,7 +20354,7 @@ fn a_tamper_locked_repository_refuses_work_answer_and_work_file() {
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
-             \"issue list\") {listed} ;;\n\
+             {LIST_CALL} {listed} ;;\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"issue create\") echo https://example.com/9 ;;\n\
              {permission}\

@@ -12,7 +12,7 @@ running `gh` (install the GitHub CLI and run `gh auth login`)
 ```
 
 ```text
-`gh issue list` failed in <checkout>: <gh's message>; check `gh auth status` and that this checkout has a GitHub remote
+`gh api repos/{owner}/{repo}/issues?state=open&labels=<label>&per_page=100` failed in <checkout>: <gh's message>; check `gh auth status` and that this checkout has a GitHub remote
 ```
 
 Install the GitHub CLI, run `gh auth login`, and run Paja from a checkout that has a GitHub remote. Check with
