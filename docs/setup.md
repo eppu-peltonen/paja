@@ -1,8 +1,8 @@
 # Setting up Paja
 
-How to install Paja and start it on its own queue. Paja runs natively on Windows and Linux. Before the first
-run, read [`safety.md`](./safety.md): what the agents can do on your machine, the sandbox and a GitHub token
-limited to one repository.
+How to install Paja and start it on its own queue. Paja runs natively on Windows and Linux. Before the first run, read
+[`safety.md`](./safety.md): what the agents can do on your machine, the sandbox and a GitHub token limited to one
+repository.
 
 ## What Paja needs
 
@@ -15,8 +15,7 @@ limited to one repository.
 
 Each release on <https://github.com/eppu-peltonen/paja/releases> has a `paja` archive per platform and a
 `SHA256SUMS` file: `x86_64-pc-windows-msvc` (`.zip`) and `x86_64-unknown-linux-gnu` (`.tar.gz`). There are no macOS
-builds. Each archive holds `paja` (`paja.exe` on Windows), the
-license, the README and the changelog.
+builds. Each archive holds `paja` (`paja.exe` on Windows), the license, the README and the changelog.
 
 On Windows, in PowerShell, install the other tools, then put `paja.exe` in a folder on your `PATH`:
 
