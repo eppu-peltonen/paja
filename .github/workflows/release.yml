@@ -19,10 +19,6 @@ jobs:
         include:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
     runs-on: ${{ matrix.os }}
@@ -50,21 +46,14 @@ jobs:
             (cd dist && 7z a -tzip "${name}.zip" "${name}" >/dev/null)
           else
             cp "target/${{ matrix.target }}/release/paja" "dist/${name}/"
-            # BSD tar on macOS would add AppleDouble `._*` entries for extended attributes.
-            COPYFILE_DISABLE=1 tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+            tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           fi
           rm -r "dist/${name}"
       - name: Smoke-test the binary
-        # The cross-built x86_64 macOS binary runs on Apple silicon through Rosetta.
         shell: bash
         run: |
           bin="target/${{ matrix.target }}/release/paja"
           [ "${{ runner.os }}" = Windows ] && bin="${bin}.exe"
-          if [ "${{ matrix.target }}" = x86_64-apple-darwin ] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
-            echo "no Rosetta on this runner, so the x86_64 binary is only checked by file type"
-            file "$bin" | grep -q x86_64
-            exit 0
-          fi
           "$bin" --version
           "$bin" --json --version | grep -q "\"commit\":\"${GITHUB_SHA:0:12}\""
       - uses: actions/upload-artifact@v4
@@ -76,7 +65,8 @@ jobs:
   desk:
     # Paja Desk's installers, each carrying the matching `paja` as a Tauri sidecar so
     # installing Desk also installs the CLI: NSIS on Windows (it puts paja on the user's PATH),
-    # a dmg on macOS, an AppImage and a deb on Linux. Unsigned for now.
+    # an AppImage and a deb on Linux. Unsigned for now. No macOS builds: Paja ships for Windows
+    # and Linux only.
     strategy:
       fail-fast: false
       matrix:
@@ -84,12 +74,6 @@ jobs:
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             bundles: nsis
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            bundles: dmg
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            bundles: dmg
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             bundles: appimage,deb
@@ -124,7 +108,7 @@ jobs:
         run: |
           mkdir -p dist
           out="target/${{ matrix.target }}/release/bundle"
-          find "$out" -maxdepth 2 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} dist/ \;
+          find "$out" -maxdepth 2 -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} dist/ \;
           # Tauri names them after the product, "Paja Desk", and a release asset can't hold a
           # space: paja-desk_<version>_<arch>.<ext>, as docs/setup.md lists them.
           for f in dist/*; do

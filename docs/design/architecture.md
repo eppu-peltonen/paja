@@ -1711,9 +1711,9 @@ building, never skipped as a whole, since Mestari's CI wait reads a pull request
 job that only started after another finished would let the wait end early. Every push to `main` runs everything.
 
 Each `v*` release also builds Desk's installers with Tauri's bundler (the `desk` job in `release.yml`): NSIS on
-Windows, a dmg per Mac architecture, an AppImage and a deb on Linux, unsigned for now. The installer carries the
+Windows, an AppImage and a deb on Linux, unsigned for now (no macOS builds). The installer carries the
 `paja` built from the same commit as a Tauri sidecar (`desk/tauri.bundle.json`, which only the release build merges
 in, names `desk/binaries/paja-<target>`), next to `paja-desk`: in the install folder on Windows, which the NSIS hooks in
-`desk/installer.nsh` put on the user's `PATH`, inside the app on macOS and in `/usr/bin` from the deb. Desk's activity
+`desk/installer.nsh` put on the user's `PATH`, and in `/usr/bin` from the deb. Desk's activity
 strip header runs that `paja` (next to its own executable, else on `PATH`) with `--json --version`, shows its full path (a bare name
 is looked up on `PATH`), and warns when its version differs from Desk's; a test keeps `desk/tauri.conf.json`, Desk's crate and the core's crate at one version.

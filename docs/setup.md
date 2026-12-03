@@ -1,6 +1,6 @@
 # Setting up Paja
 
-How to install Paja and start it on its own queue. Paja runs natively on Windows, Linux and macOS. Before the first
+How to install Paja and start it on its own queue. Paja runs natively on Windows and Linux. Before the first
 run, read [`safety.md`](./safety.md): what the agents can do on your machine, the sandbox and a GitHub token
 limited to one repository.
 
@@ -14,8 +14,8 @@ limited to one repository.
 ## Install a release
 
 Each release on <https://github.com/eppu-peltonen/paja/releases> has a `paja` archive per platform and a
-`SHA256SUMS` file: `x86_64-pc-windows-msvc` (`.zip`), `aarch64-apple-darwin` (Apple silicon), `x86_64-apple-darwin`
-(Intel Macs) and `x86_64-unknown-linux-gnu` (`.tar.gz`). Each archive holds `paja` (`paja.exe` on Windows), the
+`SHA256SUMS` file: `x86_64-pc-windows-msvc` (`.zip`) and `x86_64-unknown-linux-gnu` (`.tar.gz`). There are no macOS
+builds. Each archive holds `paja` (`paja.exe` on Windows), the
 license, the README and the changelog.
 
 On Windows, in PowerShell, install the other tools, then put `paja.exe` in a folder on your `PATH`:
@@ -42,19 +42,18 @@ if ($want -and $got -eq $want) {
 The `if` block installs `paja.exe` only when the archive's checksum matches the release's `SHA256SUMS`, and adds its
 folder to your `PATH` only once, so an update can run the same lines.
 
-On macOS or Linux, install Git, the GitHub CLI and Claude Code, then (with the archive for your machine):
+On Linux, install Git, the GitHub CLI and Claude Code, then:
 
 ```sh
 v=$(curl -fsSL https://api.github.com/repos/eppu-peltonen/paja/releases/latest | sed -n 's/.*"tag_name": *"\(.*\)".*/\1/p')
-name="paja-${v#v}-aarch64-apple-darwin"   # or x86_64-apple-darwin, x86_64-unknown-linux-gnu
+name="paja-${v#v}-x86_64-unknown-linux-gnu"
 curl -fsSLO "https://github.com/eppu-peltonen/paja/releases/download/$v/$name.tar.gz"
 curl -fsSLO "https://github.com/eppu-peltonen/paja/releases/download/$v/SHA256SUMS"
-grep " $name.tar.gz\$" SHA256SUMS | shasum -a 256 -c - \
+grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c - \
   && tar -xzf "$name.tar.gz" && mkdir -p ~/.local/bin && cp "$name/paja" ~/.local/bin/
 ```
 
-The last command installs `paja` only when its checksum matches. Where `shasum` is missing (some minimal Linux
-installs), use `sha256sum -c -` in its place.
+The last command installs `paja` only when its checksum matches.
 
 `~/.local/bin` must be on your `PATH`. Open a new terminal (on Windows, a new PowerShell window), sign in with
 `gh auth login` and `claude`, and check with `paja --version`, which names the version and the commit it was built
@@ -96,7 +95,7 @@ The clone can go anywhere. Keep Paja's home in its default place (`.paja` in you
 deny-list hook's binary there, and other accounts must not be able to write to it. A drive without permissions, such
 as FAT32 or exFAT, won't work.
 
-### Linux and macOS
+### Linux
 
 Install Git, rustup (<https://rustup.rs>), the GitHub CLI and Claude Code, sign in to `gh` and `claude`, then:
 
@@ -386,7 +385,7 @@ shows what was detected and the files, and links the pull request), `/paja:check
 part, and explain each failure with its fix), `/paja:status` (what is queued, active or waiting on you), `/paja:answer`
 (answer a question Paja asked on an issue and queue the item again) and `/paja:spec` (turn the conversation into an
 issue with the work label, shown to you to approve first). With `paja` installed on `PATH` as above, install the plugin
-with one command, the same on Windows, Linux and macOS:
+with one command, the same on Windows and Linux:
 
 ```sh
 claude plugin install paja --marketplace eppu-peltonen/paja
@@ -495,11 +494,6 @@ installing Desk is enough to use the CLI and the Claude Code plugin too:
   `paja.exe`, on your `PATH` (uninstalling takes it off again). Open a new terminal to use `paja`. The installer isn't
   signed yet, so SmartScreen may stop it: choose **More info**, then **Run anyway**. Desk uses WebView2, which
   Windows 10 and 11 already have.
-- **macOS:** `paja-desk_<version>_aarch64.dmg` (Apple silicon) or `_x64.dmg` (Intel). Drag Paja Desk to
-  Applications. The app isn't signed yet, so open it the first time by right-clicking it in Applications and choosing
-  **Open**, then **Open** again (on newer macOS, if that isn't offered: System Settings, Privacy & Security,
-  **Open Anyway**). To use the `paja` inside it from a terminal:
-  `sudo ln -sf "/Applications/Paja Desk.app/Contents/MacOS/paja" /usr/local/bin/paja`.
 - **Linux:** `paja-desk_<version>_amd64.deb` installs `paja-desk` and `paja` in `/usr/bin`
   (`sudo apt install ./paja-desk_<version>_amd64.deb`). The `.AppImage` runs without installing
   (`chmod +x` it first), but its `paja` stays inside it, so install `paja` from its archive as well.

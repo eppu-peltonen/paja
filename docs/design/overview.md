@@ -10,8 +10,8 @@ fleet. Claude Code is also the worker that writes the code, so Paja never reimpl
 
 ## Principles
 
-- **Runs natively on Windows.** Windows is a first-class platform, as are Linux and macOS: Paja builds, tests and
-  runs on each without WSL or a VM, and CI runs on Windows and Linux. Platform differences (home directory, private
+- **Runs natively on Windows.** Windows is a first-class platform, as is Linux: Paja builds, tests and
+  runs on each without WSL or a VM, and CI runs on both. macOS isn't built, tested or released. Platform differences (home directory, private
   files, the shell for checks, hook quoting) live in one module, `platform.rs`; the rest of the core is the same
   everywhere. Shell commands use the POSIX shell that Git for Windows brings, which Claude Code on Windows needs too.
 - **One core, many front ends.** The core has no UI of its own. A CLI with JSON output, an MCP server and an HTTP API
