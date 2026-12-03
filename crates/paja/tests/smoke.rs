@@ -2564,15 +2564,16 @@ fn allow_unattended_host(home: &Path, cwd: &Path) {
 }
 
 /// A fake `gh`'s case pattern for the REST listing of a label's open issues, any label; the
-/// label is in `$2` as `labels=<label>&`.
-const LIST_CALL: &str = "\"api repos/{owner}/{repo}/issues?\"*)";
+/// label is in `$2` as `labels=<label>&`. It skips `gh`'s `{owner}/{repo}` placeholders: on
+/// Windows the shell that runs the fake strips their braces.
+const LIST_CALL: &str = "\"api repos/\"*\"/issues?\"*)";
 
-/// How the call [`LIST_CALL`] matches starts in a fake `gh`'s log, any label.
-const LIST_CALL_LOGGED: &str = "api repos/{owner}/{repo}/issues?";
+/// What a fake `gh`'s log line for [`LIST_CALL`] holds after the placeholders, any label.
+const LIST_CALL_LOGGED: &str = "/issues?state=open&labels=";
 
-/// The line a fake `gh`'s log holds for listing the open issues labelled `label`.
+/// How a fake `gh`'s log line for listing the open issues labelled `label` ends.
 fn list_call(label: &str) -> String {
-    format!("api repos/{{owner}}/{{repo}}/issues?state=open&labels={label}&per_page=100 --paginate")
+    format!("{LIST_CALL_LOGGED}{label}&per_page=100 --paginate")
 }
 
 /// What a fake `gh` prints for [`LIST_CALL`]: the issues in `{d}/{file}` (written with `url`
@@ -3676,7 +3677,12 @@ fn the_default_branch_github_names_is_read_without_origin_head_or_main() {
     );
     // The work label came from origin/trunk.
     let calls = std::fs::read_to_string(&log).unwrap();
-    assert!(calls.lines().any(|l| l == list_call("game")), "{calls}");
+    assert!(
+        calls
+            .lines()
+            .any(|l| l.starts_with("api repos/") && l.ends_with(&list_call("game"))),
+        "{calls}"
+    );
     // It read two files from the default branch, and asked GitHub for its name once.
     assert_eq!(
         calls
