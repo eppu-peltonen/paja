@@ -85,24 +85,24 @@ impl Launcher {
         }
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         if runs.get_mut(repo).is_some_and(|run| alive(&mut run.child)) {
-            bail!("Desk is already running {repo}; stop that run first");
+            bail!("Paja is already running {repo}; stop that run first");
         }
         if paja::mestari::pool::status(home, repo)?.state == "running" {
             bail!(
                 "a pool is already running for {repo} (started from a terminal or another \
-                 Desk); change its workers with the worker count, or stop it there first"
+                 Paja window); change its workers with the worker count, or stop it there first"
             );
         }
         if home.repo_run_held(repo)? {
             bail!(
                 "a paja run is already going for {repo} (started from a terminal or another \
-                 Desk, maybe between items); stop it there first"
+                 Paja window, maybe between items); stop it there first"
             );
         }
         if let Some(number) = running_item(home, repo)? {
             bail!(
                 "a paja run is already working on {repo}#{number} (started from a terminal or \
-                 another Desk); stop it there first"
+                 another Paja window); stop it there first"
             );
         }
         let log = log_path(home, repo);
@@ -132,7 +132,7 @@ impl Launcher {
         }
         let mut child = spawn_retrying_busy(&mut cmd).with_context(|| {
             format!(
-                "starting {} (install Paja, or Desk's installer, which includes it)",
+                "starting {} (install paja, or the Paja Desk installer, which includes it)",
                 self.program.display()
             )
         })?;
@@ -158,10 +158,10 @@ impl Launcher {
     pub fn stop(&self, repo: &str, now: bool) -> Result<()> {
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         let Some(run) = runs.get_mut(repo) else {
-            bail!("Desk isn't running {repo}; a run started in a terminal stops with Ctrl-C there");
+            bail!("Paja isn't running {repo}; a run started in a terminal stops with Ctrl-C there");
         };
         if !alive(&mut run.child) {
-            bail!("Desk's run of {repo} has already ended");
+            bail!("Paja's run of {repo} has already ended");
         }
         let line = if now { "stop now\n" } else { "stop\n" };
         let sent = run

@@ -142,7 +142,7 @@ serves, and nowhere else.
 
 - **Header** (`#bar`), one row of `header-height` across the top that never wraps (at 1024px wide and up it fits;
   narrower, the repository switcher shrinks first). Left to right, and nothing else:
-  1. the product name, Paja Desk;
+  1. the product name, "Paja - Software Factory" (the window title is "Paja");
   2. the repository switcher (`#repo-pick`, a select), shown with one repository too, so the person always sees where
      they are; with two or more it also offers `all repositories`;
   3. the pool's state: its status indicator (`running`, `paused`, `stopping` or `stopped`, see Status; `view.js`'s
@@ -361,7 +361,7 @@ The modals:
 | The item's detail (`#card`, large) | The item tag and its whole title | Tabs: Question and Talk with Mestari for an item that needs the person, then Run and Run record for every item. `view.js`'s `detailTabs` lists them. | Close; on the Question tab, Send answer and requeue (primary) |
 | New work (`#filing`) | New work | The progress indicator (Write, Confirm), then the step's fields or the issue as it will be filed | Write: Cancel, Write spec, Review (primary). Confirm: Cancel, Back to edit, File issue (primary) |
 | Danger confirmation (`#ask`) | The action's question ("Stop acme/app now?") | What is lost | Cancel, the danger button |
-| Closing Desk (`#closing`) | Close Paja Desk | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
+| Closing Desk (`#closing`) | Close Paja | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
 
 **The Question tab** reads in the order the person decides: the question first (Mestari's brief: what the item is,
 what happened, the decision; else the raw question), then the options as a radio group (`options`) with the
