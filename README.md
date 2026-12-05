@@ -2,7 +2,7 @@
 
 **A software factory that turns GitHub issues into reviewed, landed pull requests.** You write what you want as an
 issue. Paja's Claude Code agents plan it, build it, check it, review it and merge it, and they ask you only when a
-decision is yours to make: what the product should do, never how to write the code.
+decision is yours to make.
 
 Paja (Finnish: *workshop, forge*) runs on your own machine, on Windows or Linux, against your own repository. It works
 for a new project and for one you already have, and it builds itself: the issues labelled `paja` in this repository
