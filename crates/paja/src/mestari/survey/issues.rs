@@ -126,7 +126,12 @@ impl Filer<'_> {
     }
 
     fn file_one(&mut self, finding: &SurveyFinding) -> Filing {
-        let title = format!("{PREFIX}{}", self.public(&finding.title, MAX_TITLE));
+        let title = finding
+            .title
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let title = format!("{PREFIX}{}", self.public(&title, MAX_TITLE));
         if let Some(open) = self.open.iter().find(|i| same(&i.title, &title)) {
             return Filing::AlreadyOpen {
                 url: open.url.clone(),
@@ -149,18 +154,17 @@ impl Filer<'_> {
     /// The issue's body: the spec, then what the survey found and what the person does next.
     fn body(&self, finding: &SurveyFinding) -> String {
         let base = &self.base[..self.base.len().min(7)];
-        let text = format!(
+        format!(
             "{spec}\n\n---\n\n\
              **Rule:** {rule}\n\n**Evidence:** {evidence}\n\n**Cost:** {cost}\n\n\
              Filed by `paja survey`, which read the default branch at {base}. It has no label, so \
              Paja doesn't build it: add the `{label}` label to have it built, or close it.",
-            spec = self.public(&finding.spec, MAX_SPEC),
-            rule = self.public(&finding.rule, MAX_TITLE),
-            evidence = self.public(&finding.evidence, MAX_PART),
-            cost = self.public(&finding.cost, MAX_PART),
+            spec = closed(&self.public(&finding.spec, MAX_SPEC)),
+            rule = closed(&self.public(&finding.rule, MAX_TITLE)),
+            evidence = closed(&self.public(&finding.evidence, MAX_PART)),
+            cost = closed(&self.public(&finding.cost, MAX_PART)),
             label = self.work_label,
-        );
-        text
+        )
     }
 
     /// `text` made public ([`public_text`]), then cut to `max` characters.
@@ -169,19 +173,38 @@ impl Filer<'_> {
     }
 }
 
-/// `text` cut to at most `max` characters, saying so when it was, with a code fence the cut
-/// left open closed, so what follows doesn't read as code.
+/// `text` cut to at most `max` characters, saying so when it was.
 fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
     let kept: String = text.chars().take(max).collect();
-    let fences = kept
-        .lines()
-        .filter(|l| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~"))
-        .count();
-    let close = if fences % 2 == 1 { "\n```" } else { "" };
-    format!("{kept} (cut short){close}")
+    format!("{kept} (cut short)")
+}
+
+/// `text` with the code fence it leaves open, if any, closed by the same marker, so the frame
+/// that follows it in the body doesn't read as code. A fence opens with three or more of `` ` ``
+/// or `~` and closes with at least as many of the same, alone on its line.
+fn closed(text: &str) -> String {
+    let mut open: Option<(char, usize)> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        let Some(mark) = line.chars().next().filter(|c| matches!(c, '`' | '~')) else {
+            continue;
+        };
+        let run = line.chars().take_while(|c| *c == mark).count();
+        match open {
+            None if run >= 3 => open = Some((mark, run)),
+            Some((at, len)) if at == mark && run >= len && run == line.chars().count() => {
+                open = None
+            }
+            _ => {}
+        }
+    }
+    match open {
+        Some((mark, len)) => format!("{text}\n{}", mark.to_string().repeat(len)),
+        None => text.to_string(),
+    }
 }
 
 /// Whether two survey titles name the same finding: alike but for letter case and spacing.
@@ -302,6 +325,33 @@ mod tests {
             .insert(crate::forge::fake::LOGIN.into());
         let err = open(&forge).unwrap_err().to_string();
         assert!(err.contains("can write to the repository"), "{err}");
+    }
+
+    #[test]
+    fn a_fence_left_open_is_closed_by_its_own_marker() {
+        assert_eq!(closed("a\n```rust\nx\n```\nb"), "a\n```rust\nx\n```\nb");
+        assert_eq!(closed("~~~\nx"), "~~~\nx\n~~~");
+        assert_eq!(closed("````md\n```\nx"), "````md\n```\nx\n````");
+        assert_eq!(
+            closed("```\n~~~\n``` not a close"),
+            "```\n~~~\n``` not a close\n```"
+        );
+        assert_eq!(closed("plain `code` text"), "plain `code` text");
+        // A finding under its cap is closed too.
+        let forge = FakeForge::default();
+        let mut found = finding("Split\n```");
+        found.evidence = "~~~\nlog".into();
+        filer(&forge, Vec::new()).file(vec![found]);
+        let state = forge.0.borrow();
+        let issue = &state.issues[&1];
+        assert_eq!(issue.title, "Survey: Split ```");
+        assert!(
+            issue
+                .body
+                .contains("**Evidence:** ~~~\nlog\n~~~\n\n**Cost:**"),
+            "{}",
+            issue.body
+        );
     }
 
     #[test]
