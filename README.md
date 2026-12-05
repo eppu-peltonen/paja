@@ -19,10 +19,11 @@ are its own work queue.
 3. **Checks and reviewers judge it.** Paja runs the repository's tests, linters and structure rules, then a reviewer
    agent that didn't write the change reads the diff cold against the spec. Risky changes get two reviewers who must
    agree. Findings go back to the builder until a round leaves nothing to fix.
-4. **It lands.** With CI green and the review passed, Paja merges the pull request and moves on to the next item.
+4. **It lands.** With the checks green (and CI, where there is one) and the review passed, Paja merges the pull
+   request and moves on to the next item.
 5. **You're asked only for intent.** When a question is about what the product should do, Paja stops that item and
-   asks you, with options and a recommendation. Technical questions it settles itself. A change to what agents may do
-   on your machine also waits for your approval before it merges.
+   asks you, with options and a recommendation. Technical questions it settles itself. A change to the files that set
+   what agents may do (those `.paja/boundary` lists) also waits for your approval before it merges.
 
 Every step is recorded in an append-only event log, and each item's pull request carries its run record: the steps,
 the checks, the review rounds and what they found.
@@ -38,7 +39,8 @@ You need Git, the GitHub CLI (`gh`) and Claude Code, signed in. Then:
    `PATH`.
 2. In your repository's checkout, run `paja init`. It detects the stack and opens one pull request with Paja's files;
    merge it.
-3. Write an issue with the work label, add the repository in Paja Desk and press **Start**.
+3. Write an issue with the work label (`factory`, unless `.paja/labels` names another), add the repository in Paja
+   Desk and press **Start**.
 
 The [quickstart](docs/quickstart.md) walks through each step, including the first run. Before that run, read
 [what agents can do on your machine](docs/safety.md) and how to limit and undo it.
