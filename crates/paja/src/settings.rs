@@ -126,12 +126,13 @@ const SPECS: &[Spec] = &[
     },
     Spec {
         key: "unattended-host",
-        about: "Matters only when there is no sandbox (Docker Sandboxes isn't installed, or \
-                PAJA_SBX is off): agents then run directly on this computer, as you, with your \
-                files and sign-ins. A run you start in a terminal asks you first. Unattended \
-                runs don't: every run Paja Desk starts, and paja run --every, --workers or \
-                --yes. refuse: unattended runs don't start until there is a sandbox. allow: they \
-                start anyway, without a sandbox and without asking.",
+        about: "Matters only when there is no sandbox for the agents (Docker Sandboxes isn't \
+                installed, or PAJA_SBX is off): they then run directly on this computer, as \
+                you, with your files and sign-ins. A single paja run you start in a terminal \
+                asks you first. Unattended runs don't: every run Paja Desk starts, paja run \
+                --every, --workers or --yes, and a run started without a terminal, such as from \
+                a script. refuse: unattended runs don't start until there is a sandbox. allow: \
+                they start anyway, without a sandbox and without asking.",
         kind: Kind::Choice(UNATTENDED_HOST),
         default: || json!("refuse"),
     },
@@ -332,7 +333,7 @@ impl Settings {
         }
     }
 
-    /// Whether a run nobody confirms may run on the host.
+    /// Whether an unattended run, one nobody confirms, may run on the host.
     pub fn unattended_host(&self) -> UnattendedHost {
         self.unattended_host.unwrap_or_default()
     }

@@ -310,8 +310,8 @@ failure says how to fix it. The report lists them part by part:
   - The sandbox: which way agents run and why. With `sbx` on `PATH` (and `PAJA_SBX` unset), it checks that
     `sbx version` and `sbx ls` work, and fails with the fix when they don't. A warning, not a failure, when there is
     no `sbx` or `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the
-    deny-list hook only. It also says whether runs nobody confirms (`--every`, `--workers`, `--yes`, Paja Desk) will
-    be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja settings
+    deny-list hook only. It also says whether unattended runs (Paja Desk, `--every`, `--workers`, `--yes`, no terminal)
+    will be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja settings
     set unattended-host allow`. On Linux with no `sbx`, a working `bwrap` (bubblewrap, which Paja doesn't install)
     confines Vasara's checks while the agents still run as you under the hook (the report says "checks only"); a
     `bwrap` that fails its probe is a warning that says why (some distributions restrict unprivileged user
