@@ -516,17 +516,17 @@ function addedNotice(path, result) {
 function projectErrors(form, checked, step) {
   const errors = { ...(checked?.errors || {}) };
   const blank = (key) => !String(form?.[key] ?? "").trim();
-  if (blank("name")) errors.name = "Give the project a name: it becomes the GitHub repository's name.";
-  if (blank("folder")) errors.folder = "Give the folder the project's clone goes in, as a full path.";
+  if (blank("name")) errors.name = "Give the project a name: it names its folder, and the GitHub repository you create for it.";
+  if (blank("folder")) errors.folder = "Give the folder the project goes in, as a full path.";
   if (blank("building")) errors.building = "Say what you are building: the stack is recommended from it.";
   if (step === "stack" && form?.picked === "other" && blank("other")) errors.stack = "Type the stack to use, such as go or ruby.";
   if (step !== "stack" || form?.picked !== "other") delete errors.stack;
   return errors;
 }
 
-// The folder field's helper text: where the clone goes, from `new_project_check`'s `target`.
+// The folder field's helper text: where the project goes, from `new_project_check`'s `target`.
 function projectTarget(checked) {
-  return checked?.target ? `The clone goes in ${checked.target}.` : "The clone goes in this folder, under the project's name.";
+  return checked?.target ? `The project goes in ${checked.target}.` : "The project goes in this folder, under its name.";
 }
 
 // The stack tiles New project offers from `new_project_recommend`'s reply, best first, each
@@ -553,15 +553,14 @@ function generatedWarning(chosen) {
 
 // Which part of New project shows: `describe`, `stack` or `create` (the progress, then the
 // result or the failure), and its buttons, at most one primary. `state` is `{ step, running,
-// report, failure }`: `failure` is `new_project_create`'s error reply, `clone` true when there is
-// a clone to add anyway. Running, nothing can be pressed but Cancel, which asks first.
+// report, failure }`: `failure` is `new_project_create`'s error reply. Running, nothing can be
+// pressed but Cancel, which asks first.
 function projectView(state) {
   const step = state?.step ?? "describe";
-  const shown = { step, cancel: true, recommend: false, back: false, create: false, done: false, addAnyway: false };
+  const shown = { step, cancel: true, recommend: false, back: false, create: false, done: false };
   if (step === "describe") shown.recommend = true;
   else if (step === "stack") Object.assign(shown, { back: true, create: true });
   else if (state?.report) Object.assign(shown, { cancel: false, done: true });
-  else if (state?.failure?.created) shown.addAnyway = !!state.failure.clone;
   else if (state?.failure) shown.back = true;
   return shown;
 }
@@ -574,22 +573,33 @@ function projectSteps(step) {
   return Object.fromEntries(order.map((s, i) => [s, i === at ? "current" : i < at ? "complete" : ""]));
 }
 
-// What the result step lists of `new_project_create`'s `project` (`paja init --new`'s report):
-// `[label, text, url?]` rows.
-function projectResult(report) {
+// What the result step lists of `new_project_create`'s `project` (`paja init --new`'s report),
+// and once connected, of `repo_connect`'s `connected` (`paja init --connect`'s): `[label, text,
+// url?]` rows.
+function projectResult(report, connected) {
   if (!report) return [];
   return [
-    ["Repository", report.repo, report.url],
     ["Folder", report.directory],
     ["Stack", `${report.stack} (${report.skeleton} skeleton)`],
-    ...(report.next_steps || []).map((s, i) => [i ? "Then" : "Next", s]),
+    connected
+      ? ["Repository", connected.repo, connected.url]
+      : ["Repository", "None yet: create an empty one on GitHub, then connect it below."],
   ];
 }
 
-// The command that deletes a repository New project created but couldn't finish, from the
-// failure's `created`; empty when nothing was created.
-function deleteHint(created) {
-  return created?.repo ? `gh repo delete ${created.repo}` : "";
+// The message under a GitHub repository field (New project's Connect, Repositories' Add when
+// given): empty when it can go on.
+function remoteError(value) {
+  return String(value ?? "").trim() ? "" : "Give the GitHub repository you created, as owner/name or its URL.";
+}
+
+// The toast for a project `repo_connect` connected and added from `path`: whether it pushed,
+// and the step newer commits it left need.
+function connectedNotice(path, result) {
+  const c = result?.connected ?? {};
+  const how = c.pushed ? "pushed and added" : "already on GitHub, added";
+  const newer = c.unpushed ? ` Its newer commits were not pushed: ${c.next_steps?.[0] ?? "push them yourself or through a pull request."}` : "";
+  return { title: "Repository connected", text: `${path} is now ${c.repo}, ${how}.${newer}` };
 }
 
 // A first issue from a spec's `text` (typed, pasted or read from a `.md` file): the `title` as
@@ -1044,7 +1054,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaTags, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, deleteHint, specIssue,
+  projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };

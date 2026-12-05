@@ -12,10 +12,12 @@ use serde::Deserialize;
 pub(crate) mod fake;
 mod gh_forge;
 mod rules;
+mod setup;
 
 pub(crate) use gh_forge::gh;
 pub use gh_forge::GhForge;
 pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
+pub use setup::FoundRepository;
 
 /// The most issues [`Forge::open_issues_titled`] reads.
 pub const TITLED_LIMIT: usize = 1000;

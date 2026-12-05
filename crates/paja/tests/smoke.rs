@@ -16611,18 +16611,14 @@ fn init_reports_an_open_pull_request_when_creating_one_fails_and_says_how_to_rec
 }
 
 #[test]
-fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its_checks() {
+fn init_new_commits_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its_checks() {
     let tmp = tempfile::tempdir().unwrap();
     let d = slash(tmp.path());
+    // Paja never asks GitHub anything for a new project: any `gh` call is logged, and fails.
     let gh = program(
         tmp.path(),
         "gh",
-        &format!(
-            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
-             \"repo clone\") git clone -q {d}/origin-$(basename \"$3\").git \"$4\" ;;\n\
-             *) ;;\nesac\n"
-        ),
+        &format!("#!/bin/sh\necho \"$@\" >> {d}/gh.log\nexit 1\n"),
     );
     let home = tmp.path().join("home");
     let work = tmp.path().join("work");
@@ -16634,36 +16630,25 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
         ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
         ("PAJA_GH", gh.as_path()),
     ];
-    for (name, stack, extra) in [
-        ("rusty", "rust", "--private"),
-        ("nody", "node", "--public"),
-        ("pyish", "python", "--private"),
-    ] {
-        let origin = tmp.path().join(format!("origin-{name}.git"));
-        git(
-            tmp.path(),
-            &[
-                "init",
-                "-q",
-                "--bare",
-                "-b",
-                "main",
-                origin.to_str().unwrap(),
-            ],
-        );
+    let gh_log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+    for (name, stack) in [("rusty", "rust"), ("nody", "node"), ("pyish", "python")] {
+        let before = gh_log();
         let (ok, out) = paja_with(
             &home,
             &work,
-            &["init", "--new", name, "--stack", stack, extra],
+            &["init", "--new", name, "--stack", stack],
             &identity,
         );
         assert!(ok, "{out}");
+        assert_eq!(gh_log(), before, "{name}: gh was run");
         let dir = work.join(name);
-        assert_eq!(out["repo"], format!("acme/{name}"));
         assert_eq!(out["directory"], dir.display().to_string());
         assert_eq!(out["default_branch"], "main");
         assert_eq!(out["skeleton"], "built-in");
-        assert_eq!(out["private"], extra == "--private");
+        assert!(
+            out.get("repo").is_none() && out.get("url").is_none(),
+            "{out}"
+        );
         let files: Vec<&str> = out["files"]
             .as_array()
             .unwrap()
@@ -16706,27 +16691,34 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
         let (ok, judged) = paja_with(&home, &dir, &["structure"], &identity);
         assert!(ok, "{stack}: {judged}");
         assert!(judged["rules"].as_array().unwrap().len() > 1, "{judged}");
-        assert!(show(&origin, "main", "CLAUDE.md").contains("### Design rules"));
+        assert!(show(&dir, "main", "CLAUDE.md").contains("### Design rules"));
         // The linter's limits must be ones its linter accepts: run the checks with them in place.
         if stack != "rust" {
             run_skeleton_checks(&dir, stack);
         }
-        // The first commit reached the default branch of origin.
-        let pushed = show(&origin, "main", ".paja/checks");
+        // The first commit is on the local `main`, with no remote to push it to.
+        let committed = show(&dir, "main", ".paja/checks");
         assert_eq!(
-            pushed,
+            committed,
             std::fs::read_to_string(dir.join(".paja/checks"))
                 .unwrap()
                 .replace("\r\n", "\n")
         );
-        assert!(show(&origin, "main", "CLAUDE.md").contains("## Working with Paja"));
-        assert!(out["next_steps"].to_string().contains("paja run --once"));
+        assert!(show(&dir, "main", "CLAUDE.md").contains("## Working with Paja"));
+        let remotes = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .arg("remote")
+            .output()
+            .unwrap();
+        assert!(remotes.stdout.is_empty(), "{remotes:?}");
+        let next = out["next_steps"].to_string();
+        assert!(
+            next.contains(&format!("paja init --connect <owner>/{name}"))
+                && next.contains("paja run --once"),
+            "{next}"
+        );
     }
-
-    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
-    assert!(log.contains("repo create rusty --private"), "{log}");
-    assert!(log.contains("repo create nody --public"), "{log}");
-    assert!(log.contains("label create paja "), "{log}");
 
     // The Rust skeleton passes the checks Paja will run.
     let dir = work.join("rusty");
@@ -16783,45 +16775,19 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
         error.contains("ends in `.git`") && error.contains("use \"app\""),
         "{error}"
     );
-    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
-    assert!(!log.contains("bad name"), "{log}");
-    assert!(!log.contains("app.git"), "{log}");
+    assert!(!work.join("bad name").exists() && !work.join("app.git").exists());
 }
 
 #[test]
 fn init_new_says_each_stage_on_stderr_and_keeps_stdout_one_json_value() {
     // Paja Desk's New project shows these same lines as its progress.
     let tmp = tempfile::tempdir().unwrap();
-    let d = slash(tmp.path());
-    let gh = program(
-        tmp.path(),
-        "gh",
-        &format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n\
-             \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
-             \"repo clone\") git clone -q {d}/origin-$(basename \"$3\").git \"$4\" ;;\n\
-             *) ;;\nesac\n"
-        ),
-    );
-    let origin = tmp.path().join("origin-staged.git");
-    git(
-        tmp.path(),
-        &[
-            "init",
-            "-q",
-            "--bare",
-            "-b",
-            "main",
-            origin.to_str().unwrap(),
-        ],
-    );
     let work = tmp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let output = paja_command()
         .current_dir(&work)
         .env("PAJA_HOME", tmp.path().join("home"))
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-        .env("PAJA_GH", &gh)
         .env("GIT_AUTHOR_NAME", "test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "test")
@@ -16832,13 +16798,12 @@ fn init_new_says_each_stage_on_stderr_and_keeps_stdout_one_json_value() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     let out: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(out["repo"], "acme/staged", "{out}");
+    assert_eq!(out["skeleton"], "built-in", "{out}");
     let stages = [
-        "paja: init: creating the repository staged on GitHub",
-        "paja: init: cloning https://github.com/acme/staged into ",
+        "paja: init: making ",
+        " a git repository",
         "paja: init: writing the rust skeleton",
-        "paja: init: creating the work labels",
-        "paja: init: pushing the first commit to main",
+        "paja: init: committing the skeleton on main",
     ];
     let mut at = 0;
     for stage in stages {
@@ -16866,17 +16831,6 @@ fn try_run(dir: &Path, program: &str, args: &[&str]) -> Option<std::process::Out
 #[test]
 fn init_new_node_and_python_skeletons_pass_their_own_checks_when_the_tools_are_installed() {
     let tmp = tempfile::tempdir().unwrap();
-    let d = slash(tmp.path());
-    let gh = program(
-        tmp.path(),
-        "gh",
-        &format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n\
-             \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
-             \"repo clone\") git clone -q {d}/origin-$(basename \"$3\").git \"$4\" ;;\n\
-             *) ;;\nesac\n"
-        ),
-    );
     let home = tmp.path().join("home");
     let work = tmp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
@@ -16885,21 +16839,8 @@ fn init_new_node_and_python_skeletons_pass_their_own_checks_when_the_tools_are_i
         ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
         ("GIT_COMMITTER_NAME", Path::new("test")),
         ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
-        ("PAJA_GH", gh.as_path()),
     ];
     for (name, stack) in [("nodecheck", "node"), ("pycheck", "python")] {
-        let origin = tmp.path().join(format!("origin-{name}.git"));
-        git(
-            tmp.path(),
-            &[
-                "init",
-                "-q",
-                "--bare",
-                "-b",
-                "main",
-                origin.to_str().unwrap(),
-            ],
-        );
         let (ok, out) = paja_with(
             &home,
             &work,
@@ -16954,10 +16895,10 @@ fn run_skeleton_checks(dir: &Path, stack: &str) {
     }
 }
 
-/// `paja init --new zippy --stack zig`, a stack with no built-in skeleton, against a fake `gh` and
-/// a fake `claude` that answers the three sessions (the programs, the skeleton, the detection)
-/// by what the prompt says. The detection names `check` as the one check. Returns the temp dir, the
-/// bare origin, and the command's result.
+/// `paja init --new zippy --stack zig`, a stack with no built-in skeleton, against a fake
+/// `claude` that answers the three sessions (the programs, the skeleton, the detection) by what
+/// the prompt says. The detection names `check` as the one check. Returns the temp dir, the
+/// project's folder, and the command's result.
 fn init_new_generated(check: &str) -> (tempfile::TempDir, std::path::PathBuf, bool, Value) {
     init_new_generated_with(
         check,
@@ -16966,23 +16907,13 @@ fn init_new_generated(check: &str) -> (tempfile::TempDir, std::path::PathBuf, bo
 }
 
 /// `paja init --new zippy --stack zig` with a fake skeleton agent that runs `skeleton` (shell) in
-/// the clone, and a detection that backs `check` (none when it is empty).
+/// the project's folder, and a detection that backs `check` (none when it is empty).
 fn init_new_generated_with(
     check: &str,
     skeleton: &str,
 ) -> (tempfile::TempDir, std::path::PathBuf, bool, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let d = slash(tmp.path());
-    let gh = program(
-        tmp.path(),
-        "gh",
-        &format!(
-            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
-             \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
-             \"repo clone\") git clone -q {d}/origin-$(basename \"$3\").git \"$4\" ;;\n\
-             *) ;;\nesac\n"
-        ),
-    );
     let reply = |name: &str, value: Value| {
         std::fs::write(
             tmp.path().join(name),
@@ -17027,18 +16958,6 @@ fn init_new_generated_with(
              else cat {d}/detect.json; fi\n"
         ),
     );
-    let origin = tmp.path().join("origin-zippy.git");
-    git(
-        tmp.path(),
-        &[
-            "init",
-            "-q",
-            "--bare",
-            "-b",
-            "main",
-            origin.to_str().unwrap(),
-        ],
-    );
     let work = tmp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let (ok, out) = paja_with(
@@ -17050,16 +16969,16 @@ fn init_new_generated_with(
             ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
             ("GIT_COMMITTER_NAME", Path::new("test")),
             ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
-            ("PAJA_GH", gh.as_path()),
             ("PAJA_CLAUDE", claude.as_path()),
         ],
     );
-    (tmp, origin, ok, out)
+    let dir = work.join("zippy");
+    (tmp, dir, ok, out)
 }
 
 #[test]
-fn init_new_pushes_a_generated_skeleton_whose_checks_pass() {
-    let (tmp, origin, ok, out) = init_new_generated("test -f build.zig");
+fn init_new_commits_a_generated_skeleton_whose_checks_pass() {
+    let (tmp, dir, ok, out) = init_new_generated("test -f build.zig");
     assert!(ok, "{out}");
     assert_eq!(out["skeleton"], "generated");
     assert_eq!(out["stack"], "zig");
@@ -17079,15 +16998,15 @@ fn init_new_pushes_a_generated_skeleton_whose_checks_pass() {
     ] {
         assert!(files.contains(&file), "{file} missing from {files:?}");
     }
-    // The agent's files and Paja's reached origin in one commit, written from the detection.
-    assert!(show(&origin, "main", "build.zig").contains("std"));
-    assert!(show(&origin, "main", ".paja/checks").contains("test -f build.zig\n"));
-    assert!(show(&origin, "main", ".paja/commands").contains("test\nreview test\n"));
-    assert!(show(&origin, "main", "CLAUDE.md").contains("## Working with Paja"));
-    assert!(show(&origin, "main", ".github/workflows/paja.yml").contains("run: test -f build.zig"));
+    // The agent's files and Paja's are on `main` in one commit, written from the detection.
+    assert!(show(&dir, "main", "build.zig").contains("std"));
+    assert!(show(&dir, "main", ".paja/checks").contains("test -f build.zig\n"));
+    assert!(show(&dir, "main", ".paja/commands").contains("test\nreview test\n"));
+    assert!(show(&dir, "main", "CLAUDE.md").contains("## Working with Paja"));
+    assert!(show(&dir, "main", ".github/workflows/paja.yml").contains("run: test -f build.zig"));
     let count = Command::new("git")
         .arg("-C")
-        .arg(&origin)
+        .arg(&dir)
         .args(["rev-list", "--count", "main"])
         .output()
         .unwrap();
@@ -17102,25 +17021,25 @@ fn init_new_pushes_a_generated_skeleton_whose_checks_pass() {
     );
 }
 
-/// A failed generated skeleton's error says once how to clean up after `gh repo create`: the
-/// repository to delete, the scope that takes, and the folder to remove.
-fn assert_names_the_cleanup(error: &str, tmp: &tempfile::TempDir) {
-    let dir = tmp.path().join("work").join("zippy");
+/// A failed generated skeleton's error says once what to do with the folder it leaves: finish it
+/// there, or remove it before trying again.
+fn assert_names_the_cleanup(error: &str, dir: &Path) {
     assert!(
-        error.contains("`gh repo delete acme/")
-            && error.contains("gh auth refresh -s delete_repo")
-            && error.contains(&format!("and remove {}", dir.display()))
-            && error.matches("gh repo delete").count() == 1,
+        error.contains(&format!(
+            "remove {} before running `paja init --new` again",
+            dir.display()
+        )) && error.matches("remove ").count() == 1
+            && !error.contains("gh repo"),
         "{error}"
     );
 }
 
-/// Whether anything reached origin's `main`.
-fn pushed(origin: &Path) -> bool {
+/// Whether the project's folder has a commit.
+fn committed(dir: &Path) -> bool {
     Command::new("git")
         .arg("-C")
-        .arg(origin)
-        .args(["rev-parse", "--verify", "-q", "refs/heads/main"])
+        .arg(dir)
+        .args(["rev-parse", "--verify", "-q", "HEAD"])
         .status()
         .unwrap()
         .success()
@@ -17128,43 +17047,34 @@ fn pushed(origin: &Path) -> bool {
 
 #[test]
 fn init_new_says_so_when_the_skeleton_agent_writes_nothing() {
-    let (tmp, origin, ok, out) = init_new_generated_with("test -f build.zig", "true");
+    let (_tmp, dir, ok, out) = init_new_generated_with("test -f build.zig", "true");
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
     assert!(
-        error.contains("the init agent wrote no files for the zig skeleton")
-            && error.contains("delete the new repository on GitHub")
-            && error.contains("`gh repo delete acme/")
-            && error.contains("gh auth refresh -s delete_repo")
-            && !error.contains("`gh repo delete`")
-            && error.contains(&format!(
-                "and remove {}",
-                tmp.path().join("work").join("zippy").display()
-            ))
-            && error.contains("paja init --new"),
+        error.contains("the init agent wrote no files for the zig skeleton"),
         "{error}"
     );
-    assert_names_the_cleanup(error, &tmp);
-    assert!(!pushed(&origin));
+    assert_names_the_cleanup(error, &dir);
+    assert!(!committed(&dir));
 }
 
 #[test]
-fn init_new_pushes_nothing_when_no_check_is_found_for_a_generated_skeleton() {
-    let (tmp, origin, ok, out) = init_new_generated("");
+fn init_new_commits_nothing_when_no_check_is_found_for_a_generated_skeleton() {
+    let (_tmp, dir, ok, out) = init_new_generated("");
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
     assert!(
         error.contains("no check could be found for the generated zig skeleton")
-            && error.contains("nothing was pushed"),
+            && error.contains("nothing was committed"),
         "{error}"
     );
-    assert_names_the_cleanup(error, &tmp);
-    assert!(!pushed(&origin));
+    assert_names_the_cleanup(error, &dir);
+    assert!(!committed(&dir));
 }
 
 #[test]
 fn init_new_refuses_a_skeleton_the_agent_committed() {
-    let (tmp, origin, ok, out) = init_new_generated_with(
+    let (_tmp, dir, ok, out) = init_new_generated_with(
         "test -f build.zig",
         "echo 'const std = @import(\"std\");' > build.zig\n\
          git add -A && git -c user.name=t -c user.email=t@example.com commit -qm mine",
@@ -17173,28 +17083,16 @@ fn init_new_refuses_a_skeleton_the_agent_committed() {
     let error = out["error"].as_str().unwrap();
     assert!(
         error.contains("the init agent committed or switched branches")
-            && error.contains("delete the new repository on GitHub")
-            && error.contains("`gh repo delete acme/")
-            && error.contains("gh auth refresh -s delete_repo")
-            && !error.contains("`gh repo delete`")
-            && error.contains(&format!(
-                "and remove {}",
-                tmp.path().join("work").join("zippy").display()
-            ))
-            && error.contains("paja init --new"),
+            && error.contains("nothing was committed")
+            && error.contains(&dir.display().to_string()),
         "{error}"
     );
-    assert!(
-        error.contains(&tmp.path().join("work").join("zippy").display().to_string()),
-        "{error}"
-    );
-    assert_names_the_cleanup(error, &tmp);
-    assert!(!pushed(&origin));
+    assert_names_the_cleanup(error, &dir);
 }
 
 #[test]
 fn init_new_refuses_a_skeleton_on_another_branch() {
-    let (_tmp, origin, ok, out) = init_new_generated_with(
+    let (_tmp, dir, ok, out) = init_new_generated_with(
         "test -f build.zig",
         "echo 'const std = @import(\"std\");' > build.zig\ngit checkout -q -b elsewhere",
     );
@@ -17204,38 +17102,337 @@ fn init_new_refuses_a_skeleton_on_another_branch() {
         error.contains("the init agent committed or switched branches"),
         "{error}"
     );
-    assert!(!pushed(&origin));
+    assert!(!committed(&dir));
 }
 
 #[test]
-fn init_new_pushes_nothing_when_a_generated_skeletons_check_fails() {
-    let (tmp, origin, ok, out) = init_new_generated("test -f nothing-here.txt");
+fn init_new_commits_nothing_when_a_generated_skeletons_check_fails() {
+    let (_tmp, dir, ok, out) = init_new_generated("test -f nothing-here.txt");
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
     assert!(
         error.contains("fails its own check") && error.contains("test -f nothing-here.txt"),
         "{error}"
     );
-    assert!(error.contains("Nothing was committed or pushed"), "{error}");
-    assert_names_the_cleanup(error, &tmp);
-    // The clone stays, with the files and no commit; origin has no branch.
-    let dir = tmp.path().join("work").join("zippy");
+    assert!(error.contains("Nothing was committed"), "{error}");
+    assert_names_the_cleanup(error, &dir);
+    // The folder stays, with the files and no commit.
     assert!(dir.join("build.zig").is_file() && dir.join(".paja/checks").is_file());
-    assert!(error.contains(&dir.display().to_string()), "{error}");
-    let head = Command::new("git")
+    assert!(!committed(&dir));
+}
+
+/// The URL `origin` gets in a connect test's checkout: the bare repository the fake `gh` names as
+/// `acme/app`'s, with `.git` added as for a repository `gh` names.
+fn connect_origin(tmp: &Path) -> std::path::PathBuf {
+    tmp.join("acme").join("app.git")
+}
+
+#[test]
+fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_labels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = slash(tmp.path());
+    // `gh repo view acme/app` names a local bare repository, its `sshUrl` another spelling of
+    // the same path; `isEmpty` is what the file `empty` says. A `file://` URL names an empty
+    // repository of its own; the checkout's own repository is acme/app unless its `origin` is
+    // elsewhere. Any other repository doesn't exist. `gh` clones over SSH while the
+    // file `ssh` exists.
+    let file_url = if d.starts_with('/') {
+        format!("file://{d}/typed/acme/app.git")
+    } else {
+        format!("file:///{d}/typed/acme/app.git")
+    };
+    let view = |url: &str, ssh: &str| {
+        format!(
+            "{{\"nameWithOwner\":\"acme/app\",\"url\":\"{url}\",\"sshUrl\":\"{ssh}\",\"isEmpty\":"
+        )
+    };
+    std::fs::write(
+        tmp.path().join("view-app"),
+        view(
+            &format!("{d}/acme/app"),
+            &format!("{d}/acme/../acme/app.git"),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("view-typed"),
+        view(
+            &format!("{d}/typed/acme/app"),
+            "git@github.com:acme/app.git",
+        ) + "true}",
+    )
+    .unwrap();
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2 $3\" in\n\
+             \"repo view acme/app\") printf '%s%s}}' \"$(cat {d}/view-app)\" \"$(cat {d}/empty)\" ;;\n\
+             \"repo view file:\"*) cat {d}/view-typed ;;\n\
+             \"repo view --json\") case \"$(git remote get-url origin 2>/dev/null)\" in *gitlab*|'') echo 'none of the git remotes point to a known GitHub host' >&2; exit 1 ;; *) echo '{{\"nameWithOwner\":\"acme/app\"}}' ;; esac ;;\n\
+             \"repo view \"*) echo 'no git remotes found' >&2; exit 1 ;;\n\
+             \"config get git_protocol\") if [ -f {d}/ssh ]; then echo ssh; else echo https; fi ;;\n\
+             *) ;;\nesac\n"
+        ),
+    );
+    let home = tmp.path().join("home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let vars = [
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+        ("PAJA_GH", gh.as_path()),
+    ];
+    let origin = connect_origin(tmp.path());
+    std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
+    git(
+        tmp.path(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            origin.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(tmp.path().join("empty"), "true").unwrap();
+    // While the file `refuse` exists the repository turns every push away.
+    let hook = origin.join("hooks").join("pre-receive");
+    std::fs::write(&hook, format!("#!/bin/sh\ntest ! -f {d}/refuse\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for name in ["app", "other", "third", "typed", "mirror"] {
+        let (ok, out) = paja_with(
+            &home,
+            &work,
+            &["init", "--new", name, "--stack", "rust"],
+            &vars,
+        );
+        assert!(ok, "{out}");
+    }
+    let app = work.join("app");
+
+    // A local project has no remote to sync from yet: the error says how it gets one.
+    let (ok, out) = paja_with(&home, &app, &["work", "sync"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("paja init --connect <owner>/<name>"),
+        "{error}"
+    );
+
+    // A push that fails leaves `origin` set, over SSH as `gh` clones, and says how to go on.
+    std::fs::write(tmp.path().join("refuse"), "").unwrap();
+    std::fs::write(tmp.path().join("ssh"), "").unwrap();
+    let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("pushing main to") && error.contains("paja init --connect acme/app"),
+        "{error}"
+    );
+    std::fs::remove_file(tmp.path().join("refuse")).unwrap();
+    std::fs::remove_file(tmp.path().join("ssh")).unwrap();
+
+    // Run again from a folder inside the project, as --repo takes any path in the checkout: it
+    // goes on with the `origin` the first run set.
+    let (ok, out) = paja_with(
+        &home,
+        &app.join("src"),
+        &["init", "--connect", "acme/app"],
+        &vars,
+    );
+    assert!(ok, "{out}");
+    assert_eq!(out["repo"], "acme/app");
+    let directory = Path::new(out["directory"].as_str().unwrap());
+    assert_eq!(
+        directory.canonicalize().unwrap(),
+        app.canonicalize().unwrap()
+    );
+    assert_eq!(out["default_branch"], "main");
+    assert_eq!(out["pushed"], true);
+    assert_eq!(
+        out["labels_created"],
+        serde_json::json!(["paja", "paja-follow-up"])
+    );
+    assert!(
+        out["next_steps"].to_string().contains("paja run --once"),
+        "{out}"
+    );
+    // The first commit reached the empty repository's `main`, and `origin` points at it.
+    assert_eq!(
+        show(&origin, "main", ".paja/checks"),
+        show(&app, "main", ".paja/checks")
+    );
+    let url = Command::new("git")
         .arg("-C")
-        .arg(&dir)
-        .args(["rev-parse", "--verify", "-q", "HEAD"])
-        .status()
+        .arg(&app)
+        .args(["remote", "get-url", "origin"])
+        .output()
         .unwrap();
-    assert!(!head.success());
-    let pushed = Command::new("git")
+    assert_eq!(
+        String::from_utf8_lossy(&url.stdout).trim(),
+        format!("{d}/acme/../acme/app.git")
+    );
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    // The labels go to the repository connected, whatever other remotes the project has.
+    assert!(
+        log.contains("label create paja ") && log.contains("--repo acme/app"),
+        "{log}"
+    );
+    assert!(!log.contains("repo create"), "{log}");
+
+    // Again, after it was pushed: nothing to push, `origin` kept.
+    std::fs::write(tmp.path().join("empty"), "false").unwrap();
+    let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(out["pushed"], false, "{out}");
+    // More commits since: they go through a pull request or the person's own push, never this
+    // command, which only pushes to an empty repository.
+    std::fs::write(app.join("NOTES.md"), "notes\n").unwrap();
+    git(&app, &["add", "NOTES.md"]);
+    git(&app, &["commit", "-q", "-m", "Notes"]);
+    let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(out["pushed"], false, "{out}");
+    assert_eq!(out["unpushed"], true, "{out}");
+    assert!(out["next_steps"].to_string().contains("git push"), "{out}");
+    let notes = Command::new("git")
         .arg("-C")
         .arg(&origin)
-        .args(["rev-parse", "--verify", "-q", "main"])
+        .args(["cat-file", "-e", "main:NOTES.md"])
         .status()
         .unwrap();
-    assert!(!pushed.success());
+    assert!(!notes.success(), "the newer commit was pushed");
+    // The MCP door answers the same.
+    let mut mcp = Mcp::start(&home, &app, &vars);
+    mcp.initialize();
+    let (ok, served) = mcp.call(
+        "init",
+        serde_json::json!({ "repo": app.display().to_string(), "connect": "acme/app" }),
+    );
+    assert!(ok, "{served}");
+    assert_eq!(served["repo"], out["repo"], "{served}");
+    assert_eq!(served["pushed"], false, "{served}");
+    mcp.finish();
+
+    // Another project is refused a repository that has a `main` of its own.
+    let (ok, out) = paja_with(
+        &home,
+        &work.join("other"),
+        &["init", "--connect", "acme/app"],
+        &vars,
+    );
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("already has a different `main`"), "{error}");
+    let remotes = Command::new("git")
+        .arg("-C")
+        .arg(work.join("other"))
+        .arg("remote")
+        .output()
+        .unwrap();
+    assert!(
+        remotes.stdout.is_empty(),
+        "the refused project got a remote"
+    );
+
+    // A project whose `origin` is another repository keeps it.
+    std::fs::write(tmp.path().join("empty"), "true").unwrap();
+    let third = work.join("third");
+    git(
+        &third,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/else/thing.git",
+        ],
+    );
+    let (ok, out) = paja_with(&home, &third, &["init", "--connect", "acme/app"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("already has the remote `origin`")
+            && error.contains("git remote remove origin"),
+        "{error}"
+    );
+
+    // A typed URL must be the repository's own.
+    let (ok, out) = paja_with(
+        &home,
+        &work.join("other"),
+        &["init", "--connect", "https://github.com/else/thing"],
+        &vars,
+    );
+    assert!(!ok, "{out}");
+    // `gh repo view` of a URL that isn't acme/app's fails in the fake, as GitHub would.
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("create the repository there first"),
+        "{out}"
+    );
+
+    // An `origin` with the same name on another host is not the GitHub repository.
+    let mirror = work.join("mirror");
+    git(
+        &mirror,
+        &["remote", "add", "origin", "https://gitlab.com/acme/app.git"],
+    );
+    let (ok, out) = paja_with(&home, &mirror, &["init", "--connect", "acme/app"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("not acme/app on GitHub"), "{error}");
+
+    // A URL typed in is `origin` as typed.
+    let typed = tmp.path().join("typed").join("acme").join("app.git");
+    std::fs::create_dir_all(typed.parent().unwrap()).unwrap();
+    git(
+        tmp.path(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            typed.to_str().unwrap(),
+        ],
+    );
+    let project = work.join("typed");
+    let (ok, out) = paja_with(&home, &project, &["init", "--connect", &file_url], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(out["pushed"], true, "{out}");
+    let url = Command::new("git")
+        .arg("-C")
+        .arg(&project)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&url.stdout).trim(), file_url);
+    assert!(show(&typed, "main", ".paja/checks").contains("cargo test"));
+
+    // A repository GitHub doesn't have, and a folder that is no git repository, say what to do.
+    let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/nope"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("create the repository there first"),
+        "{error}"
+    );
+    let plain = tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let (ok, out) = paja_with(&home, &plain, &["init", "--connect", "acme/app"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("not in a git repository"), "{error}");
 }
 
 #[test]

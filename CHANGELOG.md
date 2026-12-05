@@ -5,6 +5,14 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Paja no longer creates GitHub repositories.** `paja init --new` now makes a local git project in a new folder and
+  commits the walking skeleton on `main`; nothing reaches GitHub. Create an empty repository there yourself (no README,
+  licence or `.gitignore`), under any account, private or public, then run `paja init --connect <owner>/<name>` (or its
+  URL) in the project: it sets `origin`, pushes the first commit and creates the work labels. `--public` and
+  `--private` are gone, and `--new`'s JSON no longer has `repo`, `url`, `private` or `labels_created`. In Paja Desk,
+  New project makes the local project and its result has **Connect to GitHub**; Repositories' **Add** takes an
+  optional **GitHub repository** to connect a local project before adding it. The MCP tool `init` takes `connect`.
+
 - **Agents settle technical escalations.** Questions about tests, checks, CI or guard files no longer stop and wait
   for you: Mestari's arbiter answers them, and where its answer may change a test or a check a second arbiter reads it
   first and keeps it, improves it or, only when the question is really yours, asks you. You're asked about intent,

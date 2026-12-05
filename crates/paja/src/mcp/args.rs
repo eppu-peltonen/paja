@@ -1,8 +1,19 @@
 //! The arguments each MCP tool takes. Their doc comments are the tools' parameter
 //! descriptions.
 
+use std::path::PathBuf;
+
+use anyhow::Result;
 use rmcp::schemars;
 use serde::Deserialize;
+
+/// The checkout a tool acts on: `repo`, or the server's directory. Absolute, so errors name the
+/// real directory rather than `.`.
+pub(super) fn checkout(repo: Option<String>) -> Result<PathBuf> {
+    Ok(std::path::absolute(PathBuf::from(
+        repo.unwrap_or_else(|| ".".into()),
+    ))?)
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateArgs {
@@ -152,17 +163,18 @@ pub struct InitArgs {
     /// Go).
     #[serde(default)]
     pub(super) no_agent: bool,
-    /// Start a new project instead: the name of a GitHub repository to create under the
-    /// signed-in account. Needs `stack` (call `init_recommend` first to choose one); `repo`, `ci`,
-    /// `force` and `no_agent` are not used.
+    /// Start a new project instead: the name of a local git project to make, with a walking
+    /// skeleton committed; nothing reaches GitHub. Needs `stack` (call `init_recommend` first to
+    /// choose one); `repo`, `ci`, `force` and `no_agent` are not used.
     pub(super) new: Option<String>,
     /// With `new`: any language or framework; rust, node and python have a built-in skeleton.
     pub(super) stack: Option<String>,
-    /// With `new`: make the repository public (default: private).
-    #[serde(default)]
-    pub(super) public: bool,
-    /// With `new`: the directory to clone into (default: the name, in the server's directory).
+    /// With `new`: the directory to create it in (default: the name, in the server's directory).
     pub(super) dir: Option<String>,
+    /// Connect the local project at `repo` to this GitHub repository the person created
+    /// (`owner/name` or its URL; empty): set `origin`, push the current branch and create the
+    /// work labels. `ci`, `force` and `no_agent` are not used.
+    pub(super) connect: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
