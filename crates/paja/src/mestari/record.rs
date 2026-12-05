@@ -912,7 +912,7 @@ fn finding_lines(out: &mut Vec<String>, label: &str, findings: &[Finding]) {
 fn account_title(account: &Account) -> String {
     match (account.role.as_str(), account.reviewer) {
         ("plan", _) => "the planner".to_string(),
-        ("arbiter", _) => "the arbiter".to_string(),
+        ("arbiter", n) => n.map_or("the arbiter".into(), |n| format!("arbiter {n}")),
         ("build" | "fix", _) => format!("the builder ({})", account.role),
         (role, Some(n)) => format!("reviewer {n} ({role})"),
         (role, None) => role.to_string(),

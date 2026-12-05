@@ -176,7 +176,7 @@ async fn off_main(call: impl FnOnce(&Home) -> Value + Send + 'static) -> Value {
         Err(err) => error(err),
     })
     .await;
-    ran.unwrap_or_else(|err| json!({ "error": format!("Desk's worker stopped: {err}") }))
+    ran.unwrap_or_else(|err| json!({ "error": format!("Paja's worker stopped: {err}") }))
 }
 
 /// [`work_file`] for `home`.
@@ -211,8 +211,8 @@ fn checkout_within(home: &Home, repo: &str, cwd: &Path, asked: usize) -> anyhow:
         return Ok(cwd.to_path_buf());
     }
     anyhow::bail!(
-        "Paja Desk doesn't know where {repo} is checked out yet: add it with its checkout folder \
-         under Repositories (or run `paja work sync` there), or start Desk from inside it"
+        "Paja doesn't know where {repo} is checked out yet: add it with its checkout folder \
+         under Repositories (or run `paja work sync` there), or start Paja from inside it"
     )
 }
 
@@ -648,7 +648,7 @@ async fn close_desk(
 async fn about() -> Value {
     tauri::async_runtime::spawn_blocking(|| about_with(&paja_candidates()))
         .await
-        .unwrap_or_else(|err| json!({ "error": format!("Desk's worker stopped: {err}") }))
+        .unwrap_or_else(|err| json!({ "error": format!("Paja's worker stopped: {err}") }))
 }
 
 /// The `paja` Desk starts runs with: the first of [`paja_candidates`] that exists, else the

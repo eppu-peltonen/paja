@@ -887,9 +887,9 @@ test("a pending stop says what it does, in a notification and in the repository'
     ["stopping", "info", "Stopping", null],
   ]);
   const runs = { desk: true, every: true, started_ms: 1 };
-  assert.equal(v.runLine(runs, "10:00"), "Paja Desk keeps running here, started 10:00.");
-  assert.equal(v.runLine({ ...runs, stopping: "after_step" }, "10:00"), "Paja Desk keeps running here, started 10:00, stopping after this step.");
-  assert.equal(v.runLine({ ...runs, every: false, stopping: "now" }, "10:00"), "Paja Desk runs one item here, started 10:00, stopping now.");
+  assert.equal(v.runLine(runs, "10:00"), "Paja keeps running here, started 10:00.");
+  assert.equal(v.runLine({ ...runs, stopping: "after_step" }, "10:00"), "Paja keeps running here, started 10:00, stopping after this step.");
+  assert.equal(v.runLine({ ...runs, every: false, stopping: "now" }, "10:00"), "Paja runs one item here, started 10:00, stopping now.");
   assert.equal(v.runLine({ desk: false, terminal: 4 }, ""), "A paja run started elsewhere is working on #4.");
   assert.equal(v.runLine({}, ""), "Not running.");
 });

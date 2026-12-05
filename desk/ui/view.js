@@ -949,7 +949,7 @@ function runLine(runs, at) {
   if (runs.desk) {
     const kind = runs.every ? "keeps running" : "runs one item";
     const stop = runs.stopping === "now" ? ", stopping now" : runs.stopping ? ", stopping after this step" : "";
-    return `Paja Desk ${kind} here, started ${at}${stop}.`;
+    return `Paja ${kind} here, started ${at}${stop}.`;
   }
   if (runs.terminal) return `A paja run started elsewhere is working on #${runs.terminal}.`;
   return "Not running.";
@@ -978,7 +978,7 @@ function barButtons(pool) {
 function stopNowAsk(repo) {
   return {
     title: `Stop ${repo} now?`,
-    text: `Stop now ends the agent or check each of Paja Desk's runs in ${repo} is in, partway through, with everything it started. That step's unfinished work is cut off; the next run picks the item up from that step. Stop after this step loses nothing.`,
+    text: `Stop now ends the agent or check each of Paja's runs in ${repo} is in, partway through, with everything it started. That step's unfinished work is cut off; the next run picks the item up from that step. Stop after this step loses nothing.`,
     verb: "Stop now",
   };
 }

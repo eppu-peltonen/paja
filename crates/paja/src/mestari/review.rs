@@ -59,7 +59,8 @@ pub(super) fn review_prompt(
          has no blocker; `changes` only for blockers, with every blocker in the whole diff as a \
          `blocker` item in `follow_ups` (a later review reads only the fix), so at least one; \
          `escalate` with a question only when the issue's \
-         intent is unclear or the change would weaken a check (a person must decide). A blocker \
+         intent is unclear (a person must decide); a test or a check the change weakens without \
+         the issue asking for it is a blocker, with its fix. A blocker \
          is a bug in what the issue asks for, a security hole the change opens, a broken \
          CLAUDE.md rule, missing tests for the new behaviour, or a design rule the change \
          breaks: one of the project's design rules in CLAUDE.md, or, when it has none, one of \

@@ -1,20 +1,25 @@
 //! The files and rules that judge a change ("guards"), and which of a change's edits to them
-//! leave the arbiter unable to answer: a decision about them is a person's.
+//! have a second arbiter read the first one's answer (`second.rs`). Who may land a change to
+//! them is the safety boundary's rule (`.paja/boundary`), not this one's.
 
 use std::path::Path;
 
 use anyhow::Result;
 
 use crate::mestari::vcs::git;
-use crate::mestari::{CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE};
+use crate::mestari::{BOUNDARY_FILE, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE};
 
-/// Files whose change would weaken the checks that judge a change: Vasara's commands, the
-/// high-risk paths, the model and the programs each agent gets, and the deny-list hook. A path
+/// Files whose change would weaken the checks that judge a change: Vasara's commands and
+/// structure rules, the high-risk and safety-boundary paths, the model and the programs each
+/// agent gets, the files agents may never write, and the deny-list hook. A path
 /// that ends in `/` covers everything under it, such as the CI workflows a branch's own pull
 /// request runs.
-const GUARDS: [&str; 6] = [
+const GUARDS: [&str; 9] = [
     CHECKS_FILE,
+    crate::structure::STRUCTURE_FILE,
     HIGH_RISK_FILE,
+    BOUNDARY_FILE,
+    crate::hook::PROTECTED_FILE,
     MODELS_FILE,
     crate::hook::COMMANDS_FILE,
     "crates/paja/src/hook.rs",
@@ -30,8 +35,8 @@ fn is_guard(path: &str) -> bool {
     })
 }
 
-/// The guard the change on `dir`'s branch edits against `base` so that a person must decide
-/// anything about it; see [`touched_guard`]. Without the diff no guard can be ruled out, so a
+/// The guard the change on `dir`'s branch edits against `base` so that an answer about it gets
+/// a second arbiter; see [`touched_guard`]. Without the diff no guard can be ruled out, so a
 /// failing `git` is an error, never "no guard".
 pub(super) fn guard_touched(dir: &Path, base: &str) -> Result<Option<String>> {
     let range = format!("{base}...HEAD");
@@ -53,7 +58,7 @@ pub(super) fn guard_touched(dir: &Path, base: &str) -> Result<Option<String>> {
     Ok(touched_guard(&all, &high_risk).map(str::to_string))
 }
 
-/// The guard a change edits so that a person must decide anything about it, from the change's
+/// The guard a change edits so that an answer about it gets a second arbiter, from the change's
 /// `git diff --numstat -z` against the default branch (`numstat`) and the same diff of
 /// `.paja/high-risk` alone with line ends ignored (`high_risk`): any change to a guard, line
 /// ends alone included, except lines only added to `.paja/high-risk`. Its lines are path
@@ -76,14 +81,17 @@ fn entries(numstat: &str) -> impl Iterator<Item = (&str, &str)> {
 }
 
 /// The files and rules that judge a change, named in Paja's own words of the question or in the
-/// answer: a decision about them is a person's. What reviewers or a check wrote (`context`, and
+/// answer: an answer about them gets a second arbiter. What reviewers or a check wrote (`context`, and
 /// the part of the question that quotes them) is not searched for them, because it names them
 /// only to say what the change is about or where a test failed; touching them is caught from
 /// the diff. `.paja/models` is left out: Paja's own turn-limit question names it as the place to
 /// raise a limit, which weakens no check.
-const GUARD_NAMES: [&str; 6] = [
+const GUARD_NAMES: [&str; 9] = [
     ".paja/checks",
+    ".paja/structure",
     ".paja/high-risk",
+    ".paja/boundary",
+    ".paja/protected",
     ".paja/commands",
     "deny-list",
     "hook.rs",
@@ -105,6 +113,7 @@ mod tests {
         assert!(names_a_guard("Edit .PAJA/Checks to drop clippy").is_some());
         assert!(names_a_guard("Change the rule in crates/paja/src/hook.rs").is_some());
         assert!(names_a_guard("Edit .github/workflows/ci.yml").is_some());
+        assert!(names_a_guard("Raise the forbid count in .paja/structure").is_some());
         assert!(names_a_guard("Use `Part of` for a bundle issue").is_none());
     }
 
@@ -112,6 +121,9 @@ mod tests {
     fn a_guard_in_the_diff_is_the_file_or_anything_in_its_folder() {
         for path in [
             ".paja/checks",
+            ".paja/structure",
+            ".paja/boundary",
+            ".paja/protected",
             ".paja/models",
             ".paja/commands",
             "crates/paja/src/hook.rs",
@@ -142,7 +154,7 @@ mod tests {
                 .collect();
             touched_guard(&stat(entries), &stat(&high_risk)).map(str::to_string)
         };
-        // Code, and paths added to `.paja/high-risk`: nothing for a person to decide.
+        // Code, and paths added to `.paja/high-risk`: no second arbiter.
         assert_eq!(
             touched(&["12\t3\tsrc/lib.rs", "2\t0\t.paja/high-risk"]),
             None

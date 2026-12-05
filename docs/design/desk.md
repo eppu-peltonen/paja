@@ -142,7 +142,7 @@ serves, and nowhere else.
 
 - **Header** (`#bar`), one row of `header-height` across the top that never wraps (at 1024px wide and up it fits;
   narrower, the repository switcher shrinks first). Left to right, and nothing else:
-  1. the product name, Paja Desk;
+  1. the product name, "Paja - Software Factory" (the window title is "Paja");
   2. the repository switcher (`#repo-pick`, a select), shown with one repository too, so the person always sees where
      they are; with two or more it also offers `all repositories`;
   3. the pool's state: its status indicator (`running`, `paused`, `stopping` or `stopped`, see Status; `view.js`'s
@@ -386,7 +386,7 @@ The modals:
 | New work (`#filing`) | New work | The progress indicator (Write, Confirm), then the step's fields or the issue as it will be filed | Write: Cancel, Write spec, Review (primary). Confirm: Cancel, Back to edit, File issue (primary) |
 | New project (`#project`) | New project | The progress indicator (Describe it, Pick a stack, Create), then the step's part: the name, folder, visibility (radio buttons) and description fields; the agent's questions (info) over the stacks as selectable tiles, Another stack's field and, for a generated skeleton, its warning; the progress list, then the result (`view.js`'s `projectResult`) with File a first issue, or after a failure that created the repository, what it left and the command that deletes it. `view.js`'s `projectView` says which. | Describe it: Cancel, Recommend a stack (primary). Pick a stack: Cancel, Back, Create project (primary). Create: Close while it runs; then Done (primary), or after a failure Cancel with Back (nothing created) or Add it anyway (primary, its clone is there) |
 | Danger confirmation (`#ask`) | The action's question ("Stop acme/app now?") | What is lost | Cancel, the danger button |
-| Closing Desk (`#closing`) | Close Paja Desk | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
+| Closing Desk (`#closing`) | Close Paja | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
 
 **The Question tab** reads in the order the person decides: the question first (Mestari's brief: what the item is,
 what happened, the decision; else the raw question), then the options as a radio group (`options`) with the
