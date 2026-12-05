@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Paja Desk's app icon: an anvil and a spark. Colours from desk/ui/tokens.css: background, border-subtle-01, text-secondary, support-warning. -->
+  <rect x="8" y="8" width="240" height="240" rx="36" fill="#161616" stroke="#525252" stroke-width="8"/>
+  <path d="M24 104h200v40h-40l-16 16v24h32v32H56v-32h32v-24l-16-16H80C52 144 32 130 24 104z" fill="#c6c6c6"/>
+  <path d="M184 22l10 26 26 10-26 10-10 26-10-26-26-10 26-10z" fill="#f1c21b"/>
+</svg>
