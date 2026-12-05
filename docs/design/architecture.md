@@ -241,8 +241,8 @@ works, as a deliberate escape hatch for an item that needs no answer; it drops t
 session on the `spec` role (`mestari::draft`) reads the default branch in its own Ahjo checkout (`<repo>-<hash>-draft`,
 one draft per repository at a time, removed after) and turns the person's few words into a spec issue: a title and a
 body with Goal, What to do, Design, Out of scope, a Done when checklist, Assumptions where the words can be read more
-than one way, and a `Touches:` line the pool plans by. Design, grounded in the code and the project's design rules
-(`CLAUDE.md`, `.paja/structure`), says which module owns the change, what its interface gains or loses in the caller's
+than one way, and a `Touches:` line the pool plans by. Design, grounded in the code and the design rules
+(Paja's own, which the prompt carries, with any `CLAUDE.md` and `.paja/structure` add), says which module owns the change, what its interface gains or loses in the caller's
 terms, what stays hidden, any new dependency between modules and its direction, and what the deciding code must not
 touch directly; a change with no design in it (a doc fix, a version bump) has one line saying so instead. When the code
 the change lands in is over its budget or lacks the seam it needs, the spec is the preparation (behaviour unchanged)
@@ -267,8 +267,8 @@ drafts included.
 one change, so structure that decays one reasonable diff at a time is caught somewhere. One fresh read-only session on
 the `survey` role reads the default branch in its own Ahjo checkout (`<repo>-<hash>-survey`, one survey per repository
 at a time under a lock in the home, removed after), under the deny-list hook with the read-only tools. Paja computes
-what it is given, the agent doesn't: the design rules (the section of `CLAUDE.md` on the default branch whose heading
-names them, else the reviewers' floor), the structure report (`structure::standing`: every finding of `.paja/structure`
+what it is given, the agent doesn't: Paja's design rules, with the project's own (the section of `CLAUDE.md` on the default
+branch whose heading names them) after them when it has some, the structure report (`structure::standing`: every finding of `.paja/structure`
 already on the default branch, and the twenty longest source files), churn (the files changed by the most of the
 last fifty commits there, with their counts; a file both long and often changed is where bad structure costs most)
 and the titles of the newest fifty open `Survey:` issues opened by an account that can write to the repository
@@ -322,7 +322,7 @@ checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings 
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
-follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
+follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), Paja's design rules (`design.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
 named as normal risk on purpose.
@@ -589,7 +589,9 @@ three more):
    first: commits that reshape the code with behaviour unchanged and the checks passing, then the change, in the same
    pull request. A project with `.paja/structure` on its default branch is told Vasara checks those rules too. When
    making room is bigger than the change, the builder asks with `PAJA-QUESTION:` (below), recommending a preparatory
-   issue this one should depend on, since that is a question of scope.
+   issue this one should depend on, since that is a question of scope. The prompt also carries Paja's ten design rules
+   (`design.rs`) and its rules for agents (no edit to a failing test it fixes, no secrets, errors that say what to
+   do), so a project's `CLAUDE.md` needn't.
    A fix round (after failed checks, a `changes` verdict or a round with no commits) resumes the builder's own
    session from earlier in the same run with `--resume <session_id>` and sends only the feedback, so it keeps what it
    learned and its earlier turns come from the prompt cache. It runs with the same flags and hook as any session.
@@ -676,7 +678,8 @@ three more):
 
    `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/protected`, `.paja/models`,
    `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
-   (`init/claude.rs`), which carries the ten design rules of `canon.md` in words that fit any project. Its
+   (`init/claude.rs`): how Paja works there and the project's checks, nothing of Paja's rules, which its agents get in
+   their prompts (`mestari/design.rs`); `--force` takes out the rules an older `paja init` wrote into the section. Its
    `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
    detection data in the built-in table (`init/table.rs`) and found by the stack's manifest whether the agent or the
    table proposed the stack, gives a loose `file-lines` budget for its source files, a `forbid` rule per suppression

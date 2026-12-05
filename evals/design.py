@@ -27,8 +27,8 @@ The verdict comes from evidence, never from a model's report. For the commit Paj
 
 A case passes only when it landed, a builder session finished and every check holds. The eval
 exits 0 only when every case with the harness passes; the arm without it can't fail the eval, it
-is the measure of what the rules buy. Paja's own built-in design floor in the review prompt is in
-both arms: it is part of Paja, not of the project's harness.
+is the measure of what the rules buy. Paja's own design rules, which its builder and reviewer
+prompts carry, are in both arms: they are part of Paja, not of the project's harness.
 
 Runs without the sandbox, in a folder of its own (`~/.cache/paja-evals/design/`, or
 `%LOCALAPPDATA%\\paja-evals\\design\\` on Windows), emptied before and after each case; Claude

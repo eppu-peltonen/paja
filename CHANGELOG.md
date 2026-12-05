@@ -5,6 +5,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Paja's design rules stay inside Paja.** `paja init` no longer writes the ten design rules or a list of rules
+  for agents into your project's `CLAUDE.md`: Paja gives them to its builder, reviewers, spec writer and surveyor in
+  their prompts, and any design rules your own `CLAUDE.md` has add to them. The "Working with Paja" section now only
+  says how Paja works in the repository and lists its checks. A new `CLAUDE.md` is titled with your checkout's name
+  instead of the name of Paja's temporary folder. On a repository an older `paja init` set up, `paja init --force`
+  takes those rules back out of the section and leaves the rest of your `CLAUDE.md` as it is.
+
 - **Agents settle technical escalations.** Questions about tests, checks, CI or guard files no longer stop and wait
   for you: Mestari's arbiter answers them, and where its answer may change a test or a check a second arbiter reads it
   first and keeps it, improves it or, only when the question is really yours, asks you. You're asked about intent,

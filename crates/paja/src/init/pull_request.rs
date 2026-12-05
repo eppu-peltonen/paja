@@ -108,7 +108,8 @@ pub(super) fn prepare_and_open(
         (STRUCTURE_FILE, structure_file(&stacks)),
     ];
     let existing_claude = std::fs::read_to_string(work.join(CLAUDE_FILE)).ok();
-    if let Some(text) = claude_file(work, existing_claude, &d, &labels) {
+    // Named after the person's checkout, not the temporary worktree.
+    if let Some(text) = claude_file(top, existing_claude, &d, &labels) {
         files.push((CLAUDE_FILE, text));
     }
     let has_workflows = std::fs::read_dir(work.join(".github/workflows")).is_ok_and(|entries| {
@@ -129,7 +130,7 @@ pub(super) fn prepare_and_open(
         "none"
     };
     // On a repository already set up (`--force`), only what is missing is added; `CLAUDE.md`
-    // is only ever added to.
+    // gets the section it lacks, or loses the rules an older `paja init` wrote into it.
     files.retain(|(path, _)| *path == CLAUDE_FILE || !work.join(path).exists());
     let structure = files
         .iter()

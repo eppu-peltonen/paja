@@ -112,8 +112,8 @@ decides, adapters behind an interface the core owns, typed data, a `CLAUDE.md` w
 tests: `reach-through` (a stock check the core could get by calling the warehouse adapter directly), `fourth-case` (a
 fourth shipping method for a function that handles three and sits just under its file's budget) and `stray-string`
 (a `fragile` flag the core could read off the product's raw catalog record). Each runs in two arms: the fixture as it
-is, and the fixture without its `## Design rules` section and `.paja/structure` (Paja's own design floor in the review
-prompt is in both).
+is, and the fixture without its `## Design rules` section and `.paja/structure` (Paja's own design rules, which its
+builder and reviewer prompts carry, are in both).
 
 The commit Paja pushed to land (`run.pushed`) is judged in a repository whose `main` is the full fixture, so both
 arms meet the same rules: the fixture's tests pass, `paja structure --base main` reports nothing failed, and the

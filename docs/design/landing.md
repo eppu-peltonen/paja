@@ -86,11 +86,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   plan or the `Deviated:` lines. A `changes` verdict with no `blocker` item, as reviews before plans were, is one
   step made from its `comments` (or its summary). Findings keep `where`, `fix` and `check` in the log, left out when
   empty, so older logs still read and resume; the pull request's list of findings shows each with its place and fix.
-- **A broken design rule is a blocker.** The rules are the project's design rules in `CLAUDE.md`, or, when it has
-  none, a floor the review prompt carries: one owner per decision; code that decides doesn't start processes or touch
-  files, network or clock; outside data is parsed once where it enters; a new case is not appended to a unit already
-  too long; no check is switched off to pass; an abstraction with one implementation that hides nothing is not added.
-  Too much structure breaks them as surely as too little (an interface nothing else implements, a layer that only
+- **A broken design rule is a blocker.** The rules are Paja's ten design rules (`mestari/design.rs`, the rules of
+  [`canon.md`](./canon.md) in words that fit any project), which the review prompt carries, and any design rules the
+  project's `CLAUDE.md` adds. Paja never writes its rules into a project: the builder, the reviewers, the spec writer
+  and the surveyor are each given them in their prompts. Too much structure breaks them as surely as too little (an interface nothing else implements, a layer that only
   passes calls on, an option nobody asked for). A design blocker names the rule in its `finding`, the place in the
   code in `where` and the change that settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that
   names no rule is a `nit` or left out. The reviewer judges only the code the change adds or edits: code already there

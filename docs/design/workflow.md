@@ -58,8 +58,8 @@ follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default b
 
 Every agent in the loop sees one change; none sees the codebase, so structure that decays one reasonable diff at a
 time is never caught there. `paja survey` (and the MCP tool `survey`, which returns the same JSON) is the agent that
-does: one read-only session on the `survey` role reads the whole default branch against the project's design rules
-and drafts the refactors worth doing. Paja gives it the design rules from `CLAUDE.md`, the structure report (every
+does: one read-only session on the `survey` role reads the whole default branch against the design rules
+and drafts the refactors worth doing. Paja gives it its own design rules and any the project's `CLAUDE.md` adds, the structure report (every
 finding `.paja/structure` already has there, and the twenty longest source files), churn (the files the last fifty
 landings changed most) and the titles of the open survey issues to leave alone, and it returns at most three findings, worst first: the rule broken, the evidence, what it
 costs, and a spec in the drafted-spec format, a first piece small enough for one pull request with behaviour

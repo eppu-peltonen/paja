@@ -1,5 +1,5 @@
 //! What Paja measures on the default branch for the survey agent, so it starts from numbers
-//! rather than guessing them: the design rules from `CLAUDE.md`, the structure report by the
+//! rather than guessing them: the project's own design rules from `CLAUDE.md`, the structure report by the
 //! repository's own `.paja/structure` and the churn of its last landings.
 
 use std::collections::BTreeMap;
@@ -8,7 +8,6 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::mestari::review::DESIGN_FLOOR;
 use crate::mestari::vcs::{git, read_from_base};
 use crate::structure::{self, Standing};
 
@@ -31,9 +30,9 @@ pub struct Churn {
 /// What Paja measures on the default branch for the agent, so it starts from numbers rather
 /// than guessing them.
 pub(super) struct Given {
-    /// The project's design rules: the section of `CLAUDE.md` that names them, else Paja's
-    /// floor.
-    pub(super) rules: String,
+    /// The project's own design rules, which add to Paja's: the section of `CLAUDE.md` that
+    /// names them, if it has one.
+    pub(super) project_rules: Option<String>,
     pub(super) standing: Standing,
     pub(super) churn: Vec<Churn>,
     /// The titles of the newest open survey issues, which the agent leaves alone, and a line
@@ -41,7 +40,7 @@ pub(super) struct Given {
     pub(super) open: Vec<String>,
 }
 
-/// What the agent is given about commit `base` of `branch`: the design rules from its
+/// What the agent is given about commit `base` of `branch`: its own design rules from its
 /// `CLAUDE.md`, the structure report by its own `.paja/structure`, and the churn of its last
 /// [`CHURN_COMMITS`] commits.
 pub(super) fn measure(repo: &Path, base: &str, branch: &str, open: Vec<String>) -> Result<Given> {
@@ -63,7 +62,7 @@ pub(super) fn measure(repo: &Path, base: &str, branch: &str, open: Vec<String>) 
         ],
     )?;
     Ok(Given {
-        rules: design_rules(claude_md.as_deref()),
+        project_rules: project_rules(claude_md.as_deref()),
         standing,
         churn: churn(&log),
         open,
@@ -100,8 +99,8 @@ fn churn(log: &str) -> Vec<Churn> {
 }
 
 /// The design rules in `claude_md`: the section under the first heading that names them, up
-/// to the next heading of its level or higher. Paja's own floor when there is no such section.
-fn design_rules(claude_md: Option<&str>) -> String {
+/// to the next heading of its level or higher. None when there is no such section, or it is empty.
+fn project_rules(claude_md: Option<&str>) -> Option<String> {
     let mut level = None;
     let mut fenced = false;
     let mut section = Vec::new();
@@ -120,11 +119,7 @@ fn design_rules(claude_md: Option<&str>) -> String {
         }
     }
     let rules = section.join("\n").trim().to_string();
-    if rules.is_empty() {
-        DESIGN_FLOOR.to_string()
-    } else {
-        rules
-    }
+    (!rules.is_empty()).then_some(rules)
 }
 
 /// How many `#` open a Markdown heading line, if it is one.
@@ -166,10 +161,10 @@ mod tests {
     }
 
     #[test]
-    fn the_design_rules_are_their_section_of_claude_md_or_the_floor() {
+    fn the_project_rules_are_their_section_of_claude_md_if_it_has_one() {
         let claude_md = "# App\n\n## Rules\n\n- Small.\n\n## Design rules\n\n1. **One owner.**\n\
                          ```sh\n# not a heading\n```\n\n### Detail\n\nKept.\n\n## Layout\n\nNo.\n";
-        let rules = design_rules(Some(claude_md));
+        let rules = project_rules(Some(claude_md)).unwrap();
         assert!(rules.starts_with("1. **One owner.**"), "{rules}");
         assert!(rules.contains("# not a heading"), "{rules}");
         assert!(rules.ends_with("Kept."), "{rules}");
@@ -177,7 +172,11 @@ mod tests {
             !rules.contains("No.") && !rules.contains("Small."),
             "{rules}"
         );
-        assert_eq!(design_rules(Some("# App\n\nNo rules.\n")), DESIGN_FLOOR);
-        assert_eq!(design_rules(None), DESIGN_FLOOR);
+        assert_eq!(project_rules(Some("# App\n\nNo rules.\n")), None);
+        assert_eq!(
+            project_rules(Some("# App\n\n## Design rules\n\n## Next\n")),
+            None
+        );
+        assert_eq!(project_rules(None), None);
     }
 }

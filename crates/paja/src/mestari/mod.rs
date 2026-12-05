@@ -29,6 +29,7 @@ mod boundary;
 mod builder;
 mod checks;
 mod decide;
+mod design;
 mod detect;
 mod follow_ups;
 mod idle;

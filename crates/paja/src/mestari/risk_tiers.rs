@@ -55,6 +55,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Reads the log only: the board Desk and `paja pool board` show.
         "mestari/board.rs",
         "mestari/builder.rs",
+        // Paja's design rules: prompt text the builder, reviewers, spec writer and surveyor are
+        // given, as the builder's own prompt is normal risk.
+        "mestari/design.rs",
         "mestari/follow_ups.rs",
         // Which of triage and the survey an idle pass runs; each runs in its own module.
         "mestari/idle.rs",

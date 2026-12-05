@@ -10366,7 +10366,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
     let last = &args[args.rfind("PAJA-SURVEY").unwrap()..];
     for part in [
-        "The project's design rules, from CLAUDE.md",
+        "Paja's design rules:\n\n1. **One owner per decision.**",
         "The 20 longest source files:\n- ",
         "among the last 50 commits:\n- ",
         " landings",
@@ -16490,7 +16490,15 @@ fn init_sets_a_node_repository_up_in_a_pull_request_and_is_refused_twice() {
     assert!(protected.contains("\neslint.config.js\n"), "{protected}");
     assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\neslint.config.js\n"));
     assert!(show(&repo, "paja/init", ".paja/models").contains("build sonnet"));
-    assert!(show(&repo, "paja/init", "CLAUDE.md").contains("## Working with Paja"));
+    // Titled after the checkout, never the temporary worktree; Paja's rules aren't in it.
+    let claude = show(&repo, "paja/init", "CLAUDE.md");
+    let name = repo.file_name().unwrap().to_string_lossy();
+    assert!(
+        claude.starts_with(&format!("# {name}\n\n## Working with Paja\n\n")),
+        "{claude}"
+    );
+    assert!(!claude.contains("init-"), "{claude}");
+    assert!(!claude.contains("Design rules"), "{claude}");
     assert!(show(&repo, "paja/init", ".github/workflows/paja.yml").contains("run: npm test"));
 
     // Nothing reached main, locally or on origin, and the checkout is untouched.
@@ -16540,11 +16548,10 @@ fn init_force_rewrites_the_branch_without_a_tracking_ref_and_adds_no_second_sect
         "{workflow}"
     );
     assert!(workflow.contains("run: ruff check ."), "{workflow}");
-    // The section is already there: only its design rules are added.
-    let claude = show(&repo, "paja/init", "CLAUDE.md");
-    assert!(
-        claude.starts_with("# App\n\n## Working with Paja\n\nAlready here.\n\n### Design rules\n"),
-        "{claude}"
+    // The section is already there, with nothing of Paja's to take out: left alone.
+    assert_eq!(
+        show(&repo, "paja/init", "CLAUDE.md"),
+        "# App\n\n## Working with Paja\n\nAlready here.\n"
     );
 
     // Without --force the second run fails at the push, and says what to do.
@@ -16577,7 +16584,7 @@ fn init_force_rewrites_the_branch_without_a_tracking_ref_and_adds_no_second_sect
     assert_eq!(String::from_utf8_lossy(&tip.stdout).trim(), "1");
     let claude = show(&repo, "paja/init", "CLAUDE.md");
     assert_eq!(claude.matches("## Working with Paja").count(), 1);
-    assert_eq!(claude.matches("### Design rules").count(), 1);
+    assert!(!claude.contains("### Design rules"), "{claude}");
 }
 
 #[test]
@@ -16706,7 +16713,7 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
         let (ok, judged) = paja_with(&home, &dir, &["structure"], &identity);
         assert!(ok, "{stack}: {judged}");
         assert!(judged["rules"].as_array().unwrap().len() > 1, "{judged}");
-        assert!(show(&origin, "main", "CLAUDE.md").contains("### Design rules"));
+        assert!(!show(&origin, "main", "CLAUDE.md").contains("Design rules"));
         // The linter's limits must be ones its linter accepts: run the checks with them in place.
         if stack != "rust" {
             run_skeleton_checks(&dir, stack);
@@ -17478,7 +17485,7 @@ fn init_keeps_the_repositorys_own_claude_md_and_adds_one_section() {
 }
 
 /// On a repository with a file over the budget and a lint switched off, `paja init` writes
-/// `.paja/structure`, the design rules and no linter configuration; the rules pass on the default
+/// `.paja/structure` and no linter configuration; the rules pass on the default
 /// branch once merged, and the pull request names the debt and the limits it would add.
 #[test]
 fn init_starts_an_existing_repository_green_and_names_its_debt() {
@@ -17513,11 +17520,7 @@ fn init_starts_an_existing_repository_green_and_names_its_debt() {
         "{structure}"
     );
     let claude = show(&repo, "paja/init", "CLAUDE.md");
-    assert!(claude.contains("### Design rules"), "{claude}");
-    assert!(
-        claude.contains("10. **Tests go through the interface.**"),
-        "{claude}"
-    );
+    assert!(!claude.contains("Design rules"), "{claude}");
     // No linter configuration changes; the pull request names the limits instead.
     let changed = git_out(&repo, &["diff", "--name-only", "main", "paja/init"]);
     assert!(
@@ -17540,8 +17543,8 @@ fn init_starts_an_existing_repository_green_and_names_its_debt() {
     assert_eq!(judged["inherited"].as_array().unwrap().len(), 2, "{judged}");
 }
 
-/// `--force` on an older setup adds `.paja/structure` and the design rules, and leaves the files
-/// already on the default branch alone.
+/// `--force` on an older setup adds `.paja/structure`, takes the rules an older `paja init` wrote
+/// out of `CLAUDE.md`, and leaves the other files already on the default branch alone.
 #[test]
 fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     let (_tmp, repo, home, gh) = init_fixture(&[
@@ -17553,7 +17556,11 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
         (".paja/ci", "none\n"),
         (
             "CLAUDE.md",
-            "# App\n\n## Working with Paja\n\nOld rules.\n\n## Notes\n\nKept.\n",
+            "# App\n\n## Working with Paja\n\nOld text.\n\nRules for agents:\n\n\
+             - Keep changes small.\n- Never commit secrets.\n\n### Design rules\n\n\
+             1. **One owner per decision.**\n\n\
+             Code already here that breaks a rule is not a reason to break it again.\n\n\
+             ## Notes\n\nKept.\n",
         ),
     ]);
     let vars = [("PAJA_GH", gh.as_path())];
@@ -17575,11 +17582,10 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
     assert!(!create.contains("`.paja/checks`"), "{create}");
     assert!(show(&repo, "paja/init", ".paja/structure").contains("//\\s*nolint -- "));
     let claude = show(&repo, "paja/init", "CLAUDE.md");
-    assert!(
-        claude.starts_with("# App\n\n## Working with Paja\n\nOld rules.\n\n### Design rules\n"),
-        "{claude}"
+    assert_eq!(
+        claude,
+        "# App\n\n## Working with Paja\n\nOld text.\n\n## Notes\n\nKept.\n"
     );
-    assert!(claude.ends_with("\n## Notes\n\nKept.\n"), "{claude}");
 }
 
 #[test]

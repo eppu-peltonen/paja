@@ -4,17 +4,10 @@
 use serde_json::{json, Value};
 
 use super::builder::answers;
+use super::design::DESIGN_RULES;
 use super::follow_ups::Finding;
 use super::{programs_prose, ReviewVerdict, Reviewing};
 use crate::jono::WorkItem;
-
-/// The design rules a reviewer judges by when the project's CLAUDE.md has none of its own.
-pub(super) const DESIGN_FLOOR: &str = "- One owner per decision.\n\
-     - Code that decides doesn't start processes or touch files, network or clock.\n\
-     - Outside data is parsed once, where it enters.\n\
-     - A new case is not appended to a unit already too long.\n\
-     - No check is switched off to pass.\n\
-     - An abstraction with one implementation that hides nothing is not added.";
 
 /// How a reviewer holds a change to Paja Desk's screen to the Desk rules in CLAUDE.md (and the
 /// design system `docs/design/desk.md` states), as it holds code to the design rules.
@@ -63,8 +56,8 @@ pub(super) fn review_prompt(
          the issue asking for it is a blocker, with its fix. A blocker \
          is a bug in what the issue asks for, a security hole the change opens, a broken \
          CLAUDE.md rule, missing tests for the new behaviour, or a design rule the change \
-         breaks: one of the project's design rules in CLAUDE.md, or, when it has none, one of \
-         the rules below. For a design blocker, the item names the design rule in `finding`, \
+         breaks: one of Paja's design rules below, or one the project's CLAUDE.md adds. For a \
+         design blocker, the item names the design rule in `finding`, \
          the place in the code in `where` and the change that settles it in `fix`; a design \
          opinion that names no rule is a `nit` \
          or is left out. {desk}`comments` is an optional overview, not where blockers go. Too much \
@@ -73,7 +66,7 @@ pub(super) fn review_prompt(
          nobody asked for. Judge only the code the change adds or edits: code already there \
          that breaks a rule is `outside`, unless the change makes it worse (adds a case to a \
          function already too long, adds a caller to a leak).\n\n{departure}\
-         The design rules when CLAUDE.md has none:\n{floor}\n\n\
+         Paja's design rules:\n\n{rules}\n\n\
          Your `follow_ups` are the fix plan the builder follows, one step per finding: the \
          builder makes the change each step names and no other, so decide how each finding is \
          fixed. Each item has `finding` (a short title line, then the problem), `where` (the \
@@ -97,7 +90,7 @@ pub(super) fn review_prompt(
          Vasara's checks (every command in `.paja/checks` on the default branch: {checks}) already passed at \
          {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
          is fine; you can't change files.\n",
-        floor = DESIGN_FLOOR,
+        rules = DESIGN_RULES,
         desk = DESK_BLOCKER,
         departure = if has_design_section(&item.body) {
             DEPARTURE
@@ -263,7 +256,10 @@ mod tests {
     fn a_broken_design_rule_is_a_blocker_that_names_the_rule_the_place_and_the_fix() {
         let prompt = first_review();
         assert!(
-            prompt.contains("or a design rule the change breaks: one of the project's design rules in CLAUDE.md, or, when it has none, one of the rules below"),
+            prompt.contains(
+                "or a design rule the change breaks: one of Paja's design rules below, or one the \
+                 project's CLAUDE.md adds."
+            ),
             "{prompt}"
         );
         assert!(
@@ -302,10 +298,12 @@ mod tests {
     }
 
     #[test]
-    fn the_floor_and_both_directions_of_structure_are_in_the_prompt() {
+    fn pajas_design_rules_and_both_directions_of_structure_are_in_the_prompt() {
         let prompt = first_review();
-        assert!(prompt.contains(DESIGN_FLOOR), "{prompt}");
-        assert_eq!(DESIGN_FLOOR.lines().count(), 6);
+        assert!(
+            prompt.contains(&format!("Paja's design rules:\n\n{DESIGN_RULES}")),
+            "{prompt}"
+        );
         assert!(prompt.contains(
             "Too much structure breaks the rules as surely as too little: an interface nothing \
              else implements, a layer that only passes calls on, an option nobody asked for."
