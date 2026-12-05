@@ -46,7 +46,8 @@ the real repository, to the smoke tests.
   or `$PAJA_GH`). `jono/claims.rs` is the claim comments: their wording, whose count, and who wins a claim race.
 - `crates/paja/src/forge.rs` and `forge/`: the `Forge` trait Jono and landing ask GitHub through, and `GhForge`, the only
   code that knows `gh`'s arguments, JSON, error texts and `PAJA_GH`; high risk. Jono's and landing's tests use the in-memory forge
-  in `forge/fake.rs`.
+  in `forge/fake.rs`; `forge/setup.rs` is what `paja init` and `--connect` ask `GhForge` (a repository by name, the clone
+  protocol, a label).
 - `crates/paja/src/sandbox.rs` and `sandbox/`: where agents and checks run, behind the `Sandbox` trait; high risk. `sandbox/sbx.rs`
   is Docker Sandboxes (`Sbx`), `sandbox/host.rs` the host (`Host`, with `without_credentials` and the scratch home);
   only these name `sbx`.

@@ -47,9 +47,9 @@ pub struct NewReport {
 impl NewReport {
     /// What `paja init --new` prints without `--json`.
     pub fn text(&self) -> String {
-        let mut text = format!(
+        let text = format!(
             "made {} a git repository\nstack: {} ({} skeleton)\nchecks: {}\nwrote: {}\n\
-             committed them on {}\n\nNext:\n",
+             committed them on {}",
             self.directory,
             self.stack,
             self.skeleton,
@@ -57,10 +57,7 @@ impl NewReport {
             self.files.join(", "),
             self.default_branch
         );
-        for step in &self.next_steps {
-            text.push_str(&format!("  {step}\n"));
-        }
-        text.trim_end().to_string()
+        with_next_steps(text, &self.next_steps)
     }
 }
 

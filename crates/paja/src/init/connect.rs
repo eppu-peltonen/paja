@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
-use super::{create_labels, git, git_succeeds};
+use super::{create_labels, git, git_succeeds, with_next_steps};
 use crate::ahjo;
 use crate::forge::{FoundRepository, GhForge};
 use crate::home::Home;
@@ -47,14 +47,11 @@ impl ConnectReport {
         } else {
             "already pushed"
         };
-        let mut text = format!(
-            "connected {} to {} ({})\n{pushed} {}\nlabels created: {labels}\n\nNext:\n",
+        let text = format!(
+            "connected {} to {} ({})\n{pushed} {}\nlabels created: {labels}",
             self.directory, self.repo, self.url, self.default_branch
         );
-        for step in &self.next_steps {
-            text.push_str(&format!("  {step}\n"));
-        }
-        text.trim_end().to_string()
+        with_next_steps(text, &self.next_steps)
     }
 }
 
@@ -179,7 +176,10 @@ fn project(path: &Path) -> Result<(PathBuf, String, String)> {
 fn remote_tip(dir: &Path, source: &str, branch: &str) -> Result<Option<String>> {
     let found =
         git(dir, &["ls-remote", source, &format!("refs/heads/{branch}")]).with_context(|| {
-            format!("reading the branches at {source}; check that git can reach it")
+            format!(
+                "reading the branches at {source}; check that git can reach it (`gh auth \
+                 setup-git` for HTTPS, or your SSH key), then run `paja init --connect` again"
+            )
         })?;
     Ok(found.split_whitespace().next().map(str::to_string))
 }

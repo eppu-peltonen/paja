@@ -17131,16 +17131,45 @@ fn connect_origin(tmp: &Path) -> std::path::PathBuf {
 fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_labels() {
     let tmp = tempfile::tempdir().unwrap();
     let d = slash(tmp.path());
-    // `gh repo view acme/app` names a local bare repository; `isEmpty` is what the file `empty`
-    // says; any other repository doesn't exist.
+    // `gh repo view acme/app` names a local bare repository, its `sshUrl` another spelling of
+    // the same path; `isEmpty` is what the file `empty` says. A `file://` URL names an empty
+    // repository of its own. Any other repository doesn't exist. `gh` clones over SSH while the
+    // file `ssh` exists.
+    let file_url = if d.starts_with('/') {
+        format!("file://{d}/typed/acme/app.git")
+    } else {
+        format!("file:///{d}/typed/acme/app.git")
+    };
+    let view = |url: &str, ssh: &str| {
+        format!(
+            "{{\"nameWithOwner\":\"acme/app\",\"url\":\"{url}\",\"sshUrl\":\"{ssh}\",\"isEmpty\":"
+        )
+    };
+    std::fs::write(
+        tmp.path().join("view-app"),
+        view(
+            &format!("{d}/acme/app"),
+            &format!("{d}/acme/../acme/app.git"),
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("view-typed"),
+        view(
+            &format!("{d}/typed/acme/app"),
+            "git@github.com:acme/app.git",
+        ) + "true}",
+    )
+    .unwrap();
     let gh = program(
         tmp.path(),
         "gh",
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2 $3\" in\n\
-             \"repo view acme/app\") echo \"{{\\\"nameWithOwner\\\":\\\"acme/app\\\",\\\"url\\\":\\\"{d}/acme/app\\\",\\\"sshUrl\\\":\\\"git@github.com:acme/app.git\\\",\\\"isEmpty\\\":$(cat {d}/empty)}}\" ;;\n\
-             \"repo view \"*) echo 'GraphQL: Could not resolve to a Repository' >&2; exit 1 ;;\n\
-             \"config get git_protocol\") echo https ;;\n\
+             \"repo view acme/app\") printf '%s%s}}' \"$(cat {d}/view-app)\" \"$(cat {d}/empty)\" ;;\n\
+             \"repo view file:\"*) cat {d}/view-typed ;;\n\
+             \"repo view \"*) echo 'no git remotes found' >&2; exit 1 ;;\n\
+             \"config get git_protocol\") if [ -f {d}/ssh ]; then echo ssh; else echo https; fi ;;\n\
              *) ;;\nesac\n"
         ),
     );
@@ -17176,7 +17205,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    for name in ["app", "other", "third"] {
+    for name in ["app", "other", "third", "typed"] {
         let (ok, out) = paja_with(
             &home,
             &work,
@@ -17187,8 +17216,18 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     }
     let app = work.join("app");
 
-    // A push that fails leaves `origin` set, and says how to go on.
+    // A local project has no remote to sync from yet: the error says how it gets one.
+    let (ok, out) = paja_with(&home, &app, &["work", "sync"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("paja init --connect <owner>/<name>"),
+        "{error}"
+    );
+
+    // A push that fails leaves `origin` set, over SSH as `gh` clones, and says how to go on.
     std::fs::write(tmp.path().join("refuse"), "").unwrap();
+    std::fs::write(tmp.path().join("ssh"), "").unwrap();
     let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
@@ -17197,6 +17236,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         "{error}"
     );
     std::fs::remove_file(tmp.path().join("refuse")).unwrap();
+    std::fs::remove_file(tmp.path().join("ssh")).unwrap();
 
     // Run again from a folder inside the project, as --repo takes any path in the checkout: it
     // goes on with the `origin` the first run set.
@@ -17236,7 +17276,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         .unwrap();
     assert_eq!(
         String::from_utf8_lossy(&url.stdout).trim(),
-        format!("{d}/acme/app.git")
+        format!("{d}/acme/../acme/app.git")
     );
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
     // The labels go to the repository connected, whatever other remotes the project has.
@@ -17329,6 +17369,33 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
             .contains("create the repository there first"),
         "{out}"
     );
+
+    // A URL typed in is `origin` as typed.
+    let typed = tmp.path().join("typed").join("acme").join("app.git");
+    std::fs::create_dir_all(typed.parent().unwrap()).unwrap();
+    git(
+        tmp.path(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            typed.to_str().unwrap(),
+        ],
+    );
+    let project = work.join("typed");
+    let (ok, out) = paja_with(&home, &project, &["init", "--connect", &file_url], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(out["pushed"], true, "{out}");
+    let url = Command::new("git")
+        .arg("-C")
+        .arg(&project)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&url.stdout).trim(), file_url);
+    assert!(show(&typed, "main", ".paja/checks").contains("cargo test"));
 
     // A repository GitHub doesn't have, and a folder that is no git repository, say what to do.
     let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/nope"], &vars);

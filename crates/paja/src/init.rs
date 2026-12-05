@@ -233,6 +233,15 @@ fn create_labels(
     Ok(created)
 }
 
+/// `text`, then the `Next:` steps a report ends with, one per line.
+fn with_next_steps(mut text: String, steps: &[String]) -> String {
+    text.push_str("\n\nNext:\n");
+    for step in steps {
+        text.push_str(&format!("  {step}\n"));
+    }
+    text.trim_end().to_string()
+}
+
 fn git_succeeds(dir: &Path, args: &[&str]) -> bool {
     git_command()
         .arg("-C")
