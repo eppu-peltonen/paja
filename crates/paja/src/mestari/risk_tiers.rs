@@ -25,6 +25,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Checks the init agent proposes for another repository, kept only when files back
         // them; this repository's own `.paja/` is high risk.
         "init/detect.rs",
+        // Moved out of `init.rs`: the pull request `paja init` opens on another repository, from
+        // `paja/init`, never its default branch.
+        "init/pull_request.rs",
         "init/recommend.rs",
         // Pushes the first commit of a brand-new repository, not a landing.
         "init/scaffold.rs",
