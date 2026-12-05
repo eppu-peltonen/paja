@@ -37,7 +37,8 @@ in `.paja/structure` (zero each) hold it:
 platform
 events (with its submodule compat), home
 sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
-  public comment's quoted text and body file), run (the `run.*` event names
+  public comment's quoted text and body file), design (Paja's design rules and rules for agents), run (the
+  `run.*` event names
   and what a step spent)
 ahjo
 forge (Jono's interface to GitHub)

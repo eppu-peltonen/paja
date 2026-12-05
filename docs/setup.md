@@ -162,7 +162,8 @@ merged, on issues with the work label.
 If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
 default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for
 agents" list and the design rules an older `paja init` wrote into it (the rest of `CLAUDE.md` is kept), and every other
-file already there is left alone.
+file already there is left alone. Run it once on a repository an older `paja init` set up, so its agents aren't given
+Paja's rules twice.
 `--json` prints what it detected, the files it wrote and the pull request, and the MCP tool `init` (which takes
 `no_agent`) returns the same. `detected` holds `stacks`, `checks` (each `{command, source, file}`, `source` being
 `agent` or `table`), `commands`, `environment` (`stacks` with each one's `dir`, `toolchains`, `services`), `dropped` (each

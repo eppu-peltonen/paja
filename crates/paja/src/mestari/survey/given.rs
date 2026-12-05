@@ -102,10 +102,25 @@ fn churn(log: &str) -> Vec<Churn> {
 /// The design rules in `claude_md`: the section under the first heading that names them, up
 /// to the next heading of its level or higher. None when there is no such section, or it is empty.
 fn project_rules(claude_md: Option<&str>) -> Option<String> {
+    let lines: Vec<&str> = claude_md.unwrap_or_default().lines().collect();
+    let mut from = 0;
+    while let Some((rules, end)) = rules_section(&lines[from..]) {
+        // The copy of Paja's own rules an older `paja init` wrote is not the project's: look on.
+        if !rules.is_empty() && rules != OLD_INIT_DESIGN_RULES.trim() {
+            return Some(rules);
+        }
+        from += end;
+    }
+    None
+}
+
+/// The first section of `lines` whose heading names design rules, trimmed, and the index of the
+/// line it ends before.
+fn rules_section(lines: &[&str]) -> Option<(String, usize)> {
     let mut level = None;
     let mut fenced = false;
     let mut section = Vec::new();
-    for line in claude_md.unwrap_or_default().lines() {
+    for (i, line) in lines.iter().enumerate() {
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         }
@@ -114,15 +129,14 @@ fn project_rules(claude_md: Option<&str>) -> Option<String> {
             (None, Some(depth)) if line.to_lowercase().contains("design rules") => {
                 level = Some(depth)
             }
-            (Some(at), Some(depth)) if depth <= at => break,
-            (Some(_), _) => section.push(line),
+            (Some(at), Some(depth)) if depth <= at => {
+                return Some((section.join("\n").trim().to_string(), i))
+            }
+            (Some(_), _) => section.push(*line),
             (None, _) => {}
         }
     }
-    let rules = section.join("\n").trim().to_string();
-    // The copy of Paja's own rules an older `paja init` wrote is not the project's.
-    let paja_s = rules == OLD_INIT_DESIGN_RULES.trim();
-    (!rules.is_empty() && !paja_s).then_some(rules)
+    level.map(|_| (section.join("\n").trim().to_string(), lines.len()))
 }
 
 /// How many `#` open a Markdown heading line, if it is one.
@@ -193,5 +207,10 @@ mod tests {
         assert!(project_rules(Some(&edited))
             .unwrap()
             .contains("one package"));
+        let both = format!("{old_copy}\n## Design rules\n\n- Keep the domain free of I/O.\n");
+        assert_eq!(
+            project_rules(Some(&both)).as_deref(),
+            Some("- Keep the domain free of I/O.")
+        );
     }
 }

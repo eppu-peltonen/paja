@@ -274,7 +274,8 @@ pub fn run(home: &Home, repo: &Path, options: Options) -> Result<Report> {
             bail!(
                 "{CHECKS_FILE} is already on {branch} in {}, so Paja is set up; edit the files in \
                  `.paja/` there, or run `paja init --force` to add what is missing there (such as \
-                 {STRUCTURE_FILE}) on the branch {BRANCH}",
+                 {STRUCTURE_FILE}) and take the rules an older `paja init` wrote out of CLAUDE.md, \
+                 on the branch {BRANCH}",
                 top.display()
             );
         }
