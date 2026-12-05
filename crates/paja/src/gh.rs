@@ -86,13 +86,21 @@ pub(crate) fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> 
     let gh = program();
     let output = output_within(dir, args, limit)?;
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // A local project, such as one `paja init --new` made, has no remote until it is connected.
+        let local = if stderr.contains("no git remotes found") {
+            "; a local project gets one with `paja init --connect <owner>/<name>`, once you have \
+             created an empty repository for it on GitHub"
+        } else {
+            ""
+        };
         bail!(
             "`{gh} {} {}` failed in {}: {}; check `gh auth status` and that this checkout has a \
-             GitHub remote",
+             GitHub remote{local}",
             args[0],
             args[1],
             dir.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
+            stderr.trim()
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())

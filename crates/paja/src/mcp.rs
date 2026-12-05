@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono;
+use args::checkout;
 pub use args::{
     AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, InitArgs, ListArgs, LogArgs,
     ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs,
@@ -30,14 +31,6 @@ pub struct PajaMcp {
     home: Home,
     #[allow(dead_code)] // read by the code #[tool_handler] generates
     tool_router: ToolRouter<Self>,
-}
-
-/// The checkout a tool acts on: `repo`, or the server's directory. Absolute, so errors name the
-/// real directory rather than `.`.
-fn checkout(repo: Option<String>) -> Result<PathBuf> {
-    Ok(std::path::absolute(PathBuf::from(
-        repo.unwrap_or_else(|| ".".into()),
-    ))?)
 }
 
 /// Run blocking core work (git, the home lock) off the async runtime, and shape the result
@@ -400,11 +393,15 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Set an existing repository up for Paja in one pull request: an agent on the init role detects the stacks (any language, each with its directory), checks, commands, toolchains and services, and Paja keeps only what files on the default branch back up (detected.dropped lists the rest; no_agent, or an agent that can't run, uses the built-in table for Rust, Node, Python and Go and says why in detected.fallback). Writes .paja/checks, commands, models and high-risk, adds CLAUDE.md (or a Working with Paja section), creates the work label (uses gh), pushes the branch paja/init and opens a pull request to the default branch. Refuses when .paja/checks is already on the default branch, unless force is true. With new (a repository name) and stack (any language or framework) it instead creates that GitHub repository, clones it (to dir, or the name) and pushes a walking skeleton as the first commit on the default branch, returning {repo, url, directory, stack, skeleton, files, next_steps}; skeleton is built-in for rust, node and python, and generated otherwise: an agent writes it, and nothing is committed or pushed unless every check passes."
+        description = "Set an existing repository up for Paja in one pull request: an agent on the init role detects the stacks (any language, each with its directory), checks, commands, toolchains and services, and Paja keeps only what files on the default branch back up (detected.dropped lists the rest; no_agent, or an agent that can't run, uses the built-in table for Rust, Node, Python and Go and says why in detected.fallback). Writes .paja/checks, commands, models and high-risk, adds CLAUDE.md (or a Working with Paja section), creates the work label (uses gh), pushes the branch paja/init and opens a pull request to the default branch. Refuses when .paja/checks is already on the default branch, unless force is true. With new (a project name) and stack (any language or framework) it instead makes a new local git project (in dir, or the name) and commits a walking skeleton on main, returning {directory, stack, skeleton, default_branch, files, checks, next_steps}; nothing reaches GitHub. skeleton is built-in for rust, node and python, and generated otherwise: an agent writes it, and nothing is committed unless every check passes. With connect (owner/name or the URL of an empty GitHub repository the person created) it instead connects the local project at repo to it: sets origin, pushes the current branch and creates the work labels, returning {repo, url, directory, default_branch, pushed, labels_created, next_steps}. Paja never creates a GitHub repository."
     )]
     async fn init(&self, Parameters(args): Parameters<InitArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
+            if let Some(target) = args.connect {
+                let report = crate::init::run_connect(&home, &checkout(args.repo)?, &target)?;
+                return Ok(serde_json::to_value(report)?);
+            }
             if let Some(name) = args.new {
                 let Some(stack) = args.stack else {
                     anyhow::bail!(
@@ -419,7 +416,6 @@ impl PajaMcp {
                     crate::init::NewOptions {
                         name,
                         stack,
-                        private: !args.public,
                         dir: args.dir.map(PathBuf::from),
                     },
                 )?;

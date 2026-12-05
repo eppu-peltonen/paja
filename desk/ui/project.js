@@ -1,13 +1,15 @@
 // New project (docs/design/desk.md, Modal): `paja init --recommend` and `paja init --new` from
-// Repositories, in three steps shown as the progress indicator: describe it (name, folder,
-// visibility, what is built), pick a stack from the core's recommendations, then create it with
-// its progress lines, and on the result an optional first issue. It uses desk.js's helpers
+// Repositories, in three steps shown as the progress indicator: describe it (name, folder, what
+// is built), pick a stack from the core's recommendations, then create it, a local git project,
+// with its progress lines. On the result it can be connected to the GitHub repository the person
+// created (`paja init --connect`), which adds it under Repositories, and then take a first issue. It uses desk.js's helpers
 // (`byId`, `el`, `invoke`, `listen`, fields, modals, toasts); what to show is view.js's.
 "use strict";
 
 // The project being made: the step shown, whether `new_project_create` runs, the core's
-// recommendations, the last `new_project_check` reply, and the create call's result.
-const project = { step: "describe", running: false, found: null, checked: { errors: {} }, report: null, failure: null };
+// recommendations, the last `new_project_check` reply, the create call's result, and the
+// connected repository (`repo_connect`'s `connected`).
+const project = { step: "describe", running: false, found: null, checked: { errors: {} }, report: null, failure: null, connected: null };
 
 // The fields of the describe step, checked when left and on Recommend a stack.
 const PROJECT_FIELDS = ["name", "folder", "building"];
@@ -18,14 +20,13 @@ function projectForm() {
     folder: byId("project-folder").value,
     building: byId("project-building").value,
     prefer: byId("project-prefer").value,
-    public: byId("project-public").checked,
     picked: document.querySelector("input[name=project-stack]:checked")?.value ?? "0",
     other: byId("project-other").value,
   };
 }
 
 // Ask the core what it would refuse in the form now; the helper text under the folder names
-// where the clone goes. The reply is kept for the warning and the steps' checks.
+// where the project goes. The reply is kept for the warning and the steps' checks.
 async function checkProject() {
   const form = projectForm();
   const stack = form.picked === "other" ? form.other : "";
@@ -53,10 +54,10 @@ function showProject() {
   byId("project-back").hidden = !shown.back;
   byId("project-recommend").hidden = !shown.recommend;
   byId("project-create-go").hidden = !shown.create;
-  byId("project-add").hidden = !shown.addAnyway;
   byId("project-done").hidden = !shown.done;
   byId("project-result").hidden = !project.report;
-  byId("project-partial").hidden = !project.failure?.created;
+  byId("project-connect-part").hidden = !!project.connected;
+  byId("project-issue").hidden = !project.connected;
 }
 
 // Open New project at the step it was left on, with the fields as they were (a running or
@@ -74,15 +75,15 @@ async function openNewProject() {
 
 // Put New project back to an empty describe step, once a project was made or given up.
 function resetProject() {
-  Object.assign(project, { step: "describe", running: false, found: null, report: null, failure: null });
-  for (const id of ["project-name", "project-building", "project-prefer", "project-other", "project-issue-title", "project-issue-body", "project-issue-path"]) {
+  Object.assign(project, { step: "describe", running: false, found: null, report: null, failure: null, connected: null });
+  for (const id of ["project-name", "project-building", "project-prefer", "project-other", "project-remote", "project-issue-title", "project-issue-body", "project-issue-path"]) {
     byId(id).value = "";
     delete byId(id).dataset.touched;
     setFieldError(byId(id), "");
   }
-  byId("project-private").checked = true;
   byId("project-lines").replaceChildren();
   inlineError(byId("project-error"), "");
+  inlineError(byId("project-connect-error"), "");
   inlineError(byId("project-issue-error"), "");
 }
 
@@ -202,14 +203,14 @@ async function createProject() {
   const chosen = V.chosenStack(project.found, form.picked, form.other, checked);
   inlineError(byId("project-error"), "");
   byId("project-lines").replaceChildren();
-  Object.assign(project, { step: "create", running: true, report: null, failure: null });
+  Object.assign(project, { step: "create", running: true, report: null, failure: null, connected: null });
   showProject();
   byId("project-cancel").focus();
   const stop = await listen("paja://init-progress", (event) =>
     byId("project-lines").append(el("li", {}, String(event.payload))));
   let result;
   try {
-    result = await invoke("new_project_create", { name: form.name, stack: chosen.stack, public: form.public, folder: form.folder })
+    result = await invoke("new_project_create", { name: form.name, stack: chosen.stack, folder: form.folder })
       .catch((err) => ({ error: String(err) }));
   } finally {
     stop();
@@ -218,33 +219,24 @@ async function createProject() {
   createdProject(form.name, result);
 }
 
-// What New project shows once `new_project_create` answered, and the repository it selects.
+// What New project shows once `new_project_create` answered: the local project, ready to connect.
 function createdProject(name, result) {
   const open = byId("project").open;
   if (result.error) {
     project.failure = result;
     inlineError(byId("project-error"), `${name} wasn't created: ${result.error}`);
-    if (result.created) {
-      const c = result.created;
-      byId("project-partial-text").textContent = result.clone
-        ? `The repository ${c.repo} was created and cloned to ${c.directory}. Add it anyway to fix it from Desk, or finish it by hand there.`
-        : `The repository ${c.repo} was created, but there is no clone at ${c.directory} to add.`;
-      byId("project-delete").textContent = V.deleteHint(c);
-    }
     if (!open) showError(`New project ${name} wasn't created: ${result.error}`);
   } else {
     project.report = result.project;
-    drawProjectReport(result.project);
-    if (result.add_error) inlineError(byId("project-error"), `${result.project.repo} was created but not added to Desk: ${result.add_error}. Add ${result.project.directory} under Repositories.`);
-    else selectRepo(result.project.repo);
-    if (!open) toast("success", "Project created", `${result.project.repo} is ready`, result.project.url);
+    drawProjectReport();
+    if (!open) toast("success", "Project created", `${name} is ready in ${result.project.directory}; connect it to GitHub from Repositories' Add`);
   }
   showProject();
-  if (open) (project.report ? byId("project-done") : byId("project-add").hidden ? byId("project-back") : byId("project-add")).focus();
+  if (open) (project.report ? byId("project-remote") : byId("project-back")).focus();
 }
 
-function drawProjectReport(report) {
-  const rows = V.projectResult(report).flatMap(([label, text, url]) => {
+function drawProjectReport() {
+  const rows = V.projectResult(project.report, project.connected).flatMap(([label, text, url]) => {
     let value = text;
     if (url) {
       value = el("a", { href: url }, url);
@@ -265,22 +257,35 @@ function selectRepo(repo) {
   refresh().catch(showError);
 }
 
-// Add it anyway: the clone a failed creation left, added as Repositories' Add adds a checkout.
-byId("project-add").addEventListener("click", async () => {
-  const created = project.failure?.created;
-  if (!created) return;
-  const result = await V.busy(byId("project-add"), "Adding…", () =>
-    invoke("repo_add", { path: created.directory }).catch((err) => ({ error: String(err) })));
+// Connect: the project to the GitHub repository the person created, then added under
+// Repositories and picked; the first issue's part shows once it is.
+byId("project-connect").addEventListener("click", async () => {
+  const directory = project.report?.directory;
+  if (!directory) return;
+  const input = byId("project-remote");
+  if (!checkFields([[input, V.remoteError(input.value)]])) return;
+  const result = await V.busy(byId("project-connect"), "Connecting…", () =>
+    invoke("repo_connect", { path: directory, repository: input.value.trim() }).catch((err) => ({ error: String(err) })));
   if (result === undefined) return;
   if (result.error) {
-    inlineError(byId("project-error"), `${created.directory} wasn't added: ${result.error}`);
+    inlineError(byId("project-connect-error"), `The project wasn't connected: ${result.error}`);
     return;
   }
-  const added = V.addedNotice(created.directory, result);
-  toast("success", added.title, added.text);
-  selectRepo(created.repo);
-  resetProject();
-  byId("project").close();
+  inlineError(byId("project-connect-error"), "");
+  project.connected = result.connected;
+  drawProjectReport();
+  showProject();
+  if (result.add_error) inlineError(byId("project-issue-error"), `${result.connected.repo} was connected but not added to Desk: ${result.add_error}. Add ${directory} under Repositories.`);
+  else selectRepo(result.connected.repo);
+  byId("project-issue-title").focus();
+});
+
+// Enter in the repository field is Connect, not the modal's Done.
+byId("project-remote").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  byId("project-connect").click();
 });
 
 byId("project-done").addEventListener("click", () => {
@@ -309,7 +314,7 @@ byId("project-issue-load").addEventListener("click", async () => {
 
 // File issue: the first issue, with the new repository's work label, as New work files one.
 byId("project-issue-file").addEventListener("click", async () => {
-  const repo = project.report?.repo;
+  const repo = project.connected?.repo;
   if (!repo) return;
   const issue = V.specIssue(byId("project-issue-body").value, byId("project-issue-title").value);
   const errors = V.newWorkErrors({ repo, title: issue.title, body: issue.body }, "review");
@@ -331,7 +336,7 @@ byId("project-issue-file").addEventListener("click", async () => {
 async function leaveProject() {
   const go = await askDanger({
     title: "Close New project?",
-    text: "The project is still being created, and closing doesn't stop it: it goes on, and Desk adds it under Repositories when it is done. Its progress and any error are only shown here.",
+    text: "The project is still being created, and closing doesn't stop it: it goes on in its folder. Its progress and any error are only shown here; connect it to GitHub later from Repositories' Add.",
     verb: "Close anyway",
   });
   if (go) byId("project").close();
@@ -351,11 +356,12 @@ byId("project").addEventListener("click", (event) => {
   if (project.running) leaveProject();
   else dialog.close();
 });
-// Closed once the creation ended: a project made (or left half made) is done with, so the next
-// New project starts empty; one refused before anything was created goes back to its stack.
+// Closed once the creation ended: a project made is done with, so the next New project starts
+// empty (one not connected yet is connected from Repositories' Add); one that failed goes back to
+// its stack.
 byId("project").addEventListener("close", () => {
   if (project.running) return;
-  if (project.report || project.failure?.created) resetProject();
+  if (project.report) resetProject();
   else if (project.failure) Object.assign(project, { step: "stack", failure: null });
 });
 

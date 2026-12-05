@@ -799,19 +799,6 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
 .modal-body .notification { margin: 0 0 var(--cds-spacing-05); }
 .modal-body .notification:not(.notification-error) .notification-text { white-space: normal; overflow: visible; padding: var(--cds-spacing-03) 0; }
 
-/* Radio buttons: Carbon's radio button group, a fieldset whose legend is its label, the buttons
-   in a row. */
-.radio-group { min-width: 0; margin: 0 0 var(--cds-spacing-05); padding: 0; border: none; }
-.radio-group .radio {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cds-spacing-03);
-  margin: 0 var(--cds-spacing-06) 0 0;
-  cursor: pointer;
-  font-size: var(--cds-body-compact-01-font-size);
-  line-height: var(--cds-body-compact-01-line-height);
-}
-
 /* Selectable tile: Carbon's radio tile, one choice of a group, each a layer-02 tile with its
    radio; the picked one has an interactive edge. */
 .tile-group { display: flex; flex-direction: column; gap: var(--cds-spacing-03); min-width: 0; margin: 0 0 var(--cds-spacing-05); padding: 0; border: none; }
@@ -854,9 +841,6 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
 .progress-list li { padding: var(--cds-spacing-02) 0; border-bottom: 1px solid var(--cds-border-subtle-00); overflow-wrap: anywhere; }
 .progress-list li:last-child { color: var(--cds-text-primary); }
 .progress-list:empty { display: none; }
-
-/* Command text: a command the person copies, selected whole with one click. */
-pre.copyable { padding: var(--cds-spacing-03); background: var(--cds-background); user-select: all; }
 
 /* New work's confirm step: the issue as it will be filed. */
 .confirm-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--cds-spacing-03) var(--cds-spacing-05); margin: 0; }

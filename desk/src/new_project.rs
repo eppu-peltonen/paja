@@ -1,6 +1,6 @@
-//! Paja Desk's New project: `paja init --recommend` and `paja init --new` for a person with no
-//! terminal, the checks the form makes before either runs, and a spec read from a file for the
-//! project's first issue. Each function returns the JSON the window shows; the rules are the
+//! Paja Desk's New project: `paja init --recommend`, `paja init --new` and `paja init --connect`
+//! for a person with no terminal, the checks the form makes before any runs, and a spec read from
+//! a file for the project's first issue. Each function returns the JSON the window shows; the rules are the
 //! core's (`paja::init`), and the window's `view.js` decides what to show from them.
 
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ const SPEC_MOST_BYTES: u64 = 1024 * 1024;
 /// `{suggested_folder, target, skeleton, errors}`; `skeleton` is the kind a typed stack gets
 /// (`built-in` or `generated`, null with none typed). `errors` maps `name`, `folder` and `stack` to the core's
 /// words for each value it refuses; a field left empty is not judged (the window says what an
-/// empty one needs). `target` is `<folder>/<name>`, where the clone goes, once both are given;
+/// empty one needs). `target` is `<folder>/<name>`, where the project goes, once both are given;
 /// `suggested_folder` the folder of the newest checkout Paja remembers, null when there is none.
 pub fn check_in(home: &Home, name: &str, folder: &str, stack: &str) -> Value {
     let (name, folder, stack) = (name.trim(), folder.trim(), stack.trim());
@@ -51,8 +51,8 @@ pub fn check_in(home: &Home, name: &str, folder: &str, stack: &str) -> Value {
     })
 }
 
-/// The folder the clone goes in: a full path that, when it exists, is a folder, and in which
-/// `target` is free for the clone.
+/// The folder the project goes in: a full path that, when it exists, is a folder, and in which
+/// `target` is free for the project.
 fn check_folder(folder: &Path, target: Option<&Path>) -> anyhow::Result<()> {
     if !folder.is_absolute() {
         anyhow::bail!(
@@ -90,18 +90,14 @@ pub fn recommend_in(home: &Home, building: &str, prefer: &str) -> Value {
 pub struct NewProject<'a> {
     pub name: &'a str,
     pub stack: &'a str,
-    pub public: bool,
-    /// The folder the clone goes in, as `<folder>/<name>`.
+    /// The folder the project goes in, as `<folder>/<name>`.
     pub folder: &'a str,
 }
 
-/// Create the project as `paja init --new` does, handing `on_line` each progress line, then add
-/// its clone as Repositories' Add does. Returns `{project, added, add_error}`: `project` the
-/// report `paja --json init --new` prints, `added` the sync's report, or `add_error` why the
-/// clone couldn't be added. A form the core would refuse is refused before anything runs. A
-/// failure is `{error, created, clone}`: once the repository was created, `created` names it and
-/// its clone (`gh repo delete` is the core's error's to say), and `clone` says whether the clone
-/// is there to add anyway.
+/// Create the project as `paja init --new` does, handing `on_line` each progress line: a local
+/// git project, with nothing on GitHub, so Repositories can't add it until it is connected
+/// ([`connect_in`]). Returns `{project}`, the report `paja --json init --new` prints, or
+/// `{error}`; a form the core would refuse is refused before anything runs.
 pub fn create_in(home: &Home, form: &NewProject, on_line: impl Fn(&str) + 'static) -> Value {
     let checked = check_in(home, form.name, form.folder, form.stack);
     let required = [
@@ -122,28 +118,35 @@ pub fn create_in(home: &Home, form: &NewProject, on_line: impl Fn(&str) + 'stati
     let options = paja::init::NewOptions {
         name: form.name.trim().to_string(),
         stack: form.stack.trim().to_string(),
-        private: !form.public,
         dir: Some(folder.join(form.name.trim())),
     };
-    let created = paja::mestari::listening(on_line, || paja::init::run_new(home, &folder, options));
-    match created {
-        Ok(report) => {
-            let added = crate::repo_add_in(home, Path::new(&report.directory));
-            let add_error = added.get("error").cloned().unwrap_or(Value::Null);
-            json!({
-                "project": report,
-                "added": if add_error.is_null() { added } else { Value::Null },
-                "add_error": add_error,
-            })
-        }
-        Err(err) => {
-            let created = err.downcast_ref::<paja::init::PartlyCreated>().cloned();
-            let clone = created
-                .as_ref()
-                .is_some_and(|c| c.directory.join(".git").exists());
-            json!({ "error": format!("{err:#}"), "created": created, "clone": clone })
-        }
+    match paja::mestari::listening(on_line, || paja::init::run_new(home, &folder, options)) {
+        Ok(report) => json!({ "project": report }),
+        Err(err) => json!({ "error": format!("{err:#}") }),
     }
+}
+
+/// Connect the local project at `path` to the GitHub repository the person created for it
+/// (`owner/name` or its URL), as `paja init --connect` does, then add it as Repositories' Add
+/// does. Returns `{connected, added, add_error}`: `connected` the report `paja --json init
+/// --connect` prints, `added` the sync's report, or `add_error` why the project couldn't be
+/// added; or `{error}` when it wasn't connected.
+pub fn connect_in(home: &Home, path: &str, repository: &str) -> Value {
+    let (path, repository) = (path.trim(), repository.trim());
+    if path.is_empty() || repository.is_empty() {
+        return json!({ "error": "Connect needs the project's folder and its GitHub repository (owner/name or its URL)" });
+    }
+    let connected = match paja::init::run_connect(home, Path::new(path), repository) {
+        Ok(report) => report,
+        Err(err) => return json!({ "error": format!("{err:#}") }),
+    };
+    let added = crate::repo_add_in(home, Path::new(&connected.directory));
+    let add_error = added.get("error").cloned().unwrap_or(Value::Null);
+    json!({
+        "connected": connected,
+        "added": if add_error.is_null() { added } else { Value::Null },
+        "add_error": add_error,
+    })
 }
 
 /// The text of the Markdown spec at `path`, for the project's first issue: `{"text": ...}`.
@@ -233,7 +236,6 @@ mod tests {
             &NewProject {
                 name: "my app",
                 stack: "rust",
-                public: false,
                 folder: &shown,
             },
             |_| {},
@@ -294,49 +296,6 @@ mod tests {
         assert!(error.contains("check the path"), "{missing}");
     }
 
-    /// A bare repository the fake `gh repo clone` clones for `<folder>/<name>`, with `main` as
-    /// its default branch; `seed` files are committed in it first.
-    #[cfg(unix)]
-    fn origin(folder: &Path, name: &str, seed: &[&str]) {
-        std::fs::create_dir_all(folder).unwrap();
-        let bare = folder.join(format!("{name}.git"));
-        git(
-            folder,
-            &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
-        );
-        if seed.is_empty() {
-            return;
-        }
-        let work = folder.join(format!("{name}-seed"));
-        git(
-            folder,
-            &[
-                "clone",
-                "-q",
-                bare.to_str().unwrap(),
-                work.to_str().unwrap(),
-            ],
-        );
-        for file in seed {
-            std::fs::write(work.join(file), "").unwrap();
-        }
-        git(&work, &["add", "-A"]);
-        git(
-            &work,
-            &[
-                "-c",
-                "user.name=test",
-                "-c",
-                "user.email=test@example.com",
-                "commit",
-                "-q",
-                "-m",
-                "seed",
-            ],
-        );
-        git(&work, &["push", "-q", "origin", "HEAD:main"]);
-    }
-
     #[cfg(unix)]
     fn create(home: &Home, folder: &Path) -> (Value, Vec<String>) {
         let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -346,7 +305,6 @@ mod tests {
             &NewProject {
                 name: "app",
                 stack: "rust",
-                public: false,
                 folder: &folder.display().to_string(),
             },
             move |line| into.lock().unwrap().push(line.to_string()),
@@ -355,95 +313,115 @@ mod tests {
         (created, heard)
     }
 
+    /// An empty bare repository at `<folder>/app-origin.git`, which the fake `gh repo view` run in
+    /// `project` names as `acme/app`'s.
+    #[cfg(unix)]
+    fn github_repository(folder: &Path, project: &Path) -> PathBuf {
+        let bare = folder.join("app-origin.git");
+        git(
+            folder,
+            &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+        );
+        let url = folder.join("app-origin").display().to_string();
+        let view = json!({
+            "nameWithOwner": "acme/app",
+            "url": url,
+            "sshUrl": "git@github.com:acme/app.git",
+            "isEmpty": true,
+        });
+        std::fs::write(project.join("name"), view.to_string()).unwrap();
+        bare
+    }
+
     #[cfg(unix)]
     #[test]
-    fn a_new_project_is_created_with_its_progress_added_and_takes_a_first_issue() {
+    fn a_new_project_is_made_locally_then_connected_added_and_takes_a_first_issue() {
         crate::tests::fake_gh();
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         let folder = dir.path().join("src");
-        origin(&folder, "app", &[]);
+        std::fs::create_dir_all(&folder).unwrap();
         let (created, heard) = create(&home, &folder);
-        let clone = folder.join("app");
-        assert_eq!(created["project"]["repo"], "acme/app", "{created}");
-        assert_eq!(created["project"]["directory"], clone.display().to_string());
+        let project = folder.join("app");
+        assert_eq!(
+            created["project"]["directory"],
+            project.display().to_string(),
+            "{created}"
+        );
         assert_eq!(created["project"]["skeleton"], "built-in");
-        assert_eq!(created["add_error"], Value::Null, "{created}");
-        assert_eq!(created["added"]["repo"], "acme/app", "{created}");
-        // The window heard each stage, as `paja init --new` writes them on stderr.
+        assert!(created["project"].get("repo").is_none(), "{created}");
+        // The window heard each stage, as `paja init --new` writes them on stderr, and nothing
+        // asked GitHub.
         assert_eq!(
             heard.first().map(String::as_str),
-            Some("init: creating the repository app on GitHub")
+            Some(format!("init: making {} a git repository", project.display()).as_str())
         );
         assert_eq!(
             heard.last().map(String::as_str),
-            Some("init: pushing the first commit to main")
+            Some("init: committing the skeleton on main")
         );
-        // Added as Repositories' Add adds a checkout: Desk knows where acme/app is now.
+        assert!(!project.join("gh.log").exists() && !folder.join("gh.log").exists());
+
+        // Connected to the repository the person made, it is added as Repositories' Add adds a
+        // checkout: Desk knows where acme/app is now.
+        let bare = github_repository(&folder, &project);
+        let connected = connect_in(&home, &format!(" {} ", project.display()), " acme/app ");
+        assert_eq!(connected["connected"]["repo"], "acme/app", "{connected}");
+        assert_eq!(connected["connected"]["pushed"], true, "{connected}");
+        assert_eq!(connected["add_error"], Value::Null, "{connected}");
+        assert_eq!(connected["added"]["repo"], "acme/app", "{connected}");
+        let pushed = std::process::Command::new("git")
+            .args(["rev-parse", "--verify", "-q", "refs/heads/main"])
+            .current_dir(&bare)
+            .status()
+            .unwrap();
+        assert!(pushed.success());
         assert_eq!(
             paja::jono::known_checkouts(&home, "acme/app").unwrap(),
-            std::slice::from_ref(&clone)
+            std::slice::from_ref(&project)
         );
         let filed = crate::work_file_in(&home, "acme/app", "Add search", "Goal: ...", dir.path());
         assert_eq!(
             filed["url"], "https://github.com/acme/app/issues/9",
             "{filed}"
         );
-        let log = std::fs::read_to_string(clone.join("gh.log")).unwrap();
+        let log = std::fs::read_to_string(project.join("gh.log")).unwrap();
+        assert!(log.contains("label create paja "), "{log}");
         assert!(
             log.contains("issue create --label paja --title Add search"),
             "{log}"
         );
-        let created_log = std::fs::read_to_string(folder.join("gh.log")).unwrap();
-        assert!(
-            created_log.contains("repo create app --private"),
-            "{created_log}"
-        );
+        assert!(!log.contains("repo create"), "{log}");
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_failure_after_the_repository_was_created_names_it_and_its_clone() {
+    fn a_connect_that_fails_is_the_cores_error_and_adds_nothing() {
         crate::tests::fake_gh();
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
-        // No bare repository to clone: the clone fails after `gh repo create`.
         let folder = dir.path().join("src");
         std::fs::create_dir_all(&folder).unwrap();
-        let (failed, _) = create(&home, &folder);
+        let (created, _) = create(&home, &folder);
+        assert!(created.get("error").is_none(), "{created}");
+        let project = folder.join("app");
+        std::fs::write(project.join("gh-down"), "").unwrap();
+        let failed = connect_in(&home, &project.display().to_string(), "acme/app");
         let error = failed["error"].as_str().unwrap_or_default();
-        assert!(error.contains("gh repo delete acme/app"), "{failed}");
-        assert_eq!(failed["created"]["repo"], "acme/app", "{failed}");
-        assert_eq!(failed["clone"], false, "{failed}");
-
-        // The clone holds `gh-down`, so creating the labels fails with the clone in place, which
-        // Repositories' Add can add anyway.
-        let folder = dir.path().join("other");
-        origin(&folder, "app", &["gh-down"]);
-        let (failed, _) = create(&home, &folder);
-        let clone = folder.join("app");
-        assert_eq!(failed["created"]["directory"], json!(clone), "{failed}");
-        assert_eq!(failed["clone"], true, "{failed}");
-        assert!(
-            failed["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("creating the label"),
-            "{failed}"
-        );
-
-        // `gh` itself failing before anything was created names nothing.
-        let folder = dir.path().join("down");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("gh-down"), "").unwrap();
-        let (failed, _) = create(&home, &folder);
-        assert!(
-            failed["error"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("HTTP 502"),
-            "{failed}"
-        );
-        assert_eq!(failed["created"], Value::Null, "{failed}");
+        assert!(error.contains("HTTP 502"), "{failed}");
+        assert!(failed.get("connected").is_none(), "{failed}");
+        assert!(paja::jono::known_checkouts(&home, "acme/app")
+            .unwrap()
+            .is_empty());
+        // An empty field is refused before anything runs.
+        let refused = connect_in(&home, &project.display().to_string(), " ");
+        assert!(refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("GitHub repository"));
+        // A project folder already there is refused before anything is written.
+        let (again, _) = create(&home, &folder);
+        let error = again["error"].as_str().unwrap_or_default();
+        assert!(error.contains("is not empty"), "{again}");
     }
 }

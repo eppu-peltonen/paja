@@ -101,8 +101,14 @@
               <p id="repo-path-helper" class="field-helper">The folder of a git checkout of a GitHub repository. Paja imports its work-labelled issues.</p>
               <p id="repo-path-error" class="field-error" aria-live="polite"></p>
             </div>
+            <div class="field">
+              <label class="field-label" for="repo-remote">GitHub repository</label>
+              <input id="repo-remote" type="text" autocomplete="off" spellcheck="false" placeholder="owner/name" aria-describedby="repo-remote-helper repo-remote-error" />
+              <p id="repo-remote-helper" class="field-helper">Optional. Only for a local project with no GitHub remote yet, such as one New project made: the empty repository you created for it on GitHub (no README, licence or <code>.gitignore</code>), as <code>owner/name</code> or its URL. Add connects the folder to it first: it pushes the folder's branch and creates the work labels.</p>
+              <p id="repo-remote-error" class="field-error" aria-live="polite"></p>
+            </div>
             <div class="actions page-actions">
-              <button id="new-project" type="button" class="ghost" title="Create a GitHub repository with a walking skeleton, then add it">New project</button>
+              <button id="new-project" type="button" class="ghost" title="Make a local git project with a walking skeleton; connect it to GitHub once you create the repository">New project</button>
               <button id="repo-add" type="button" class="primary">Add</button>
             </div>
           </div>
@@ -261,14 +267,14 @@
         <div id="project-error" class="inline-errors"></div>
         <div id="project-describe">
           <p class="muted">
-            Paja creates a GitHub repository with <code>gh</code>, clones it, and pushes a walking skeleton for the stack you
-            pick: a minimal app with one test, its formatter and linter, the checks' workflow and Paja's files. Then Desk
-            adds it under Repositories.
+            Paja makes a new local git project in the folder and commits a walking skeleton for the stack you pick: a minimal
+            app with one test, its formatter and linter, the checks' workflow and Paja's files. Nothing reaches GitHub: create
+            the repository there yourself, then connect the project to it here, or later under Repositories.
           </p>
           <div class="field">
             <label class="field-label" for="project-name">Name</label>
             <input id="project-name" type="text" autocomplete="off" spellcheck="false" aria-describedby="project-name-helper project-name-error" />
-            <p id="project-name-helper" class="field-helper">The GitHub repository's name: letters, digits, <code>-</code>, <code>_</code> and <code>.</code>.</p>
+            <p id="project-name-helper" class="field-helper">The project's folder name, and the name to give its GitHub repository: letters, digits, <code>-</code>, <code>_</code> and <code>.</code>.</p>
             <p id="project-name-error" class="field-error" aria-live="polite"></p>
           </div>
           <div class="field">
@@ -277,11 +283,6 @@
             <p id="project-folder-helper" class="field-helper"></p>
             <p id="project-folder-error" class="field-error" aria-live="polite"></p>
           </div>
-          <fieldset class="radio-group">
-            <legend class="field-label">Visibility</legend>
-            <label class="radio"><input id="project-private" type="radio" name="project-visibility" value="private" checked />Private</label>
-            <label class="radio"><input id="project-public" type="radio" name="project-visibility" value="public" />Public</label>
-          </fieldset>
           <div class="field">
             <label class="field-label" for="project-building">What are you building</label>
             <textarea id="project-building" rows="4" aria-describedby="project-building-helper project-building-error"></textarea>
@@ -310,37 +311,52 @@
         </div>
         <div id="project-create" hidden>
           <ol id="project-lines" class="progress-list" aria-label="Progress" aria-live="polite"></ol>
-          <div id="project-partial" hidden>
-            <p id="project-partial-text"></p>
-            <p>To start over instead, delete the repository on GitHub (it needs <code>gh auth refresh -s delete_repo</code>), then the folder:</p>
-            <pre id="project-delete" class="copyable"></pre>
-          </div>
           <div id="project-result" hidden>
             <dl id="project-report" class="confirm-list"></dl>
-            <h3 class="form-heading">File a first issue</h3>
-            <p class="muted">Optional. Paja files it with the repository's work label, and the next sync queues it.</p>
-            <div id="project-issue-error" class="inline-errors"></div>
-            <div class="field">
-              <label class="field-label" for="project-issue-title">Title</label>
-              <input id="project-issue-title" type="text" aria-describedby="project-issue-title-helper project-issue-title-error" />
-              <p id="project-issue-title-helper" class="field-helper">Left empty, the spec's first <code># </code> heading is the title.</p>
-              <p id="project-issue-title-error" class="field-error" aria-live="polite"></p>
+            <div id="project-connect-part">
+              <h3 class="form-heading">Connect to GitHub</h3>
+              <p class="muted">
+                Create an empty repository for the project on GitHub yourself (no README, licence or <code>.gitignore</code>),
+                then give it here. Paja points the project at it, pushes the first commit, creates the work labels, and Desk adds
+                it under Repositories. You can also do this later, from Repositories' Add.
+              </p>
+              <div id="project-connect-error" class="inline-errors"></div>
+              <div class="field">
+                <label class="field-label" for="project-remote">GitHub repository</label>
+                <input id="project-remote" type="text" autocomplete="off" spellcheck="false" placeholder="owner/name" aria-describedby="project-remote-helper project-remote-error" />
+                <p id="project-remote-helper" class="field-helper"><code>owner/name</code>, or the repository's URL.</p>
+                <p id="project-remote-error" class="field-error" aria-live="polite"></p>
+              </div>
+              <div class="actions">
+                <button id="project-connect" type="button" class="secondary">Connect</button>
+              </div>
             </div>
-            <div class="field">
-              <label class="field-label" for="project-issue-body">Body</label>
-              <textarea id="project-issue-body" rows="8" aria-describedby="project-issue-body-helper project-issue-body-error"></textarea>
-              <p id="project-issue-body-helper" class="field-helper">Type or paste the spec, or load it from a file below.</p>
-              <p id="project-issue-body-error" class="field-error" aria-live="polite"></p>
-            </div>
-            <div class="field">
-              <label class="field-label" for="project-issue-path">Spec file</label>
-              <input id="project-issue-path" type="text" spellcheck="false" placeholder="/path/to/spec.md" aria-describedby="project-issue-path-helper project-issue-path-error" />
-              <p id="project-issue-path-helper" class="field-helper">The full path of a <code>.md</code> file; Load from file puts its text in the body.</p>
-              <p id="project-issue-path-error" class="field-error" aria-live="polite"></p>
-            </div>
-            <div class="actions">
-              <button id="project-issue-load" type="button" class="ghost">Load from file…</button>
-              <button id="project-issue-file" type="button" class="secondary">File issue</button>
+            <div id="project-issue" hidden>
+              <h3 class="form-heading">File a first issue</h3>
+              <p class="muted">Optional. Paja files it with the repository's work label, and the next sync queues it.</p>
+              <div id="project-issue-error" class="inline-errors"></div>
+              <div class="field">
+                <label class="field-label" for="project-issue-title">Title</label>
+                <input id="project-issue-title" type="text" aria-describedby="project-issue-title-helper project-issue-title-error" />
+                <p id="project-issue-title-helper" class="field-helper">Left empty, the spec's first <code># </code> heading is the title.</p>
+                <p id="project-issue-title-error" class="field-error" aria-live="polite"></p>
+              </div>
+              <div class="field">
+                <label class="field-label" for="project-issue-body">Body</label>
+                <textarea id="project-issue-body" rows="8" aria-describedby="project-issue-body-helper project-issue-body-error"></textarea>
+                <p id="project-issue-body-helper" class="field-helper">Type or paste the spec, or load it from a file below.</p>
+                <p id="project-issue-body-error" class="field-error" aria-live="polite"></p>
+              </div>
+              <div class="field">
+                <label class="field-label" for="project-issue-path">Spec file</label>
+                <input id="project-issue-path" type="text" spellcheck="false" placeholder="/path/to/spec.md" aria-describedby="project-issue-path-helper project-issue-path-error" />
+                <p id="project-issue-path-helper" class="field-helper">The full path of a <code>.md</code> file; Load from file puts its text in the body.</p>
+                <p id="project-issue-path-error" class="field-error" aria-live="polite"></p>
+              </div>
+              <div class="actions">
+                <button id="project-issue-load" type="button" class="ghost">Load from file…</button>
+                <button id="project-issue-file" type="button" class="secondary">File issue</button>
+              </div>
             </div>
           </div>
         </div>
@@ -350,7 +366,6 @@
         <button id="project-back" type="button" class="secondary" hidden>Back</button>
         <button id="project-recommend" type="button" class="primary">Recommend a stack</button>
         <button id="project-create-go" type="button" class="primary" hidden>Create project</button>
-        <button id="project-add" type="button" class="primary" hidden>Add it anyway</button>
         <button id="project-done" type="button" class="primary" hidden>Done</button>
       </footer>
     </dialog>
