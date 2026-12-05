@@ -1632,10 +1632,11 @@ the page. Each region of a view has its title above a body that scrolls inside i
 - **Next**, in the factory view, titled Next with how many are ready: the ready items (`ready`, waiting only for a free worker) with
   their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
   what they wait for (from `pool status`; they never show under needs you).
-- **Needs you**, in an escalated card's detail, under a line that says Paja needs the person's decision: the brief
-  (what the item is, what happened, the decision, and the options, each with a Choose button that sends it as the
-  answer and the recommended one marked with why), the raw question behind `show the raw question`, the talk with
-  Mestari, and the answer box for an answer of the person's own (the text survives refreshes); an item with no brief
+- **Needs you**, in an escalated card's detail, on its Question tab under a line that says Paja needs the person's
+  decision: the brief (what the item is, what happened, the decision), the raw question behind `show the raw
+  question`, the options as a radio group with the recommended one marked with why, and the answer field, which a
+  picked option fills and the person may edit (the text survives refreshes); Send answer and requeue sends it. The
+  talk with Mestari is the Talk with Mestari tab; its Use this answer fills the answer field. An item with no brief
   shows its full question. Escalated items whose issue is closed sit in a folded `Closed issues` group under the needs
   you column and open the same way (they aren't counted as needing the person). Nothing the person needs to read is
   cut. After an answer the card stays open and shows the item back in the queue.
@@ -1654,8 +1655,9 @@ window is open. The one thing it keeps across restarts is whether the side panel
 `localStorage`: how the window looks, never Paja's state, which stays in the event log. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
 and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's
 theme. Keys `b`, `f`, `e` and `s` (the board, factory, events and settings pages), `n` (new work), `+` (add a worker)
-and `y` (the first card that needs the person) do nothing while a text box has focus or a dialog is open; Escape
-closes a card or dialog. What is computed from the core's JSON (durations, token counts, file lists, colour tags and
+and `y` (the first card that needs the person) do nothing while a text box has focus or a modal is open; Escape
+closes a card or modal. What finished (filed, saved, added, answered) is a toast in the top right; what failed is an
+inline error notification in the modal or page where it happened (`docs/design/desk.md`, Notifications). What is computed from the core's JSON (durations, token counts, file lists, colour tags and
 glyphs, the workers, columns, tiles and notifications, the card and spend lines, the windows against the limits, the activity and
 feed lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of
 `cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).

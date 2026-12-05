@@ -170,15 +170,16 @@ serves, and nowhere else.
      for the person is the warning notification, never a figure that changes colour;
   4. the page's content: the views in regions that each scroll inside themselves (the board in its columns); the
      factory view's three regions (stations, workers, next) with a handle between each two that the person drags to
-     resize them; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom.
+     resize them; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom with
+     the inline error a save met above it.
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
   the window's height, and the two scroll together: nothing overlaps and nothing is cut.
 
-Dialogs open over everything, centred, and only for a task that comes back to the page: a card's detail, New work, a
-danger confirmation, closing Desk. Notices the person dismisses (a filed issue, a failed answer) stay over the
-bottom-left corner.
+Modals open over everything, centred, and only for a task that comes back to the page: a card's detail, New work, a
+danger confirmation, closing Desk (see Modal). Toasts, what finished, stack in the top right under the header, over
+the page and over an open modal (see Notifications).
 
 ## Components
 
@@ -191,17 +192,28 @@ Each component is built from the tokens as written here. Its colours are the rol
   (`currentColor`, drawn in `index.html`) and its label, `spacing-04` apart, in `text-secondary` (`text-primary` under
   the pointer). The open one has `background-selected`, `text-primary` and a 3px `border-interactive` edge on its left.
   Disabled: `text-disabled`. Expanded 256px wide; folded, `size-large` wide with the icon centred.
-- **Tab** (`tab`). Neutral text whose active one is underlined.
+- **Tabs** (`tabs`, each a `ghost tab` button). Carbon's line tabs: a row of tabs over a `border-subtle-01` rule,
+  each `size-medium` high in `text-secondary` (`text-primary` under the pointer); the open one (`active`) in
+  `text-primary`, semibold, with a 2px `border-interactive` edge under it. `role="tablist"`, each tab `role="tab"`
+  with `aria-selected`, the panel `role="tabpanel"`. One tab stop, the open tab: Left and Right move to the tab
+  beside it and open it, Home and End the first and last.
+- **Progress indicator** (`progress`). Carbon's progress indicator for a modal of steps: each step (`progress-step`)
+  a 2px rule with its round icon and label under it, in a row. The current step (`current`, with
+  `aria-current="step"`) has a filled `interactive` icon and its label in semibold; a step done (`complete`) an
+  `interactive` icon with `✓`; a step ahead a `text-secondary` ring. The rule of current and done steps is
+  `interactive`, the rest `border-subtle-01`.
 - **Tile** (`tile`). Carbon's tile: a `layer-01` surface with `spacing-04` by `spacing-05` inside and no edge; its
   label in `label-01` `text-secondary`, its value in mono `heading-compact-02` size, semibold, and a note under it in
   `helper-text-01` `text-helper`. Tiles sit `spacing-03` apart in a row that wraps.
-- **Inline notification** (`notification`). Carbon's inline notification: a `layer-01` row at least `size-large` high,
-  with a 3px edge on its left in the support colour of its kind (`notification-error`, `-warning`, `-info`), its
-  title in semibold, its text in `text-primary` on one line (cut with an ellipsis, the whole text in its tooltip; the
-  error's wraps to about three lines, then scrolls) and at its end at most one ghost button: its action, or for an
-  error the person may dismiss an icon button `×`. Notifications stack `spacing-03` apart.
-- **Field** (input, text area, select). `field-01` fill, `border-subtle-01` edge, `text-primary` text,
-  `text-placeholder` placeholder.
+- **Inline notification** (`notification`). Carbon's inline notification: a `layer-01` row (`layer-02` inside a
+  modal) at least `size-large` high, with a 3px edge on its left in the support colour of its kind
+  (`notification-error`, `-warning`, `-info`, `-success`), its title in semibold, its text in `text-primary` on one
+  line (cut with an ellipsis, the whole text in its tooltip; the error's wraps to about three lines, then scrolls)
+  and at its end at most one ghost button: its action, or for an error the person may dismiss an icon button `×`.
+  Notifications stack `spacing-03` apart. Which kind goes where is under Notifications, below.
+- **Toast** (`toast notification`). Carbon's toast notification; see Notifications, below.
+- **Form field** (`field`). Carbon's field anatomy; see Form field, below.
+- **Modal** (`dialog.modal`). Carbon's modal; see Modal, below.
 - **Region** (`region`). A titled part of the page or side panel, with no frame: its title (`region-title`,
   `heading-compact-01`, `text-primary`, sentence case) with a count or note beside it in `label-01` `text-secondary`
   (`region-count`), then a body that scrolls inside itself (`region-body`).
@@ -236,9 +248,8 @@ Each component is built from the tokens as written here. Its colours are the rol
 - **Activity marks** (`activity`). A worker's last hour, one mark per five minutes: a tall `support-success` mark
   busy, a short `layer-02` one idle, so the shape says it as well as the colour.
 - **Badge** (`badge`). A count that needs the person: `support-warning` fill, `text-inverse` text, semibold.
-- **Error** (`error`, the notices). An error inside a form, a card or a repository's row: `layer-01` surface with
-  `text-error` text. The core's error for the whole screen is an inline notification.
-- **Dialog.** `background` surface, 2px `border-subtle-01` frame, `spacing-05` inside, `overlay` behind it.
+- **Error text** (`error`). A section of the item's detail that couldn't be read (its run): `layer-01` surface with
+  `text-error` text. A failed action is never this: it is an inline error notification (see Notifications).
 
 ## Status
 
@@ -312,6 +323,100 @@ workers, Runs' "Left a worker" and "Landed", and Events.
   the pointer.
 - **Events** are newest last, and the table stays scrolled to its end unless the person scrolled up.
 - **Empty:** a table with no row is replaced by its empty state's line.
+- **A form's rows** (Settings' models): the row's name is its header cell (`th scope="row"`), and each control in it
+  is named for a screen reader by its row ("Model for review").
+
+## Modal
+
+Every modal is Carbon's modal (`dialog.modal`, opened with `showModal`): a `layer-01` surface with no frame or
+rounding, `overlay` behind it, centred, at most 88% of the window high. Its parts, top to bottom:
+
+1. **Header** (`modal-header`): the title (`modal-title`, `heading-compact-02`) that says what the modal is for, named
+   to a screen reader as the modal's (`aria-labelledby`), and in the top right corner the close button
+   (`modal-close`, a ghost icon button `×`, `size-large`), which does what Escape does.
+2. **Body** (`modal-body`): `spacing-05` each side; the only part that scrolls, so the header and the button row stay
+   in view. A failure inside the modal is an inline error notification at the body's top (`inline-errors`).
+3. **Button row** (`modal-footer actions dialog-actions`): at the bottom, over a `border-subtle-01` rule, the
+   buttons on the right in the order Placement sets.
+
+Fields in a modal are `field-02`, a notification `layer-02`. Sizes: the default is 40rem wide; the item's detail is
+the large modal (`modal-large`), 64rem wide and 88% of the window high.
+
+**Focus.** Opening a modal moves the focus into it: to the control that modal names (New work's title, the danger
+confirmation's and the closing question's Cancel, the item's open tab), else its first control. Tab and Shift+Tab go
+round the modal's own controls and never leave it while it is open. Closing it gives the focus back to what opened it.
+
+**Escape** closes a modal, as its close button does, unless closing would lose work, in which case it asks first.
+None of Desk's modals loses work by closing: New work keeps its fields until the issue is filed, and an item's answer
+and talk keep their drafts. So Escape asks nothing; it does nothing only while the modal's Cancel can't be used (New
+work while Claude writes the spec, the closing question while the runs stop). A click on the overlay closes a modal
+too, except the closing question.
+
+The modals:
+
+| Modal | Title | Body | Button row |
+| --- | --- | --- | --- |
+| The item's detail (`#card`, large) | The item tag and its whole title | Tabs: Question and Talk with Mestari for an item that needs the person, then Run and Run record for every item. `view.js`'s `detailTabs` lists them. | Close; on the Question tab, Send answer and requeue (primary) |
+| New work (`#filing`) | New work | The progress indicator (Write, Confirm), then the step's fields or the issue as it will be filed | Write: Cancel, Write spec, Review (primary). Confirm: Cancel, Back to edit, File issue (primary) |
+| Danger confirmation (`#ask`) | The action's question ("Stop acme/app now?") | What is lost | Cancel, the danger button |
+| Closing Desk (`#closing`) | Close Paja Desk | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
+
+**The Question tab** reads in the order the person decides: the question first (Mestari's brief: what the item is,
+what happened, the decision; else the raw question), then the options as a radio group (`options`) with the
+recommended one marked by the word `recommended` in `support-info`, an info edge and Mestari's reason under it, then
+the answer field. Picking an option puts its words in the answer field, where the person can still edit them; Send
+answer and requeue sends what the field holds. The talk with Mestari is its own tab: it is read before or after the
+question, not beside it, and its Use this answer puts Mestari's answer in the answer field and opens the Question tab.
+
+## Form field
+
+Every input, text area, select and number field is Carbon's field (`field`), top to bottom:
+
+1. **Label** (`field-label`): `label-01` in `text-secondary`, above the control, tied to it (`label for`). A radio
+   group's label is its `legend`; a control in a table row is named by its row.
+2. **Control**: `field-01` fill (`field-02` in a modal), no edge but a 1px `border-strong-01` line at its bottom,
+   square, `size-medium` high (a text area as many lines as it needs), `spacing-05` inside each side,
+   `body-compact-01`; `field-hover-01` under the pointer; a 2px `focus` outline inside its edge under focus;
+   `text-placeholder` placeholder. Disabled: no bottom line, `text-disabled`. A number is a text input that takes
+   digits (`inputmode="numeric"`), so a typo is refused, not read as empty. A toggle, were Desk to use one, keeps this
+   anatomy; Desk has none: a choice of two words is a select.
+3. **Helper text** (`field-helper`): `helper-text-01` in `text-helper` under the control, where it helps: what an
+   empty field means, what the value does.
+4. **Error message** (`field-error`): in place of the helper text while the value is refused, `helper-text-01` in
+   `text-error`, after an icon (`!` on a `support-error` disc), saying what the field takes. The control then has
+   `aria-invalid="true"` and a 2px `support-error` outline; the message is in the control's `aria-describedby` and in
+   a live region, so a screen reader announces it.
+
+**When a field is checked.** When the person leaves a field they typed in, and on submit. On submit every field is
+checked, each refused one shows its message, and the first takes the focus; nothing is sent. What a field takes is
+`view.js`'s: `settingErrors` (a number out of its range, or not whole), `modelErrors` (an effort with no model) and
+`newWorkErrors` (no repository, no title to review, no words to write a spec from); an answer, a message to Mestari
+and a repository's folder must not be empty. What Paja itself refuses on submit is an inline error notification, not
+a field's message.
+
+**Settings** groups its fields under a heading each (`form-heading`), as `view.js`'s `settingGroups` orders them:
+Usage limits, Pace, Notifications, Running; then Models, a data table with one row per role (role, model, effort,
+what the role does).
+
+## Notifications
+
+Desk shows a result in one of two kinds of notification, never as a paragraph near the buttons:
+
+| What | Kind | Where | Leaves |
+| --- | --- | --- | --- |
+| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
+| An action that changed nothing (Save with every field as it was) | Toast, `info` | Top right | As above |
+| Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a repository's action, closing Desk | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row | When dismissed (`×`) or when the action next works |
+| What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause | Inline notification | Above the page (see Where things go) | When it no longer applies |
+
+**Toast** (`toast`): Carbon's toast notification, a `layer-02` box 24rem wide with the 3px edge of its kind on its
+left, its title in semibold and its text under it in `text-primary`, wrapping; with something to open (a filed
+issue), the text is the link. At its end an icon button `×`. Toasts stack `spacing-03` apart, the newest last, at
+most four; they sit in a polite live region (`#toasts`), so a screen reader reads each once. A toast shown while a
+modal is open is drawn in that modal's layer, over it.
+
+An inline error is announced as it appears (`role="alert"`); one a refresh draws again (a repository's row) is not, so
+it isn't read out every two seconds.
 
 ## Buttons
 
@@ -338,10 +443,10 @@ actions (`dialog .actions`, `.page-actions`);
 
 | Kind | Buttons |
 | --- | --- |
-| Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or dialog's confirming action: Save (Settings), Add (Repositories), File issue, Send answer. |
+| Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Send answer and requeue. |
 | Danger | Stop now (header and Repositories), Stop them now and close, the confirming button of a danger confirmation. |
-| Secondary | Write spec, Review, Edit, Leave them running and close, Ask Mestari. |
-| Ghost | Cancel and Close, New work, a notification's Open and Check usage now and its dismiss (`×`), Dismiss, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), a card's Choose and Use this answer, a repository's Run one item, Keep running, Stop after this step and Check. |
+| Secondary | Write spec, Back to edit, Leave them running and close, Ask Mestari. |
+| Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check. |
 
 Desk has no action that removes a repository; one added later is danger and asks once.
 
@@ -351,12 +456,13 @@ Desk has no action that removes a repository; one added later is danger and asks
   shell's (rule 6). Which of the header's run buttons shows for a pool's state is `view.js`'s `barButtons`: Start
   while nothing runs; Stop after this step (primary) and Stop now (danger) while Desk's run goes; once Stop after this
   step was asked, only Stop now.
-- **Dialogs.** The buttons sit in one row at the bottom (`actions dialog-actions`), on the right: Cancel or Close
-  first, the primary or danger button last (rightmost). A card's detail is a panel to read, not a choice: its Close
-  sits on its title line, and its answer's Send answer under the answer box.
-- **Pages.** A page form's buttons sit in its own row (`actions page-actions`): Repositories' row is its path field,
-  then Add (Enter in the field is Add); Settings' Save sits on the right of the footer that stays in view. A page has
-  no Close or Cancel: the navigation leaves it.
+- **Modals.** The buttons sit in the button row at the bottom (`modal-footer actions dialog-actions`), on the right:
+  Cancel or Close first, then a secondary, the primary or danger button last (rightmost). The close button `×` is
+  the header's, in the top right corner. A button that belongs to a part of the body (Ask Mestari under its field)
+  sits under that part.
+- **Pages.** A page form's buttons sit in its own row (`actions page-actions`) under its fields: Repositories' Add
+  under the folder field (Enter in the field is Add); Settings' Save on the right of the footer that stays in view. A
+  page has no Close or Cancel: the navigation leaves it.
 - **Header.** The actions sit on the right after the pool's state: New work, then Stop now, then the primary last.
 - **Notifications.** A notification's one button sits at its end.
 - **Rows and cards.** Ghost buttons at the row's end; Stop now stays danger wherever it is.
@@ -375,9 +481,12 @@ off. Nothing else asks: an action that loses nothing never confirms.
 
 ### Keyboard
 
-Enter in a field of a page's form presses that page's primary. Enter activates a dialog's primary button (the one showing), unless the focus is on a button, link, select or text
-area (a text area takes Enter as a new line). Escape is Cancel: it closes the dialog, and does nothing while Cancel
-can't be used. A danger confirmation has no primary, so Enter there presses the focused button, Cancel.
+Enter in a field of a page's form presses that page's primary. Enter activates a modal's primary button (the one
+showing), unless the focus is on a button, link, select, radio button or text area (a text area takes Enter as a new
+line). Escape is Cancel: it closes the modal, and does nothing while Cancel can't be used. A danger confirmation has
+no primary, so Enter there presses the focused button, Cancel. Every flow (file new work, answer an escalation,
+change a setting, close with runs going) can be done with the keyboard alone: `n` opens New work, `y` the first item
+that needs the person on its Question tab, `s` Settings; Tab reaches every control in order.
 
 ## Adding to Desk
 

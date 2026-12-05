@@ -93,11 +93,17 @@
               checks the repository first with <code>paja run --check</code> and won't start while a check fails.
             </p>
             <ul id="repo-list"></ul>
+            <h2 class="form-heading">Add a repository</h2>
+            <div id="repo-error" class="inline-errors"></div>
+            <div class="field">
+              <label class="field-label" for="repo-path">Checkout folder</label>
+              <input id="repo-path" type="text" placeholder="/path/to/checkout" aria-describedby="repo-path-helper repo-path-error" />
+              <p id="repo-path-helper" class="field-helper">The folder of a git checkout of a GitHub repository. Paja imports its work-labelled issues.</p>
+              <p id="repo-path-error" class="field-error" aria-live="polite"></p>
+            </div>
             <div class="actions page-actions">
-              <input id="repo-path" type="text" placeholder="Path to a repository's checkout folder" aria-label="Path to a repository's checkout folder" />
               <button id="repo-add" type="button" class="primary">Add</button>
             </div>
-            <p id="repo-result" hidden></p>
           </div>
           <div id="view-settings" class="view page-view" hidden>
             <p class="muted">
@@ -107,11 +113,11 @@
               over that file's line for the role, and the <code>.paja/models</code> choice follows the file. They are kept on
               this computer, so a change under review can't pick its own reviewers.
             </p>
-            <form id="settings-form">
+            <form id="settings-form" novalidate>
               <div id="settings-fields"></div>
               <div id="settings-models"></div>
               <div class="settings-footer">
-                <p id="settings-result" hidden></p>
+                <div id="settings-error" class="inline-errors"></div>
                 <div class="actions page-actions">
                   <button id="settings-save" type="submit" class="primary">Save</button>
                 </div>
@@ -139,67 +145,119 @@
         </aside>
       </div>
     </div>
-    <ul id="notices"></ul>
+    <!-- Toasts: what finished (filed, saved, added), in the top right; each leaves on its own. -->
+    <ul id="toasts" aria-live="polite" aria-label="Notifications"></ul>
 
-    <dialog id="card">
-      <div id="card-body" class="region-body"></div>
+    <!-- Modals (docs/design/desk.md, Modal): a header with the title and the close button, a body
+         that scrolls, and the button row at the bottom. -->
+    <dialog id="card" class="modal modal-large" aria-labelledby="card-title">
+      <header class="modal-header">
+        <h2 id="card-title" class="modal-title"></h2>
+        <button type="button" class="ghost icon modal-close" aria-label="Close" title="Close (Escape)">×</button>
+      </header>
+      <div id="card-tabs" class="tabs" role="tablist" aria-label="Sections of the item"></div>
+      <div id="card-error" class="inline-errors modal-errors"></div>
+      <div id="card-body" class="modal-body region-body"></div>
+      <footer class="modal-footer actions dialog-actions">
+        <button id="card-close" type="button" class="ghost">Close</button>
+        <button id="card-send" type="button" class="primary" hidden>Send answer and requeue</button>
+      </footer>
     </dialog>
 
-    <dialog id="closing">
-      <h2>Close Paja Desk</h2>
-      <p>Paja Desk is running <strong id="closing-repos"></strong>. What should happen to those runs?</p>
-      <p>
-        Stopping them now ends the agent or check each run is in, partway through, with everything it started: that
-        step's unfinished work is cut off, and the next run picks the item up from that step. Left running, they go on
-        without Desk.
-      </p>
-      <div class="actions dialog-actions">
-        <button id="close-cancel" type="button" class="ghost" autofocus>Cancel</button>
+    <dialog id="closing" class="modal" aria-labelledby="closing-title">
+      <header class="modal-header">
+        <h2 id="closing-title" class="modal-title">Close Paja Desk</h2>
+        <button id="close-x" type="button" class="ghost icon modal-close" aria-label="Cancel" title="Cancel (Escape)">×</button>
+      </header>
+      <div class="modal-body">
+        <div id="closing-error" class="inline-errors"></div>
+        <p>Paja Desk is running <strong id="closing-repos"></strong>. What should happen to those runs?</p>
+        <p>
+          Stopping them now ends the agent or check each run is in, partway through, with everything it started: that
+          step's unfinished work is cut off, and the next run picks the item up from that step. Left running, they go
+          on without Desk.
+        </p>
+        <p id="closing-status" class="muted" hidden>
+          Each run ends the agent or check it is running and stops. One still going after 15 seconds is ended, with
+          everything it started. Paja Desk closes once they have all ended.
+        </p>
+      </div>
+      <footer class="modal-footer actions dialog-actions">
+        <button id="close-cancel" type="button" class="ghost">Cancel</button>
         <button id="close-leave" type="button" class="secondary">Leave them running and close</button>
         <button id="close-stop" type="button" class="danger">Stop them now and close</button>
-      </div>
-      <p id="closing-status" class="muted" hidden>
-        Each run ends the agent or check it is running and stops. One still going after 15 seconds is ended, with
-        everything it started. Paja Desk closes once they have all ended.
-      </p>
+      </footer>
     </dialog>
 
-    <dialog id="filing">
-      <h2>New work</h2>
-      <p class="muted">
-        Say in a few words what you want and press Write spec: Claude reads the repository and turns it into a spec
-        (goal, scope, what done looks like) for you to edit before filing. Paja files it with the repository's work
-        label, and the next sync queues it.
-      </p>
-      <div id="file-edit">
-        <label>Repository <select id="file-repo"></select></label>
-        <label>Title <input id="file-title" type="text" /></label>
-        <label>Body <textarea id="file-body" rows="10"></textarea></label>
-        <div class="actions dialog-actions">
-          <button id="file-cancel" type="button" class="ghost">Cancel</button>
-          <button id="file-draft" type="button" class="secondary">Write spec</button>
-          <button id="file-review" type="button" class="secondary">Review</button>
+    <dialog id="filing" class="modal" aria-labelledby="filing-title">
+      <header class="modal-header">
+        <h2 id="filing-title" class="modal-title">New work</h2>
+        <button id="file-x" type="button" class="ghost icon modal-close" aria-label="Close" title="Close (Escape)">×</button>
+      </header>
+      <div class="modal-body">
+        <ol class="progress" aria-label="Steps">
+          <li id="step-write" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Write</span></li>
+          <li id="step-confirm" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Confirm</span></li>
+        </ol>
+        <div id="file-error" class="inline-errors"></div>
+        <div id="file-edit">
+          <p class="muted">
+            Say in a few words what you want and press Write spec: Claude reads the repository and turns it into a spec
+            (goal, scope, what done looks like) for you to edit before filing. Paja files it with the repository's work
+            label, and the next sync queues it.
+          </p>
+          <div class="field">
+            <label class="field-label" for="file-repo">Repository</label>
+            <select id="file-repo" aria-describedby="file-repo-error"></select>
+            <p id="file-repo-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="file-title">Title</label>
+            <input id="file-title" type="text" aria-describedby="file-title-helper file-title-error" />
+            <p id="file-title-helper" class="field-helper">One line that says what you want.</p>
+            <p id="file-title-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="file-body">Body</label>
+            <textarea id="file-body" rows="10" aria-describedby="file-body-helper file-body-error"></textarea>
+            <p id="file-body-helper" class="field-helper">The spec, or a few words for Write spec to turn into one. Optional.</p>
+            <p id="file-body-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <p id="file-drafting" class="muted" role="status" hidden></p>
+        </div>
+        <div id="file-confirm" hidden>
+          <p>This is the issue as it will be filed.</p>
+          <dl class="confirm-list">
+            <dt>Repository</dt>
+            <dd id="confirm-repo"></dd>
+            <dt>Title</dt>
+            <dd id="confirm-title"></dd>
+            <dt>Body</dt>
+            <dd><pre id="confirm-body"></pre></dd>
+          </dl>
         </div>
       </div>
-      <div id="file-confirm" hidden>
-        <p>File this issue in <strong id="confirm-repo"></strong>?</p>
-        <h3 id="confirm-title"></h3>
-        <pre id="confirm-body"></pre>
-        <div class="actions dialog-actions">
-          <button id="file-back" type="button" class="secondary">Edit</button>
-          <button id="file-send" type="button" class="primary">File issue</button>
-        </div>
-      </div>
-      <p id="file-result" hidden></p>
+      <footer class="modal-footer actions dialog-actions">
+        <button id="file-cancel" type="button" class="ghost">Cancel</button>
+        <button id="file-draft" type="button" class="secondary">Write spec</button>
+        <button id="file-back" type="button" class="secondary" hidden>Back to edit</button>
+        <button id="file-review" type="button" class="primary">Review</button>
+        <button id="file-send" type="button" class="primary" hidden>File issue</button>
+      </footer>
     </dialog>
 
-    <dialog id="ask">
-      <h2 id="ask-title"></h2>
-      <p id="ask-text"></p>
-      <div class="actions dialog-actions">
+    <dialog id="ask" class="modal" aria-labelledby="ask-title">
+      <header class="modal-header">
+        <h2 id="ask-title" class="modal-title"></h2>
+        <button type="button" class="ghost icon modal-close" aria-label="Cancel" title="Cancel (Escape)">×</button>
+      </header>
+      <div class="modal-body">
+        <p id="ask-text"></p>
+      </div>
+      <footer class="modal-footer actions dialog-actions">
         <button id="ask-cancel" type="button" class="ghost">Cancel</button>
         <button id="ask-go" type="button" class="danger"></button>
-      </div>
+      </footer>
     </dialog>
     <script src="view.js"></script>
     <script src="desk.js"></script>
