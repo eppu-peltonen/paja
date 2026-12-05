@@ -214,8 +214,9 @@ pub(super) fn last_host_why() -> Option<Why> {
     *LAST_HOST_WHY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a run nobody confirms may run its agents and checks on the host: the person's
-/// `unattended-host` setting (see `settings`), [`UnattendedHost::Refuse`] unless they chose.
+/// Whether an unattended run, one nobody confirms, may run its agents and checks on the host: the
+/// person's `unattended-host` setting (see `settings`), [`UnattendedHost::Refuse`] unless they
+/// chose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UnattendedHost {
     /// Such a run doesn't start ([`may_start`]).
@@ -227,15 +228,15 @@ pub enum UnattendedHost {
 
 /// Whether a run may start where `why` puts its agents and checks. One the person confirmed
 /// (`confirmed`) starts anywhere: they read the summary's "no sandbox" line before answering.
-/// One nobody confirms starts in a sandbox, or with its agents on the host (`bwrap` confines
+/// An unattended one starts in a sandbox, or with its agents on the host (`bwrap` confines
 /// the checks only) only when `setting` allows it; the error says why and both ways out.
 pub fn may_start(confirmed: bool, why: Why, setting: UnattendedHost) -> Result<(), String> {
     match (confirmed, why, setting) {
         (true, _, _) | (_, Why::Set | Why::Detected, _) | (_, _, UnattendedHost::Allow) => Ok(()),
         (false, _, UnattendedHost::Refuse) => Err(format!(
-            "this run asks nobody before it starts and has no sandbox for its agents, as {}, \
-             so its agents and the code they write would run as this user, with this user's \
-             files and sign-ins; {}",
+            "this run is unattended (it doesn't ask you before it starts) and has no sandbox, \
+             as {}, so its agents and the code they write would run directly on this \
+             computer, as you, with your files and sign-ins; {}",
             host_cause(why),
             unattended_host_fix(why)
         )),
@@ -263,8 +264,9 @@ pub fn unattended_host_fix(why: Why) -> String {
         _ => format!("install Docker Sandboxes (`{DEFAULT_PROGRAM}`) so runs are sandboxed"),
     };
     format!(
-        "{sandboxed}, or allow unattended runs on the host with `paja settings set \
-         unattended-host allow` (in Paja Desk: Settings)"
+        "{sandboxed}, or let unattended runs start without a sandbox with `paja settings set \
+         unattended-host allow` (in Paja Desk: Settings, \"Unattended runs without a \
+         sandbox\")"
     )
 }
 
@@ -282,7 +284,7 @@ pub fn named_program_fix(started: bool) -> String {
     )
 }
 
-/// What `paja run --check` suggests on the host, chosen for `why`, when runs nobody confirms
+/// What `paja run --check` suggests on the host, chosen for `why`, when unattended runs
 /// may start there.
 pub fn host_allowed_fix(why: Why) -> String {
     match why {

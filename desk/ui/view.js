@@ -401,7 +401,7 @@ const SETTING_LOOK = {
   "check-every": { group: "Pace", label: "Check for work every", unit: "minutes" },
   notifications: { group: "Notifications", label: "Desktop notifications", unit: "" },
   "push-url": { group: "Notifications", label: "Push URL", unit: "" },
-  "unattended-host": { group: "Running", label: "Runs nobody confirms, without a sandbox", unit: "" },
+  "unattended-host": { group: "Running", label: "Unattended runs without a sandbox", unit: "" },
 };
 
 function settingText(value) {
