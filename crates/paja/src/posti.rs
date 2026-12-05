@@ -104,19 +104,36 @@ impl Notice {
         }
     }
 
-    /// `paja survey` drafted `count` refactor specs for the person to read; nothing was filed.
-    pub fn surveyed(repo: &str, count: usize) -> Self {
-        let specs = if count == 1 { "spec" } else { "specs" };
+    /// `paja survey` filed `filed` refactor issues with no label, so the person picks the work,
+    /// and couldn't file `failed` more.
+    pub fn surveyed(repo: &str, filed: usize, failed: usize, work_label: &str) -> Self {
+        let issues = |n: usize| if n == 1 { "issue" } else { "issues" };
+        let (title, mut text) = if filed == 0 {
+            let title = format!("couldn't file its {failed} refactor {}", issues(failed));
+            (title, String::new())
+        } else {
+            let text = format!(
+                "paja survey filed {filed} {} titled \"Survey: ...\" with no label, so nothing \
+                 builds them yet. Add the {work_label} label to the ones you want built and close \
+                 the rest.",
+                issues(filed)
+            );
+            (format!("filed {filed} refactor {}", issues(filed)), text)
+        };
+        if failed > 0 {
+            let space = if text.is_empty() { "" } else { " " };
+            text.push_str(&format!(
+                "{space}{failed} couldn't be filed; the survey's output has each with its error."
+            ));
+        }
+        let title = format!("Paja: a survey of {repo} {title}");
         Self {
             repo: Some(repo.to_string()),
             number: None,
             kind: "surveyed",
             subject: None,
-            title: format!("Paja: a survey of {repo} has {count} refactor {specs} to read"),
-            text: format!(
-                "paja survey read the default branch and drafted {count} refactor {specs}; \
-                 nothing was filed. File the ones you want with paja work file."
-            ),
+            title,
+            text,
         }
     }
 
@@ -550,6 +567,24 @@ mod tests {
         assert!(!f.failed());
         f.passed();
         assert!(f.failed());
+    }
+
+    #[test]
+    fn a_survey_notice_counts_the_issues_filed_and_names_the_work_label() {
+        let n = Notice::surveyed("acme/app", 2, 0, "paja");
+        assert_eq!(
+            n.title,
+            "Paja: a survey of acme/app filed 2 refactor issues"
+        );
+        assert!(n.text.contains("with no label"), "{}", n.text);
+        assert!(n.text.contains("Add the paja label"), "{}", n.text);
+        assert!(!n.text.contains("couldn't"), "{}", n.text);
+        let n = Notice::surveyed("acme/app", 0, 1, "paja");
+        assert_eq!(
+            n.title,
+            "Paja: a survey of acme/app couldn't file its 1 refactor issue"
+        );
+        assert!(n.text.starts_with("1 couldn't be filed;"), "{}", n.text);
     }
 
     #[test]

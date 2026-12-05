@@ -400,8 +400,13 @@ fn get_item(home: &Home, number: u64) -> super::WorkItem {
 #[test]
 fn the_fake_keeps_the_forges_promises() {
     let forge = FakeForge::default();
-    let url = forge.open_issue("factory", "Spec", "Body").unwrap();
+    let url = forge.open_issue(Some("factory"), "Spec", "Body").unwrap();
     assert!(url.ends_with("/issues/1"), "{url}");
+    // An issue opened with no label is listed by its title's prefix, letter case aside.
+    forge.open_issue(None, "SURVEY: Split", "Body").unwrap();
+    let titled = forge.open_issues_titled("Survey: ").unwrap();
+    assert_eq!(titled.len(), 1, "{titled:?}");
+    assert_eq!((titled[0].number, titled[0].labels.len()), (2, 0));
     assert!(forge.remove_label(1, "nope").is_err());
     let id = forge.post_comment(1, "hi").unwrap().unwrap();
     forge.edit_comment(id, "there").unwrap();
@@ -420,5 +425,5 @@ fn the_fake_keeps_the_forges_promises() {
         ("Spec", "Body")
     );
     assert_eq!(issue.author.login, LOGIN);
-    assert!(forge.issue(2).is_err());
+    assert!(forge.issue(3).is_err());
 }

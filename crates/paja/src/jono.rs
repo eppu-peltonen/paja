@@ -131,7 +131,7 @@ impl Labels {
     /// [`crate::ahjo::show_on_default_branch`]). A repository without the file, or without a
     /// default branch, gets the defaults. Never read from the branch checked out, which is the
     /// change under review.
-    fn of_default_branch(ok: &Untampered) -> Result<Self> {
+    pub(crate) fn of_default_branch(ok: &Untampered) -> Result<Self> {
         match crate::ahjo::show_on_default_branch(ok, LABELS_FILE)? {
             Some(text) => Self::parse(&text),
             None => Ok(Self::default()),
@@ -2559,7 +2559,7 @@ pub fn file(home: &Home, repo: &Path, title: &str, body: &str) -> Result<Filed> 
     }
     let ok = crate::ahjo::untampered(home, repo)?;
     let label = Labels::of_default_branch(&ok)?.work;
-    let url = GhForge::new(home, &ok).open_issue(&label, title, body)?;
+    let url = GhForge::new(home, &ok).open_issue(Some(&label), title, body)?;
     Ok(Filed { url })
 }
 

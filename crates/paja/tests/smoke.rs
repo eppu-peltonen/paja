@@ -2692,6 +2692,9 @@ impl Factory {
                  n=$(echo \"$4\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ \"$3\" = POST ]; then echo \"[$id, \\\"paja-bot\\\", \\\"$(head -n 1 {d}/record-body)\\\"]\" >> {d}/records-$n; echo $n > {d}/record-on-$id; else n=$(cat {d}/record-on-$id 2>/dev/null); fi\n\
                  echo https://example.com/acme/app/issues/$n#issuecomment-$id; exit 0; fi\n\
                  if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
+                 \"issue list\") if [ -f {d}/list-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cat {d}/titled.json 2>/dev/null || echo '[]' ;;\n\
+                 \"issue create\") if [ -f {d}/create-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
+                 n=$(( $(cat {d}/created 2>/dev/null || echo 40) + 1 )); echo $n > {d}/created; echo https://example.com/acme/app/issues/$n ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  p=; if [ -f {d}/posted-$3 ]; then p=$(tr '\\n' ',' < {d}/posted-$3 | sed 's/,$//'); fi\n\
                  if [ -f {d}/claim-goes-stale ] && [ -f {d}/race-read ]; then p=$(echo \"$p\" | sed 's/stale after [^\"]*/stale after 2020-01-02T00:00:00Z/')\n\
@@ -10223,7 +10226,7 @@ fn survey(f: &Factory, notifier: &std::path::Path) -> (bool, Value) {
 }
 
 #[test]
-fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
+fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_person() {
     let f = Factory::new("true\n", "approve");
     let (notifier, notices) = fake_notifier(&f);
     let finding = |title: &str| {
@@ -10236,6 +10239,18 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
             "spec": format!("## Goal\n\n{title}.\n\nTouches: feature.txt\n"),
         })
     };
+    let titled = |issues: &[(u64, &str)]| {
+        let list: Vec<Value> = issues
+            .iter()
+            .map(|(n, t)| json!({"number": n, "title": t, "url": format!("https://example.com/acme/app/issues/{n}"), "labels": [], "author": {"login": "paja-bot"}}))
+            .collect();
+        std::fs::write(f.tmp.path().join("titled.json"), json!(list).to_string()).unwrap();
+    };
+    // An open survey issue already has the second finding; a title that only starts alike isn't one.
+    titled(&[
+        (12, "Survey: Name the stages"),
+        (13, "Surveying the stages"),
+    ]);
     std::fs::write(
         f.tmp.path().join("survey.json"),
         serde_json::json!({
@@ -10262,6 +10277,64 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
     for key in ["rule", "paths", "evidence", "cost"] {
         assert!(!findings[0][key].is_null(), "{key} missing from {found}");
     }
+    let issue = |i: usize| {
+        (
+            findings[i]["issue"]["state"].clone(),
+            findings[i]["issue"]["url"].clone(),
+        )
+    };
+    assert_eq!(
+        issue(0),
+        (
+            json!("filed"),
+            json!("https://example.com/acme/app/issues/41")
+        )
+    );
+    assert_eq!(
+        issue(1),
+        (
+            json!("already_open"),
+            json!("https://example.com/acme/app/issues/12")
+        )
+    );
+    assert_eq!(
+        issue(2),
+        (
+            json!("filed"),
+            json!("https://example.com/acme/app/issues/42")
+        )
+    );
+    // Filed titled as a survey finding, with no label, so Jono doesn't take it as work.
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(
+        gh.contains("issue list --state open --search in:title \"Survey:\" sort:created-desc"),
+        "{gh}"
+    );
+    let created: Vec<&str> = gh
+        .lines()
+        .filter(|l| l.starts_with("issue create"))
+        .collect();
+    assert_eq!(created.len(), 2, "{gh}");
+    assert!(
+        created[0].starts_with("issue create --title Survey: Split the round loop --body-file "),
+        "{gh}"
+    );
+    assert!(
+        created[1].starts_with("issue create --title Survey: Parse events once "),
+        "{gh}"
+    );
+    assert!(created.iter().all(|l| !l.contains("--label")), "{gh}");
+    assert!(
+        gh.contains("**Evidence:**\n\none function of 1,017 lines"),
+        "{gh}"
+    );
+    assert!(
+        gh.contains("add the `factory` label to have it built, or close it"),
+        "{gh}"
+    );
+    for write in ["issue edit", "issue comment", "label create"] {
+        assert!(!gh.contains(write), "{write} in {gh}");
+    }
     // The agent read the default branch read-only, given what Paja measured there.
     let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
     let last = &args[args.rfind("PAJA-SURVEY").unwrap()..];
@@ -10270,6 +10343,7 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
         "The 20 longest source files:\n- ",
         "among the last 50 commits:\n- ",
         " landings",
+        "never return these again, however worded:\n- Name the stages\n\n",
         "Return at most 3 findings, worst first.",
         "Nothing worth doing is a good answer",
         "--tools Read,Glob,Grep,Bash ",
@@ -10278,7 +10352,7 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
     ] {
         assert!(last.contains(part), "{part} missing from {last}");
     }
-    // Recorded with what the session spent, and told in one notice.
+    // Recorded with each issue and what the session spent, and told in one notice.
     let ran = events_of(&f, "survey.ran");
     assert_eq!(ran.len(), 1, "{ran:?}");
     let data = &ran[0]["data"];
@@ -10287,34 +10361,31 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
     assert_eq!(data["findings"].as_array().unwrap().len(), 3, "{data}");
     assert_eq!(data["findings"][0]["title"], "Split the round loop");
     assert_eq!(data["findings"][0]["paths"][0], "feature.txt");
+    assert_eq!(data["findings"][0]["issue"], findings[0]["issue"], "{data}");
     assert!(data["findings"][0]["spec"].is_null(), "{data}");
     assert_eq!(data["steps"][0]["role"], "survey", "{data}");
     assert_eq!(data["steps"][0]["cost_usd"], 0.06, "{data}");
     let told = std::fs::read_to_string(&notices).unwrap();
     assert_eq!(told.lines().count(), 1, "{told}");
     assert!(
-        told.starts_with("Paja: a survey of acme/app has 3 refactor specs to read|"),
+        told.starts_with("Paja: a survey of acme/app filed 2 refactor issues|"),
         "{told}"
     );
     let sent = events_of(&f, "notify.sent");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!(sent[0]["data"]["kind"], "surveyed");
-    // Nothing was filed, and the checkout is gone.
-    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
-    for write in [
-        "issue create",
-        "issue edit",
-        "issue comment",
-        "label create",
-    ] {
-        assert!(!gh.contains(write), "{write} in {gh}");
-    }
+    // The checkout is gone.
     let (_, envs) = paja(&f.home, &f.repo, &["env", "list"]);
     assert_eq!(envs, serde_json::json!([]), "{envs}");
     let branches = git_out(&f.repo, &["branch", "--list", "paja/*-survey"]);
     assert!(branches.trim().is_empty(), "{branches}");
 
-    // The MCP door gives the same JSON.
+    // The MCP door gives the same JSON; once filed, the same findings aren't filed again.
+    titled(&[
+        (41, "Survey: Split the round loop"),
+        (12, "Survey: Name the stages"),
+        (42, "Survey: Parse events once"),
+    ]);
     let mut mcp = Mcp::start(
         &f.home,
         &f.repo,
@@ -10327,16 +10398,61 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
     mcp.initialize();
     let (ok, door) = mcp.call("survey", serde_json::json!({}));
     assert!(ok, "{door}");
-    assert_eq!(door, found, "both doors give the same JSON");
+    let mut again = found.clone();
+    for (i, n) in [41, 12, 42].into_iter().enumerate() {
+        again["findings"][i]["issue"] = json!({"state": "already_open", "url": format!("https://example.com/acme/app/issues/{n}")});
+    }
+    again["base"] = door["base"].clone();
+    assert_eq!(door, again, "both doors give the same JSON");
+    let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
+    assert_eq!(
+        gh.lines().filter(|l| l.starts_with("issue create")).count(),
+        2,
+        "{gh}"
+    );
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert_eq!(
+        told.lines().count(),
+        1,
+        "no notice without a new issue: {told}"
+    );
 
     // Nothing worth doing is an answer, and no notice.
     std::fs::remove_file(f.tmp.path().join("survey.json")).unwrap();
-    let before = std::fs::read_to_string(&notices).unwrap().lines().count();
     let (ok, none) = survey(&f, &notifier);
     assert!(ok, "{none}");
     assert_eq!(none["findings"], serde_json::json!([]), "{none}");
     let after = std::fs::read_to_string(&notices).unwrap().lines().count();
-    assert_eq!(before, after, "no notice without specs");
+    assert_eq!(after, 1, "no notice without findings");
+
+    // A finding GitHub won't take is kept with its error, and the person is told.
+    titled(&[]);
+    std::fs::write(f.tmp.path().join("create-down"), "").unwrap();
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        json!({"is_error": false, "structured_output": {"findings": [finding("Split it")]}})
+            .to_string(),
+    )
+    .unwrap();
+    let (ok, kept) = survey(&f, &notifier);
+    assert!(ok, "{kept}");
+    assert_eq!(kept["findings"][0]["issue"]["state"], "failed", "{kept}");
+    assert!(
+        kept["findings"][0]["issue"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("HTTP 502"),
+        "{kept}"
+    );
+    let told = std::fs::read_to_string(&notices).unwrap();
+    assert!(
+        told.lines()
+            .last()
+            .unwrap()
+            .starts_with("Paja: a survey of acme/app couldn't file its 1 refactor issue|"),
+        "{told}"
+    );
+    std::fs::remove_file(f.tmp.path().join("create-down")).unwrap();
 
     // An agent that gives no list is an error that says what to do, and its spend is kept.
     std::fs::write(
@@ -10351,6 +10467,18 @@ fn a_survey_drafts_refactor_specs_tells_the_person_once_and_files_nothing() {
     let ran = events_of(&f, "survey.ran");
     assert_eq!(ran.last().unwrap()["data"]["failed"], true, "{ran:?}");
     assert_eq!(ran.last().unwrap()["data"]["steps"][0]["cost_usd"], 0.01);
+
+    // GitHub unreachable before the agent: no session is spent, and the error says what to do.
+    std::fs::write(f.tmp.path().join("list-down"), "").unwrap();
+    let (asked, surveys) = (survey_calls(&f), ran.len());
+    let (ok, down) = survey(&f, &notifier);
+    assert!(!ok, "{down}");
+    assert!(
+        down["error"].as_str().unwrap().contains("gh auth status"),
+        "{down}"
+    );
+    assert_eq!(survey_calls(&f), asked, "no agent ran");
+    assert_eq!(events_of(&f, "survey.ran").len(), surveys);
 }
 
 // Unix only: the wait for the held survey uses the fake's marker file, as the draft's test does.
@@ -12158,12 +12286,19 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     let told = std::fs::read_to_string(&notices).unwrap();
     assert_eq!(told.lines().count(), 1, "{told}");
     assert!(
-        told.starts_with("Paja: a survey of acme/app has 1 refactor spec to read|"),
+        told.starts_with("Paja: a survey of acme/app filed 1 refactor issue|"),
         "{told}"
     );
-    // Nothing was filed.
+    // Filed as an unlabelled survey issue.
     let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
-    assert!(!gh.contains("issue create"), "{gh}");
+    assert!(
+        gh.contains("issue create --title Survey: Split the round loop "),
+        "{gh}"
+    );
+    assert_eq!(
+        surveyed[0]["survey"]["findings"][0]["issue"]["state"],
+        "filed"
+    );
     // The next idle pass: the week isn't over, so no survey starts.
     let (_, running, lines) = lines_to_first_wait_of_every(&f, &vars);
     assert!(running);

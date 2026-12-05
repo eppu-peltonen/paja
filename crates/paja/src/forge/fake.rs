@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, Result};
 use super::{
     Author, BranchRead, Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel,
     NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread,
-    Unmergeable, Unmerged,
+    Unmergeable, Unmerged, TITLED_LIMIT,
 };
 
 pub(crate) const REPO: &str = "acme/app";
@@ -183,6 +183,22 @@ impl FakeForge {
     }
 }
 
+/// Issue `number` as a listing gives it.
+fn listed(number: u64, i: &FakeIssue) -> OpenIssue {
+    OpenIssue {
+        number,
+        title: i.title.clone(),
+        body: i.body.clone(),
+        url: url(number),
+        labels: i
+            .labels
+            .iter()
+            .map(|name| Label { name: name.clone() })
+            .collect(),
+        author: i.author.clone().map(|login| Author { login }),
+    }
+}
+
 fn url(number: u64) -> String {
     format!("https://example.com/{REPO}/issues/{number}")
 }
@@ -219,18 +235,20 @@ impl Forge for FakeForge {
             .iter()
             .filter(|(_, i)| i.open && i.labels.contains(label))
             .take(limit)
-            .map(|(number, i)| OpenIssue {
-                number: *number,
-                title: i.title.clone(),
-                body: i.body.clone(),
-                url: url(*number),
-                labels: i
-                    .labels
-                    .iter()
-                    .map(|name| Label { name: name.clone() })
-                    .collect(),
-                author: i.author.clone().map(|login| Author { login }),
-            })
+            .map(|(number, i)| listed(*number, i))
+            .collect())
+    }
+
+    fn open_issues_titled(&self, prefix: &str) -> Result<Vec<OpenIssue>> {
+        self.check("open_issues_titled")?;
+        let state = self.0.borrow();
+        Ok(state
+            .issues
+            .iter()
+            .rev()
+            .filter(|(_, i)| i.open && super::titled(&i.title, prefix))
+            .take(TITLED_LIMIT)
+            .map(|(number, i)| listed(*number, i))
             .collect())
     }
 
@@ -332,10 +350,10 @@ impl Forge for FakeForge {
         }
     }
 
-    fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String> {
+    fn open_issue(&self, label: Option<&str>, title: &str, body: &str) -> Result<String> {
         self.check("open_issue")?;
         let number = self.0.borrow().issues.keys().max().map_or(1, |n| n + 1);
-        self.put(number, body, &[label]);
+        self.put(number, body, &label.into_iter().collect::<Vec<_>>());
         self.0.borrow_mut().issues.get_mut(&number).unwrap().title = title.into();
         Ok(url(number))
     }

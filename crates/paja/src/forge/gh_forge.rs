@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::{
     comment_id, BranchRead, Checks, Forge, IssueState, MergeMethod, NewLabel, NewPullRequest,
     OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread, Unmergeable, Unmerged,
+    TITLED_LIMIT,
 };
 use crate::ahjo::Untampered;
 use crate::comment::body_file;
@@ -163,6 +164,38 @@ impl Forge for GhForge<'_> {
         })
     }
 
+    /// Found through GitHub's search, which matches words, then held to the exact prefix here.
+    fn open_issues_titled(&self, prefix: &str) -> Result<Vec<OpenIssue>> {
+        let search = format!(
+            "in:title \"{}\" sort:created-desc",
+            prefix.replace('"', "").trim()
+        );
+        let limit = TITLED_LIMIT.to_string();
+        let out = self.gh(&[
+            "issue",
+            "list",
+            "--state",
+            "open",
+            "--search",
+            &search,
+            "--json",
+            "number,title,url,labels,author",
+            "--limit",
+            &limit,
+        ])?;
+        let issues: Vec<OpenIssue> = serde_json::from_str(&out).with_context(|| {
+            format!(
+                "`{} issue list --search '{search}'` printed something that is not a list of \
+                 issues; check `gh auth status`",
+                program()
+            )
+        })?;
+        Ok(issues
+            .into_iter()
+            .filter(|i| super::titled(&i.title, prefix))
+            .collect())
+    }
+
     fn thread(&self, number: u64) -> Result<Thread> {
         let out = self.gh(&[
             "issue",
@@ -292,8 +325,12 @@ impl Forge for GhForge<'_> {
         self.gh(&["api", "-X", "DELETE", &path]).map(drop)
     }
 
-    fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String> {
-        let args = ["issue", "create", "--label", label, "--title", title];
+    fn open_issue(&self, label: Option<&str>, title: &str, body: &str) -> Result<String> {
+        let mut args = vec!["issue", "create"];
+        if let Some(label) = label {
+            args.extend(["--label", label]);
+        }
+        args.extend(["--title", title]);
         let url = self.gh_with_body(&args, "issue", body)?;
         Ok(url.lines().last().unwrap_or_default().trim().to_string())
     }

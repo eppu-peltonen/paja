@@ -21,12 +21,7 @@ pub(crate) fn redact_for_comment(
     factory_home: &Path,
     max: usize,
 ) -> String {
-    let user_home = user_homes();
-    // `<!--` would hide the rest of the comment, the frame's instructions too.
-    let text = redact(text, &public_places(factory_home, repo, &user_home))
-        .replace('@', "@\u{200b}")
-        .replace("<!--", "<\u{200b}!--");
-    let text = without_fences(&text);
+    let text = without_fences(&public_text(text, repo, factory_home));
     let count = text.chars().count();
     if count <= max {
         return text;
@@ -37,6 +32,17 @@ pub(crate) fn redact_for_comment(
     let tail: String = text.chars().skip(count - max / 2).collect();
     // The tail can start mid-line, just before backticks that were not at a line's start.
     format!("{head}\n\n(cut short)\n\n{}", without_fences(&tail))
+}
+
+/// `text` fit to quote on a public issue as Markdown that renders, code fences included: tokens
+/// redacted, the factory home, the repository and the user's home named, not shown, and
+/// mentions made inert so it can't ping anyone. `<!--` is broken too, since it would hide the
+/// rest of the text, the frame's instructions with it.
+pub(crate) fn public_text(text: &str, repo: &Path, factory_home: &Path) -> String {
+    let user_home = user_homes();
+    redact(text, &public_places(factory_home, repo, &user_home))
+        .replace('@', "@\u{200b}")
+        .replace("<!--", "<\u{200b}!--")
 }
 
 /// `text` with every line that would open or close a code fence (`` ``` `` or `~~~`, of any
