@@ -533,6 +533,7 @@ textarea { resize: vertical; }
 .data-table tr.opens:hover td { background: var(--cds-layer-hover-01); }
 .data-table tr.idle td { color: var(--cds-text-helper); }
 .data-table a.tag:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: 1px; }
+.data-table tr[tabindex]:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: -2px; }
 .flag { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
 .add-worker { margin-top: var(--cds-spacing-03); }
 .shrink-note { margin: 0 0 var(--cds-spacing-02); }

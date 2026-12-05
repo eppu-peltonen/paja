@@ -1283,8 +1283,10 @@ const EVENT_COLUMNS = [["Time", "num"], ["Part"], ["What"], ["Item"], ["Detail",
 function renderActivity() {
   const box = byId("activity-lines");
   const stuck = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
+  // A row takes the focus, which shows its whole detail; a redraw gives it back to the same event.
+  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.line : undefined;
   const rows = V.activityLines(data.events).map((line) =>
-    el("tr", {}, [
+    el("tr", { tabindex: "0", "data-line": JSON.stringify([line.ts_ms, line.part, line.number, line.detail]) }, [
       numCell(new Date(line.ts_ms).toLocaleTimeString()),
       el("td", { className: "part" }, line.part),
       el("td", {}, line.state ? statusEl(line.state) : line.what),
@@ -1295,6 +1297,7 @@ function renderActivity() {
   box.replaceChildren(rows.length
     ? dataTable("Events", EVENT_COLUMNS, rows)
     : emptyLine("What the pool and its runs do appears here as it happens: admissions, steps, rounds, landings."));
+  rows.find((row) => row.dataset.line === focused)?.focus({ preventScroll: true });
   if (stuck) box.scrollTop = box.scrollHeight;
 }
 

@@ -1555,7 +1555,7 @@ and Events views, which show one repository's pool, are unavailable, and so are 
 The navigation opens one page at a time beside the side panel: on top the views, **Board** (the default),
 **Factory** (the factory, workers and next boxes), **Runs** and **Events**; at the bottom **Repositories** and
 **Settings**, which are pages too. Under 1056px wide the navigation folds to its icons and the side panel moves under
-the page. Each box of a view has a frame with its name set in the top border.
+the page. Each region of a view has its title above a body that scrolls inside itself, with no frame.
 
 - **Header.** The product name, the repository switcher, the pool's status (`running`, `paused` or `stopped`), and the
   workers up of all it has (`3/4`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
