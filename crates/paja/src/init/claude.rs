@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use super::Detected;
+use crate::design::OLD_INIT_DESIGN_RULES;
 use crate::jono::Labels;
 
 pub(super) const CLAUDE_FILE: &str = "CLAUDE.md";
@@ -20,22 +21,8 @@ const OLD_RULES: &str = "Rules for agents:\n\n\
 - If the issue leaves a decision only a person can make, ask instead of guessing.
 ";
 
-/// The design rules an older `paja init` wrote last in the section, word for word; Paja's agents
-/// are given them in their prompts now.
-const OLD_DESIGN_RULES: &str = "### Design rules\n\n\
-1. **One owner per decision.** A file format, a wire shape, a tool's output or a policy number is known to one module.
-2. **An interface is narrower than what it hides.** Keep things private unless a caller needs them.
-3. **Decisions don't depend on mechanisms.** Code that decides takes and returns data; processes, files, network, clock and environment stay at the edge. No module cycles.
-4. **Outside data is parsed once, at the edge.** It becomes typed values where it enters; a closed set is an enum, not a string.
-5. **State is named.** Stages are named states and transitions, not flags and mutable locals in one long function.
-6. **Units stay small enough to hold in the head.** Functions, parameter lists and files keep their budgets (`.paja/structure` and the linter's limits); split by responsibility, and values that travel together become one type.
-7. **An abstraction pays for itself.** An interface needs a second implementation, a volatile dependency or a decision to hide; no pass-through layers.
-8. **Make room first.** Reshape with behaviour unchanged, then change; never add to a unit already over its budget.
-9. **What a machine can check, a machine checks.** Mechanical rules live in `.paja/structure` or the linter; never suppress a check to pass it.
-10. **Tests go through the interface.** Test the public surface, decisions without the world, and the wiring end to end.
-
-Code already here that breaks a rule is not a reason to break it again.
-";
+/// The heading an older `paja init` wrote the design rules under, last in the section.
+const OLD_DESIGN_HEADING: &str = "### Design rules\n\n";
 
 /// The "Working with Paja" section: how Paja works here and the project's checks.
 fn section(d: &Detected, labels: &Labels) -> String {
@@ -121,7 +108,8 @@ fn without_old_rules(section: &str) -> Option<String> {
     let crlf = section.contains("\r\n");
     let mut text = section.replace("\r\n", "\n");
     let before = text.clone();
-    for old in [OLD_RULES, OLD_DESIGN_RULES] {
+    let old_design = format!("{OLD_DESIGN_HEADING}{OLD_INIT_DESIGN_RULES}");
+    for old in [OLD_RULES, old_design.as_str()] {
         // Only as whole lines: at the start of one, and ended by a blank line or the section's end.
         let Some(at) = text.match_indices(old).map(|(i, _)| i).find(|&i| {
             (i == 0 || text[..i].ends_with('\n'))
@@ -151,7 +139,7 @@ mod tests {
         format!(
             "## Working with Paja\n\nPaja builds changes here.\n\n\
              Run these before saying a change is done:\n\n```sh\nmake test\n```\n\n\
-             {OLD_RULES}\n{OLD_DESIGN_RULES}"
+             {OLD_RULES}\n{OLD_DESIGN_HEADING}{OLD_INIT_DESIGN_RULES}"
         )
     }
 

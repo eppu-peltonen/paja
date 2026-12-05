@@ -37,8 +37,12 @@ the real repository, to the smoke tests.
 
 - **Dependency order**, lowest first; a module names only modules before it, and `forbid` rules in `.paja/structure`
   hold it at zero: `platform`; `events` (with `events/compat.rs`), `home`; `sandbox`, `hook`, `gh` (runs `gh`), `redact`
-  (secrets and local paths out of text), `comment` (a public comment's text), `run` (the `run.*` event names, `StepUsage`); `ahjo`; `forge` (Jono's interface to GitHub); `jono`; `settings`, `usage`,
-  `structure`; `posti`; `mestari`; `kaava`, `describe`; `init`, `mcp`, `main`. Move what two modules need below both.
+  (secrets and local paths out of text), `comment` (a public comment's text), `design` (Paja's design rules and rules
+  for agents), `run` (the `run.*` event names, `StepUsage`); `ahjo`; `forge` (Jono's interface to GitHub); `jono`;
+  `settings`, `usage`, `structure`; `posti`; `mestari`; `kaava`, `describe`; `init`, `mcp`, `main`. Move what two
+  modules need below both.
+- `crates/paja/src/design.rs`: Paja's design rules and rules for agents, which Mestari gives its builder, reviewers,
+  spec writer and surveyor in their prompts and which are never written into a project's `CLAUDE.md`; high risk.
 - `crates/paja/src/events.rs`: the append-only event log, the core's only source of truth.
 - `crates/paja/src/home.rs`: the state directory (`$PAJA_HOME`, default `~/.paja`) and its lock.
 - `crates/paja/src/ahjo.rs`: environments, i.e. git worktrees with their own port blocks.
@@ -51,33 +55,33 @@ the real repository, to the smoke tests.
   is Docker Sandboxes (`Sbx`), `sandbox/host.rs` the host (`Host`, with `without_credentials` and the scratch home);
   only these name `sbx`.
 - `crates/paja/src/mestari/`: `paja run`, the build, check, review and land loop for one work item. Only the high-risk
-  parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
-  verdicts), `checks.rs` (Vasara's checks, run through the sandbox in use), `decide.rs` (the loop's rules: what a round
-  does next, from what its last phase found; no process, file or clock), `resume.rs` (where a stopped run goes on, and
-  whether an earlier approval still holds), `review.rs` (the review prompt and its blockers, and the
-  schema of a reviewer's answer), `design.rs` (Paja's design rules and rules for agents, which its builder, reviewers,
-  spec writer and surveyor are given in their prompts and which are never written into a project's `CLAUDE.md`), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue,
-  `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the few rules that
-  overrule it, and `paja work discuss`, the person's read-only talk with Mestari about an escalation;
-  `arbiter/second.rs`, the second arbiter that reads an answer that may change a test or a check), `land.rs`
-  (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that touches the safety boundary waits for
-  the person at its merge; their approval, read from the log), `item_env.rs` (the environment an item's run works in),
-  `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs` (the `init` agents'
-  sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning agent's read-only tools, its
-  sandbox and its checkout of the default branch, and the files an item will touch, which the pool admits it by, and
-  whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
-  a spec issue before filing, its tools and its checkout), `survey.rs` (`paja survey`: the read-only agent that reads
-  the whole default branch against the design rules, given the structure report and churn, and drafts at most three
-  refactor specs, its tools and its checkout; `survey/given.rs` is what it is given and `survey/issues.rs` files each
-  as an unlabelled `Survey:` issue), `publish.rs` (the run record as one redacted comment on the
-  item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs` (with
-  `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and pushed
-  under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),
-  `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs` (`paja run --workers`: workers, each a
-  `paja run --item` of its own), `live.rs` (where a run is, read from the log), `record.rs` (`paja work record`: an
-  item's run record, read from the log), `board.rs` (`paja pool board`: each item as a card in the column of its state,
-  with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is ready for a run) are normal risk.
-  Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent may run) is high risk too.
+  parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the verdicts),
+  `checks.rs` (Vasara's checks, run through the sandbox in use), `decide.rs` (the loop's rules: what a round does next,
+  from what its last phase found; no process, file or clock), `resume.rs` (where a stopped run goes on, and whether an
+  earlier approval still holds), `review.rs` (the review prompt and its blockers, and the schema of a reviewer's
+  answer), `agent.rs` (`claude()`, the hook
+  settings and self-test, the sandbox glue, `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation
+  before it reaches the person, the few rules that overrule it, and `paja work discuss`, the person's read-only talk
+  with Mestari about an escalation; `arbiter/second.rs`, the second arbiter that reads an answer that may change a test
+  or a check), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that
+  touches the safety boundary waits for the person at its merge; their approval, read from the log), `item_env.rs` (the
+  environment an item's run works in), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed
+  follow-ups), `detect.rs` (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning
+  agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch, which
+  the pool admits it by, and whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the
+  person's few words into a spec issue before filing, its tools and its checkout), `survey.rs` (`paja survey`: the
+  read-only agent that reads the whole default branch against the design rules, given the structure report and churn,
+  and drafts at most three refactor specs, its tools and its checkout; `survey/given.rs` is what it is given and
+  `survey/issues.rs` files each as an unlabelled `Survey:` issue), `publish.rs` (the run record as one redacted comment
+  on the item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
+  (with `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and
+  pushed under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent),
+  `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs`
+  (`paja run --workers`: workers, each a `paja run --item` of its own), `live.rs` (where a run is, read from the log),
+  `record.rs` (`paja work record`: an item's run record, read from the log), `board.rs` (`paja pool board`: each item as
+  a card in the column of its state, with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is
+  ready for a run) are normal risk. Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent
+  may run) is high risk too.
 - `crates/paja/src/structure.rs` and `structure/`: Vasara's structure check (`paja structure`), high risk. The rules
   in `.paja/structure` judged as a ratchet: a file over budget fails when it is new, was within the budget on the
   default branch or grew; a `forbid` rule fails when the lines its regex matches rise in number over the tree. What

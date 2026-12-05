@@ -2,7 +2,7 @@
 
 Part of Kaava. [`landing.md`](./landing.md) says how a change is checked and landed; this file says how the code a
 change adds should be shaped. The builder follows these rules, and the reviewers hold each change to them. In any
-project Paja works in, its agents are given the same ten rules in their prompts (`mestari/design.rs`), in words that
+project Paja works in, its agents are given the same ten rules in their prompts (`design.rs`), in words that
 fit any project; the project's own `CLAUDE.md` doesn't carry them. Each rule
 has three parts: the rule, why it holds, and the test that decides whether a change keeps it.
 

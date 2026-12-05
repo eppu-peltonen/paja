@@ -317,8 +317,7 @@ verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped ru
 that reads an answer that may change a test or a check; `arbiter/touches.rs` and `arbiter/guards.rs`, what sends an
 answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
-works in), `triage.rs` (`paja triage`), `design.rs` (Paja's design rules and rules for agents, which the review
-prompt holds a change to), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
+works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as issues), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
@@ -680,7 +679,7 @@ three more):
    `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/protected`, `.paja/models`,
    `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
    (`init/claude.rs`): how Paja works there and the project's checks, nothing of Paja's rules, which its agents get in
-   their prompts (`mestari/design.rs`); `--force` takes out the rules an older `paja init` wrote into the section. Its
+   their prompts (`design.rs`); `--force` takes out the rules an older `paja init` wrote into the section. Its
    `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
    detection data in the built-in table (`init/table.rs`) and found by the stack's manifest whether the agent or the
    table proposed the stack, gives a loose `file-lines` budget for its source files, a `forbid` rule per suppression

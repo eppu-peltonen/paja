@@ -86,17 +86,18 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   plan or the `Deviated:` lines. A `changes` verdict with no `blocker` item, as reviews before plans were, is one
   step made from its `comments` (or its summary). Findings keep `where`, `fix` and `check` in the log, left out when
   empty, so older logs still read and resume; the pull request's list of findings shows each with its place and fix.
-- **A broken design rule is a blocker.** The rules are Paja's ten design rules (`mestari/design.rs`, the rules of
+- **A broken design rule is a blocker.** The rules are Paja's ten design rules (`design.rs`, the rules of
   [`canon.md`](./canon.md) in words that fit any project), which the review prompt carries, and any design rules the
   project's `CLAUDE.md` adds. Paja's rules for agents (one concern per change, no edit to the failing test it fixes, no
   change to `.paja/` or `.github/` to pass, no secrets, errors that say what to do) are blockers the same way. Paja
   never writes its rules into a project: the builder, the reviewers, the spec writer and the surveyor are each given
-  them in their prompts (the last two the design rules only). Too much structure breaks them as surely as too little (an interface nothing else implements, a layer that only
-  passes calls on, an option nobody asked for). A design blocker names the rule in its `finding`, the place in the
-  code in `where` and the change that settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that
-  names no rule is a `nit` or left out. The reviewer judges only the code the change adds or edits: code already there
-  that breaks a rule is `outside`, unless the change makes it worse. A first, full review reads the public surface of
-  each module the change touches and the callers of anything it makes public; a re-review still reads only the fix.
+  them in their prompts (the last two the design rules only). Too much structure breaks them as surely as too little (an
+  interface nothing else implements, a layer that only passes calls on, an option nobody asked for). A design blocker
+  names the rule in its `finding`, the place in the code in `where` and the change that settles it in `fix`, so the next
+  round has one thing to fix and review converges; a design opinion that names no rule is a `nit` or left out. The
+  reviewer judges only the code the change adds or edits: code already there that breaks a rule is `outside`, unless the
+  change makes it worse. A first, full review reads the public surface of each module the change touches and the callers
+  of anything it makes public; a re-review still reads only the fix.
 - **At the round limit.** An open blocker escalates, as before. Any other finding still open lands with the change,
   recorded as `run.follow_up` (`not filed: round limit`) and listed in the pull request's description, and Posti tells
   the person (`left_findings`), since no issue holds them. An `outside` finding is not fixed here, since one concern

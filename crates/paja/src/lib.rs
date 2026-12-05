@@ -8,6 +8,7 @@
 pub mod ahjo;
 mod comment;
 pub mod describe;
+mod design;
 pub mod events;
 pub mod forge;
 mod gh;

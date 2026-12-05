@@ -6,6 +6,7 @@ crates/paja/src/events.rs
 crates/paja/src/redact.rs
 crates/paja/src/redact/
 crates/paja/src/comment.rs
+crates/paja/src/design.rs
 crates/paja/src/run.rs
 crates/paja/src/run/
 crates/paja/src/mestari/mod.rs
@@ -31,7 +32,6 @@ crates/paja/src/mestari/survey.rs
 crates/paja/src/mestari/publish.rs
 crates/paja/src/mestari/records.rs
 crates/paja/src/mestari/review.rs
-crates/paja/src/mestari/design.rs
 crates/paja/src/mestari/risk_tiers.rs
 crates/paja/src/mestari/vcs.rs
 crates/paja/src/mestari/vcs/

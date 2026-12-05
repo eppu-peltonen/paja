@@ -18,12 +18,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::agent::{discard, start_sandbox, ClaudeCode};
-use super::design::DESIGN_RULES;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
 use super::vcs::{fetch_tip, git};
 use super::{is_tampered, models_on, repo_settings, Models};
 use crate::ahjo::{self, CreateOptions};
+use crate::design::DESIGN_RULES;
 use crate::home::Home;
 use crate::jono;
 use crate::run::StepUsage;
@@ -449,6 +449,10 @@ mod tests {
         let design = text.find("`## Design`").unwrap();
         let out = text.find("`## Out of scope`").unwrap();
         assert!(what < design && design < out, "{text}");
+        assert!(
+            text.contains(&format!("Paja's design rules:\n\n{DESIGN_RULES}")),
+            "{text}"
+        );
         for point in [
             "which module owns the change",
             "what its interface gains or loses, in the caller's terms",

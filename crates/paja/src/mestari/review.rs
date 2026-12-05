@@ -4,9 +4,9 @@
 use serde_json::{json, Value};
 
 use super::builder::answers;
-use super::design::{AGENT_RULES, DESIGN_RULES};
 use super::follow_ups::Finding;
 use super::{programs_prose, ReviewVerdict, Reviewing};
+use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::WorkItem;
 
 /// How a reviewer holds a change to Paja Desk's screen to the Desk rules in CLAUDE.md (and the

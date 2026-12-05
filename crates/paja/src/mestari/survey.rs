@@ -13,12 +13,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::agent::{discard, start_sandbox, ClaudeCode};
-use super::design::DESIGN_RULES;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::triage::as_data;
 use super::vcs::{fetch_tip, git};
 use super::{is_tampered, models_on, record, repo_settings, Models, StepUsage};
 use crate::ahjo::{self, CreateOptions};
+use crate::design::DESIGN_RULES;
 use crate::forge::GhForge;
 use crate::home::Home;
 use crate::jono::{self, Labels};

@@ -3,8 +3,8 @@
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
-use super::design::{AGENT_RULES, DESIGN_RULES};
 use super::programs_prose;
+use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::{self, WorkItem};
 
 /// How the builder asks the person for a decision: a line of its final message starting with
