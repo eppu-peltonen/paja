@@ -112,7 +112,8 @@ enum Command {
     },
     /// Read the whole default branch against the design rules and draft at most three refactor
     /// specs, worst first: one read-only agent, given the structure report and which files the
-    /// last landings changed most. Files nothing; file the ones you want with `work file`.
+    /// last landings changed most. Each is filed as an issue titled `Survey: <title>` with no
+    /// label, unless an open survey issue has it; add the work label to the ones you want built.
     Survey {
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]

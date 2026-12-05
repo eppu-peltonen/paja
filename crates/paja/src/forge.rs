@@ -17,6 +17,9 @@ pub(crate) use gh_forge::gh;
 pub use gh_forge::GhForge;
 pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
 
+/// The most issues [`Forge::open_issues_titled`] reads.
+pub const TITLED_LIMIT: usize = 1000;
+
 /// What Jono and landing ask of the forge that holds their repository.
 pub trait Forge {
     /// The repository's name, `owner/name`.
@@ -24,6 +27,9 @@ pub trait Forge {
     /// The open issues that carry `label`, oldest first, at most `limit` of them, each with
     /// its author.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;
+    /// The open issues whose title starts with `prefix`, whatever their labels, at most
+    /// [`TITLED_LIMIT`] of them.
+    fn open_issues_titled(&self, prefix: &str) -> Result<Vec<OpenIssue>>;
     /// Issue `number`'s labels and comments, oldest comment first, each with its author.
     fn thread(&self, number: u64) -> Result<Thread>;
     /// Whether the account `login` can write to the repository: None when the answer can't be
@@ -45,8 +51,8 @@ pub trait Forge {
     /// Replace the text of comment `id`.
     fn edit_comment(&self, id: u64, body: &str) -> Result<()>;
     fn delete_comment(&self, id: u64) -> Result<()>;
-    /// Open an issue that carries `label`: its URL.
-    fn open_issue(&self, label: &str, title: &str, body: &str) -> Result<String>;
+    /// Open an issue that carries `label`, or no label when None: its URL.
+    fn open_issue(&self, label: Option<&str>, title: &str, body: &str) -> Result<String>;
 
     /// The repository's default branch and the merge methods it allows.
     fn settings(&self) -> Result<RepoSettings>;

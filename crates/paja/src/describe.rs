@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::jono::SyncReport;
-use crate::mestari::{IdleWork, Survey, TriageReport, Verdict};
+use crate::mestari::{FiledFinding, Filing, IdleWork, Survey, TriageReport, Verdict};
 use crate::settings::Report;
 
 /// `paja work sync`: what changed in the queue, the environments freed and kept, and each
@@ -118,20 +118,26 @@ pub fn triage(report: &TriageReport) -> String {
     lines.join("\n")
 }
 
-/// `paja survey`: each finding with its spec, worst first, and how to file one.
+/// `paja survey`: each finding with its issue and spec, worst first.
 pub fn survey(survey: &Survey) -> String {
     let base = &survey.base[..survey.base.len().min(7)];
     if survey.findings.is_empty() {
         return format!("survey of {} at {base}: nothing worth doing", survey.repo);
     }
     let mut text = format!(
-        "survey of {} at {base}: {} refactor spec(s), worst first; nothing was filed\n",
+        "survey of {} at {base}: {} refactor(s), worst first, each filed as a `Survey:` issue \
+         with no label\n",
         survey.repo,
         survey.findings.len()
     );
-    for (i, f) in survey.findings.iter().enumerate() {
+    for (i, FiledFinding { finding: f, issue }) in survey.findings.iter().enumerate() {
+        let issue = match issue {
+            Filing::Filed { url } => format!("filed as {url}"),
+            Filing::AlreadyOpen { url } => format!("already open as {url}"),
+            Filing::Failed { error } => format!("not filed: {error}"),
+        };
         text.push_str(&format!(
-            "\n{}. {}\n   rule: {}\n   paths: {}\n   evidence: {}\n   cost: {}\n\n{}\n",
+            "\n{}. {}\n   issue: {issue}\n   rule: {}\n   paths: {}\n   evidence: {}\n   cost: {}\n\n{}\n",
             i + 1,
             f.title,
             f.rule,
@@ -141,7 +147,7 @@ pub fn survey(survey: &Survey) -> String {
             f.spec
         ));
     }
-    text.push_str("\nFile the ones you want: paja work file --title \"<title>\" --body \"<spec>\"");
+    text.push_str("\nAdd the work label to the issues you want built, and close the rest.");
     text
 }
 

@@ -400,7 +400,7 @@ fn get_item(home: &Home, number: u64) -> super::WorkItem {
 #[test]
 fn the_fake_keeps_the_forges_promises() {
     let forge = FakeForge::default();
-    let url = forge.open_issue("factory", "Spec", "Body").unwrap();
+    let url = forge.open_issue(Some("factory"), "Spec", "Body").unwrap();
     assert!(url.ends_with("/issues/1"), "{url}");
     assert!(forge.remove_label(1, "nope").is_err());
     let id = forge.post_comment(1, "hi").unwrap().unwrap();

@@ -5,6 +5,11 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **The survey files its findings as issues.** `paja survey`, by hand or in the weekly idle run, now files each
+  finding as a GitHub issue titled `Survey: <title>` with no label, so it shows up as a survey finding but nothing
+  builds it until you add the work label; close the ones you don't want. A finding an open `Survey:` issue already
+  has isn't filed again, and Posti tells you how many issues a survey filed.
+
 - **Clearer wording for unattended runs without a sandbox.** Paja Desk's Settings now call `unattended-host`
   "Unattended runs without a sandbox", and its help says when it matters, which runs are unattended and what refuse
   and allow do. The error an unattended run gives without a sandbox, and `paja run --check`, use the same words.
