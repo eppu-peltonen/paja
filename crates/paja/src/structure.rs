@@ -240,8 +240,8 @@ pub fn feedback(judgement: &Judgement, branch: &str) -> String {
     if !files.is_empty() {
         parts.push(format!(
             "Vasara's structure check: the change leaves these files over their line budget in \
-             {STRUCTURE_FILE} on {branch}:\n\n{}\n\nSplit each one by responsibility (Paja's design \
-             rule 6): move a part with one job of its own into its own file. Don't trim \
+             {STRUCTURE_FILE} on {branch}:\n\n{}\n\nSplit each one by responsibility (rule 6 of \
+             the design rules): move a part with one job of its own into its own file. Don't trim \
              lines, squeeze code together or drop comments and tests to get under the budget.",
             files.join("\n")
         ));
