@@ -252,7 +252,21 @@ network only for GitHub (and for installing the stack's tools in CI). When it su
 issue with `/paja:spec`, then `paja run --once`. If it fails after creating the repository, the error names the
 repository so you can finish by hand or delete it. `--json` prints the repository, the directory, the stack, the
 `skeleton` kind (`built-in` or `generated`), the files, the checks and the next steps; the MCP tool `init` takes `new`,
-`stack`, `public` and `dir` for the same.
+`stack`, `public` and `dir` for the same. Each stage writes a progress line on stderr (`init: creating the repository
+my-app on GitHub`, cloning, writing the skeleton, creating the labels, pushing the first commit).
+
+The same from Paja Desk, with no terminal: **New project** under **Repositories** asks for the name, the folder the
+clone goes in (offered from the newest checkout Desk knows; the clone is `<folder>/<name>`), private or public, what you
+are building and any preferred languages or frameworks. The name, the folder and a typed stack are checked as you type
+with the rules `--new` uses, so a bad name or a folder that is already taken is caught before anything runs. **Recommend
+a stack** shows the recommendations as `paja init --recommend` makes them, the first picked, with the agent's
+questions above them; **Another stack** takes one you type, and a generated skeleton says what it spends and that a
+sandbox is recommended. **Create project** runs `paja init --new` in Desk, listing its progress lines, then adds the
+clone as **Add** does and picks it in the repository switcher; the result shows the repository, folder, stack and next
+steps, and can file a first issue (typed, pasted, or read from a `.md` file, the title from its first `# ` heading)
+with the work label. A failure shows the core's error; after one that created the repository, Desk names the repository
+and its clone, offers **Add it anyway** when the clone is there, and shows the `gh repo delete` command for starting
+over.
 
 ### Generated skeletons
 
@@ -448,7 +462,8 @@ work, `s` settings, `+` add a worker, `y` the first item that needs you, Escape 
 shows Desk's version and the `paja` it found, and a line under the bar warns when the two differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
-syncs its issues there, as `paja work sync` does, and remembers the folder). For each repository:
+syncs its issues there, as `paja work sync` does, and remembers the folder), or start one from nothing with **New
+project** (see [Starting a new project](#starting-a-new-project)). For each repository:
 
 - **Check** shows `paja run --check`'s result, part by part, with the fix for each problem. Desk won't start a run
   while a check fails.

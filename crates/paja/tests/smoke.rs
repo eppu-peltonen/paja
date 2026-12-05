@@ -16788,6 +16788,67 @@ fn init_new_pushes_a_walking_skeleton_for_each_stack_and_the_rust_one_passes_its
     assert!(!log.contains("app.git"), "{log}");
 }
 
+#[test]
+fn init_new_says_each_stage_on_stderr_and_keeps_stdout_one_json_value() {
+    // Paja Desk's New project shows these same lines as its progress.
+    let tmp = tempfile::tempdir().unwrap();
+    let d = slash(tmp.path());
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
+             \"repo clone\") git clone -q {d}/origin-$(basename \"$3\").git \"$4\" ;;\n\
+             *) ;;\nesac\n"
+        ),
+    );
+    let origin = tmp.path().join("origin-staged.git");
+    git(
+        tmp.path(),
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            origin.to_str().unwrap(),
+        ],
+    );
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let output = paja_command()
+        .current_dir(&work)
+        .env("PAJA_HOME", tmp.path().join("home"))
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .env("PAJA_GH", &gh)
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "test@example.com")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "test@example.com")
+        .args(["--json", "init", "--new", "staged", "--stack", "rust"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let out: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(out["repo"], "acme/staged", "{out}");
+    let stages = [
+        "paja: init: creating the repository staged on GitHub",
+        "paja: init: cloning https://github.com/acme/staged into ",
+        "paja: init: writing the rust skeleton",
+        "paja: init: creating the work labels",
+        "paja: init: pushing the first commit to main",
+    ];
+    let mut at = 0;
+    for stage in stages {
+        let Some(found) = stderr[at..].find(stage) else {
+            panic!("{stage:?} missing, or out of order, in:\n{stderr}");
+        };
+        at += found + stage.len();
+    }
+}
+
 /// Run `program args` in `dir`; `None` when the program isn't installed.
 fn try_run(dir: &Path, program: &str, args: &[&str]) -> Option<std::process::Output> {
     let program = if cfg!(windows) && matches!(program, "npm" | "npx") {

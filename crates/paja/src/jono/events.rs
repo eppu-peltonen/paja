@@ -477,6 +477,13 @@ pub fn checkouts(events: &[Event]) -> impl DoubleEndedIterator<Item = Checkout> 
         })
 }
 
+/// The path of the newest checkout a sync recorded, of any repository; None before the first.
+pub fn newest_checkout(home: &Home) -> Result<Option<std::path::PathBuf>> {
+    let events = home.events().read_all()?;
+    let newest = checkouts(&events).next_back();
+    Ok(newest.map(|c| c.path.into()))
+}
+
 /// Whether `event` is one of the queue's or a run's, which carry a `repo` (the tamper events
 /// use that name for a git directory instead, and belong to the checkout, not an item).
 fn is_item_event(event: &Event) -> bool {

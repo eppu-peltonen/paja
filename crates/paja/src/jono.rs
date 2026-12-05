@@ -177,10 +177,10 @@ use claims::{
 };
 use events::{checkouts, placed, unplaced, Fact, Placed};
 pub use events::{
-    event_repo, item_events, legacy_repo, Answered, Checkout, ClaimSeen, Closed, Discussed,
-    Drafted, Listed, Reopened, Reply, StatusChange, Step, Steps, Synced, Talked, Waiting,
-    WorkEvent, EV_ANSWERED, EV_CHANGED, EV_CHECKOUT, EV_CLAIM, EV_CLOSED, EV_DISCUSSED, EV_DRAFTED,
-    EV_IMPORTED, EV_REOPENED, EV_STATUS, EV_SYNCED, EV_WAITING, REOPENED_ON_GITHUB,
+    event_repo, item_events, legacy_repo, newest_checkout, Answered, Checkout, ClaimSeen, Closed,
+    Discussed, Drafted, Listed, Reopened, Reply, StatusChange, Step, Steps, Synced, Talked,
+    Waiting, WorkEvent, EV_ANSWERED, EV_CHANGED, EV_CHECKOUT, EV_CLAIM, EV_CLOSED, EV_DISCUSSED,
+    EV_DRAFTED, EV_IMPORTED, EV_REOPENED, EV_STATUS, EV_SYNCED, EV_WAITING, REOPENED_ON_GITHUB,
 };
 use queue::Queue;
 

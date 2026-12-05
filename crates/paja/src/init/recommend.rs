@@ -164,8 +164,9 @@ pub fn recommend(home: &Home, building: &str, prefer: &[String]) -> Result<Recom
     parse(answer)
 }
 
-/// The line `--prefer` text becomes: split on commas, blanks dropped.
-fn split_preferences(line: &str) -> Vec<String> {
+/// The preferences in a line of text, as the prompt flow and Paja Desk take them: split on
+/// commas, blanks dropped.
+pub fn split_preferences(line: &str) -> Vec<String> {
     line.split(',')
         .map(str::trim)
         .filter(|p| !p.is_empty())

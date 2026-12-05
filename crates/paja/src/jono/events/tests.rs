@@ -133,3 +133,29 @@ fn events_without_a_repository_are_placed_in_the_first_one_named() {
     let alone = placed(&events[..1], "c/d").unwrap();
     assert_eq!(alone[0].repo, "c/d");
 }
+
+#[test]
+fn the_newest_checkout_is_the_last_one_a_sync_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = crate::home::Home::at(dir.path().join("home")).unwrap();
+    assert_eq!(super::newest_checkout(&home).unwrap(), None);
+    let lock = home.lock().unwrap();
+    for (repo, path) in [("acme/a", "/src/a"), ("acme/b", "/work/b")] {
+        home.events()
+            .append(
+                &lock,
+                super::EV_CHECKOUT,
+                json!({ "repo": repo, "path": path }),
+            )
+            .unwrap();
+    }
+    // A payload that isn't a checkout's shape is skipped.
+    home.events()
+        .append(&lock, super::EV_CHECKOUT, json!({ "repo": "acme/c" }))
+        .unwrap();
+    drop(lock);
+    assert_eq!(
+        super::newest_checkout(&home).unwrap(),
+        Some(std::path::PathBuf::from("/work/b"))
+    );
+}

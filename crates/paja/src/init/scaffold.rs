@@ -48,6 +48,33 @@ pub struct NewReport {
     pub next_steps: Vec<String>,
 }
 
+/// What `paja init --new` leaves behind when it fails after `gh repo create`: the repository and
+/// where it was cloned. It is that error's context, so a caller finds it with
+/// `err.downcast_ref::<PartlyCreated>()`; its text says how to finish or clean up.
+#[derive(Debug, Clone, Serialize)]
+pub struct PartlyCreated {
+    /// `owner/name`.
+    pub repo: String,
+    pub url: String,
+    /// The clone, an absolute path; it may not exist when the clone itself failed.
+    pub directory: PathBuf,
+}
+
+impl std::fmt::Display for PartlyCreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the repository {url} was created; finish by hand in {dir}, or delete the new \
+             repository on GitHub (`gh repo delete {repo}`, which needs the `delete_repo` scope: \
+             `gh auth refresh -s delete_repo`) and remove {dir} before running `paja init --new` \
+             again with the same name",
+            url = self.url,
+            repo = self.repo,
+            dir = self.directory.display()
+        )
+    }
+}
+
 /// A skeleton file: its path in the repository, and its template (`{{name}}` and `{{crate}}`
 /// are replaced).
 type Template = (&'static str, &'static str);
@@ -139,8 +166,8 @@ fn skeleton(stack: &str) -> Result<&'static [Template]> {
     }
 }
 
-/// A project name safe as a repository name, a directory and a package name.
-fn check_name(name: &str) -> Result<()> {
+/// A project name safe as a repository name, a directory and a package name, or the fix.
+pub fn check_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 100
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -277,55 +304,48 @@ fn generated(
     Ok((stacks, d))
 }
 
-/// Create the repository on GitHub, clone it, write the skeleton, and push the first commit.
-#[expect(clippy::too_many_lines, reason = "split: create, skeleton, push")]
-pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport> {
-    let NewOptions {
-        name,
-        stack,
-        private,
-        dir,
-    } = options;
-    check_name(&name)?;
-    let builtin = recommend::skeleton_of(&stack) == "built-in";
-    let stack = if builtin {
-        stack.trim().to_ascii_lowercase()
+/// The stack `--new` scaffolds, as it will be named: a built-in one in lower case, any other as
+/// the person typed it, trimmed, or the fix when it can't be used.
+fn chosen_stack(stack: &str) -> Result<(String, bool)> {
+    if recommend::skeleton_of(stack) == "built-in" {
+        Ok((stack.trim().to_ascii_lowercase(), true))
     } else {
-        generate::check_stack(&stack)?
-    };
-    let templates: &[Template] = if builtin { skeleton(&stack)? } else { &[] };
-    let dir = match dir {
-        Some(dir) => std::path::absolute(cwd.join(dir))?,
-        None => cwd.join(&name),
-    };
-    if dir.exists() && std::fs::read_dir(&dir).is_ok_and(|mut e| e.next().is_some()) {
+        Ok((generate::check_stack(stack)?, false))
+    }
+}
+
+/// Refuse a clone folder that exists and holds anything: `gh repo clone` would fail there after
+/// the repository was created.
+pub fn check_target(dir: &Path) -> Result<()> {
+    if dir.exists() && std::fs::read_dir(dir).is_ok_and(|mut e| e.next().is_some()) {
         bail!(
-            "{} exists and is not empty; pick another --dir, or remove it first",
+            "{} exists and is not empty; pick another folder (--dir) or name, or remove it first",
             dir.display()
         );
     }
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("creating {}", parent.display()))?;
+    Ok(())
+}
+
+/// Ask the init agent which programs a generated `stack` skeleton needs; none for a built-in one.
+fn skeleton_programs(home: &Home, stack: &str, builtin: bool) -> Result<Vec<String>> {
+    if builtin {
+        return Ok(Vec::new());
     }
+    crate::mestari::progress(&format!(
+        "init: asking the init agent which programs a {stack} skeleton needs"
+    ));
+    let answer = crate::mestari::recommend_agent(
+        home,
+        &generate::programs_prompt(stack),
+        &generate::programs_schema(),
+    )?;
+    generate::parse_programs(answer, stack)
+}
 
-    // Before anything is created: no programs to allow means no skeleton, and nothing to clean up.
-    let programs = if builtin {
-        Vec::new()
-    } else {
-        crate::mestari::progress(&format!(
-            "init: asking the init agent which programs a {stack} skeleton needs"
-        ));
-        let answer = crate::mestari::recommend_agent(
-            home,
-            &generate::programs_prompt(&stack),
-            &generate::programs_schema(),
-        )?;
-        generate::parse_programs(answer, &stack)?
-    };
-
+/// `gh repo create`: the new repository's URL and its `owner/name`.
+fn create_repo(cwd: &Path, name: &str, private: bool) -> Result<(String, String)> {
     let visibility = if private { "--private" } else { "--public" };
-    let created = gh(cwd, &["repo", "create", &name, visibility])?;
+    let created = gh(cwd, &["repo", "create", name, visibility])?;
     let url = created
         .lines()
         .rev()
@@ -341,111 +361,167 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         let name = parts.next().unwrap_or_default();
         format!("{}/{name}", parts.next().unwrap_or_default())
     };
-    let after_create = |err: anyhow::Error| {
-        err.context(format!(
-            "the repository {url} was created; finish by hand in {dir}, or delete the new \
-             repository on GitHub (`gh repo delete {repo}`, which needs the `delete_repo` scope: \
-             `gh auth refresh -s delete_repo`) and remove {dir} before running `paja init --new` \
-             again with the same name",
-            dir = dir.display()
-        ))
-    };
-    gh(cwd, &["repo", "clone", &url, &dir.display().to_string()]).map_err(after_create)?;
+    Ok((url, repo))
+}
 
-    let ok = ahjo::untampered(home, &dir).map_err(after_create)?;
-    let default_branch = git(&dir, &["symbolic-ref", "--short", "HEAD"]).map_err(after_create)?;
-    for (path, template) in templates {
-        write_new(&dir.join(path), &render(template, &name)).map_err(after_create)?;
-    }
-    let (stacks, d) = if builtin {
-        let stacks = detect_stacks(&dir);
-        let mut d = detected(&stacks);
-        if stack == "python" {
-            d.checks.push(Check {
-                command: "ruff format --check .".into(),
-                source: Source::Table,
-                file: Some("pyproject.toml".into()),
-            });
-        }
-        (stacks, d)
-    } else {
-        generated(home, &dir, &name, &stack, &programs, &default_branch).map_err(after_create)?
-    };
-    let labels = Labels::parse(LABELS)?;
-
-    let mut files: Vec<(String, String)> = vec![
-        (CHECKS_FILE.into(), checks_file(&d)),
-        (COMMANDS_FILE.into(), commands_file(&d)),
-        (MODELS_FILE.into(), MODELS.into()),
-        (HIGH_RISK_FILE.into(), high_risk_file(&stacks)),
-        (crate::hook::PROTECTED_FILE.into(), protected_file(&stacks)),
-        (LABELS_FILE.into(), LABELS.into()),
-        (STRUCTURE_FILE.into(), structure_file(&stacks)),
-        (CLAUDE_FILE.into(), new_claude_file(&dir, &d, &labels)),
-        (WORKFLOW_FILE.into(), workflow_file(&stacks, &d)),
-    ];
-    for (path, text) in &files {
-        write_new(&dir.join(path), text).map_err(after_create)?;
-    }
-    git(&dir, &["add", "-A"]).map_err(after_create)?;
-    let names: Vec<String> = if builtin {
-        let mut names: Vec<String> = templates.iter().map(|(p, _)| p.to_string()).collect();
-        names.extend(files.drain(..).map(|(p, _)| p));
-        names.sort();
-        names
-    } else {
-        let mut names: Vec<String> = git(&dir, &["ls-files"])
-            .map_err(after_create)?
-            .lines()
-            .map(str::to_string)
-            .collect();
-        names.sort();
-        names
-    };
-
-    // The commit takes what is staged now, so what the checks write is never committed.
-    if !builtin {
-        let commands: Vec<String> = d.checks.iter().map(|c| c.command.clone()).collect();
-        crate::mestari::progress("init: running the checks on the generated skeleton");
-        let failed =
-            crate::mestari::skeleton_checks(home, &dir, &commands).map_err(after_create)?;
-        if let Some(failure) = failed {
-            return Err(after_create(anyhow::anyhow!(
-                "the generated {stack} skeleton fails its own check: {failure}\n\nNothing was \
-                 committed or pushed; fix it in the clone, then commit and push by hand"
-            )));
-        }
-    }
-
-    let mut labels_created = Vec::new();
+/// Create the repository's `work` and `follow-up` labels; the ones created (one it already had
+/// is not listed).
+fn create_labels(ok: &ahjo::Untampered, labels: &Labels) -> Result<Vec<String>> {
+    let mut created = Vec::new();
     for (label, description) in [
         (&labels.work, "Work for Paja"),
         (&labels.follow_up, "A non-blocking finding Paja filed"),
     ] {
         match crate::forge::gh(
-            &ok,
+            ok,
             &["label", "create", label, "--description", description],
         ) {
-            Ok(_) => labels_created.push(label.clone()),
+            Ok(_) => created.push(label.clone()),
             Err(err) if err.to_string().contains("already exists") => {}
-            Err(err) => {
-                return Err(after_create(
-                    err.context(format!("creating the label `{label}`")),
-                ))
-            }
+            Err(err) => return Err(err.context(format!("creating the label `{label}`"))),
         }
     }
+    Ok(created)
+}
 
+/// The stacks and checks of a built-in skeleton just written in `dir`.
+fn builtin_detected(dir: &Path, stack: &str) -> (Vec<Stack>, Detected) {
+    let stacks = detect_stacks(dir);
+    let mut d = detected(&stacks);
+    if stack == "python" {
+        d.checks.push(Check {
+            command: "ruff format --check .".into(),
+            source: Source::Table,
+            file: Some("pyproject.toml".into()),
+        });
+    }
+    (stacks, d)
+}
+
+/// Write the `.paja/` files, `CLAUDE.md` and the workflow in `dir`; the paths written.
+fn write_paja_files(
+    dir: &Path,
+    stacks: &[Stack],
+    d: &Detected,
+    labels: &Labels,
+) -> Result<Vec<String>> {
+    let files: Vec<(String, String)> = vec![
+        (CHECKS_FILE.into(), checks_file(d)),
+        (COMMANDS_FILE.into(), commands_file(d)),
+        (MODELS_FILE.into(), MODELS.into()),
+        (HIGH_RISK_FILE.into(), high_risk_file(stacks)),
+        (crate::hook::PROTECTED_FILE.into(), protected_file(stacks)),
+        (LABELS_FILE.into(), LABELS.into()),
+        (STRUCTURE_FILE.into(), structure_file(stacks)),
+        (CLAUDE_FILE.into(), new_claude_file(dir, d, labels)),
+        (WORKFLOW_FILE.into(), workflow_file(stacks, d)),
+    ];
+    for (path, text) in &files {
+        write_new(&dir.join(path), text)?;
+    }
+    Ok(files.into_iter().map(|(path, _)| path).collect())
+}
+
+/// Run a generated skeleton's checks in `dir`; an error names the one that failed.
+fn check_generated(home: &Home, dir: &Path, stack: &str, d: &Detected) -> Result<()> {
+    let commands: Vec<String> = d.checks.iter().map(|c| c.command.clone()).collect();
+    crate::mestari::progress("init: running the checks on the generated skeleton");
+    if let Some(failure) = crate::mestari::skeleton_checks(home, dir, &commands)? {
+        bail!(
+            "the generated {stack} skeleton fails its own check: {failure}\n\nNothing was \
+             committed or pushed; fix it in the clone, then commit and push by hand"
+        );
+    }
+    Ok(())
+}
+
+/// Commit what is staged in `dir` and push it to the default branch of the new repository.
+fn commit_and_push(dir: &Path, default_branch: &str) -> Result<()> {
     git(
-        &dir,
+        dir,
         &["commit", "-q", "-m", "Start the project from a walking skeleton"],
     )
     .map_err(|err| {
-        after_create(err.context(
+        err.context(
             "committing the skeleton; set `user.name` and `user.email` in git, then commit and push by hand",
-        ))
+        )
     })?;
-    git(&dir, &["push", "-q", "-u", "origin", &default_branch]).map_err(after_create)?;
+    git(dir, &["push", "-q", "-u", "origin", default_branch])?;
+    Ok(())
+}
+
+/// Create the repository on GitHub, clone it, write the skeleton, and push the first commit.
+pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport> {
+    let NewOptions {
+        name,
+        stack,
+        private,
+        dir,
+    } = options;
+    check_name(&name)?;
+    let (stack, builtin) = chosen_stack(&stack)?;
+    let templates: &[Template] = if builtin { skeleton(&stack)? } else { &[] };
+    let dir = match dir {
+        Some(dir) => std::path::absolute(cwd.join(dir))?,
+        None => cwd.join(&name),
+    };
+    check_target(&dir)?;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+
+    // Before anything is created: no programs to allow means no skeleton, and nothing to clean up.
+    let programs = skeleton_programs(home, &stack, builtin)?;
+
+    crate::mestari::progress(&format!("init: creating the repository {name} on GitHub"));
+    let (url, repo) = create_repo(cwd, &name, private)?;
+    let left = PartlyCreated {
+        repo: repo.clone(),
+        url: url.clone(),
+        directory: dir.clone(),
+    };
+    let after_create = |err: anyhow::Error| err.context(left.clone());
+    crate::mestari::progress(&format!("init: cloning {url} into {}", dir.display()));
+    gh(cwd, &["repo", "clone", &url, &dir.display().to_string()]).map_err(after_create)?;
+
+    let ok = ahjo::untampered(home, &dir).map_err(after_create)?;
+    let default_branch = git(&dir, &["symbolic-ref", "--short", "HEAD"]).map_err(after_create)?;
+    if builtin {
+        crate::mestari::progress(&format!("init: writing the {stack} skeleton"));
+    }
+    for (path, template) in templates {
+        write_new(&dir.join(path), &render(template, &name)).map_err(after_create)?;
+    }
+    let (stacks, d) = if builtin {
+        builtin_detected(&dir, &stack)
+    } else {
+        generated(home, &dir, &name, &stack, &programs, &default_branch).map_err(after_create)?
+    };
+    let labels = Labels::parse(LABELS)?;
+
+    let written = write_paja_files(&dir, &stacks, &d, &labels).map_err(after_create)?;
+    git(&dir, &["add", "-A"]).map_err(after_create)?;
+    let mut names: Vec<String> = if builtin {
+        let templates = templates.iter().map(|(p, _)| p.to_string());
+        templates.chain(written).collect()
+    } else {
+        let listed = git(&dir, &["ls-files"]).map_err(after_create)?;
+        listed.lines().map(str::to_string).collect()
+    };
+    names.sort();
+
+    // The commit takes what is staged now, so what the checks write is never committed.
+    if !builtin {
+        check_generated(home, &dir, &stack, &d).map_err(after_create)?;
+    }
+
+    crate::mestari::progress("init: creating the work labels");
+    let labels_created = create_labels(&ok, &labels).map_err(after_create)?;
+    crate::mestari::progress(&format!(
+        "init: pushing the first commit to {default_branch}"
+    ));
+    commit_and_push(&dir, &default_branch).map_err(after_create)?;
 
     Ok(NewReport {
         repo,
