@@ -170,15 +170,24 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 
 ## Escalate, don't wait
 
+Paja is a software factory: agents decide every technical question, and the person is asked only what is theirs, the
+product's intent. A test, a check, CI configuration, a guard file, a merge conflict or a failing build is never on its
+own a reason to stop and wait for the person. The person is asked only for a product or domain choice the issue, the
+code and the rules leave open, a change to the issue's intent or scope, secrets or credentials, actions outside the
+repository, a question that asks for the person's preference, and, at the merge, a change to the safety boundary (an
+agent never widens its own limits). Everything else is settled by the arbiter, with a second arbiter where the answer
+may change a test or a check.
+
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
 answers), it first starts one fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
 changes no file and writes nothing to GitHub. Its prompt holds the issue, the escalation, what led to it (the reviewers'
 verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns a `RulingVerdict`.
 
-- **`RulingVerdict::Answer`** is for a reviewer split whose blocker the diff and the issue settle, a scope or wording
-  call the repository's rules already decide (`Part of` versus `Closes` for a bundle issue), a builder question the
-  issue, the code or `CLAUDE.md` answers, or one more round after a failure that can be retried. Mestari records the
+- **`RulingVerdict::Answer`** is for every technical question an agent can settle from the issue, the diff, the code
+  and the repository's rules: a reviewer split, a scope or wording call the rules decide (`Part of` versus `Closes` for
+  a bundle issue), a builder question, one more round after a failure that can be retried, how to fix a failing test
+  or check, or whether a test, a check or CI configuration should change. Mestari records the
   text as the item's answer, marked `by: arbiter`, queues the item again and comments once on the issue with what was
   decided and why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` and Paja Desk say
   `answered by arbiter`, and `paja work answer N "..."` overrides the answer until the item runs again; the later answer
@@ -191,36 +200,39 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
   the escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
   status changes; Paja Desk shows the four parts with the options as choices, the recommended one marked; a chosen
   option fills the answer, which Send answer and requeue sends, and the raw question is one click away.
-- **Always escalated, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` when the arbiter already
-  answered the same question on this item (word for word, ignoring surrounding white space: this stops a repeat of
-  Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its question gets a new
-  answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an item that
-  keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when the
-  change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or anything
-  under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so an added one
-  only makes more of the code need two reviewers; an answer that names the file still goes to the person, so this
-  settles escalations about the rest of such a change), or when the escalation or the answer may weaken a check. The
-  arbiter's own `weakens_a_check` flag is the main defence against that, and an answer stands only when it gives it as
-  `false`. Word and path rules back it up:
+- **A second arbiter, not the person, for tests and checks.** An answer that may change a test or a check is a
+  technical call, so agents make it, with a second look as a high-risk change gets a second reviewer: a second fresh
+  read-only `arbiter` session reads the escalation, the first answer, its reasons and why it gets a second look, and
+  its ruling stands. It keeps the first answer word for word when it is right, gives a better one of its own, or
+  escalates only when the question is the person's (below). A test changes only where the behaviour it pins changes as
+  the issue asks, or where it is wrong; never to let a change pass that breaks what the issue or the existing behaviour
+  needs. Mestari asks for the second look, in code, when any of these holds; each errs toward one more session, never
+  toward the person:
+  - the change touches `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`,
+    `.paja/commands`, `.paja/protected`, the deny-list hook or anything under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so
+    an added one only makes more of the code need two reviewers);
+  - the arbiter didn't give its own `weakens_a_check` flag as `false`;
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
-    summaries or the answer. In the answer any mention counts, even a denial, and the prompt says so. The question
-    and the summaries are written by reviewers, who are asked whether a change weakens a check, so one kind of
-    sentence is left out of them first: a closing sentence (the last of the text, or of one reviewer's part) that
-    says word for word, with only letters, apostrophes and a final `.` or `!`, that the change weakens no check ("It
-    doesn't weaken any check."). Anything more ("apart from the flaky case" on the next line or in the next sentence,
-    "don't skip the test", a question) still counts;
+    summaries or the answer. In the answer any mention counts, even a denial. The question and the summaries are
+    written by reviewers, so a closing sentence that says word for word, with only letters, apostrophes and a final
+    `.` or `!`, that the change weakens no check ("It doesn't weaken any check.") is left out of them first; anything
+    more still counts;
   - a guard file or rule named in the question itself (Paja's framing, or the builder's or a reviewer's escalation
-    question) or in the answer, but not in the reviewers' summaries or in what a question quotes (the summaries in a
-    split, the last round's feedback after five rounds), which name them only to say what a change is about or where
-    a test failed;
+    question) or in the answer, but not in the reviewers' summaries or in what a question quotes;
   - in the answer alone, markers of a changed test or a skipped check (`#[ignore`, `--skip`, `.skip(`, an expected
     value, a snapshot, the CI config), any test file or test code, and a `.paja/checks` command with arguments in an
-    answer that also has a word for not running something (skip, drop, stop and the like, anywhere in it).
+    answer that also has a word for not running something.
 
-  So an answer that only adds a test ("add a case in tests/smoke.rs") escalates too; that errs toward asking the
-  person. The person then gets the raw question and the reason. The prompt also tells the arbiter to escalate anything
-  that changes the issue's intent or scope, secrets, actions outside the repository and any question that asks for
-  the person's preference.
+  Who may land a change to the files that set what an agent may do is not the arbiters' question: that is the safety
+  boundary's, which holds such a change for the person at its merge whatever the arbiters answered.
+- **Always to the person, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` only when the arbiter
+  already answered the same question on this item (word for word, ignoring surrounding white space: this stops a
+  repeat of Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its question gets a
+  new answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an item
+  that keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when the
+  answer is empty, or when a second arbiter was needed and couldn't run or gave no usable verdict. These are loop
+  breakers and failures, not judgements about what the answer says. The person then gets the raw question and the
+  reason.
 - An arbiter that can't run or gives no usable verdict leaves the escalation as it was, and Mestari writes the brief
   from what it knows: the issue's title and first paragraph, what led to the question, and the question, with no
   options. Four landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
@@ -231,8 +243,15 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
   reset. An error Mestari can't fix fails the run rather than escalating.
 
 Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict`), `answer` or `question`, `model`,
-`overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, which `paja usage` counts as its own
-role).
+`overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, two when a second arbiter read the
+answer, which `paja usage` counts as its own role). With a second arbiter, `verdict`, `answer` and `question` are the
+second one's, and the arbiter's account in the run record holds both, the second under `## Second arbiter`. With
+`sessions = full`, the second arbiter's transcript is `records/N/R-arbiter-2.md` (its header says `- Reviewer: 2`: the seat reuses the reviewer fields). A run stopped
+(Ctrl-C) during the second arbiter still records `run.arbitrated` with the first one's step before it stops; that
+event shows `verdict: escalate` with the raw question and `overruled` "the second arbiter was stopped", though nobody
+was asked. The prompts say
+that the repository's own rules on tests hold over theirs: where CLAUDE.md keeps a failing test out of the change that
+fixes it, the answer fixes the code, not the test.
 
 The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the
 MCP tool `work_discuss`, or the talk box in Paja Desk's needs-you view. Each message is one fresh read-only session on
@@ -248,12 +267,17 @@ it joins no talk.
 
 ## When a person is asked
 
-A person hears about a chunk only through Posti, after the arbiter has had its look, and only when:
+A person hears about a chunk only through Posti, after the arbiters have had their look, and only when:
 
-- reviewer agents disagree, or a check can't reach a verdict, and the arbiter can't settle it;
-- a fix loop hits its cap of three rounds and a rethink didn't help;
-- a change would weaken a check (loosen a rule, drop a scenario, lower the eval pass rate). That is a question about
-  intent, not code, so it is asked as one, with options and a recommendation.
+- the question is theirs: a product or domain choice the issue leaves open, a change to the issue's intent or scope,
+  secrets or credentials, actions outside the repository, or their own preference;
+- an approved change touches the safety boundary, which waits for them at its merge;
+- the arbiter has already answered the item three times, or this very question once, so the item is looping;
+- something only a person can change stops the landing (a repository setting, a merge GitHub refuses), or an agent
+  that had to judge couldn't run.
+
+Weakening a check (loosening a rule, dropping a scenario, editing a failing test) is not on that list: it is a
+technical call the arbiters make, with a second arbiter's look, and the reviewers judge the change that follows.
 
 ## Rollout
 

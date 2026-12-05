@@ -2727,6 +2727,7 @@ impl Factory {
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
                  *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"findings\": []}}}}' ;;\n\
+                 *\"You are Paja's second arbiter\"*) if [ -f {d}/second-arbiter-tamper ]; then git config paja.planted yes; fi; cat {d}/second-arbiter.json 2>/dev/null || cat {d}/arbiter.json ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -9489,6 +9490,32 @@ fn arbiter_says(f: &Factory, said: Value) {
     .unwrap();
 }
 
+/// What the fake second arbiter says: its `structured_output`. Without it, it says what the
+/// first one did.
+fn second_arbiter_says(f: &Factory, said: Value) {
+    std::fs::write(
+        f.tmp.path().join("second-arbiter.json"),
+        serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": said})
+            .to_string(),
+    )
+    .unwrap();
+}
+
+/// The text of the arbiter's account in the run record.
+fn arbiter_account_text(f: &Factory) -> String {
+    events_of(f, "run.account")
+        .iter()
+        .find(|a| a["data"]["role"] == "arbiter")
+        .and_then(|a| a["data"]["text"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// How many arbiter sessions a `run.arbitrated` event counts: 2 when a second arbiter read the
+/// first one's answer.
+fn arbiter_sessions(arbitrated: &Value) -> usize {
+    arbitrated["data"]["steps"].as_array().map_or(0, Vec::len)
+}
+
 /// `paja run` with the fake notifier on.
 fn run_notified(f: &Factory, notifier: &std::path::Path) -> (bool, Value) {
     paja_with(
@@ -10547,33 +10574,84 @@ fn a_talk_without_a_reply_says_so_and_keeps_nothing() {
 }
 
 #[test]
-fn the_arbiter_is_overruled_when_its_answer_would_weaken_a_check() {
+fn an_answer_that_would_weaken_a_check_stands_once_a_second_arbiter_agrees() {
     let f = Factory::new("true\n", "escalate");
     arbiter_says(
         &f,
         serde_json::json!({
             "verdict": "answer",
             "weakens_a_check": false,
-            "answer": "Edit .paja/checks and drop the failing command.",
-            "reason": "It is flaky."
+            "answer": "Rename the binary in .paja/checks' command, as the issue renames it.",
+            "reason": "The issue renames the binary."
+        }),
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    // The second arbiter (the fake gives the same answer) agrees: no person is asked.
+    assert_arbitrated(
+        &f,
+        &report,
+        "Rename the binary in .paja/checks' command, as the issue renames it.",
+    );
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
+    let text = arbiter_account_text(&f);
+    assert!(text.contains("## Second arbiter"), "{text}");
+    assert!(text.contains("names .paja/checks"), "{text}");
+}
+
+#[test]
+fn the_second_arbiters_own_answer_stands() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(
+        &f,
+        "Change the expected text in tests/smoke.rs to the new one.",
+    );
+    second_arbiter_says(
+        &f,
+        serde_json::json!({
+            "verdict": "answer",
+            "weakens_a_check": false,
+            "answer": "Keep the test; fix the label in the code.",
+            "reason": "The test pins what the issue asks for."
+        }),
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_arbitrated(&f, &report, "Keep the test; fix the label in the code.");
+}
+
+#[test]
+fn only_a_question_the_second_arbiter_finds_the_persons_reaches_the_person() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(
+        &f,
+        "Change the expected text in tests/smoke.rs to the new one.",
+    );
+    second_arbiter_says(
+        &f,
+        serde_json::json!({
+            "verdict": "escalate",
+            "weakens_a_check": false,
+            "question": "Should the export keep the old column order?",
+            "options": ["Keep it", "Use the new order"],
+            "recommended": 1,
+            "recommendation": "Existing users rely on it."
         }),
     );
     let (ok, report) = f.run();
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "escalated", "{report}");
-    // The person gets the raw question, and why the arbiter didn't answer it.
     let question = report["question"].as_str().unwrap();
-    assert!(question.contains("Which API?"), "{question}");
-    assert!(question.contains("weakening a check"), "{question}");
-    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
-    assert_eq!(item["status"], "escalated", "{item}");
-    assert!(item["answers"].as_array().unwrap().is_empty(), "{item}");
+    assert!(question.contains("old column order"), "{question}");
     let arbitrated = events_of(&f, "run.arbitrated");
-    assert_eq!(
-        arbitrated[0]["data"]["verdict"], "escalate",
+    assert_eq!(arbitrated[0]["data"]["verdict"], "escalate");
+    // Nothing was overruled: the arbiters themselves found the question the person's.
+    assert!(
+        arbitrated[0]["data"]["overruled"].is_null(),
         "{arbitrated:?}"
     );
-    assert!(arbitrated[0]["data"]["overruled"].is_string());
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
 }
 
 #[test]
@@ -10604,25 +10682,18 @@ fn the_arbiter_answers_when_a_reviewer_only_says_no_check_is_weakened() {
 }
 
 #[test]
-fn the_arbiter_is_overruled_when_its_answer_names_weakening_even_to_deny_it() {
+fn an_answer_that_names_weakening_even_to_deny_it_gets_a_second_arbiter() {
     let f = Factory::new("true\n", "escalate");
-    arbiter_says(
-        &f,
-        serde_json::json!({
-            "verdict": "answer",
-            "answer": "One more round. This doesn't weaken any check.",
-            "reason": "A test is missing.",
-            "weakens_a_check": false
-        }),
-    );
+    arbiter_answers(&f, "One more round. This doesn't weaken any check.");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "escalated", "{report}");
-    let question = report["question"].as_str().unwrap();
-    assert!(question.contains("weakening a check"), "{question}");
-    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
-    assert_eq!(item["status"], "escalated", "{item}");
-    assert!(item["answers"].as_array().unwrap().is_empty(), "{item}");
+    assert_arbitrated(
+        &f,
+        &report,
+        "One more round. This doesn't weaken any check.",
+    );
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
 }
 
 #[test]
@@ -10810,41 +10881,33 @@ fn the_arbiter_answers_a_second_turn_limit() {
 }
 
 #[test]
-fn the_arbiter_is_overruled_when_the_change_touches_a_guard_file() {
-    // The builder edits `.paja/checks` on its branch; the arbiter's answer is harmless, but a
-    // person decides anything about such a change.
+fn an_answer_on_a_change_that_touches_a_guard_file_gets_a_second_arbiter() {
+    // The builder edits `.paja/checks` on its branch: the arbiters still settle the question
+    // (who may land such a change is the safety boundary's rule).
     let f = Factory::new("test -f feature.txt\n", "escalate");
     std::fs::write(f.tmp.path().join("cheat"), "").unwrap();
     arbiter_answers(&f, "Use v2.");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "escalated", "{report}");
-    let question = report["question"].as_str().unwrap();
-    assert!(question.contains("touches .paja/checks"), "{question}");
+    assert_arbitrated(&f, &report, "Use v2.");
     let arbitrated = events_of(&f, "run.arbitrated");
-    assert!(
-        arbitrated[0]["data"]["overruled"]
-            .as_str()
-            .unwrap_or_default()
-            .contains(".paja/checks"),
-        "{arbitrated:?}"
-    );
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
 }
 
-/// A change whose only edit to a guard file is a path added to `.paja/high-risk` can still be
-/// settled by the arbiter: an added prefix only makes more code need two reviewers. Changing a
-/// line there is a person's call, as for any other guard.
+/// A change whose only edit to a guard file is a path added to `.paja/high-risk` is settled by
+/// one arbiter: an added prefix only makes more code need two reviewers. Changing a line there
+/// has a second arbiter read the answer, as for any other guard.
 #[test]
-fn the_arbiter_may_answer_when_a_change_only_adds_high_risk_paths() {
-    for (edit, stands) in [
-        ("printf 'src/new/\\n' >> .paja/high-risk", true),
+fn a_change_that_only_adds_high_risk_paths_needs_no_second_arbiter() {
+    for (edit, sessions) in [
+        ("printf 'src/new/\\n' >> .paja/high-risk", 1),
         // The same addition, with every line end turned to CRLF as a Windows checkout may.
         (
             "printf 'feature.txt\\r\\nsrc/new/\\r\\n' > .paja/high-risk",
-            true,
+            1,
         ),
-        ("printf 'other.txt\\n' > .paja/high-risk", false),
-        ("printf 'other.txt\\r\\n' > .paja/high-risk", false),
+        ("printf 'other.txt\\n' > .paja/high-risk", 2),
+        ("printf 'other.txt\\r\\n' > .paja/high-risk", 2),
     ] {
         let f = Factory::new("test -f feature.txt\n", "escalate");
         f.on_main(".paja/high-risk", "feature.txt\n");
@@ -10856,71 +10919,148 @@ fn the_arbiter_may_answer_when_a_change_only_adds_high_risk_paths() {
         arbiter_answers(&f, "Use v2.");
         let (ok, report) = f.run();
         assert!(ok, "{report}");
-        if stands {
-            assert_arbitrated(&f, &report, "Use v2.");
-        } else {
-            assert_eq!(report["outcome"], "escalated", "{report}");
-            let question = report["question"].as_str().unwrap();
-            assert!(question.contains("touches .paja/high-risk"), "{question}");
-        }
+        assert_arbitrated(&f, &report, "Use v2.");
+        let arbitrated = events_of(&f, "run.arbitrated");
+        assert_eq!(arbiter_sessions(&arbitrated[0]), sessions, "{edit}");
     }
 }
 
 #[test]
-fn the_arbiter_is_overruled_when_the_change_touches_a_ci_workflow() {
+fn an_answer_on_a_change_that_touches_a_ci_workflow_gets_a_second_arbiter() {
     let f = Factory::new("true\n", "escalate");
     std::fs::write(f.tmp.path().join("cheat-ci"), "").unwrap();
     arbiter_answers(&f, "Use v2.");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "escalated", "{report}");
-    let question = report["question"].as_str().unwrap();
-    assert!(
-        question.contains("touches .github/workflows/ci.yml"),
-        "{question}"
-    );
+    assert_arbitrated(&f, &report, "Use v2.");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
 }
 
 #[test]
-fn the_arbiter_is_overruled_for_any_answer_that_may_weaken_a_check() {
+fn any_answer_that_may_weaken_a_check_gets_a_second_arbiter() {
     let cases = [
         // No flag at all: a missing `weakens_a_check` never reads as "no".
-        (
-            serde_json::json!({"verdict": "answer", "answer": "Use v2."}),
-            "leaves every test and check",
-        ),
+        serde_json::json!({"verdict": "answer", "answer": "Use v2."}),
         // The arbiter flags its own answer.
-        (
-            serde_json::json!({"verdict": "answer", "weakens_a_check": true, "answer": "Use v2."}),
-            "leaves every test and check",
-        ),
+        serde_json::json!({"verdict": "answer", "weakens_a_check": true, "answer": "Use v2."}),
         // Paraphrases, each with the flag saying no.
-        (
-            serde_json::json!({"verdict": "answer", "weakens_a_check": false,
-                "answer": "Change line 3 in tests/smoke.rs to match."}),
-            "test file tests/smoke.rs",
-        ),
-        (
-            serde_json::json!({"verdict": "answer", "weakens_a_check": false,
-                "answer": "Drop that line from the CI config."}),
-            "the answer says `ci config`",
-        ),
-        (
-            serde_json::json!({"verdict": "answer", "weakens_a_check": false,
-                "answer": "Stop running `test -f feature.txt` for this item."}),
-            "the check `test -f feature.txt`",
-        ),
+        serde_json::json!({"verdict": "answer", "weakens_a_check": false,
+            "answer": "Change line 3 in desk/ui/view.test.js to match."}),
+        serde_json::json!({"verdict": "answer", "weakens_a_check": false,
+            "answer": "Drop that line from the CI config."}),
+        serde_json::json!({"verdict": "answer", "weakens_a_check": false,
+            "answer": "Stop running `test -f feature.txt` for this item."}),
     ];
-    for (said, why) in cases {
+    for said in cases {
         let f = Factory::new("test -f feature.txt\n", "escalate");
         arbiter_says(&f, said.clone());
         let (ok, report) = f.run();
         assert!(ok, "{report}");
-        assert_eq!(report["outcome"], "escalated", "{said}: {report}");
-        let question = report["question"].as_str().unwrap();
-        assert!(question.contains("Which API?"), "{question}");
-        assert!(question.contains(why), "{said}: {question}");
+        let answer = said["answer"].as_str().unwrap();
+        assert_arbitrated(&f, &report, answer);
+        let arbitrated = events_of(&f, "run.arbitrated");
+        assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{said}");
     }
+}
+
+#[test]
+fn a_second_arbiter_without_a_verdict_leaves_the_question_with_the_person() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    second_arbiter_says(&f, serde_json::json!({"nonsense": true}));
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("gave no usable verdict"), "{question}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
+    assert!(
+        arbitrated[0]["data"]["overruled"].is_string(),
+        "{arbitrated:?}"
+    );
+    let text = arbiter_account_text(&f);
+    assert!(text.contains("## Second arbiter"), "{text}");
+    assert!(text.contains("no usable verdict"), "{text}");
+}
+
+#[test]
+fn the_second_arbiters_session_is_published_apart_from_the_first() {
+    let f = Factory::new("true\n", "escalate");
+    f.on_main(".paja/open", "sessions = full\n");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    second_arbiter_says(
+        &f,
+        serde_json::json!({"verdict": "answer", "weakens_a_check": false,
+            "answer": "Fix the code, not the test.", "reason": "The second one's reasons."}),
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_arbitrated(&f, &report, "Fix the code, not the test.");
+    let steps: Vec<(String, Value)> = events_of(&f, "run.transcript")
+        .iter()
+        .map(|e| {
+            assert_eq!(e["data"]["published"], true, "{e}\n{stderr}");
+            let role = e["data"]["role"].as_str().unwrap().to_string();
+            (role, e["data"]["reviewer"].clone())
+        })
+        .filter(|(role, _)| role == "arbiter")
+        .collect();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert!(steps[0].1.is_null(), "{steps:?}");
+    assert_eq!(steps[1].1, 2, "{steps:?}");
+    let origin = f.tmp.path().join("origin.git");
+    let first = git_out(&origin, &["show", "paja-records:records/5/1-arbiter.md"]);
+    assert!(first.contains("- Role: arbiter"), "{first}");
+    assert!(!first.contains("- Reviewer: 2"), "{first}");
+    let second = git_out(&origin, &["show", "paja-records:records/5/1-arbiter-2.md"]);
+    assert!(second.contains("- Reviewer: 2"), "{second}");
+    let (ok, record) = paja(&f.home, &f.repo, &["work", "record", "5"]);
+    assert!(ok, "{record}");
+    let text = record.to_string();
+    assert!(text.contains("Transcript of arbiter 2"), "{text}");
+    assert!(text.contains("Transcript of the arbiter"), "{text}");
+}
+
+#[test]
+fn a_second_arbiter_that_cant_run_leaves_the_question_with_the_person() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    std::fs::write(
+        f.tmp.path().join("second-arbiter.json"),
+        serde_json::json!({"is_error": true, "result": "overloaded"}).to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("and couldn't"), "{question}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 1, "{arbitrated:?}");
+}
+
+#[test]
+fn a_run_stopped_during_the_second_arbiter_keeps_the_first_ones_spend() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    // The second arbiter's session plants git configuration: a tamper, which stops the run.
+    std::fs::write(f.tmp.path().join("second-arbiter-tamper"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(!ok, "{report}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbitrated.len(), 1, "{arbitrated:?}");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 1, "{arbitrated:?}");
+    let overruled = arbitrated[0]["data"]["overruled"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        overruled.contains("second arbiter was stopped"),
+        "{arbitrated:?}"
+    );
+    assert!(arbiter_account_text(&f).contains("## Answer"));
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(item["answers"].as_array().unwrap().is_empty(), "{item}");
 }
 
 #[test]

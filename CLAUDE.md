@@ -56,8 +56,9 @@ the real repository, to the smoke tests.
   does next, from what its last phase found; no process, file or clock), `resume.rs` (where a stopped run goes on, and
   whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the
   schema of a reviewer's answer), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue,
-  `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the rules that
-  overrule it, and `paja work discuss`, the person's read-only talk with Mestari about an escalation), `land.rs`
+  `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the few rules that
+  overrule it, and `paja work discuss`, the person's read-only talk with Mestari about an escalation;
+  `arbiter/second.rs`, the second arbiter that reads an answer that may change a test or a check), `land.rs`
   (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that touches the safety boundary waits for
   the person at its merge; their approval, read from the log), `item_env.rs` (the environment an item's run works in),
   `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed follow-ups), `detect.rs` (the `init` agents'
@@ -205,8 +206,11 @@ and answers escalations; agents review and land code.
   Only the person answers it, never the arbiter: `approve` lands that very commit on the next run without building or
   reviewing it again, while the branch is still at it; any other answer sends it back to the builder.
 - **Escalate, don't wait.** If reviewers disagree, a check can't decide, or a change would weaken a check, the
-  question goes to Posti (until Posti exists: a comment on the issue or pull request) as an intent decision, with
-  options and a recommendation. Details: `docs/design/landing.md`.
+  arbiter decides it: every technical question (tests, checks, CI, guard files, merge troubles) is settled by agents,
+  with a second arbiter's look where an answer may change a test or a check. Only a question that is the person's
+  (product or domain intent the issue leaves open, scope, secrets, actions outside the repository, their preference)
+  goes to Posti (until Posti exists: a comment on the issue or pull request) as an intent decision, with options and
+  a recommendation. Details: `docs/design/landing.md`.
 - **Review converges.** At most five review rounds per change. Every finding in the change (bug, risk, missing test,
   design, nit) is fixed in that change: the reviewer's findings go back to the builder as the next round's feedback,
   and the change lands when a round leaves nothing to fix. No follow-up issue is filed. At round five an open blocker
