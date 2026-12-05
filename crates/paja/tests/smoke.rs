@@ -4105,7 +4105,7 @@ fn run_check_says_which_backend_agents_run_in_and_why() {
         allowed["detail"]
             .as_str()
             .unwrap()
-            .contains("runs nobody confirms start too"),
+            .contains("unattended runs start here too"),
         "{allowed}"
     );
     assert!(

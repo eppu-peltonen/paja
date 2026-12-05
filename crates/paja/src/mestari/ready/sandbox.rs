@@ -82,13 +82,13 @@ fn on_host(why: Why, said: &str, unattended: UnattendedHost) -> Check {
     match unattended {
         UnattendedHost::Allow => warning(
             SANDBOX,
-            format!("{said}; runs nobody confirms start too, as unattended-host is allow"),
+            format!("{said}; unattended runs start here too, as unattended-host is allow"),
             format!("{}{hint}", crate::sandbox::host_allowed_fix(why)),
         ),
         UnattendedHost::Refuse => warning(
             SANDBOX,
             format!(
-                "{said}; runs nobody confirms (--every, --workers, --yes, Paja Desk) will be \
+                "{said}; unattended runs (Paja Desk, --every, --workers, --yes) will be \
                  refused"
             ),
             format!("{}{hint}", crate::sandbox::unattended_host_fix(why)),

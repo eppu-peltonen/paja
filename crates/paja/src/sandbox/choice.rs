@@ -233,9 +233,9 @@ pub fn may_start(confirmed: bool, why: Why, setting: UnattendedHost) -> Result<(
     match (confirmed, why, setting) {
         (true, _, _) | (_, Why::Set | Why::Detected, _) | (_, _, UnattendedHost::Allow) => Ok(()),
         (false, _, UnattendedHost::Refuse) => Err(format!(
-            "this run asks nobody before it starts and has no sandbox for its agents, as {}, \
-             so its agents and the code they write would run as this user, with this user's \
-             files and sign-ins; {}",
+            "this run is unattended (it doesn't ask you before it starts) and has no sandbox, \
+             as {}, so its agents and the code they write would run directly on this \
+             computer, as you, with your files and sign-ins; {}",
             host_cause(why),
             unattended_host_fix(why)
         )),
@@ -263,8 +263,9 @@ pub fn unattended_host_fix(why: Why) -> String {
         _ => format!("install Docker Sandboxes (`{DEFAULT_PROGRAM}`) so runs are sandboxed"),
     };
     format!(
-        "{sandboxed}, or allow unattended runs on the host with `paja settings set \
-         unattended-host allow` (in Paja Desk: Settings)"
+        "{sandboxed}, or let unattended runs start without a sandbox with `paja settings set \
+         unattended-host allow` (in Paja Desk: Settings, \"Unattended runs without a \
+         sandbox\")"
     )
 }
 
