@@ -7,15 +7,19 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::mestari::vcs::git;
-use crate::mestari::{CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE};
+use crate::mestari::{BOUNDARY_FILE, CHECKS_FILE, HIGH_RISK_FILE, MODELS_FILE};
 
-/// Files whose change would weaken the checks that judge a change: Vasara's commands, the
-/// high-risk paths, the model and the programs each agent gets, and the deny-list hook. A path
+/// Files whose change would weaken the checks that judge a change: Vasara's commands and
+/// structure rules, the high-risk and safety-boundary paths, the model and the programs each
+/// agent gets, the files agents may never write, and the deny-list hook. A path
 /// that ends in `/` covers everything under it, such as the CI workflows a branch's own pull
 /// request runs.
-const GUARDS: [&str; 6] = [
+const GUARDS: [&str; 9] = [
     CHECKS_FILE,
+    crate::structure::STRUCTURE_FILE,
     HIGH_RISK_FILE,
+    BOUNDARY_FILE,
+    crate::hook::PROTECTED_FILE,
     MODELS_FILE,
     crate::hook::COMMANDS_FILE,
     "crates/paja/src/hook.rs",
@@ -82,9 +86,12 @@ fn entries(numstat: &str) -> impl Iterator<Item = (&str, &str)> {
 /// only to say what the change is about or where a test failed; touching them is caught from
 /// the diff. `.paja/models` is left out: Paja's own turn-limit question names it as the place to
 /// raise a limit, which weakens no check.
-const GUARD_NAMES: [&str; 6] = [
+const GUARD_NAMES: [&str; 9] = [
     ".paja/checks",
+    ".paja/structure",
     ".paja/high-risk",
+    ".paja/boundary",
+    ".paja/protected",
     ".paja/commands",
     "deny-list",
     "hook.rs",
@@ -106,6 +113,7 @@ mod tests {
         assert!(names_a_guard("Edit .PAJA/Checks to drop clippy").is_some());
         assert!(names_a_guard("Change the rule in crates/paja/src/hook.rs").is_some());
         assert!(names_a_guard("Edit .github/workflows/ci.yml").is_some());
+        assert!(names_a_guard("Raise the forbid count in .paja/structure").is_some());
         assert!(names_a_guard("Use `Part of` for a bundle issue").is_none());
     }
 
@@ -113,6 +121,9 @@ mod tests {
     fn a_guard_in_the_diff_is_the_file_or_anything_in_its_folder() {
         for path in [
             ".paja/checks",
+            ".paja/structure",
+            ".paja/boundary",
+            ".paja/protected",
             ".paja/models",
             ".paja/commands",
             "crates/paja/src/hook.rs",

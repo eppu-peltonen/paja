@@ -337,9 +337,9 @@ pub(super) fn own_brief(item: &WorkItem, question: &str, context: &str, round: u
 
 /// Run the arbiter on an escalation. Err only for what must stop the run (tampering, Ctrl-C);
 /// an agent that fails or gives no verdict is no reason to hold the person's question back.
-/// `seat` is `Some(2)` for the second arbiter (`second.rs`): it fills the step's `reviewer` and
-/// `reviewers`, so its `run.step` and its transcript (`records/N/R-arbiter-2.md`) are kept apart
-/// from the first one's.
+/// `seat` is `Some(2)` for the second arbiter (`second.rs`): it reuses the transcript's
+/// `reviewer` and `reviewers` fields, so its transcript is `records/N/R-arbiter-2.md` (headed
+/// `- Reviewer: 2`), kept apart from the first one's; its `run.step` is a plain arbiter step.
 fn consult(
     scene: &Scene,
     prompt: &str,
@@ -362,7 +362,7 @@ fn consult(
         },
         "required": ["verdict", "weakens_a_check"]
     });
-    record_step(scene, round, "arbiter", seat, seat)?;
+    record_step(scene, round, "arbiter", None, None)?;
     let (env, base, models) = (scene.env, scene.base, scene.models);
     let request = Request::new(env, base, models, "arbiter", prompt, Access::Read).schema(&schema);
     let out = scene.agent.run(&request).and_then(Answer::finished);
@@ -493,9 +493,18 @@ pub(super) fn settle(
         context,
         round,
     };
-    let judged = second::judge(scene, &asked, ruling, said)?;
+    let mut judged = second::judge(scene, &asked, ruling, said)?;
     let mut base = base;
     base.steps.extend(judged.more.iter().cloned());
+    if let Some(err) = judged.stopped.take() {
+        // The first arbiter's spend is kept before the run stops.
+        event(Arbitrated {
+            question: Some(clip(question)),
+            overruled: Some(judged.refusal.clone()),
+            ..base
+        })?;
+        return Err(err);
+    }
     let (ruling, refusal) = (&judged.ruling, judged.refusal.as_deref());
     let account = |asked: Option<&str>| {
         let text = judged.account(asked);

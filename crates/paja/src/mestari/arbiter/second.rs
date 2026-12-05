@@ -47,6 +47,9 @@ pub(super) struct Judged {
     pub more: Vec<StepUsage>,
     /// What a second arbiter said when it gave no usable verdict.
     unusable: Option<String>,
+    /// What stopped the second arbiter's session (Ctrl-C, tampering), which stops the run once
+    /// the first arbiter's spend is recorded.
+    pub stopped: Option<anyhow::Error>,
 }
 
 impl Judged {
@@ -87,6 +90,7 @@ pub(super) fn judge(scene: &Scene, asked: &Asked, ruling: Ruling, said: String) 
         first: None,
         more: Vec::new(),
         unusable: None,
+        stopped: None,
     };
     if !ruling.verdict.answers() {
         return Ok(alone(ruling, said, None));
@@ -99,7 +103,16 @@ pub(super) fn judge(scene: &Scene, asked: &Asked, ruling: Ruling, said: String) 
     };
     progress(&format!("a second arbiter reads the answer, because {why}"));
     let prompt = second_prompt(asked.case, &ruling, &why);
-    let Some((second, used, second_said)) = consult(scene, &prompt, asked.round, Some(2))? else {
+    let consulted = match consult(scene, &prompt, asked.round, Some(2)) {
+        Ok(consulted) => consulted,
+        Err(err) => {
+            return Ok(Judged {
+                stopped: Some(err),
+                ..alone(ruling, said, Some("the second arbiter was stopped".into()))
+            })
+        }
+    };
+    let Some((second, used, second_said)) = consulted else {
         let why = format!("a second arbiter had to read the answer, because {why}, and couldn't");
         return Ok(alone(ruling, said, Some(why)));
     };
@@ -122,6 +135,7 @@ pub(super) fn judge(scene: &Scene, asked: &Asked, ruling: Ruling, said: String) 
         first: Some(First { ruling, said, why }),
         more: vec![used],
         unusable: None,
+        stopped: None,
     })
 }
 

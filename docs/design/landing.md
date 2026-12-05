@@ -208,8 +208,8 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
   the issue asks, or where it is wrong; never to let a change pass that breaks what the issue or the existing behaviour
   needs. Mestari asks for the second look, in code, when any of these holds; each errs toward one more session, never
   toward the person:
-  - the change touches `.paja/checks`, `.paja/high-risk`, `.paja/models`, `.paja/commands`, the deny-list hook or
-    anything under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so
+  - the change touches `.paja/checks`, `.paja/structure`, `.paja/high-risk`, `.paja/boundary`, `.paja/models`,
+    `.paja/commands`, `.paja/protected`, the deny-list hook or anything under `.github/workflows/` (except lines only added to `.paja/high-risk`: its lines are path prefixes, so
     an added one only makes more of the code need two reviewers);
   - the arbiter didn't give its own `weakens_a_check` flag as `false`;
   - weakening phrases (relax the test, skip the check, drop the assert and the like) in the question, the reviewers'
@@ -246,7 +246,8 @@ Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict
 `overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, two when a second arbiter read the
 answer, which `paja usage` counts as its own role). With a second arbiter, `verdict`, `answer` and `question` are the
 second one's, and the arbiter's account in the run record holds both, the second under `## Second arbiter`. With
-`sessions = full`, the second arbiter's transcript is `records/N/R-arbiter-2.md` (`- Arbiter: 2`). The prompts say
+`sessions = full`, the second arbiter's transcript is `records/N/R-arbiter-2.md` (its header says `- Reviewer: 2`: the seat reuses the reviewer fields). A run stopped
+(Ctrl-C) during the second arbiter still records `run.arbitrated` with the first one's step before it stops. The prompts say
 that the repository's own rules on tests hold over theirs: where CLAUDE.md keeps a failing test out of the change that
 fixes it, the answer fixes the code, not the test.
 

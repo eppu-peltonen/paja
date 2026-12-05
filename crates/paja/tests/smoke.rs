@@ -10581,8 +10581,8 @@ fn an_answer_that_would_weaken_a_check_stands_once_a_second_arbiter_agrees() {
         serde_json::json!({
             "verdict": "answer",
             "weakens_a_check": false,
-            "answer": "Edit .paja/checks and drop the failing command.",
-            "reason": "It is flaky."
+            "answer": "Rename the binary in .paja/checks' command, as the issue renames it.",
+            "reason": "The issue renames the binary."
         }),
     );
     let (ok, report) = f.run();
@@ -10591,7 +10591,7 @@ fn an_answer_that_would_weaken_a_check_stands_once_a_second_arbiter_agrees() {
     assert_arbitrated(
         &f,
         &report,
-        "Edit .paja/checks and drop the failing command.",
+        "Rename the binary in .paja/checks' command, as the issue renames it.",
     );
     let arbitrated = events_of(&f, "run.arbitrated");
     assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
@@ -11012,9 +11012,9 @@ fn the_second_arbiters_session_is_published_apart_from_the_first() {
     let origin = f.tmp.path().join("origin.git");
     let first = git_out(&origin, &["show", "paja-records:records/5/1-arbiter.md"]);
     assert!(first.contains("- Role: arbiter"), "{first}");
-    assert!(!first.contains("- Arbiter: 2"), "{first}");
+    assert!(!first.contains("- Reviewer: 2"), "{first}");
     let second = git_out(&origin, &["show", "paja-records:records/5/1-arbiter-2.md"]);
-    assert!(second.contains("- Arbiter: 2"), "{second}");
+    assert!(second.contains("- Reviewer: 2"), "{second}");
 }
 
 #[test]
