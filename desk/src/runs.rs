@@ -29,6 +29,25 @@ struct DeskRun {
     every: bool,
     workers: Option<u32>,
     started_ms: u64,
+    /// The stop Desk sent it, if any, so the window can say it is stopping after a reload.
+    stopping: Option<Stop>,
+}
+
+/// A stop Desk sent a run: after the step in flight, or now. `Now` outranks `AfterStep`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Stop {
+    AfterStep,
+    Now,
+}
+
+impl Stop {
+    /// Its name in [`Launcher::status`]'s `stopping`.
+    fn word(self) -> &'static str {
+        match self {
+            Stop::AfterStep => "after_step",
+            Stop::Now => "now",
+        }
+    }
 }
 
 /// The runs this Desk started, by repository (`owner/name`). Clones share them.
@@ -126,6 +145,7 @@ impl Launcher {
                 every,
                 workers,
                 started_ms: now_ms(),
+                stopping: None,
             },
         );
         drop(runs);
@@ -153,6 +173,10 @@ impl Launcher {
                 stdin.flush()?;
                 Ok(())
             });
+        if sent.is_ok() {
+            let stop = if now { Stop::Now } else { Stop::AfterStep };
+            run.stopping = run.stopping.max(Some(stop));
+        }
         if now {
             // `paja` ends its children itself; this only ends a `paja` that is stuck.
             let pid = run.child.id();
@@ -220,16 +244,23 @@ impl Launcher {
     }
 
     /// Where runs of `repo` stand, for the window: `{"repo", "desk", "every", "workers",
-    /// "started_ms", "terminal", "output"}`. `desk` says Desk's own run is going; `terminal` names an item a
-    /// run Desk didn't start is working on; `output` is the end of Desk's last run's output.
+    /// "started_ms", "stopping", "terminal", "output"}`. `desk` says Desk's own run is going;
+    /// `stopping` is the stop Desk sent it (`after_step` or `now`; null when none, or once it
+    /// ended); `terminal` names an item a run Desk didn't start is working on; `output` is the
+    /// end of Desk's last run's output.
     pub fn status(&self, home: &Home, repo: &str) -> Value {
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         let mine = runs
             .get_mut(repo)
             .map(|run| (alive(&mut run.child), run.every, run.started_ms));
         let workers = runs.get(repo).and_then(|run| run.workers);
-        drop(runs);
         let desk = mine.is_some_and(|(alive, _, _)| alive);
+        let stopping = runs
+            .get(repo)
+            .and_then(|run| run.stopping)
+            .filter(|_| desk)
+            .map(Stop::word);
+        drop(runs);
         let terminal = if desk {
             None
         } else {
@@ -241,6 +272,7 @@ impl Launcher {
             "every": mine.map(|(_, every, _)| every),
             "workers": workers,
             "started_ms": mine.map(|(_, _, started)| started),
+            "stopping": stopping,
             "terminal": terminal,
             "output": tail(&log_path(home, repo), OUTPUT_LINES),
         })
@@ -464,8 +496,18 @@ mod tests {
             .start(&home, "acme/lib", &checkout, false, None)
             .unwrap();
         wait_until_up(dir.path(), &launcher, "acme/lib");
+        let stopping = || launcher.status(&home, "acme/lib")["stopping"].clone();
+        assert_eq!(stopping(), Value::Null, "no stop asked yet");
+        launcher.stop("acme/lib", false).unwrap();
+        assert_eq!(stopping(), "after_step");
         launcher.stop("acme/lib", true).unwrap();
+        assert_eq!(
+            stopping(),
+            "now",
+            "Stop now outranks the stop after this step"
+        );
         wait_until("the stuck run ending", || !launcher.is_running("acme/lib"));
+        assert_eq!(stopping(), Value::Null, "a run that ended stops no more");
         wait_for_end_of_agent(dir.path());
     }
 

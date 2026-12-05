@@ -782,6 +782,34 @@ test("the header offers nothing it can't do", () => {
   assert.deepEqual(v.barButtons({ state: "stopped", checkout: true, desk: true }), { start: false, stop: true, stopNow: true }, "Desk's run of one item");
 });
 
+test("the header says stopping while a stop Desk sent is pending, and stopped once the run ended", () => {
+  assert.equal(v.barState("running", null, null), "running");
+  assert.equal(v.barState("running", { until_ms: 1 }, null), "paused");
+  assert.equal(v.barState("stopped", null, null), "stopped");
+  assert.equal(v.barState(null, null, null), "stopped", "no pool read yet");
+  assert.equal(v.barState("running", null, "after_step"), "stopping");
+  assert.equal(v.barState("running", { until_ms: 1 }, "now"), "stopping", "a stop outranks a pause");
+  assert.equal(v.barState("stopped", null, "after_step"), "stopping", "Desk's run of one item");
+  assert.deepEqual(v.status("stopping"), { key: "stopping", word: "stopping", icon: "◧", tone: "warning" });
+});
+
+test("a pending stop says what it does, in a notification and in the repository's run line", () => {
+  assert.equal(v.stopLine(null), "");
+  assert.match(v.stopLine("after_step"), /^Stopping after this step: each worker finishes the step it is in.*Stop now cuts the step short\.$/);
+  assert.match(v.stopLine("now"), /^Stopping now/);
+  const list = v.notifications({ paused: "Paused until x", stopping: v.stopLine("after_step") });
+  assert.deepEqual(list.map((n) => [n.key, n.kind, n.title, n.action]), [
+    ["paused", "info", "Paused", "check-usage"],
+    ["stopping", "info", "Stopping", null],
+  ]);
+  const runs = { desk: true, every: true, started_ms: 1 };
+  assert.equal(v.runLine(runs, "10:00"), "Paja Desk keeps running here, started 10:00.");
+  assert.equal(v.runLine({ ...runs, stopping: "after_step" }, "10:00"), "Paja Desk keeps running here, started 10:00, stopping after this step.");
+  assert.equal(v.runLine({ ...runs, every: false, stopping: "now" }, "10:00"), "Paja Desk runs one item here, started 10:00, stopping now.");
+  assert.equal(v.runLine({ desk: false, terminal: 4 }, ""), "A paja run started elsewhere is working on #4.");
+  assert.equal(v.runLine({}, ""), "Not running.");
+});
+
 test("Stop now's confirmation names what is lost, with the button's verb", () => {
   const ask = v.stopNowAsk("acme/app");
   assert.equal(ask.verb, "Stop now");

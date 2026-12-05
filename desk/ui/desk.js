@@ -484,9 +484,10 @@ let versionsText = "";
 let notificationsDrawn = null;
 
 // The inline notifications above the page, on every page: the core's error, the items that need
-// the person, a version warning and a usage pause, stacked, pushing the page down.
+// the person, a version warning, a usage pause and a pending stop, stacked, pushing the page down.
 function paintNotifications() {
   const status = data.status;
+  const stopping = ui.all ? null : repoEntry()?.runs?.stopping ?? null;
   const paused = status?.state === "running" && status?.paused ? status.paused : null;
   const needs = V.needsNotice(data.board, data.items, ui.repo);
   const list = V.notifications({
@@ -495,6 +496,7 @@ function paintNotifications() {
     needs,
     versions: versionsText,
     paused: V.pauseLine(paused, Date.now(), paused ? new Date(paused.until_ms).toLocaleString() : ""),
+    stopping: V.stopLine(stopping),
   });
   const drawn = JSON.stringify([list.map((n) => [n.key, n.kind, n.title, n.action]), needs?.number, needs?.repo]);
   if (drawn === notificationsDrawn) {
@@ -572,17 +574,17 @@ function renderRepoPick() {
 function renderBar() {
   const status = data.status;
   renderRepoPick();
-  const running = status?.state === "running";
-  // A usage window that is used up holds the pool back until it resets: said here and in a
-  // notification above the page, so a pool that starts nothing doesn't look stuck.
-  const paused = running && status?.paused ? status.paused : null;
-  byId("state-status").replaceChildren(statusEl(paused ? "paused" : running ? "running" : "stopped"));
-  byId("state-workers").textContent = V.workersUp(data.board);
-
   const entry = repoEntry();
   const runs = (entry && entry.runs) || {};
-  // A stop asked of a run that has ended is forgotten.
-  for (const r of data.repos) if (!r.runs?.desk) stopAsked.delete(r.repo);
+  // The stop Desk sent its run, which the launcher keeps until the run ends, so a reload still
+  // shows it: the header says stopping, a notification says what that does.
+  const stopping = ui.all ? null : runs.stopping ?? null;
+  // A usage window that is used up holds the pool back until it resets: said here and in a
+  // notification above the page, so a pool that starts nothing doesn't look stuck.
+  const paused = status?.state === "running" && status?.paused ? status.paused : null;
+  byId("state-status").replaceChildren(statusEl(V.barState(status?.state, paused, stopping)));
+  byId("state-workers").textContent = V.workersUp(data.board);
+
   // Stop is there for any run Desk started, a single item's included.
   const shown = V.barButtons({
     all: ui.all,
@@ -590,25 +592,19 @@ function renderBar() {
     checkout: !!(entry && entry.checkout),
     desk: !!runs.desk,
     terminal: runs.terminal ?? null,
-    stopping: stopAsked.has(ui.repo),
+    stopping: !!stopping,
   });
   byId("start").hidden = !shown.start;
   byId("stop").hidden = !shown.stop;
   byId("stop-now").hidden = !shown.stopNow;
 }
 
-// The repositories whose Desk run was asked to stop after this step: their Stop after this step
-// is not offered again, only Stop now, until the run ends.
-const stopAsked = new Set();
-
 // Ask Desk's run of `repo` to stop: after this step, or now once the person confirmed what that
 // loses. The reply, or undefined when nothing was sent.
 async function stopRun(button, repo, now, call = V.busy) {
   if (now && !(await askDanger(V.stopNowAsk(repo)))) return undefined;
-  const result = await call(button, "Stopping…", () =>
+  return call(button, "Stopping…", () =>
     invoke("run_stop", { repo, now }).catch((err) => ({ error: String(err) })));
-  if (result && !result.error && !now) stopAsked.add(repo);
-  return result;
 }
 
 byId("repo-pick").addEventListener("change", () => {
@@ -1711,12 +1707,7 @@ byId("file-send").addEventListener("click", async () => {
 // Repositories and the runs Desk starts in them.
 function runLine(repo) {
   const runs = repo.runs || {};
-  if (runs.desk) {
-    const kind = runs.every ? "keeps running" : "runs one item";
-    return `Paja Desk ${kind} here, started ${new Date(runs.started_ms).toLocaleTimeString()}.`;
-  }
-  if (runs.terminal) return `A paja run started elsewhere is working on #${runs.terminal}.`;
-  return "Not running.";
+  return V.runLine(runs, runs.desk ? new Date(runs.started_ms).toLocaleTimeString() : "");
 }
 
 const repoNotes = new Map();
@@ -1741,7 +1732,7 @@ function repoRow(repo) {
   const calling = (doing, call) => (button) => busyKeyed(button, doing, () => call().catch((err) => ({ error: String(err) })));
   const runs = repo.runs || {};
   if (runs.desk) {
-    if (!stopAsked.has(repo.repo)) act("Stop after this step", "ghost", (button) => stopRun(button, repo.repo, false, busyKeyed));
+    if (!runs.stopping) act("Stop after this step", "ghost", (button) => stopRun(button, repo.repo, false, busyKeyed));
     act("Stop now", "danger", (button) => stopRun(button, repo.repo, true, busyKeyed));
   } else if (!runs.terminal && repo.checkout) {
     act("Run one item", "ghost", calling("Starting…", () => invoke("run_start", { repo: repo.repo, every: false })));
