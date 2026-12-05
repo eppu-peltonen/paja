@@ -397,7 +397,7 @@ function talkLines(item) {
 const SETTING_LOOK = {
   "session-limit": { group: "Usage limits", label: "Session limit", unit: "% of the five-hour window", unset: "the repository's .paja/models, else" },
   "weekly-limit": { group: "Usage limits", label: "Weekly limit", unit: "% of the seven-day window", unset: "the repository's .paja/models, else" },
-  "check-every": { group: "Running", label: "Check for work every", unit: "minutes" },
+  "check-every": { group: "Pace", label: "Check for work every", unit: "minutes" },
   notifications: { group: "Notifications", label: "Desktop notifications", unit: "" },
   "push-url": { group: "Notifications", label: "Push URL", unit: "" },
   "unattended-host": { group: "Running", label: "Runs nobody confirms, without a sandbox", unit: "" },
@@ -448,6 +448,60 @@ function badNumbers(report, entered) {
       return !/^\d+$/.test(typed) || n < s.takes.min || n > s.takes.max;
     })
     .map((s) => s.key);
+}
+
+// The Settings page's fields under their headings: `[{ group, fields }]`, each group once, in
+// the order its first field comes, so a heading never repeats.
+function settingGroups(report) {
+  const groups = [];
+  for (const field of settingFields(report)) {
+    const group = groups.find((g) => g.group === field.group);
+    if (group) group.fields.push(field);
+    else groups.push({ group: field.group, fields: [field] });
+  }
+  return groups;
+}
+
+// The message under each Settings field whose entered text Paja can't take, by key: a number
+// out of its range or not a whole number. A field left out of `entered`, or fine, has none.
+function settingErrors(report, entered) {
+  const bad = badNumbers(report, entered);
+  const errors = {};
+  for (const field of settingFields(report)) {
+    if (bad.includes(field.key)) {
+      errors[field.key] = `Takes a whole number from ${field.min} to ${field.max}. Leave it empty for its default.`;
+    }
+  }
+  return errors;
+}
+
+// The message under each model row's effort that names an effort with no model, by role.
+function modelErrors(models, entered) {
+  const errors = {};
+  for (const role of effortsWithoutModel(models, entered)) {
+    errors[role] = "An effort needs a model: choose the model too, or set the effort back to default.";
+  }
+  return errors;
+}
+
+// The messages under New work's fields, by field (`repo`, `title`), for `step`: `review` needs a
+// repository and a title; `draft` (Write spec) a repository and some words, in the title or the
+// body. `form` is `{ repo, title, body }` as typed. Empty when the step can go on.
+function newWorkErrors(form, step) {
+  const errors = {};
+  if (!String(form?.repo ?? "").trim()) errors.repo = "Pick the repository to file the issue in.";
+  const title = String(form?.title ?? "").trim();
+  const body = String(form?.body ?? "").trim();
+  if (step === "review" && !title) errors.title = "Give the issue a title: one line that says what you want.";
+  if (step === "draft" && !title && !body) errors.title = "Say what you want, in the title or the body.";
+  return errors;
+}
+
+// The toast a repository added from Repositories leaves: `{ title, text }`, naming the folder and
+// how many items it brought.
+function addedNotice(path, result) {
+  const count = (result?.imported || []).length;
+  return { title: "Repository added", text: `${path}: ${count} new ${count === 1 ? "item" : "items"}` };
 }
 
 // What Save sends: `{ key, value }` for each field whose entered text differs from what is set,
@@ -734,7 +788,7 @@ function askedFor(body) {
   return words || null;
 }
 
-// The notice New work leaves once an issue is filed: "Filed <title>", linking to the issue's
+// The toast New work leaves once an issue is filed: "Filed <title>", linking to the issue's
 // url. The title is the form's, on one line and cut short; the url stands in when it is empty.
 function filedNotice(title, url) {
   const name = short(firstLine(title)) || url;
@@ -749,6 +803,16 @@ function recordText(shown) {
   if (shown && shown.error) return { text: `error: ${shown.error}`, kind: "error" };
   const text = String((shown && shown.published) ?? "").trimEnd();
   return text ? { text, kind: "record" } : { text: "No run record yet.", kind: "muted" };
+}
+
+// The tabs of an item's detail, in order, each `{ key, label }`: for an item that needs the
+// person, its question (the brief, the options and the answer field) and the talk with Mestari
+// first; then, for every item, its run and its run record.
+function detailTabs(item) {
+  const held = item?.status === "escalated"
+    ? [{ key: "question", label: "Question" }, { key: "talk", label: "Talk with Mestari" }]
+    : [];
+  return [...held, { key: "run", label: "Run" }, { key: "record", label: "Run record" }];
 }
 
 // The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
@@ -847,8 +911,8 @@ const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaTags, eventPart, outcomeState, activityLine, activityLines,
-  briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
-  askedFor, filedNotice, recordText, barButtons, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
+  briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
+  effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

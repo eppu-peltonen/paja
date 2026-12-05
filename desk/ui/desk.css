@@ -216,6 +216,10 @@ body.side-folded #content { grid-template-columns: minmax(0, 1fr) auto; }
 .notification-error { border-left-color: var(--cds-support-error); }
 .notification-warning { border-left-color: var(--cds-support-warning); }
 .notification-info { border-left-color: var(--cds-support-info); }
+.notification-success { border-left-color: var(--cds-support-success); }
+/* On a modal's layer-01 surface, a notification is one layer up. */
+.modal .notification { background: var(--cds-layer-02); }
+.inline-errors .notification-text { white-space: pre-wrap; overflow: auto; max-height: 4.5em; padding: var(--cds-spacing-03) 0; }
 .notification-title { flex: none; font-weight: var(--cds-font-weight-semibold); }
 .notification-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The core's error is read whole: it wraps, up to about three lines, then scrolls. */
@@ -283,20 +287,103 @@ button.ghost:disabled, button.ghost:disabled:hover, button.ghost:disabled:active
 /* An icon-only button: square, its name in aria-label and its title. */
 button.icon { justify-content: center; min-width: var(--cds-size-small); padding: 0; }
 [hidden] { display: none !important; }
-label { display: block; margin: var(--cds-spacing-03) 0; }
+/* Form field (docs/design/desk.md, Form field): Carbon's field anatomy. The label above, the
+   control at the medium size with its strong bottom edge, helper text under it, and in place of
+   the helper an error message, with its icon, while the value is refused. */
+label { display: block; }
 input, textarea, select {
   display: block;
   width: 100%;
-  margin-top: var(--cds-spacing-02);
-  font: inherit;
-  padding: var(--cds-spacing-02) var(--cds-spacing-03);
-  border: 1px solid var(--cds-border-subtle-01);
-  border-radius: 3px;
+  min-height: var(--cds-size-medium);
+  margin: 0;
+  padding: 0 var(--cds-spacing-05);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  letter-spacing: var(--cds-body-compact-01-letter-spacing);
+  border: none;
+  border-bottom: 1px solid var(--cds-border-strong-01);
+  border-radius: 0;
   background: var(--cds-field-01);
   color: var(--cds-text-primary);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
 }
+textarea { padding: var(--cds-spacing-04) var(--cds-spacing-05); resize: vertical; }
+input:hover, textarea:hover, select:hover { background: var(--cds-field-hover-01); }
+input:focus, textarea:focus, select:focus { outline-color: var(--cds-focus); }
 input::placeholder, textarea::placeholder { color: var(--cds-text-placeholder); }
-textarea { resize: vertical; }
+input:disabled, textarea:disabled, select:disabled {
+  background: var(--cds-field-01);
+  border-bottom-color: transparent;
+  color: var(--cds-text-disabled);
+  cursor: not-allowed;
+}
+[aria-invalid="true"], [aria-invalid="true"]:focus { outline-color: var(--cds-support-error); }
+input[type="radio"] {
+  display: inline-block;
+  width: auto;
+  min-height: 0;
+  flex: none;
+  padding: 0;
+  accent-color: var(--cds-interactive);
+}
+input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-offset: 2px; }
+.modal input, .modal textarea, .modal select { background: var(--cds-field-02); }
+.field { margin: 0 0 var(--cds-spacing-05); min-width: 0; }
+.field-label {
+  display: block;
+  margin: 0 0 var(--cds-spacing-03);
+  padding: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  letter-spacing: var(--cds-label-01-letter-spacing);
+}
+.field-helper {
+  margin: var(--cds-spacing-02) 0 0;
+  color: var(--cds-text-helper);
+  font-size: var(--cds-helper-text-01-font-size);
+  line-height: var(--cds-helper-text-01-line-height);
+  letter-spacing: var(--cds-helper-text-01-letter-spacing);
+  white-space: normal;
+}
+.field.invalid .field-helper { display: none; }
+.field-error {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  margin: 0;
+  color: var(--cds-text-error);
+  font-size: var(--cds-helper-text-01-font-size);
+  line-height: var(--cds-helper-text-01-line-height);
+  letter-spacing: var(--cds-helper-text-01-letter-spacing);
+  white-space: normal;
+}
+.field-error:not(:empty) { margin-top: var(--cds-spacing-02); }
+.field-error-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: var(--cds-support-error);
+  color: var(--cds-text-inverse);
+  font-weight: var(--cds-font-weight-semibold);
+}
+/* A section of a form under its heading. */
+.form-heading {
+  margin: var(--cds-spacing-06) 0 var(--cds-spacing-04);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  line-height: var(--cds-heading-compact-01-line-height);
+  font-weight: var(--cds-heading-compact-01-font-weight);
+  letter-spacing: var(--cds-heading-compact-01-letter-spacing);
+}
+/* Where an inline error notification of a modal or page form goes. */
+.inline-errors:not(:empty) { margin: 0 0 var(--cds-spacing-05); }
 .actions { display: flex; gap: var(--cds-spacing-03); align-items: center; margin-top: var(--cds-spacing-03); }
 /* A dialog's own row of actions sits at its bottom, on the right: Cancel first, the primary or
    danger button last. */
@@ -435,8 +522,6 @@ textarea { resize: vertical; }
 }
 .feed .when { color: var(--cds-text-helper); }
 
-/* Notices stay over the corner of the screen until dismissed. */
-#notices { position: fixed; left: var(--cds-spacing-04); bottom: var(--cds-spacing-04); z-index: 20; max-width: 50vw; }
 /* Region: a titled part of the page or side panel, with no frame: its title, then a body that
    scrolls inside itself. */
 .region { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -573,18 +658,22 @@ textarea { resize: vertical; }
 .tag.tag-c15 { --tag: var(--item-tag-15); }
 .tag:hover { text-decoration: none; filter: brightness(1.15); }
 
-/* Next and the panel */
-.tab {
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  color: var(--cds-text-secondary);
-  padding: 0 var(--cds-spacing-01);
-  display: inline-flex;
-  gap: var(--cds-spacing-03);
-  align-items: baseline;
+/* Tabs: Carbon's line tabs. Neutral text in a row over a rule; the open tab's text is primary,
+   with the interactive colour's 2px edge under it. */
+.tabs {
+  flex: none;
+  display: flex;
+  margin: 0 var(--cds-spacing-05);
+  border-bottom: 1px solid var(--cds-border-subtle-01);
+  overflow-x: auto;
 }
-.tab.active { color: var(--cds-text-primary); text-decoration: underline; text-underline-offset: 3px; }
+.tabs .tab { min-height: var(--cds-size-medium); color: var(--cds-text-secondary); }
+.tabs .tab:hover { color: var(--cds-text-primary); }
+.tabs .tab.active {
+  color: var(--cds-text-primary);
+  font-weight: var(--cds-font-weight-semibold);
+  box-shadow: inset 0 -2px 0 var(--cds-border-interactive);
+}
 .badge {
   background: var(--cds-support-warning);
   color: var(--cds-text-inverse);
@@ -610,13 +699,24 @@ textarea { resize: vertical; }
 .region-body .sub { color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); overflow-wrap: anywhere; }
 .region-body summary { cursor: pointer; color: var(--cds-text-helper); padding: var(--cds-spacing-03) 0; }
 .region-body .question { white-space: pre-wrap; margin: var(--cds-spacing-03) 0; }
-#notices { max-height: 30%; overflow: auto; }
-#notices li { display: flex; gap: var(--cds-spacing-03); padding: var(--cds-spacing-02) var(--cds-spacing-03); background: var(--cds-layer-01); color: var(--cds-text-error); }
-#notices li span { flex: 1; white-space: pre-wrap; }
-.answer textarea { margin-top: var(--cds-spacing-03); }
-.region-body .options li.option { padding: var(--cds-spacing-03) 0; }
-.region-body .options .recommended { display: block; color: var(--cds-support-info); font-size: var(--cds-label-01-font-size); margin-top: var(--cds-spacing-01); }
-.region-body .options li.recommended-row { border-left: 2px solid var(--cds-support-info); padding-left: var(--cds-spacing-03); }
+/* An escalation's options: a radio group, each option a row, the recommended one marked with the
+   word and an info edge. */
+.options { min-width: 0; margin: var(--cds-spacing-05) 0; padding: 0; border: none; }
+.options .option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) 0;
+  border-bottom: 1px solid var(--cds-border-subtle-00);
+}
+.options label { display: flex; flex-direction: column; gap: var(--cds-spacing-01); cursor: pointer; white-space: pre-wrap; }
+.options .recommended {
+  color: var(--cds-support-info);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  font-weight: var(--cds-font-weight-semibold);
+}
+.options .recommended-row { border-left: 2px solid var(--cds-support-info); padding-left: var(--cds-spacing-03); }
 .run p { margin: var(--cds-spacing-02) 0; }
 .run .round { margin-top: var(--cds-spacing-03); }
 .run .round ul { margin: var(--cds-spacing-01) 0 0; padding-left: var(--cds-spacing-05); list-style: disc; }
@@ -625,36 +725,110 @@ textarea { resize: vertical; }
 pre.record { max-height: 360px; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); font-size: var(--cds-code-01-font-size); }
 pre.record.error { color: var(--cds-text-error); }
 
-/* Dialogs */
-dialog {
-  width: min(640px, 92vw);
+/* Modal (docs/design/desk.md, Modal): Carbon's modal on layer-01 over the overlay. The header
+   (title, close button) and the button row stay in view; the body between them scrolls. */
+dialog.modal {
+  width: min(40rem, 92vw);
   max-height: 88vh;
-  overflow: auto;
-  padding: var(--cds-spacing-05) var(--cds-spacing-05);
-  border: 2px solid var(--cds-border-subtle-01);
-  border-radius: 6px;
-  background: var(--cds-background);
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 0;
+  background: var(--cds-layer-01);
   color: var(--cds-text-primary);
 }
+dialog.modal[open] { display: flex; flex-direction: column; }
+dialog.modal.modal-large { width: min(64rem, 92vw); height: 88vh; }
 dialog::backdrop { background: var(--cds-overlay); }
-#card { width: min(820px, 92vw); }
+.modal-header { flex: none; display: flex; align-items: flex-start; gap: var(--cds-spacing-05); padding: 0 0 0 var(--cds-spacing-05); }
+.modal-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--cds-spacing-03);
+  margin: 0;
+  padding: var(--cds-spacing-05) 0 var(--cds-spacing-04);
+  overflow-wrap: anywhere;
+  font-size: var(--cds-heading-compact-02-font-size);
+  line-height: var(--cds-heading-compact-02-line-height);
+  font-weight: var(--cds-heading-compact-02-font-weight);
+  letter-spacing: var(--cds-heading-compact-02-letter-spacing);
+}
+button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-size-large); }
+.modal-body { flex: 1; min-height: 0; overflow: auto; padding: var(--cds-spacing-03) var(--cds-spacing-05) var(--cds-spacing-06); }
+.modal-body > p:first-child { margin-top: 0; }
+.modal-errors:not(:empty) { flex: none; margin: 0; padding: var(--cds-spacing-04) var(--cds-spacing-05) 0; }
+.modal-footer { flex: none; margin: 0; padding: var(--cds-spacing-05); border-top: 1px solid var(--cds-border-subtle-01); }
+
+/* Progress indicator: Carbon's, across the top of a modal of steps. Each step a rule with its icon
+   and label under it: done and current in the interactive colour (done with ✓), the rest
+   neutral. */
+.progress { display: flex; margin: 0 0 var(--cds-spacing-05); padding: 0; }
+.progress-step {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-03) 0 0;
+  border-top: 2px solid var(--cds-border-subtle-01);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+}
+.progress-step.current, .progress-step.complete { border-top-color: var(--cds-interactive); color: var(--cds-text-primary); }
+.progress-step.current .progress-label { font-weight: var(--cds-font-weight-semibold); }
+.progress-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  border: 1px solid var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+}
+.progress-step.current .progress-icon { border-color: var(--cds-interactive); box-shadow: inset 0 0 0 3px var(--cds-layer-01); background: var(--cds-interactive); }
+.progress-step.complete .progress-icon { border-color: var(--cds-interactive); background: var(--cds-interactive); color: var(--cds-text-on-color); }
+.progress-step.complete .progress-icon::after { content: "✓"; }
+
+/* New work's confirm step: the issue as it will be filed. */
+.confirm-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--cds-spacing-03) var(--cds-spacing-05); margin: 0; }
+.confirm-list dt { color: var(--cds-text-secondary); font-size: var(--cds-label-01-font-size); line-height: var(--cds-body-01-line-height); }
+.confirm-list dd { margin: 0; overflow-wrap: anywhere; }
+.confirm-list pre { margin: 0; }
+
+/* Toasts: Carbon's toast notification, stacked in the top right under the header. */
+#toasts {
+  position: fixed;
+  top: calc(var(--cds-header-height) + var(--cds-spacing-03));
+  right: var(--cds-spacing-05);
+  z-index: 30;
+  width: min(24rem, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  pointer-events: none;
+}
+.toast { pointer-events: auto; align-items: flex-start; padding: var(--cds-spacing-04) 0 var(--cds-spacing-04) var(--cds-spacing-05); background: var(--cds-layer-02); }
+.toast-content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--cds-spacing-01); }
+.toast .notification-text { white-space: normal; overflow-wrap: anywhere; }
+
 #repo-list li { padding: var(--cds-spacing-03) 0; border-bottom: 1px solid var(--cds-border-subtle-00); }
 #repo-list .row { display: flex; gap: var(--cds-spacing-03); align-items: baseline; }
-#view-repos .actions input { flex: 1; margin: 0; }
-#view-settings h3 {
-  margin: var(--cds-spacing-05) 0 var(--cds-spacing-02);
-  font-size: var(--cds-heading-compact-01-font-size);
-  color: var(--cds-text-secondary);
-}
-#view-settings .setting { display: grid; grid-template-columns: 13em minmax(0, 1fr); gap: var(--cds-spacing-01) var(--cds-spacing-04); align-items: baseline; padding: var(--cds-spacing-03) 0; }
-#view-settings .setting .field { display: flex; gap: var(--cds-spacing-03); align-items: baseline; min-width: 0; }
-#view-settings .setting input[type="text"] { flex: 1; min-width: 0; margin: 0; }
-#view-settings .setting input.number { flex: none; width: 8ch; }
-#view-settings .setting select { margin: 0; width: auto; flex: none; }
-#view-settings .setting .about { grid-column: 2; font-size: var(--cds-helper-text-01-font-size); }
-#settings-result.error { margin-top: var(--cds-spacing-03); padding: var(--cds-spacing-03) var(--cds-spacing-04); }
-/* Save, with what a save said, stays at the bottom of the page in view; the form scrolls behind
-   it. */
+#repo-list .inline-errors:not(:empty) { margin: var(--cds-spacing-03) 0 0; }
+#view-repos .field, #view-settings .field { max-width: 40rem; }
+#view-settings input.number { max-width: 10rem; }
+#view-settings .form-group:first-child .form-heading { margin-top: 0; }
+/* The models table: a row per role, its selects at their own width. */
+#settings-models .data-table select { width: auto; min-width: 12rem; }
+#settings-models .data-table th[scope="row"] { position: static; color: var(--cds-text-primary); text-align: left; font-weight: var(--cds-font-weight-semibold); padding: var(--cds-spacing-03) var(--cds-spacing-04); background: var(--cds-layer-01); border-bottom: 1px solid var(--cds-border-subtle-00); }
+#settings-models .data-table td { vertical-align: middle; }
+#settings-models .data-table .field { margin: 0; }
+/* Save, with the error a save met, stays at the bottom of the page in view; the form scrolls
+   behind it. */
 #view-settings .settings-footer {
   position: sticky;
   bottom: 0;
@@ -664,10 +838,9 @@ dialog::backdrop { background: var(--cds-overlay); }
   margin-top: var(--cds-spacing-03);
   padding-bottom: var(--cds-spacing-03);
 }
-#view-settings .settings-footer #settings-result { margin: var(--cds-spacing-03) 0 0; }
+#view-settings .settings-footer .inline-errors:not(:empty) { margin: var(--cds-spacing-03) 0 0; }
 #view-settings .settings-footer .actions { justify-content: flex-end; }
 pre.output { max-height: 200px; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); }
-#file-result.error { margin-top: var(--cds-spacing-03); padding: var(--cds-spacing-03) var(--cds-spacing-04); }
 .region-body .talk { list-style: none; padding: 0; margin: var(--cds-spacing-03) 0; }
 .region-body .talk li { padding: var(--cds-spacing-03) 0; border-top: 1px solid var(--cds-border-subtle-00); }
 .region-body .talk .said, .region-body .talk .reply { white-space: pre-wrap; }

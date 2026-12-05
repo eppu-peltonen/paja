@@ -403,6 +403,57 @@ test("a number field with text it can't take is refused, not saved as empty", ()
   assert.deepEqual(v.badNumbers(SETTINGS, { "session-limit": " 90 ", "weekly-limit": "1" }), []);
 });
 
+test("a number out of range or not whole gets its message under the field, an empty one none", () => {
+  const errors = v.settingErrors(SETTINGS, { "session-limit": "101", "weekly-limit": "8o" });
+  assert.deepEqual(Object.keys(errors), ["session-limit", "weekly-limit"]);
+  assert.equal(errors["session-limit"], "Takes a whole number from 1 to 100. Leave it empty for its default.");
+  assert.deepEqual(v.settingErrors(SETTINGS, { "session-limit": "0" }), {
+    "session-limit": "Takes a whole number from 1 to 100. Leave it empty for its default.",
+  });
+  // A field is checked alone when the person leaves it: the others aren't judged.
+  assert.deepEqual(v.settingErrors(SETTINGS, { "weekly-limit": "85%" }), {});
+  assert.deepEqual(v.settingErrors(SETTINGS, { "session-limit": "", "weekly-limit": " 100 " }), {});
+  assert.deepEqual(v.settingErrors(null, { "session-limit": "x" }), {});
+});
+
+test("the settings sit under one heading per group, each heading once", () => {
+  const groups = v.settingGroups({
+    settings: [
+      { key: "session-limit", takes: { min: 1, max: 100 } },
+      { key: "check-every", takes: { min: 1, max: 1440 } },
+      { key: "notifications", takes: ["auto", "desktop", "off"] },
+      { key: "weekly-limit", takes: { min: 1, max: 100 } },
+    ],
+  });
+  assert.deepEqual(groups.map((g) => [g.group, g.fields.map((f) => f.key)]), [
+    ["Usage limits", ["session-limit", "weekly-limit"]],
+    ["Pace", ["check-every"]],
+    ["Notifications", ["notifications"]],
+  ]);
+  assert.deepEqual(v.settingGroups(null), []);
+});
+
+test("New work refuses an empty title or no repository, with the message under that field", () => {
+  const form = { repo: "acme/app", title: "Add a button", body: "" };
+  assert.deepEqual(v.newWorkErrors(form, "review"), {});
+  assert.deepEqual(v.newWorkErrors({ ...form, title: "   " }, "review"), {
+    title: "Give the issue a title: one line that says what you want.",
+  });
+  assert.deepEqual(Object.keys(v.newWorkErrors({ repo: "", title: "", body: "" }, "review")), ["repo", "title"]);
+  // Write spec takes the words from the title or the body.
+  assert.deepEqual(v.newWorkErrors({ repo: "acme/app", title: "", body: "make it blue" }, "draft"), {});
+  assert.deepEqual(v.newWorkErrors({ repo: "acme/app", title: " ", body: "\n" }, "draft"), {
+    title: "Say what you want, in the title or the body.",
+  });
+  assert.equal(v.newWorkErrors({ repo: "", title: "x", body: "" }, "draft").repo, "Pick the repository to file the issue in.");
+});
+
+test("a repository added names its folder and the items it brought", () => {
+  assert.deepEqual(v.addedNotice("/src/app", { imported: [1, 2] }), { title: "Repository added", text: "/src/app: 2 new items" });
+  assert.equal(v.addedNotice("/src/app", { imported: [1] }).text, "/src/app: 1 new item");
+  assert.equal(v.addedNotice("/src/app", {}).text, "/src/app: 0 new items");
+});
+
 const MODELS = {
   repo: "acme/app",
   roles: [
@@ -447,6 +498,11 @@ test("Save sends only the model rows that changed, and an emptied one goes back 
   const cleared = { review: { model: "", effort: "high" } };
   assert.deepEqual(v.effortsWithoutModel(MODELS, cleared), []);
   assert.deepEqual(v.modelChanges(MODELS, cleared), [{ role: "review", model: null, effort: null }]);
+  // The refusal is said under that row's effort.
+  assert.deepEqual(v.modelErrors(MODELS, { build: { model: "", effort: "high" } }), {
+    build: "An effort needs a model: choose the model too, or set the effort back to default.",
+  });
+  assert.deepEqual(v.modelErrors(MODELS, cleared), {});
 });
 
 test("a model row's dropdown offers the file, then Paja's models, and keeps a model chosen elsewhere", () => {
@@ -661,7 +717,15 @@ test("the run record section shows the published Markdown as plain text", () => 
   for (const bad of ["innerHTML", "contenteditable", "textarea", "input", "button"]) {
     assert.ok(!panel.includes(bad), bad);
   }
-  assert.ok(desk.includes('el("h3", {}, "Run record"), recordPanel(number, repo)'));
+  assert.ok(desk.includes('if (tab === "record") return [recordPanel(number, repo)];'));
+});
+
+test("an item's detail has a tab per section, its question and talk first while it needs you", () => {
+  const keys = (item) => v.detailTabs(item).map((t) => t.key);
+  assert.deepEqual(keys({ status: "escalated" }), ["question", "talk", "run", "record"]);
+  assert.deepEqual(keys({ status: "active" }), ["run", "record"]);
+  assert.deepEqual(keys(undefined), ["run", "record"]);
+  assert.deepEqual(v.detailTabs({ status: "queued" }).map((t) => t.label), ["Run", "Run record"]);
 });
 
 test("a paused pool says until when and why", () => {

@@ -189,8 +189,8 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
   did and why it couldn't settle it), `decision` (what is undecided and why it is the person's) and `options`, each an
   answer the person can send as it is, with `recommended` (counted from 0 in the brief) and `why`. The brief rides on
   the escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
-  status changes; Paja Desk shows the four parts with a Choose button per option, which sends that option as the answer,
-  and the raw question one click away.
+  status changes; Paja Desk shows the four parts with the options as choices, the recommended one marked; a chosen
+  option fills the answer, which Send answer and requeue sends, and the raw question is one click away.
 - **Always escalated, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` when the arbiter already
   answered the same question on this item (word for word, ignoring surrounding white space: this stops a repeat of
   Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its question gets a new

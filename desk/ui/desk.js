@@ -100,25 +100,159 @@ function showError(err) {
   paintNotifications();
 }
 
-// A message in the panel that stays until dismissed, whatever the queue does meanwhile. With a
-// `url`, the text is a link that opens in the browser.
-const NOTICES = 20;
-function notice(text, url) {
-  const close = el("button", { type: "button", className: "ghost" }, "Dismiss");
-  let shown = el("span", {}, text);
+// ---- Toasts and inline errors (docs/design/desk.md, Notifications) ----------------------------
+
+// A toast: something that finished (`success`) or a result that changed nothing (`info`), in
+// the top right. It leaves on its own after TOAST_MS, but not while the pointer or the focus is
+// on it; its × closes it at once. With a `url`, its text is a link that opens in the browser.
+const TOAST_MS = 8000;
+const TOASTS = 4;
+function toast(kind, title, text, url) {
+  const close = el("button", { type: "button", className: "ghost icon", "aria-label": "Close the notification", title: "Close the notification" }, "×");
+  let shown = el("span", { className: "notification-text" }, text);
   if (url) {
-    const link = el("a", { href: url }, text);
-    link.addEventListener("click", (event) => {
+    shown = el("a", { href: url, className: "notification-text" }, text);
+    shown.addEventListener("click", (event) => {
       event.preventDefault();
       openUrl(url);
     });
-    shown = el("span", {}, link);
   }
-  const entry = el("li", {}, [shown, close]);
+  const entry = el("li", { className: `toast notification notification-${kind}` }, [
+    el("div", { className: "toast-content" }, [el("span", { className: "notification-title" }, title), shown]),
+    close,
+  ]);
   close.addEventListener("click", () => entry.remove());
-  const list = byId("notices");
+  const list = placeToasts();
   list.append(entry);
-  while (list.children.length > NOTICES) list.firstElementChild.remove();
+  while (list.children.length > TOASTS) list.firstElementChild.remove();
+  const leave = () => {
+    if (entry.matches(":hover, :focus-within")) setTimeout(leave, 1000);
+    else entry.remove();
+  };
+  setTimeout(leave, TOAST_MS);
+}
+
+// An open modal is drawn over everything else, so the toasts move into it while it is open and
+// back to the body once it closes.
+function placeToasts() {
+  const list = byId("toasts");
+  const host = document.querySelector("dialog[open]") ?? document.body;
+  if (list.parentElement !== host) host.append(list);
+  return list;
+}
+
+// An inline error notification in `box`, the modal or page the failure belongs to: it stays until
+// its × dismisses it or the action works (`text` empty clears it). A screen reader announces it
+// as it appears; one that a refresh draws again (`announce` false) is read where it stands, so
+// it isn't announced on every refresh.
+function inlineError(box, text, announce = true) {
+  if (!text) {
+    box.replaceChildren();
+    return;
+  }
+  const shown = text.startsWith("error: ") ? text.slice("error: ".length) : text;
+  const close = el("button", { type: "button", className: "ghost icon", "aria-label": "Dismiss the error", title: "Dismiss the error" }, "×");
+  close.addEventListener("click", () => box.replaceChildren());
+  box.replaceChildren(el("div", { className: "notification notification-error", ...(announce ? { role: "alert" } : {}) }, [
+    el("span", { className: "notification-title" }, "Error"),
+    el("span", { className: "notification-text" }, shown),
+    close,
+  ]));
+}
+
+// ---- Form fields (docs/design/desk.md, Form field) --------------------------------------------
+
+// A field: its label above, tied to the control; the control; its helper text under it; and the
+// line its error message goes in, which a screen reader announces.
+function field(id, label, control, helper = "") {
+  control.id = id;
+  control.setAttribute("aria-describedby", [helper ? `${id}-helper` : "", `${id}-error`].filter(Boolean).join(" "));
+  return el("div", { className: "field" }, [
+    el("label", { className: "field-label", for: id }, label),
+    control,
+    helper ? el("p", { className: "field-helper", id: `${id}-helper` }, helper) : "",
+    el("p", { className: "field-error", id: `${id}-error`, "aria-live": "polite" }),
+  ]);
+}
+
+// Show `message` under `control`'s field, in the error colour with its icon, and mark the
+// control invalid; "" clears it. The same message isn't written again, so it is read out once.
+function setFieldError(control, message) {
+  const out = byId(`${control.id}-error`);
+  control.closest(".field")?.classList.toggle("invalid", !!message);
+  if (message) control.setAttribute("aria-invalid", "true");
+  else control.removeAttribute("aria-invalid");
+  if (!out || out.dataset.message === message) return;
+  out.dataset.message = message;
+  out.replaceChildren(...(message ? [el("span", { className: "field-error-icon", "aria-hidden": "true" }, "!"), message] : []));
+}
+
+// On submit: each `[control, message]` shows its message ("" for none), and the first invalid
+// control takes the focus. True when every one is valid.
+function checkFields(checks) {
+  for (const [control, message] of checks) setFieldError(control, message);
+  const first = checks.find(([, message]) => message);
+  if (first) first[0].focus();
+  return !first;
+}
+
+// ---- Modals (docs/design/desk.md, Modal) ------------------------------------------------------
+
+// What had the focus when each modal opened, given back when it closes.
+const openedFrom = new Map();
+
+// Open `dialog` as a modal, the focus on `focus` (else its first field or button that can be
+// used, the close button last).
+function openModal(dialog, focus) {
+  if (dialog.open) return;
+  openedFrom.set(dialog, document.activeElement);
+  dialog.showModal();
+  placeToasts();
+  (focus ?? firstFocusable(dialog))?.focus();
+}
+
+const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
+
+function focusables(dialog) {
+  return [...dialog.querySelectorAll(FOCUSABLE)].filter((node) => !node.disabled && node.tabIndex >= 0 && node.getClientRects().length > 0);
+}
+
+function firstFocusable(dialog) {
+  const all = focusables(dialog);
+  return all.find((node) => !node.classList.contains("modal-close")) ?? all[0];
+}
+
+for (const dialog of document.querySelectorAll("dialog.modal")) {
+  dialog.addEventListener("close", () => {
+    placeToasts();
+    let back = openedFrom.get(dialog);
+    openedFrom.delete(dialog);
+    // A refresh may have drawn the opener again meanwhile (a card, a row's tag): its copy, found
+    // by the item it opens, takes the focus.
+    if (back && !back.isConnected && back.dataset?.opens) back = document.querySelector(`[data-opens="${back.dataset.opens}"]`);
+    if (back && back.isConnected && !dialogOpen()) back.focus();
+  });
+  // Tab and Shift+Tab go round the modal's own controls, never out of it.
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const all = focusables(dialog);
+    if (!all.length) return;
+    const first = all[0];
+    const last = all[all.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+  // The close button in the corner does what Escape does: it cancels the modal, which the
+  // modal's own `cancel` handler may refuse.
+  dialog.querySelector(".modal-close")?.addEventListener("click", () => {
+    const cancel = new Event("cancel", { cancelable: true });
+    if (dialog.dispatchEvent(cancel)) dialog.close();
+  });
 }
 
 // ---- Links and tags ---------------------------------------------------------------------------
@@ -161,7 +295,7 @@ function tagText(number) {
 
 // The item's tag, opening its detail: the first cell of a table row that opens the item.
 function tagOpen(number, repo) {
-  const link = el("a", { href: "#", className: `tag ${V.colourTag(number)}`, "aria-label": `Open #${number}`, title: `Open #${number}` }, tagLabel(number));
+  const link = el("a", { href: "#", className: `tag ${V.colourTag(number)}`, "aria-label": `Open #${number}`, title: `Open #${number}`, "data-opens": `${repo ?? ui.repo}#${number}` }, tagLabel(number));
   link.addEventListener("click", (event) => {
     event.preventDefault();
     openCard(number, repo);
@@ -711,7 +845,7 @@ function boardCard(card, column, state) {
   const item = data.items.find((i) => i.repo === repo && i.number === card.number);
   const tags = V.labelTags(card, item).map((t) => labelTag(t.text, t.key));
   const facts = V.cardFacts(card, column);
-  const tile = el("div", { className: "card", tabindex: "0" }, [
+  const tile = el("div", { className: "card", tabindex: "0", "data-opens": `${repo}#${card.number}` }, [
     el("div", { className: "card-head" }, [tagLink(card.number, card.url), ...tags, el("span", { className: "grow" }), statusEl(state)]),
     el("h3", { className: "card-title", title: card.title }, card.title),
     el("div", { className: "card-facts" }, ui.all && card.repo ? `${card.repo} · ${facts}` : facts),
@@ -990,11 +1124,29 @@ function renderRuns() {
 
 // ---- A card's detail ------------------------------------------------------------------------
 
-// What an escalated item asks of the person: its brief with the options to choose, the talk with
-// Mestari and the answer box.
-function heldParts(item) {
+function itemKey(item) {
+  return `${item.repo}#${item.number}`;
+}
+
+// Check a field when the person leaves it, once they have typed in it (or it already shows an
+// error): `check` returns its message, "" when the value is fine.
+function checkOnLeave(control, check) {
+  control.addEventListener("input", () => {
+    control.dataset.touched = "true";
+  });
+  control.addEventListener("blur", () => {
+    if (control.dataset.touched || control.getAttribute("aria-invalid")) setFieldError(control, check());
+  });
+}
+
+const ANSWER_EMPTY = "Pick an option or write an answer: it is what Paja does next with the item.";
+
+// The Question tab of an item that needs the person: the question first (Mestari's brief, else
+// the raw question), then its options with the recommended one marked, then the answer field.
+// The modal's Send answer and requeue sends what the field holds.
+function questionPanel(item) {
   const parts = [
-    el("p", { className: "explain" }, "Paja needs your decision before it goes on with this item. Mestari looked at it first; read what it found, then choose an option or write your own answer."),
+    el("p", { className: "explain" }, "Paja needs your decision before it goes on with this item. Mestari looked at it first: read what it found, pick an option or write your own answer, then Send answer and requeue."),
   ];
   if (!item.open) parts.push(el("p", { className: "muted" }, "Its issue is closed."));
   const last = (item.answers || []).at(-1);
@@ -1002,151 +1154,160 @@ function heldParts(item) {
   const brief = V.briefSections(item);
   if (brief) {
     for (const s of brief.sections) parts.push(el("h3", {}, s.head), el("div", { className: "question" }, s.text));
-    if (brief.options.length) {
-      parts.push(el("h3", {}, "Options"));
-      parts.push(el("ul", { className: "options" }, brief.options.map((o) => optionRow(item, o, brief.why))));
-    }
     if (item.note) {
       parts.push(el("details", {}, [el("summary", {}, "show the raw question"), el("div", { className: "question" }, item.note)]));
     }
+    if (brief.options.length) parts.push(optionsField(item, brief));
   } else if (item.note) {
     parts.push(el("div", { className: "question" }, item.note));
   }
-  parts.push(talkBox(item));
-  parts.push(answerForm(item));
+  parts.push(answerField(item));
   return parts;
 }
 
-// The talk with Mestari about the item: each exchange, a "Use this answer" button on the
-// answer Mestari offers, and a box to ask or give a direction. Each message is one short,
-// read-only agent call, so its cost is shown.
-function talkBox(item) {
-  const key = `${item.repo}#${item.number}`;
+// The brief's options as a radio group: picking one puts its words in the answer field, where
+// the person can still edit them. The recommended one is marked, with Mestari's reason.
+function optionsField(item, brief) {
+  const key = itemKey(item);
+  const answer = drafts.get(key) ?? "";
+  const rows = brief.options.map((o, i) => {
+    const radio = el("input", { type: "radio", name: `options-${key}`, id: `option-${i}`, "data-focus": `option-${i}` });
+    radio.checked = answer === o.text;
+    radio.disabled = answering.has(key);
+    radio.addEventListener("change", () => {
+      drafts.set(key, o.text);
+      const text = byId("answer-text");
+      text.value = o.text;
+      setFieldError(text, "");
+    });
+    const words = [el("span", {}, o.text)];
+    if (o.recommended) {
+      words.push(el("span", { className: "recommended" }, "recommended"));
+      if (brief.why) words.push(el("span", { className: "field-helper" }, brief.why));
+    }
+    return el("div", { className: o.recommended ? "option recommended-row" : "option" }, [radio, el("label", { for: `option-${i}` }, words)]);
+  });
+  return el("fieldset", { className: "options" }, [el("legend", { className: "field-label" }, "Options"), ...rows]);
+}
+
+function answerField(item) {
+  const key = itemKey(item);
+  const text = el("textarea", { rows: "5", placeholder: "Your own answer", "data-focus": "answer" });
+  text.value = drafts.get(key) ?? "";
+  text.disabled = answering.has(key);
+  text.addEventListener("input", () => {
+    drafts.set(key, text.value);
+    for (const radio of byId("card-body").querySelectorAll("input[type=radio]")) {
+      radio.checked = radio.nextElementSibling.firstChild.textContent === text.value;
+    }
+  });
+  checkOnLeave(text, () => (text.value.trim() ? "" : ANSWER_EMPTY));
+  return field("answer-text", "Answer", text, `Send answer and requeue records it and puts #${item.number} back in the queue. From a terminal: paja work answer ${item.number} "<your answer>"`);
+}
+
+// The modal's Send answer and requeue: the answer field is checked first.
+byId("card-send").addEventListener("click", () => {
+  const item = cardItem();
+  const text = byId("answer-text");
+  if (!item || !text || !checkFields([[text, text.value.trim() ? "" : ANSWER_EMPTY]])) return;
+  V.busy(byId("card-send"), "Sending…", () => sendAnswer(item, text.value));
+});
+
+// The Talk tab: the talk with Mestari about the item, each exchange with a "Use this answer"
+// button on the answer Mestari offers, which puts it in the answer field, and a field to ask or
+// give a direction. Each message is one short, read-only agent call, so its cost is shown.
+function talkPanel(item) {
+  const key = itemKey(item);
   const parts = [
-    el("h3", {}, "Talk it through with Mestari"),
-    el("p", { className: "muted" }, "Ask about the item, or say what Paja should do and Mestari writes the answer for you to confirm."),
+    el("p", { className: "explain" }, "Ask about the item, or say what Paja should do and Mestari writes the answer for you to confirm."),
   ];
   const lines = V.talkLines(item);
   if (lines.length) {
-    parts.push(el("ul", { className: "talk" }, lines.map((t) => {
-      const said = [el("div", { className: "said" }, ["You: ", t.said])];
-      const reply = el("div", { className: "reply" }, [`Mestari: ${t.reply}`, t.cost ? el("span", { className: "muted" }, ` (${t.cost})`) : ""]);
-      const row = [...said, reply];
+    parts.push(el("ul", { className: "talk" }, lines.map((t, i) => {
+      const row = [
+        el("div", { className: "said" }, ["You: ", t.said]),
+        el("div", { className: "reply" }, [`Mestari: ${t.reply}`, t.cost ? el("span", { className: "muted" }, ` (${t.cost})`) : ""]),
+      ];
       if (t.answer) {
-        const use = el("button", { type: "button", className: "ghost answers" }, "Use this answer");
-        use.dataset.key = key;
+        const use = el("button", { type: "button", className: "ghost", "data-focus": `use-${i}` }, "Use this answer");
         use.disabled = answering.has(key);
-        busyKey(use, `answer ${key} ${t.answer}`);
-        use.addEventListener("click", () => busyKeyed(use, "Sending…", () => sendAnswer(item, t.answer)));
+        use.addEventListener("click", () => {
+          drafts.set(key, t.answer);
+          showCardTab("question");
+          byId("answer-text")?.focus();
+        });
         row.push(el("div", { className: "line offered" }, [el("span", { className: "grow" }, ["Answer: ", t.answer]), use]));
       }
       return el("li", {}, row);
     })));
+  } else {
+    parts.push(emptyLine("What you and Mestari say about the item appears here."));
   }
-  const text = el("textarea", { rows: "3", placeholder: "Ask Mestari, or say what Paja should do" });
+  const text = el("textarea", { rows: "3", placeholder: "Ask Mestari, or say what Paja should do", "data-focus": "talk" });
   text.value = talkDrafts.get(key) ?? "";
-  // Kept as sent while Mestari replies, so the reply answers what the box shows.
+  // Kept as sent while Mestari replies, so the reply answers what the field shows.
   text.disabled = talking.has(key);
   text.addEventListener("input", () => talkDrafts.set(key, text.value));
-  const ask = el("button", { type: "button", className: "secondary" }, talking.has(key) ? "Mestari is thinking…" : "Ask Mestari");
+  const ask = el("button", { type: "button", className: "secondary", "data-focus": "ask" }, talking.has(key) ? "Mestari is thinking…" : "Ask Mestari");
   ask.disabled = talking.has(key);
   ask.addEventListener("click", () => {
-    if (!text.value.trim()) {
-      notice(`${key}: write a question or a direction first.`);
-      return;
-    }
-    sendTalk(item, text.value);
+    if (checkFields([[text, text.value.trim() ? "" : "Write a question or a direction for Mestari first."]])) sendTalk(item, text.value);
   });
-  parts.push(el("div", { className: "answer" }, [
-    text,
+  parts.push(
+    field("talk-text", "To Mestari", text, `From a terminal: paja work discuss ${item.number} "<question or direction>"`),
     el("div", { className: "actions" }, [ask]),
-    el("div", { className: "muted" }, ["Or ", el("code", {}, `paja work discuss ${item.number} "<question or direction>"`)]),
-  ]));
-  return el("div", { className: "talk-box" }, parts);
+  );
+  return parts;
 }
 
 // Send `text` to Mestari about the item; the reply arrives with the next refresh of the item.
 async function sendTalk(item, text) {
-  const key = `${item.repo}#${item.number}`;
+  const key = itemKey(item);
   if (talking.has(key)) return;
   talking.add(key);
   renderDetail(true);
   const result = await invoke("work_discuss", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
   talking.delete(key);
   if (result && result.error) {
-    notice(`${key}: error: ${result.error}`);
+    cardError(item, `Mestari didn't reply about #${item.number}: ${result.error}`);
     renderDetail(true);
     return;
   }
+  cardError(item, "");
   if (talkDrafts.get(key) === text) talkDrafts.delete(key);
-  // Forced: a refresh skips redrawing while a box has focus, and the reply should show now.
+  // Forced: a refresh skips redrawing while a field has focus, and the reply should show now.
   refresh().then(() => renderDetail(true)).catch(showError);
 }
 
-// One option of a brief, with a Choose button that sends it as the answer.
-function optionRow(item, option, why) {
-  const choose = el("button", { type: "button", className: "ghost answers" }, "Choose");
-  choose.dataset.key = `${item.repo}#${item.number}`;
-  choose.disabled = answering.has(`${item.repo}#${item.number}`);
-  busyKey(choose, `answer ${choose.dataset.key} ${option.text}`);
-  choose.addEventListener("click", () => busyKeyed(choose, "Sending…", () => sendAnswer(item, option.text)));
-  const text = [el("span", { className: "grow" }, option.text)];
-  if (option.recommended) {
-    text.push(el("span", { className: "recommended" }, why ? `recommended: ${why}` : "recommended"));
-  }
-  return el("li", { className: option.recommended ? "option recommended-row" : "option" }, [
-    el("div", { className: "line" }, [el("span", { className: "grow" }, text), choose]),
-  ]);
+// A failure about `item` as the inline error of its open modal; "" clears it. An item whose
+// modal is no longer open has nowhere to show it, so the page's error notification says it.
+function cardError(item, text) {
+  const open = byId("card").open && ui.card === item.number && (ui.cardRepo ?? ui.repo) === item.repo;
+  if (open) inlineError(byId("card-error"), text);
+  else if (text) showError(text);
 }
 
-// Send `text` as the item's answer, every answer button of the panel disabled meanwhile, so a
-// second click can't answer an item that is no longer waiting; true when it was recorded.
+// Send `text` as the item's answer, the answer's controls disabled meanwhile, so a second press
+// can't answer an item that is no longer waiting; true when it was recorded.
 async function sendAnswer(item, text) {
-  const key = `${item.repo}#${item.number}`;
-  // A refresh can redraw the buttons while the answer is on its way; the set outlives it.
+  const key = itemKey(item);
+  // A refresh can redraw the controls while the answer is on its way; the set outlives it.
   if (answering.has(key)) return false;
   answering.add(key);
-  const buttons = [...byId("card-body").querySelectorAll("button.answers")];
-  for (const b of buttons) b.disabled = true;
+  renderDetail(true);
   const result = await invoke("work_answer", { repo: item.repo, number: item.number, text }).catch((err) => ({ error: String(err) }));
   answering.delete(key);
-  // A refresh may have drawn new buttons meanwhile, disabled because the answer was on its way;
-  // a button of another item whose answer is still on its way stays disabled.
-  for (const b of [...buttons, ...byId("card-body").querySelectorAll("button.answers")]) {
-    b.disabled = answering.has(b.dataset.key);
-  }
   if (result && result.error) {
-    // A notice outlives the refresh that may rebuild this item.
-    notice(`${key}: error: ${result.error}`);
+    cardError(item, `The answer to #${item.number} wasn't sent: ${result.error}`);
+    renderDetail(true);
     return false;
   }
+  cardError(item, "");
   drafts.delete(key);
+  toast("success", "Answer sent", `#${item.number} goes back to the queue.`);
   // The card stays open: the next refresh shows the item back in the queue.
   refresh().then(() => renderDetail(true)).catch(showError);
   return true;
-}
-
-function answerForm(item) {
-  const key = `${item.repo}#${item.number}`;
-  const text = el("textarea", { rows: "5", placeholder: "Or write your own answer" });
-  text.value = drafts.get(key) ?? "";
-  text.addEventListener("input", () => drafts.set(key, text.value));
-  const send = el("button", { type: "button", className: "primary answers" }, "Send answer");
-  send.dataset.key = key;
-  send.disabled = answering.has(key);
-  busyKey(send, `answer ${key} form`);
-  send.addEventListener("click", () => {
-    if (!text.value.trim()) {
-      notice(`${key}: write an answer first.`);
-      return;
-    }
-    busyKeyed(send, "Sending…", () => sendAnswer(item, text.value));
-  });
-  return el("div", { className: "answer" }, [
-    text,
-    el("div", { className: "actions" }, [send]),
-    el("div", { className: "muted" }, ["Or answer with ", el("code", {}, `paja work answer ${item.number} "<your answer>"`)]),
-  ]);
 }
 
 // ---- The card dialog: an item's whole title, what it asks of the person and its run ----------
@@ -1156,40 +1317,101 @@ let lastRun = null;
 
 // The repository a card belongs to: the one the card was opened from (every repository's cards
 // are on the board when the filter is on all of them), else the picked one.
+// The tab shown first: an item that needs the person opens on its question.
 function openCard(number, repo) {
+  const changed = ui.card !== number || ui.cardRepo !== (repo ?? ui.repo);
   ui.card = number;
   ui.cardRepo = repo ?? ui.repo;
-  lastRun = null;
+  if (changed) {
+    lastRun = null;
+    ui.cardTab = null;
+    inlineError(byId("card-error"), "");
+  }
   renderDetail(true);
-  if (!byId("card").open) byId("card").showModal();
+  openModal(byId("card"), byId("card-tabs").querySelector("[aria-selected=true]"));
 }
 
 byId("card").addEventListener("close", () => {
   ui.card = null;
   ui.cardRepo = null;
+  inlineError(byId("card-error"), "");
 });
+byId("card-close").addEventListener("click", () => byId("card").close());
 
+function cardItem() {
+  const repo = ui.cardRepo ?? ui.repo;
+  return data.items.find((i) => i.repo === repo && i.number === ui.card);
+}
+
+function showCardTab(tab) {
+  ui.cardTab = tab;
+  renderDetail(true);
+}
+
+// The tabs (Carbon's tabs): one tab stop, the open tab; Left and Right move between them, Home
+// and End to the first and last, and the tab moved to opens.
+function renderCardTabs(tabs) {
+  const box = byId("card-tabs");
+  box.replaceChildren(...tabs.map((t) => {
+    const open = t.key === ui.cardTab;
+    const tab = el("button", {
+      type: "button", className: open ? "ghost tab active" : "ghost tab", role: "tab", id: `tab-${t.key}`,
+      "aria-selected": String(open), "aria-controls": "card-body", tabindex: open ? "0" : "-1", "data-focus": `tab-${t.key}`,
+    }, t.label);
+    tab.addEventListener("click", () => showCardTab(t.key));
+    return tab;
+  }));
+  box.onkeydown = (event) => {
+    const at = tabs.findIndex((t) => t.key === ui.cardTab);
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabs.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    showCardTab(tabs[(to + tabs.length) % tabs.length].key);
+    byId(`tab-${ui.cardTab}`).focus();
+  };
+}
+
+// A card's detail as the system's large modal: the item's tag and whole title as its title, its
+// sections as tabs (`V.detailTabs`), and Close, with Send answer and requeue on the Question
+// tab, in its button row. A refresh draws it again and gives the focus back to the control that
+// had it; it leaves it alone while a field in it has the focus.
 function renderDetail(force) {
+  const dialog = byId("card");
   const body = byId("card-body");
-  if (ui.card == null || (!byId("card").open && !force)) return;
-  // A refresh leaves the card alone while an answer is being typed in it.
-  if (!force && document.activeElement?.tagName === "TEXTAREA" && body.contains(document.activeElement)) return;
+  if (ui.card == null || (!dialog.open && !force)) return;
+  const focused = dialog.contains(document.activeElement) ? document.activeElement : null;
+  if (!force && focused?.matches("input, textarea, select")) return;
   const number = ui.card;
   const repo = ui.cardRepo ?? ui.repo;
-  const item = data.items.find((i) => i.repo === repo && i.number === number);
-  const close = el("button", { type: "button", className: "ghost" }, "Close");
-  close.addEventListener("click", () => byId("card").close());
-  const parts = [
-    el("div", { className: "line" }, [close, tagLink(number, item?.url ?? `https://github.com/${repo}/issues/${number}`), el("strong", { className: "grow" }, item ? item.title : "")]),
-  ];
+  const item = cardItem();
+  byId("card-title").replaceChildren(
+    tagLink(number, item?.url ?? `https://github.com/${repo}/issues/${number}`),
+    el("span", { className: "modal-title-text" }, item ? item.title : ""),
+  );
+  const tabs = V.detailTabs(item);
+  if (!tabs.some((t) => t.key === ui.cardTab)) ui.cardTab = tabs[0].key;
+  renderCardTabs(tabs);
+  body.setAttribute("role", "tabpanel");
+  body.setAttribute("aria-labelledby", `tab-${ui.cardTab}`);
+  body.replaceChildren(...cardPanel(ui.cardTab, item, number, repo));
+  const send = byId("card-send");
+  send.hidden = ui.cardTab !== "question";
+  send.disabled = !!item && answering.has(itemKey(item));
+  const again = focused?.dataset.focus;
+  if (again && !dialog.contains(focused)) dialog.querySelector(`[data-focus="${again}"]`)?.focus();
+  // A control that went (Send answer and requeue once the item is back in the queue) leaves the
+  // focus on the open tab, never outside the modal.
+  if (dialog.open && !dialog.contains(document.activeElement)) byId(`tab-${ui.cardTab}`)?.focus();
+}
+
+function cardPanel(tab, item, number, repo) {
+  if (tab === "question") return questionPanel(item);
+  if (tab === "talk") return talkPanel(item);
+  if (tab === "record") return [recordPanel(number, repo)];
   const card = V.boardColumns(data.board)
     .flatMap((c) => [...c.cards, ...c.closed])
     .find((c) => c.number === number && (c.repo ?? repo) === repo);
-  if (card) parts.push(stageBar(card.stages));
-  if (item?.status === "escalated") parts.push(...heldParts(item));
-  parts.push(el("h3", {}, "Run"), ...runPanel(number, repo));
-  parts.push(el("h3", {}, "Run record"), recordPanel(number, repo));
-  body.replaceChildren(...parts);
+  return [...(card ? [stageBar(card.stages)] : []), ...runPanel(number, repo)];
 }
 
 // The item's run record as Paja publishes it, read-only: plain text, set with `textContent`, so
@@ -1334,8 +1556,7 @@ function askDanger(ask) {
   dialog.returnValue = "";
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => resolve(dialog.returnValue === "go"), { once: true });
-    dialog.showModal();
-    byId("ask-cancel").focus();
+    openModal(dialog, byId("ask-cancel"));
   });
 }
 
@@ -1348,7 +1569,7 @@ byId("ask-go").addEventListener("click", () => byId("ask").close("go"));
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return;
-    if (event.target.closest?.("button, a, select, textarea")) return;
+    if (event.target.closest?.("button, a, select, textarea, input[type=radio]")) return;
     const primary = [...dialog.querySelectorAll("button.primary")].find((b) => b.getClientRects().length > 0);
     if (!primary) return;
     event.preventDefault();
@@ -1369,10 +1590,32 @@ for (const id of ["filing", "card", "ask"]) {
   });
 }
 
-// "New work": edit, then review what will be filed, then file it.
-function showFiling(step) {
-  byId("file-edit").hidden = step !== "edit";
-  byId("file-confirm").hidden = step !== "confirm";
+// New work, in two steps shown as the progress indicator: write (the fields, Write spec and
+// Review), then confirm (the issue as it will be filed, Back to edit and File issue). Closing
+// loses nothing: the fields keep what was typed until the issue is filed.
+const FILING_STEPS = { edit: { box: "file-edit", step: "step-write", buttons: ["file-draft", "file-review"] }, confirm: { box: "file-confirm", step: "step-confirm", buttons: ["file-back", "file-send"] } };
+
+function showFiling(shown) {
+  for (const [name, s] of Object.entries(FILING_STEPS)) {
+    const open = name === shown;
+    byId(s.box).hidden = !open;
+    for (const id of s.buttons) byId(id).hidden = !open;
+    const step = byId(s.step);
+    step.classList.toggle("current", open);
+    step.classList.toggle("complete", shown === "confirm" && name === "edit");
+    if (open) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  }
+}
+
+function filingForm() {
+  return { repo: byId("file-repo").value, title: byId("file-title").value, body: byId("file-body").value };
+}
+
+// Check New work's fields for `step` (`review` or `draft`); the first refused takes the focus.
+function checkFiling(step) {
+  const errors = V.newWorkErrors(filingForm(), step);
+  return checkFields([[byId("file-repo"), errors.repo ?? ""], [byId("file-title"), errors.title ?? ""]]);
 }
 
 function openNewWork() {
@@ -1380,104 +1623,89 @@ function openNewWork() {
   const chosen = select.value || ui.repo;
   select.replaceChildren(...(data.names ?? []).map((r) => el("option", { value: r }, r)));
   if ((data.names ?? []).includes(chosen)) select.value = chosen;
-  byId("file-result").hidden = true;
+  inlineError(byId("file-error"), "");
   showFiling("edit");
-  if (!byId("filing").open) byId("filing").showModal();
+  openModal(byId("filing"), byId("file-title"));
 }
 
 byId("new-work").addEventListener("click", openNewWork);
 byId("file-cancel").addEventListener("click", () => byId("filing").close());
+checkOnLeave(byId("file-title"), () => V.newWorkErrors(filingForm(), "review").title ?? "");
+byId("file-repo").addEventListener("change", () => setFieldError(byId("file-repo"), ""));
 
 byId("file-review").addEventListener("click", () => {
-  const result = byId("file-result");
-  if (!byId("file-repo").value || !byId("file-title").value.trim()) {
-    result.className = "error";
-    result.textContent = "Pick a repository and give the issue a title.";
-    result.hidden = false;
-    return;
-  }
-  result.hidden = true;
+  if (!checkFiling("review")) return;
   byId("confirm-repo").textContent = byId("file-repo").value;
   byId("confirm-title").textContent = byId("file-title").value;
-  byId("confirm-body").textContent = byId("file-body").value;
+  byId("confirm-body").textContent = byId("file-body").value || "(no body)";
   showFiling("confirm");
+  byId("file-send").focus();
 });
 
-byId("file-back").addEventListener("click", () => showFiling("edit"));
+byId("file-back").addEventListener("click", () => {
+  showFiling("edit");
+  byId("file-title").focus();
+});
 
 // "Write spec": Claude turns the words in the form into a spec issue, which replaces them for
 // the person to edit. Nothing is filed until they review it and press "File issue".
 byId("file-draft").addEventListener("click", async () => {
-  if (drafting) return;
-  const result = byId("file-result");
+  if (drafting || !checkFiling("draft")) return;
   // A spec still in the form is written again from the person's words quoted at its end, as
   // they stand now, so an edit to those words counts and the spec isn't quoted inside itself.
   const asked = V.askedFor(byId("file-body").value);
   const again = asked !== null;
   const text = again ? asked : [byId("file-title").value.trim(), byId("file-body").value.trim()].filter(Boolean).join("\n\n");
-  if (!byId("file-repo").value || !text) {
-    result.className = "error";
-    result.textContent = "Pick a repository and say what you want, in the title or the body.";
-    result.hidden = false;
-    return;
-  }
   // The form is locked while Claude writes, so the draft never overwrites words typed meanwhile.
-  const locked = ["file-review", "file-cancel", "file-repo", "file-title", "file-body"];
+  const locked = ["file-review", "file-cancel", "file-x", "file-repo", "file-title", "file-body"];
   for (const id of locked) byId(id).disabled = true;
   drafting = true;
   const repo = byId("file-repo").value;
-  result.className = "muted";
-  result.textContent = again
+  const status = byId("file-drafting");
+  status.textContent = again
     ? "Writing the spec again from your words under \"Asked for as\"; edits to the spec above them are replaced. This takes a minute or two."
     : "Writing the spec: Claude is reading the repository, which takes a minute or two.";
-  result.hidden = false;
+  status.hidden = false;
+  inlineError(byId("file-error"), "");
   const drafted = await V.busy(byId("file-draft"), "Writing…", () =>
     invoke("work_draft", { repo, text }).catch((err) => ({ error: String(err) })));
   for (const id of locked) byId(id).disabled = false;
   drafting = false;
+  status.hidden = true;
   if (drafted && !drafted.error && byId("file-repo").value !== repo) {
     drafted.error = `the spec was written for ${repo}, and the form now names ${byId("file-repo").value}; pick ${repo} and press Write spec again`;
   }
   if (drafted && drafted.error) {
     // The person's words stay in the form.
-    result.className = "error";
-    result.textContent = `error: ${drafted.error}`;
+    inlineError(byId("file-error"), `The spec wasn't written: ${drafted.error}`);
+    byId("file-draft").focus();
     return;
   }
   byId("file-title").value = drafted.title;
   byId("file-body").value = drafted.body;
-  result.className = "muted";
-  result.textContent = "Spec written. Check it, edit what is off, then Review.";
+  setFieldError(byId("file-title"), "");
+  byId("file-title").focus();
+  toast("success", "Spec written", "Check it, edit what is off, then Review.");
 });
 
 byId("file-send").addEventListener("click", async () => {
-  const send = byId("file-send");
-  const result = byId("file-result");
-  const filed = await V.busy(send, "Filing…", () =>
-    invoke("work_file", {
-      repo: byId("file-repo").value,
-      title: byId("file-title").value,
-      body: byId("file-body").value,
-    }).catch((err) => ({ error: String(err) })));
+  const filed = await V.busy(byId("file-send"), "Filing…", () =>
+    invoke("work_file", filingForm()).catch((err) => ({ error: String(err) })));
   if (filed === undefined) return;
-  result.hidden = false;
   if (filed && filed.error) {
-    // The text stays in the form, to fix and send again.
-    result.className = "error";
-    result.textContent = `error: ${filed.error}`;
-    showFiling("edit");
+    // The text stays in the form, to fix and send again; the error stays where it happened.
+    inlineError(byId("file-error"), `The issue wasn't filed: ${filed.error}`);
     return;
   }
-  // Filed: the dialog closes on an empty form, and a notice names the issue and links to it.
+  // Filed: the modal closes on an empty form, and a toast names the issue and links to it.
   const filedAs = V.filedNotice(byId("file-title").value, filed.url);
-  result.className = "";
-  result.replaceChildren();
-  result.hidden = true;
+  inlineError(byId("file-error"), "");
   byId("file-title").value = "";
   byId("file-body").value = "";
+  delete byId("file-title").dataset.touched;
   showFiling("edit");
   byId("filing").close();
-  notice(filedAs.text, filedAs.url);
+  toast("success", "Issue filed", filedAs.text, filedAs.url);
 });
 
 // Repositories and the runs Desk starts in them.
@@ -1527,7 +1755,12 @@ function repoRow(repo) {
     el("div", { className: "actions" }, buttons),
   ];
   const note = repoNotes.get(repo.repo);
-  if (note) children.push(el("pre", { className: note.startsWith("error") ? "error" : "" }, note));
+  if (note && note.startsWith("error")) {
+    const box = el("div", { className: "inline-errors" });
+    inlineError(box, note, false);
+    box.querySelector("button").addEventListener("click", () => repoNotes.delete(repo.repo));
+    children.push(box);
+  } else if (note) children.push(el("pre", {}, note));
   if (runs.output) children.push(el("pre", { className: "output" }, runs.output));
   return el("li", {}, children);
 }
@@ -1549,17 +1782,26 @@ byId("repo-path").addEventListener("keydown", (event) => {
   if (!byId("repo-add").disabled) byId("repo-add").click();
 });
 
+const PATH_EMPTY = "Give the folder of a repository's checkout.";
+checkOnLeave(byId("repo-path"), () => (byId("repo-path").value.trim() ? "" : PATH_EMPTY));
+
+// Add: a repository added is a toast; Paja's refusal is the page's inline error, over the field.
 byId("repo-add").addEventListener("click", async () => {
-  const path = byId("repo-path").value.trim();
-  const out = byId("repo-result");
-  if (!path) return;
+  const input = byId("repo-path");
+  const path = input.value.trim();
+  if (!checkFields([[input, path ? "" : PATH_EMPTY]])) return;
   const result = await V.busy(byId("repo-add"), "Adding…", () =>
     invoke("repo_add", { path }).catch((err) => ({ error: String(err) })));
   if (result === undefined) return;
-  out.hidden = false;
-  out.className = result && result.error ? "error" : "muted";
-  out.textContent = result && result.error ? `error: ${result.error}` : `Added; ${(result.imported || []).length} new items.`;
-  if (!result.error) byId("repo-path").value = "";
+  if (result && result.error) {
+    inlineError(byId("repo-error"), `${path} wasn't added: ${result.error}`);
+    return;
+  }
+  inlineError(byId("repo-error"), "");
+  input.value = "";
+  delete input.dataset.touched;
+  const added = V.addedNotice(path, result);
+  toast("success", added.title, added.text);
   refresh().catch(showError);
 });
 
@@ -1568,49 +1810,41 @@ byId("repo-add").addEventListener("click", async () => {
 // Paja's settings (`settings`), one field each, grouped; Save sends what changed (`settings_set`).
 let settingsShown = null;
 
-function settingInput(field) {
-  const id = `setting-${field.key}`;
-  if (field.kind === "choice") {
-    const select = el("select", { id, "data-key": field.key }, field.options.map((o) => el("option", { value: o }, o)));
-    select.value = field.value || field.fallback;
+function settingInput(setting) {
+  if (setting.kind === "choice") {
+    const select = el("select", { "data-key": setting.key }, setting.options.map((o) => el("option", { value: o }, o)));
+    select.value = setting.value || setting.fallback;
     return select;
   }
-  // Numbers are typed as text, so a typo reaches the check below instead of reading as empty.
-  const props = { id, "data-key": field.key, type: "text", placeholder: field.placeholder };
-  if (field.kind === "number") Object.assign(props, { inputmode: "numeric", className: "number" });
+  // Numbers are typed as text, so a typo reaches the check instead of reading as empty.
+  const props = { "data-key": setting.key, type: "text", placeholder: setting.placeholder };
+  if (setting.kind === "number") Object.assign(props, { inputmode: "numeric", className: "number" });
   const input = el("input", props);
-  input.value = field.value;
+  input.value = setting.value;
   return input;
 }
 
-function renderSettings(report) {
-  settingsShown = report;
-  const rows = [];
-  let group = null;
-  for (const field of V.settingFields(report)) {
-    if (field.group !== group) {
-      group = field.group;
-      rows.push(el("h3", {}, group));
-    }
-    rows.push(
-      el("div", { className: "setting" }, [
-        el("label", { for: `setting-${field.key}` }, field.label),
-        el("span", { className: "field" }, [
-          settingInput(field),
-          el("span", { className: "muted" }, [field.unit, field.unset].filter(Boolean).join(" ")),
-        ]),
-        el("span", { className: "about muted" }, field.about),
-      ]),
-    );
+// A setting as a field: its label, its control, and under it what decides while it is empty and
+// what it does. A number is checked when the person leaves it.
+function settingField(setting) {
+  const control = settingInput(setting);
+  const label = setting.unit ? `${setting.label} (${setting.unit})` : setting.label;
+  const box = field(`setting-${setting.key}`, label, control, [setting.unset, setting.about].filter(Boolean).join(" "));
+  if (setting.kind === "number") {
+    checkOnLeave(control, () => V.settingErrors(settingsShown, { [setting.key]: control.value })[setting.key] ?? "");
   }
-  byId("settings-fields").replaceChildren(...rows);
+  return box;
 }
 
-function settingsResult(text, isError) {
-  const out = byId("settings-result");
-  out.hidden = !text;
-  out.className = isError ? "error" : "muted";
-  out.textContent = text;
+// The settings under one heading per group (`V.settingGroups`).
+function renderSettings(report) {
+  settingsShown = report;
+  byId("settings-fields").replaceChildren(...V.settingGroups(report).map((g) =>
+    el("section", { className: "form-group" }, [el("h3", { className: "form-heading" }, g.group), ...g.fields.map(settingField)])));
+}
+
+function settingsError(text) {
+  inlineError(byId("settings-error"), text);
 }
 
 // The chosen repository's models (`models`) and the Kaava they are shown against: what the
@@ -1618,31 +1852,57 @@ function settingsResult(text, isError) {
 let modelsShown = null;
 let modelsKaava = null;
 
+// The models, under their heading, as a table with one row per role: the role, its model, its
+// effort (each a select named for the role), and what the role does. An effort refused shows its
+// message under that row's effort.
 function renderModels(models) {
   modelsShown = models;
   const box = byId("settings-models");
   if (!models || models.error) {
-    box.replaceChildren(...(models?.error ? [el("p", { className: "error" }, `Models: ${models.error}`)] : []));
+    const shown = [];
+    if (models?.error) {
+      const error = el("div", { className: "inline-errors" });
+      inlineError(error, `The models can't be read: ${models.error}`);
+      shown.push(el("h3", { className: "form-heading" }, "Models"), error);
+    }
+    box.replaceChildren(...shown);
     return;
   }
   const efforts = ["", ...(models.efforts || [])];
-  const rows = [el("h3", {}, `Models for ${models.repo}`)];
-  for (const row of V.modelRows(models, modelsKaava)) {
-    const model = el("select", { id: `model-${row.role}`, "data-role": row.role, "data-part": "model" },
+  const rows = V.modelRows(models, modelsKaava).map((row) => {
+    const model = el("select", { id: `model-${row.role}`, "data-role": row.role, "data-part": "model", "aria-label": `Model for ${row.role}` },
       V.modelOptions(models, row).map((o) => el("option", { value: o.value }, o.label)));
     model.value = row.model;
-    const effort = el("select", { "data-role": row.role, "data-part": "effort", title: "Effort" },
-      efforts.map((e) => el("option", { value: e }, e || "default effort")));
+    const effort = el("select", {
+      id: `effort-${row.role}`, "data-role": row.role, "data-part": "effort", "aria-label": `Effort for ${row.role}`,
+      "aria-describedby": `effort-${row.role}-error`,
+    }, efforts.map((e) => el("option", { value: e }, e || "default effort")));
     effort.value = row.effort;
-    rows.push(
-      el("div", { className: "setting" }, [
-        el("label", { for: `model-${row.role}` }, row.role),
-        el("span", { className: "field" }, [model, effort]),
-        el("span", { className: "about muted" }, row.about),
-      ]),
-    );
+    for (const select of [model, effort]) select.addEventListener("change", () => setFieldError(effort, modelErrors()[row.role] ?? ""));
+    return el("tr", {}, [
+      el("th", { scope: "row" }, row.role),
+      el("td", {}, model),
+      el("td", {}, el("div", { className: "field" }, [effort, el("p", { className: "field-error", id: `effort-${row.role}-error`, "aria-live": "polite" })])),
+      titleCell(row.about),
+    ]);
+  });
+  box.replaceChildren(
+    el("h3", { className: "form-heading" }, `Models for ${models.repo}`),
+    dataTable(`Models for ${models.repo}`, [["Role"], ["Model"], ["Effort"], ["What it does", "title"]], rows),
+  );
+}
+
+// What the model rows hold now, by role: `{ model, effort }`.
+function pickedModels() {
+  const picked = {};
+  for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
+    picked[input.dataset.role] = { ...picked[input.dataset.role], [input.dataset.part]: input.value };
   }
-  box.replaceChildren(...rows);
+  return picked;
+}
+
+function modelErrors() {
+  return modelsShown && !modelsShown.error ? V.modelErrors(modelsShown, pickedModels()) : {};
 }
 
 async function loadModels() {
@@ -1661,13 +1921,24 @@ async function loadModels() {
 }
 
 async function openSettings() {
-  settingsResult("", false);
+  settingsError("");
   const report = await invoke("settings").catch((err) => ({ error: String(err) }));
   if (report.error) {
     byId("settings-fields").replaceChildren();
-    settingsResult(`error: ${report.error}`, true);
+    settingsError(`The settings can't be read: ${report.error}`);
   } else renderSettings(report);
   await loadModels();
+}
+
+// Save checks every field first: each refused one shows its message under it, and the first
+// takes the focus. A model row's effort with no model is refused the same way.
+function checkSettings(entered) {
+  const errors = V.settingErrors(settingsShown, entered);
+  const models = modelErrors();
+  return checkFields([
+    ...[...byId("settings-fields").querySelectorAll("[data-key]")].map((input) => [input, errors[input.dataset.key] ?? ""]),
+    ...[...byId("settings-models").querySelectorAll("[data-part=effort]")].map((input) => [input, models[input.dataset.role] ?? ""]),
+  ]);
 }
 
 byId("settings-form").addEventListener("submit", async (event) => {
@@ -1676,25 +1947,11 @@ byId("settings-form").addEventListener("submit", async (event) => {
   if (byId("settings-save").disabled) return;
   const entered = {};
   for (const input of byId("settings-fields").querySelectorAll("[data-key]")) entered[input.dataset.key] = input.value;
-  const bad = V.badNumbers(settingsShown, entered);
-  if (bad.length) {
-    const names = V.settingFields(settingsShown).filter((f) => bad.includes(f.key)).map((f) => `${f.label} (${f.min} to ${f.max})`);
-    settingsResult(`Not saved: ${names.join(", ")} takes a whole number. Leave it empty for its default.`, true);
-    return;
-  }
+  if (!checkSettings(entered)) return;
   const changes = V.settingsChanges(settingsShown, entered);
-  const picked = {};
-  for (const input of byId("settings-models").querySelectorAll("[data-role]")) {
-    picked[input.dataset.role] = { ...picked[input.dataset.role], [input.dataset.part]: input.value };
-  }
-  const noModel = V.effortsWithoutModel(modelsShown, picked);
-  if (noModel.length) {
-    settingsResult(`Not saved: ${noModel.join(", ")} names an effort but no model. Choose the model too, or set the effort back to default.`, true);
-    return;
-  }
-  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, picked) : [];
+  const modelChanges = modelsShown && !modelsShown.error ? V.modelChanges(modelsShown, pickedModels()) : [];
   if (!changes.length && !modelChanges.length) {
-    settingsResult("Nothing to save: every field is as it was.", false);
+    toast("info", "Nothing to save", "Every field is as it was.");
     return;
   }
   // One at a time: a value Paja refuses stops there, with its reason, and the rest stay as typed.
@@ -1702,7 +1959,7 @@ byId("settings-form").addEventListener("submit", async (event) => {
     for (const change of changes) {
       const report = await invoke("settings_set", change).catch((err) => ({ error: String(err) }));
       if (report.error) {
-        settingsResult(`error: ${report.error}`, true);
+        settingsError(`Not saved: ${report.error}`);
         return;
       }
       settingsShown = report;
@@ -1710,11 +1967,12 @@ byId("settings-form").addEventListener("submit", async (event) => {
     for (const change of modelChanges) {
       const report = await invoke("models_set", { repo: modelsShown.repo, ...change }).catch((err) => ({ error: String(err) }));
       if (report.error) {
-        settingsResult(`error: ${report.error}`, true);
+        settingsError(`Not saved: ${report.error}`);
         return;
       }
       modelsShown = report;
     }
+    settingsError("");
     renderSettings(settingsShown);
     // The spend box shows the usage windows against these limits.
     limits = settingsShown;
@@ -1728,30 +1986,37 @@ byId("settings-form").addEventListener("submit", async (event) => {
       refreshKaava();
       await loadModels();
     }
-    // Everything saved: say when the change applies, beside Save.
-    settingsResult(
-      "Saved. A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
-      false,
+    // Everything saved: the toast says when the change applies.
+    toast(
+      "success",
+      "Settings saved",
+      "A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
     );
   });
 });
 
 // Closing while Desk's runs are going asks what happens to them.
+// Cancel has the focus, so Enter alone closes nothing and stops nothing.
 listen("paja://close-asked", (event) => {
   byId("closing-repos").textContent = (event.payload || []).join(", ");
-  if (!byId("closing").open) byId("closing").showModal();
+  inlineError(byId("closing-error"), "");
+  openModal(byId("closing"), byId("close-cancel"));
 });
-byId("close-leave").addEventListener("click", () => invoke("close_desk", { stop: false }).catch(showError));
+byId("close-leave").addEventListener("click", () =>
+  invoke("close_desk", { stop: false }).catch((err) => inlineError(byId("closing-error"), `Paja Desk didn't close: ${messageOf(err)}`)));
 // Desk waits for its runs to end (ending a stuck one after the grace period) before it closes.
+const CLOSING_BUTTONS = ["close-leave", "close-stop", "close-cancel", "close-x"];
 byId("close-stop").addEventListener("click", () => {
-  for (const id of ["close-leave", "close-stop", "close-cancel"]) byId(id).disabled = true;
-  byId("close-stop").textContent = "Stopping the runs...";
+  for (const id of CLOSING_BUTTONS) byId(id).disabled = true;
+  byId("close-stop").textContent = "Stopping the runs…";
   byId("closing-status").hidden = false;
+  inlineError(byId("closing-error"), "");
   invoke("close_desk", { stop: true }).catch((err) => {
-    for (const id of ["close-leave", "close-stop", "close-cancel"]) byId(id).disabled = false;
+    for (const id of CLOSING_BUTTONS) byId(id).disabled = false;
     byId("close-stop").textContent = "Stop them now and close";
     byId("closing-status").hidden = true;
-    showError(err);
+    inlineError(byId("closing-error"), `The runs weren't stopped: ${messageOf(err)}`);
+    byId("close-stop").focus();
   });
 });
 byId("close-cancel").addEventListener("click", () => byId("closing").close());
