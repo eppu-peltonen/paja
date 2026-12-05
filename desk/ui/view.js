@@ -64,6 +64,70 @@ function glyph(number) {
   return GLYPHS[n % GLYPHS.length];
 }
 
+// ---- Status -----------------------------------------------------------------------------------
+
+// The one status vocabulary (docs/design/desk.md, Status): every state Desk shows, on a card, a
+// worker, a run, an event or the pool, is one of these, with its word, its icon and its tone (the
+// support colour: `info`, `success`, `warning`, `error` or `gray`). The word is always shown, so
+// no state is told by colour alone.
+const STATUSES = {
+  running: { word: "running", icon: "◐", tone: "info" },
+  waiting: { word: "waiting", icon: "○", tone: "gray" },
+  "needs-you": { word: "needs you", icon: "!", tone: "warning" },
+  landed: { word: "landed", icon: "✓", tone: "success" },
+  failed: { word: "failed", icon: "✕", tone: "error" },
+  stopped: { word: "stopped", icon: "■", tone: "gray" },
+  paused: { word: "paused", icon: "‖", tone: "warning" },
+};
+// The core's names for those states: an item's status, a board column, a worker's outcome, a
+// stage's state.
+const STATUS_OF = {
+  active: "running", now: "running",
+  queued: "waiting", backlog: "waiting", ready: "waiting", blocked: "waiting", idle: "waiting", todo: "waiting",
+  escalated: "needs-you", held: "needs-you", needs_you: "needs-you",
+  done: "landed",
+  error: "failed",
+  down: "stopped", closed: "stopped",
+};
+// `{ key, word, icon, tone }` for `state`, one of the keys above or a core name for one. A state
+// this Desk doesn't know shows its own word, grey.
+function status(state) {
+  const key = STATUSES[state] ? state : STATUS_OF[state];
+  if (!key) return { key: "unknown", word: String(state ?? "unknown"), icon: "?", tone: "gray" };
+  return { key, ...STATUSES[key] };
+}
+
+// How a stage's state reads, for its segment's tooltip; its colour is the status it maps to.
+const STAGE_STATES = { done: "done", now: "in progress", failed: "failed", todo: "not started" };
+function stageName(stage) {
+  return stage.round != null && stage.name !== "plan" ? `${stage.name}, round ${stage.round}` : stage.name;
+}
+function stageTitle(stage) {
+  return `${stageName(stage)}: ${STAGE_STATES[stage.state] ?? stage.state}`;
+}
+
+// A card's stage bar: one segment per stage, each `{ tone, title }` (`todo` for one not started,
+// drawn as the empty track), and `label`, the bar's text alternative: the stage in progress, or
+// the one the run stopped on (`review, round 2`).
+function stageBar(stages) {
+  const all = stages || [];
+  const segments = all.map((s) => ({ tone: s.state === "todo" ? "todo" : status(s.state).tone, title: stageTitle(s) }));
+  const at = all.find((s) => s.state === "now") ?? all.filter((s) => s.state === "failed").at(-1);
+  const label = at ? stageName(at) : all.length && all.every((s) => s.state === "done") ? "every stage done" : "not started";
+  return { segments, label };
+}
+
+// The tags that mark an item's risk and labels, each `{ key, text }`, in a fixed order: high risk
+// (the card's `high_risk`), follow-up (the item's priority) and blocked (the card's `blocked`).
+// Their colours are desk.css's, one per key.
+function labelTags(card, item) {
+  const tags = [];
+  if (card?.high_risk) tags.push({ key: "high-risk", text: "high risk" });
+  if (item?.priority === "follow-up") tags.push({ key: "follow-up", text: "follow-up" });
+  if (card?.blocked) tags.push({ key: "blocked", text: "blocked" });
+  return tags;
+}
+
 // `first`, `rework 1`, `rework 2`: the review round (1 up) as the person reads it.
 function roundLabel(round) {
   return !round || round <= 1 ? "first" : `rework ${round - 1}`;
@@ -168,7 +232,9 @@ function doing(worker) {
 
 // The factory strip: one station per part, in the order work flows, each with what it holds
 // now. `status` is `pool_status`, `items` the repository's work items.
-// Each station is `{ part, does, count, label, rows: [{ number, text }], note, hot }`.
+// Each station is `{ part, does, count, label, rows: [{ number, text }], note, empty, state }`,
+// `empty` what its tile says with nothing in it and `state` the status it shows (Posti's needs
+// you while it holds an item), else null.
 function stations(status, items) {
   const workers = status?.workers || [];
   const waiting = status?.waiting || [];
@@ -182,41 +248,45 @@ function stations(status, items) {
   const last = (status?.landed || [])[0];
   return [
     {
-      part: "Jono", does: "work queue · GitHub issues", count: queued.length, label: "queued",
+      part: "Jono", does: "Work queue, GitHub issues", count: queued.length, label: "queued",
       rows: queued.map((w) => ({ number: w.number, text: w.ready ? "ready, waits for a worker" : w.why })),
       note: parked.length ? parked.map((w) => `#${w.number} ${w.why}`).join("; ") : "",
+      empty: "Queued items appear here.", state: null,
     },
     {
-      part: "Ahjo", does: "environments · worktree and ports", count: envs.length, label: "open",
+      part: "Ahjo", does: "Environments: worktree and ports", count: envs.length, label: "open",
       rows: envs.map((e) => ({
         number: e.number,
         text: `${e.kind === "work" ? "" : `${e.kind} · `}ports ${e.port_base}-${e.port_base + e.port_count - 1}`,
       })),
       note: at("Ahjo").length ? `setting up ${at("Ahjo").length}` : "",
+      empty: "Open environments appear here.", state: null,
     },
     {
-      part: "Mestari", does: "builds, fixes and lands", count: at("Mestari").length, label: "working",
-      rows: at("Mestari").map(worker), note: "",
+      part: "Mestari", does: "Builds, fixes and lands", count: at("Mestari").length, label: "working",
+      rows: at("Mestari").map(worker), note: "", empty: "Items being built or landed appear here.", state: null,
     },
     {
-      part: "Vasara", does: "checks, CI and reviewers", count: at("Vasara").length, label: "verifying",
-      rows: at("Vasara").map(worker), note: "",
+      part: "Vasara", does: "Checks, CI and reviewers", count: at("Vasara").length, label: "verifying",
+      rows: at("Vasara").map(worker), note: "", empty: "Items being checked or reviewed appear here.", state: null,
     },
     {
-      part: "Posti", does: "asks you · notices", count: held.length, label: "need you",
+      part: "Posti", does: "Asks you, sends notices", count: held.length, label: "need you",
       rows: held.map((i) => ({ number: i.number, text: short(firstLine(i.brief?.decision || i.note)) || "waits for your answer" })),
-      note: "", hot: held.length > 0,
+      note: "", empty: "Items that wait for your answer appear here.", state: held.length > 0 ? "needs-you" : null,
     },
     {
-      part: "Main", does: "landed in the last 24 hours", count: status?.landed_last_day ?? 0, label: "landed",
-      rows: [], note: last ? `last: #${last.number}` : "",
+      part: "Main", does: "Landed in the last 24 hours", count: status?.landed_last_day ?? 0, label: "landed",
+      rows: [], note: last ? `last: #${last.number}` : "", empty: "", state: null,
     },
   ];
 }
 
-// The Kaava line: what every agent works from, from `kaava`'s JSON.
-function kaavaLine(kaava) {
-  if (!kaava || kaava.error) return "";
+// The Kaava row: what every agent works from, from `kaava`'s JSON, as tags: `at`, the default
+// branch's commit; `files`, each file of Kaava with what it holds; `roles`, each agent role's
+// model. Null when Kaava couldn't be read.
+function kaavaTags(kaava) {
+  if (!kaava || kaava.error) return null;
   const at = kaava.branch && kaava.commit ? `${kaava.branch} ${kaava.commit.slice(0, 7)}` : "no default branch";
   const files = (kaava.files || []).map((f) => {
     const name = f.path.replace(/^\.paja\//, "");
@@ -224,8 +294,7 @@ function kaavaLine(kaava) {
     return f.path === "CLAUDE.md" ? name : `${name} ${f.entries}`;
   });
   const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}${r.set_in === "settings" ? " (settings)" : ""}`);
-  const line = `every agent works from ${at}: ${files.join(" · ")}`;
-  return roles.length ? `${line} · roles: ${roles.join(", ")}` : line;
+  return { at, files, roles };
 }
 
 // The part an activity line belongs to.
@@ -246,10 +315,14 @@ function eventPart(event) {
 }
 
 // One activity line from a `pool.*` or `run.*` event, or null for the events the strip skips:
-// `{ ts_ms, what, number, detail }`.
+// `{ ts_ms, what, state, number, detail, part }`, `state` the status a line that reports one
+// shows (its `what` is that status's word), else null.
 function activityLine(event) {
   const d = event.data || {};
-  const line = (what, detail) => ({ ts_ms: event.ts_ms, what, number: d.number ?? null, detail, part: eventPart(event) });
+  const line = (what, detail) => {
+    const state = ["failed", "landed", "needs-you"].includes(what) ? what : null;
+    return { ts_ms: event.ts_ms, what: state ? status(state).word : what, state, number: d.number ?? null, detail, part: eventPart(event) };
+  };
   switch (event.kind) {
     case "pool.admitted": {
       // A plan that failed names no files: the item runs alone, and the line says why.
@@ -273,20 +346,12 @@ function activityLine(event) {
       return line("landed", bits.join(", "));
     }
     case "run.escalated":
-      return line("needs you", "waiting for your answer");
+      return line("needs-you", "waiting for your answer");
     case "pool.workers":
       return line("workers", `${d.workers} workers`);
     default:
       return null;
   }
-}
-
-// How an item's outcome reads in Desk: the core's `held` (escalated) is an item that needs the
-// person's answer.
-function outcomeLabel(outcome, now) {
-  // An item held then set waiting needs nobody any more.
-  if (outcome === "held" && now === "waiting") return "held, now waiting";
-  return outcome === "held" ? "needs your answer" : outcome;
 }
 
 // The activity strip's lines, oldest first (`pool_events` returns the newest first).
@@ -464,21 +529,23 @@ function modelChanges(models, entered) {
 // ---- Board ------------------------------------------------------------------------------------
 
 // The board's columns, in the order work moves, from `pool_board`: each `{ key, title, count,
-// hot, cards }`. Done counts every landed item, though it holds only the newest; needs you is hot
-// while it holds any. `closed` is needs you's escalated items whose issue closed: not counted.
+// hot, state, empty, cards, closed }`. Done counts every landed item, though it holds only the
+// newest; needs you is hot while it holds any. `state` is its cards' status (`closed`, needs
+// you's escalated items whose issue closed, are stopped, and not counted); `empty` the line it
+// shows with no card.
 const COLUMNS = [
-  ["backlog", "backlog"],
-  ["ready", "ready"],
-  ["needs_you", "needs you"],
-  ["running", "running"],
-  ["done", "done"],
+  ["backlog", "Backlog", "Items that wait on another item or on planning appear here."],
+  ["ready", "Ready", "Items that wait only for a free worker appear here."],
+  ["needs_you", "Needs you", "Items Paja stopped on until you answer appear here."],
+  ["running", "Running", "Items a run is working on appear here."],
+  ["done", "Done", "Items that landed appear here."],
 ];
 function boardColumns(board) {
-  return COLUMNS.map(([key, title]) => {
+  return COLUMNS.map(([key, title, empty]) => {
     const cards = board?.[key] || [];
     const count = key === "done" ? board?.done_total ?? cards.length : cards.length;
     const closed = key === "needs_you" ? board?.needs_you_closed || [] : [];
-    return { key, title, count, hot: key === "needs_you" && count > 0, cards, closed };
+    return { key, title, count, hot: key === "needs_you" && count > 0, state: status(key).key, empty, cards, closed };
   });
 }
 
@@ -548,23 +615,20 @@ function notifications(shown) {
   return list;
 }
 
-// How a stage's state reads, for its segment's tooltip.
-const STAGE_STATES = { done: "done", now: "in progress", failed: "failed", todo: "not started" };
-function stageTitle(stage) {
-  const round = stage.round != null && stage.name !== "plan" ? `, round ${stage.round}` : "";
-  return `${stage.name}${round}: ${STAGE_STATES[stage.state] ?? stage.state}`;
-}
-
-// The line under a card's title: for running, its stage and where it runs; for done, how long it
-// took; then what it spent.
+// A card's facts line, under its title, in a fixed order of what applies: the stage and round
+// with where it runs (running), what it waits on (backlog), what it spent, how long it took
+// (done).
 function cardFacts(card, column) {
   const facts = [];
   if (column === "running") {
     const where = card.worker != null ? `worker ${card.worker}` : "its own run";
-    facts.push(card.stage ? `${card.stage} on ${where}` : `on ${where}`);
+    const now = (card.stages || []).find((s) => s.state === "now");
+    const stage = now ? stageName(now) : card.stage;
+    facts.push(stage ? `${stage} on ${where}` : `on ${where}`);
   }
-  if (column === "done" && card.took_ms != null) facts.push(`took ${duration(card.took_ms)}`);
+  if (card.blocked) facts.push(card.blocked);
   facts.push(`${usd(card.cost_usd)} · ${tokens(card.tokens)} tokens`);
+  if (column === "done" && card.took_ms != null) facts.push(`took ${duration(card.took_ms)}`);
   return facts.join(" · ");
 }
 
@@ -576,16 +640,18 @@ function spendLine(day) {
 // The usage windows against the limits Paja stops at: `limits` is `{ session, weekly }` in
 // percent (null for one not known), each `{ label, used, limit, near, resets }` with `used` and
 // `limit` whole percents. The limit is the one a run judges by (`kaava`'s `limits`: the setting,
-// else the repository's `.paja/models` line, else the default), so `near` is where Paja stops.
+// else the repository's `.paja/models` line, else the default), so `near` is where Paja stops,
+// and `resets` says so in words as well as the meter's colour.
 function windowRows(windows, limits, now) {
   return (windows || []).map((w) => {
     const lim = limits?.[w.kind] ?? null;
+    const near = lim != null && w.used_percent >= lim;
     return {
       label: `${w.kind} (${w.name})`,
       used: Math.round(w.used_percent),
       limit: lim,
-      near: lim != null && w.used_percent >= lim,
-      resets: `resets in ${duration(w.resets_at - now)}`,
+      near,
+      resets: `${near ? "at the limit, " : ""}resets in ${duration(w.resets_at - now)}`,
     };
   });
 }
@@ -633,21 +699,24 @@ function mergeBoards(boards) {
   };
 }
 
-// A status as the person reads it: the core's `escalated` needs them, `active` is running.
-const STATUS_WORDS = { escalated: "needs you", active: "running" };
-function statusWord(status) {
-  return STATUS_WORDS[status] ?? status;
+// What a feed line's item was before its change, as the person reads it: `new` for an imported
+// item. Its state after is `status(line.to)`.
+function feedFrom(line) {
+  return line.from ? status(line.from).word : "new";
 }
 
-// A feed line's change: `queued → running`, or `new → queued` for an imported item.
-function feedChange(line) {
-  return `${line.from ? statusWord(line.from) : "new"} → ${statusWord(line.to)}`;
+// A worker's state: running while it is on an item, waiting while it is up and idle, stopped
+// while no pool keeps it.
+function workerState(worker) {
+  if (worker.number != null) return "running";
+  return worker.up ? "waiting" : "stopped";
 }
 
-// What a worker is doing: `#12 review`, `idle`, or `down` while no pool keeps it.
-function workerText(worker) {
-  if (worker.number != null) return `#${worker.number} ${worker.stage ?? ""}`.trim();
-  return worker.up ? "idle" : "down";
+// How a run that left a worker ended, as a state: `held` needs the person, unless the item was
+// set waiting since; `error` failed.
+function outcomeState(outcome, now) {
+  if (outcome === "held" && now === "waiting") return "waiting";
+  return status(outcome).key === "unknown" ? outcome : status(outcome).key;
 }
 
 // The person's words a drafted spec quotes after its "Asked for as:" line (`paja work draft`
@@ -776,10 +845,11 @@ function dragBoxes(total, sizes, handle, delta, min = BOX_MIN) {
 
 const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
-  workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaLine, eventPart, outcomeLabel, activityLine, activityLines,
+  status, stageTitle, stageBar, labelTags,
+  workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaTags, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges, effortsWithoutModel,
   askedFor, filedNotice, recordText, barButtons, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
-  boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, stageTitle, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, statusWord, feedChange, workerText,
+  boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

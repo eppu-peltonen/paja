@@ -136,14 +136,93 @@ test("activity lines say what happened, oldest first", () => {
   assert.equal(v.activityLine({ kind: "pool.worker", ts_ms: 1, data: { number: 35, worker: 1, stage: "build" } }), null);
   assert.equal(v.activityLine({ kind: "pool.worker", ts_ms: 1, data: { number: 35, worker: 1, stage: "done", outcome: "landed" } }), null);
   assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).what, "needs you");
+  // A line that reports a state shows it through the status vocabulary; the others show none.
+  assert.equal(v.activityLine({ kind: "run.escalated", ts_ms: 1, data: { number: 5 } }).state, "needs-you");
+  assert.deepEqual([failed.state, lines[2].state, lines[0].state, lines[1].state], ["failed", "landed", null, null]);
   assert.equal(v.activityLine({ kind: "run.round", ts_ms: 1, data: { round: 2, verdict: "changes" } }).detail, "round 2 changes");
 });
 
-test("an escalated outcome reads as needing the person's answer", () => {
-  assert.equal(v.outcomeLabel("held"), "needs your answer");
-  assert.equal(v.outcomeLabel("landed"), "landed");
-  assert.equal(v.outcomeLabel("held", "waiting"), "held, now waiting");
-  assert.equal(v.outcomeLabel("held", "escalated"), "needs your answer");
+test("every state has its word, its icon and its support colour", () => {
+  const shown = (state) => {
+    const s = v.status(state);
+    return [s.key, s.word, s.icon, s.tone];
+  };
+  assert.deepEqual(shown("running"), ["running", "running", "◐", "info"]);
+  assert.deepEqual(shown("waiting"), ["waiting", "waiting", "○", "gray"]);
+  assert.deepEqual(shown("needs-you"), ["needs-you", "needs you", "!", "warning"]);
+  assert.deepEqual(shown("landed"), ["landed", "landed", "✓", "success"]);
+  assert.deepEqual(shown("failed"), ["failed", "failed", "✕", "error"]);
+  assert.deepEqual(shown("stopped"), ["stopped", "stopped", "■", "gray"]);
+  assert.deepEqual(shown("paused"), ["paused", "paused", "‖", "warning"]);
+  // No two states look alike: each differs in its icon and its word.
+  const states = ["running", "waiting", "needs-you", "landed", "failed", "stopped", "paused"].map(v.status);
+  assert.equal(new Set(states.map((s) => s.icon)).size, states.length);
+  assert.equal(new Set(states.map((s) => s.word)).size, states.length);
+  for (const s of states) assert.ok(s.word && s.icon, "never colour alone");
+});
+
+test("the core's names for a state read as the state they are", () => {
+  const key = (name) => v.status(name).key;
+  assert.deepEqual(["active", "now"].map(key), ["running", "running"]);
+  assert.deepEqual(["queued", "backlog", "ready", "blocked", "idle", "todo"].map(key), Array(6).fill("waiting"));
+  assert.deepEqual(["escalated", "held", "needs_you"].map(key), ["needs-you", "needs-you", "needs-you"]);
+  assert.equal(key("done"), "landed");
+  assert.equal(key("error"), "failed");
+  assert.deepEqual(["down", "closed"].map(key), ["stopped", "stopped"]);
+  // A state this Desk doesn't know shows its own word, grey.
+  assert.deepEqual(v.status("retired"), { key: "unknown", word: "retired", icon: "?", tone: "gray" });
+  assert.equal(v.status(undefined).word, "unknown");
+});
+
+test("a run that left a worker ends in a state", () => {
+  assert.equal(v.outcomeState("held"), "needs-you");
+  assert.equal(v.outcomeState("landed"), "landed");
+  assert.equal(v.outcomeState("error"), "failed");
+  assert.equal(v.outcomeState("paused"), "paused");
+  assert.equal(v.outcomeState("held", "waiting"), "waiting");
+  assert.equal(v.outcomeState("held", "escalated"), "needs-you");
+  assert.equal(v.outcomeState("unknown"), "unknown");
+});
+
+test("only the status function maps a state to a colour or a word", () => {
+  const read = (name) => require("node:fs").readFileSync(require("node:path").join(__dirname, name), "utf8");
+  const desk = read("desk.js");
+  // desk.js draws a state only through V.status: no tone of its own, no dot, no word table.
+  assert.ok(!/tone-(info|success|warning|error|gray)/.test(desk));
+  assert.ok(!/support-|className: "dot|STATUS_WORDS/.test(desk));
+  // desk.css colours a state only by the tone classes the status function names.
+  const css = read("desk.css");
+  assert.ok(!/\.dot(?![\w-])|\.box(?![\w-])|\.box-title(?![\w-])/.test(css), "the dot and the framed box are gone");
+});
+
+test("a stage bar colours each stage by its status and says where the run is", () => {
+  const stages = [
+    { name: "plan", round: null, state: "done" },
+    { name: "build", round: 1, state: "done" },
+    { name: "review", round: 1, state: "failed" },
+    { name: "fix", round: 2, state: "done" },
+    { name: "review", round: 2, state: "now" },
+    { name: "land", round: 2, state: "todo" },
+  ];
+  const bar = v.stageBar(stages);
+  assert.deepEqual(bar.segments.map((s) => s.tone), ["success", "success", "error", "success", "info", "todo"]);
+  assert.equal(bar.segments[4].title, "review, round 2: in progress");
+  assert.equal(bar.label, "review, round 2");
+  // A run stopped on a stage names that stage; one with every stage done says so.
+  assert.equal(v.stageBar(stages.slice(0, 3)).label, "review, round 1");
+  assert.equal(v.stageBar(stages.slice(0, 2)).label, "every stage done");
+  assert.equal(v.stageBar([]).label, "not started");
+  assert.equal(v.stageBar([{ name: "plan", round: null, state: "now" }]).label, "plan");
+});
+
+test("risk and labels are tags in a fixed order", () => {
+  assert.deepEqual(v.labelTags({ high_risk: true, blocked: "waits on #12" }, { priority: "follow-up" }), [
+    { key: "high-risk", text: "high risk" },
+    { key: "follow-up", text: "follow-up" },
+    { key: "blocked", text: "blocked" },
+  ]);
+  assert.deepEqual(v.labelTags({ blocked: null }, { priority: "work" }), []);
+  assert.deepEqual(v.labelTags(null, undefined), []);
 });
 
 test("an item's glyph follows its number and differs between neighbours", () => {
@@ -197,12 +276,17 @@ test("the factory strip puts each item at the part holding it", () => {
   assert.deepEqual(by.Mestari.rows, [{ number: 618, text: "builder writes the change" }]);
   assert.deepEqual(by.Vasara.rows, [{ number: 620, text: "reviewer 2 of 2 reads the diff" }]);
   // A brief's decision reads better than the raw question's first line.
-  assert.deepEqual([by.Posti.count, by.Posti.hot, by.Posti.rows.map((r) => r.text)], [2, true, ["Which API?", "Keep v1?"]]);
+  assert.deepEqual([by.Posti.count, by.Posti.state, by.Posti.rows.map((r) => r.text)], [2, "needs-you", ["Which API?", "Keep v1?"]]);
+  assert.equal(by.Mestari.state, null);
+  // A station with nothing in it says what would appear there.
+  const empty = Object.fromEntries(v.stations({}, []).map((s) => [s.part, s]));
+  assert.deepEqual([empty.Posti.count, empty.Posti.state, empty.Posti.empty], [0, null, "Items that wait for your answer appear here."]);
+  assert.ok(["Jono", "Ahjo", "Mestari", "Vasara"].every((p) => empty[p].empty));
   // The count is the core's, which sees every landing of the day, not only the latest five.
   assert.deepEqual([by.Main.count, by.Main.note], [7, "last: #617"]);
 });
 
-test("the Kaava line names the commit and what each file holds", () => {
+test("the Kaava row's tags name the commit, what each file holds and each role's model", () => {
   const kaava = {
     branch: "origin/main", commit: "4516e2fcd2fd",
     files: [
@@ -211,15 +295,12 @@ test("the Kaava line names the commit and what each file holds", () => {
       { path: ".paja/labels", present: false, entries: 0 },
     ],
   };
-  assert.equal(v.kaavaLine(kaava), "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default)");
-  kaava.roles = [{ role: "build", model: "opus" }, { role: "review", model: "sonnet" }];
-  assert.equal(
-    v.kaavaLine(kaava),
-    "every agent works from origin/main 4516e2f: CLAUDE.md · checks 3 · labels (default) · roles: build opus, review sonnet",
-  );
-  kaava.roles[1].set_in = "settings";
-  assert.ok(v.kaavaLine(kaava).endsWith("roles: build opus, review sonnet (settings)"));
-  assert.equal(v.kaavaLine({ error: "x" }), "");
+  assert.deepEqual(v.kaavaTags(kaava), { at: "origin/main 4516e2f", files: ["CLAUDE.md", "checks 3", "labels (default)"], roles: [] });
+  kaava.roles = [{ role: "build", model: "opus" }, { role: "review", model: "sonnet", set_in: "settings" }];
+  assert.deepEqual(v.kaavaTags(kaava).roles, ["build opus", "review sonnet (settings)"]);
+  assert.equal(v.kaavaTags({ files: [] }).at, "no default branch");
+  assert.equal(v.kaavaTags({ error: "x" }), null);
+  assert.equal(v.kaavaTags(null), null);
 });
 
 test("activity lines name the part that did it", () => {
@@ -393,9 +474,12 @@ const BOARD = {
 
 test("the board has five columns in the order work moves, needs you hot while it holds any", () => {
   const cols = v.boardColumns(BOARD);
-  assert.deepEqual(cols.map((c) => c.title), ["backlog", "ready", "needs you", "running", "done"]);
+  assert.deepEqual(cols.map((c) => c.title), ["Backlog", "Ready", "Needs you", "Running", "Done"]);
   assert.deepEqual(cols.map((c) => c.count), [1, 2, 1, 1, 40]);
   assert.deepEqual(cols.map((c) => c.hot), [false, false, true, false, false]);
+  assert.deepEqual(cols.map((c) => c.state), ["waiting", "waiting", "needs-you", "running", "landed"]);
+  // Every column says, in one line, what would appear in it.
+  assert.ok(cols.every((c) => c.empty && !c.empty.includes("\n")));
   assert.deepEqual(cols[2].closed.map((c) => c.number), [8]);
   assert.deepEqual(cols[0].closed, []);
   assert.equal(v.boardColumns({ needs_you: [] })[2].hot, false);
@@ -467,12 +551,15 @@ test("the notifications stack the error, the needs-you and version warnings and 
   assert.deepEqual(v.notifications({ needs: null, paused: "" }), []);
 });
 
-test("a card says where it runs, how long it took and what it spent", () => {
+test("a card's facts say its stage and round, what it waits on, what it spent and how long it took", () => {
   const card = { stage: "review", worker: 2, cost_usd: 0.5, tokens: 12345, took_ms: 433000 };
   assert.equal(v.cardFacts(card, "running"), "review on worker 2 · $0.50 · 12.3k tokens");
+  const reviewing = { ...card, stages: [{ name: "build", round: 2, state: "done" }, { name: "review", round: 2, state: "now" }] };
+  assert.equal(v.cardFacts(reviewing, "running"), "review, round 2 on worker 2 · $0.50 · 12.3k tokens");
   assert.equal(v.cardFacts({ ...card, worker: null, stage: null }, "running"), "on its own run · $0.50 · 12.3k tokens");
-  assert.equal(v.cardFacts(card, "done"), "took 7m 13s · $0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts(card, "done"), "$0.50 · 12.3k tokens · took 7m 13s");
   assert.equal(v.cardFacts(card, "ready"), "$0.50 · 12.3k tokens");
+  assert.equal(v.cardFacts({ ...card, blocked: "waits on #12" }, "backlog"), "waits on #12 · $0.50 · 12.3k tokens");
   assert.equal(v.stageTitle({ name: "review", round: 2, state: "failed" }), "review, round 2: failed");
   assert.equal(v.stageTitle({ name: "plan", round: null, state: "now" }), "plan: in progress");
 });
@@ -485,7 +572,7 @@ test("usage windows read against the limit Paja stops at", () => {
   // The limits a run judges by (a `.paja/models` line may set the weekly one to 80).
   assert.deepEqual(v.windowRows(windows, { session: 90, weekly: 80 }, 0), [
     { label: "session (five_hour)", used: 40, limit: 90, near: false, resets: "resets in 1h 0m" },
-    { label: "weekly (seven_day)", used: 85, limit: 80, near: true, resets: "resets in 2h 0m" },
+    { label: "weekly (seven_day)", used: 85, limit: 80, near: true, resets: "at the limit, resets in 2h 0m" },
   ]);
   // No limit known: none is shown and nothing is marked near.
   const unknown = v.windowRows(windows, null, 0);
@@ -534,11 +621,12 @@ test("the boards of several repositories merge into one with every card keeping 
 });
 
 test("the feed and the workers name things by what they mean to the person", () => {
-  assert.equal(v.feedChange({ from: "active", to: "escalated" }), "running → needs you");
-  assert.equal(v.feedChange({ from: null, to: "queued" }), "new → queued");
-  assert.equal(v.workerText({ up: true, number: 12, stage: "review" }), "#12 review");
-  assert.equal(v.workerText({ up: true }), "idle");
-  assert.equal(v.workerText({ up: false }), "down");
+  assert.equal(v.feedFrom({ from: "active", to: "escalated" }), "running");
+  assert.equal(v.feedFrom({ from: null, to: "queued" }), "new");
+  assert.equal(v.status("escalated").word, "needs you");
+  assert.equal(v.workerState({ up: true, number: 12, stage: "review" }), "running");
+  assert.equal(v.workerState({ up: true }), "waiting");
+  assert.equal(v.workerState({ up: false }), "stopped");
 });
 
 test("a drafted spec is written again from the words it quotes, as edited", () => {

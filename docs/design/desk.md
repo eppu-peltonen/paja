@@ -35,30 +35,30 @@ and a reader learns what the colour means from its name.
 | --- | --- |
 | `background` | The window behind everything. |
 | `background-hover`, `background-active`, `background-selected` | A row or a ghost button on `background`, under the pointer, pressed, or selected (the open navigation entry). |
-| `layer-01`, `layer-02`, `layer-03` | Surfaces stacked on the background: a card or station on `background` is `layer-01`; something on `layer-01` is `layer-02`. Also the empty track of a meter or a stage bar (`layer-02`). |
+| `layer-01`, `layer-02`, `layer-03` | Surfaces stacked on the background: a card, tile or table row on `background` is `layer-01`; something on `layer-01` is `layer-02` (a tag, a table's header row). Also the empty track of a meter or a stage bar (`layer-02`). |
 | `layer-hover-01`, `layer-hover-02` | A clickable row or card on that layer under the pointer. |
 | `field-01`, `field-02` | An input, text area or select on `background` (`01`) or on `layer-01` (`02`); `field-hover-01` under the pointer. |
 | `overlay` | Behind an open dialog. |
 | `text-primary` | Body text, titles, figures. |
-| `text-secondary` | Labels, column and section headings, the names beside values. |
+| `text-secondary` | Labels, section headings, the names beside values, a card's facts, an empty state's line. |
 | `text-helper` | Text that explains or annotates: times, counts, file lists, dimmed rows. |
 | `text-placeholder` | A field's placeholder. |
 | `text-error` | Text that reports an error. |
 | `text-on-color` | Text on a filled colour: a primary button, an item tag. |
 | `text-inverse` | Text on a light fill (`support-warning` behind a badge). |
 | `text-disabled` | Text of a control that can't be used. |
-| `border-subtle-00`, `border-subtle-01` | Dividers between rows (`00`) and the edges of boxes and fields (`01`). |
+| `border-subtle-00`, `border-subtle-01` | Dividers between rows (`00`), the edges of fields and the rule under a board column's heading (`01`). |
 | `border-strong-01` | An edge that has to read clearly, such as a field that must be noticed. |
 | `border-interactive` | The edge of the open navigation entry, and anything under the pointer that can be clicked or dragged. |
 | `border-disabled` | The edge of a control that can't be used. |
 | `link-primary`, `link-primary-hover` | A link, and the text of a ghost button. |
 | `interactive` | The colour of action where no narrower token fits. |
 | `focus` | The keyboard focus outline. |
-| `support-error` | State: failed, blocked, refused. A failed stage. |
-| `support-success` | State: done, passed, running well. |
-| `support-warning` | State: needs the person, near a limit, paused. |
-| `support-info` | State: in progress, or information to notice (a recommendation). |
-| `status-gray` | State: stopped or idle. |
+| `support-error` | State: failed, refused. A failed stage. The high-risk tag's edge. |
+| `support-success` | State: landed, passed. A done stage. |
+| `support-warning` | State: needs you, paused, near a limit. The blocked tag's edge. |
+| `support-info` | State: running, in progress, or information to notice (a recommendation). |
+| `status-gray` | State: waiting or stopped. The follow-up tag's edge. |
 | `button-primary` (`-hover`, `-active`) | The fill of the view's one primary button. |
 | `button-secondary` (`-hover`, `-active`) | The fill of a secondary button. |
 | `button-danger-primary`, `button-danger-hover`, `button-danger-active` | The fill of a danger button: an action that ends running work or removes something. |
@@ -79,8 +79,8 @@ Carbon's spacing scale, every step a multiple of 2px and the main steps of 8px:
 | --- | --- | --- |
 | `spacing-01` | 2px | Between the parts of one small thing: tick marks, stage segments, a label's line under a title. |
 | `spacing-02` | 4px | Inside a compact control or tag; between a row's lines. |
-| `spacing-03` | 8px | Inside a card, a box body, a button; between controls in a row. |
-| `spacing-04` | 12px | Between boxes and columns; the page's edges. |
+| `spacing-03` | 8px | Inside a tag, a button; between controls in a row. |
+| `spacing-04` | 12px | Inside a card and a table cell; between regions and columns; the page's edges. |
 | `spacing-05` | 16px | Between groups; inside a dialog. |
 | `spacing-06` to `spacing-09` | 24px to 48px | Between regions and large blocks. |
 
@@ -96,11 +96,11 @@ a rule takes the ones it needs from one style:
 | Style | Size | For |
 | --- | --- | --- |
 | `body-01` | 14px, loose | Body text: the default for the whole screen. |
-| `body-compact-01` | 14px, tight | Text in a single-line control or a dense row. |
-| `label-01` | 12px | Labels: the pool's state in the header, a tile's label, the activity feed, small notes. |
+| `body-compact-01` | 14px, tight | Text in a single-line control, a table cell, an empty state's line. |
+| `label-01` | 12px | Labels: a status indicator, a tag, a tile's label, a card's facts, the activity feed, small notes. |
 | `helper-text-01` | 12px | Explanations under or beside a value. |
-| `code-01`, `code-02` | 12px, 14px | Mono text, small and body size. |
-| `heading-compact-01` | 14px semibold | Box titles, section headings inside a box, a station's name. |
+| `code-01`, `code-02` | 12px, 14px | Mono text, small and body size; `code-01` for a table's numbers and times. |
+| `heading-compact-01` | 14px semibold | Region titles, board column headings, a card's title, a table's headers, section headings. |
 | `heading-compact-02` | 16px semibold | A page's or a dialog's title; a tile's value. |
 
 ### Sizes
@@ -118,11 +118,13 @@ selects. `header-height` (48px) is the header's. A control picks one size for it
    third family, never mono for prose.
 4. **Colour means state or action, never decoration.** A colour other than the neutrals (background, layers, text,
    borders) says either a state (the support colours: error, success, warning, info) or that something can be acted on
-   (the interactive colour, links, the primary button, the focus outline). Box frames, headings and labels are
-   neutral. The item tags are the one exception, as data.
+   (the interactive colour, links, the primary button, the focus outline). Regions, headings and labels are
+   neutral. The item tags are the one exception, as data. A state is never shown by colour alone: it is a status
+   indicator, with its icon and its word (see Status).
 5. **Sentence case.** Every label, title, button and heading capitalises only its first word and proper names
    (Paja's part names are proper names). No all-capitals text, no `text-transform: uppercase`. Text already on
-   `main` that isn't (the lower-case box titles) is put right by the change that next edits it.
+   `main` that isn't is put right by the change that next edits it. A status indicator's word and a tag's text are
+   values, not titles, and stay lower case (`needs you`, `high risk`).
 6. **One primary action per view.** At most one primary button is offered in a page, and one in a dialog, at a time;
    every other action is secondary, ghost or danger (see Buttons). The header's run button is the shell's own, the
    same on every page, and is not counted with the page's.
@@ -143,7 +145,8 @@ serves, and nowhere else.
   1. the product name, Paja Desk;
   2. the repository switcher (`#repo-pick`, a select), shown with one repository too, so the person always sees where
      they are; with two or more it also offers `all repositories`;
-  3. the pool's state: its status dot, one word (`running`, `paused`, `stopped`) and the workers up of all it has;
+  3. the pool's state: its status indicator (`running`, `paused` or `stopped`, see Status) and the workers up of all
+     it has;
   4. on the right, the actions on the whole factory: New work, then the pool's run buttons (`barButtons`: Stop now,
      then the primary, last).
 
@@ -165,8 +168,9 @@ serves, and nowhere else.
   3. on Board and Factory only, the figure tiles (`#tiles`), from `view.js`'s `figureTiles`: Needs you, Running,
      Ready, Landed today and Spend today with yesterday's under it. Needs you is a figure like the others; what asks
      for the person is the warning notification, never a figure that changes colour;
-  4. the page's content: the views in boxes that each scroll inside themselves; Repositories and Settings as one form
-     that scrolls, Settings' Save held in view at its bottom.
+  4. the page's content: the views in regions that each scroll inside themselves (the board in its columns); the
+     factory view's three regions (stations, workers, next) with a handle between each two that the person drags to
+     resize them; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom.
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
@@ -198,23 +202,116 @@ Each component is built from the tokens as written here. Its colours are the rol
   error the person may dismiss an icon button `×`. Notifications stack `spacing-03` apart.
 - **Field** (input, text area, select). `field-01` fill, `border-subtle-01` edge, `text-primary` text,
   `text-placeholder` placeholder.
-- **Box** (`box`). A region of the page or side panel: a 2px `border-subtle-01` frame with its title
-  (`heading-compact-01`, regular weight, `text-primary`) set into the top edge, and a body that scrolls.
-- **Card and station** (`card`, `station`). `layer-01` surface with a `border-subtle-00` edge; a clickable one turns
-  its edge `border-interactive` under the pointer; one that needs the person turns it `support-warning`.
-- **Row list** (a box's `li`). Rows divided by `border-subtle-00`; a clickable row takes `layer-hover-01` under the
-  pointer; a dimmed one `text-helper`.
-- **Table** (`table.workers`). Headings `text-secondary`, semibold, sentence case; numbers right-aligned in mono.
+- **Region** (`region`). A titled part of the page or side panel, with no frame: its title (`region-title`,
+  `heading-compact-01`, `text-primary`, sentence case) with a count or note beside it in `label-01` `text-secondary`
+  (`region-count`), then a body that scrolls inside itself (`region-body`).
+- **Board column** (`column`). A heading (`column-head`, `heading-compact-01`) with its count beside it in mono
+  `text-secondary`, a 3px `border-subtle-01` rule under it, then its list of cards (`column-list`) that scrolls. No
+  frame. Needs you's rule turns `support-warning`, with the needs-you icon before its title, only while it holds an
+  item. Done and needs you's closed issues fold their cards under a summary line.
+- **Card** (`card`). Carbon's clickable tile; see Card, below.
+- **Station** (`tile station`). A tile: the part's name as its label, the count of what it holds as its value, a
+  note (what the count is, what the part does), then its items, each an item tag and a line; Posti's shows the
+  needs-you status indicator while it holds an item. The stations sit in one row, `spacing-01` apart, with `→`
+  between them in `text-helper`.
+- **Kaava row** (`#kaava`). Under the stations: the label Kaava (`label-01`, `text-secondary`), then a neutral tag
+  for the commit every agent works from and one for each of Kaava's files with what it holds, then the label Roles
+  and a tag for each role's model.
+- **Row list** (a region's `li`). Rows divided by `border-subtle-00`; a dimmed one `text-helper`.
+- **Data table** (`data-table`). Carbon's data table at its compact size; see Data table, below.
 - **Item tag** (`tag`). The item's glyph and number in mono semibold, `text-on-color` on the item's palette colour.
+- **Tag** (`label-tag`). Carbon's read-only tag: a pill (`border-radius` 1rem) of `layer-02` with `text-primary` in
+  `label-01`, `spacing-03` each side. Neutral for Kaava's parts; the risk and label tags have a fixed 1px edge, below.
+- **Status indicator** (`status`). How every state shows; see Status, below.
+- **Empty state** (`empty`). A column, table, panel or station with nothing in it says, in one line of
+  `body-compact-01` in `text-secondary`, what would appear there ("Items a run is working on appear here."). Never
+  blank, never a bare "Empty".
 - **Meter** (`progress.meter`). A 5px bar: `layer-02` track, `support-info` fill, `support-warning` when near the
-  limit.
-- **Stage bar** (`stages`). One segment per stage: `layer-02` not started, `support-info` in progress,
-  `support-success` done, `support-error` failed.
-- **Status dot** (`dot`). `status-gray` stopped, `support-success` running, `support-warning` paused.
+  limit, and its line under it then starts with "at the limit".
+- **Stage bar** (`stages`). One 5px segment per stage, `spacing-01` apart, each in the colour of the status its state
+  maps to: `support-success` done, `support-info` in progress, `support-error` failed, the `layer-02` track not
+  started. Its text alternative (`role="img"`, `aria-label`, and its tooltip) names where the run is: the stage in
+  progress or the one it stopped on, with its round ("review, round 2"). Each segment's tooltip names its stage and
+  state.
+- **Activity marks** (`activity`). A worker's last hour, one mark per five minutes: a tall `support-success` mark
+  busy, a short `layer-02` one idle, so the shape says it as well as the colour.
 - **Badge** (`badge`). A count that needs the person: `support-warning` fill, `text-inverse` text, semibold.
 - **Error** (`error`, the notices). An error inside a form, a card or a repository's row: `layer-01` surface with
   `text-error` text. The core's error for the whole screen is an inline notification.
 - **Dialog.** `background` surface, 2px `border-subtle-01` frame, `spacing-05` inside, `overlay` behind it.
+
+## Status
+
+One status vocabulary, used everywhere a state is shown: a card, a worker (in the factory's table and the side
+panel), a run that left a worker, an event, the activity feed and the pool's state in the header. Each state has a
+fixed colour from the support tokens, an icon and a word, and is never told by colour alone. The mapping is one
+function, `view.js`'s `status`, which every view calls; it also reads the core's names for a state (`active`,
+`queued`, `escalated`, `held`, `error`, a board column, a stage's state). No other code maps a state to a colour or a
+word.
+
+| State | Word | Icon | Colour | For |
+| --- | --- | --- | --- | --- |
+| running | running | `◐` | `support-info` | An item a run works on; a busy worker; a pool that runs; a stage in progress. |
+| waiting | waiting | `○` | `status-gray` | An item queued, or blocked by another item or its plan; an idle worker. |
+| needs you | needs you | `!` | `support-warning` | An item Paja stopped on until the person answers. |
+| landed | landed | `✓` | `support-success` | An item on the default branch; a stage done. |
+| failed | failed | `✕` | `support-error` | A run or worker that failed; a stage that failed. |
+| stopped | stopped | `■` | `status-gray` | A pool that runs nothing; a worker no pool keeps; an escalated item whose issue closed. |
+| paused | paused | `‖` | `support-warning` | A pool a usage window holds back. |
+
+A state the vocabulary doesn't know shows its own word, with `?` in `status-gray`.
+
+**Status indicator** (`status`, with `tone-info`, `tone-success`, `tone-warning`, `tone-error` or `tone-gray`). Carbon's
+status indicator: the icon in the state's colour, semibold, then its word in `text-primary`, `spacing-02` apart, in
+`label-01`, on one line. The icon is hidden from a screen reader, which reads the word.
+
+## Card
+
+A card on the board is Carbon's clickable tile (`card`): a `layer-01` surface, no edge, `spacing-04` inside, its lines
+`spacing-02` apart. Under the pointer it takes `layer-hover-01`; under keyboard focus a 2px `focus` ring inside its
+edge. A click anywhere but a link, or Enter while it has the focus, opens the item's detail. Its content is always in
+this order:
+
+1. **First line** (`card-head`): the item tag (the issue number, linking to the issue), the risk and label tags that
+   apply, and at its end the item's status indicator.
+2. **Title** (`card-title`): `heading-compact-01`, `text-primary`, at most three lines, cut with an ellipsis; the
+   whole title in its tooltip and the detail.
+3. **Facts line** (`card-facts`): `label-01`, `text-secondary`, what applies of, in order: the repository (with all
+   repositories shown); the stage and round and where it runs (`review, round 2 on worker 1`); what it waits on; what
+   it spent (`$0.42 · 1.2M tokens`); how long it took (a landed item). `view.js`'s `cardFacts` writes it.
+4. **Stage bar**, for a running item only, with its text alternative.
+
+## Tags
+
+Risk and labels are tags (`label-tag`) with a fixed colour each, as a 1px edge on the neutral tag, and their text, so
+the colour is never alone. `view.js`'s `labelTags` lists the ones that apply, in this order:
+
+| Tag (class) | Text | Edge | When |
+| --- | --- | --- | --- |
+| High risk (`label-tag-high-risk`) | high risk | `support-error` | The card says the item is high risk (`high_risk`). |
+| Follow-up (`label-tag-follow-up`) | follow-up | `status-gray` | The item has the follow-up label (its priority is `follow-up`). |
+| Blocked (`label-tag-blocked`) | blocked | `support-warning` | Something holds the item back (the card's `blocked`, which the facts line names). |
+
+The item tag (`tag`) keeps the item's own colour beside them: it is how the person follows one item across panels.
+
+## Data table
+
+A list whose rows have the same fields is Carbon's data table (`data-table`) at its compact size: the factory's
+workers, Runs' "Left a worker" and "Landed", and Events.
+
+- **Headers** (`th scope="col"`): sentence case, `heading-compact-01`, `text-primary`, on `layer-02`, held in view
+  while the table scrolls. A column with no visible header (a row's buttons) has one a screen reader reads. The table
+  is named for a screen reader (`aria-label`).
+- **Rows:** `layer-01`, a `border-subtle-00` divider, `spacing-02` above and below and `spacing-04` each side,
+  `body-compact-01`, `text-secondary`; the title cell `text-primary`.
+- **Numbers and times** (`cell-num`): right-aligned in mono `code-01` with tabular figures, the header too.
+- **Long text** (`cell-title`): the title column takes the width left and its text is cut with an ellipsis, whole in
+  its tooltip and while its row has the focus.
+- **A row that opens something** (`opens`): its first cell is the link (the item tag, opening the item's detail); a
+  click anywhere else on the row that isn't a link or button opens it too, and the row takes `layer-hover-01` under
+  the pointer.
+- **Events** are newest last, and the table stays scrolled to its end unless the person scrolled up.
+- **Empty:** a table with no row is replaced by its empty state's line.
 
 ## Buttons
 
