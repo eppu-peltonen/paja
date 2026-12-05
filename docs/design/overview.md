@@ -20,7 +20,9 @@ fleet. Claude Code is also the worker that writes the code, so Paja never reimpl
   (`claude -p` as a subprocess of the Rust core) inside an environment the core prepared. The core decides what runs
   where; Claude Code decides how to write it.
 - **Humans decide what, agents decide how.** People set intent, approve specs and their acceptance criteria, and
-  answer escalations. Nobody reviews pull requests: agents and checks decide whether code lands. See
+  answer escalations about intent. Every technical question, a test or a check included, is an agent's to settle, so
+  the factory never stops to wait for a person on one. Nobody reviews pull requests: agents and checks decide whether
+  code lands. See
   [landing.md](./landing.md).
 - **Verification is the product.** A change counts only when it boots and passes end-to-end checks, before and after
   it reaches `main`. A separate, skeptical evaluator grades the running app against the spec, and some scenarios stay

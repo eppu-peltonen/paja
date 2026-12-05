@@ -313,8 +313,9 @@ escalated one's.
 Mestari's code is the `crates/paja/src/mestari/` module, split so that `.paja/high-risk` lists only what decides what
 lands and how hard it is judged: `mod.rs` (the round loop, main's configuration, the risk tier, the review prompt and
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
-(the arbiter that settles an escalation, and the rules that overrule it; `arbiter/guards.rs`, the files a person
-decides about), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
+(the arbiter that settles an escalation, and the few rules that overrule it; `arbiter/second.rs`, the second arbiter
+that reads an answer that may change a test or a check; `arbiter/touches.rs` and `arbiter/guards.rs`, what sends an
+answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
 works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as issues), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
@@ -649,8 +650,9 @@ three more):
      above it (`crate::mestari` in `jono.rs`), keep the outside world at the edge (`std::env::var` outside
      `platform.rs`), and keep lints switched on (`#\[(allow|expect)\(`). A regex is crude on purpose: it can't see an
      import spread over lines, and a comment can fool it, but it needs no parser and works for any language; where it
-     is too weak, the reviewer still holds the rule. A change that needs one more matching line for a good reason asks
-     the person, who raises the count by landing a change to `.paja/structure` (a change would weaken a check).
+     is too weak, the reviewer still holds the rule. A change that needs one more matching line for a good reason is
+     settled by the arbiters, with a second arbiter's look, and the count is raised by landing a change to
+     `.paja/structure`.
    - `skip-from <regex>`, at most one line: in every file, the lines from the first one the regex matches to the end
      are left out of every `forbid` count (`^#\[cfg\(test\)\]`: a file's own tests). Budgets still count them.
 
