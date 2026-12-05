@@ -1,9 +1,9 @@
-//! Paja's design rules: how code is shaped, in words that fit any project. Paja gives them to
-//! its own agents (builder, reviewers, spec writer, surveyor) in their prompts, so a project
-//! Paja works in never has to carry them in its `CLAUDE.md`; a project's own design rules there
-//! add to them.
+//! Paja's rules for the code its agents write: the design rules (how code is shaped, in words
+//! that fit any project) and the rules for agents (what a change may never do). Paja gives them
+//! to its own agents in their prompts, so a project Paja works in never has to carry them in its
+//! `CLAUDE.md`; a project's own rules there add to them.
 //!
-//! Used by: `builder`, `review`, `spec`, `survey`.
+//! Used by: `builder`, `review` (both sets); `spec`, `survey` (the design rules).
 
 /// The ten design rules, numbered, and how code already breaking one is judged.
 pub(super) const DESIGN_RULES: &str = "\
@@ -15,10 +15,18 @@ pub(super) const DESIGN_RULES: &str = "\
 6. **Units stay small enough to hold in the head.** Functions, parameter lists and files keep their budgets; split by responsibility, and values that travel together become one type.
 7. **An abstraction pays for itself.** An interface needs a second implementation, a volatile dependency or a decision to hide; no pass-through layers.
 8. **Make room first.** Reshape with behaviour unchanged, then change; never add to a unit already over its budget.
-9. **What a machine can check, a machine checks.** Mechanical rules live in the linter or Vasara's checks; never suppress a check to pass it.
+9. **What a machine can check, a machine checks.** Mechanical rules live in the linter or the project's checks; never suppress a check to pass it.
 10. **Tests go through the interface.** Test the public surface, decisions without the world, and the wiring end to end.
 
 Code already there that breaks a rule is not a reason to break it again.";
+
+/// What a change may never do, whatever its issue asks, as a Markdown list: the builder keeps
+/// them and the reviewers hold each change to them.
+pub(super) const AGENT_RULES: &str = "\
+- Keep the change small: one concern per pull request, and only what the issue asks for.
+- A change that fixes a failing test doesn't edit that test, and `.paja/` and `.github/` are never changed to make a change pass.
+- Never commit secrets, private links or personal details.
+- An error the change adds says what to do next.";
 
 #[cfg(test)]
 mod tests {

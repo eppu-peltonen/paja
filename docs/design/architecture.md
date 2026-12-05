@@ -317,12 +317,13 @@ verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped ru
 that reads an answer that may change a test or a check; `arbiter/touches.rs` and `arbiter/guards.rs`, what sends an
 answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
-works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
+works in), `triage.rs` (`paja triage`), `design.rs` (Paja's design rules and rules for agents, which the review
+prompt holds a change to), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
 checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as issues), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
-follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), Paja's design rules (`design.rs`), where a run is (`live.rs`), the pool
+follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
 named as normal risk on purpose.

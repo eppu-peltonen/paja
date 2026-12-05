@@ -4,7 +4,7 @@
 use serde_json::{json, Value};
 
 use super::builder::answers;
-use super::design::DESIGN_RULES;
+use super::design::{AGENT_RULES, DESIGN_RULES};
 use super::follow_ups::Finding;
 use super::{programs_prose, ReviewVerdict, Reviewing};
 use crate::jono::WorkItem;
@@ -55,8 +55,8 @@ pub(super) fn review_prompt(
          intent is unclear (a person must decide); a test or a check the change weakens without \
          the issue asking for it is a blocker, with its fix. A blocker \
          is a bug in what the issue asks for, a security hole the change opens, a broken \
-         CLAUDE.md rule, missing tests for the new behaviour, or a design rule the change \
-         breaks: one of Paja's design rules below, or one the project's CLAUDE.md adds. For a \
+         CLAUDE.md rule or one of Paja's rules for agents below, missing tests for the new \
+         behaviour, or a design rule the change breaks: one of Paja's design rules below, or one the project's CLAUDE.md adds. For a \
          design blocker, the item names the design rule in `finding`, \
          the place in the code in `where` and the change that settles it in `fix`; a design \
          opinion that names no rule is a `nit` \
@@ -67,6 +67,7 @@ pub(super) fn review_prompt(
          that breaks a rule is `outside`, unless the change makes it worse (adds a case to a \
          function already too long, adds a caller to a leak).\n\n{departure}\
          Paja's design rules:\n\n{rules}\n\n\
+         Paja's rules for agents:\n{agent_rules}\n\n\
          Your `follow_ups` are the fix plan the builder follows, one step per finding: the \
          builder makes the change each step names and no other, so decide how each finding is \
          fixed. Each item has `finding` (a short title line, then the problem), `where` (the \
@@ -91,6 +92,7 @@ pub(super) fn review_prompt(
          {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
          is fine; you can't change files.\n",
         rules = DESIGN_RULES,
+        agent_rules = AGENT_RULES,
         desk = DESK_BLOCKER,
         departure = if has_design_section(&item.body) {
             DEPARTURE
@@ -301,7 +303,13 @@ mod tests {
     fn pajas_design_rules_and_both_directions_of_structure_are_in_the_prompt() {
         let prompt = first_review();
         assert!(
-            prompt.contains(&format!("Paja's design rules:\n\n{DESIGN_RULES}")),
+            prompt.contains(&format!(
+                "Paja's design rules:\n\n{DESIGN_RULES}\n\nPaja's rules for agents:\n{AGENT_RULES}"
+            )),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("a broken CLAUDE.md rule or one of Paja's rules for agents below"),
             "{prompt}"
         );
         assert!(prompt.contains(

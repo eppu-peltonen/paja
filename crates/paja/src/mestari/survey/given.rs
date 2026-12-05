@@ -11,6 +11,10 @@ use serde::Serialize;
 use crate::mestari::vcs::{git, read_from_base};
 use crate::structure::{self, Standing};
 
+/// The line that ends the copy of Paja's design rules an older `paja init` wrote into a project's
+/// `CLAUDE.md`.
+const PAJA_S_OLD_COPY: &str =
+    "Code already here that breaks a rule is not a reason to break it again.";
 /// How many of the longest source files the agent is shown.
 pub(super) const LONGEST: usize = 20;
 /// How many commits of the default branch churn is counted over.
@@ -119,7 +123,9 @@ fn project_rules(claude_md: Option<&str>) -> Option<String> {
         }
     }
     let rules = section.join("\n").trim().to_string();
-    (!rules.is_empty()).then_some(rules)
+    // The copy of Paja's own rules an older `paja init` wrote is not the project's.
+    let paja_s = rules.ends_with(PAJA_S_OLD_COPY);
+    (!rules.is_empty() && !paja_s).then_some(rules)
 }
 
 /// How many `#` open a Markdown heading line, if it is one.
@@ -178,5 +184,8 @@ mod tests {
             None
         );
         assert_eq!(project_rules(None), None);
+        let old_copy = "## Design rules\n\n1. **One owner per decision.**\n\n\
+                        Code already here that breaks a rule is not a reason to break it again.\n";
+        assert_eq!(project_rules(Some(old_copy)), None);
     }
 }

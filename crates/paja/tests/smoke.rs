@@ -17543,6 +17543,34 @@ fn init_starts_an_existing_repository_green_and_names_its_debt() {
     assert_eq!(judged["inherited"].as_array().unwrap().len(), 2, "{judged}");
 }
 
+/// A `CLAUDE.md` as an older `paja init` wrote it, with the rules for agents and the design rules.
+const OLDER_CLAUDE_MD: &str = "# App\n\n## Working with Paja\n\nOld text.\n\nRules for agents:\n\n\
+- Keep changes small: one concern per pull request, and only what the issue asks for.
+- A change that fixes a failing test must not edit that test. Do not change `.paja/` or `.github/` to make a change pass.
+- Never commit secrets, private links or personal details.
+- Errors you add say what to do next.
+- If the issue leaves a decision only a person can make, ask instead of guessing.
+
+### Design rules
+
+1. **One owner per decision.** A file format, a wire shape, a tool's output or a policy number is known to one module.
+2. **An interface is narrower than what it hides.** Keep things private unless a caller needs them.
+3. **Decisions don't depend on mechanisms.** Code that decides takes and returns data; processes, files, network, clock and environment stay at the edge. No module cycles.
+4. **Outside data is parsed once, at the edge.** It becomes typed values where it enters; a closed set is an enum, not a string.
+5. **State is named.** Stages are named states and transitions, not flags and mutable locals in one long function.
+6. **Units stay small enough to hold in the head.** Functions, parameter lists and files keep their budgets (`.paja/structure` and the linter's limits); split by responsibility, and values that travel together become one type.
+7. **An abstraction pays for itself.** An interface needs a second implementation, a volatile dependency or a decision to hide; no pass-through layers.
+8. **Make room first.** Reshape with behaviour unchanged, then change; never add to a unit already over its budget.
+9. **What a machine can check, a machine checks.** Mechanical rules live in `.paja/structure` or the linter; never suppress a check to pass it.
+10. **Tests go through the interface.** Test the public surface, decisions without the world, and the wiring end to end.
+
+Code already here that breaks a rule is not a reason to break it again.
+
+## Notes
+
+Kept.
+";
+
 /// `--force` on an older setup adds `.paja/structure`, takes the rules an older `paja init` wrote
 /// out of `CLAUDE.md`, and leaves the other files already on the default branch alone.
 #[test]
@@ -17554,14 +17582,7 @@ fn init_force_on_an_older_setup_adds_only_what_is_missing() {
         (".paja/models", "build sonnet\n"),
         (".paja/high-risk", ".paja/\n"),
         (".paja/ci", "none\n"),
-        (
-            "CLAUDE.md",
-            "# App\n\n## Working with Paja\n\nOld text.\n\nRules for agents:\n\n\
-             - Keep changes small.\n- Never commit secrets.\n\n### Design rules\n\n\
-             1. **One owner per decision.**\n\n\
-             Code already here that breaks a rule is not a reason to break it again.\n\n\
-             ## Notes\n\nKept.\n",
-        ),
+        ("CLAUDE.md", OLDER_CLAUDE_MD),
     ]);
     let vars = [("PAJA_GH", gh.as_path())];
     let (ok, out) = paja_with(&home, &repo, &["init", "--no-agent", "--force"], &vars);

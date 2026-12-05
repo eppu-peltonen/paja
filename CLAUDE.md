@@ -54,8 +54,9 @@ the real repository, to the smoke tests.
   parts are listed in `.paja/high-risk`: `mod.rs` (the round loop, main's configuration, the risk tier, the
   verdicts), `checks.rs` (Vasara's checks, run through the sandbox in use), `decide.rs` (the loop's rules: what a round
   does next, from what its last phase found; no process, file or clock), `resume.rs` (where a stopped run goes on, and
-  whether an earlier approval still holds), `review.rs` (the review prompt, its blockers and design floor, and the
-  schema of a reviewer's answer), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue,
+  whether an earlier approval still holds), `review.rs` (the review prompt and its blockers, and the
+  schema of a reviewer's answer), `design.rs` (Paja's design rules and rules for agents, which its builder, reviewers,
+  spec writer and surveyor are given in their prompts and which are never written into a project's `CLAUDE.md`), `agent.rs` (`claude()`, the hook settings and self-test, the sandbox glue,
   `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation before it reaches the person, the few rules that
   overrule it, and `paja work discuss`, the person's read-only talk with Mestari about an escalation;
   `arbiter/second.rs`, the second arbiter that reads an answer that may change a test or a check), `land.rs`
@@ -72,8 +73,7 @@ the real repository, to the smoke tests.
   item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs` (with
   `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and pushed
   under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),
-  `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `design.rs` (Paja's ten design rules,
-  given to its agents in their prompts and never written into a project's `CLAUDE.md`), `pool.rs` (`paja run --workers`: workers, each a
+  `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs` (`paja run --workers`: workers, each a
   `paja run --item` of its own), `live.rs` (where a run is, read from the log), `record.rs` (`paja work record`: an
   item's run record, read from the log), `board.rs` (`paja pool board`: each item as a card in the column of its state,
   with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is ready for a run) are normal risk.

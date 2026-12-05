@@ -3,7 +3,7 @@
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
-use super::design::DESIGN_RULES;
+use super::design::{AGENT_RULES, DESIGN_RULES};
 use super::programs_prose;
 use crate::jono::{self, WorkItem};
 
@@ -26,10 +26,8 @@ pub(super) fn builder_prompt(
         .join(", ");
     format!(
         "You are Paja's builder. Implement this GitHub issue in the current checkout, following \
-         CLAUDE.md.\n\n{design}\n\nKeep the change small and focused on the issue. A change that \
-         fixes a failing test doesn't edit that test, and `.paja/` and `.github/` are never \
-         changed to make a change pass. Never commit secrets, private links or personal details, \
-         and an error you add says what to do next. Run the checks \
+         CLAUDE.md.\n\n{design}\n\nPaja's rules for agents, which the reviewers hold the change to \
+         too:\n{AGENT_RULES}\n\nRun the checks \
          CLAUDE.md lists (Vasara's checks, every command in `.paja/checks` on the default \
          branch: {checks}), \
          and commit your work on the current branch (never push, never switch branches). Commit \
@@ -253,23 +251,22 @@ mod tests {
         assert!(
             prompt.contains(&format!(
                 "Paja's design rules, which the reviewers hold the change to (design rules in \
-                 CLAUDE.md add to them):\n\n{DESIGN_RULES}\n\nKeep the change small"
+                 CLAUDE.md add to them):\n\n{DESIGN_RULES}\n\nPaja's rules for agents"
             )),
             "{prompt}"
         );
     }
 
     #[test]
-    fn the_builder_is_given_the_rules_init_used_to_write_into_claude_md() {
+    fn the_builder_is_given_paja_s_rules_for_agents() {
         let prompt = prompt(true);
-        for rule in [
-            "A change that fixes a failing test doesn't edit that test, and `.paja/` and \
-             `.github/` are never changed to make a change pass.",
-            "Never commit secrets, private links or personal details, and an error you add says \
-             what to do next.",
-        ] {
-            assert!(prompt.contains(rule), "{rule}\n\n{prompt}");
-        }
+        assert!(
+            prompt.contains(&format!(
+                "Paja's rules for agents, which the reviewers hold the change to too:\n\
+                 {AGENT_RULES}\n\nRun the checks"
+            )),
+            "{prompt}"
+        );
     }
 
     #[test]
