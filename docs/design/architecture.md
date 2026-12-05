@@ -290,7 +290,7 @@ answer`. It is recorded as `work.discussed` and replays as the item's `talk` unt
 factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
 it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
 queued items in `waiting`, with `why` saying what it waits for and `outside` true (as for an item another home set
-waiting), so Paja Desk shows it in its next box and Jono's station apart from the queue, and never under needs you. The
+waiting), so Paja Desk shows it in its Next region and Jono's station apart from the queue, and never under needs you. The
 issue gets the waiting label (the work label and `-waiting`), so no factory of any home takes it: a claim
 on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
 `none (labelled waiting)`; and a factory that claims an issue which got the label since its last sync finds it on the
@@ -1557,7 +1557,7 @@ The navigation opens one page at a time beside the side panel: on top the views,
 **Settings**, which are pages too. Under 1056px wide the navigation folds to its icons and the side panel moves under
 the page. Each box of a view has a frame with its name set in the top border.
 
-- **Header.** The product name, the repository switcher, the pool's dot, `running`, `paused` or `stopped`, and the
+- **Header.** The product name, the repository switcher, the pool's status (`running`, `paused` or `stopped`), and the
   workers up of all it has (`3/4`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
   the workers the pool keeps; or `Stop now` and `Stop after this step` while Desk's own pool runs, only `Stop now` once
   a stop after this step was asked; `Stop now` asks once, naming what it cuts off), in one row that never wraps. Which
@@ -1570,69 +1570,78 @@ the page. Each box of a view has a frame with its name set in the top border.
   title of Board and Factory, figure tiles from `pool_board`: Needs you, Running, Ready, Landed today (the done cards
   landed on today's UTC day; `30+` when every done card the board returns landed today and there are more) and Spend
   today with yesterday's.
-- **Board**: five columns, `backlog`, `ready`, `needs you` (framed amber while it holds any), `running` and `done`,
-  each with its count in its border, holding the board's cards. A card shows the item's tag (linking to its issue) and
-  title, wrapped to three lines (the card's detail has all of it), what holds a backlog item back, the stage progress
-  bar (one segment per stage: green done, cyan in progress, red failed, grey not started, each named with its round in
-  its tooltip), and a line with, for running, the stage and the worker (or `its own run`), for done how long it took,
-  and what it spent in dollars and tokens. Done is a group that folds, newest first, saying how many of all it shows.
-  Clicking a card opens its detail in a dialog: the whole title, the stage bar, for an escalated item what it asks of
-  the person (below), and the item's run view.
+- **Board**: five columns, Backlog, Ready, Needs you (its heading marked with the warning colour and icon while it
+  holds any), Running and Done, each a heading with its count over its cards. Every state Desk shows, here and in
+  every view, is a status indicator from one vocabulary (`view.js`'s `status`: running, waiting, needs you, landed,
+  failed, stopped, paused, each with a colour, an icon and a word; [`desk.md`](./desk.md), Status). A card, in a
+  fixed order: the item's tag (linking to its issue), its risk and label tags (high risk, follow-up, blocked) and its
+  status; its title, wrapped to three lines (the card's detail has all of it); a facts line with what applies of the
+  stage and round and the worker (or `its own run`), what holds a backlog item back, what it spent in dollars and
+  tokens, and how long a done item took; and for a running item the stage bar (one segment per stage, in the colour of
+  its state's status, each named with its round in its tooltip, the bar named for a screen reader by where the run
+  is). Done is a group that folds, newest first, saying how many of all it shows. A column with no card says what
+  would appear in it. Clicking a card, or Enter while it has the focus, opens its detail in a dialog: the whole title,
+  the stage bar, for an escalated item what it asks of the person (below), and the item's run view.
 - **Side panel**, beside every page (under it in a narrow window), folded to its button and opened again by it:
   **spend** (today and yesterday in dollars, tokens in and out, then each usage
   window the latest step reported with how much is used, a bar, the limit Paja stops at (the repository's Kaava
   `limits`: the setting, else its `.paja/models` line, else the default; with all repositories shown, only a limit set
-  in Settings, since the repositories' files may differ), amber at or over it, and when it resets), **factories**, titled
-  `factories[up/all]` (each worker: up or down, the item and stage it is on, else `idle` or `down`, and twelve marks of the
-  last hour, green where it worked) and **activity** (the feed, one line each: time, the item's tag and the change,
-  `queued → running`, `running → needs you`, `new → queued`).
+  in Settings, since the repositories' files may differ), amber and `at the limit` at or over it, and when it resets),
+  **Workers**, with how many are up of all (each worker: its status, running, waiting while idle or stopped while
+  down, the item and stage it is on, and twelve marks of the last hour, tall and green where it worked) and
+  **Activity** (the feed, one line each: time, the item's tag and the change, its state before in words and the status
+  after: `waiting → running`, `running → needs you`, `new → waiting`).
 
-- **Runs**: the latest items that left a worker with their outcome (`landed`, `needs your answer` for the
-  core's `held`, `failed`, `retired`) and time, then the landed cards with their stage bars, how long each took and
-  what it spent, and how long ago it landed.
-- **Factory**: one station per part, in the order work flows, each with its name, what it does in a few words, a count
-  and the items it holds now, as tags with a line each: **Jono** (the queued items; items set `waiting` under them with
+- **Runs**: two compact data tables, each row opening the item's detail from its first cell: the latest items that
+  left a worker with their outcome as a status (`landed`, `needs you` for the core's `held`, `waiting` for one set
+  waiting since, `failed` for an error) and how long ago, then the landed items with how long each took, what it
+  spent and how long ago it landed.
+- **Factory**: one station per part, in the order work flows, each a tile with its name, the count it holds as its
+  number, what it does in a few words and the items it holds now, as tags with a line each: **Jono** (the queued items; items set `waiting` under them with
   what they wait for), **Ahjo** (the repository's environments from `pool_status`'s `envs`, with their port blocks),
   **Mestari** (workers building, fixing or landing, and what the agent does), **Vasara** (workers in checks or review, with
   which reviewer of how many reads the diff, and workers waiting for CI), **Posti** (the items that need the person, with
-  the first line of each question; amber while above 0) and **Main** (`landed_last_day`, the items landed in the last 24
-  hours, and the last one). Under the stations a dashed **Kaava** line says what every agent works from: the default
+  the first line of each question; the needs-you status while above 0) and **Main** (`landed_last_day`, the items landed
+  in the last 24 hours, and the last one); a station with nothing in it says what would appear there. Under the
+  stations the **Kaava** row of tags says what every agent works from: the default
   branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
   the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A worker's part
   comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
   `land` are Vasara. The events strip has a line for each `pool.admitted` (the worker and its files, or, for a failed
   plan, that its files are unknown and why) and each worker that ended on an error (`failed`, with the error). An
   event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
-  `run.escalated` is Posti, the rest Mestari. The factory box is as tall as its stations up to 40% of the view; past
-  that its stations scroll inside it and the Kaava line stays under them. The rest of the view is split equally
-  between the workers and next boxes. A handle on each border between the view's three boxes can be dragged to move
-  height between the two boxes beside it, moved with Up and Down when it has focus, or double-clicked to put back the
-  default layout; no box goes below its title and about two lines, and the boxes keep their shares when the window
+  `run.escalated` is Posti, the rest Mestari. The stations region is as tall as its stations up to 40% of the view; past
+  that its stations scroll inside it and the Kaava row stays under them. The rest of the view is split equally
+  between the workers and next regions. A handle on each border between the view's three regions can be dragged to move
+  height between the two regions beside it, moved with Up and Down when it has focus, or double-clicked to put back the
+  default layout; no region goes below its title and about two lines, and the regions keep their shares when the window
   is resized.
-- **Workers**, titled `workers[busy/kept] + merging[n]`: a table row per worker the pool keeps, with the columns item (the
-  item's tag: a glyph and its number on its colour, linking to its issue), title (wrapping, with the files the worker
+- **Workers**, titled Workers with how many are busy of all and merging: a compact data table, a row per worker the
+  pool keeps, with the columns item (the item's tag: a glyph and its number on its colour, opening the item's detail),
+  title (cut with an ellipsis, with the files the worker
   holds under it: its plan's, and any its checked rounds edited, or, for a failed plan, `files unknown, runs alone`),
-  part (the factory part holding it), doing (what it goes through, in plain words: `builder writes the change`,
+  status, part (the factory part holding it), doing (what it goes through, in plain words: `builder writes the change`,
   `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the reviewers' verdicts
   while in review, one mark each), step and active (clocks for the step and the worker), tokens and cost (with a `+`
   while a running agent's cost isn't known yet), and a `−` that removes a worker. The worker holding the turn to land and
-  those waiting for it say `merging`. An idle worker, and every worker while the pool is stopped, says `idle`. Under the
+  those waiting for it say `merging`. An idle worker, and every worker while the pool is stopped, is `waiting`. Under the
   rows `Add a worker` adds one; both call `pool_workers` with one more or less (a running pool reads it on its next tick,
-  a stopped one starts with it); busy workers beyond the count finish their item first, and the box says the pool is
+  a stopped one starts with it); busy workers beyond the count finish their item first, and the region says the pool is
   shrinking by that many (the core closes whichever worker frees first, so no row is named). The core's refusal (0 to 32
   workers) shows as the error notification. Clicking a row opens the item's card detail.
-- **Next**, in the factory view, titled `next[ready]`: the ready items (`ready`, waiting only for a free worker) with
+- **Next**, in the factory view, titled Next with how many are ready: the ready items (`ready`, waiting only for a free worker) with
   their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
   what they wait for (from `pool status`; they never show under needs you).
 - **Needs you**, in an escalated card's detail, under a line that says Paja needs the person's decision: the brief
   (what the item is, what happened, the decision, and the options, each with a Choose button that sends it as the
   answer and the recommended one marked with why), the raw question behind `show the raw question`, the talk with
   Mestari, and the answer box for an answer of the person's own (the text survives refreshes); an item with no brief
-  shows its full question. Escalated items whose issue is closed sit in a folded `closed issues` group under the needs
+  shows its full question. Escalated items whose issue is closed sit in a folded `Closed issues` group under the needs
   you column and open the same way (they aren't counted as needing the person). Nothing the person needs to read is
   cut. After an answer the card stays open and shows the item back in the queue.
-- **Events**, the events view, with Desk's version and its `paja` in the border: the newest `pool.*` and `run.*`
-  events, newest at the bottom, with time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends
+- **Events**, the events view, with Desk's version and its `paja` beside its title: a compact data table of the
+  newest `pool.*` and `run.*` events, newest at the bottom (kept scrolled there unless the person scrolled up), with
+  time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends
   rounds, `Posti` asks the person, `Mestari` the rest), what happened (`admitted`, `step`, `round`, `landed`, `needs
   you`, `workers`), the item's tag and the detail.
 
@@ -1640,7 +1649,7 @@ Everything comes from `pool_status`, `pool_board`, `pool_events`, `work_list`, `
 `settings`, every minute, for the limits), read again every two seconds and whenever `events.jsonl` changes (polling
 its size and time); only the open view is drawn. The commands run off the window's thread, and a refresh that finishes
 late never draws over a newer one. Desk holds only the picked repository, the open page, card and dialog, whether done
-is folded, the answers being typed, and the factory view's box sizes once the person drags them, only while the
+is folded, the answers being typed, and the factory view's region sizes once the person drags them, only while the
 window is open. The one thing it keeps across restarts is whether the side panel is folded, in the webview's
 `localStorage`: how the window looks, never Paja's state, which stays in the event log. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
 and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's

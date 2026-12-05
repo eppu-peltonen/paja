@@ -159,6 +159,69 @@ function tagText(number) {
   return el("span", { className: `tag ${V.colourTag(number)}` }, tagLabel(number));
 }
 
+// The item's tag, opening its detail: the first cell of a table row that opens the item.
+function tagOpen(number, repo) {
+  const link = el("a", { href: "#", className: `tag ${V.colourTag(number)}`, "aria-label": `Open #${number}`, title: `Open #${number}` }, tagLabel(number));
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    openCard(number, repo);
+  });
+  return link;
+}
+
+// ---- Status, tags and empty lines -------------------------------------------------------------
+
+// A status indicator (docs/design/desk.md, Status): the state's icon in its colour, then its word.
+function statusEl(state) {
+  const s = V.status(state);
+  return el("span", { className: `status tone-${s.tone}` }, [el("span", { className: "status-icon", "aria-hidden": "true" }, s.icon), s.word]);
+}
+
+// A neutral tag, or one of the risk and label tags (`V.labelTags`) by its key.
+function labelTag(text, key) {
+  return el("span", { className: key ? `label-tag label-tag-${key}` : "label-tag" }, text);
+}
+
+// What a column, table or panel with nothing in it would show, in one line.
+function emptyLine(text) {
+  return el("p", { className: "empty" }, text);
+}
+
+// ---- Data tables ------------------------------------------------------------------------------
+
+// A compact data table (docs/design/desk.md, Data table): `columns` are `[head, kind]`, `kind`
+// `num` for a right-aligned mono column, `title` for the one whose text is cut with an ellipsis,
+// `hidden` for a head only a screen reader reads.
+function dataTable(label, columns, rows) {
+  const head = columns.map(([text, kind]) =>
+    el("th", { scope: "col", className: kind === "num" ? "cell-num" : "" }, kind === "hidden" ? el("span", { className: "visually-hidden" }, text) : text));
+  return el("table", { className: "data-table", "aria-label": label }, [el("thead", {}, el("tr", {}, head)), el("tbody", {}, rows)]);
+}
+
+function numCell(content, title) {
+  return el("td", title ? { className: "cell-num", title } : { className: "cell-num" }, content);
+}
+
+// A cell whose text is cut with an ellipsis, whole in its tooltip and while its row has focus;
+// `under` is a second, helper line.
+function titleCell(text, under) {
+  return el("td", { className: "cell-title" }, [
+    el("span", { className: "clip", title: text }, text),
+    under ? el("span", { className: "clip cell-under", title: under }, under) : "",
+  ]);
+}
+
+// A row that opens item `number`: its first cell is the link, and a click anywhere else on it
+// that isn't a link or button opens it too.
+function openRow(number, repo, cells, className = "") {
+  const row = el("tr", { className: `opens ${className}`.trim() }, [el("td", {}, tagOpen(number, repo)), ...cells]);
+  row.addEventListener("click", (event) => {
+    if (event.target.closest("a, button")) return;
+    openCard(number, repo);
+  });
+  return row;
+}
+
 // ---- Refresh ----------------------------------------------------------------------------------
 
 // Each refresh has a number; an older one that finishes late doesn't draw over a newer one.
@@ -379,8 +442,7 @@ function renderBar() {
   // A usage window that is used up holds the pool back until it resets: said here and in a
   // notification above the page, so a pool that starts nothing doesn't look stuck.
   const paused = running && status?.paused ? status.paused : null;
-  byId("state-dot").className = paused ? "dot paused" : running ? "dot running" : "dot";
-  byId("state-word").textContent = paused ? "paused" : running ? "running" : "stopped";
+  byId("state-status").replaceChildren(statusEl(paused ? "paused" : running ? "running" : "stopped"));
   byId("state-workers").textContent = V.workersUp(data.board);
 
   const entry = repoEntry();
@@ -492,21 +554,35 @@ async function refreshKaava() {
   }
 }
 
+// Kaava as a labelled row of tags: the commit every agent works from, Kaava's files, the roles'
+// models.
 function renderKaava() {
-  const line = byId("kaava");
+  const row = byId("kaava");
   const mine = kaava.repo === ui.repo;
-  const text = mine ? V.kaavaLine(kaava.value) : "";
-  const fallback = mine && kaava.value?.error ? `can't read it: ${kaava.value.error}` : "reading the default branch…";
-  line.replaceChildren(el("b", {}, "KAAVA"), text || el("span", { className: "muted" }, fallback));
+  const tags = mine ? V.kaavaTags(kaava.value) : null;
+  const fallback = mine && kaava.value?.error ? `Kaava can't be read: ${kaava.value.error}` : "Reading the default branch…";
+  const parts = tags
+    ? [
+        labelTag(tags.at),
+        ...tags.files.map((f) => labelTag(f)),
+        ...(tags.roles.length ? [el("span", { className: "kaava-label" }, "Roles"), ...tags.roles.map((r) => labelTag(r))] : []),
+      ]
+    : [el("span", { className: "empty" }, fallback)];
+  row.replaceChildren(el("span", { className: "kaava-label" }, "Kaava"), ...parts);
 }
 
+// A station: a tile with the part's name, the count of what it holds as its number, and those
+// items under it.
 function station(s) {
-  return el("div", { className: s.hot ? "station hot" : "station" }, [
-    el("h3", {}, s.part.toUpperCase()),
-    el("div", { className: "does" }, s.does),
-    el("div", {}, [el("span", { className: "count num" }, String(s.count)), " ", el("span", { className: "muted" }, s.label)]),
-    ...s.rows.map((r) => el("div", { className: "row" }, [r.number != null ? tagLink(r.number) : "", r.text])),
-    s.note ? el("div", { className: "row muted" }, s.note) : "",
+  const empty = !s.rows.length && !s.note && s.empty;
+  return el("div", { className: "tile station" }, [
+    el("div", { className: "tile-label" }, s.part),
+    el("div", { className: "tile-value num" }, String(s.count)),
+    el("div", { className: "tile-note" }, `${s.label} · ${s.does}`),
+    s.state ? el("div", { className: "station-status" }, statusEl(s.state)) : "",
+    ...s.rows.map((r) => el("div", { className: "station-row" }, [r.number != null ? tagLink(r.number) : "", r.text])),
+    s.note ? el("div", { className: "station-row tile-note" }, s.note) : "",
+    empty ? emptyLine(s.empty) : "",
   ]);
 }
 
@@ -529,8 +605,11 @@ function clock(since) {
   return el("span", { className: "clock num", "data-since": String(since) }, V.duration(Date.now() - since));
 }
 
-// The workers box's columns, in order.
-const WORKER_COLUMNS = ["item", "title", "part", "doing", "round", "review", "step", "active", "tokens", "cost", ""];
+// The workers table's columns, in order.
+const WORKER_COLUMNS = [
+  ["Item"], ["Title", "title"], ["Status"], ["Part"], ["Doing"], ["Round"], ["Review"],
+  ["Step", "num"], ["Active", "num"], ["Tokens", "num"], ["Cost", "num"], ["Actions", "hidden"],
+];
 
 function workerRow(card) {
   const minus = busyKey(el("button", { type: "button", className: "ghost icon minus", title: "Remove a worker", "aria-label": "Remove a worker" }, "−"), "workers-remove");
@@ -541,8 +620,10 @@ function workerRow(card) {
   });
   if (card.kind === "idle") {
     return el("tr", { className: "idle" }, [
-      el("td", {}, el("span", { className: "tag empty" }, "· ·")),
-      el("td", { colspan: String(WORKER_COLUMNS.length - 2) }, "idle"),
+      el("td", {}, "-"),
+      titleCell("No item"),
+      el("td", {}, statusEl("waiting")),
+      el("td", { colspan: String(WORKER_COLUMNS.length - 4) }, ""),
       el("td", {}, minus),
     ]);
   }
@@ -550,40 +631,33 @@ function workerRow(card) {
   const reviews = worker.stage === "review" && (worker.reviews || []).length
     ? worker.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))
     : "-";
-  const row = el("tr", { className: "busy" }, [
-    el("td", {}, tagLink(worker.number)),
-    el("td", { className: "title" }, [
-      el("div", {}, worker.title),
-      el("div", { className: "files" }, V.files(worker.paths).text || "files unknown, runs alone"),
-    ]),
+  return openRow(worker.number, ui.repo, [
+    titleCell(worker.title, V.files(worker.paths).text || "files unknown, runs alone"),
+    el("td", {}, statusEl("running")),
     el("td", { className: "part" }, V.partOf(worker)),
     el("td", {}, V.doing(worker)),
     el("td", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(worker.round)]),
     el("td", { className: "marks" }, reviews),
-    el("td", { className: "n" }, clock(worker.since_ms)),
-    el("td", { className: "n" }, clock(worker.admitted_ms)),
-    el("td", { className: "n" }, V.tokens(worker.tokens)),
-    el("td", { className: "n", title: V.spendTitle(worker.uncosted_tokens) }, V.spend(worker.spent_usd, worker.uncosted_tokens)),
+    numCell(clock(worker.since_ms)),
+    numCell(clock(worker.admitted_ms)),
+    numCell(V.tokens(worker.tokens)),
+    numCell(V.spend(worker.spent_usd, worker.uncosted_tokens), V.spendTitle(worker.uncosted_tokens)),
     el("td", {}, minus),
   ]);
-  row.addEventListener("click", (event) => {
-    if (event.target.closest("a, button")) return;
-    openCard(worker.number);
-  });
-  return row;
 }
 
 function renderWorkers() {
   const box = byId("workers");
   const title = byId("workers-title");
   if (!data.status) {
-    title.textContent = "workers";
-    box.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
+    title.textContent = "Workers";
+    box.replaceChildren(emptyLine("No repositories yet. Use Repositories to add a checkout."));
     return;
   }
   const cards = V.workerCards(data.status);
   const busy = cards.filter((c) => c.kind === "busy");
-  title.textContent = `workers[${busy.length}/${cards.length}] + merging[${busy.filter((c) => c.merging).length}]`;
+  title.replaceChildren("Workers", el("span", { className: "region-count" },
+    `${busy.length} of ${cards.length} busy, ${busy.filter((c) => c.merging).length} merging`));
   const add = busyKey(el("button", { type: "button", className: "ghost add-worker", title: "Add a worker (+)" }, "Add a worker"), "workers-add");
   add.disabled = working.has("workers-add") || working.has("workers-remove");
   add.addEventListener("click", () => changeWorkers(1, add));
@@ -593,10 +667,9 @@ function renderWorkers() {
   const note = shrink > 0
     ? [el("p", { className: "flag shrink-note" }, `Pool shrinking by ${shrink}: busy workers finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
     : [];
-  const table = el("table", { className: "workers" }, [
-    el("thead", {}, el("tr", {}, WORKER_COLUMNS.map((c) => el("th", {}, c)))),
-    el("tbody", {}, cards.map(workerRow)),
-  ]);
+  const table = cards.length
+    ? dataTable("Workers", WORKER_COLUMNS, cards.map(workerRow))
+    : emptyLine("No workers: the items a worker runs appear here. Add a worker to run them.");
   box.replaceChildren(...note, table, add);
 }
 
@@ -622,62 +695,82 @@ async function changeWorkers(delta, button) {
 
 // ---- Board ------------------------------------------------------------------------------------
 
-// A card's stage progress bar: one segment per stage, coloured by its state.
-function stageBar(card) {
-  return el("div", { className: "stages" }, (card.stages || []).map((s) =>
-    el("span", { className: `seg seg-${s.state}`, title: V.stageTitle(s) }),
-  ));
+// A stage bar: one segment per stage, coloured by the status its state maps to, with its text
+// alternative ("review, round 2") for a screen reader and in its tooltip.
+function stageBar(stages) {
+  const bar = V.stageBar(stages);
+  return el("div", { className: "stages", role: "img", "aria-label": `Stage: ${bar.label}`, title: bar.label },
+    bar.segments.map((s) => el("span", { className: `seg seg-${s.tone}`, title: s.title })));
 }
 
-function boardCard(card, column) {
-  const box = el("div", { className: "card clickable" }, [
-    el("div", { className: "line" }, [
-      tagLink(card.number, card.url),
-      el("span", { className: "grow card-title", title: card.title }, card.title),
-    ]),
-    ui.all && card.repo ? el("div", { className: "sub" }, card.repo) : "",
-    card.blocked ? el("div", { className: "sub blocked" }, card.blocked) : "",
-    stageBar(card),
-    el("div", { className: "sub" }, V.cardFacts(card, column)),
+// A card: the system's clickable tile, in a fixed order: the item's tag, its risk and label tags
+// and its status; its title; its facts; for a running item, its stage bar. A click or Enter
+// opens its detail.
+function boardCard(card, column, state) {
+  const repo = card.repo ?? ui.repo;
+  const item = data.items.find((i) => i.repo === repo && i.number === card.number);
+  const tags = V.labelTags(card, item).map((t) => labelTag(t.text, t.key));
+  const facts = V.cardFacts(card, column);
+  const tile = el("div", { className: "card", tabindex: "0" }, [
+    el("div", { className: "card-head" }, [tagLink(card.number, card.url), ...tags, el("span", { className: "grow" }), statusEl(state)]),
+    el("h3", { className: "card-title", title: card.title }, card.title),
+    el("div", { className: "card-facts" }, ui.all && card.repo ? `${card.repo} · ${facts}` : facts),
+    column === "running" ? stageBar(card.stages) : "",
   ]);
-  box.addEventListener("click", (event) => {
+  tile.addEventListener("click", (event) => {
     if (event.target.closest("a")) return;
     openCard(card.number, card.repo);
   });
-  return box;
+  tile.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.target !== tile) return;
+    event.preventDefault();
+    openCard(card.number, card.repo);
+  });
+  return tile;
+}
+
+// A folded group of cards in a column, open as the person left it.
+function cardGroup(summary, cards, key) {
+  const group = el("details", {}, [el("summary", {}, summary), ...cards]);
+  group.open = ui[key];
+  group.addEventListener("toggle", () => {
+    ui[key] = group.open;
+  });
+  return group;
+}
+
+// A column: its heading with its count, then its cards. Needs you is marked with the warning
+// colour, and its status icon, while it holds something.
+function boardColumn(col) {
+  const cards = col.cards.map((c) => boardCard(c, col.key, col.state));
+  let body = cards.length ? cards : [emptyLine(col.empty)];
+  if (col.key === "done" && col.count) {
+    const more = col.count > col.cards.length ? `Newest ${col.cards.length} of ${col.count}` : `${col.count} landed`;
+    body = [cardGroup(more, cards, "doneOpen")];
+  }
+  if (col.closed.length) {
+    const closed = col.closed.map((c) => boardCard(c, col.key, "closed"));
+    body = [...body, cardGroup(`Closed issues (${col.closed.length})`, closed, "closedOpen")];
+  }
+  const icon = V.status(col.state);
+  const head = el("h2", { className: "column-head" }, [
+    col.hot ? el("span", { className: `status tone-${icon.tone}`, "aria-hidden": "true" }, el("span", { className: "status-icon" }, icon.icon)) : "",
+    col.title,
+    el("span", { className: "column-count num" }, String(col.count)),
+  ]);
+  return el("section", { className: col.hot ? "column hot" : "column", "aria-label": `${col.title}, ${col.count}` }, [
+    head,
+    el("div", { className: "column-list" }, body),
+  ]);
 }
 
 function renderBoard() {
   const board = byId("board");
   if (!data.board) {
-    board.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
+    board.replaceChildren(emptyLine("No repositories yet. Use Repositories to add a checkout."));
     return;
   }
-  board.replaceChildren(...V.boardColumns(data.board).map((col) => {
-    const cards = col.cards.map((c) => boardCard(c, col.key));
-    let body;
-    if (col.key === "done") {
-      const more = col.count > col.cards.length ? `newest ${col.cards.length} of ${col.count}` : `${col.count} landed`;
-      const group = el("details", {}, [el("summary", {}, more), ...cards]);
-      group.open = ui.doneOpen;
-      group.addEventListener("toggle", () => {
-        ui.doneOpen = group.open;
-      });
-      body = col.count ? [group] : [el("p", { className: "muted" }, "Nothing landed yet.")];
-    } else {
-      body = cards.length ? cards : [el("p", { className: "muted" }, "Empty.")];
-    }
-    if (col.closed.length) {
-      const group = el("details", {}, [el("summary", {}, `closed issues (${col.closed.length})`), ...col.closed.map((c) => boardCard(c, col.key))]);
-      group.open = ui.closedOpen;
-      group.addEventListener("toggle", () => {
-        ui.closedOpen = group.open;
-      });
-      body = [...body, group];
-    }
-    const title = el("h2", { className: "box-title" }, [col.title, el("span", { className: col.hot ? "count hot" : "count" }, `[${col.count}]`)]);
-    return el("section", { className: col.hot ? "box column hot" : "box column" }, [title, el("div", { className: "box-body" }, body)]);
-  }));
+  board.replaceChildren(...V.boardColumns(data.board).map(boardColumn));
 }
 
 // ---- Side panel: spend, workers and the activity feed -------------------------------------
@@ -726,25 +819,27 @@ function renderSide() {
   spend.replaceChildren(
     day("today", board.spend.today),
     day("yesterday", board.spend.yesterday),
-    el("h3", {}, "usage windows"),
-    ...(windows.length ? windows : [el("p", { className: "muted" }, "No step has reported a usage window that is still open.")]),
+    el("h3", {}, "Usage windows"),
+    ...(windows.length ? windows : [emptyLine("The usage windows a step reports appear here.")]),
   );
 
   const up = board.workers.filter((r) => r.up).length;
-  byId("activity-title").textContent = `workers[${up}/${board.workers.length}]`;
+  byId("activity-title").replaceChildren("Workers", el("span", { className: "region-count" }, `${up} of ${board.workers.length} up`));
   workers.replaceChildren(...(board.workers.length ? board.workers.map((r) => el("div", { className: r.up ? "worker" : "worker down" }, [
-    el("span", { className: r.up ? "dot running" : "dot" }),
     el("span", { className: "worker-name" }, ui.all ? `${r.repo} worker ${r.worker}` : `worker ${r.worker}`),
-    el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : V.workerText(r)),
-    el("span", { className: "activity", title: "the last hour, five minutes a mark" },
+    statusEl(V.workerState(r)),
+    el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : ""),
+    el("span", { className: "activity", title: "The last hour, five minutes a mark: a tall mark was busy" },
       r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
-  ])) : [el("p", { className: "muted" }, "No workers.")]));
+  ])) : [emptyLine("A pool's workers appear here once it runs.")]));
 
   feed.replaceChildren(...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
     el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
     tagText(line.number),
-    el("span", {}, ui.all ? `${V.feedChange(line)} · ${line.repo}` : V.feedChange(line)),
-  ])) : [el("p", { className: "muted" }, "Nothing yet.")]));
+    el("span", {}, `${V.feedFrom(line)} →`),
+    statusEl(line.to),
+    ui.all ? el("span", { className: "feed-repo" }, line.repo) : "",
+  ])) : [emptyLine("Items' status changes appear here.")]));
 }
 
 // ---- Factory view: what runs next -------------------------------------------------------------
@@ -761,26 +856,26 @@ const talking = new Set();
 function renderNext() {
   const status = data.status;
   const { ready } = V.splitWaiting(status?.waiting);
-  byId("next-title").textContent = status ? `next[${ready.length}]` : "next";
-  byId("next-body").replaceChildren(...(status ? nextPanel(status) : []));
+  const title = byId("next-title");
+  if (status) title.replaceChildren("Next", el("span", { className: "region-count" }, `${ready.length} ready`));
+  else title.textContent = "Next";
+  byId("next-body").replaceChildren(...(status ? nextPanel(status) : [emptyLine("No repositories yet. Use Repositories to add a checkout.")]));
 }
 
 function nextPanel(status) {
   const { ready, other } = V.splitWaiting(status.waiting);
-  const parts = [el("h3", {}, `ready (${ready.length})`)];
-  parts.push(
-    el("ul", {}, ready.length
-      ? ready.map((w) => el("li", {}, [
-          el("div", { className: "line" }, [tagLink(w.number), el("span", { className: "grow", title: w.title }, w.title)]),
-          el("div", { className: "sub mono" }, V.files(w.paths).text || "files not planned yet"),
-        ]))
-      : [el("li", { className: "muted" }, "Nothing ready.")]),
-  );
+  const parts = [el("h3", {}, `Ready (${ready.length})`)];
+  parts.push(ready.length
+    ? el("ul", {}, ready.map((w) => el("li", {}, [
+        el("div", { className: "line" }, [tagLink(w.number), el("span", { className: "grow", title: w.title }, w.title), statusEl("waiting")]),
+        el("div", { className: "sub mono" }, V.files(w.paths).text || "files not planned yet"),
+      ])))
+    : emptyLine("Items that wait only for a free worker appear here."));
   if (other.length) {
-    parts.push(el("h3", {}, `waiting (${other.length})`));
+    parts.push(el("h3", {}, `Waiting (${other.length})`));
     parts.push(
       el("ul", {}, other.map((w) => el("li", { className: "dim" }, [
-        el("div", { className: "line" }, [tagLink(w.number), el("span", { className: "grow", title: w.title }, w.title)]),
+        el("div", { className: "line" }, [tagLink(w.number), el("span", { className: "grow", title: w.title }, w.title), statusEl("waiting")]),
         el("div", { className: "sub" }, w.why),
       ]))),
     );
@@ -860,32 +955,36 @@ function renderRuns() {
   const board = data.board;
   const status = data.status;
   if (!board || !status) {
-    body.replaceChildren(el("p", { className: "muted" }, "No repositories yet. Use Repositories to add a checkout."));
+    body.replaceChildren(emptyLine("No repositories yet. Use Repositories to add a checkout."));
     return;
   }
   const now = Date.now();
-  const landed = board.done.map((card) => {
-    const row = el("li", { className: "clickable" }, [
-      el("div", { className: "line" }, [tagLink(card.number, card.url), el("span", { className: "grow" }, card.title),
-        card.landed_ms != null ? el("span", { className: "num muted" }, `${V.duration(now - card.landed_ms)} ago`) : ""]),
-      stageBar(card),
-      el("div", { className: "sub" }, V.cardFacts(card, "done")),
+  const ago = (ms) => (ms != null ? `${V.duration(now - ms)} ago` : "-");
+  const out = status.out.map((exit) => {
+    const item = data.items.find((i) => i.repo === ui.repo && i.number === exit.number);
+    return openRow(exit.number, ui.repo, [
+      titleCell(exit.title),
+      el("td", {}, statusEl(V.outcomeState(exit.outcome, item?.status))),
+      numCell(ago(exit.ts_ms)),
     ]);
-    row.addEventListener("click", (event) => {
-      if (!event.target.closest("a")) openCard(card.number);
-    });
-    return row;
   });
-  const out = status.out.map((exit) => el("li", {}, [
-    el("div", { className: "line" }, [tagLink(exit.number), el("span", { className: "grow" }, exit.title)]),
-    el("div", { className: "sub" }, [`${V.outcomeLabel(exit.outcome, data.items.find((i) => i.repo === ui.repo && i.number === exit.number)?.status)} `, el("span", { className: "num" }, `${V.duration(now - exit.ts_ms)} ago`)]),
+  const landed = board.done.map((card) => openRow(card.number, ui.repo, [
+    titleCell(card.title),
+    numCell(card.took_ms != null ? V.duration(card.took_ms) : "-"),
+    numCell(V.usd(card.cost_usd)),
+    numCell(V.tokens(card.tokens)),
+    numCell(ago(card.landed_ms)),
   ]));
-  const landedHead = board.done_total > board.done.length ? `landed (newest ${board.done.length} of ${board.done_total})` : `landed (${board.done_total})`;
+  const landedHead = board.done_total > board.done.length ? `Landed (newest ${board.done.length} of ${board.done_total})` : `Landed (${board.done_total})`;
   body.replaceChildren(
-    el("h3", {}, "left a worker"),
-    el("ul", {}, out.length ? out : [el("li", { className: "muted" }, "Nothing has left a worker yet.")]),
+    el("h3", {}, "Left a worker"),
+    out.length
+      ? dataTable("Left a worker", [["Item"], ["Title", "title"], ["Outcome"], ["Ended", "num"]], out)
+      : emptyLine("Items whose run left a worker, and how it ended, appear here."),
     el("h3", {}, landedHead),
-    el("ul", {}, landed.length ? landed : [el("li", { className: "muted" }, "Nothing landed yet.")]),
+    landed.length
+      ? dataTable("Landed", [["Item"], ["Title", "title"], ["Took", "num"], ["Cost", "num"], ["Tokens", "num"], ["Landed", "num"]], landed)
+      : emptyLine("Items that landed appear here, with how long each took and what it spent."),
   );
 }
 
@@ -1086,7 +1185,7 @@ function renderDetail(force) {
   const card = V.boardColumns(data.board)
     .flatMap((c) => [...c.cards, ...c.closed])
     .find((c) => c.number === number && (c.repo ?? repo) === repo);
-  if (card) parts.push(stageBar(card));
+  if (card) parts.push(stageBar(card.stages));
   if (item?.status === "escalated") parts.push(...heldParts(item));
   parts.push(el("h3", {}, "Run"), ...runPanel(number, repo));
   parts.push(el("h3", {}, "Run record"), recordPanel(number, repo));
@@ -1178,20 +1277,24 @@ function runParts(run) {
 
 // ---- Activity ---------------------------------------------------------------------------------
 
+// The events, newest last, kept scrolled to the end unless the person scrolled up.
+const EVENT_COLUMNS = [["Time", "num"], ["Part"], ["What"], ["Item"], ["Detail", "title"]];
+
 function renderActivity() {
   const box = byId("activity-lines");
   const stuck = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
-  box.replaceChildren(
-    ...V.activityLines(data.events).map((line) =>
-      el("div", { className: "event" }, [
-        el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
-        el("span", { className: "part" }, line.part),
-        el("span", { className: "what" }, line.what),
-        el("span", { className: "who" }, line.number != null ? tagText(line.number) : ""),
-        el("span", { className: "detail mono", title: line.detail }, line.detail),
-      ]),
-    ),
+  const rows = V.activityLines(data.events).map((line) =>
+    el("tr", {}, [
+      numCell(new Date(line.ts_ms).toLocaleTimeString()),
+      el("td", { className: "part" }, line.part),
+      el("td", {}, line.state ? statusEl(line.state) : line.what),
+      el("td", {}, line.number != null ? tagText(line.number) : ""),
+      titleCell(line.detail),
+    ]),
   );
+  box.replaceChildren(rows.length
+    ? dataTable("Events", EVENT_COLUMNS, rows)
+    : emptyLine("What the pool and its runs do appears here as it happens: admissions, steps, rounds, landings."));
   if (stuck) box.scrollTop = box.scrollHeight;
 }
 

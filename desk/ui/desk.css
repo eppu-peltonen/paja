@@ -75,9 +75,61 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
   letter-spacing: var(--cds-label-01-letter-spacing);
 }
 #state-workers { font-size: var(--cds-code-01-font-size); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cds-status-gray); }
-.dot.running { background: var(--cds-support-success); }
-.dot.paused { background: var(--cds-support-warning); }
+
+/* Status indicator: the one way a state shows (docs/design/desk.md, Status): its icon in the
+   state's support colour, then its word in the text's own colour. */
+.status {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: var(--cds-spacing-02);
+  white-space: nowrap;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  letter-spacing: var(--cds-label-01-letter-spacing);
+}
+.status-icon { font-weight: var(--cds-font-weight-semibold); }
+.tone-info .status-icon { color: var(--cds-support-info); }
+.tone-success .status-icon { color: var(--cds-support-success); }
+.tone-warning .status-icon { color: var(--cds-support-warning); }
+.tone-error .status-icon { color: var(--cds-support-error); }
+.tone-gray .status-icon { color: var(--cds-status-gray); }
+
+/* Tag: Carbon's read-only tag, for risk and labels and Kaava's parts. Neutral unless it is one of
+   the tags with a fixed colour, which edges it. */
+.label-tag {
+  display: inline-block;
+  flex: none;
+  padding: 0 var(--cds-spacing-03);
+  border-radius: 1rem;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  letter-spacing: var(--cds-label-01-letter-spacing);
+  white-space: nowrap;
+}
+.label-tag-high-risk { box-shadow: inset 0 0 0 1px var(--cds-support-error); }
+.label-tag-blocked { box-shadow: inset 0 0 0 1px var(--cds-support-warning); }
+.label-tag-follow-up { box-shadow: inset 0 0 0 1px var(--cds-status-gray); }
+
+/* Empty state: what a column, table or panel with nothing in it would show, in one line. */
+.empty {
+  margin: var(--cds-spacing-03) 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+}
+/* Text only a screen reader reads. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 #bar-actions { margin-left: auto; display: flex; gap: var(--cds-spacing-03); align-items: center; }
 
 #shell { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); }
@@ -270,37 +322,83 @@ textarea { resize: vertical; }
 .box-handle:hover::after, .box-handle:focus-visible::after, .box-handle.dragging::after { background: var(--cds-border-interactive); }
 .box-handle:focus-visible { outline: none; }
 
-/* The board: five columns of cards. */
+/* The board: five columns, each a heading with its count over a list of cards; no frame. */
 #board { min-height: 0; display: grid; gap: var(--cds-spacing-04); grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.column .box-title .count { color: var(--cds-text-helper); }
-.column .box-title .count.hot { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
-.column.hot { border-color: var(--cds-support-warning); }
+.column { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.column-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: var(--cds-spacing-03);
+  margin: 0;
+  padding: 0 0 var(--cds-spacing-03);
+  border-bottom: 3px solid var(--cds-border-subtle-01);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  line-height: var(--cds-heading-compact-01-line-height);
+  font-weight: var(--cds-heading-compact-01-font-weight);
+  letter-spacing: var(--cds-heading-compact-01-letter-spacing);
+}
+.column-count { color: var(--cds-text-secondary); font-size: var(--cds-code-01-font-size); font-weight: var(--cds-font-weight-regular); }
+/* Needs you, while it holds something: the warning colour under its heading, and its icon. */
+.column.hot .column-head { border-bottom-color: var(--cds-support-warning); }
+.column-list { flex: 1; min-height: 0; overflow: auto; padding-top: var(--cds-spacing-03); }
+.column-list summary { cursor: pointer; color: var(--cds-text-secondary); padding: var(--cds-spacing-02) 0 var(--cds-spacing-03); }
+
+/* Card: Carbon's clickable tile, its content in a fixed order (docs/design/desk.md, Card). */
 .card {
-  border: 1px solid var(--cds-border-subtle-00);
-  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-02);
+  padding: var(--cds-spacing-04);
+  margin-bottom: var(--cds-spacing-01);
   background: var(--cds-layer-01);
-  padding: var(--cds-spacing-02) var(--cds-spacing-03);
-  margin-bottom: var(--cds-spacing-03);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
   cursor: pointer;
 }
-.card:hover { border-color: var(--cds-border-interactive); }
+.card:hover { background: var(--cds-layer-hover-01); }
+.card:focus-visible { outline-color: var(--cds-focus); }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-spacing-02); }
+.card-head .grow { flex: 1; }
 /* A title wraps to three lines at most; the card's detail shows all of it. */
-.card .card-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.card .blocked { color: var(--cds-support-warning); }
-.box-body summary { margin-bottom: var(--cds-spacing-02); }
-/* A stage progress bar: one segment per stage of Mestari's loop. */
+.card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 0;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  line-height: var(--cds-heading-compact-01-line-height);
+  font-weight: var(--cds-heading-compact-01-font-weight);
+  letter-spacing: var(--cds-heading-compact-01-letter-spacing);
+  overflow-wrap: anywhere;
+}
+.card-facts {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  letter-spacing: var(--cds-label-01-letter-spacing);
+  overflow-wrap: anywhere;
+}
+.region-body summary { margin-bottom: var(--cds-spacing-02); }
+/* A stage bar: one segment per stage of Mestari's loop, coloured by the status its state maps to;
+   one not started is the empty track. */
 .stages { display: flex; gap: var(--cds-spacing-01); margin: var(--cds-spacing-02) 0 var(--cds-spacing-01); }
 .seg { flex: 1; height: 5px; border-radius: 1px; background: var(--cds-layer-02); }
-.seg-done { background: var(--cds-support-success); }
-.seg-now { background: var(--cds-support-info); }
-.seg-failed { background: var(--cds-support-error); }
+.seg-info { background: var(--cds-support-info); }
+.seg-success { background: var(--cds-support-success); }
+.seg-error { background: var(--cds-support-error); }
+.seg-warning { background: var(--cds-support-warning); }
+.seg-gray { background: var(--cds-status-gray); }
 
 /* The side panel: spend, workers and the activity feed, under the button that folds it. Folded,
    only that button is left, at the panel's edge. */
 #side { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--cds-spacing-03); }
 #side-body { align-self: stretch; flex: 1; min-height: 0; display: grid; gap: var(--cds-spacing-05); padding-top: var(--cds-spacing-03); grid-template-rows: auto auto minmax(0, 1fr); }
-#side .box-body { max-height: 34vh; }
-#feed-box .box-body { max-height: none; }
+#side .region-body { max-height: 34vh; }
+#feed-box .region-body { max-height: none; }
 #side .label { color: var(--cds-text-secondary); width: 9ch; flex: none; }
 .window { margin: var(--cds-spacing-02) 0; }
 .window.near .num { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
@@ -322,9 +420,12 @@ textarea { resize: vertical; }
 .worker.down { color: var(--cds-text-helper); }
 .worker .worker-name { min-width: 7ch; flex: none; overflow-wrap: anywhere; }
 .worker .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.activity { display: inline-flex; gap: var(--cds-spacing-01); flex: none; }
-.tick { width: 4px; height: 10px; background: var(--cds-layer-02); }
-.tick.busy { background: var(--cds-support-success); }
+/* A worker's last hour: a tall mark was busy, a short one idle, so the shape says it as well as
+   the colour. */
+.activity { display: inline-flex; align-items: flex-end; gap: var(--cds-spacing-01); flex: none; height: 10px; }
+.tick { width: 4px; height: 3px; background: var(--cds-layer-02); }
+.tick.busy { height: 10px; background: var(--cds-support-success); }
+.feed .feed-repo { color: var(--cds-text-helper); }
 .feed {
   display: flex;
   gap: var(--cds-spacing-03);
@@ -336,86 +437,102 @@ textarea { resize: vertical; }
 
 /* Notices stay over the corner of the screen until dismissed. */
 #notices { position: fixed; left: var(--cds-spacing-04); bottom: var(--cds-spacing-04); z-index: 20; max-width: 50vw; }
-.box {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
+/* Region: a titled part of the page or side panel, with no frame: its title, then a body that
+   scrolls inside itself. */
+.region { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.region-title {
+  flex: none;
   display: flex;
-  flex-direction: column;
-  border: 2px solid var(--cds-border-subtle-01);
-  border-radius: 6px;
-  padding-top: var(--cds-spacing-03);
-}
-/* The box's name sits in its top border. */
-.box-title {
-  position: absolute;
-  top: -0.8em;
-  left: var(--cds-spacing-04);
-  margin: 0;
-  padding: 0 var(--cds-spacing-03);
-  background: var(--cds-background);
-  color: var(--cds-text-primary);
-  font-size: var(--cds-heading-compact-01-font-size);
-  font-weight: var(--cds-font-weight-regular);
-  line-height: var(--cds-heading-compact-01-line-height);
-  display: flex;
-  gap: var(--cds-spacing-04);
   align-items: baseline;
-}
-.box-body { flex: 1; min-height: 0; overflow: auto; padding: var(--cds-spacing-02) var(--cds-spacing-03) var(--cds-spacing-03); }
-
-/* The factory strip: one station per part, in the order work flows, and Kaava under them. */
-#stations { display: flex; align-items: stretch; gap: 0; overflow: auto; }
-.station {
-  flex: 1 1 0;
-  min-width: 15ch;
-  border: 1px solid var(--cds-border-subtle-00);
-  border-radius: 4px;
-  padding: var(--cds-spacing-02) var(--cds-spacing-03);
-  background: var(--cds-layer-01);
-}
-.station.hot { border-color: var(--cds-support-warning); }
-.station h3 {
-  margin: 0;
+  gap: var(--cds-spacing-03);
+  margin: 0 0 var(--cds-spacing-02);
   color: var(--cds-text-primary);
   font-size: var(--cds-heading-compact-01-font-size);
   line-height: var(--cds-heading-compact-01-line-height);
+  font-weight: var(--cds-heading-compact-01-font-weight);
   letter-spacing: var(--cds-heading-compact-01-letter-spacing);
 }
-.station .does { color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); line-height: var(--cds-helper-text-01-line-height); }
-.station .count { font-size: var(--cds-heading-compact-02-font-size); line-height: var(--cds-heading-compact-02-line-height); font-weight: var(--cds-font-weight-semibold); }
-.station.hot .count { color: var(--cds-support-warning); }
-.station .row { font-size: var(--cds-label-01-font-size); margin-top: var(--cds-spacing-01); overflow-wrap: anywhere; }
-.station .row .tag { margin-right: var(--cds-spacing-02); }
+.region-count {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  font-weight: var(--cds-font-weight-regular);
+  letter-spacing: var(--cds-label-01-letter-spacing);
+}
+.region-body { flex: 1; min-height: 0; overflow: auto; }
+
+/* The factory's stations: one tile per part, in the order work flows, with the count it holds as
+   its number, and Kaava under them as a labelled row of tags. */
+#stations { display: flex; align-items: stretch; gap: var(--cds-spacing-01); overflow: auto; }
+.tile.station { flex: 1 1 0; min-width: 15ch; }
+.station-status { margin-top: var(--cds-spacing-02); }
+.station-row { margin-top: var(--cds-spacing-02); font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); overflow-wrap: anywhere; }
+.station-row .tag { margin-right: var(--cds-spacing-02); }
+.station .empty { font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); }
 .flow { align-self: center; color: var(--cds-text-helper); padding: 0 var(--cds-spacing-02); flex: none; }
 #kaava {
   flex: none;
-  margin: var(--cds-spacing-01) var(--cds-spacing-03) var(--cds-spacing-03);
-  padding: var(--cds-spacing-01) var(--cds-spacing-03);
-  border: 1px dashed var(--cds-border-subtle-01);
-  border-radius: 4px;
-  font-size: var(--cds-label-01-font-size);
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  margin: var(--cds-spacing-03) 0 0;
 }
-#kaava b { color: var(--cds-text-secondary); margin-right: var(--cds-spacing-03); }
+#kaava .kaava-label {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size);
+  line-height: var(--cds-label-01-line-height);
+  letter-spacing: var(--cds-label-01-letter-spacing);
+  margin: 0 var(--cds-spacing-02);
+}
+#kaava .empty { margin: 0; }
 .part { color: var(--cds-text-secondary); }
 
-/* Workers: one table row each. */
-table.workers { width: 100%; border-collapse: collapse; }
-table.workers th {
-  color: var(--cds-text-secondary);
-  font-weight: var(--cds-font-weight-semibold);
+/* Data table: Carbon's data table at its compact size (docs/design/desk.md, Data table). */
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
   text-align: left;
-  padding: 0 var(--cds-spacing-03) var(--cds-spacing-01) 0;
   white-space: nowrap;
+  font-size: var(--cds-heading-compact-01-font-size);
+  line-height: var(--cds-heading-compact-01-line-height);
+  font-weight: var(--cds-heading-compact-01-font-weight);
+  letter-spacing: var(--cds-heading-compact-01-letter-spacing);
 }
-table.workers td { padding: var(--cds-spacing-01) var(--cds-spacing-03) var(--cds-spacing-01) 0; vertical-align: top; white-space: nowrap; }
-table.workers td.title { white-space: normal; width: 100%; overflow-wrap: anywhere; }
-table.workers td.n { text-align: right; font-family: var(--cds-font-family-mono); font-variant-numeric: tabular-nums; }
-table.workers tr.busy { cursor: pointer; }
-table.workers tr.busy:hover td { background: var(--cds-layer-hover-01); }
-table.workers tr.idle td { color: var(--cds-text-helper); }
-table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-01-font-size); }
+.data-table td {
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  background: var(--cds-layer-01);
+  border-bottom: 1px solid var(--cds-border-subtle-00);
+  color: var(--cds-text-secondary);
+  vertical-align: top;
+  white-space: nowrap;
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  letter-spacing: var(--cds-body-compact-01-letter-spacing);
+}
+.data-table .cell-num {
+  text-align: right;
+  font-family: var(--cds-font-family-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--cds-code-01-font-size);
+  letter-spacing: var(--cds-code-01-letter-spacing);
+}
+.data-table th.cell-num { font-family: inherit; }
+/* The title column takes what is left, and its text is cut with an ellipsis: whole in its tooltip,
+   and while its row has the focus. */
+.data-table .cell-title { width: 100%; max-width: 0; color: var(--cds-text-primary); }
+.data-table .clip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.data-table tr:focus-within .clip { white-space: normal; overflow-wrap: anywhere; }
+.data-table .cell-under { color: var(--cds-text-helper); font-family: var(--cds-font-family-mono); font-size: var(--cds-code-01-font-size); }
+.data-table tr.opens { cursor: pointer; }
+.data-table tr.opens:hover td { background: var(--cds-layer-hover-01); }
+.data-table tr.idle td { color: var(--cds-text-helper); }
+.data-table a.tag:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: 1px; }
 .flag { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
 .add-worker { margin-top: var(--cds-spacing-03); }
 .shrink-note { margin: 0 0 var(--cds-spacing-02); }
@@ -453,7 +570,6 @@ table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-
 .tag.tag-c13 { --tag: var(--item-tag-13); }
 .tag.tag-c14 { --tag: var(--item-tag-14); }
 .tag.tag-c15 { --tag: var(--item-tag-15); }
-.tag.empty { background: var(--cds-layer-02); color: var(--cds-text-helper); font-weight: var(--cds-font-weight-regular); }
 .tag:hover { text-decoration: none; filter: brightness(1.15); }
 
 /* Next and the panel */
@@ -475,33 +591,31 @@ table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-
   padding: 0 var(--cds-spacing-02);
   font-weight: var(--cds-font-weight-semibold);
 }
-.box-body h3 {
+.region-body h3 {
   margin: var(--cds-spacing-03) 0 var(--cds-spacing-01);
   font-size: var(--cds-heading-compact-01-font-size);
   line-height: var(--cds-heading-compact-01-line-height);
   font-weight: var(--cds-heading-compact-01-font-weight);
   color: var(--cds-text-secondary);
 }
-.box-body li { padding: var(--cds-spacing-02) 0; border-bottom: 1px solid var(--cds-border-subtle-00); }
-.box-body li.dim { color: var(--cds-text-helper); }
-.box-body li.clickable { cursor: pointer; }
-.box-body li.clickable:hover { background: var(--cds-layer-hover-01); }
-.box-body .line { display: flex; gap: var(--cds-spacing-03); align-items: baseline; }
+.region-body li { padding: var(--cds-spacing-02) 0; border-bottom: 1px solid var(--cds-border-subtle-00); }
+.region-body li.dim { color: var(--cds-text-helper); }
+.region-body .line { display: flex; gap: var(--cds-spacing-03); align-items: baseline; }
 /* Titles wrap so the whole text is readable. */
-.box-body .line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.box-body .explain { color: var(--cds-text-helper); margin: var(--cds-spacing-01) 0 var(--cds-spacing-03); }
-.box-body .preview { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: var(--cds-spacing-01); }
-.box-body .action { color: var(--cds-support-warning); margin-top: var(--cds-spacing-01); }
-.box-body .sub { color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); overflow-wrap: anywhere; }
-.box-body summary { cursor: pointer; color: var(--cds-text-helper); padding: var(--cds-spacing-03) 0; }
-.box-body .question { white-space: pre-wrap; margin: var(--cds-spacing-03) 0; }
+.region-body .line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.region-body .explain { color: var(--cds-text-helper); margin: var(--cds-spacing-01) 0 var(--cds-spacing-03); }
+.region-body .preview { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: var(--cds-spacing-01); }
+.region-body .action { color: var(--cds-support-warning); margin-top: var(--cds-spacing-01); }
+.region-body .sub { color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); overflow-wrap: anywhere; }
+.region-body summary { cursor: pointer; color: var(--cds-text-helper); padding: var(--cds-spacing-03) 0; }
+.region-body .question { white-space: pre-wrap; margin: var(--cds-spacing-03) 0; }
 #notices { max-height: 30%; overflow: auto; }
 #notices li { display: flex; gap: var(--cds-spacing-03); padding: var(--cds-spacing-02) var(--cds-spacing-03); background: var(--cds-layer-01); color: var(--cds-text-error); }
 #notices li span { flex: 1; white-space: pre-wrap; }
 .answer textarea { margin-top: var(--cds-spacing-03); }
-.box-body .options li.option { padding: var(--cds-spacing-03) 0; }
-.box-body .options .recommended { display: block; color: var(--cds-support-info); font-size: var(--cds-label-01-font-size); margin-top: var(--cds-spacing-01); }
-.box-body .options li.recommended-row { border-left: 2px solid var(--cds-support-info); padding-left: var(--cds-spacing-03); }
+.region-body .options li.option { padding: var(--cds-spacing-03) 0; }
+.region-body .options .recommended { display: block; color: var(--cds-support-info); font-size: var(--cds-label-01-font-size); margin-top: var(--cds-spacing-01); }
+.region-body .options li.recommended-row { border-left: 2px solid var(--cds-support-info); padding-left: var(--cds-spacing-03); }
 .run p { margin: var(--cds-spacing-02) 0; }
 .run .round { margin-top: var(--cds-spacing-03); }
 .run .round ul { margin: var(--cds-spacing-01) 0 0; padding-left: var(--cds-spacing-05); list-style: disc; }
@@ -509,15 +623,6 @@ table.workers .files { color: var(--cds-text-helper); font-size: var(--cds-code-
 /* The run record as published: plain text, read-only. */
 pre.record { max-height: 360px; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); font-size: var(--cds-code-01-font-size); }
 pre.record.error { color: var(--cds-text-error); }
-
-/* Events */
-#about { font-size: var(--cds-label-01-font-size); }
-.event { display: flex; gap: var(--cds-spacing-04); white-space: nowrap; line-height: var(--cds-body-01-line-height); }
-.event .when { color: var(--cds-text-helper); }
-.event .part { width: 8ch; flex: none; }
-.event .what { width: 10ch; flex: none; color: var(--cds-text-secondary); }
-.event .who { width: 10ch; flex: none; }
-.event .detail { color: var(--cds-text-primary); overflow: hidden; text-overflow: ellipsis; }
 
 /* Dialogs */
 dialog {
@@ -562,11 +667,11 @@ dialog::backdrop { background: var(--cds-overlay); }
 #view-settings .settings-footer .actions { justify-content: flex-end; }
 pre.output { max-height: 200px; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); }
 #file-result.error { margin-top: var(--cds-spacing-03); padding: var(--cds-spacing-03) var(--cds-spacing-04); }
-.box-body .talk { list-style: none; padding: 0; margin: var(--cds-spacing-03) 0; }
-.box-body .talk li { padding: var(--cds-spacing-03) 0; border-top: 1px solid var(--cds-border-subtle-00); }
-.box-body .talk .said, .box-body .talk .reply { white-space: pre-wrap; }
-.box-body .talk .said { color: var(--cds-text-helper); }
-.box-body .talk .offered { margin-top: var(--cds-spacing-02); }
+.region-body .talk { list-style: none; padding: 0; margin: var(--cds-spacing-03) 0; }
+.region-body .talk li { padding: var(--cds-spacing-03) 0; border-top: 1px solid var(--cds-border-subtle-00); }
+.region-body .talk .said, .region-body .talk .reply { white-space: pre-wrap; }
+.region-body .talk .said { color: var(--cds-text-helper); }
+.region-body .talk .offered { margin-top: var(--cds-spacing-02); }
 
 /* Under Carbon's large breakpoint (1056px): the navigation folds to its icons, each named in its
    tooltip, and the side panel moves under the page, which keeps the window's height so its boxes
