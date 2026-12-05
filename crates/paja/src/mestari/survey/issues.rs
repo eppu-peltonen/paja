@@ -156,7 +156,7 @@ impl Filer<'_> {
         let base = &self.base[..self.base.len().min(7)];
         format!(
             "{spec}\n\n---\n\n\
-             **Rule:** {rule}\n\n**Evidence:** {evidence}\n\n**Cost:** {cost}\n\n\
+             **Rule:**\n\n{rule}\n\n**Evidence:**\n\n{evidence}\n\n**Cost:**\n\n{cost}\n\n\
              Filed by `paja survey`, which read the default branch at {base}. It has no label, so \
              Paja doesn't build it: add the `{label}` label to have it built, or close it.",
             spec = closed(&self.public(&finding.spec, MAX_SPEC)),
@@ -182,19 +182,26 @@ fn cut(text: &str, max: usize) -> String {
     format!("{kept} (cut short)")
 }
 
-/// `text` with the code fence it leaves open, if any, closed by the same marker, so the frame
-/// that follows it in the body doesn't read as code. A fence opens with three or more of `` ` ``
-/// or `~` and closes with at least as many of the same, alone on its line.
+/// `text`, which starts a Markdown block, with the code fence it leaves open, if any, closed by
+/// the same marker, so the frame that follows it in the body doesn't read as code. As in
+/// CommonMark, a fence is a line indented at most three spaces that opens with three or more of
+/// `` ` `` (with no `` ` `` after them) or `~`, and closes with at least as many of the same,
+/// alone on its line.
 fn closed(text: &str) -> String {
     let mut open: Option<(char, usize)> = None;
     for line in text.lines() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
         let line = line.trim();
         let Some(mark) = line.chars().next().filter(|c| matches!(c, '`' | '~')) else {
             continue;
         };
+        if indent > 3 {
+            continue;
+        }
         let run = line.chars().take_while(|c| *c == mark).count();
+        let info = &line[run * mark.len_utf8()..];
         match open {
-            None if run >= 3 => open = Some((mark, run)),
+            None if run >= 3 && !(mark == '`' && info.contains('`')) => open = Some((mark, run)),
             Some((at, len)) if at == mark && run >= len && run == line.chars().count() => {
                 open = None
             }
@@ -261,9 +268,9 @@ mod tests {
             .body
             .starts_with("## Goal\n\nSplit it.\n\nTouches: src/run.rs\n\n---"));
         for part in [
-            "**Rule:** 6. Units stay small.",
-            "**Evidence:** one function of 1,017 lines",
-            "**Cost:** every change to a round",
+            "**Rule:**\n\n6. Units stay small.",
+            "**Evidence:**\n\none function of 1,017 lines",
+            "**Cost:**\n\nevery change to a round",
             "at 0123456",
             "add the `paja` label to have it built, or close it",
         ] {
@@ -331,12 +338,15 @@ mod tests {
     fn a_fence_left_open_is_closed_by_its_own_marker() {
         assert_eq!(closed("a\n```rust\nx\n```\nb"), "a\n```rust\nx\n```\nb");
         assert_eq!(closed("~~~\nx"), "~~~\nx\n~~~");
+        assert_eq!(closed("```x"), "```x\n```", "a one-line part");
         assert_eq!(closed("````md\n```\nx"), "````md\n```\nx\n````");
         assert_eq!(
             closed("```\n~~~\n``` not a close"),
             "```\n~~~\n``` not a close\n```"
         );
         assert_eq!(closed("plain `code` text"), "plain `code` text");
+        assert_eq!(closed("p\n    ```\nx"), "p\n    ```\nx", "indented code");
+        assert_eq!(closed("```a`b\nx"), "```a`b\nx", "not a fence");
         // A finding under its cap is closed too.
         let forge = FakeForge::default();
         let mut found = finding("Split\n```");
@@ -348,7 +358,7 @@ mod tests {
         assert!(
             issue
                 .body
-                .contains("**Evidence:** ~~~\nlog\n~~~\n\n**Cost:**"),
+                .contains("**Evidence:**\n\n~~~\nlog\n~~~\n\n**Cost:**"),
             "{}",
             issue.body
         );

@@ -10325,7 +10325,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     );
     assert!(created.iter().all(|l| !l.contains("--label")), "{gh}");
     assert!(
-        gh.contains("**Evidence:** one function of 1,017 lines"),
+        gh.contains("**Evidence:**\n\none function of 1,017 lines"),
         "{gh}"
     );
     assert!(

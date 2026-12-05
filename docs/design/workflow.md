@@ -70,6 +70,8 @@ label to the ones they want built, which approves them like any filed spec, and 
 `Survey:` issue already has (the same title, letter case and spacing aside) is not filed again; only issues opened
 by an account that can write to the repository count, and the agent is shown the newest fifty of their titles. A
 closed survey issue doesn't count, so a finding the person closed may be filed again if a later survey finds it again.
+The open issues are read through GitHub's search, whose index can lag a minute behind an issue just filed, so two
+surveys run one right after the other may file the same finding twice.
 A finding GitHub won't take stays in the output with its error. Posti sends one notice when a survey filed issues or failed to file
 any. One survey runs per repository at a time.
 
