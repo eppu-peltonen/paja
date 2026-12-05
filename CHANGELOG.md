@@ -5,6 +5,29 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.6.0
+
+- **Paja Desk has a new look and layout.** Desk now follows one design system, with IBM Plex type and a dark grey
+  theme bundled in the app. The window is a header (the product name, the repository switcher, the pool state and the
+  run button), a left navigation (Board, Factory, Runs, Events, Repositories and Settings, where Repositories and
+  Settings are now pages, not dialogs), the page, and a side panel you can fold. Board and Factory open with figure
+  tiles: Needs you, Running, Ready, Landed today and today's spend. Every state reads the same everywhere, with a
+  colour, an icon and a word; cards are tiles, and workers, runs and events are tables. Buttons say what they do, and
+  Stop now asks once before it cuts a run off. Dialogs keep focus inside and close with Escape, form fields say what
+  is wrong where it is wrong, and results appear as short notices. After you ask a run to stop, Desk shows it as
+  stopping until the run ends, even after a reload.
+
+- **Start a new project from Paja Desk.** Repositories has a New project button: describe the project, pick a
+  recommended stack (or type your own) and Desk creates the repository with Paja set up, showing each stage as it
+  goes. It then adds and selects the repository and can file a first issue, typed, pasted or read from a `.md` file.
+  If something fails after the repository exists, Desk names it, offers to add it anyway and shows the command that
+  deletes it. `paja init --new` prints a progress line for each stage too.
+
+- **A new app icon.** Paja Desk's icon is now an anvil with a spark.
+
+- **Newly labelled issues are picked up at once.** Jono used to miss an older issue you had just given the work label
+  until GitHub's search caught up; it now reads the labelled issues from a listing that is always current.
+
 - **Agents settle technical escalations.** Questions about tests, checks, CI or guard files no longer stop and wait
   for you: Mestari's arbiter answers them, and where its answer may change a test or a check a second arbiter reads it
   first and keeps it, improves it or, only when the question is really yours, asks you. You're asked about intent,
