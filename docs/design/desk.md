@@ -523,7 +523,8 @@ that needs the person on its Question tab, `s` Settings; Tab reaches every contr
 
 Desk's icon, on the taskbar, the window and the installer, is an anvil and a spark: a `text-secondary` anvil with a
 `support-warning` spark above it, on a `background` square with rounded corners and a `border-subtle-01` frame, so it
-stays visible on a dark taskbar. It has no blue and no text, and keeps its shapes thick enough to read at 16px.
+stays visible on a dark taskbar. It has no blue and no text, and keeps its shapes thick enough to read at 16px. The
+icon is not part of the screen, so the Desk rule that colour means state or action doesn't apply to its spark.
 
 `desk/icons/icon.svg` is the only source, drawn on a 256-unit grid with its colours copied from `tokens.css`.
 `icon.png` (512px) and `icon.ico` (16, 24, 32, 48, 64 and 256px), which `tauri.conf.json` names, are made from it,
