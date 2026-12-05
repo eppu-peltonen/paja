@@ -1981,7 +1981,7 @@ byId("settings-form").addEventListener("submit", async (event) => {
     toast(
       "success",
       "Settings saved",
-      "A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Desk starts.",
+      "A changed model applies from the next agent a run starts. A changed limit applies from the next build and releases a pause Paja made on a usage limit (not one Claude Code itself hit). Check for work every applies to the next run Paja starts.",
     );
   });
 });
@@ -2042,12 +2042,12 @@ document.addEventListener("keydown", (event) => {
 async function showAbout() {
   const about = await invoke("about");
   if (about.error) throw new Error(about.error);
-  const pajaText = about.paja ? `paja ${about.paja} (${about.paja_path})` : "no paja found next to Desk or on PATH";
+  const pajaText = about.paja ? `paja ${about.paja} (${about.paja_path})` : "no paja found next to this app or on PATH";
   byId("about").textContent = `Paja ${about.desk} · ${pajaText}`;
   if (!about.paja) {
-    versionsText = "Desk found no paja program. Install Paja (or Desk's installer, which includes it) so runs and the plugin work.";
+    versionsText = "Paja found no paja program. Install paja (or the Paja Desk installer, which includes it) so runs and the plugin work.";
   } else if (!about.matches) {
-    versionsText = `Desk is ${about.desk} but paja is ${about.paja}. Install the same release of both.`;
+    versionsText = `This app is ${about.desk} but paja is ${about.paja}. Install the same release of both.`;
   }
   paintNotifications();
 }
