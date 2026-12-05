@@ -136,6 +136,9 @@ pub fn connect_in(home: &Home, path: &str, repository: &str) -> Value {
     if path.is_empty() || repository.is_empty() {
         return json!({ "error": "Connect needs the project's folder and its GitHub repository (owner/name or its URL)" });
     }
+    if !Path::new(path).is_absolute() {
+        return json!({ "error": format!("{path} is not a full path; give the project's folder as a full path") });
+    }
     let connected = match paja::init::run_connect(home, Path::new(path), repository) {
         Ok(report) => report,
         Err(err) => return json!({ "error": format!("{err:#}") }),
@@ -413,12 +416,17 @@ mod tests {
         assert!(paja::jono::known_checkouts(&home, "acme/app")
             .unwrap()
             .is_empty());
-        // An empty field is refused before anything runs.
+        // An empty field, and a folder that is not a full path, are refused before anything runs.
         let refused = connect_in(&home, &project.display().to_string(), " ");
         assert!(refused["error"]
             .as_str()
             .unwrap_or_default()
             .contains("GitHub repository"));
+        let relative = connect_in(&home, "src/app", "acme/app");
+        assert!(relative["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("not a full path"));
         // A project folder already there is refused before anything is written.
         let (again, _) = create(&home, &folder);
         let error = again["error"].as_str().unwrap_or_default();

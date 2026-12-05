@@ -17168,6 +17168,14 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         ],
     );
     std::fs::write(tmp.path().join("empty"), "true").unwrap();
+    // While the file `refuse` exists the repository turns every push away.
+    let hook = origin.join("hooks").join("pre-receive");
+    std::fs::write(&hook, format!("#!/bin/sh\ntest ! -f {d}/refuse\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     for name in ["app", "other", "third"] {
         let (ok, out) = paja_with(
             &home,
@@ -17179,7 +17187,19 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     }
     let app = work.join("app");
 
-    // Run from a folder inside the project, as --repo takes any path in the checkout.
+    // A push that fails leaves `origin` set, and says how to go on.
+    std::fs::write(tmp.path().join("refuse"), "").unwrap();
+    let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("pushing main to") && error.contains("paja init --connect acme/app"),
+        "{error}"
+    );
+    std::fs::remove_file(tmp.path().join("refuse")).unwrap();
+
+    // Run again from a folder inside the project, as --repo takes any path in the checkout: it
+    // goes on with the `origin` the first run set.
     let (ok, out) = paja_with(
         &home,
         &app.join("src"),
@@ -17188,7 +17208,11 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     );
     assert!(ok, "{out}");
     assert_eq!(out["repo"], "acme/app");
-    assert_eq!(out["directory"], app.display().to_string());
+    let directory = Path::new(out["directory"].as_str().unwrap());
+    assert_eq!(
+        directory.canonicalize().unwrap(),
+        app.canonicalize().unwrap()
+    );
     assert_eq!(out["default_branch"], "main");
     assert_eq!(out["pushed"], true);
     assert_eq!(
@@ -17215,7 +17239,11 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         format!("{d}/acme/app.git")
     );
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
-    assert!(log.contains("label create paja "), "{log}");
+    // The labels go to the repository connected, whatever other remotes the project has.
+    assert!(
+        log.contains("label create paja ") && log.contains("--repo acme/app"),
+        "{log}"
+    );
     assert!(!log.contains("repo create"), "{log}");
 
     // Again, after it was pushed: nothing to push, `origin` kept.
@@ -17223,6 +17251,14 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
     assert!(ok, "{out}");
     assert_eq!(out["pushed"], false, "{out}");
+    // More commits since: the branch on GitHub is behind, so it is pushed on.
+    std::fs::write(app.join("NOTES.md"), "notes\n").unwrap();
+    git(&app, &["add", "NOTES.md"]);
+    git(&app, &["commit", "-q", "-m", "Notes"]);
+    let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
+    assert!(ok, "{out}");
+    assert_eq!(out["pushed"], true, "{out}");
+    assert_eq!(show(&origin, "main", "NOTES.md"), "notes\n");
     // The MCP door answers the same.
     let mut mcp = Mcp::start(&home, &app, &vars);
     mcp.initialize();
@@ -17275,6 +17311,23 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         error.contains("already has the remote `origin`")
             && error.contains("git remote remove origin"),
         "{error}"
+    );
+
+    // A typed URL must be the repository's own.
+    let (ok, out) = paja_with(
+        &home,
+        &work.join("other"),
+        &["init", "--connect", "https://github.com/else/thing"],
+        &vars,
+    );
+    assert!(!ok, "{out}");
+    // `gh repo view` of a URL that isn't acme/app's fails in the fake, as GitHub would.
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("create the repository there first"),
+        "{out}"
     );
 
     // A repository GitHub doesn't have, and a folder that is no git repository, say what to do.

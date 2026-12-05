@@ -124,7 +124,9 @@ enum Command {
     /// files on the default branch back up. Writes `.paja/checks`, `.paja/commands`,
     /// `.paja/models` and `.paja/high-risk`, adds a `CLAUDE.md` (or a "Working with Paja" section to the existing
     /// one), creates the work label, and opens a pull request from `paja/init`. Never pushes to
-    /// the default branch; Paja starts working once the pull request is merged.
+    /// the default branch; Paja starts working once the pull request is merged. --new makes a new
+    /// local project instead, and --connect pushes a local project's first commit to the empty
+    /// GitHub repository you created for it.
     Init {
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]

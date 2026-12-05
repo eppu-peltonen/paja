@@ -398,6 +398,9 @@ impl PajaMcp {
     async fn init(&self, Parameters(args): Parameters<InitArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
+            if args.connect.is_some() && args.new.is_some() {
+                anyhow::bail!("`init` takes `new` or `connect`, not both; pass one of them");
+            }
             if let Some(target) = args.connect {
                 let report = crate::init::run_connect(&home, &checkout(args.repo)?, &target)?;
                 return Ok(serde_json::to_value(report)?);

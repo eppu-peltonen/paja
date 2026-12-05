@@ -144,7 +144,7 @@ pub(super) fn prepare_and_open(
     }
 
     // The label first: a failure here (no permission) stops before anything is pushed.
-    let labels_created = create_labels(ok, &labels)?;
+    let labels_created = create_labels(&crate::forge::GhForge::new(home, ok), None, &labels)?;
 
     git(work, &["add", "-A"])?;
     if git(work, &["status", "--porcelain"])?.is_empty() {

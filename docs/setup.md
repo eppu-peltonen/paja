@@ -480,7 +480,9 @@ shows Desk's version and the `paja` it found, and a line under the bar warns whe
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder), or start one from nothing with **New
-project** (see [Starting a new project](#starting-a-new-project)). For each repository:
+project** (see [Starting a new project](#starting-a-new-project)). For a local project with no GitHub remote yet, also
+fill in **GitHub repository** with the empty repository you created for it: Add connects the folder to it first, as
+`paja init --connect` does. For each repository:
 
 - **Check** shows `paja run --check`'s result, part by part, with the fix for each problem. Desk won't start a run
   while a check fails.

@@ -4,16 +4,17 @@
 //!
 //! Paja never creates the repository: the person does, empty (no README, licence or
 //! `.gitignore`), so the project's first commit becomes its default branch. Running it again
-//! after a failure goes on where it stopped: an `origin` already at the repository and a branch
-//! already pushed are kept.
+//! after a failure, or after more commits, goes on where it stopped: an `origin` already at the
+//! repository is kept, a branch already pushed is left, and one behind is pushed on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::{create_labels, git, git_succeeds};
 use crate::ahjo;
+use crate::forge::{FoundRepository, GhForge};
 use crate::home::Home;
 use crate::jono::{Labels, LABELS_FILE};
 
@@ -57,30 +58,29 @@ impl ConnectReport {
     }
 }
 
-/// The repository as `gh repo view` describes it.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Remote {
-    name_with_owner: String,
-    url: String,
-    ssh_url: String,
-    is_empty: bool,
-}
-
 /// What to do with the local branch, from what the repository on GitHub holds.
 #[derive(Debug, PartialEq, Eq)]
 enum Push {
-    /// The repository has nothing yet, or not this branch: push it.
+    /// The repository has nothing yet, or this branch's older commits: push it.
     Push,
     /// The repository's branch is at the local commit: a run before this one pushed it.
     AlreadyThere,
 }
 
 /// Decide the push from whether the repository is empty, the commit its `branch` is at (if it
-/// has one) and the local `head`; an error says why Paja won't push.
-fn plan_push(repo: &str, branch: &str, empty: bool, tip: Option<&str>, head: &str) -> Result<Push> {
+/// has one), the local `head`, and whether that commit is in `head`'s history (`behind`); an
+/// error says why Paja won't push.
+fn plan_push(
+    repo: &str,
+    branch: &str,
+    empty: bool,
+    tip: Option<&str>,
+    head: &str,
+    behind: bool,
+) -> Result<Push> {
     match tip {
         Some(tip) if tip == head => Ok(Push::AlreadyThere),
+        Some(_) if behind => Ok(Push::Push),
         Some(_) => bail!(
             "{repo} on GitHub already has a different `{branch}`; Paja connects a project only to \
              an empty repository: create a new one with no README, licence or .gitignore, or \
@@ -110,58 +110,39 @@ fn is_url(target: &str) -> bool {
     target.contains("://") || target.starts_with("git@")
 }
 
-/// The URL `origin` gets: a URL as the person typed it, else the one `gh`'s `git_protocol` would
-/// clone with.
-fn origin_url(ok: &ahjo::Untampered, target: &str, remote: &Remote) -> String {
-    if is_url(target) {
-        return target.to_string();
+/// Refuse a typed URL that isn't `repo`'s own (`owner/name`), which `origin` would get as typed.
+fn check_typed(target: &str, repo: &str) -> Result<()> {
+    if is_url(target) && named_repo(target) != Some(repo.to_ascii_lowercase()) {
+        bail!("{target} is not the URL of {repo}; give the repository's own URL, or `{repo}`");
     }
-    let ssh =
-        crate::forge::gh(ok, &["config", "get", "git_protocol"]).is_ok_and(|p| p.trim() == "ssh");
-    if ssh {
+    Ok(())
+}
+
+/// The URL a new `origin` gets: a URL as the person typed it, else the one `gh` clones with.
+fn origin_url(forge: &GhForge, target: &str, remote: &FoundRepository) -> String {
+    if is_url(target) {
+        target.to_string()
+    } else if forge.prefers_ssh() {
         remote.ssh_url.clone()
     } else {
         format!("{}.git", remote.url.trim_end_matches('/'))
     }
 }
 
-/// The repository `target` names, as `gh` sees it.
-fn view(ok: &ahjo::Untampered, target: &str) -> Result<Remote> {
-    let out = crate::forge::gh(
-        ok,
-        &[
-            "repo",
-            "view",
-            target,
-            "--json",
-            "nameWithOwner,url,sshUrl,isEmpty",
-        ],
-    )
-    .with_context(|| {
-        format!(
-            "finding {target} on GitHub; create the repository there first (empty: no README, \
-             licence or .gitignore), and check `gh auth status`"
-        )
-    })?;
-    serde_json::from_str(&out).with_context(|| format!("reading `gh repo view {target}`: {out}"))
-}
-
-/// Whether `dir` needs `origin` added: false when it already points at `remote`; an `origin` at
-/// another repository is refused.
-fn needs_origin(dir: &Path, remote: &Remote) -> Result<bool> {
+/// The URL of `dir`'s `origin` when it points at `repo` (`owner/name`), None when it has no
+/// `origin`; an `origin` at another repository is refused.
+fn origin_at(dir: &Path, repo: &str) -> Result<Option<String>> {
     let Ok(current) = git(dir, &["remote", "get-url", "origin"]) else {
-        return Ok(true);
+        return Ok(None);
     };
-    if named_repo(&current) != Some(remote.name_with_owner.to_ascii_lowercase()) {
+    if named_repo(&current) != Some(repo.to_ascii_lowercase()) {
         bail!(
-            "{} already has the remote `origin` at {current}, not {}; to connect it to {} \
+            "{} already has the remote `origin` at {current}, not {repo}; to connect it to {repo} \
              instead, run `git remote remove origin` there first",
-            dir.display(),
-            remote.name_with_owner,
-            remote.name_with_owner
+            dir.display()
         );
     }
-    Ok(false)
+    Ok(Some(current))
 }
 
 /// The labels the project names in its committed `.paja/labels` (the defaults when it has none).
@@ -175,57 +156,94 @@ fn project_labels(dir: &Path) -> Result<Labels> {
     Labels::parse(&text)
 }
 
-/// Connect the local project at `path` to the GitHub repository `target` (`owner/name` or its
-/// URL): set `origin`, push the current branch and create the labels.
-pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectReport> {
-    let target = target.trim();
-    if target.is_empty() {
-        bail!(
-            "--connect needs the GitHub repository, as `owner/name` or its URL, for example \
-             `paja init --connect acme/my-app`"
-        );
-    }
-    let dir = git(path, &["rev-parse", "--show-toplevel"])
-        .map(std::path::PathBuf::from)
-        .with_context(|| {
-            format!(
-                "{} is not in a git repository; run it in the project's folder, or make one with \
-                 `paja init --new`",
-                path.display()
-            )
-        })?;
-    let branch = git(&dir, &["symbolic-ref", "--short", "HEAD"])
-        .context("the project is not on a branch; check one out, then connect it")?;
+/// The project's folder for the checkout at `path`, as a native path, and its branch and commit.
+fn project(path: &Path) -> Result<(PathBuf, String, String)> {
+    let top = git(path, &["rev-parse", "--show-toplevel"])?;
+    let dir: PathBuf = Path::new(&top).components().collect();
+    let branch = git(&dir, &["symbolic-ref", "--short", "HEAD"]).with_context(|| {
+        format!(
+            "{} is not on a branch; check one out, then connect it",
+            dir.display()
+        )
+    })?;
     let head = git(&dir, &["rev-parse", "--verify", "-q", "HEAD"]).with_context(|| {
         format!(
             "`{branch}` has no commit yet in {}; commit first",
             dir.display()
         )
     })?;
-    let ok = ahjo::untampered(home, &dir)?;
+    Ok((dir, branch, head))
+}
+
+/// The commit `branch` is at in the repository git reaches as `source`, if it has the branch.
+fn remote_tip(dir: &Path, source: &str, branch: &str) -> Result<Option<String>> {
+    let found =
+        git(dir, &["ls-remote", source, &format!("refs/heads/{branch}")]).with_context(|| {
+            format!("reading the branches at {source}; check that git can reach it")
+        })?;
+    Ok(found.split_whitespace().next().map(str::to_string))
+}
+
+/// Connect the local project at `path` to the GitHub repository `target` (`owner/name` or its
+/// URL): set `origin`, push the current branch and create the labels.
+pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectReport> {
+    let target = target.trim();
+    if target.is_empty() || target.starts_with('-') {
+        bail!(
+            "--connect needs the GitHub repository, as `owner/name` or its URL, for example \
+             `paja init --connect acme/my-app`"
+        );
+    }
+    if !git_succeeds(path, &["rev-parse", "--git-dir"]) {
+        bail!(
+            "{} is not in a git repository; run it in the project's folder, or make one with \
+             `paja init --new`",
+            path.display()
+        );
+    }
+    let ok = ahjo::untampered(home, path)?;
+    let (dir, branch, head) = project(path)?;
+    let forge = GhForge::new(home, &ok);
 
     crate::mestari::progress(&format!("init: finding {target} on GitHub"));
-    let remote = view(&ok, target)?;
+    let remote = forge.find_repository(target)?;
     let repo = remote.name_with_owner.clone();
-    let url = origin_url(&ok, target, &remote);
-    let add_origin = needs_origin(&dir, &remote)?;
-    let tip = git(&dir, &["ls-remote", &url, &format!("refs/heads/{branch}")])
-        .with_context(|| format!("reading {repo}'s branches; check that git can reach {url}"))?;
-    let tip = tip.split_whitespace().next();
-    let plan = plan_push(&repo, &branch, remote.is_empty, tip, &head)?;
+    check_typed(target, &repo)?;
+    let existing = origin_at(&dir, &repo)?;
+    let url = existing
+        .clone()
+        .unwrap_or_else(|| origin_url(&forge, target, &remote));
+    let source = if existing.is_some() { "origin" } else { &url };
+    let tip = remote_tip(&dir, source, &branch)?;
+    let behind = tip
+        .as_deref()
+        .is_some_and(|tip| git_succeeds(&dir, &["merge-base", "--is-ancestor", tip, &head]));
+    let plan = plan_push(
+        &repo,
+        &branch,
+        remote.is_empty,
+        tip.as_deref(),
+        &head,
+        behind,
+    )?;
 
-    if add_origin {
-        git(&dir, &["remote", "add", "origin", &url])?;
+    if existing.is_none() {
+        git(&dir, &["remote", "add", "--", "origin", &url])?;
     }
     let pushed = plan == Push::Push;
     if pushed {
         crate::mestari::progress(&format!("init: pushing {branch} to {repo}"));
-        git(&dir, &["push", "-q", "-u", "origin", &branch])?;
+        git(&dir, &["push", "-q", "-u", "origin", &branch]).with_context(|| {
+            format!(
+                "pushing {branch} to {url}; check that git can push there (`gh auth setup-git` \
+                 for HTTPS, or your SSH key), then run `paja init --connect {target}` again"
+            )
+        })?;
     }
 
     crate::mestari::progress("init: creating the work labels");
     let labels = project_labels(&dir)?;
-    let labels_created = create_labels(&ok, &labels)?;
+    let labels_created = create_labels(&forge, Some(&repo), &labels)?;
 
     Ok(ConnectReport {
         url: remote.url,
@@ -247,7 +265,7 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
 
 #[cfg(test)]
 mod tests {
-    use super::{named_repo, plan_push, Push};
+    use super::{check_typed, named_repo, plan_push, Push};
 
     #[test]
     fn a_remote_url_names_its_repository_whatever_its_form() {
@@ -263,10 +281,24 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_url_must_name_the_repository_github_found() {
+        assert!(check_typed("acme/app", "acme/app").is_ok());
+        assert!(check_typed("git@github.com:Acme/app.git", "acme/app").is_ok());
+        let error = check_typed("https://github.com/else/thing", "acme/app").unwrap_err();
+        assert!(
+            error.to_string().contains("not the URL of acme/app"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn only_an_empty_repository_or_its_own_branch_is_pushed_to() {
-        let plan = |empty, tip| plan_push("acme/app", "main", empty, tip, "abc");
+        let plan = |empty, tip| plan_push("acme/app", "main", empty, tip, "abc", false);
         assert_eq!(plan(true, None).unwrap(), Push::Push);
         assert_eq!(plan(false, Some("abc")).unwrap(), Push::AlreadyThere);
+        // More commits since a run pushed: the branch on GitHub is in their history.
+        let behind = plan_push("acme/app", "main", false, Some("def"), "abc", true);
+        assert_eq!(behind.unwrap(), Push::Push);
         // A repository made with a README has commits of its own.
         let error = plan(false, None).unwrap_err().to_string();
         assert!(

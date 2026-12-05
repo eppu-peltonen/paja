@@ -267,6 +267,16 @@ byId("project-connect").addEventListener("click", async () => {
   const result = await V.busy(byId("project-connect"), "Connecting…", () =>
     invoke("repo_connect", { path: directory, repository: input.value.trim() }).catch((err) => ({ error: String(err) })));
   if (result === undefined) return;
+  // Closed (Done) while it connected: the modal was reset, so say how it went in a toast.
+  if (!byId("project").open || project.report?.directory !== directory) {
+    if (result.error) showError(`${directory} wasn't connected: ${result.error}`);
+    else {
+      const notice = V.connectedNotice(directory, result);
+      toast("success", notice.title, notice.text);
+      if (!result.add_error) selectRepo(result.connected.repo);
+    }
+    return;
+  }
   if (result.error) {
     inlineError(byId("project-connect-error"), `The project wasn't connected: ${result.error}`);
     return;

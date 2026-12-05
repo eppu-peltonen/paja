@@ -214,21 +214,20 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// Create the repository's `work` and `follow-up` labels on GitHub; the ones created (one it
-/// already had is not listed).
-fn create_labels(ok: &ahjo::Untampered, labels: &Labels) -> Result<Vec<String>> {
+/// Create the `work` and `follow-up` labels in `repo` (`owner/name`; the checkout's own
+/// repository when None); the ones created (one it already had is not listed).
+fn create_labels(
+    forge: &crate::forge::GhForge,
+    repo: Option<&str>,
+    labels: &Labels,
+) -> Result<Vec<String>> {
     let mut created = Vec::new();
     for (label, description) in [
         (&labels.work, "Work for Paja"),
         (&labels.follow_up, "A non-blocking finding Paja filed"),
     ] {
-        match crate::forge::gh(
-            ok,
-            &["label", "create", label, "--description", description],
-        ) {
-            Ok(_) => created.push(label.clone()),
-            Err(err) if err.to_string().contains("already exists") => {}
-            Err(err) => return Err(err.context(format!("creating the label `{label}`"))),
+        if forge.create_label(repo, label, description)? {
+            created.push(label.clone());
         }
     }
     Ok(created)
