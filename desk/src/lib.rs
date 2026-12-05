@@ -16,6 +16,7 @@ use paja::jono;
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager};
 
+pub mod new_project;
 pub mod runs;
 use runs::Launcher;
 
@@ -328,13 +329,58 @@ pub fn repos_in(home: &Home, launcher: &Launcher, cwd: &Path) -> Value {
 /// which also remembers the checkout. Returns the sync's JSON.
 #[tauri::command]
 async fn repo_add(path: String) -> Value {
+    off_main(move |home| repo_add_in(home, Path::new(path.trim()))).await
+}
+
+/// [`repo_add`] for `home`; New project adds a project's clone with it too.
+pub fn repo_add_in(home: &Home, path: &Path) -> Value {
+    paja::mestari::sync(home, path)
+        .and_then(|report| Ok(serde_json::to_value(report)?))
+        .unwrap_or_else(error)
+}
+
+/// What New project's form would be refused for before anything runs, and the folder it
+/// suggests: [`new_project::check_in`].
+#[tauri::command]
+async fn new_project_check(name: String, folder: String, stack: String) -> Value {
+    off_main(move |home| new_project::check_in(home, &name, &folder, &stack)).await
+}
+
+/// Stacks for a new project, as `paja --json init --recommend` prints them:
+/// [`new_project::recommend_in`].
+#[tauri::command]
+async fn new_project_recommend(building: String, prefer: String) -> Value {
+    off_main(move |home| new_project::recommend_in(home, &building, &prefer)).await
+}
+
+/// Create a project as `paja init --new` does and add its clone, each progress line sent to the
+/// window as [`new_project::PROGRESS`]: [`new_project::create_in`].
+#[tauri::command]
+async fn new_project_create(
+    app: tauri::AppHandle,
+    name: String,
+    stack: String,
+    public: bool,
+    folder: String,
+) -> Value {
     off_main(move |home| {
-        let path = PathBuf::from(path.trim());
-        paja::mestari::sync(home, &path)
-            .and_then(|report| Ok(serde_json::to_value(report)?))
-            .unwrap_or_else(error)
+        let form = new_project::NewProject {
+            name: &name,
+            stack: &stack,
+            public,
+            folder: &folder,
+        };
+        new_project::create_in(home, &form, move |line| {
+            let _ = app.emit(new_project::PROGRESS, line);
+        })
     })
     .await
+}
+
+/// The text of a `.md` spec file for a new project's first issue: [`new_project::read_spec_in`].
+#[tauri::command]
+async fn new_project_spec(path: String) -> Value {
+    off_main(move |_| new_project::read_spec_in(&path)).await
 }
 
 /// `paja run --check` for `repo`'s checkout: each part's checks a run needs, each with its fix.
@@ -693,7 +739,7 @@ fn checkout() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-fn error(err: anyhow::Error) -> Value {
+pub(crate) fn error(err: anyhow::Error) -> Value {
     json!({ "error": format!("{err:#}") })
 }
 
@@ -788,6 +834,10 @@ pub fn run() {
             about,
             repos,
             repo_add,
+            new_project_check,
+            new_project_recommend,
+            new_project_create,
+            new_project_spec,
             repo_check,
             kaava,
             run_start,
@@ -1022,9 +1072,12 @@ mod tests {
 
     /// A fake `gh` for every test (the variable is process-wide): it logs its arguments to
     /// `gh.log` in the checkout it runs in, fails when that checkout has a `gh-down` file, names
-    /// the repository `acme/app` and prints a URL for a new issue. A shell script, so Unix only.
+    /// the repository `acme/app`, prints a URL for a new issue and an empty list for any `api`
+    /// call (no open issues). `repo create <name>` prints
+    /// `https://github.com/acme/<name>`, and `repo clone <url> <dir>` clones the bare repository
+    /// `<dir>.git` with a git identity set. A shell script, so Unix only.
     #[cfg(unix)]
-    fn fake_gh() {
+    pub(crate) fn fake_gh() {
         use std::os::unix::fs::PermissionsExt;
         static GH: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
         GH.get_or_init(|| {
@@ -1038,6 +1091,10 @@ mod tests {
                  case \"$1 $2\" in\n\
                  \"repo view\") if [ -f name ]; then cat name; else echo '{\"nameWithOwner\": \"acme/app\"}'; fi ;;\n\
                  \"issue create\") echo https://github.com/acme/app/issues/9 ;;\n\
+                 api*) echo '[]' ;;\n\
+                 \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
+                 \"repo clone\") git clone -q \"$4.git\" \"$4\" && git -C \"$4\" config user.name test \
+                 && git -C \"$4\" config user.email test@example.com ;;\n\
                  esac\n",
             )
             .unwrap();

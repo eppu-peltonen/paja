@@ -505,6 +505,107 @@ function addedNotice(path, result) {
   return { title: "Repository added", text: `${path}: ${count} new ${count === 1 ? "item" : "items"}` };
 }
 
+// ---- New project ------------------------------------------------------------------------------
+
+// The messages under New project's fields, by field (`name`, `folder`, `building`, `stack`), for
+// `step`: `describe` (Recommend a stack) needs a name, a folder and what is being built; `stack`
+// (Create project) needs those and a stack when Another stack is picked. `form` is `{ name,
+// folder, building, other, picked }` as typed (`picked` the chosen tile's index, or `other`);
+// `checked` is `new_project_check`'s reply, whose `errors` are the core's words for a value it
+// refuses. Empty when the step can go on.
+function projectErrors(form, checked, step) {
+  const errors = { ...(checked?.errors || {}) };
+  const blank = (key) => !String(form?.[key] ?? "").trim();
+  if (blank("name")) errors.name = "Give the project a name: it becomes the GitHub repository's name.";
+  if (blank("folder")) errors.folder = "Give the folder the project's clone goes in, as a full path.";
+  if (blank("building")) errors.building = "Say what you are building: the stack is recommended from it.";
+  if (step === "stack" && form?.picked === "other" && blank("other")) errors.stack = "Type the stack to use, such as go or ruby.";
+  if (step !== "stack" || form?.picked !== "other") delete errors.stack;
+  return errors;
+}
+
+// The folder field's helper text: where the clone goes, from `new_project_check`'s `target`.
+function projectTarget(checked) {
+  return checked?.target ? `The clone goes in ${checked.target}.` : "The clone goes in this folder, under the project's name.";
+}
+
+// The stack tiles New project offers from `new_project_recommend`'s reply, best first, each
+// `{ key, stack, why, tradeoffs, skeleton }`, then Another stack (`key` `other`, its stack typed).
+function stackTiles(found) {
+  const tiles = (found?.recommendations || []).map((r, i) => ({ key: String(i), stack: r.stack, why: r.why, tradeoffs: r.tradeoffs, skeleton: r.skeleton }));
+  return [...tiles, { key: "other", stack: "", why: "Type a language or framework of your own.", tradeoffs: "", skeleton: null }];
+}
+
+// The stack New project creates with: the picked tile's (`picked` its key), or the typed `other`
+// with `skeleton` from `new_project_check`'s reply for it (the core decides it).
+function chosenStack(found, picked, other, checked) {
+  if (picked === "other") return { stack: String(other ?? "").trim(), skeleton: checked?.skeleton ?? null };
+  const tile = stackTiles(found).find((t) => t.key === picked);
+  return tile ? { stack: tile.stack, skeleton: tile.skeleton } : { stack: "", skeleton: null };
+}
+
+// The warning a generated skeleton shows before Create project (docs/setup.md, Generated
+// skeletons, shortened); empty for a built-in one.
+function generatedWarning(chosen) {
+  if (chosen?.skeleton !== "generated" || !chosen.stack) return "";
+  return `Paja has no template for ${chosen.stack}: an agent writes the skeleton and runs its checks, in three sessions that spend usage on the init model. The stack's own programs can often run any code, so use a sandbox (sbx) when you can.`;
+}
+
+// Which part of New project shows: `describe`, `stack` or `create` (the progress, then the
+// result or the failure), and its buttons, at most one primary. `state` is `{ step, running,
+// report, failure }`: `failure` is `new_project_create`'s error reply, `clone` true when there is
+// a clone to add anyway. Running, nothing can be pressed but Cancel, which asks first.
+function projectView(state) {
+  const step = state?.step ?? "describe";
+  const shown = { step, cancel: true, recommend: false, back: false, create: false, done: false, addAnyway: false };
+  if (step === "describe") shown.recommend = true;
+  else if (step === "stack") Object.assign(shown, { back: true, create: true });
+  else if (state?.report) Object.assign(shown, { cancel: false, done: true });
+  else if (state?.failure?.created) shown.addAnyway = !!state.failure.clone;
+  else if (state?.failure) shown.back = true;
+  return shown;
+}
+
+// The progress indicator's state of each of New project's steps for the one shown: `current`,
+// `complete` or `` (ahead).
+function projectSteps(step) {
+  const order = ["describe", "stack", "create"];
+  const at = order.indexOf(step);
+  return Object.fromEntries(order.map((s, i) => [s, i === at ? "current" : i < at ? "complete" : ""]));
+}
+
+// What the result step lists of `new_project_create`'s `project` (`paja init --new`'s report):
+// `[label, text, url?]` rows.
+function projectResult(report) {
+  if (!report) return [];
+  return [
+    ["Repository", report.repo, report.url],
+    ["Folder", report.directory],
+    ["Stack", `${report.stack} (${report.skeleton} skeleton)`],
+    ...(report.next_steps || []).map((s, i) => [i ? "Then" : "Next", s]),
+  ];
+}
+
+// The command that deletes a repository New project created but couldn't finish, from the
+// failure's `created`; empty when nothing was created.
+function deleteHint(created) {
+  return created?.repo ? `gh repo delete ${created.repo}` : "";
+}
+
+// A first issue from a spec's `text` (typed, pasted or read from a `.md` file): the `title` as
+// typed, else the first `# ` heading's text, which then leaves the body. `{ title, body }`.
+function specIssue(text, title) {
+  const body = String(text ?? "");
+  const typed = String(title ?? "").trim();
+  if (typed) return { title: typed, body: body.trim() };
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => /^#\s+\S/.test(l));
+  if (at < 0) return { title: "", body: body.trim() };
+  const heading = lines[at].replace(/^#\s+/, "").trim();
+  lines.splice(at, 1);
+  return { title: heading, body: lines.join("\n").trim() };
+}
+
 // What Save sends: `{ key, value }` for each field whose entered text differs from what is set,
 // `value: null` (back to the default) for one emptied, or for a choice set back to its default.
 // `entered` maps keys to the text in each field.
@@ -943,6 +1044,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaTags, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
+  projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, deleteHint, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };

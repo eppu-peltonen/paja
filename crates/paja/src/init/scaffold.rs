@@ -48,6 +48,33 @@ pub struct NewReport {
     pub next_steps: Vec<String>,
 }
 
+/// What `paja init --new` leaves behind when it fails after `gh repo create`: the repository and
+/// where it was cloned. It is that error's context, so a caller finds it with
+/// `err.downcast_ref::<PartlyCreated>()`; its text says how to finish or clean up.
+#[derive(Debug, Clone, Serialize)]
+pub struct PartlyCreated {
+    /// `owner/name`.
+    pub repo: String,
+    pub url: String,
+    /// The clone, an absolute path; it may not exist when the clone itself failed.
+    pub directory: PathBuf,
+}
+
+impl std::fmt::Display for PartlyCreated {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the repository {url} was created; finish by hand in {dir}, or delete the new \
+             repository on GitHub (`gh repo delete {repo}`, which needs the `delete_repo` scope: \
+             `gh auth refresh -s delete_repo`) and remove {dir} before running `paja init --new` \
+             again with the same name",
+            url = self.url,
+            repo = self.repo,
+            dir = self.directory.display()
+        )
+    }
+}
+
 /// A skeleton file: its path in the repository, and its template (`{{name}}` and `{{crate}}`
 /// are replaced).
 type Template = (&'static str, &'static str);
@@ -139,8 +166,8 @@ fn skeleton(stack: &str) -> Result<&'static [Template]> {
     }
 }
 
-/// A project name safe as a repository name, a directory and a package name.
-fn check_name(name: &str) -> Result<()> {
+/// A project name safe as a repository name, a directory and a package name, or the fix.
+pub fn check_name(name: &str) -> Result<()> {
     let ok = !name.is_empty()
         && name.len() <= 100
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -289,10 +316,10 @@ fn chosen_stack(stack: &str) -> Result<(String, bool)> {
 
 /// Refuse a clone folder that exists and holds anything: `gh repo clone` would fail there after
 /// the repository was created.
-fn check_target(dir: &Path) -> Result<()> {
+pub fn check_target(dir: &Path) -> Result<()> {
     if dir.exists() && std::fs::read_dir(dir).is_ok_and(|mut e| e.next().is_some()) {
         bail!(
-            "{} exists and is not empty; pick another --dir, or remove it first",
+            "{} exists and is not empty; pick another folder (--dir) or name, or remove it first",
             dir.display()
         );
     }
@@ -447,20 +474,22 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
     // Before anything is created: no programs to allow means no skeleton, and nothing to clean up.
     let programs = skeleton_programs(home, &stack, builtin)?;
 
+    crate::mestari::progress(&format!("init: creating the repository {name} on GitHub"));
     let (url, repo) = create_repo(cwd, &name, private)?;
-    let after_create = |err: anyhow::Error| {
-        err.context(format!(
-            "the repository {url} was created; finish by hand in {dir}, or delete the new \
-             repository on GitHub (`gh repo delete {repo}`, which needs the `delete_repo` scope: \
-             `gh auth refresh -s delete_repo`) and remove {dir} before running `paja init --new` \
-             again with the same name",
-            dir = dir.display()
-        ))
+    let left = PartlyCreated {
+        repo: repo.clone(),
+        url: url.clone(),
+        directory: dir.clone(),
     };
+    let after_create = |err: anyhow::Error| err.context(left.clone());
+    crate::mestari::progress(&format!("init: cloning {url} into {}", dir.display()));
     gh(cwd, &["repo", "clone", &url, &dir.display().to_string()]).map_err(after_create)?;
 
     let ok = ahjo::untampered(home, &dir).map_err(after_create)?;
     let default_branch = git(&dir, &["symbolic-ref", "--short", "HEAD"]).map_err(after_create)?;
+    if builtin {
+        crate::mestari::progress(&format!("init: writing the {stack} skeleton"));
+    }
     for (path, template) in templates {
         write_new(&dir.join(path), &render(template, &name)).map_err(after_create)?;
     }
@@ -487,7 +516,11 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         check_generated(home, &dir, &stack, &d).map_err(after_create)?;
     }
 
+    crate::mestari::progress("init: creating the work labels");
     let labels_created = create_labels(&ok, &labels).map_err(after_create)?;
+    crate::mestari::progress(&format!(
+        "init: pushing the first commit to {default_branch}"
+    ));
     commit_and_push(&dir, &default_branch).map_err(after_create)?;
 
     Ok(NewReport {

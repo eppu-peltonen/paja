@@ -33,8 +33,13 @@ mod table;
 use claude::{claude_file, new_claude_file, CLAUDE_FILE};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
 use files::{checks_file, commands_file, high_risk_file, protected_file};
-pub use recommend::{choose_stack, recommend, Recommendation, Recommendations};
-pub use scaffold::{run_new, NewOptions, NewReport, STACKS};
+pub use generate::check_stack;
+pub use recommend::{
+    choose_stack, recommend, skeleton_of, split_preferences, Recommendation, Recommendations,
+};
+pub use scaffold::{
+    check_name, check_target, run_new, NewOptions, NewReport, PartlyCreated, STACKS,
+};
 pub use shape::Debt;
 use table::{detect_stacks, Stack};
 

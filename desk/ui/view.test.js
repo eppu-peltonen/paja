@@ -454,6 +454,90 @@ test("a repository added names its folder and the items it brought", () => {
   assert.equal(v.addedNotice("/src/app", {}).text, "/src/app: 0 new items");
 });
 
+test("New project needs a name, a folder and what is built, and takes the core's refusals", () => {
+  const form = { name: "app", folder: "/src", building: "a reading list", other: "", picked: "0" };
+  assert.deepEqual(v.projectErrors(form, { errors: {} }, "describe"), {});
+  assert.deepEqual(Object.keys(v.projectErrors({}, null, "describe")), ["name", "folder", "building"]);
+  // The core's words for what it refuses stand; an empty field gets the window's.
+  const checked = { errors: { name: "\"my app\" is not a usable project name", folder: "/src/app exists and is not empty" } };
+  const errors = v.projectErrors({ ...form, name: "my app" }, checked, "describe");
+  assert.equal(errors.name, checked.errors.name);
+  assert.equal(errors.folder, checked.errors.folder);
+  // A typed stack is judged only on the stack step, with Another stack picked.
+  const typed = { errors: { stack: "\"c$\" is not a usable stack name" } };
+  assert.deepEqual(v.projectErrors({ ...form, picked: "other", other: "c$" }, typed, "describe"), {});
+  assert.equal(v.projectErrors({ ...form, picked: "other", other: "c$" }, typed, "stack").stack, typed.errors.stack);
+  assert.deepEqual(v.projectErrors({ ...form, picked: "0", other: "c$" }, typed, "stack"), {});
+  assert.equal(v.projectErrors({ ...form, picked: "other" }, { errors: {} }, "stack").stack, "Type the stack to use, such as go or ruby.");
+  assert.equal(v.projectTarget({ target: "/src/app" }), "The clone goes in /src/app.");
+  assert.match(v.projectTarget(null), /under the project's name/);
+});
+
+test("the stack tiles are the recommendations, best first, then another stack", () => {
+  const found = {
+    recommendations: [
+      { stack: "rust", why: "fast", tradeoffs: "slow builds", skeleton: "built-in" },
+      { stack: "go", why: "simple", tradeoffs: "verbose", skeleton: "generated" },
+    ],
+    questions: [],
+  };
+  const tiles = v.stackTiles(found);
+  assert.deepEqual(tiles.map((t) => t.key), ["0", "1", "other"]);
+  assert.equal(tiles[1].skeleton, "generated");
+  assert.deepEqual(v.chosenStack(found, "0", "", null), { stack: "rust", skeleton: "built-in" });
+  assert.deepEqual(v.chosenStack(found, "other", " elixir ", { skeleton: "generated" }), { stack: "elixir", skeleton: "generated" });
+  assert.deepEqual(v.chosenStack(found, "9", "", null), { stack: "", skeleton: null });
+  // Only a generated skeleton warns, naming its stack, the usage and the sandbox.
+  assert.equal(v.generatedWarning({ stack: "rust", skeleton: "built-in" }), "");
+  const warning = v.generatedWarning(v.chosenStack(found, "1", "", null));
+  assert.match(warning, /no template for go/);
+  assert.match(warning, /init model/);
+  assert.match(warning, /sandbox/);
+  assert.equal(v.generatedWarning({ stack: "", skeleton: "generated" }), "");
+});
+
+test("New project shows one step at a time with at most one primary", () => {
+  assert.deepEqual(v.projectView({ step: "describe" }), { step: "describe", cancel: true, recommend: true, back: false, create: false, done: false, addAnyway: false });
+  const stack = v.projectView({ step: "stack" });
+  assert.equal(stack.create && stack.back && !stack.recommend, true);
+  const running = v.projectView({ step: "create", running: true });
+  assert.equal(running.cancel && !running.done && !running.back && !running.addAnyway, true);
+  const done = v.projectView({ step: "create", report: { repo: "acme/app" } });
+  assert.equal(done.done && !done.cancel, true);
+  // Nothing created: back to the stack to try again; created with its clone: add it anyway.
+  assert.equal(v.projectView({ step: "create", failure: { error: "x", created: null } }).back, true);
+  const partly = v.projectView({ step: "create", failure: { error: "x", created: { repo: "acme/app" }, clone: true } });
+  assert.equal(partly.addAnyway && !partly.back, true);
+  assert.equal(v.projectView({ step: "create", failure: { error: "x", created: { repo: "acme/app" }, clone: false } }).addAnyway, false);
+  for (const state of [{ step: "describe" }, { step: "stack" }, { step: "create", report: {} }, { step: "create", failure: { created: {}, clone: true } }]) {
+    const shown = v.projectView(state);
+    assert.ok([shown.recommend, shown.create, shown.done, shown.addAnyway].filter(Boolean).length <= 1, JSON.stringify(state));
+  }
+  assert.deepEqual(v.projectSteps("stack"), { describe: "complete", stack: "current", create: "" });
+});
+
+test("a created project lists its repository, folder, stack and next steps", () => {
+  const report = { repo: "acme/app", url: "https://github.com/acme/app", directory: "/src/app", stack: "rust", skeleton: "built-in", next_steps: ["file an issue", "run `paja run --once`"] };
+  assert.deepEqual(v.projectResult(report), [
+    ["Repository", "acme/app", "https://github.com/acme/app"],
+    ["Folder", "/src/app"],
+    ["Stack", "rust (built-in skeleton)"],
+    ["Next", "file an issue"],
+    ["Then", "run `paja run --once`"],
+  ]);
+  assert.deepEqual(v.projectResult(null), []);
+  assert.equal(v.deleteHint({ repo: "acme/app" }), "gh repo delete acme/app");
+  assert.equal(v.deleteHint(null), "");
+});
+
+test("a first issue takes its title from the spec's first heading when none is typed", () => {
+  const spec = "Intro\n# Add search\n\nGoal: find things.\n";
+  assert.deepEqual(v.specIssue(spec, ""), { title: "Add search", body: "Intro\n\nGoal: find things." });
+  assert.deepEqual(v.specIssue(spec, " Mine "), { title: "Mine", body: spec.trim() });
+  assert.deepEqual(v.specIssue("## Only a subheading", ""), { title: "", body: "## Only a subheading" });
+  assert.deepEqual(v.specIssue(undefined, undefined), { title: "", body: "" });
+});
+
 const MODELS = {
   repo: "acme/app",
   roles: [

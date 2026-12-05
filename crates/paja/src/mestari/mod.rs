@@ -103,7 +103,7 @@ use vcs::{review_diff, section_names};
 use world::{Live, ToLand, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
-pub use progress::{format_utc, progress};
+pub use progress::{format_utc, listening, progress};
 pub use usage::{
     check_usage, cleared_at as usage_cleared_at, live_spend, shares_on, LiveSpend, UsageCheck,
     WindowHold, WindowShares, EV_USAGE_CHECKED, EV_USAGE_LIVE,
