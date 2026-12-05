@@ -519,6 +519,19 @@ no primary, so Enter there presses the focused button, Cancel. Every flow (file 
 change a setting, close with runs going) can be done with the keyboard alone: `n` opens New work, `y` the first item
 that needs the person on its Question tab, `s` Settings; Tab reaches every control in order.
 
+## App icon
+
+Desk's icon, on the taskbar, the window and the installer, is an anvil and a spark: a `text-secondary` anvil with a
+`support-warning` spark above it, on a `background` square with rounded corners and a `border-subtle-01` frame, so it
+stays visible on a dark taskbar. It has no blue and no text, and keeps its shapes thick enough to read at 16px. The
+icon is not part of the screen, so the Desk rule that colour means state or action doesn't apply to its spark.
+
+`desk/icons/icon.svg` is the only source, drawn on a 256-unit grid with its colours copied from `tokens.css`.
+`icon.png` (512px) and `icon.ico` (16, 24, 32, 48, 64 and 256px), which `tauri.conf.json` names, are made from it,
+never edited by hand: run `cargo tauri icon desk/icons/icon.svg -o <an empty folder>` (or `npx @tauri-apps/cli icon`)
+and copy those two files from that folder into `desk/icons/`. A change to the icon changes the SVG and both files in
+the same pull request.
+
 ## Adding to Desk
 
 1. Find the component in this file.
