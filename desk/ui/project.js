@@ -182,8 +182,13 @@ byId("project-back").addEventListener("click", () => {
 });
 
 // Create project: `paja init --new` with the picked stack, its progress lines listed as they
-// come, then the result (or the failure, in the core's words).
-byId("project-create-go").addEventListener("click", async () => {
+// come, then the result (or the failure, in the core's words). One shot: the button is busy from
+// the click, through the check and the creation, so a second click (or Enter) makes nothing.
+byId("project-create-go").addEventListener("click", () =>
+  V.busy(byId("project-create-go"), "Creating…", createProject));
+
+async function createProject() {
+  if (project.running) return;
   const checked = await checkProject();
   const form = projectForm();
   const errors = V.projectErrors(form, checked, "stack");
@@ -211,7 +216,7 @@ byId("project-create-go").addEventListener("click", async () => {
     project.running = false;
   }
   createdProject(form.name, result);
-});
+}
 
 // What New project shows once `new_project_create` answered, and the repository it selects.
 function createdProject(name, result) {

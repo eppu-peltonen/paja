@@ -73,13 +73,8 @@ fn check_folder(folder: &Path, target: Option<&Path>) -> anyhow::Result<()> {
 /// The folder of the newest checkout Paja remembers (`paja work sync` records it), where a new
 /// project likely goes too.
 fn suggested_folder(home: &Home) -> Option<PathBuf> {
-    let events = home.events().read_all().ok()?;
-    let newest = events
-        .iter()
-        .rev()
-        .filter(|e| e.kind == paja::jono::EV_CHECKOUT)
-        .find_map(|e| e.data["path"].as_str())?;
-    Path::new(newest).parent().map(Path::to_path_buf)
+    let newest = paja::jono::newest_checkout(home).ok()??;
+    newest.parent().map(Path::to_path_buf)
 }
 
 /// Stacks for what the person is `building`, with their `prefer`ences as typed (split on
