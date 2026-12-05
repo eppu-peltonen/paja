@@ -245,7 +245,10 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
 Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict`), `answer` or `question`, `model`,
 `overruled` when Mestari overruled an answer, and the arbiter's step under `steps`, two when a second arbiter read the
 answer, which `paja usage` counts as its own role). With a second arbiter, `verdict`, `answer` and `question` are the
-second one's, and the arbiter's account in the run record holds both, the second under `## Second arbiter`.
+second one's, and the arbiter's account in the run record holds both, the second under `## Second arbiter`. With
+`sessions = full`, the second arbiter's transcript is `records/N/R-arbiter-2.md` (`- Arbiter: 2`). The prompts say
+that the repository's own rules on tests hold over theirs: where CLAUDE.md keeps a failing test out of the change that
+fixes it, the answer fixes the code, not the test.
 
 The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the
 MCP tool `work_discuss`, or the talk box in Paja Desk's needs-you view. Each message is one fresh read-only session on

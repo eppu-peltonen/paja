@@ -45,6 +45,8 @@ pub(super) struct Judged {
     first: Option<First>,
     /// The second arbiter's step, when it ran.
     pub more: Vec<StepUsage>,
+    /// What a second arbiter said when it gave no usable verdict.
+    unusable: Option<String>,
 }
 
 impl Judged {
@@ -57,6 +59,12 @@ impl Judged {
             asked,
             self.refusal.as_deref(),
         );
+        if let Some(said) = &self.unusable {
+            return format!(
+                "{last}\n\n## Second arbiter\n\n{}",
+                arbiter_account(None, said, None, None)
+            );
+        }
         match &self.first {
             None => last,
             Some(first) => format!(
@@ -78,6 +86,7 @@ pub(super) fn judge(scene: &Scene, asked: &Asked, ruling: Ruling, said: String) 
         refusal,
         first: None,
         more: Vec::new(),
+        unusable: None,
     };
     if !ruling.verdict.answers() {
         return Ok(alone(ruling, said, None));
@@ -100,6 +109,7 @@ pub(super) fn judge(scene: &Scene, asked: &Asked, ruling: Ruling, said: String) 
         );
         return Ok(Judged {
             more: vec![used],
+            unusable: Some(second_said),
             ..alone(ruling, said, Some(why))
         });
     };
@@ -111,6 +121,7 @@ pub(super) fn judge(scene: &Scene, asked: &Asked, ruling: Ruling, said: String) 
         refusal,
         first: Some(First { ruling, said, why }),
         more: vec![used],
+        unusable: None,
     })
 }
 

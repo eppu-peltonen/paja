@@ -9501,6 +9501,15 @@ fn second_arbiter_says(f: &Factory, said: Value) {
     .unwrap();
 }
 
+/// The text of the arbiter's account in the run record.
+fn arbiter_account_text(f: &Factory) -> String {
+    events_of(f, "run.account")
+        .iter()
+        .find(|a| a["data"]["role"] == "arbiter")
+        .and_then(|a| a["data"]["text"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// How many arbiter sessions a `run.arbitrated` event counts: 2 when a second arbiter read the
 /// first one's answer.
 fn arbiter_sessions(arbitrated: &Value) -> usize {
@@ -10586,12 +10595,7 @@ fn an_answer_that_would_weaken_a_check_stands_once_a_second_arbiter_agrees() {
     );
     let arbitrated = events_of(&f, "run.arbitrated");
     assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
-    let accounts = events_of(&f, "run.account");
-    let text = accounts
-        .iter()
-        .find(|a| a["data"]["role"] == "arbiter")
-        .map(|a| a["data"]["text"].as_str().unwrap_or_default())
-        .unwrap_or_default();
+    let text = arbiter_account_text(&f);
     assert!(text.contains("## Second arbiter"), "{text}");
     assert!(text.contains("names .paja/checks"), "{text}");
 }
@@ -10970,6 +10974,47 @@ fn a_second_arbiter_without_a_verdict_leaves_the_question_with_the_person() {
     assert_eq!(report["outcome"], "escalated", "{report}");
     let question = report["question"].as_str().unwrap();
     assert!(question.contains("gave no usable verdict"), "{question}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
+    assert!(
+        arbitrated[0]["data"]["overruled"].is_string(),
+        "{arbitrated:?}"
+    );
+    let text = arbiter_account_text(&f);
+    assert!(text.contains("## Second arbiter"), "{text}");
+    assert!(text.contains("no usable verdict"), "{text}");
+}
+
+#[test]
+fn the_second_arbiters_session_is_published_apart_from_the_first() {
+    let f = Factory::new("true\n", "escalate");
+    f.on_main(".paja/open", "sessions = full\n");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    second_arbiter_says(
+        &f,
+        serde_json::json!({"verdict": "answer", "weakens_a_check": false,
+            "answer": "Fix the code, not the test.", "reason": "The second one's reasons."}),
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_arbitrated(&f, &report, "Fix the code, not the test.");
+    let steps: Vec<(String, Value)> = events_of(&f, "run.transcript")
+        .iter()
+        .map(|e| {
+            assert_eq!(e["data"]["published"], true, "{e}\n{stderr}");
+            let role = e["data"]["role"].as_str().unwrap().to_string();
+            (role, e["data"]["reviewer"].clone())
+        })
+        .filter(|(role, _)| role == "arbiter")
+        .collect();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert!(steps[0].1.is_null(), "{steps:?}");
+    assert_eq!(steps[1].1, 2, "{steps:?}");
+    let origin = f.tmp.path().join("origin.git");
+    let first = git_out(&origin, &["show", "paja-records:records/5/1-arbiter.md"]);
+    assert!(first.contains("- Role: arbiter"), "{first}");
+    assert!(!first.contains("- Arbiter: 2"), "{first}");
+    let second = git_out(&origin, &["show", "paja-records:records/5/1-arbiter-2.md"]);
+    assert!(second.contains("- Arbiter: 2"), "{second}");
 }
 
 #[test]

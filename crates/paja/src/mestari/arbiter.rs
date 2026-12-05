@@ -145,7 +145,9 @@ const PERSONS_SHARE: &str = "Paja is a software factory: agents decide every tec
      reason to escalate either. Escalate only for: a product or domain choice the issue, the \
      code and the rules leave open; anything that changes the issue's intent or scope beyond \
      what it says; secrets or credentials; actions outside the repository; a question that asks \
-     for the person's preference.";
+     for the person's preference. The repository's own rules on tests and checks in CLAUDE.md \
+     hold over anything below: where they keep a failing test out of the change that fixes it, \
+     the answer fixes the code, not the test.";
 
 /// How an arbiter that escalates writes the person's question.
 const FOR_THE_PERSON: &str = "With `escalate`, give the person a better question, written for \
@@ -292,7 +294,7 @@ fn brief(
     });
     if let Some(why) = overruled {
         happened.push_str(&format!(
-            "\n\nMestari's arbiter wanted to answer it, but a person has to: {why}."
+            "\n\nMestari couldn't let the arbiters' answer stand, so a person decides: {why}."
         ));
     } else if ruling.is_none() {
         happened.push_str("\n\nMestari's arbiter couldn't read it, so this comes to you as asked.");
@@ -335,8 +337,9 @@ pub(super) fn own_brief(item: &WorkItem, question: &str, context: &str, round: u
 
 /// Run the arbiter on an escalation. Err only for what must stop the run (tampering, Ctrl-C);
 /// an agent that fails or gives no verdict is no reason to hold the person's question back.
-/// `seat` is `Some(2)` for the second arbiter (`second.rs`), so its step and session are kept
-/// apart from the first one's.
+/// `seat` is `Some(2)` for the second arbiter (`second.rs`): it fills the step's `reviewer` and
+/// `reviewers`, so its `run.step` and its transcript (`records/N/R-arbiter-2.md`) are kept apart
+/// from the first one's.
 fn consult(
     scene: &Scene,
     prompt: &str,
@@ -518,8 +521,8 @@ pub(super) fn settle(
             progress(&format!("the arbiter's answer is overruled: {why}"));
             sharper.unwrap_or_else(|| {
                 format!(
-                    "{question}\n\n(Paja's arbiter looked at this first and wanted to answer it, \
-                     but a person has to: {why}.)"
+                    "{question}\n\n(Paja's arbiter looked at this first, but Mestari couldn't let \
+                     the arbiters' answer stand, so a person decides: {why}.)"
                 )
             })
         }
@@ -1044,12 +1047,13 @@ mod tests {
             "q",
             "the reviewers split",
             3,
-            Some("it edits a test"),
+            Some("the arbiter gave no answer"),
         );
         assert!(b.happened.contains("3 rounds"), "{}", b.happened);
         assert!(b.happened.contains("the reviewers split"), "{}", b.happened);
         assert!(
-            b.happened.ends_with("a person has to: it edits a test."),
+            b.happened
+                .ends_with("a person decides: the arbiter gave no answer."),
             "{}",
             b.happened
         );

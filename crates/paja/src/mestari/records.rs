@@ -58,6 +58,16 @@ const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "paja@localhost"),
 ];
 
+/// What a step's `reviewer` number counts for `role`: the second arbiter's seat for the
+/// arbiter (`arbiter/second.rs`), a reviewer's otherwise.
+fn seat_name(role: &str) -> &'static str {
+    if role == "arbiter" {
+        "Arbiter"
+    } else {
+        "Reviewer"
+    }
+}
+
 /// The agent step a transcript is of.
 pub(super) struct Step<'a> {
     pub(super) item: &'a WorkItem,
@@ -94,7 +104,7 @@ impl Step<'_> {
             self.role
         );
         if let Some(n) = self.reviewer {
-            out.push_str(&format!("- Reviewer: {n}\n"));
+            out.push_str(&format!("- {}: {n}\n", seat_name(self.role)));
         }
         if sessions > 1 {
             out.push_str(&format!(
@@ -814,7 +824,11 @@ pub(super) fn publish_step(home: &Home, repo: &Path, worktree: &Path, step: &Ste
         .map_err(|err| format!("pushing {RECORDS_BRANCH} to origin failed: {err:#}"))
     })();
     let who = match step.reviewer {
-        Some(n) => format!("reviewer {n} ({})", step.role),
+        Some(n) => format!(
+            "{} {n} ({})",
+            seat_name(step.role).to_lowercase(),
+            step.role
+        ),
         None => step.role.to_string(),
     };
     let mut data = json!({
