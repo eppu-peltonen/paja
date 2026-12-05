@@ -270,10 +270,11 @@ byId("project-connect").addEventListener("click", async () => {
   // Closed (Done) while it connected: the modal was reset, so say how it went in a toast.
   if (!byId("project").open || project.report?.directory !== directory) {
     if (result.error) showError(`${directory} wasn't connected: ${result.error}`);
+    else if (result.add_error) showError(`${directory} was connected to ${result.connected.repo} but not added: ${result.add_error}. Add it under Repositories.`);
     else {
       const notice = V.connectedNotice(directory, result);
       toast("success", notice.title, notice.text);
-      if (!result.add_error) selectRepo(result.connected.repo);
+      selectRepo(result.connected.repo);
     }
     return;
   }

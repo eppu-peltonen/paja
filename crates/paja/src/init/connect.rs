@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use super::{create_labels, git, git_succeeds, with_next_steps};
 use crate::ahjo;
-use crate::forge::{FoundRepository, GhForge};
+use crate::forge::{Forge, FoundRepository, GhForge};
 use crate::home::Home;
 use crate::jono::{Labels, LABELS_FILE};
 
@@ -32,6 +32,9 @@ pub struct ConnectReport {
     pub default_branch: String,
     /// Whether this run pushed it; false when the repository already had it.
     pub pushed: bool,
+    /// The branch has commits newer than GitHub's, which connect leaves: they go through a pull
+    /// request or the person's own push.
+    pub unpushed: bool,
     /// The labels created; one the repository already had is not listed.
     pub labels_created: Vec<String>,
     pub next_steps: Vec<String>,
@@ -69,26 +72,37 @@ enum Plan {
     Behind,
 }
 
-/// Decide the push from whether the repository is empty, the commit its `branch` is at (if it
-/// has one), the local `head`, and whether that commit is in `head`'s history (`behind`); an
-/// error says why Paja won't push.
-fn plan_push(
-    repo: &str,
-    branch: &str,
+/// What GitHub holds for the project's branch, as connect found it.
+#[derive(Debug, Clone, Copy)]
+struct OnGitHub<'a> {
+    /// The repository has no commit.
     empty: bool,
-    tip: Option<&str>,
-    head: &str,
+    /// The commit its branch of the project's name is at, if it has one.
+    tip: Option<&'a str>,
+    /// That commit is in the local history.
     behind: bool,
-) -> Result<Plan> {
-    match tip {
+    /// The project's `origin` already points at the repository: a run before this one set it.
+    connected: bool,
+}
+
+/// Decide the push of `branch`, at the local `head`, from what `github` holds for `repo`; an
+/// error says why Paja won't push.
+fn plan_push(repo: &str, branch: &str, head: &str, github: OnGitHub) -> Result<Plan> {
+    match github.tip {
         Some(tip) if tip == head => Ok(Plan::AlreadyThere),
-        Some(_) if behind => Ok(Plan::Behind),
+        Some(_) if github.behind => Ok(Plan::Behind),
+        None if github.empty => Ok(Plan::Push),
+        // Connected before: GitHub moved on, or this is another branch.
+        _ if github.connected => bail!(
+            "{repo} on GitHub has commits your `{branch}` lacks, or no `{branch}`; the project is \
+             already connected: `git pull`, or check out the branch you connected, then run it \
+             again"
+        ),
         Some(_) => bail!(
             "{repo} on GitHub already has a different `{branch}`; Paja connects a project only to \
              an empty repository: create a new one with no README, licence or .gitignore, or \
              merge its `{branch}` into yours by hand and push"
         ),
-        None if empty => Ok(Plan::Push),
         None => bail!(
             "{repo} on GitHub is not empty; Paja connects a project only to an empty repository: \
              create a new one with no README, licence or .gitignore"
@@ -132,16 +146,21 @@ fn origin_url(target: &str, remote: &FoundRepository, prefers_ssh: bool) -> Stri
     }
 }
 
-/// The URL of `dir`'s `origin` when it points at `repo` (`owner/name`), None when it has no
-/// `origin`; an `origin` at another repository is refused.
-fn origin_at(dir: &Path, repo: &str) -> Result<Option<String>> {
+/// The URL of `dir`'s `origin` when it points at `repo` (`owner/name`) on GitHub, as `forge`
+/// sees the checkout, None when it has no `origin`; an `origin` anywhere else (another
+/// repository, or the same name on another host) is refused.
+fn origin_at(dir: &Path, repo: &str, forge: &GhForge) -> Result<Option<String>> {
     let Ok(current) = git(dir, &["remote", "get-url", "origin"]) else {
         return Ok(None);
     };
-    if named_repo(&current) != Some(repo.to_ascii_lowercase()) {
+    let same = named_repo(&current) == Some(repo.to_ascii_lowercase())
+        && forge
+            .repo_name()
+            .is_ok_and(|seen| seen.eq_ignore_ascii_case(repo));
+    if !same {
         bail!(
-            "{} already has the remote `origin` at {current}, not {repo}; to connect it to {repo} \
-             instead, run `git remote remove origin` there first",
+            "{} already has the remote `origin` at {current}, not {repo} on GitHub; to connect it \
+             to {repo} instead, run `git remote remove origin` there first",
             dir.display()
         );
     }
@@ -240,7 +259,7 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
     let remote = forge.find_repository(target)?;
     let repo = remote.name_with_owner.clone();
     check_typed(target, &repo)?;
-    let existing = origin_at(&dir, &repo)?;
+    let existing = origin_at(&dir, &repo, &forge)?;
     let url = existing
         .clone()
         .unwrap_or_else(|| origin_url(target, &remote, forge.prefers_ssh()));
@@ -249,14 +268,13 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
     let behind = tip
         .as_deref()
         .is_some_and(|tip| git_succeeds(&dir, &["merge-base", "--is-ancestor", tip, &head]));
-    let plan = plan_push(
-        &repo,
-        &branch,
-        remote.is_empty,
-        tip.as_deref(),
-        &head,
+    let github = OnGitHub {
+        empty: remote.is_empty,
+        tip: tip.as_deref(),
         behind,
-    )?;
+        connected: existing.is_some(),
+    };
+    let plan = plan_push(&repo, &branch, &head, github)?;
 
     if existing.is_none() {
         git(&dir, &["remote", "add", "--", "origin", &url])?;
@@ -282,6 +300,7 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
         directory: dir.display().to_string(),
         pushed,
         labels_created,
+        unpushed: plan == Plan::Behind,
         next_steps: next_steps(&dir, &labels.work, &branch, plan == Plan::Behind),
         repo,
     })
@@ -289,7 +308,7 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
 
 #[cfg(test)]
 mod tests {
-    use super::{check_typed, named_repo, origin_url, plan_push, Plan};
+    use super::{check_typed, named_repo, origin_url, plan_push, OnGitHub, Plan};
     use crate::forge::FoundRepository;
 
     #[test]
@@ -338,20 +357,40 @@ mod tests {
 
     #[test]
     fn only_an_empty_repository_or_its_own_branch_is_pushed_to() {
-        let plan = |empty, tip| plan_push("acme/app", "main", empty, tip, "abc", false);
-        assert_eq!(plan(true, None).unwrap(), Plan::Push);
-        assert_eq!(plan(false, Some("abc")).unwrap(), Plan::AlreadyThere);
+        let github = |empty, tip, behind, connected| OnGitHub {
+            empty,
+            tip,
+            behind,
+            connected,
+        };
+        let plan = |on| plan_push("acme/app", "main", "abc", on);
+        assert_eq!(plan(github(true, None, false, false)).unwrap(), Plan::Push);
+        // A run before this one pushed it.
+        let there = plan(github(false, Some("abc"), false, true)).unwrap();
+        assert_eq!(there, Plan::AlreadyThere);
         // More commits since a run pushed: the branch on GitHub is in their history.
-        // More commits since: never pushed to a branch that has commits of its own.
-        let behind = plan_push("acme/app", "main", false, Some("def"), "abc", true);
-        assert_eq!(behind.unwrap(), Plan::Behind);
+        let behind = plan(github(false, Some("def"), true, true)).unwrap();
+        assert_eq!(behind, Plan::Behind);
         // A repository made with a README has commits of its own.
-        let error = plan(false, None).unwrap_err().to_string();
+        let error = plan(github(false, None, false, false))
+            .unwrap_err()
+            .to_string();
         assert!(
             error.contains("not empty") && error.contains("no README"),
             "{error}"
         );
-        let error = plan(false, Some("def")).unwrap_err().to_string();
+        let error = plan(github(false, Some("def"), false, false))
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("different `main`"), "{error}");
+        // Connected before, and GitHub moved on: pull, don't make a new repository.
+        let error = plan(github(false, Some("def"), false, true))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("already connected") && error.contains("git pull"),
+            "{error}"
+        );
+        assert!(!error.contains("create a new one"), "{error}");
     }
 }

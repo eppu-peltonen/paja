@@ -593,9 +593,13 @@ function remoteError(value) {
   return String(value ?? "").trim() ? "" : "Give the GitHub repository you created, as owner/name or its URL.";
 }
 
-// The toast for a project `repo_connect` connected and added from `path`.
+// The toast for a project `repo_connect` connected and added from `path`: whether it pushed,
+// and the step newer commits it left need.
 function connectedNotice(path, result) {
-  return { title: "Repository connected", text: `${path} is now ${result?.connected?.repo}, pushed and added` };
+  const c = result?.connected ?? {};
+  const how = c.pushed ? "pushed and added" : "already on GitHub, added";
+  const newer = c.unpushed ? ` Its newer commits were not pushed: ${c.next_steps?.[0] ?? "push them yourself or through a pull request."}` : "";
+  return { title: "Repository connected", text: `${path} is now ${c.repo}, ${how}.${newer}` };
 }
 
 // A first issue from a spec's `text` (typed, pasted or read from a `.md` file): the `title` as

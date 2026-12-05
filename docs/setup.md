@@ -270,7 +270,8 @@ by its `git_protocol`, or the URL you gave), pushes the current branch, and crea
 an `origin` already at the repository is kept, and a branch already pushed is left. Commits made after that go
 through a pull request or your own `git push`, never `--connect`, which says so. A repository with commits of its own,
 or an `origin` at another repository, is refused. `--json` prints
-the repository, its URL, the directory, the branch, whether it was pushed this time, the labels created and the next
+the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether newer commits
+were left for you to push (`unpushed`), the labels created and the next
 steps: file an issue with `/paja:spec`, then `paja run --once`. The MCP tool `init` takes `connect` (and `repo`) for the
 same. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote
 is set up with plain `paja init` instead.

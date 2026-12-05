@@ -530,10 +530,15 @@ test("a created project lists its folder and stack, and its repository once conn
 test("connecting needs the GitHub repository, and says where the project went", () => {
   assert.equal(v.remoteError(" acme/app "), "");
   assert.match(v.remoteError("  "), /owner\/name or its URL/);
-  assert.deepEqual(v.connectedNotice("/src/app", { connected: { repo: "acme/app" } }), {
+  assert.deepEqual(v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: true } }), {
     title: "Repository connected",
-    text: "/src/app is now acme/app, pushed and added",
+    text: "/src/app is now acme/app, pushed and added.",
   });
+  // Nothing pushed: it was there already, or newer commits are left for the person to push.
+  assert.equal(v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: false } }).text, "/src/app is now acme/app, already on GitHub, added.");
+  const left = v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: false, unpushed: true, next_steps: ["main has commits newer than GitHub's; push them yourself"] } });
+  assert.match(left.text, /not pushed: main has commits newer than GitHub's; push them yourself/);
+  assert.doesNotMatch(left.text, /pushed and added/);
 });
 
 test("a first issue takes its title from the spec's first heading when none is typed", () => {

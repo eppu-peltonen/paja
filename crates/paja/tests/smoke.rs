@@ -17133,7 +17133,8 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     let d = slash(tmp.path());
     // `gh repo view acme/app` names a local bare repository, its `sshUrl` another spelling of
     // the same path; `isEmpty` is what the file `empty` says. A `file://` URL names an empty
-    // repository of its own. Any other repository doesn't exist. `gh` clones over SSH while the
+    // repository of its own; the checkout's own repository is acme/app unless its `origin` is
+    // elsewhere. Any other repository doesn't exist. `gh` clones over SSH while the
     // file `ssh` exists.
     let file_url = if d.starts_with('/') {
         format!("file://{d}/typed/acme/app.git")
@@ -17168,6 +17169,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2 $3\" in\n\
              \"repo view acme/app\") printf '%s%s}}' \"$(cat {d}/view-app)\" \"$(cat {d}/empty)\" ;;\n\
              \"repo view file:\"*) cat {d}/view-typed ;;\n\
+             \"repo view --json\") case \"$(git remote get-url origin 2>/dev/null)\" in *gitlab*|'') echo 'none of the git remotes point to a known GitHub host' >&2; exit 1 ;; *) echo '{{\"nameWithOwner\":\"acme/app\"}}' ;; esac ;;\n\
              \"repo view \"*) echo 'no git remotes found' >&2; exit 1 ;;\n\
              \"config get git_protocol\") if [ -f {d}/ssh ]; then echo ssh; else echo https; fi ;;\n\
              *) ;;\nesac\n"
@@ -17205,7 +17207,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    for name in ["app", "other", "third", "typed"] {
+    for name in ["app", "other", "third", "typed", "mirror"] {
         let (ok, out) = paja_with(
             &home,
             &work,
@@ -17299,6 +17301,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
     assert!(ok, "{out}");
     assert_eq!(out["pushed"], false, "{out}");
+    assert_eq!(out["unpushed"], true, "{out}");
     assert!(out["next_steps"].to_string().contains("git push"), "{out}");
     let notes = Command::new("git")
         .arg("-C")
@@ -17377,6 +17380,17 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
             .contains("create the repository there first"),
         "{out}"
     );
+
+    // An `origin` with the same name on another host is not the GitHub repository.
+    let mirror = work.join("mirror");
+    git(
+        &mirror,
+        &["remote", "add", "origin", "https://gitlab.com/acme/app.git"],
+    );
+    let (ok, out) = paja_with(&home, &mirror, &["init", "--connect", "acme/app"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("not acme/app on GitHub"), "{error}");
 
     // A URL typed in is `origin` as typed.
     let typed = tmp.path().join("typed").join("acme").join("app.git");
