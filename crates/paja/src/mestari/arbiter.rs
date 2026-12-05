@@ -497,7 +497,8 @@ pub(super) fn settle(
     let mut base = base;
     base.steps.extend(judged.more.iter().cloned());
     if let Some(err) = judged.stopped.take() {
-        // The first arbiter's spend is kept before the run stops.
+        // The first arbiter's words and spend are kept before the run stops.
+        record_account(scene, &Account::of(round, "arbiter", &judged.account(None)))?;
         event(Arbitrated {
             question: Some(clip(question)),
             overruled: Some(judged.refusal.clone()),

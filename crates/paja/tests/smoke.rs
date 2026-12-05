@@ -2727,7 +2727,7 @@ impl Factory {
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
                  *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"findings\": []}}}}' ;;\n\
-                 *\"You are Paja's second arbiter\"*) cat {d}/second-arbiter.json 2>/dev/null || cat {d}/arbiter.json ;;\n\
+                 *\"You are Paja's second arbiter\"*) if [ -f {d}/second-arbiter-tamper ]; then git config paja.planted yes; fi; cat {d}/second-arbiter.json 2>/dev/null || cat {d}/arbiter.json ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
                  if [ -f {d}/review-429 ]; then echo \"{{\\\"is_error\\\": true, \\\"api_error_status\\\": 429, \\\"result\\\": \\\"Claude usage limit reached|$(cat {d}/reset-at 2>/dev/null)\\\", \\\"session_id\\\": \\\"r-1\\\", \\\"total_cost_usd\\\": 0.07}}\"; exit 1; fi\n\
@@ -11015,6 +11015,52 @@ fn the_second_arbiters_session_is_published_apart_from_the_first() {
     assert!(!first.contains("- Reviewer: 2"), "{first}");
     let second = git_out(&origin, &["show", "paja-records:records/5/1-arbiter-2.md"]);
     assert!(second.contains("- Reviewer: 2"), "{second}");
+    let (ok, record) = paja(&f.home, &f.repo, &["work", "record", "5"]);
+    assert!(ok, "{record}");
+    let text = record.to_string();
+    assert!(text.contains("Transcript of arbiter 2"), "{text}");
+    assert!(text.contains("Transcript of the arbiter"), "{text}");
+}
+
+#[test]
+fn a_second_arbiter_that_cant_run_leaves_the_question_with_the_person() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    std::fs::write(
+        f.tmp.path().join("second-arbiter.json"),
+        serde_json::json!({"is_error": true, "result": "overloaded"}).to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("and couldn't"), "{question}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 1, "{arbitrated:?}");
+}
+
+#[test]
+fn a_run_stopped_during_the_second_arbiter_keeps_the_first_ones_spend() {
+    let f = Factory::new("true\n", "escalate");
+    arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
+    // The second arbiter's session plants git configuration: a tamper, which stops the run.
+    std::fs::write(f.tmp.path().join("second-arbiter-tamper"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(!ok, "{report}");
+    let arbitrated = events_of(&f, "run.arbitrated");
+    assert_eq!(arbitrated.len(), 1, "{arbitrated:?}");
+    assert_eq!(arbiter_sessions(&arbitrated[0]), 1, "{arbitrated:?}");
+    let overruled = arbitrated[0]["data"]["overruled"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        overruled.contains("second arbiter was stopped"),
+        "{arbitrated:?}"
+    );
+    assert!(arbiter_account_text(&f).contains("## Answer"));
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert!(item["answers"].as_array().unwrap().is_empty(), "{item}");
 }
 
 #[test]

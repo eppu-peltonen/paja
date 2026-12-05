@@ -5,6 +5,12 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Agents settle technical escalations.** Questions about tests, checks, CI or guard files no longer stop and wait
+  for you: Mestari's arbiter answers them, and where its answer may change a test or a check a second arbiter reads it
+  first and keeps it, improves it or, only when the question is really yours, asks you. You're asked about intent,
+  scope, secrets, actions outside the repository and your preferences, about an item that keeps escalating, and, as
+  before, about a change to the safety boundary at its merge.
+
 - **Paja Desk's new name on screen.** The app's header now reads "Paja - Software Factory" and its window is titled
   "Paja"; its close dialog, Stop now confirmation, About line, run lines and errors say "Paja" too. The installer,
   its shortcuts and the install folder keep the Paja Desk name, so upgrading replaces the installed app as before.
