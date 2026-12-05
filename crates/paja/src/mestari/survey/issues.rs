@@ -18,10 +18,13 @@ use crate::forge::Forge;
 pub const PREFIX: &str = "Survey: ";
 /// The most open survey titles the agent is shown, newest first.
 const SHOWN: usize = 50;
-/// The most characters of an issue's title: GitHub takes 256.
-const MAX_TITLE: usize = 200;
-/// The most characters of the spec an issue's body holds: GitHub takes 65,536 in all.
-const MAX_SPEC: usize = 60_000;
+/// The most characters of the finding's title in an issue's title, which GitHub holds to 256
+/// with [`PREFIX`] and the cut's mark.
+const MAX_TITLE: usize = 230;
+/// The most characters of the spec in an issue's body, and of its evidence and its cost each:
+/// with the rule and the frame they stay under GitHub's 65,536.
+const MAX_SPEC: usize = 55_000;
+const MAX_PART: usize = 2_000;
 
 /// What became of a finding on the forge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -64,7 +67,9 @@ pub(super) struct Filer<'a> {
     pub factory_home: &'a Path,
 }
 
-/// The open survey issues on `forge`, newest first, of authors who can write to it.
+/// The open survey issues on `forge`, newest first, of authors who can write to it. An error
+/// when an author's permission can't be read, since leaving their issues out would file their
+/// findings again.
 pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
     let mut writers: BTreeMap<String, bool> = BTreeMap::new();
     let mut open = Vec::new();
@@ -72,9 +77,20 @@ pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
         let Some(login) = issue.author_login() else {
             continue;
         };
-        let writes = *writers
-            .entry(login.to_string())
-            .or_insert_with(|| forge.can_write(login) == Some(true));
+        let writes = match writers.get(login) {
+            Some(writes) => *writes,
+            None => {
+                let Some(writes) = forge.can_write(login) else {
+                    anyhow::bail!(
+                        "couldn't read whether {login}, who opened {}, can write to the \
+                         repository",
+                        issue.url
+                    );
+                };
+                writers.insert(login.to_string(), writes);
+                writes
+            }
+        };
         if writes {
             open.push(OpenSurvey {
                 title: issue.title,
@@ -110,8 +126,7 @@ impl Filer<'_> {
     }
 
     fn file_one(&mut self, finding: &SurveyFinding) -> Filing {
-        let title = format!("{PREFIX}{}", cut(&finding.title, MAX_TITLE));
-        let title = public_text(&title, self.repo, self.factory_home);
+        let title = format!("{PREFIX}{}", self.public(&finding.title, MAX_TITLE));
         if let Some(open) = self.open.iter().find(|i| same(&i.title, &title)) {
             return Filing::AlreadyOpen {
                 url: open.url.clone(),
@@ -139,23 +154,34 @@ impl Filer<'_> {
              **Rule:** {rule}\n\n**Evidence:** {evidence}\n\n**Cost:** {cost}\n\n\
              Filed by `paja survey`, which read the default branch at {base}. It has no label, so \
              Paja doesn't build it: add the `{label}` label to have it built, or close it.",
-            spec = cut(&finding.spec, MAX_SPEC),
-            rule = cut(&finding.rule, MAX_TITLE),
-            evidence = cut(&finding.evidence, MAX_SPEC / 20),
-            cost = cut(&finding.cost, MAX_SPEC / 20),
+            spec = self.public(&finding.spec, MAX_SPEC),
+            rule = self.public(&finding.rule, MAX_TITLE),
+            evidence = self.public(&finding.evidence, MAX_PART),
+            cost = self.public(&finding.cost, MAX_PART),
             label = self.work_label,
         );
-        public_text(&text, self.repo, self.factory_home)
+        text
+    }
+
+    /// `text` made public ([`public_text`]), then cut to `max` characters.
+    fn public(&self, text: &str, max: usize) -> String {
+        cut(&public_text(text, self.repo, self.factory_home), max)
     }
 }
 
-/// `text` cut to at most `max` characters, saying so when it was.
+/// `text` cut to at most `max` characters, saying so when it was, with a code fence the cut
+/// left open closed, so what follows doesn't read as code.
 fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
     let kept: String = text.chars().take(max).collect();
-    format!("{kept} (cut short)")
+    let fences = kept
+        .lines()
+        .filter(|l| l.trim_start().starts_with("```") || l.trim_start().starts_with("~~~"))
+        .count();
+    let close = if fences % 2 == 1 { "\n```" } else { "" };
+    format!("{kept} (cut short){close}")
 }
 
 /// Whether two survey titles name the same finding: alike but for letter case and spacing.
@@ -235,6 +261,9 @@ mod tests {
         forge.put_by(5, "spec", &[], Some("mallory"));
         forge.0.borrow_mut().issues.get_mut(&5).unwrap().title = "Survey: Name the stages".into();
         forge.0.borrow_mut().read_only.insert("mallory".into());
+        // So is one whose author's account is gone.
+        forge.put_by(6, "spec", &[], None);
+        forge.0.borrow_mut().issues.get_mut(&6).unwrap().title = "Survey: Name the stages".into();
         let open = open(&forge).unwrap();
         assert_eq!(open.len(), 1, "only writers' survey issues: {open:?}");
         assert_eq!(
@@ -258,7 +287,21 @@ mod tests {
             matches!(&filed[2].issue, Filing::AlreadyOpen { url } if url.ends_with("/issues/9")),
             "filed once in one survey: {filed:?}"
         );
-        assert_eq!(forge.0.borrow().issues.len(), 4);
+        assert_eq!(forge.0.borrow().issues.len(), 5);
+    }
+
+    #[test]
+    fn an_author_whose_permission_cant_be_read_stops_the_survey_before_its_agent() {
+        let forge = FakeForge::default();
+        forge.put(3, "spec", &[]);
+        forge.0.borrow_mut().issues.get_mut(&3).unwrap().title = "Survey: Split".into();
+        forge
+            .0
+            .borrow_mut()
+            .unreadable
+            .insert(crate::forge::fake::LOGIN.into());
+        let err = open(&forge).unwrap_err().to_string();
+        assert!(err.contains("can write to the repository"), "{err}");
     }
 
     #[test]
@@ -294,12 +337,14 @@ mod tests {
         let forge = FakeForge::default();
         let mut found = finding(&format!(
             "Ask @bob about /nowhere/app/src{}",
-            "x".repeat(300)
+            "@".repeat(300)
         ));
-        found.evidence = "see /nowhere/home/events.jsonl".into();
+        found.evidence = format!("see /nowhere/home/events.jsonl {}", "@".repeat(5_000));
+        found.cost = "@".repeat(5_000);
+        found.rule = "@".repeat(5_000);
         found.spec = format!(
-            "## Goal\n\n<!-- hide\n\n```rust\nfn a() {{}}\n```\n{}",
-            "y".repeat(70_000)
+            "## Goal\n\n<!-- hide\n\n```rust\nfn a() {{}}\n```\n\n```text\n{}",
+            "@".repeat(70_000)
         );
         filer(&forge, Vec::new()).file(vec![found]);
         let state = forge.0.borrow();
@@ -311,7 +356,8 @@ mod tests {
             "{}",
             issue.title
         );
-        assert!(issue.title.ends_with(" (cut short)") && issue.title.len() < 256);
+        assert!(issue.title.ends_with(" (cut short)"), "{}", issue.title);
+        assert!(issue.title.chars().count() <= 256);
         assert!(issue.body.contains("see <factory home>/events.jsonl"));
         assert!(
             !issue.body.contains("<!--"),
@@ -321,7 +367,11 @@ mod tests {
             issue.body.contains("```rust\nfn a() {}\n```"),
             "fences render"
         );
-        assert!(issue.body.len() < 65_536, "{}", issue.body.len());
+        assert!(
+            issue.body.contains(" (cut short)\n```\n\n---"),
+            "the cut closes its fence"
+        );
+        assert!(issue.body.chars().count() < 65_536, "{}", issue.body.len());
         assert!(issue.body.ends_with("or close it."));
     }
 }

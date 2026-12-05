@@ -108,27 +108,25 @@ impl Notice {
     /// and couldn't file `failed` more.
     pub fn surveyed(repo: &str, filed: usize, failed: usize, work_label: &str) -> Self {
         let issues = |n: usize| if n == 1 { "issue" } else { "issues" };
-        let title = if filed == 0 {
-            format!(
-                "Paja: a survey of {repo} couldn't file its {failed} refactor {}",
-                issues(failed)
-            )
+        let (title, mut text) = if filed == 0 {
+            let title = format!("couldn't file its {failed} refactor {}", issues(failed));
+            (title, String::new())
         } else {
-            format!(
-                "Paja: a survey of {repo} filed {filed} refactor {}",
+            let text = format!(
+                "paja survey filed {filed} {} titled \"Survey: ...\" with no label, so nothing \
+                 builds them yet. Add the {work_label} label to the ones you want built and close \
+                 the rest.",
                 issues(filed)
-            )
+            );
+            (format!("filed {filed} refactor {}", issues(filed)), text)
         };
-        let mut text = format!(
-            "paja survey filed {filed} {} titled \"Survey: ...\" with no label, so nothing builds \
-             them yet. Add the {work_label} label to the ones you want built and close the rest.",
-            issues(filed)
-        );
         if failed > 0 {
+            let space = if text.is_empty() { "" } else { " " };
             text.push_str(&format!(
-                " {failed} couldn't be filed; the survey's output has each with its spec and error."
+                "{space}{failed} couldn't be filed; the survey's output has each with its error."
             ));
         }
+        let title = format!("Paja: a survey of {repo} {title}");
         Self {
             repo: Some(repo.to_string()),
             number: None,
@@ -586,7 +584,7 @@ mod tests {
             n.title,
             "Paja: a survey of acme/app couldn't file its 1 refactor issue"
         );
-        assert!(n.text.contains(" 1 couldn't be filed"), "{}", n.text);
+        assert!(n.text.starts_with("1 couldn't be filed;"), "{}", n.text);
     }
 
     #[test]

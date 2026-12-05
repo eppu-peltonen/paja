@@ -166,7 +166,10 @@ impl Forge for GhForge<'_> {
 
     /// Found through GitHub's search, which matches words, then held to the exact prefix here.
     fn open_issues_titled(&self, prefix: &str) -> Result<Vec<OpenIssue>> {
-        let search = format!("in:title \"{}\"", prefix.replace('"', "").trim());
+        let search = format!(
+            "in:title \"{}\" sort:created-desc",
+            prefix.replace('"', "").trim()
+        );
         let limit = TITLED_LIMIT.to_string();
         let out = self.gh(&[
             "issue",

@@ -10307,7 +10307,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     // Filed titled as a survey finding, with no label, so Jono doesn't take it as work.
     let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
     assert!(
-        gh.contains("issue list --state open --search in:title \"Survey:\""),
+        gh.contains("issue list --state open --search in:title \"Survey:\" sort:created-desc"),
         "{gh}"
     );
     let created: Vec<&str> = gh
