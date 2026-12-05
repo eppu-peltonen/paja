@@ -103,9 +103,8 @@
             </div>
             <div class="field">
               <label class="field-label" for="repo-remote">GitHub repository</label>
-              <input id="repo-remote" type="text" autocomplete="off" spellcheck="false" placeholder="owner/name" aria-describedby="repo-remote-helper repo-remote-error" />
+              <input id="repo-remote" type="text" autocomplete="off" spellcheck="false" placeholder="owner/name" aria-describedby="repo-remote-helper" />
               <p id="repo-remote-helper" class="field-helper">Optional. Only for a local project with no GitHub remote yet, such as one New project made: the empty repository you created for it on GitHub (no README, licence or <code>.gitignore</code>), as <code>owner/name</code> or its URL. Add connects the folder to it first: it pushes the folder's branch and creates the work labels.</p>
-              <p id="repo-remote-error" class="field-error" aria-live="polite"></p>
             </div>
             <div class="actions page-actions">
               <button id="new-project" type="button" class="ghost" title="Make a local git project with a walking skeleton; connect it to GitHub once you create the repository">New project</button>

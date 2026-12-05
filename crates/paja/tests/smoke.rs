@@ -17291,14 +17291,22 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
     assert!(ok, "{out}");
     assert_eq!(out["pushed"], false, "{out}");
-    // More commits since: the branch on GitHub is behind, so it is pushed on.
+    // More commits since: they go through a pull request or the person's own push, never this
+    // command, which only pushes to an empty repository.
     std::fs::write(app.join("NOTES.md"), "notes\n").unwrap();
     git(&app, &["add", "NOTES.md"]);
     git(&app, &["commit", "-q", "-m", "Notes"]);
     let (ok, out) = paja_with(&home, &app, &["init", "--connect", "acme/app"], &vars);
     assert!(ok, "{out}");
-    assert_eq!(out["pushed"], true, "{out}");
-    assert_eq!(show(&origin, "main", "NOTES.md"), "notes\n");
+    assert_eq!(out["pushed"], false, "{out}");
+    assert!(out["next_steps"].to_string().contains("git push"), "{out}");
+    let notes = Command::new("git")
+        .arg("-C")
+        .arg(&origin)
+        .args(["cat-file", "-e", "main:NOTES.md"])
+        .status()
+        .unwrap();
+    assert!(!notes.success(), "the newer commit was pushed");
     // The MCP door answers the same.
     let mut mcp = Mcp::start(&home, &app, &vars);
     mcp.initialize();

@@ -266,8 +266,10 @@ paja init --connect my-name/my-app      # or the repository's URL
 
 `--connect` (any path inside the project with `--repo`) points `origin` at that repository (the URL `gh` clones with,
 by its `git_protocol`, or the URL you gave), pushes the current branch, and creates the work and follow-up labels that
-`.paja/labels` names. It connects only to an empty repository, or to one whose branch is already the project's own, so
-running it again after a failure goes on where it stopped; an `origin` at another repository is refused. `--json` prints
+`.paja/labels` names. It pushes only to an empty repository. Running it again after a failure goes on where it stopped:
+an `origin` already at the repository is kept, and a branch already pushed is left. Commits made after that go
+through a pull request or your own `git push`, never `--connect`, which says so. A repository with commits of its own,
+or an `origin` at another repository, is refused. `--json` prints
 the repository, its URL, the directory, the branch, whether it was pushed this time, the labels created and the next
 steps: file an issue with `/paja:spec`, then `paja run --once`. The MCP tool `init` takes `connect` (and `repo`) for the
 same. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote

@@ -332,7 +332,7 @@ async fn repo_add(path: String) -> Value {
     off_main(move |home| repo_add_in(home, Path::new(path.trim()))).await
 }
 
-/// [`repo_add`] for `home`; New project adds a project's clone with it too.
+/// [`repo_add`] for `home`; Connect adds the project it connected with it too.
 pub fn repo_add_in(home: &Home, path: &Path) -> Value {
     paja::mestari::sync(home, path)
         .and_then(|report| Ok(serde_json::to_value(report)?))
