@@ -67,7 +67,7 @@ fn bwrap(program: &str, said: &str, unattended: UnattendedHost) -> Check {
 }
 
 /// The sandbox check where the agents run on the host (`why`, `said` by the choice): a warning,
-/// since a run the person confirms still starts, that says whether runs nobody confirms are
+/// since a run the person confirms still starts, that says whether unattended runs are
 /// allowed (`unattended`) or will be refused.
 fn on_host(why: Why, said: &str, unattended: UnattendedHost) -> Check {
     let said = match why {
@@ -82,14 +82,14 @@ fn on_host(why: Why, said: &str, unattended: UnattendedHost) -> Check {
     match unattended {
         UnattendedHost::Allow => warning(
             SANDBOX,
-            format!("{said}; runs nobody confirms start too, as unattended-host is allow"),
+            format!("{said}; unattended runs start here too, as unattended-host is allow"),
             format!("{}{hint}", crate::sandbox::host_allowed_fix(why)),
         ),
         UnattendedHost::Refuse => warning(
             SANDBOX,
             format!(
-                "{said}; runs nobody confirms (--every, --workers, --yes, Paja Desk) will be \
-                 refused"
+                "{said}; unattended runs (Paja Desk, --every, --workers, --yes, no terminal) \
+                 will be refused"
             ),
             format!("{}{hint}", crate::sandbox::unattended_host_fix(why)),
         ),

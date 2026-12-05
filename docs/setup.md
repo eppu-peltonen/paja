@@ -310,10 +310,10 @@ failure says how to fix it. The report lists them part by part:
   - The sandbox: which way agents run and why. With `sbx` on `PATH` (and `PAJA_SBX` unset), it checks that
     `sbx version` and `sbx ls` work, and fails with the fix when they don't. A warning, not a failure, when there is
     no `sbx` or `PAJA_SBX=off`: agents and checks then run as your user, with your files and sign-ins, behind the
-    deny-list hook only. It also says whether runs nobody confirms (`--every`, `--workers`, `--yes`, Paja Desk) will
-    be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja settings
-    set unattended-host allow`. On Linux with no `sbx`, a working `bwrap` (bubblewrap, which Paja doesn't install)
-    confines Vasara's checks while the agents still run as you under the hook (the report says "checks only"); a
+    deny-list hook only. It also says whether unattended runs (Paja Desk, `--every`, `--workers`, `--yes`, no terminal)
+    will be refused there or are allowed by the `unattended-host` setting, with the fix: install `sbx`, or `paja
+    settings set unattended-host allow`. On Linux with no `sbx`, a working `bwrap` (bubblewrap, which Paja doesn't
+    install) confines Vasara's checks while the agents still run as you under the hook (the report says "checks only"); a
     `bwrap` that fails its probe is a warning that says why (some distributions restrict unprivileged user
     namespaces), and a check command whose program isn't under a folder the sandbox can read is named, with the fix.
   - Branch protection: GitHub's rules for the default branch, read from its rulesets (`gh api
@@ -371,10 +371,10 @@ the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check an
   --every`, `--workers` pools). Nothing requires Docker; see [`safety.md`](./safety.md). In the sandbox the hook does
   not run: the sandbox and auto mode are the guard. On Linux without Docker, `bwrap` confines the checks only; see
   [`safety.md`](./safety.md).
-- **Unattended runs need one of the two.** A run nobody confirms (`--every`, `--workers`, `--yes`, `--stop-on-stdin`,
-  one without a terminal, or one Paja Desk starts) refuses to start without a sandbox, before it claims anything, until
-  you allow it with `paja settings set unattended-host allow` (in Paja Desk: Settings). A single run on a terminal
-  asks you instead.
+- **Unattended runs need one of the two.** An unattended run (`--every`, `--workers`, `--yes`, `--stop-on-stdin`, one
+  without a terminal, or one Paja Desk starts) refuses to start without a sandbox, before it claims anything, until you
+  allow it with `paja settings set unattended-host allow` (in Paja Desk: Settings, "Unattended runs without a
+  sandbox"). A single run on a terminal asks you instead.
 
 ## Using Paja from Claude Code
 
@@ -477,7 +477,9 @@ reason next to the buttons.
   seven-day window) from which Paja starts no new build until the window resets. Set, they win over a repository's
   `window` lines in `.paja/models`; left empty, those lines decide. Changing either releases a pause Paja made on a
   usage window, also in a run already waiting.
-- **Running:** how often a kept-running Paja checks for new work while the queue is empty (default 5 minutes).
+- **Running:** how often a kept-running Paja checks for new work while the queue is empty (default 5 minutes), and
+  **Unattended runs without a sandbox**: `refuse` (the default) or `allow` (see
+  [`troubleshooting.md`](./troubleshooting.md)).
 - **Notifications:** desktop notifications `auto` (only when `paja` runs in a terminal), `desktop` (always, so runs
   Desk starts show them too) or `off`, and a push URL for your phone (see [Notifications](#notifications)). The push
   URL is kept in Paja's event log, so it can't hold a password.
