@@ -56,7 +56,7 @@ and a reader learns what the colour means from its name.
 | `focus` | The keyboard focus outline. |
 | `support-error` | State: failed, refused. A failed stage. The high-risk tag's edge. |
 | `support-success` | State: landed, passed. A done stage. |
-| `support-warning` | State: needs you, paused, near a limit. The blocked tag's edge. |
+| `support-warning` | State: needs you, paused, stopping, near a limit. The blocked tag's edge. |
 | `support-info` | State: running, in progress, or information to notice (a recommendation). |
 | `status-gray` | State: waiting or stopped. The follow-up tag's edge. |
 | `button-primary` (`-hover`, `-active`) | The fill of the view's one primary button. |
@@ -145,8 +145,8 @@ serves, and nowhere else.
   1. the product name, Paja Desk;
   2. the repository switcher (`#repo-pick`, a select), shown with one repository too, so the person always sees where
      they are; with two or more it also offers `all repositories`;
-  3. the pool's state: its status indicator (`running`, `paused` or `stopped`, see Status) and the workers up of all
-     it has;
+  3. the pool's state: its status indicator (`running`, `paused`, `stopping` or `stopped`, see Status; `view.js`'s
+     `barState`) and the workers up of all it has;
   4. on the right, the actions on the whole factory: New work, then the pool's run buttons (`barButtons`: Stop now,
      then the primary, last).
 
@@ -162,7 +162,8 @@ serves, and nowhere else.
   1. the inline notifications (`#notifications`) that apply to the whole factory, on every page, stacked in this order
      and pushing the page down, never laid over it: the core's error (error), the items that need the person
      (warning, naming the first item and its question in one line, how many with more than one, and an Open button
-     that opens that item), a version mismatch (warning) and a usage pause (info, with Check usage now). Which ones
+     that opens that item), a version mismatch (warning), a usage pause (info, with Check usage now) and a pending
+     stop of Desk's run (info, `view.js`'s `stopLine`: what stopping after this step, or now, does). Which ones
      show is `view.js`'s `notifications` and `needsNotice`;
   2. the page title (`#page-title`);
   3. on Board and Factory only, the figure tiles (`#tiles`), from `view.js`'s `figureTiles`: Needs you, Running,
@@ -269,6 +270,7 @@ word.
 | failed | failed | `✕` | `support-error` | A run or worker that failed; a stage that failed. |
 | stopped | stopped | `■` | `status-gray` | A pool that runs nothing; a worker no pool keeps; an escalated item whose issue closed. |
 | paused | paused | `‖` | `support-warning` | A pool a usage window holds back. |
+| stopping | stopping | `◧` | `support-warning` | A run Desk asked to stop (after this step, or now) that hasn't ended yet: the launcher's `runs.stopping`, kept across a reload. |
 
 A state the vocabulary doesn't know shows its own word, with `?` in `status-gray`.
 
@@ -407,7 +409,7 @@ Desk shows a result in one of two kinds of notification, never as a paragraph ne
 | Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
 | An action that changed nothing (Save with every field as it was) | Toast, `info` | Top right | As above |
 | Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a repository's action, closing Desk | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row | When dismissed (`×`) or when the action next works |
-| What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause | Inline notification | Above the page (see Where things go) | When it no longer applies |
+| What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause, a pending stop | Inline notification | Above the page (see Where things go) | When it no longer applies |
 
 **Toast** (`toast`): Carbon's toast notification, a `layer-02` box 24rem wide with the 3px edge of its kind on its
 left, its title in semibold and its text under it in `text-primary`, wrapping; with something to open (a filed
@@ -455,7 +457,7 @@ Desk has no action that removes a repository; one added later is danger and asks
 - **One primary.** At most one primary button shows in a page, and one in a dialog, in every state; the header's is the
   shell's (rule 6). Which of the header's run buttons shows for a pool's state is `view.js`'s `barButtons`: Start
   while nothing runs; Stop after this step (primary) and Stop now (danger) while Desk's run goes; once Stop after this
-  step was asked, only Stop now.
+  step was asked (the launcher's `runs.stopping`, so a reload keeps it), only Stop now, until the run ends.
 - **Modals.** The buttons sit in the button row at the bottom (`modal-footer actions dialog-actions`), on the right:
   Cancel or Close first, then a secondary, the primary or danger button last (rightmost). The close button `×` is
   the header's, in the top right corner. A button that belongs to a part of the body (Ask Mestari under its field)

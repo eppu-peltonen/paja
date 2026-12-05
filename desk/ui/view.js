@@ -78,6 +78,7 @@ const STATUSES = {
   failed: { word: "failed", icon: "✕", tone: "error" },
   stopped: { word: "stopped", icon: "■", tone: "gray" },
   paused: { word: "paused", icon: "‖", tone: "warning" },
+  stopping: { word: "stopping", icon: "◧", tone: "warning" },
 };
 // The core's names for those states: an item's status, a board column, a worker's outcome, a
 // stage's state.
@@ -657,15 +658,16 @@ function needsNotice(board, items, repo) {
 
 // The inline notifications above the page, top first: each `{ key, kind, title, text, action }`,
 // `kind` `error`, `warning` or `info` and `action` the button it offers (`dismiss`, `open`,
-// `check-usage`) or null. `shown` is `{ error, dismiss, needs, versions, paused }`: the core's
+// `check-usage`) or null. `shown` is `{ error, dismiss, needs, versions, paused, stopping }`: the core's
 // error and whether the person may dismiss it, `needsNotice`'s result, the version warning and
-// `pauseLine`'s text, each empty or null when there is none.
+// `pauseLine`'s and `stopLine`'s texts, each empty or null when there is none.
 function notifications(shown) {
   const list = [];
   if (shown.error) list.push({ key: "error", kind: "error", title: "Error", text: shown.error, action: shown.dismiss ? "dismiss" : null });
   if (shown.needs) list.push({ key: "needs", kind: "warning", title: "Needs you", text: shown.needs.text, action: "open" });
   if (shown.versions) list.push({ key: "versions", kind: "warning", title: "Versions", text: shown.versions, action: null });
   if (shown.paused) list.push({ key: "paused", kind: "info", title: "Paused", text: shown.paused, action: "check-usage" });
+  if (shown.stopping) list.push({ key: "stopping", kind: "info", title: "Stopping", text: shown.stopping, action: null });
   return list;
 }
 
@@ -823,6 +825,35 @@ function pauseLine(paused, now, at) {
   return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
 }
 
+// The pool's state in the header: `stopping` while a stop Desk sent its run is pending (the
+// launcher's `runs.stopping`, `after_step` or `now`), else `paused`, `running` or `stopped` from
+// `pool_status`'s `state` and `paused`.
+function barState(state, paused, stopping) {
+  if (stopping) return "stopping";
+  if (state !== "running") return "stopped";
+  return paused ? "paused" : "running";
+}
+
+// The line under the header that says what a pending stop does, from the launcher's
+// `runs.stopping`; empty while none is pending.
+function stopLine(stopping) {
+  if (stopping === "now") return "Stopping now: each worker's agent or check is being ended, then the run ends.";
+  if (stopping) return "Stopping after this step: each worker finishes the step it is in, then the run ends and nothing new starts. Stop now cuts the step short.";
+  return "";
+}
+
+// A repository's run line in Repositories, from its `runs` (`Launcher::status`); `at` is when
+// Desk's run started, as the person's clock shows it.
+function runLine(runs, at) {
+  if (runs.desk) {
+    const kind = runs.every ? "keeps running" : "runs one item";
+    const stop = runs.stopping === "now" ? ", stopping now" : runs.stopping ? ", stopping after this step" : "";
+    return `Paja Desk ${kind} here, started ${at}${stop}.`;
+  }
+  if (runs.terminal) return `A paja run started elsewhere is working on #${runs.terminal}.`;
+  return "Not running.";
+}
+
 // Which of the header's run buttons show for the picked repository: `start` (Start, primary)
 // while nothing runs it, `stop` (Stop after this step, primary) while Desk's own run goes and no
 // stop was asked yet, and `stopNow` (Stop now, danger) while Desk's own run goes. So at most one
@@ -912,7 +943,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaTags, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
+  effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
