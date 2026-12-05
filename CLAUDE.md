@@ -179,7 +179,8 @@ What every change to Paja Desk's screen (`desk/ui/`) keeps; the detail is in
    Paja's own.
 2. **Components from the doc only.** Use a component as `docs/design/desk.md` writes it; one that isn't there is added
    to the doc, from Carbon, in the same pull request first. Never a one-off style.
-3. **One primary action per view.**
+3. **One primary action per view.** At most one in a page and one in a dialog; the header's run button belongs to
+   the shell, appears on every page and isn't counted against the page's one primary.
 4. **Colour means state or action.** The support colours for state, the interactive colour for action, never
    decoration.
 5. **A control goes in the region the doc gives its kind.**
