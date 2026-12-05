@@ -4,7 +4,8 @@
 //! `CLAUDE.md`; a project's own rules there add to them.
 //!
 //! Used by Mestari's `builder` and `review` (both sets), `spec` and `survey` (the design rules),
-//! and `init` and `survey` (the copy an older `paja init` wrote).
+//! and `init` and `survey` (the copy an older `paja init` wrote; the old list of rules for agents
+//! is `init/claude.rs`'s alone, as nothing else reads it).
 
 /// The ten design rules, numbered, and how code already breaking one is judged.
 pub(crate) const DESIGN_RULES: &str = "\
