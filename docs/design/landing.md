@@ -247,7 +247,9 @@ Each pass is recorded as `run.arbitrated` (`number`, `verdict` (a `RulingVerdict
 answer, which `paja usage` counts as its own role). With a second arbiter, `verdict`, `answer` and `question` are the
 second one's, and the arbiter's account in the run record holds both, the second under `## Second arbiter`. With
 `sessions = full`, the second arbiter's transcript is `records/N/R-arbiter-2.md` (its header says `- Reviewer: 2`: the seat reuses the reviewer fields). A run stopped
-(Ctrl-C) during the second arbiter still records `run.arbitrated` with the first one's step before it stops. The prompts say
+(Ctrl-C) during the second arbiter still records `run.arbitrated` with the first one's step before it stops; that
+event shows `verdict: escalate` with the raw question and `overruled` "the second arbiter was stopped", though nobody
+was asked. The prompts say
 that the repository's own rules on tests hold over theirs: where CLAUDE.md keeps a failing test out of the change that
 fixes it, the answer fixes the code, not the test.
 
