@@ -425,5 +425,5 @@ fn the_fake_keeps_the_forges_promises() {
         ("Spec", "Body")
     );
     assert_eq!(issue.author.login, LOGIN);
-    assert!(forge.issue(2).is_err());
+    assert!(forge.issue(3).is_err());
 }
