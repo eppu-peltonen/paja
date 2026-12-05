@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Paja Desk</title>
+    <title>Paja</title>
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="desk.css" />
   </head>
@@ -11,7 +11,7 @@
     <!-- The shell (docs/design/desk.md, Where things go): the header, the navigation, the page and
          the side panel. -->
     <header id="bar">
-      <span id="product">Paja Desk</span>
+      <span id="product">Paja - Software Factory</span>
       <select id="repo-pick" title="Repository" aria-label="Repository"></select>
       <span id="state" title="The pool's state, and its workers up of all it has">
         <span id="state-status"></span>
@@ -166,12 +166,12 @@
 
     <dialog id="closing" class="modal" aria-labelledby="closing-title">
       <header class="modal-header">
-        <h2 id="closing-title" class="modal-title">Close Paja Desk</h2>
+        <h2 id="closing-title" class="modal-title">Close Paja</h2>
         <button id="close-x" type="button" class="ghost icon modal-close" aria-label="Cancel" title="Cancel (Escape)">×</button>
       </header>
       <div class="modal-body">
         <div id="closing-error" class="inline-errors"></div>
-        <p>Paja Desk is running <strong id="closing-repos"></strong>. What should happen to those runs?</p>
+        <p>Paja is running <strong id="closing-repos"></strong>. What should happen to those runs?</p>
         <p>
           Stopping them now ends the agent or check each run is in, partway through, with everything it started: that
           step's unfinished work is cut off, and the next run picks the item up from that step. Left running, they go
@@ -179,7 +179,7 @@
         </p>
         <p id="closing-status" class="muted" hidden>
           Each run ends the agent or check it is running and stops. One still going after 15 seconds is ended, with
-          everything it started. Paja Desk closes once they have all ended.
+          everything it started. Paja closes once they have all ended.
         </p>
       </div>
       <footer class="modal-footer actions dialog-actions">

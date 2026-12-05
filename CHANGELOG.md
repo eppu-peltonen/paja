@@ -5,6 +5,10 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Paja Desk's new name on screen.** The app's header now reads "Paja - Software Factory" and its window is titled
+  "Paja"; its close dialog, About line and run lines say "Paja" too. The installer, its shortcuts and the install
+  folder keep the Paja Desk name, so upgrading replaces the installed app as before.
+
 - **The survey files its findings as issues.** `paja survey`, by hand or in the weekly idle run, now files each
   finding as a GitHub issue titled `Survey: <title>` with no label, so it shows up as a survey finding but nothing
   builds it until you add the work label; close the ones you don't want. A finding an open `Survey:` issue already

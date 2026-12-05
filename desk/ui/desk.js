@@ -1994,7 +1994,7 @@ listen("paja://close-asked", (event) => {
   openModal(byId("closing"), byId("close-cancel"));
 });
 byId("close-leave").addEventListener("click", () =>
-  invoke("close_desk", { stop: false }).catch((err) => inlineError(byId("closing-error"), `Paja Desk didn't close: ${messageOf(err)}`)));
+  invoke("close_desk", { stop: false }).catch((err) => inlineError(byId("closing-error"), `Paja didn't close: ${messageOf(err)}`)));
 // Desk waits for its runs to end (ending a stuck one after the grace period) before it closes.
 const CLOSING_BUTTONS = ["close-leave", "close-stop", "close-cancel", "close-x"];
 byId("close-stop").addEventListener("click", () => {
@@ -2043,7 +2043,7 @@ async function showAbout() {
   const about = await invoke("about");
   if (about.error) throw new Error(about.error);
   const pajaText = about.paja ? `paja ${about.paja} (${about.paja_path})` : "no paja found next to Desk or on PATH";
-  byId("about").textContent = `Paja Desk ${about.desk} · ${pajaText}`;
+  byId("about").textContent = `Paja ${about.desk} · ${pajaText}`;
   if (!about.paja) {
     versionsText = "Desk found no paja program. Install Paja (or Desk's installer, which includes it) so runs and the plugin work.";
   } else if (!about.matches) {
