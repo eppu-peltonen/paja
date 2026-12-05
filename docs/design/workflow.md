@@ -67,8 +67,10 @@ unchanged. "Nothing worth doing" is a good answer, and a refactor nobody's next 
 Each finding is filed as a GitHub issue titled `Survey: <title>`, the spec with the rule, evidence and cost under it,
 and no label, so it reads as a survey finding among the issues but Jono doesn't take it: the person adds the work
 label to the ones they want built, which approves them like any filed spec, and closes the rest. A finding an open
-`Survey:` issue already has (the same title, letter case and spacing aside) is not filed again. A finding GitHub
-won't take stays in the output with its error. Posti sends one notice when a survey filed issues or failed to file
+`Survey:` issue already has (the same title, letter case and spacing aside) is not filed again; only issues opened
+by an account that can write to the repository count, and the agent is shown the newest fifty of their titles. A
+closed survey issue doesn't count, so a finding the person closed may be filed again if a later survey finds it again.
+A finding GitHub won't take stays in the output with its error. Posti sends one notice when a survey filed issues or failed to file
 any. One survey runs per repository at a time.
 
 Structure decays between the changes anyone looks at, so a Paja kept running surveys without being asked. A `paja run

@@ -66,7 +66,8 @@ the real repository, to the smoke tests.
   whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the person's few words into
   a spec issue before filing, its tools and its checkout), `survey.rs` (`paja survey`: the read-only agent that reads
   the whole default branch against the design rules, given the structure report and churn, and drafts at most three
-  refactor specs, its tools and its checkout; `survey/issues.rs` files each as an unlabelled `Survey:` issue), `publish.rs` (the run record as one redacted comment on the
+  refactor specs, its tools and its checkout; `survey/given.rs` is what it is given and `survey/issues.rs` files each
+  as an unlabelled `Survey:` issue), `publish.rs` (the run record as one redacted comment on the
   item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs` (with
   `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and pushed
   under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent), `progress.rs` (stderr text),

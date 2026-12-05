@@ -1,18 +1,27 @@
 //! The survey's issues: each finding filed as a GitHub issue titled `Survey: <title>` and
 //! carrying no label, so it shows among the repository's issues as a survey finding but Jono
 //! doesn't take it as work until the person adds the work label; closing it drops it. A
-//! finding an open survey issue already has, by its title, is not filed again.
+//! finding an open survey issue already has, by its title, is not filed again. Only survey
+//! issues opened by an account that can write to the repository count, so a stranger can
+//! neither hold a finding back nor fill the agent's prompt.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Serialize;
 
 use super::SurveyFinding;
-use crate::forge::{Forge, OpenIssue};
-use crate::redact::{public_places, redact, user_homes};
+use crate::comment::public_text;
+use crate::forge::Forge;
 
 /// What opens a survey issue's title, so it reads as a survey finding among the issues.
 pub const PREFIX: &str = "Survey: ";
+/// The most open survey titles the agent is shown, newest first.
+const SHOWN: usize = 50;
+/// The most characters of an issue's title: GitHub takes 256.
+const MAX_TITLE: usize = 200;
+/// The most characters of the spec an issue's body holds: GitHub takes 65,536 in all.
+const MAX_SPEC: usize = 60_000;
 
 /// What became of a finding on the forge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -34,11 +43,18 @@ pub struct FiledFinding {
     pub issue: Filing,
 }
 
+/// An open survey issue: its title and URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OpenSurvey {
+    title: String,
+    url: String,
+}
+
 /// Where a survey files: the forge, what it already holds and what goes in each body.
 pub(super) struct Filer<'a> {
     pub forge: &'a dyn Forge,
     /// The open survey issues, as [`open`] read them before the agent ran.
-    pub open: Vec<OpenIssue>,
+    pub open: Vec<OpenSurvey>,
     /// The repository's work label, which the body tells the person to add.
     pub work_label: &'a str,
     /// The default branch's commit the survey read.
@@ -48,16 +64,36 @@ pub(super) struct Filer<'a> {
     pub factory_home: &'a Path,
 }
 
-/// The open survey issues on `forge`.
-pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenIssue>> {
-    forge.open_issues_titled(PREFIX)
+/// The open survey issues on `forge`, newest first, of authors who can write to it.
+pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
+    let mut writers: BTreeMap<String, bool> = BTreeMap::new();
+    let mut open = Vec::new();
+    for issue in forge.open_issues_titled(PREFIX)? {
+        let Some(login) = issue.author_login() else {
+            continue;
+        };
+        let writes = *writers
+            .entry(login.to_string())
+            .or_insert_with(|| forge.can_write(login) == Some(true));
+        if writes {
+            open.push(OpenSurvey {
+                title: issue.title,
+                url: issue.url,
+            });
+        }
+    }
+    Ok(open)
 }
 
-/// The titles of the `open` survey issues, without [`PREFIX`], for the agent to leave alone.
-pub(super) fn open_titles(open: &[OpenIssue]) -> Vec<String> {
-    open.iter()
-        .map(|i| i.title.strip_prefix(PREFIX).unwrap_or(&i.title).to_string())
-        .collect()
+/// The titles of the newest [`SHOWN`] `open` survey issues, without [`PREFIX`], for the agent
+/// to leave alone, and how many more there are.
+pub(super) fn open_titles(open: &[OpenSurvey]) -> (Vec<String>, usize) {
+    let shown = open
+        .iter()
+        .take(SHOWN)
+        .map(|i| i.title.get(PREFIX.len()..).unwrap_or(&i.title).to_string())
+        .collect();
+    (shown, open.len().saturating_sub(SHOWN))
 }
 
 impl Filer<'_> {
@@ -74,7 +110,8 @@ impl Filer<'_> {
     }
 
     fn file_one(&mut self, finding: &SurveyFinding) -> Filing {
-        let title = self.public(&format!("{PREFIX}{}", finding.title));
+        let title = format!("{PREFIX}{}", cut(&finding.title, MAX_TITLE));
+        let title = public_text(&title, self.repo, self.factory_home);
         if let Some(open) = self.open.iter().find(|i| same(&i.title, &title)) {
             return Filing::AlreadyOpen {
                 url: open.url.clone(),
@@ -82,13 +119,9 @@ impl Filer<'_> {
         }
         match self.forge.open_issue(None, &title, &self.body(finding)) {
             Ok(url) => {
-                self.open.push(OpenIssue {
-                    number: 0,
+                self.open.push(OpenSurvey {
                     title,
-                    body: String::new(),
                     url: url.clone(),
-                    labels: Vec::new(),
-                    author: None,
                 });
                 Filing::Filed { url }
             }
@@ -101,24 +134,28 @@ impl Filer<'_> {
     /// The issue's body: the spec, then what the survey found and what the person does next.
     fn body(&self, finding: &SurveyFinding) -> String {
         let base = &self.base[..self.base.len().min(7)];
-        self.public(&format!(
+        let text = format!(
             "{spec}\n\n---\n\n\
              **Rule:** {rule}\n\n**Evidence:** {evidence}\n\n**Cost:** {cost}\n\n\
              Filed by `paja survey`, which read the default branch at {base}. It has no label, so \
              Paja doesn't build it: add the `{label}` label to have it built, or close it.",
-            spec = finding.spec,
-            rule = finding.rule,
-            evidence = finding.evidence,
-            cost = finding.cost,
+            spec = cut(&finding.spec, MAX_SPEC),
+            rule = cut(&finding.rule, MAX_TITLE),
+            evidence = cut(&finding.evidence, MAX_SPEC / 20),
+            cost = cut(&finding.cost, MAX_SPEC / 20),
             label = self.work_label,
-        ))
+        );
+        public_text(&text, self.repo, self.factory_home)
     }
+}
 
-    /// `text` fit for a public issue: tokens redacted, local paths named, mentions made inert.
-    fn public(&self, text: &str) -> String {
-        let homes = user_homes();
-        redact(text, &public_places(self.factory_home, self.repo, &homes)).replace('@', "@\u{200b}")
+/// `text` cut to at most `max` characters, saying so when it was.
+fn cut(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
     }
+    let kept: String = text.chars().take(max).collect();
+    format!("{kept} (cut short)")
 }
 
 /// Whether two survey titles name the same finding: alike but for letter case and spacing.
@@ -148,7 +185,7 @@ mod tests {
         }
     }
 
-    fn filer<'a>(forge: &'a FakeForge, open: Vec<OpenIssue>) -> Filer<'a> {
+    fn filer<'a>(forge: &'a FakeForge, open: Vec<OpenSurvey>) -> Filer<'a> {
         Filer {
             forge,
             open,
@@ -188,14 +225,22 @@ mod tests {
     #[test]
     fn a_finding_an_open_survey_issue_has_is_not_filed_again() {
         let forge = FakeForge::default();
-        forge.put(7, "spec", &[]);
-        forge.0.borrow_mut().issues.get_mut(&7).unwrap().title =
-            "Survey: split  the ROUND loop".into();
-        forge.put(8, "spec", &["paja"]);
-        forge.0.borrow_mut().issues.get_mut(&8).unwrap().title = "Name the stages".into();
+        let titled = |number: u64, title: &str, labels: &[&str]| {
+            forge.put(number, "spec", labels);
+            forge.0.borrow_mut().issues.get_mut(&number).unwrap().title = title.into();
+        };
+        titled(7, "survey: split  the ROUND loop", &[]);
+        titled(8, "Name the stages", &["paja"]);
+        // A stranger's survey issue holds nothing back.
+        forge.put_by(5, "spec", &[], Some("mallory"));
+        forge.0.borrow_mut().issues.get_mut(&5).unwrap().title = "Survey: Name the stages".into();
+        forge.0.borrow_mut().read_only.insert("mallory".into());
         let open = open(&forge).unwrap();
-        assert_eq!(open.len(), 1, "only survey issues: {open:?}");
-        assert_eq!(open_titles(&open), ["split  the ROUND loop"]);
+        assert_eq!(open.len(), 1, "only writers' survey issues: {open:?}");
+        assert_eq!(
+            open_titles(&open),
+            (vec!["split  the ROUND loop".to_string()], 0)
+        );
         let filed = filer(&forge, open).file(vec![
             finding("Split the round loop"),
             finding("Name the stages"),
@@ -213,7 +258,20 @@ mod tests {
             matches!(&filed[2].issue, Filing::AlreadyOpen { url } if url.ends_with("/issues/9")),
             "filed once in one survey: {filed:?}"
         );
-        assert_eq!(forge.0.borrow().issues.len(), 3);
+        assert_eq!(forge.0.borrow().issues.len(), 4);
+    }
+
+    #[test]
+    fn the_agent_is_shown_the_newest_fifty_open_titles() {
+        let open: Vec<OpenSurvey> = (0..60)
+            .map(|i| OpenSurvey {
+                title: format!("{PREFIX}T{i}"),
+                url: format!("u{i}"),
+            })
+            .collect();
+        let (shown, more) = open_titles(&open);
+        assert_eq!((shown.len(), more), (SHOWN, 10));
+        assert_eq!(shown[0], "T0");
     }
 
     #[test]
@@ -232,21 +290,38 @@ mod tests {
     }
 
     #[test]
-    fn an_issue_names_local_paths_and_mentions_nobody() {
+    fn an_issue_names_local_paths_mentions_nobody_and_fits() {
         let forge = FakeForge::default();
-        let mut found = finding("Ask @bob about /nowhere/app/src");
+        let mut found = finding(&format!(
+            "Ask @bob about /nowhere/app/src{}",
+            "x".repeat(300)
+        ));
         found.evidence = "see /nowhere/home/events.jsonl".into();
+        found.spec = format!(
+            "## Goal\n\n<!-- hide\n\n```rust\nfn a() {{}}\n```\n{}",
+            "y".repeat(70_000)
+        );
         filer(&forge, Vec::new()).file(vec![found]);
         let state = forge.0.borrow();
         let issue = &state.issues[&1];
-        assert_eq!(
-            issue.title,
-            "Survey: Ask @\u{200b}bob about <repository>/src"
+        assert!(
+            issue
+                .title
+                .starts_with("Survey: Ask @\u{200b}bob about <repository>/src"),
+            "{}",
+            issue.title
+        );
+        assert!(issue.title.ends_with(" (cut short)") && issue.title.len() < 256);
+        assert!(issue.body.contains("see <factory home>/events.jsonl"));
+        assert!(
+            !issue.body.contains("<!--"),
+            "a comment can't hide the rest"
         );
         assert!(
-            issue.body.contains("see <factory home>/events.jsonl"),
-            "{}",
-            issue.body
+            issue.body.contains("```rust\nfn a() {}\n```"),
+            "fences render"
         );
+        assert!(issue.body.len() < 65_536, "{}", issue.body.len());
+        assert!(issue.body.ends_with("or close it."));
     }
 }

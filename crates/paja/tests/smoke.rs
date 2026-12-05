@@ -2692,7 +2692,7 @@ impl Factory {
                  n=$(echo \"$4\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ \"$3\" = POST ]; then echo \"[$id, \\\"paja-bot\\\", \\\"$(head -n 1 {d}/record-body)\\\"]\" >> {d}/records-$n; echo $n > {d}/record-on-$id; else n=$(cat {d}/record-on-$id 2>/dev/null); fi\n\
                  echo https://example.com/acme/app/issues/$n#issuecomment-$id; exit 0; fi\n\
                  if [ \"$3\" = DELETE ]; then if [ -f {d}/delete-refused ]; then echo 'HTTP 403: Must have admin rights to Repository.' >&2; exit 1; fi; id=${{4##*/}}; if [ \"$id\" -ge 88 ] 2>/dev/null; then if [ -f {d}/posted-5 ]; then grep -v \"issuecomment-$id\\\"\" {d}/posted-5 > {d}/posted-5.tmp; mv {d}/posted-5.tmp {d}/posted-5; fi; for x in {d}/after-race-before {d}/after-race-after; do if [ -f $x ] && grep -q \"issuecomment-$id\\\"\" $x; then rm -f $x; fi; done; else rm -f {d}/view-5.json; fi; fi ;;\n\
-                 \"issue list\") cat {d}/titled.json 2>/dev/null || echo '[]' ;;\n\
+                 \"issue list\") if [ -f {d}/list-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cat {d}/titled.json 2>/dev/null || echo '[]' ;;\n\
                  \"issue create\") if [ -f {d}/create-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
                  n=$(( $(cat {d}/created 2>/dev/null || echo 40) + 1 )); echo $n > {d}/created; echo https://example.com/acme/app/issues/$n ;;\n\
                  \"issue view\") if [ -f {d}/view-down ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
@@ -10467,6 +10467,18 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     let ran = events_of(&f, "survey.ran");
     assert_eq!(ran.last().unwrap()["data"]["failed"], true, "{ran:?}");
     assert_eq!(ran.last().unwrap()["data"]["steps"][0]["cost_usd"], 0.01);
+
+    // GitHub unreachable before the agent: no session is spent, and the error says what to do.
+    std::fs::write(f.tmp.path().join("list-down"), "").unwrap();
+    let (asked, surveys) = (survey_calls(&f), ran.len());
+    let (ok, down) = survey(&f, &notifier);
+    assert!(!ok, "{down}");
+    assert!(
+        down["error"].as_str().unwrap().contains("gh auth status"),
+        "{down}"
+    );
+    assert_eq!(survey_calls(&f), asked, "no agent ran");
+    assert_eq!(events_of(&f, "survey.ran").len(), surveys);
 }
 
 // Unix only: the wait for the held survey uses the fake's marker file, as the draft's test does.

@@ -36,7 +36,8 @@ pub(super) struct Given {
     pub(super) rules: String,
     pub(super) standing: Standing,
     pub(super) churn: Vec<Churn>,
-    /// The titles of the open survey issues, which the agent leaves alone.
+    /// The titles of the newest open survey issues, which the agent leaves alone, and a line
+    /// saying how many more there are, if any.
     pub(super) open: Vec<String>,
 }
 

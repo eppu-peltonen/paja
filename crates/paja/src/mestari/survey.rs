@@ -103,7 +103,11 @@ fn survey_holding(home: &Home, repo: &Path, name: String) -> Result<Survey> {
     let open = issues::open(&forge)
         .context("listing the open `Survey:` issues; check `gh auth status`")?;
     let work_label = Labels::of_default_branch(&ok)?.work;
-    let given = measure(&repo, &base, branch, issues::open_titles(&open))?;
+    let (mut titles, more) = issues::open_titles(&open);
+    if more > 0 {
+        titles.push(format!("(and {more} older ones not shown)"));
+    }
+    let given = measure(&repo, &base, branch, titles)?;
     let models = models_on(home, &name, &repo, &base, branch)?;
     let model = models.chosen(ROLE).map(|m| m.model.clone());
     let _sandbox = crate::sandbox::enter(start_sandbox(home, &repo, &base)?);

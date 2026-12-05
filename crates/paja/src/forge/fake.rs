@@ -245,7 +245,8 @@ impl Forge for FakeForge {
         Ok(state
             .issues
             .iter()
-            .filter(|(_, i)| i.open && i.title.starts_with(prefix))
+            .rev()
+            .filter(|(_, i)| i.open && super::titled(&i.title, prefix))
             .take(TITLED_LIMIT)
             .map(|(number, i)| listed(*number, i))
             .collect())

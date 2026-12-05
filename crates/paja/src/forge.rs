@@ -20,6 +20,14 @@ pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
 /// The most issues [`Forge::open_issues_titled`] reads.
 pub const TITLED_LIMIT: usize = 1000;
 
+/// Whether `title` starts with `prefix`, letter case aside, as a person renaming an issue may
+/// change it.
+pub fn titled(title: &str, prefix: &str) -> bool {
+    title
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+}
+
 /// What Jono and landing ask of the forge that holds their repository.
 pub trait Forge {
     /// The repository's name, `owner/name`.
@@ -27,8 +35,8 @@ pub trait Forge {
     /// The open issues that carry `label`, oldest first, at most `limit` of them, each with
     /// its author.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;
-    /// The open issues whose title starts with `prefix`, whatever their labels, at most
-    /// [`TITLED_LIMIT`] of them.
+    /// The open issues whose title starts with `prefix` ([`titled`]), whatever their labels,
+    /// newest first, at most [`TITLED_LIMIT`] of them.
     fn open_issues_titled(&self, prefix: &str) -> Result<Vec<OpenIssue>>;
     /// Issue `number`'s labels and comments, oldest comment first, each with its author.
     fn thread(&self, number: u64) -> Result<Thread>;

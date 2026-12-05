@@ -189,7 +189,7 @@ impl Forge for GhForge<'_> {
         })?;
         Ok(issues
             .into_iter()
-            .filter(|i| i.title.starts_with(prefix))
+            .filter(|i| super::titled(&i.title, prefix))
             .collect())
     }
 

@@ -271,14 +271,16 @@ what it is given, the agent doesn't: the design rules (the section of `CLAUDE.md
 names them, else the reviewers' floor), the structure report (`structure::standing`: every finding of `.paja/structure`
 already on the default branch, and the twenty longest source files), churn (the files changed by the most of the
 last fifty commits there, with their counts; a file both long and often changed is where bad structure costs most)
-and the titles of the open `Survey:` issues (`Forge::open_issues_titled`), which it is told never to return again.
+and the titles of the newest fifty open `Survey:` issues opened by an account that can write to the repository
+(`Forge::open_issues_titled`, the prefix matched in any letter case), which it is told never to return again.
 It returns at most three findings, worst first, each with the rule broken, the evidence, what it costs and a spec in
 the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an empty
 list, "nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding as an issue titled
 `Survey: <title>` with no label (`Forge::open_issue` with None), its body the spec, then the rule, evidence and cost
-and how to approve it, redacted and with mentions made inert; Jono takes it only once the person adds the work label,
-which is their approval. A finding an open `Survey:` issue has by title (letter case and spacing aside), or one filed
-earlier in the same survey, isn't filed again. Each survey is recorded as `survey.ran` (`{repo, base, findings:
+and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences
+kept) and cut to fit GitHub's limits; Jono takes it only once the person adds the work label,
+which is their approval. A finding a writer's open `Survey:` issue has by title (letter case and spacing aside), or
+one filed earlier in the same survey, isn't filed again; a closed one doesn't count. Each survey is recorded as `survey.ran` (`{repo, base, findings:
 [{rule, title, paths, issue}], model, steps}`, or `failed` with what a survey without an answer spent), and Posti
 sends one `surveyed` notice when it filed or failed to file any. `--json` prints `{repo, base, findings}` with each
 finding's full spec and its `issue`: `{state: "filed" | "already_open", url}` or `{state: "failed", error}`. An idle
