@@ -74,7 +74,7 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
   line-height: var(--cds-label-01-line-height);
   letter-spacing: var(--cds-label-01-letter-spacing);
 }
-#state-workers { font-size: var(--cds-code-01-font-size); }
+#state-workers, #state-up .clock { font-size: var(--cds-code-01-font-size); }
 
 /* Status indicator: the one way a state shows (docs/design/desk.md, Status): its icon in the
    state's support colour, then its word in the text's own colour. */
