@@ -33,7 +33,7 @@ mod detect;
 mod follow_ups;
 mod idle;
 mod item_env;
-mod land;
+pub(crate) mod land;
 pub mod live;
 pub mod plan;
 pub mod pool;
@@ -1194,7 +1194,7 @@ struct Unrecorded {
 /// Whether the repository has CI Paja waits for before landing (`.paja/ci` on the default
 /// branch).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum CiMode {
+pub(crate) enum CiMode {
     /// Wait for the pull request's CI checks to pass (the default).
     Required,
     /// No CI: land on Vasara's checks and the reviewers alone.
@@ -1210,7 +1210,7 @@ const CI_WAIT_MAX: u64 = 1440;
 /// `required` an optional `wait <minutes>` line, how long a pull request's CI may take before
 /// the run stops waiting and asks the person. Returns the mode and the wait in minutes; an
 /// error says what is wrong with the file, for the caller to name the branch it was read from.
-fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
+pub(crate) fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
     let mut mode = None;
     let mut wait = None;
     for line in lines(text) {

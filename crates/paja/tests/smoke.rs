@@ -16456,6 +16456,7 @@ fn init_fixture(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\nprev=; for a in \"$@\"; do [ \"$prev\" = --body-file ] && {{ cat \"$a\"; echo; }} >> {d}/gh.log; prev=$a; done\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"pr create\") echo https://example.com/pull/7 ;;\n\
+             \"pr list\") echo '[]' ;;\n\
              *) ;;\nesac\n"
         ),
     );
@@ -16611,7 +16612,7 @@ fn init_reports_an_open_pull_request_when_creating_one_fails_and_says_how_to_rec
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
              \"pr create\") echo 'HTTP 422' >&2; exit 1 ;;\n\
-             \"pr list\") if [ -f {d}/open-pr ]; then echo '[{{\"url\": \"https://example.com/pull/9\"}}]'; else echo '[]'; fi ;;\n\
+             \"pr list\") if [ -f {d}/open-pr ]; then echo '[{{\"url\": \"https://example.com/pull/9\", \"isCrossRepository\": false, \"baseRefName\": \"main\"}}]'; else echo '[]'; fi ;;\n\
              *) ;;\nesac\n"
         ),
     );
@@ -16647,10 +16648,14 @@ fn unset_fixture() -> (
         &format!(
             "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
              \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\", \"viewerPermission\": \"ADMIN\", \"defaultBranchRef\": {{\"name\": \"main\"}}, \"squashMergeAllowed\": true, \"mergeCommitAllowed\": false, \"rebaseMergeAllowed\": false}}' ;;\n\
-             \"pr list\") if [ -f {d}/open-pr ]; then echo '[{{\"url\": \"https://example.com/pull/9\"}}]'; else echo '[]'; fi ;;\n\
+             \"pr list\") if [ -f {d}/open-pr ]; then echo '[{{\"url\": \"https://example.com/pull/9\", \"isCrossRepository\": false, \"baseRefName\": \"main\"}}]'\n\
+             elif [ -f {d}/fork-pr ]; then echo '[{{\"url\": \"https://example.com/pull/8\", \"isCrossRepository\": true, \"baseRefName\": \"main\"}}]'; else echo '[]'; fi ;;\n\
              \"pr create\") echo https://example.com/pull/7 ;;\n\
              \"pr merge\") git -C {d}/origin.git update-ref refs/heads/main refs/heads/paja/init ;;\n\
-             \"workflow list\") ;;\n\
+             \"workflow list\") if [ -f {d}/workflows ]; then echo 'CI\tactive\t1'; fi ;;\n\
+             \"pr checks\") if [ -f {d}/ci-red ]; then case \"$*\" in *--json*) echo '[{{\"name\": \"test\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; exit 0 ;; esac\n\
+             echo 'test\tfail\t1m\thttps://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
+             \"run view\") echo 'FAILED: no tests' ;;\n\
              \"label list\") echo '[{{\"name\": \"factory\"}}]' ;;\n\
              *) echo '[]' ;;\nesac\n"
         ),
@@ -16730,7 +16735,9 @@ fn a_run_on_a_repository_paja_isnt_set_up_for_sets_it_up_first() {
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
     assert!(
         log.contains("pr create --base main --head paja/init")
-            && log.contains("pr merge https://example.com/pull/7 --squash"),
+            && log.contains(
+                "pr merge https://example.com/pull/7 --squash --delete-branch --match-head-commit"
+            ),
         "{log}"
     );
     assert!(show(&repo, "origin/main", ".paja/checks").contains("go test ./..."));
@@ -16775,6 +16782,128 @@ fn a_run_takes_up_a_setup_pull_request_left_open_and_a_declined_setup_says_what_
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
     assert!(!log.contains("pr create"), "{log}");
     assert!(log.contains("pr merge https://example.com/pull/9"), "{log}");
+}
+
+#[test]
+fn a_pool_sets_the_repository_up_once_before_its_workers_start() {
+    use std::io::Write as _;
+    let (tmp, repo, home, vars) = unset_fixture();
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    // As Desk's Start starts it.
+    let mut run = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .envs(vars.iter().copied())
+        .args([
+            "--json",
+            "run",
+            "--stop-on-stdin",
+            "--every",
+            "1",
+            "--workers",
+            "1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(run.id());
+    let gh_log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+    let start = std::time::Instant::now();
+    // Set up, and the pool looked for work once.
+    while !(gh_log().contains("pr merge") && gh_log().contains("/issues?")) {
+        assert!(start.elapsed().as_secs() < 120, "{}", gh_log());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut stdin = run.stdin.take().unwrap();
+    writeln!(stdin, "stop now").unwrap();
+    stdin.flush().unwrap();
+    std::mem::forget(guard);
+    let output = output_within(run, std::time::Duration::from_secs(120));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("merged https://example.com/pull/7"),
+        "{stderr}"
+    );
+    let log = gh_log();
+    assert_eq!(log.matches("pr create").count(), 1, "{log}");
+    assert_eq!(log.matches("pr merge").count(), 1, "{log}");
+    assert!(show(&repo, "origin/main", ".paja/checks").contains("go test ./..."));
+}
+
+#[test]
+fn a_setup_with_red_ci_or_changes_paja_never_writes_is_not_merged_and_a_forks_branch_is_never_taken(
+) {
+    let (tmp, repo, home, vars) = unset_fixture();
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    let gh_log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+
+    // The repository has CI, and it is red on the setup pull request: nothing is merged.
+    std::fs::write(tmp.path().join("workflows"), "").unwrap();
+    std::fs::write(tmp.path().join("ci-red"), "").unwrap();
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("CI failed")
+            && error.contains("FAILED: no tests")
+            && error.contains("Start"),
+        "{error}"
+    );
+    assert!(
+        gh_log().contains("pr checks https://example.com/pull/7"),
+        "{}",
+        gh_log()
+    );
+    assert!(!gh_log().contains("pr merge"), "{}", gh_log());
+    std::fs::remove_file(tmp.path().join("ci-red")).unwrap();
+
+    // A pull request from a fork's `paja/init` is never taken up: Paja opens its own.
+    std::fs::write(tmp.path().join("fork-pr"), "").unwrap();
+    std::fs::write(tmp.path().join("gh.log"), "").unwrap();
+    // The setup pushed `paja/init` already; someone adds a file Paja's setup never writes.
+    std::fs::write(tmp.path().join("open-pr"), "").unwrap();
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(
+        &repo,
+        &["checkout", "-q", "-b", "theirs", "origin/paja/init"],
+    );
+    std::fs::write(repo.join("src.txt"), "not Paja's\n").unwrap();
+    git(&repo, &["add", "src.txt"]);
+    git(&repo, &["commit", "-q", "-m", "theirs"]);
+    git(&repo, &["push", "-q", "origin", "theirs:paja/init"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("also changes src.txt") && error.contains("by hand"),
+        "{error}"
+    );
+    assert!(!gh_log().contains("pr merge"), "{}", gh_log());
+
+    // With only the fork's pull request open, Paja opens its own and merges that, pinned to
+    // the commit it judged.
+    std::fs::remove_file(tmp.path().join("open-pr")).unwrap();
+    let (ok, report) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(ok, "{report}");
+    let log = gh_log();
+    assert!(
+        log.contains("pr create --base main --head paja/init"),
+        "{log}"
+    );
+    assert!(!log.contains("pull/8"), "{log}");
+    let head = git_out(&repo, &["rev-parse", "refs/remotes/origin/paja/init"]);
+    assert!(
+        log.contains(&format!(
+            "pr merge https://example.com/pull/7 --squash --delete-branch --match-head-commit {head}"
+        )),
+        "{log}"
+    );
 }
 
 #[test]

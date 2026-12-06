@@ -87,8 +87,9 @@ Paja isn't set up for this repository yet: .paja/checks isn't on main; run `paja
 
 The default branch has no `.paja/checks`, so `paja init` never ran there or its pull request was never merged. Press
 **Start** in Paja Desk or run `paja run`: the run opens Paja's setup pull request, merges it once its CI passes and
-goes on (see [setup.md](./setup.md#setting-up-your-own-repository)). If the setup stops on failed CI or a refused merge,
-its error names the pull request; fix what it says and start again, which takes that pull request up where it is.
+goes on (see [setup.md](./setup.md#setting-up-your-own-repository)). If the setup stops (failed CI, no CI report, a
+pull request that changes more than the setup writes, a refused merge), its error names the pull request; fix what it
+says and start again, which takes that pull request up where it is.
 
 ```text
 .paja/checks on main has no commands; add the check commands there

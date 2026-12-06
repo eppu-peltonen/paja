@@ -111,6 +111,54 @@ impl<'a> GhForge<'a> {
         merge_refusal(&v, repo, flag)
     }
 
+    /// `gh pr merge` of `pr` with `method`, deleting its branch, with `extra` arguments; why
+    /// it didn't merge, asked of GitHub when it refused.
+    fn merge_with(
+        &self,
+        repo: &str,
+        pr: &str,
+        method: MergeMethod,
+        extra: &[&str],
+    ) -> Result<(), Unmerged> {
+        let flag = match method {
+            MergeMethod::Squash => SQUASH,
+            MergeMethod::Rebase => REBASE,
+            MergeMethod::Merge => MERGE,
+        };
+        let args = [&["pr", "merge", pr, flag, "--delete-branch"][..], extra].concat();
+        let Err(err) = self.run(&args) else {
+            return Ok(());
+        };
+
+        let text = format!("{err:#}").to_lowercase();
+        // Whether GitHub refused it is asked of GitHub, not read from the error's wording.
+        let why = if let Some(why) = self.merge_refused(repo, flag) {
+            Unmergeable::Refused(why)
+        } else if text.contains("conflict") || text.contains("not mergeable") {
+            Unmergeable::Conflict
+        } else if text.contains("status check") {
+            Unmergeable::ChecksRequired
+        } else {
+            Unmergeable::Failed
+        };
+        let advice = match why {
+            Unmergeable::Refused(_) | Unmergeable::Conflict => None,
+            Unmergeable::ChecksRequired | Unmergeable::Failed => {
+                let gh = program();
+                Some(format!(
+                    "{gh} pr merge {pr} failed; unless gh's message says why (a network error, a \
+                     conflict), check that the token `{gh} auth status` shows may write to \
+                     {repo}, and the default branch's protection rules"
+                ))
+            }
+        };
+        Err(Unmerged {
+            why,
+            error: err,
+            advice,
+        })
+    }
+
     /// The last lines of the first failed job's log that `gh pr checks` linked to in `checks`,
     /// if `gh` can read it.
     fn failed_log(&self, checks: &str) -> Option<String> {
@@ -426,41 +474,17 @@ impl Forge for GhForge<'_> {
     }
 
     fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged> {
-        let flag = match method {
-            MergeMethod::Squash => SQUASH,
-            MergeMethod::Rebase => REBASE,
-            MergeMethod::Merge => MERGE,
-        };
-        let Err(err) = self.run(&["pr", "merge", pr, flag, "--delete-branch"]) else {
-            return Ok(());
-        };
-        let text = format!("{err:#}").to_lowercase();
-        // Whether GitHub refused it is asked of GitHub, not read from the error's wording.
-        let why = if let Some(why) = self.merge_refused(repo, flag) {
-            Unmergeable::Refused(why)
-        } else if text.contains("conflict") || text.contains("not mergeable") {
-            Unmergeable::Conflict
-        } else if text.contains("status check") {
-            Unmergeable::ChecksRequired
-        } else {
-            Unmergeable::Failed
-        };
-        let advice = match why {
-            Unmergeable::Refused(_) | Unmergeable::Conflict => None,
-            Unmergeable::ChecksRequired | Unmergeable::Failed => {
-                let gh = program();
-                Some(format!(
-                    "{gh} pr merge {pr} failed; unless gh's message says why (a network error, a \
-                     conflict), check that the token `{gh} auth status` shows may write to \
-                     {repo}, and the default branch's protection rules"
-                ))
-            }
-        };
-        Err(Unmerged {
-            why,
-            error: err,
-            advice,
-        })
+        self.merge_with(repo, pr, method, &[])
+    }
+
+    fn merge_at(
+        &self,
+        repo: &str,
+        pr: &str,
+        method: MergeMethod,
+        head: &str,
+    ) -> Result<(), Unmerged> {
+        self.merge_with(repo, pr, method, &["--match-head-commit", head])
     }
 
     fn merge_commit(&self, pr: &str) -> Option<String> {

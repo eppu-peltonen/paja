@@ -115,12 +115,15 @@ paja init          # --ci also writes a GitHub Actions workflow when the reposit
 ```
 
 Or just start: `paja run` (and **Start** in Paja Desk) on a repository whose default branch has no `.paja/checks` sets
-it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open), waits
-for its CI when the repository has workflows (at most an hour; workflows that start no check on it within ten minutes
-don't run on pull requests), merges it and goes on to the run. Starting is your go-ahead for the setup, so nobody
-reviews that pull request: on a terminal `paja run` asks first, and a run nobody confirms sets up only where its agents
-may run (a sandbox, or the `unattended-host` setting). When CI fails or the merge is refused, the run stops with what
-failed and leaves the pull request open; fix it and start again. A pool's workers never set up: the pool did.
+it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
+repository's `paja/init`, never a fork's), waits for its CI as a run waits for a change's when the repository or the
+pull request has workflows (at most an hour; no check at all within 30 minutes stops it too), and merges it at the
+commit whose CI passed, then goes on to the run. Starting is your go-ahead for the setup, so nobody reviews that pull
+request: it is merged only while it changes nothing but what the setup writes (`.paja/`, `CLAUDE.md`,
+`.github/workflows/paja.yml`), on a terminal `paja run` asks first, and a run nobody confirms sets up only where its
+agents may run (a sandbox, or the `unattended-host` setting). When CI fails or doesn't report, the pull request holds
+other changes, or the merge is refused, the run stops with what to do, leaves the pull request open and, when nobody
+confirmed it, sends a notice; fix it and start again. A pool's workers never set up: the pool did.
 `paja run --check` says "Paja isn't set up for this repository yet" as a warning, not a failure, and leaves out the
 checks the setup takes care of (the work label, `.paja/checks`, CI).
 

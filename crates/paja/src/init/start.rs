@@ -4,7 +4,6 @@
 //! goes on to the run. Starting the run is the person's go-ahead for the setup.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
@@ -12,8 +11,9 @@ use serde::Serialize;
 use super::pull_request::open_pull_request;
 use super::{git, git_succeeds, Options, BRANCH, CHECKS_FILE};
 use crate::ahjo;
-use crate::forge::{Checks, Forge, GhForge};
+use crate::forge::{Forge, GhForge};
 use crate::home::Home;
+use crate::mestari::land::ci::{wait_for_ci, Ci, CiTimedOut};
 
 /// What setting the repository up did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -26,22 +26,8 @@ pub struct SetUp {
     pub checks: Vec<String>,
 }
 
-/// How long the setup waits for its pull request's CI.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Wait {
-    /// No check at all by then means the repository's workflows don't run on pull requests.
-    pub(super) appear: Duration,
-    /// CI still going by then stops the setup.
-    pub(super) limit: Duration,
-    /// How long to wait before looking again while no check has started.
-    pub(super) again: Duration,
-}
-
-const WAIT: Wait = Wait {
-    appear: Duration::from_secs(10 * 60),
-    limit: Duration::from_secs(60 * 60),
-    again: Duration::from_secs(10),
-};
+/// The most minutes the setup waits for its pull request's CI.
+const CI_MINUTES: u64 = 60;
 
 /// The name of the default branch of the repository at `repo` when Paja isn't set up there: it
 /// has no `.paja/checks`. None when Paja is set up, and when the branch can't be read here (no
@@ -93,7 +79,13 @@ pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result
         );
     }
     crate::mestari::ready::may_set_up(home, confirm)?;
-    set_up(home, repo)?;
+    if let Err(err) = set_up(home, repo) {
+        // Nobody watches a run nobody confirmed (Desk's Start, a loop, a pool): Posti tells.
+        if !confirm {
+            crate::posti::stopped(home, repo);
+        }
+        return Err(err);
+    }
     Ok(())
 }
 
@@ -120,10 +112,25 @@ pub fn set_up(home: &Home, repo: &Path) -> Result<Option<SetUp>> {
          setting it up first"
     ));
     let ok = ahjo::untampered(home, repo)?;
-    let (pull_request, opened, checks) = match open_pull_request(&ok)? {
+    let top = PathBuf::from(git(ok.path(), &["rev-parse", "--show-toplevel"])?);
+    if git_succeeds(
+        &top,
+        &[
+            "cat-file",
+            "-e",
+            &format!("refs/heads/{branch}:{CHECKS_FILE}"),
+        ],
+    ) {
+        bail!(
+            "{CHECKS_FILE} is on your local {branch} in {} but not on origin's; push {branch}, \
+             then start again",
+            top.display()
+        );
+    }
+    let (pull_request, opened, checks) = match open_pull_request(&ok, &branch)? {
         Some(url) => {
             progress(&format!(
-                "init: taking the setup pull request already open, {url}"
+                "init: taking up the setup pull request already open, {url}"
             ));
             (url, false, Vec::new())
         }
@@ -142,9 +149,15 @@ pub fn set_up(home: &Home, repo: &Path) -> Result<Option<SetUp>> {
             (report.pull_request, true, checks)
         }
     };
+    let head = setup_head(&top, &branch, &pull_request)?;
     let forge = GhForge::new(home, &ok);
-    land(&forge, &pull_request, &branch, WAIT, &std::thread::sleep)?;
-    let top = PathBuf::from(git(ok.path(), &["rev-parse", "--show-toplevel"])?);
+    let head_ci = ahjo::show_at(&top, &head, crate::mestari::CI_FILE)?.unwrap_or_default();
+    let ci_none = matches!(
+        crate::mestari::parse_ci(&head_ci),
+        Ok((crate::mestari::CiMode::None, _))
+    );
+    let wait = forge.has_workflow()? || !ci_none;
+    land(&forge, &pull_request, &head, &branch, wait)?;
     git(&top, &["fetch", "-q", "origin", &branch])?;
     progress(&format!(
         "init: merged {pull_request}; Paja is set up, and the run goes on"
@@ -156,45 +169,91 @@ pub fn set_up(home: &Home, repo: &Path) -> Result<Option<SetUp>> {
     }))
 }
 
-/// Wait for the setup pull request `pr`'s CI and merge it into `branch`. A repository with no
-/// workflows has nothing to wait for; one whose workflows start no check on the pull request
-/// within `wait.appear` doesn't run them on pull requests.
+/// The files Paja's setup writes: what a setup pull request may change and still be merged
+/// with no reviewer.
+fn written_by_setup(path: &str) -> bool {
+    path.starts_with(".paja/") || path == super::CLAUDE_FILE || path == super::WORKFLOW_FILE
+}
+
+/// The commit at the head of `paja/init` on `origin`, fetched, once it is known to change only
+/// what Paja's setup writes: a pull request from it that someone changed is theirs to review.
+fn setup_head(top: &Path, branch: &str, pr: &str) -> Result<String> {
+    let tracking = format!("refs/remotes/origin/{BRANCH}");
+    git(
+        top,
+        &[
+            "fetch",
+            "-q",
+            "origin",
+            &format!("+refs/heads/{BRANCH}:{tracking}"),
+        ],
+    )?;
+    let head = git(
+        top,
+        &["rev-parse", "--verify", &format!("{tracking}^{{commit}}")],
+    )?;
+    let changed = git(
+        top,
+        &[
+            "diff",
+            "--name-only",
+            &format!("refs/remotes/origin/{branch}...{head}"),
+        ],
+    )?;
+    let foreign: Vec<&str> = changed
+        .lines()
+        .map(str::trim)
+        .filter(|path| !path.is_empty() && !written_by_setup(path))
+        .collect();
+    if !foreign.is_empty() {
+        bail!(
+            "Paja's setup pull request {pr} also changes {}, which Paja's setup never writes, so \
+             Paja won't merge it unreviewed; review and merge it by hand, or close it and start \
+             again",
+            foreign.join(", ")
+        );
+    }
+    Ok(head)
+}
+
+/// Wait for the setup pull request `pr`'s CI, when `wait` (the repository or the pull request
+/// has workflows), as a run waits for a change's ([`wait_for_ci`]), and merge it into `branch`
+/// while its head is still `head`, the commit judged.
 pub(super) fn land(
     forge: &dyn Forge,
     pr: &str,
+    head: &str,
     branch: &str,
-    wait: Wait,
-    sleep: &dyn Fn(Duration),
+    wait: bool,
 ) -> Result<()> {
     let again = format!(
         "press Start in Paja Desk (or run `paja run`) again, which takes this pull request up \
          where it is, or merge {pr} by hand"
     );
-    if forge.has_workflow()? {
+    if wait {
         crate::mestari::progress(&format!("init: waiting for the CI of {pr}"));
-        let start = Instant::now();
-        let deadline = start + wait.limit;
-        loop {
-            match forge.watch_checks(pr, deadline)? {
-                Checks::Passed => break,
-                Checks::NoneYet if start.elapsed() >= wait.appear => break,
-                Checks::NoneYet if crate::platform::interrupts() > 0 => bail!(
-                    "stopped while waiting for the CI of Paja's setup pull request {pr}; to go on, {again}"
-                ),
-                Checks::NoneYet => sleep(wait.again),
-                Checks::Failed { checks, log } => {
-                    let log = log.map(|log| format!("\n{log}")).unwrap_or_default();
-                    bail!(
-                        "Paja's setup pull request {pr} is open, but its CI failed:\n{checks}{log}\n\
-                         Fix what failed on its branch {BRANCH} (or on {branch}, if it fails \
-                         there too), then {again}"
-                    );
-                }
-                Checks::Running(table) => bail!(
-                    "Paja's setup pull request {pr} is open, but its CI was still going after \
-                     {} minutes:\n{table}\nWait for it to finish, then {again}",
-                    wait.limit.as_secs() / 60
-                ),
+        match wait_for_ci(forge, pr, CI_MINUTES, &|| false) {
+            Ok(Ci::Passed) => {}
+            Ok(Ci::Failed { checks, log }) => {
+                let log = log.map(|log| format!("\n{log}")).unwrap_or_default();
+                bail!(
+                    "Paja's setup pull request {pr} is open, but its CI failed:\n{checks}{log}\n\
+                     Fix what failed on its branch {BRANCH} (or on {branch}, if it fails there \
+                     too), then {again}"
+                );
+            }
+            Ok(Ci::Conflicts(text)) => bail!(
+                "Paja's setup pull request {pr} is open, but its CI didn't run: {text}; then {again}"
+            ),
+            Err(err) if err.is::<CiTimedOut>() => bail!(
+                "Paja's setup pull request {pr} is open, but Paja didn't merge it: no CI check \
+                 started on it, or one was still going, within the wait. Look at its checks on \
+                 GitHub (the workflows must run on pull requests), then {again}"
+            ),
+            Err(err) => {
+                return Err(err.context(format!(
+                    "waiting for the CI of Paja's setup pull request {pr}; to go on, {again}"
+                )))
             }
         }
     }
@@ -205,13 +264,14 @@ pub(super) fn land(
              Settings > General > Pull Requests, allow squash merging, then {again}"
         )
     })?;
-    forge.merge(&name, pr, method).map_err(|unmerged| {
+    forge.merge_at(&name, pr, method, head).map_err(|unmerged| {
         let advice = unmerged
             .advice
             .map(|advice| format!(" ({advice})"))
             .unwrap_or_default();
         unmerged.error.context(format!(
-            "Paja's setup pull request {pr} is open, but it didn't merge{advice}; fix that, then {again}"
+            "Paja's setup pull request {pr} is open, but it didn't merge{advice} (it may have \
+             changed since its CI ran); fix that, then {again}"
         ))
     })
 }
@@ -220,18 +280,13 @@ pub(super) fn land(
 mod tests {
     use super::*;
     use crate::forge::fake::FakeForge;
-    use crate::forge::{MergeMethod, RepoSettings, Unmergeable};
+    use crate::forge::{Checks, MergeMethod, RepoSettings, Unmergeable};
 
-    const NOW: Wait = Wait {
-        appear: Duration::ZERO,
-        limit: Duration::from_secs(60),
-        again: Duration::ZERO,
-    };
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
-    fn forge(workflow: bool, checks: Vec<Checks>) -> (FakeForge, String) {
+    fn forge(checks: Vec<Checks>) -> (FakeForge, String) {
         let forge = FakeForge::default();
         let pr = forge.put_pull(BRANCH, "Sets this repository up for Paja");
-        forge.0.borrow_mut().workflow = workflow;
         forge.0.borrow_mut().checks = checks;
         (forge, pr)
     }
@@ -241,31 +296,23 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_without_workflows_merges_the_setup_at_once() {
-        let (forge, pr) = forge(false, Vec::new());
-        land(&forge, &pr, "main", WAIT, &|_| panic!("no wait")).unwrap();
+    fn with_no_ci_to_wait_for_the_setup_merges_at_once_at_the_commit_judged() {
+        let (forge, pr) = forge(vec![Checks::Failed {
+            checks: "never asked".into(),
+            log: None,
+        }]);
+        land(&forge, &pr, HEAD, "main", false).unwrap();
         assert_eq!(merged(&forge, &pr), Some(MergeMethod::Squash));
         assert_eq!(forge.0.borrow().watched, 0);
+        assert_eq!(forge.0.borrow().merged_at.as_deref(), Some(HEAD));
     }
 
     #[test]
     fn the_setup_merges_once_its_ci_passes() {
-        let (forge, pr) = forge(true, vec![Checks::NoneYet, Checks::Passed]);
-        let waits = std::cell::Cell::new(0);
-        let wait = Wait {
-            appear: Duration::from_secs(600),
-            ..NOW
-        };
-        land(&forge, &pr, "main", wait, &|_| waits.set(waits.get() + 1)).unwrap();
+        let (forge, pr) = forge(vec![Checks::Passed]);
+        land(&forge, &pr, HEAD, "main", true).unwrap();
         assert_eq!(merged(&forge, &pr), Some(MergeMethod::Squash));
-        assert_eq!(waits.get(), 1);
-    }
-
-    #[test]
-    fn workflows_that_start_no_check_on_the_pull_request_dont_hold_the_setup() {
-        let (forge, pr) = forge(true, vec![Checks::NoneYet]);
-        land(&forge, &pr, "main", NOW, &|_| {}).unwrap();
-        assert_eq!(merged(&forge, &pr), Some(MergeMethod::Squash));
+        assert_eq!(forge.0.borrow().merged_at.as_deref(), Some(HEAD));
     }
 
     #[test]
@@ -274,8 +321,8 @@ mod tests {
             checks: "test\tfail\thttps://example.com/run/1".into(),
             log: Some("error: no tests".into()),
         };
-        let (forge, pr) = forge(true, vec![failed]);
-        let err = format!("{:#}", land(&forge, &pr, "main", NOW, &|_| {}).unwrap_err());
+        let (forge, pr) = forge(vec![failed]);
+        let err = format!("{:#}", land(&forge, &pr, HEAD, "main", true).unwrap_err());
         assert_eq!(merged(&forge, &pr), None);
         for part in [
             "CI failed",
@@ -290,18 +337,21 @@ mod tests {
     }
 
     #[test]
-    fn ci_still_going_at_the_limit_stops_the_setup() {
-        let (forge, pr) = forge(true, vec![Checks::Running("test\tpending".into())]);
-        let err = format!("{:#}", land(&forge, &pr, "main", NOW, &|_| {}).unwrap_err());
-        assert!(err.contains("still going after 1 minutes"), "{err}");
+    fn ci_still_going_at_the_limit_stops_the_setup_unmerged() {
+        let (forge, pr) = forge(vec![Checks::Running("test\tpending".into())]);
+        let err = format!("{:#}", land(&forge, &pr, HEAD, "main", true).unwrap_err());
+        assert!(
+            err.contains("Paja didn't merge it") && err.contains("Start"),
+            "{err}"
+        );
         assert_eq!(merged(&forge, &pr), None);
     }
 
     #[test]
     fn a_refused_merge_or_no_merge_method_says_how_to_go_on() {
-        let (forge, pr) = forge(false, Vec::new());
+        let (forge, pr) = forge(Vec::new());
         forge.0.borrow_mut().unmergeable = Some(Unmergeable::Conflict);
-        let err = format!("{:#}", land(&forge, &pr, "main", NOW, &|_| {}).unwrap_err());
+        let err = format!("{:#}", land(&forge, &pr, HEAD, "main", false).unwrap_err());
         assert!(
             err.contains("didn't merge") && err.contains("Start"),
             "{err}"
@@ -313,8 +363,28 @@ mod tests {
             merge_commit: false,
             rebase: false,
         });
-        let err = format!("{:#}", land(&forge, &pr, "main", NOW, &|_| {}).unwrap_err());
+        let err = format!("{:#}", land(&forge, &pr, HEAD, "main", false).unwrap_err());
         assert!(err.contains("allows no merge method"), "{err}");
         assert_eq!(merged(&forge, &pr), None);
+    }
+
+    #[test]
+    fn only_what_the_setup_writes_may_be_merged_unreviewed() {
+        for path in [
+            ".paja/checks",
+            ".paja/commands",
+            "CLAUDE.md",
+            ".github/workflows/paja.yml",
+        ] {
+            assert!(written_by_setup(path), "{path}");
+        }
+        for path in [
+            "src/main.rs",
+            ".github/workflows/ci.yml",
+            "build.rs",
+            "paja/checks",
+        ] {
+            assert!(!written_by_setup(path), "{path}");
+        }
     }
 }
