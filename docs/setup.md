@@ -535,13 +535,17 @@ example `paja settings set weekly-limit 90`) and `paja settings reset <key>` put
 Each release also has Desk's installers, listed in the same `SHA256SUMS`. Each one carries the matching `paja`, so
 installing Desk is enough to use the CLI and the Claude Code plugin too:
 
-- **Windows:** `paja-desk_<version>_x64-setup.exe` installs for your user only and puts its folder, which holds
-  `paja.exe`, on your `PATH` (uninstalling takes it off again). Open a new terminal to use `paja`. The installer isn't
-  signed yet, so SmartScreen may stop it: choose **More info**, then **Run anyway**. Desk uses WebView2, which
-  Windows 10 and 11 already have.
-- **Linux:** `paja-desk_<version>_amd64.deb` installs `paja-desk` and `paja` in `/usr/bin`
-  (`sudo apt install ./paja-desk_<version>_amd64.deb`). The `.AppImage` runs without installing
-  (`chmod +x` it first), but its `paja` stays inside it, so install `paja` from its archive as well.
+- **Windows:** `paja_<version>_x64-setup.exe` installs the app as **Paja** (its Start menu entry and its name under
+  Installed apps), for your user only, in `%LOCALAPPDATA%\Paja`, and puts that folder, which holds `paja.exe`, on your
+  `PATH` (uninstalling takes it off again). Installing over 0.6.0 or earlier, which was called Paja Desk, first
+  asks, then closes and uninstalls that one and takes its folder off `PATH`, keeping Desk's data; if that uninstall
+  fails, the installer stops and asks you to uninstall Paja Desk under Installed apps first. Open a new terminal to use
+  `paja`. The installer isn't signed yet, so SmartScreen may stop it: choose **More info**, then **Run anyway**. Desk uses
+  WebView2, which Windows 10 and 11 already have.
+- **Linux:** `paja_<version>_amd64.deb` installs `paja-desk` and `paja` in `/usr/bin` and the app as **Paja** in
+  your desktop's menu (`sudo apt install ./paja_<version>_amd64.deb`); it replaces the `paja-desk` package of 0.6.0
+  and earlier. The `.AppImage` runs without installing (`chmod +x` it first), but its `paja` stays inside it, so
+  install `paja` from its archive as well.
 
 ### Run Desk from source
 

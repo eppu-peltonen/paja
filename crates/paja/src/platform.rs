@@ -80,8 +80,8 @@ fn windowed_exe(paja: Option<&PathBuf>) -> std::io::Result<PathBuf> {
     paja.cloned().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            "Paja Desk found no paja program next to it or on PATH; reinstall Paja Desk, which \
-             includes it, or install paja and restart Desk",
+            "the Paja app found no paja program next to it or on PATH; reinstall the Paja app, \
+             whose installer includes it, or install paja and restart the app",
         )
     })
 }
@@ -1194,7 +1194,7 @@ mod tests {
         assert_eq!(windowed_exe(Some(&paja)).unwrap(), paja);
         let err = windowed_exe(None).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
-        assert!(err.to_string().contains("reinstall Paja Desk"), "{err}");
+        assert!(err.to_string().contains("reinstall the Paja app"), "{err}");
     }
 
     /// Whether process `pid` has ended (or is only a zombie left for its parent to reap).
