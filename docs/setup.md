@@ -123,7 +123,9 @@ request: it is merged only while it changes nothing but what the setup writes (`
 `.github/workflows/paja.yml`), on a terminal `paja run` asks first, and a run nobody confirms sets up only where its
 agents may run (a sandbox, or the `unattended-host` setting) and not while a usage window is used up. Only the commit
 this checkout's setup pushed is merged, and never one whose `.paja/checks` has no command (when Paja knows no check for
-the repository, fill them in on `paja/init` and push it). When CI fails or doesn't report, the pull request holds other
+the repository, fill them in on `paja/init` and push it). Before it waits, it writes the checks it sets and the programs
+it lets agents run on stderr. It opens the pull request into the repository's default branch only: when this
+checkout's `origin/HEAD` names another branch, it stops and says to run `git remote set-head origin --auto`. When CI fails or doesn't report, the pull request holds other
 changes, or the merge is refused, the run stops with what to do (a Start that kept running stops too), leaves the pull
 request open and, when nobody confirmed it, sends a notice; fix it and start again. A pool's workers never set up: the
 pool did.
@@ -173,8 +175,8 @@ and none of the agent's toolchains or services are kept.
 It also creates the work and follow-up labels (`.paja/labels`, `factory` and `factory-follow-up` when missing) if the
 repository lacks them. It works in a temporary worktree, so your checkout is untouched, and it pushes only `paja/init`,
 never the default branch. Read the pull request, change what is wrong, and merge it: Paja starts working once it is
-merged, on issues with the work label. A `paja/init` branch on `origin` with no open pull request, left over from an
-earlier setup whose pull request was closed, is replaced without `--force`.
+merged, on issues with the work label. A `paja/init` branch on `origin` with no open pull request, whether its pull
+request was closed or never opened, is replaced without `--force`: keep work you want on another branch.
 
 If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
 default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for

@@ -160,6 +160,16 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
             url
         }
         None => {
+            // `paja init` opens its pull request into the branch origin/HEAD names, which can
+            // lag behind a renamed default branch on GitHub: the setup is judged against `branch`.
+            let (base, _) = super::default_branch(&top)?;
+            if base != branch {
+                bail!(
+                    "this checkout's origin/HEAD names {base}, but the repository's default                      branch is {branch}, so Paja's setup would open its pull request into the                      wrong branch; run `git remote set-head origin --auto` in {}, then start                      again",
+                    top.display()
+                );
+            }
+            stopped_before(&top)?;
             let report = super::run(home, repo, Options::default())?;
             progress(&format!(
                 "init: opened the setup pull request {}",
@@ -168,6 +178,7 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
             report.pull_request
         }
     };
+    stopped_before(&top)?;
     let head = setup_head(&top, branch, &pull_request)?;
     // A gate with no command would pass every change: the person fills it in first.
     let checks = ahjo::show_at(&top, &head, CHECKS_FILE)?.unwrap_or_default();
@@ -180,6 +191,13 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
              or merge {pull_request} by hand"
         );
     }
+    // Nobody reviews this pull request, so the person sees what it lets agents run.
+    let commands = ahjo::show_at(&top, &head, super::COMMANDS_FILE)?.unwrap_or_default();
+    progress(&format!(
+        "init: {pull_request} sets the checks to {} and lets agents run {}",
+        crate::mestari::lines(&checks).join("; "),
+        or_none(&crate::mestari::lines(&commands).join(", "))
+    ));
     let forge = GhForge::new(home, &ok);
     let head_ci = ahjo::show_at(&top, &head, crate::mestari::CI_FILE)?.unwrap_or_default();
     let ci_none = matches!(
@@ -192,6 +210,28 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
     progress(&format!(
         "init: merged {pull_request}; Paja is set up, and the run goes on"
     ));
+    Ok(())
+}
+
+/// `text`, or "nothing more" when it is empty.
+fn or_none(text: &str) -> &str {
+    if text.is_empty() {
+        "nothing more"
+    } else {
+        text
+    }
+}
+
+/// Stop the setup when the person has asked the run to stop (a first `stop now` lets the step
+/// under way finish), before it writes anything to GitHub at `top`.
+fn stopped_before(top: &Path) -> Result<()> {
+    if crate::platform::interrupts() > 0 {
+        bail!(
+            "stopped before Paja's setup went on; press Start in Paja Desk (or run `paja run`) \
+             in {} again to set the repository up",
+            top.display()
+        );
+    }
     Ok(())
 }
 

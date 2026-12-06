@@ -16921,6 +16921,80 @@ fn a_setup_with_no_check_commands_is_not_merged() {
 }
 
 #[test]
+fn a_setup_waits_out_a_used_up_usage_window_and_never_opens_into_a_branch_origin_head_misnames() {
+    let (tmp, repo, home, vars) = unset_fixture();
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    let gh_log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+
+    // A usage window Paja holds runs for: the setup's agent doesn't start either.
+    let log = home.join("events.jsonl");
+    let text = std::fs::read_to_string(&log).unwrap();
+    let seq = text.lines().count() as u64 + 1;
+    let hold = json!({"v": 1, "seq": seq, "ts_ms": epoch_secs_in(0) * 1000, "kind": "run.round",
+        "data": {"repo": "acme/app", "number": 5, "round": 1, "verdict": "usage_limit",
+        "detail": "held", "steps": [], "resets_at": epoch_secs_in(3600) * 1000,
+        "window_hold": true, "window_rejected": true,
+        "window_why": "the weekly usage window is 97% used"}});
+    std::fs::write(&log, format!("{text}{hold}\n")).unwrap();
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("until a usage window resets") && error.contains("97% used"),
+        "{error}"
+    );
+    assert!(!gh_log().contains("pr create"), "{}", gh_log());
+    std::fs::write(&log, text).unwrap();
+
+    // origin/HEAD names another branch than GitHub's default: `paja init` would open its pull
+    // request into that one, so the setup stops first and says how to fix origin/HEAD.
+    git(&repo, &["push", "-q", "origin", "main:develop"]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/develop",
+        ],
+    );
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("origin/HEAD names develop") && error.contains("git remote set-head"),
+        "{error}"
+    );
+    assert!(!gh_log().contains("pr create"), "{}", gh_log());
+
+    // Fixed, the setup goes on and shows what the pull request nobody reviews lets agents run.
+    git(
+        &repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let output = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .envs(vars.iter().copied())
+        .args(["--json", "run", "--once", "--yes"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("sets the checks to go vet ./...; go test ./...")
+            && stderr.contains("lets agents run go"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn a_setup_with_red_ci_or_changes_paja_never_writes_is_not_merged_and_a_forks_branch_is_never_taken(
 ) {
     let (tmp, repo, home, vars) = unset_fixture();
