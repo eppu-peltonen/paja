@@ -425,6 +425,8 @@ async function refresh() {
     return;
   }
   const names = [...new Set([...repos.map((r) => r.repo), ...items.map((i) => i.repo)])].filter(Boolean).sort();
+  // A repository that went, or a filter on all of them with one left, shows something else.
+  if (!names.includes(ui.repo) || (ui.all && names.length < 2)) forgetSelection();
   if (!names.includes(ui.repo)) ui.repo = names[0] ?? null;
   if (names.length < 2) ui.all = false;
   let status = null;
