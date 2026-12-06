@@ -76,8 +76,8 @@ pub fn not_set_up(home: &Home, repo: &Path) -> Result<Option<String>> {
 /// up for it ([`set_up`]). Not for a pool's worker, whose pool did it, nor a run after a tamper
 /// stop, which records the person's check before running git there again (`skip`). On a
 /// terminal (`confirm`) the person is asked first, since the setup runs the init agent and
-/// merges a pull request; a run nobody confirms
-/// sets up only where its agents may run ([`crate::mestari::ready::may_set_up`]).
+/// merges a pull request; a run nobody confirms sets up only where its agents may run
+/// ([`crate::mestari::ready::may_set_up`]).
 pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result<()> {
     if skip {
         return Ok(());
