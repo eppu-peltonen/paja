@@ -320,7 +320,7 @@ works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's 
 checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as issues), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
-generated skeleton's agent may run) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
+generated skeleton's agent may run), `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor

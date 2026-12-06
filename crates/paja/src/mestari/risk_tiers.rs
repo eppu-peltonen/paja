@@ -72,6 +72,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/progress.rs",
         "mestari/ready.rs",
         "mestari/ready/claude.rs",
+        "mestari/ready/label.rs",
         // Reads the forge's branch and tag rules for `paja run --check`; warns, changes nothing.
         "mestari/ready/protection.rs",
         "mestari/ready/protection/tags.rs",

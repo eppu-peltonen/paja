@@ -82,7 +82,8 @@ the real repository, to the smoke tests.
   `record.rs` (`paja work record`: an item's run record, read from the log), `board.rs` (`paja pool board`: each item as
   a card in the column of its state, with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is
   ready for a run) are normal risk. Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent
-  may run) is high risk too.
+  may run) and `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) are high risk
+  too.
 - `crates/paja/src/structure.rs` and `structure/`: Vasara's structure check (`paja structure`), high risk. The rules
   in `.paja/structure` judged as a ratchet: a file over budget fails when it is new, was within the budget on the
   default branch or grew; a `forbid` rule fails when the lines its regex matches rise in number over the tree. What

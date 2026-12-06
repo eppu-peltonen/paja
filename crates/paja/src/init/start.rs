@@ -122,8 +122,8 @@ pub(super) fn land(
     sleep: &dyn Fn(Duration),
 ) -> Result<()> {
     let again = format!(
-        "then press Start in Paja Desk (or run `paja run`) again, which takes this pull request \
-         up where it is; or merge {pr} by hand"
+        "press Start in Paja Desk (or run `paja run`) again, which takes this pull request up \
+         where it is, or merge {pr} by hand"
     );
     if forge.has_workflow()? {
         crate::mestari::progress(&format!("init: waiting for the CI of {pr}"));
@@ -133,18 +133,21 @@ pub(super) fn land(
             match forge.watch_checks(pr, deadline)? {
                 Checks::Passed => break,
                 Checks::NoneYet if start.elapsed() >= wait.appear => break,
+                Checks::NoneYet if crate::platform::interrupts() > 0 => bail!(
+                    "stopped while waiting for the CI of Paja's setup pull request {pr}; to go on, {again}"
+                ),
                 Checks::NoneYet => sleep(wait.again),
                 Checks::Failed { checks, log } => {
                     let log = log.map(|log| format!("\n{log}")).unwrap_or_default();
                     bail!(
                         "Paja's setup pull request {pr} is open, but its CI failed:\n{checks}{log}\n\
                          Fix what failed on its branch {BRANCH} (or on {branch}, if it fails \
-                         there too), {again}"
+                         there too), then {again}"
                     );
                 }
                 Checks::Running(table) => bail!(
                     "Paja's setup pull request {pr} is open, but its CI was still going after \
-                     {} minutes:\n{table}\nWait for it to finish, {again}",
+                     {} minutes:\n{table}\nWait for it to finish, then {again}",
                     wait.limit.as_secs() / 60
                 ),
             }
@@ -154,7 +157,7 @@ pub(super) fn land(
     let method = forge.settings()?.merge_method().ok_or_else(|| {
         anyhow!(
             "Paja's setup pull request {pr} is open, but {name} allows no merge method: under \
-             Settings > General > Pull Requests, allow squash merging, {again}"
+             Settings > General > Pull Requests, allow squash merging, then {again}"
         )
     })?;
     forge.merge(&name, pr, method).map_err(|unmerged| {
@@ -163,7 +166,7 @@ pub(super) fn land(
             .map(|advice| format!(" ({advice})"))
             .unwrap_or_default();
         unmerged.error.context(format!(
-            "Paja's setup pull request {pr} is open, but it didn't merge{advice}; fix that, {again}"
+            "Paja's setup pull request {pr} is open, but it didn't merge{advice}; fix that, then {again}"
         ))
     })
 }
