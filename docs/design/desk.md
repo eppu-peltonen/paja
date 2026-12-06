@@ -242,7 +242,8 @@ Each component is built from the tokens as written here. Its colours are the rol
 - **Station** (`tile station`). A tile: the part's name as its label, the count of what it holds as its value, a
   note (what the count is, what the part does), then its items, each an item tag and a line; Posti's shows the
   needs-you status indicator while it holds an item. The stations sit in one row, `spacing-01` apart, with `→`
-  between them in `text-helper`.
+  between them in `text-helper`. The row scrolls only sideways; a station whose items outgrow the region scrolls
+  inside its own tile, never past its surface.
 - **Kaava region** (`#kaava-region`). A region at the bottom of the factory view, titled Kaava with the commit every
   agent works from beside it (`region-count`, mono). Its body is a `layer-01` surface, `spacing-04` by `spacing-05`
   inside: one line in `text-primary` on why Kaava is there, then its groups side by side (`spacing-07` apart, each at
