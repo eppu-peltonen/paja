@@ -13,7 +13,7 @@ use super::{git, git_succeeds, Options, BRANCH, CHECKS_FILE};
 use crate::ahjo;
 use crate::forge::{Forge, GhForge};
 use crate::home::Home;
-use crate::mestari::land::ci::{wait_for_ci, Ci, CiTimedOut};
+use crate::mestari::{wait_for_ci, Ci, CiTimedOut};
 
 /// What setting the repository up did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -44,8 +44,20 @@ pub fn not_set_up(home: &Home, repo: &Path) -> Result<Option<String>> {
     let lacks = || {
         let (commit, rev) = ahjo::default_branch(&ok).ok().flatten()?;
         let file = ahjo::show_at(ok.path(), &commit, CHECKS_FILE).ok()?;
-        file.is_none()
-            .then(|| rev.strip_prefix("origin/").unwrap_or(&rev).to_string())
+        if file.is_some() {
+            return None;
+        }
+        // `origin/HEAD` stands for the branch it points at, which GitHub is asked by name.
+        let rev = if rev == "origin/HEAD" {
+            git(
+                ok.path(),
+                &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+            )
+            .ok()?
+        } else {
+            rev
+        };
+        Some(rev.strip_prefix("origin/").unwrap_or(&rev).to_string())
     };
     if lacks().is_none() {
         return Ok(None);
@@ -68,6 +80,19 @@ pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result
     if skip {
         return Ok(());
     }
+    let done = set_up_if_needed(home, repo, confirm);
+    // Nobody watches a run nobody confirmed (Desk's Start, a loop, a pool): Posti tells, unless
+    // the person stopped it or the run was refused at its start, which they see already.
+    if let Err(err) = &done {
+        if !confirm && !crate::mestari::is_mistake(err) && !stopped(err) {
+            crate::posti::stopped(home, repo);
+        }
+    }
+    done
+}
+
+/// [`before_run`]'s work: ask, check the run may start agents, and set up.
+fn set_up_if_needed(home: &Home, repo: &Path, confirm: bool) -> Result<()> {
     let Some(branch) = not_set_up(home, repo)? else {
         return Ok(());
     };
@@ -79,14 +104,18 @@ pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result
         );
     }
     crate::mestari::ready::may_set_up(home, confirm)?;
-    if let Err(err) = set_up(home, repo) {
-        // Nobody watches a run nobody confirmed (Desk's Start, a loop, a pool): Posti tells.
-        if !confirm {
-            crate::posti::stopped(home, repo);
-        }
-        return Err(err);
-    }
+    set_up(home, repo)?;
     Ok(())
+}
+
+/// Whether `err` is the person's stop (Ctrl-C, or Desk's Stop), not a failure.
+fn stopped(err: &anyhow::Error) -> bool {
+    crate::platform::interrupts() > 0
+        || err.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::Interrupted)
+        })
 }
 
 /// Ask on stderr whether to set up the repository, whose default branch is `branch`, as a run
@@ -127,7 +156,7 @@ pub fn set_up(home: &Home, repo: &Path) -> Result<Option<SetUp>> {
             top.display()
         );
     }
-    let (pull_request, opened, checks) = match open_pull_request(&ok, &branch)? {
+    let (pull_request, opened, checks) = match open_pull_request(home, &ok, Some(&branch))? {
         Some(url) => {
             progress(&format!(
                 "init: taking up the setup pull request already open, {url}"
@@ -175,8 +204,9 @@ fn written_by_setup(path: &str) -> bool {
     path.starts_with(".paja/") || path == super::CLAUDE_FILE || path == super::WORKFLOW_FILE
 }
 
-/// The commit at the head of `paja/init` on `origin`, fetched, once it is known to change only
-/// what Paja's setup writes: a pull request from it that someone changed is theirs to review.
+/// The commit at the head of `paja/init` on `origin`, fetched, once it is known to be the one
+/// this checkout's setup pushed (its local `paja/init`) and to change only what the setup
+/// writes: a pull request from it that someone else pushed to is theirs to review.
 fn setup_head(top: &Path, branch: &str, pr: &str) -> Result<String> {
     let tracking = format!("refs/remotes/origin/{BRANCH}");
     git(
@@ -192,24 +222,45 @@ fn setup_head(top: &Path, branch: &str, pr: &str) -> Result<String> {
         top,
         &["rev-parse", "--verify", &format!("{tracking}^{{commit}}")],
     )?;
+    let review = "so Paja won't merge it unreviewed; review and merge it by hand, or close it \
+                  and start again";
+    let pushed = git(
+        top,
+        &[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("refs/heads/{BRANCH}"),
+        ],
+    );
+    if pushed.as_deref().ok() != Some(head.as_str()) {
+        bail!(
+            "Paja's setup pull request {pr} is at {head}, which this checkout's setup didn't \
+             push (it has {}), {review}",
+            pushed.as_deref().unwrap_or("no local paja/init")
+        );
+    }
+    // Every path a rename touches, both its ends: a rename would otherwise show only where the
+    // file went.
     let changed = git(
         top,
         &[
             "diff",
             "--name-only",
+            "--no-renames",
+            "-z",
             &format!("refs/remotes/origin/{branch}...{head}"),
         ],
     )?;
     let foreign: Vec<&str> = changed
-        .lines()
+        .split('\0')
         .map(str::trim)
         .filter(|path| !path.is_empty() && !written_by_setup(path))
         .collect();
     if !foreign.is_empty() {
         bail!(
-            "Paja's setup pull request {pr} also changes {}, which Paja's setup never writes, so \
-             Paja won't merge it unreviewed; review and merge it by hand, or close it and start \
-             again",
+            "Paja's setup pull request {pr} also changes {}, which Paja's setup never writes, \
+             {review}",
             foreign.join(", ")
         );
     }
@@ -230,7 +281,14 @@ pub(super) fn land(
         "press Start in Paja Desk (or run `paja run`) again, which takes this pull request up \
          where it is, or merge {pr} by hand"
     );
+    let stop = || -> Result<()> {
+        if crate::platform::interrupts() > 0 {
+            bail!("stopped before merging Paja's setup pull request {pr}; to go on, {again}");
+        }
+        Ok(())
+    };
     if wait {
+        stop()?;
         crate::mestari::progress(&format!("init: waiting for the CI of {pr}"));
         match wait_for_ci(forge, pr, CI_MINUTES, &|| false) {
             Ok(Ci::Passed) => {}
@@ -257,6 +315,7 @@ pub(super) fn land(
             }
         }
     }
+    stop()?;
     let name = forge.repo_name()?;
     let method = forge.settings()?.merge_method().ok_or_else(|| {
         anyhow!(

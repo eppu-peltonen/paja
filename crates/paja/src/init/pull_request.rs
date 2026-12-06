@@ -70,40 +70,14 @@ fn review_section(d: &Detected) -> String {
     text
 }
 
-/// The URL of the open pull request from this repository's `paja/init` into `branch`, if there
-/// is one. A fork's branch of the same name never counts: Paja didn't push it. An error when
-/// GitHub can't say.
-pub(super) fn open_pull_request(ok: &ahjo::Untampered, branch: &str) -> Result<Option<String>> {
-    let out = crate::forge::gh(
-        ok,
-        &[
-            "pr",
-            "list",
-            "--head",
-            BRANCH,
-            "--base",
-            branch,
-            "--state",
-            "open",
-            "--json",
-            "url,isCrossRepository,baseRefName",
-        ],
-    )?;
-    let list: Vec<serde_json::Value> = serde_json::from_str(out.trim()).with_context(|| {
-        format!(
-            "reading the pull requests from {BRANCH} (`gh pr list` answered {:?}); check `gh \
-             auth status`",
-            out.trim()
-        )
-    })?;
-    Ok(list
-        .iter()
-        .find(|pr| {
-            pr["isCrossRepository"] == serde_json::Value::Bool(false)
-                && pr["baseRefName"].as_str() == Some(branch)
-        })
-        .and_then(|pr| pr["url"].as_str())
-        .map(str::to_string))
+/// The URL of the open pull request from this repository's `paja/init` into `base` (any
+/// branch when None), if there is one; a fork's branch of that name never counts.
+pub(super) fn open_pull_request(
+    home: &Home,
+    ok: &ahjo::Untampered,
+    base: Option<&str>,
+) -> Result<Option<String>> {
+    crate::forge::GhForge::new(home, ok).open_pull_request_from(BRANCH, base)
 }
 
 #[expect(clippy::too_many_lines, reason = "split: files, labels, push, PR")]
@@ -191,7 +165,7 @@ pub(super) fn prepare_and_open(
     // A `paja/init` with no open pull request is left over from an earlier setup whose pull
     // request was closed or never opened: replaced like `--force` does, so nobody has to.
     let lease;
-    if options.force || open_pull_request(ok, branch)?.is_none() {
+    if options.force || open_pull_request(home, ok, None)?.is_none() {
         let refname = format!("refs/heads/{BRANCH}");
         let remote = git(work, &["ls-remote", "--heads", "origin", &refname])?;
         if let Some(sha) = remote.split_whitespace().next() {
@@ -242,7 +216,7 @@ pub(super) fn prepare_and_open(
         Ok(out) => out,
         Err(err) => {
             // The branch is already pushed: an open pull request from it is the one to report.
-            match open_pull_request(ok, branch).ok().flatten() {
+            match open_pull_request(home, ok, Some(branch)).ok().flatten() {
                 Some(url) => url,
                 None => {
                     return Err(err.context(format!(

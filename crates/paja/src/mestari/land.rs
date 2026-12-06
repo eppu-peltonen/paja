@@ -659,7 +659,7 @@ fn stopped(err: &anyhow::Error) -> bool {
     })
 }
 
-pub(crate) mod ci;
+pub(super) mod ci;
 #[cfg(test)]
 mod on_the_fake;
 

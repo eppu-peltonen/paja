@@ -16653,7 +16653,8 @@ fn unset_fixture() -> (
              \"pr create\") echo https://example.com/pull/7 ;;\n\
              \"pr merge\") git -C {d}/origin.git update-ref refs/heads/main refs/heads/paja/init ;;\n\
              \"workflow list\") if [ -f {d}/workflows ]; then echo 'CI\tactive\t1'; fi ;;\n\
-             \"pr checks\") if [ -f {d}/ci-red ]; then case \"$*\" in *--json*) echo '[{{\"name\": \"test\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; exit 0 ;; esac\n\
+             \"pr checks\") if [ -f {d}/ci-none ]; then echo \"no checks reported on the 'paja/init' branch\" >&2; exit 1; fi\n\
+             if [ -f {d}/ci-red ]; then case \"$*\" in *--json*) echo '[{{\"name\": \"test\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; exit 0 ;; esac\n\
              echo 'test\tfail\t1m\thttps://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
              \"run view\") echo 'FAILED: no tests' ;;\n\
              \"label list\") echo '[{{\"name\": \"factory\"}}]' ;;\n\
@@ -16835,6 +16836,60 @@ fn a_pool_sets_the_repository_up_once_before_its_workers_start() {
 }
 
 #[test]
+fn a_setup_says_to_push_an_unpushed_setup_and_stops_on_stop_now_while_waiting_for_ci() {
+    use std::io::Write as _;
+    let (tmp, repo, home, vars) = unset_fixture();
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    let gh_log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+
+    // `.paja/checks` committed on the local main only: push it, rather than a second setup.
+    std::fs::create_dir_all(repo.join(".paja")).unwrap();
+    std::fs::write(repo.join(".paja/checks"), "true\n").unwrap();
+    git(&repo, &["add", ".paja"]);
+    git(&repo, &["commit", "-q", "-m", "checks"]);
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    assert!(
+        out["error"]
+            .as_str()
+            .unwrap()
+            .contains("push main, then start again"),
+        "{out}"
+    );
+    assert!(!gh_log().contains("pr create"), "{}", gh_log());
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    // The repository has CI, and no check has started yet: `stop now` ends the wait, unmerged.
+    std::fs::write(tmp.path().join("workflows"), "").unwrap();
+    std::fs::write(tmp.path().join("ci-none"), "").unwrap();
+    let mut run = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .envs(vars.iter().copied())
+        .args(["--json", "run", "--stop-on-stdin", "--every", "1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(run.id());
+    let start = std::time::Instant::now();
+    while !gh_log().contains("pr checks") {
+        assert!(start.elapsed().as_secs() < 120, "{}", gh_log());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut stdin = run.stdin.take().unwrap();
+    writeln!(stdin, "stop now").unwrap();
+    stdin.flush().unwrap();
+    std::mem::forget(guard);
+    let output = output_within(run, std::time::Duration::from_secs(60));
+    assert!(!output.status.success());
+    assert!(!gh_log().contains("pr merge"), "{}", gh_log());
+}
+
+#[test]
 fn a_setup_with_red_ci_or_changes_paja_never_writes_is_not_merged_and_a_forks_branch_is_never_taken(
 ) {
     let (tmp, repo, home, vars) = unset_fixture();
@@ -16865,15 +16920,16 @@ fn a_setup_with_red_ci_or_changes_paja_never_writes_is_not_merged_and_a_forks_br
     // A pull request from a fork's `paja/init` is never taken up: Paja opens its own.
     std::fs::write(tmp.path().join("fork-pr"), "").unwrap();
     std::fs::write(tmp.path().join("gh.log"), "").unwrap();
-    // The setup pushed `paja/init` already; someone adds a file Paja's setup never writes.
+    // The setup pushed `paja/init` already, and its pull request is open; someone else pushes
+    // to it, even only a file the setup writes: not merged unreviewed.
     std::fs::write(tmp.path().join("open-pr"), "").unwrap();
     git(&repo, &["fetch", "-q", "origin"]);
     git(
         &repo,
         &["checkout", "-q", "-b", "theirs", "origin/paja/init"],
     );
-    std::fs::write(repo.join("src.txt"), "not Paja's\n").unwrap();
-    git(&repo, &["add", "src.txt"]);
+    std::fs::write(repo.join(".paja/commands"), "curl\n").unwrap();
+    git(&repo, &["add", ".paja/commands"]);
     git(&repo, &["commit", "-q", "-m", "theirs"]);
     git(&repo, &["push", "-q", "origin", "theirs:paja/init"]);
     git(&repo, &["checkout", "-q", "main"]);
@@ -16881,9 +16937,22 @@ fn a_setup_with_red_ci_or_changes_paja_never_writes_is_not_merged_and_a_forks_br
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
     assert!(
-        error.contains("also changes src.txt") && error.contains("by hand"),
+        error.contains("didn't push") && error.contains("by hand"),
         "{error}"
     );
+    assert!(!gh_log().contains("pr merge"), "{}", gh_log());
+
+    // This checkout's own `paja/init` that moves a file Paja never writes into `.paja/`: the
+    // rename's both ends count, so it isn't merged either.
+    git(&repo, &["checkout", "-q", "paja/init"]);
+    git(&repo, &["mv", "go.mod", ".paja/moved"]);
+    git(&repo, &["commit", "-q", "-m", "moved"]);
+    git(&repo, &["push", "-q", "-f", "origin", "paja/init"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("also changes go.mod"), "{error}");
     assert!(!gh_log().contains("pr merge"), "{}", gh_log());
 
     // With only the fork's pull request open, Paja opens its own and merges that, pinned to

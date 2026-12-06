@@ -176,9 +176,19 @@ fn lines(text: &str) -> Vec<String> {
 /// Whether a run that sets its repository up first (`paja run` on a repository without
 /// `.paja/checks`) may start the init agent: where the sandbox in use puts it, by the rule every
 /// run follows (`may_run_here`). `confirmed` is whether the person answers for it.
+/// A used-up usage window stops it too, as it stops a run before its first agent.
 pub fn may_set_up(home: &Home, confirmed: bool) -> Result<()> {
     let backend = crate::sandbox::choose()?;
-    super::may_run_here(home, confirmed, backend.why)
+    super::may_run_here(home, confirmed, backend.why)?;
+    let events = home.events().read_all()?;
+    if let Some((resets_at, why)) = super::usage_pause_why(&events, crate::events::now_ms()) {
+        anyhow::bail!(
+            "Paja doesn't set this repository up until a usage window resets ({why}); start \
+             again at {} (`paja pool check-usage` checks the window now)",
+            super::progress::format_utc(resets_at)
+        );
+    }
+    Ok(())
 }
 
 /// Run every check for the repository at `repo`.

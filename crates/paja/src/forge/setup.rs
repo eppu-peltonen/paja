@@ -21,7 +21,44 @@ pub struct FoundRepository {
     pub is_empty: bool,
 }
 
+/// An open pull request from a branch, as `gh pr list` describes it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListedPull {
+    url: String,
+    /// From another repository's branch of the same name: a fork's.
+    is_cross_repository: bool,
+    base_ref_name: String,
+}
+
 impl GhForge<'_> {
+    /// The URL of an open pull request from this repository's branch `head` (never a fork's of
+    /// the same name), into `base` when given, else into any branch; an error when GitHub can't
+    /// say.
+    pub fn open_pull_request_from(&self, head: &str, base: Option<&str>) -> Result<Option<String>> {
+        let out = self.gh(&[
+            "pr",
+            "list",
+            "--head",
+            head,
+            "--state",
+            "open",
+            "--json",
+            "url,isCrossRepository,baseRefName",
+        ])?;
+        let listed: Vec<ListedPull> = serde_json::from_str(out.trim()).with_context(|| {
+            format!(
+                "reading the open pull requests from {head} (`gh pr list` answered {:?}); check \
+                 `gh auth status`",
+                out.trim()
+            )
+        })?;
+        Ok(listed
+            .into_iter()
+            .find(|pr| !pr.is_cross_repository && base.is_none_or(|b| pr.base_ref_name == b))
+            .map(|pr| pr.url))
+    }
+
     /// The repository `target` (`owner/name` or its URL) names; an error says to create it
     /// first.
     pub fn find_repository(&self, target: &str) -> Result<FoundRepository> {
