@@ -128,8 +128,8 @@ it lets agents run on stderr. It opens the pull request into the repository's de
 checkout's `origin/HEAD` names another branch, it stops and says to run `git remote set-head origin --auto`. Stopping
 the run while the init agent works stops the setup before it pushes anything. When CI fails or doesn't report, the pull
 request holds other changes, or the merge is refused, the run stops with what to do (a Start that kept running stops
-too), leaves the pull request open and, when nobody confirmed it, sends a notice; fix it and start again. A pool's workers never set up: the
-pool did.
+too), leaves the pull request open and, when nobody confirmed it, sends a notice; fix it and start again. A pool's
+workers never set up: the pool did.
 `paja run --check` says "Paja isn't set up for this repository yet" as a warning, not a failure, and leaves out the
 checks the setup takes care of (the work label, `.paja/checks`, CI).
 
