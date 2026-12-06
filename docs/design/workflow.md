@@ -62,18 +62,19 @@ one read-only session on the `survey` role reads the whole default branch agains
 refactors worth doing. Paja gives it its own design rules and any the project's `CLAUDE.md` adds, the structure report
 (every finding `.paja/structure` already has there, and the twenty longest source files), churn (the files the last
 fifty landings changed most) and the titles of the open survey issues to leave alone, and it returns at most three
-findings, worst first: the rule broken, the evidence, what it costs, and a spec in the drafted-spec format, a first
-piece small enough for one pull request with behaviour unchanged. "Nothing worth doing" is a good answer, and a refactor
-nobody's next change needs is not worth a spec. Each finding is filed as a GitHub issue titled `Survey: <title>`, the
-spec with the rule, evidence and cost under it, and no label, so it reads as a survey finding among the issues but Jono
-doesn't take it: the person adds the work label to the ones they want built, which approves them like any filed spec,
-and closes the rest. A finding an open `Survey:` issue already has (the same title, letter case and spacing aside) is
-not filed again; only issues opened by an account that can write to the repository count, and the agent is shown the
-newest fifty of their titles. A closed survey issue doesn't count, so a finding the person closed may be filed again if
-a later survey finds it again. The open issues are read through GitHub's search, whose index can lag a minute behind an
-issue just filed, so two surveys run one right after the other may file the same finding twice. A finding GitHub won't
-take stays in the output with its error. Posti sends one notice when a survey filed issues or failed to file any. One
-survey runs per repository at a time.
+findings, worst first: why it is worth doing (in plain words for the person: the problem or risk found, with the files
+that show it and what it can cause, then what fixing it gains), the rule broken, the evidence, what it costs, and a spec
+in the drafted-spec format, a first piece small enough for one pull request with behaviour unchanged. "Nothing worth
+doing" is a good answer, and a refactor nobody's next change needs is not worth a spec. Each finding is filed as a
+GitHub issue titled `Survey: <title>`, the why first, then the spec with the rule, evidence and cost under it, and no
+label, so it reads as a survey finding among the issues but Jono doesn't take it: the person adds the work label to the
+ones they want built, which approves them like any filed spec, and closes the rest. A finding an open `Survey:` issue
+already has (the same title, letter case and spacing aside) is not filed again; only issues opened by an account that
+can write to the repository count, and the agent is shown the newest fifty of their titles. A closed survey issue
+doesn't count, so a finding the person closed may be filed again if a later survey finds it again. The open issues are
+read through GitHub's search, whose index can lag a minute behind an issue just filed, so two surveys run one right
+after the other may file the same finding twice. A finding GitHub won't take stays in the output with its error. Posti
+sends one notice when a survey filed issues or failed to file any. One survey runs per repository at a time.
 
 Structure decays between the changes anyone looks at, so a Paja kept running surveys without being asked. A `paja run
 --every` pass, or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below) surveys the

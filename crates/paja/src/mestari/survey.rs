@@ -50,6 +50,9 @@ pub struct SurveyFinding {
     pub rule: String,
     /// The spec's title.
     pub title: String,
+    /// Why it is worth doing, in plain words for the person, who reads it first: the problem or
+    /// risk found, with the files that show it, and what fixing it gains them.
+    pub why: String,
     /// The files the evidence is in.
     pub paths: Vec<String>,
     /// What in those files breaks the rule.
@@ -173,14 +176,20 @@ fn survey_holding(home: &Home, repo: &Path, name: String) -> Result<Survey> {
     })
 }
 
-/// The agent's findings, at most [`MAX_FINDINGS`], those without a title or a spec left out.
+/// The agent's findings, at most [`MAX_FINDINGS`], those without a title, a why or a spec left
+/// out: a finding that can't say why it is worth doing isn't.
 fn findings(surveyed: Surveyed) -> Vec<SurveyFinding> {
     surveyed
         .findings
         .into_iter()
-        .filter(|f| !f.title.trim().is_empty() && !f.spec.trim().is_empty())
+        .filter(|f| {
+            [&f.title, &f.why, &f.spec]
+                .iter()
+                .all(|t| !t.trim().is_empty())
+        })
         .map(|f| SurveyFinding {
             title: f.title.split_whitespace().collect::<Vec<_>>().join(" "),
+            why: f.why.trim().to_string(),
             spec: f.spec.trim().to_string(),
             ..f
         })
@@ -260,12 +269,19 @@ fn prompt(given: &Given) -> String {
          Return at most {MAX_FINDINGS} findings, worst first. Each has:\n\
          - `rule`: the design rule the code breaks, as the rules above name it.\n\
          - `title`: the spec's title, imperative, under 70 characters.\n\
+         - `why`: why it is worth doing, which the person reads first, before what to do, and \
+         decides by. Write it in plain words for someone who knows what the project is for but \
+         not its code: first the problem or risk found, with the files that show it and what \
+         it can cause (a bug a change is likely to bring in, a failure, a slow or risky kind of \
+         change, grounded in the churn where it can be), then what fixing it gains the people \
+         who use or work on the project. Two short paragraphs, with no design-rule names or \
+         numbers and no restating of the spec.\n\
          - `paths`: the repository-relative files the evidence is in.\n\
          - `evidence`: what in those files breaks the rule: the functions, types or lines, and \
          their sizes.\n\
          - `cost`: which kinds of change it makes hard, grounded in the churn where it can be.\n\
-         - `spec`: the spec's Markdown body, in the format of a drafted spec: `## Goal`, `## \
-         What to do`, `## Design` (which module owns the change, what its interface gains or \
+         - `spec`: the spec's Markdown body, in the format of a drafted spec: `## Goal` (the \
+         outcome, not the steps), `## What to do`, `## Design` (which module owns the change, what its interface gains or \
          loses, what stays hidden), `## Out of scope`, `## Done when` (a checklist a test or a \
          reviewer can check), `## Assumptions` only when it can be read more than one way, and \
          last a line `Touches: <paths>` naming every repository-relative file the change will \
@@ -304,12 +320,13 @@ fn schema() -> Value {
                     "properties": {
                         "rule": text,
                         "title": text,
+                        "why": text,
                         "paths": {"type": "array", "items": text},
                         "evidence": text,
                         "cost": text,
                         "spec": text
                     },
-                    "required": ["rule", "title", "paths", "evidence", "cost", "spec"]
+                    "required": ["rule", "title", "why", "paths", "evidence", "cost", "spec"]
                 }
             }
         },
@@ -414,6 +431,10 @@ mod tests {
             "both long and often changed",
             "never return these again, however worded:\n- Name the stages",
             "Return at most 3 findings, worst first.",
+            "- `why`: why it is worth doing, which the person reads first, before what to do",
+            "first the problem or risk found, with the files that show it and what it can cause",
+            "then what fixing it gains the people who use or work on the project",
+            "`## Goal` (the outcome, not the steps)",
             "Nothing worth doing is a good answer: return an empty list",
             "A refactor nobody's next change needs is not worth a spec",
             "a line `Touches: <paths>`",
@@ -434,14 +455,17 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_is_capped_at_three_and_needs_a_title_and_a_spec() {
+    fn the_answer_is_capped_at_three_and_needs_a_title_a_why_and_a_spec() {
         let finding = |title: &str, spec: &str| {
-            json!({"rule": "6", "title": title, "paths": ["a.rs"], "evidence": "e",
-                   "cost": "c", "spec": spec})
+            json!({"rule": "6", "title": title, "why": " It breaks.\n", "paths": ["a.rs"],
+                   "evidence": "e", "cost": "c", "spec": spec})
         };
+        let mut no_why = finding("No why", "body");
+        no_why["why"] = json!("  ");
         let out = json!({"structured_output": {"findings": [
             finding("Split\n run", " ## Goal\n\nG.\n\nTouches: a.rs \n"),
             finding(" ", "body"),
+            no_why,
             finding("B", "b"),
             finding("C", "c"),
             finding("D", "d"),
@@ -450,6 +474,11 @@ mod tests {
         let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
         assert_eq!(titles, ["Split run", "B", "C"]);
         assert_eq!(found[0].spec, "## Goal\n\nG.\n\nTouches: a.rs");
+        assert_eq!(found[0].why, "It breaks.");
+        assert_eq!(
+            schema()["properties"]["findings"]["items"]["required"][2],
+            "why"
+        );
         assert_eq!(schema()["properties"]["findings"]["maxItems"], MAX_FINDINGS);
         let none = findings_of(&json!({"structured_output": {"findings": []}})).unwrap();
         assert!(none.is_empty());

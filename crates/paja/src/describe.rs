@@ -137,9 +137,10 @@ pub fn survey(survey: &Survey) -> String {
             Filing::Failed { error } => format!("not filed: {error}"),
         };
         text.push_str(&format!(
-            "\n{}. {}\n   issue: {issue}\n   rule: {}\n   paths: {}\n   evidence: {}\n   cost: {}\n\n{}\n",
+            "\n{}. {}\n   issue: {issue}\n\n{}\n\n   rule: {}\n   paths: {}\n   evidence: {}\n   cost: {}\n\n{}\n",
             i + 1,
             f.title,
+            f.why,
             f.rule,
             f.paths.join(", "),
             f.evidence,
