@@ -7,7 +7,7 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## 0.6.0
 
-- **Paja Desk has a new look and layout.** Desk now follows one design system, with IBM Plex type and a dark grey
+- **Paja Desk has a new look and layout.** Desk now follows one design system, with its own typeface and a dark grey
   theme bundled in the app. The window is a header (the product name, the repository switcher, the pool state and the
   run button), a left navigation (Board, Factory, Runs, Events, Repositories and Settings, where Repositories and
   Settings are now pages, not dialogs), the page, and a side panel you can fold. Board and Factory open with figure
@@ -19,8 +19,9 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 - **Start a new project from Paja Desk.** Repositories has a New project button: describe the project, pick a
   recommended stack (or type your own) and Desk makes a local git project with Paja set up, showing each stage as it
-  goes. It then adds and selects it, and its result has **Connect to GitHub** for a repository you created. `paja init
-  --new` prints a progress line for each stage too.
+  goes. Its result has **Connect to GitHub**: give it an empty repository you created and Desk connects the project,
+  adds and selects it, and lets you file a first issue (typed, pasted or read from a `.md` file). `paja init --new`
+  prints a progress line for each stage too.
 
 - **Paja's design rules stay inside Paja.** `paja init` no longer writes the ten design rules or a list of rules
   for agents into your project's `CLAUDE.md`: Paja gives them to its builder, reviewers, spec writer and surveyor in
