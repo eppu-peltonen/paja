@@ -4,13 +4,22 @@
 
 use anyhow::Result;
 
-use super::{stopped, Landing, Pushed};
+use super::{Landing, Pushed};
 use crate::forge::{Checks, Forge};
 use crate::mestari::CI_FILE;
 
+/// Whether `err` is a step that `stop now` (or a second Ctrl-C) ended.
+pub(crate) fn stopped(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::Interrupted)
+    })
+}
+
 /// How the wait for a pull request's CI ended, short of a question for the person.
 #[derive(Debug)]
-pub(super) enum Ci {
+pub(crate) enum Ci {
     /// Every check passed.
     Passed,
     /// A check failed: the failed checks and the end of the failed job's log.
@@ -24,7 +33,7 @@ pub(super) enum Ci {
 /// the question for the person, once the run has waited for CI again as often as Mestari's rules
 /// allow. Never the builder's to fix, whatever else happened during the wait.
 #[derive(Debug)]
-pub(super) struct CiTimedOut(String);
+pub(crate) struct CiTimedOut(String);
 
 impl std::fmt::Display for CiTimedOut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -56,7 +65,7 @@ const MOVED_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 ///
 /// How the wait ended, as a [`Ci`], or the question for the person as an error. Checks that end
 /// otherwise (cancelled) are an error and escalate.
-pub(super) fn wait_for_ci(
+pub(crate) fn wait_for_ci(
     forge: &dyn Forge,
     pr: &str,
     minutes: u64,

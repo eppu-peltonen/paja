@@ -79,18 +79,24 @@ instead of trying again. Two ways out:
 A single `paja run` on a terminal still asks "Go ahead?" and starts when you answer yes. `paja run --check` says which
 it will be.
 
-### `.paja/checks` is missing on the default branch
+### Paja isn't set up for this repository yet
 
 ```text
-.paja/checks is missing on main; add the check commands there
+Paja isn't set up for this repository yet: .paja/checks isn't on main; run `paja run` (or press Start in Paja Desk), which sets it up first, or `paja init`
 ```
+
+The default branch has no `.paja/checks`, so `paja init` never ran there or its pull request was never merged. Press
+**Start** in Paja Desk or run `paja run`: the run opens Paja's setup pull request, merges it once its CI passes and
+goes on (see [setup.md](./setup.md#setting-up-your-own-repository)). If the setup stops (failed CI, no CI report, a
+pull request that changes more than the setup writes, a refused merge), its error names the pull request; fix what it
+says and start again, which takes that pull request up where it is.
 
 ```text
 .paja/checks on main has no commands; add the check commands there
 ```
 
-Vasara's checks are read from the default branch, never from the branch under review. Commit a `.paja/checks` file there
-with one command per line (the commands Paja must run before a change may land), and merge it.
+Vasara's checks are read from the default branch, never from the branch under review. Put one command per line in
+`.paja/checks` there (the commands Paja must run before a change may land), and merge it.
 
 ### The repository has no CI
 
@@ -173,7 +179,8 @@ doing: the event log (`$PAJA_HOME/events.jsonl`) carries over, and a newer Paja 
 1. Stop any running `paja run`. Press Ctrl+C.
 2. Remove the worktrees Paja made (see below) while the binary is still installed.
 3. Remove the binary: `cargo uninstall paja` if you installed from source, or delete the downloaded file.
-4. Remove Paja Desk by uninstalling the app the way your system uninstalls apps.
+4. Remove Paja Desk by uninstalling the app, called **Paja** (Paja Desk up to 0.6.0), the way your system uninstalls
+   apps.
 5. Remove the plugin: `claude plugin uninstall paja`.
 6. Delete `$PAJA_HOME` (`.paja` in your user profile unless you set it). It holds the event log, the hook's copy of the
    binary and the environments under `envs/`. **Deleting it loses the history**: what was queued, landed or escalated,

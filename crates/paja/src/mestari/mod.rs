@@ -64,6 +64,7 @@ pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 pub use idle::{idle_work, IdleFailed, IdleWork};
+pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};
 use sync::synced;
@@ -710,7 +711,7 @@ impl std::error::Error for HostRefused {}
 
 /// Whether a run may start where `why` puts its agents and checks: [`crate::sandbox::may_start`]
 /// with the home's `unattended-host` setting. `confirmed` is whether the person answers for it.
-fn may_run_here(home: &Home, confirmed: bool, why: crate::sandbox::Why) -> Result<()> {
+pub(crate) fn may_run_here(home: &Home, confirmed: bool, why: crate::sandbox::Why) -> Result<()> {
     let setting = crate::settings::Settings::read(home)?.unattended_host();
     crate::sandbox::may_start(confirmed, why, setting).map_err(|why| HostRefused(why).into())
 }
@@ -843,7 +844,7 @@ fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, backend: Ba
 
 /// Ask on stderr and read a yes or no from stdin. `PAJA_TEST_ANSWER` stands in for the person
 /// in tests (the smoke harness has no terminal).
-fn confirmed() -> Result<bool> {
+pub(crate) fn confirmed() -> Result<bool> {
     // Like `progress`, never a panic on a closed stderr.
     {
         use std::io::Write as _;
@@ -1194,7 +1195,7 @@ struct Unrecorded {
 /// Whether the repository has CI Paja waits for before landing (`.paja/ci` on the default
 /// branch).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum CiMode {
+pub(crate) enum CiMode {
     /// Wait for the pull request's CI checks to pass (the default).
     Required,
     /// No CI: land on Vasara's checks and the reviewers alone.
@@ -1210,7 +1211,7 @@ const CI_WAIT_MAX: u64 = 1440;
 /// `required` an optional `wait <minutes>` line, how long a pull request's CI may take before
 /// the run stops waiting and asks the person. Returns the mode and the wait in minutes; an
 /// error says what is wrong with the file, for the caller to name the branch it was read from.
-fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
+pub(crate) fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
     let mut mode = None;
     let mut wait = None;
     for line in lines(text) {
@@ -1311,9 +1312,8 @@ fn read_config(
     target: RepoSettings,
 ) -> Result<Config> {
     let branch = target.branch.as_str();
-    let checks = read_from_base(repo, base, CHECKS_FILE)?.with_context(|| {
-        format!("{CHECKS_FILE} is missing on {branch}; add the check commands there")
-    })?;
+    let checks =
+        read_from_base(repo, base, CHECKS_FILE)?.with_context(|| detect::not_set_up(branch))?;
     let checks: Vec<String> = lines(&checks);
     if checks.is_empty() {
         // An empty gate would pass everything; that is never what the branch meant.
@@ -3122,7 +3122,7 @@ fn untouched_at(vcs: &dyn Vcs, commit: &str) -> Result<bool> {
 }
 
 /// Non-empty lines that are not `#` comments.
-fn lines(text: &str) -> Vec<String> {
+pub(crate) fn lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))

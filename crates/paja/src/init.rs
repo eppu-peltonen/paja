@@ -31,6 +31,7 @@ mod pull_request;
 mod recommend;
 mod scaffold;
 mod shape;
+mod start;
 mod table;
 use claude::{new_claude_file, CLAUDE_FILE};
 pub use connect::{run_connect, ConnectReport};
@@ -43,6 +44,7 @@ pub use recommend::{
 };
 pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
+pub use start::before_run;
 use table::{detect_stacks, Stack};
 
 // The branch the pull request comes from (Mestari's init agent works on it too).
@@ -407,7 +409,17 @@ fn find_stacks(
         let d = detected(&stacks);
         return Ok((stacks, d));
     }
-    let (accepted, why) = match ask_agent(home, top, work, base, branch) {
+    let asked = ask_agent(home, top, work, base, branch);
+    // A run asked to stop (a first `stop now` lets the agent finish, a second ends it) writes
+    // nothing to GitHub after the agent: `paja init` on its own counts no stop.
+    if crate::platform::interrupts() > 0 {
+        bail!(
+            "stopped after the init agent, before Paja's setup wrote anything to GitHub; press \
+             Start in Paja Desk (or run `paja run`) in {} again to set the repository up",
+            top.display()
+        );
+    }
+    let (accepted, why) = match asked {
         Ok(accepted) if !accepted.stacks.is_empty() => (accepted, None),
         Ok(accepted) => (
             accepted,

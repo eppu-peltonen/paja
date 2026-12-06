@@ -15,6 +15,7 @@ use crate::{ahjo, home::Home, jono};
 
 mod claude;
 mod fetch;
+mod label;
 mod protection;
 mod sandbox;
 mod vasara;
@@ -71,7 +72,6 @@ type Name = (Part, &'static str);
 const HOME_FOLDER: Name = (Part::Paja, "home folder");
 const GH: Name = (Part::Jono, "gh");
 const GH_SIGN_IN: Name = (Part::Jono, "gh sign-in");
-const WORK_LABEL: Name = (Part::Jono, "work label");
 const GIT: Name = (Part::Ahjo, "git");
 const SH: Name = (Part::Ahjo, "sh");
 const REPOSITORY: Name = (Part::Ahjo, "repository");
@@ -89,7 +89,6 @@ const GH_ACCESS: Name = (Part::Mestari, "gh access");
 const MODELS: Name = (Part::Mestari, "models");
 /// How much of each agent session is published (`.paja/open`).
 const OPEN: Name = (Part::Mestari, "open");
-const CI: Name = (Part::Vasara, "ci");
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Check {
@@ -106,6 +105,9 @@ pub struct Report {
     pub checks: Vec<Check>,
     /// No check failed (warnings don't count).
     pub ok: bool,
+    /// Paja is set up for the repository: its default branch has `.paja/checks`. When not, a
+    /// run sets it up first.
+    pub set_up: bool,
     /// Where the errors and their fixes are explained.
     pub help: &'static str,
 }
@@ -184,9 +186,12 @@ pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     // Grouped by part; within a part, in the order they ran (`gh` before its sign-in).
     checks.sort_by_key(|c| c.part);
     let ok = checks.iter().all(|c| c.status != Status::Failed);
+    let (part, name) = vasara::SETUP;
+    let set_up = !checks.iter().any(|c| c.part == part && c.name == name);
     Ok(Report {
         checks,
         ok,
+        set_up,
         help: TROUBLESHOOTING_URL,
     })
 }
@@ -622,45 +627,22 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             "run `git remote set-head origin -a`",
         ));
     }
-    // The work label.
-    let labels = match show(proof.path(), &commit, jono::LABELS_FILE) {
-        Ok(text) => jono::Labels::parse(&text.unwrap_or_default()).map_err(|e| format!("{e:#}")),
-        Err(err) => Err(err),
-    };
-    match labels {
-        Err(err) => checks.push(failed(
-            WORK_LABEL,
-            err,
-            format!("fix {} on the default branch", jono::LABELS_FILE),
-        )),
-        Ok(labels) => {
-            let label = labels.work;
-            let found =
-                gh_in_repo(&["label", "list", "--json", "name", "--limit", "1000"]).map(|out| {
-                    serde_json::from_str::<Value>(&out).ok().is_some_and(|v| {
-                        v.as_array().is_some_and(|all| {
-                            all.iter()
-                                .any(|l| l["name"].as_str() == Some(label.as_str()))
-                        })
-                    })
-                });
-            match found {
-                Ok(true) => checks.push(ok(WORK_LABEL, format!("`{label}` exists"))),
-                Ok(false) => checks.push(failed(
-                    WORK_LABEL,
-                    format!("the repository has no `{label}` label"),
-                    format!("run `{gh} label create {label}`"),
-                )),
-                Err(err) => checks.push(failed(
-                    WORK_LABEL,
-                    err,
-                    "check `gh auth status` and that `origin` is a GitHub repository you can reach",
-                )),
-            }
+    // A repository Paja isn't set up for: a run sets it up first, which makes the work label,
+    // the check commands and the CI setting, so those aren't checked yet.
+    let set_up = match vasara::set_up(proof.path(), &commit, &rev) {
+        Some(not_yet) => {
+            checks.push(not_yet);
+            false
         }
+        None => true,
+    };
+    if set_up {
+        checks.push(label::work_label(proof.path(), &commit, &gh, &gh_in_repo));
     }
     checks.extend(sandbox::unreadable(proof.path(), &commit, &rev));
-    checks.extend(vasara::files(proof.path(), &commit, &rev));
+    if set_up {
+        checks.extend(vasara::files(proof.path(), &commit, &rev));
+    }
     // `origin/HEAD` stands for whatever branch it points at; GitHub is asked by that name.
     let named = if rev == "origin/HEAD" {
         git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
@@ -764,41 +746,9 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
             "check that the repository is intact (`git status`)",
         )),
     }
-    // CI.
-    let ci_file = crate::mestari::CI_FILE;
-    let mode = show(proof.path(), &commit, ci_file)
-        .map(|t| crate::mestari::parse_ci(&t.unwrap_or_default()));
-    let required = || match gh_in_repo(&["workflow", "list"]) {
-        Ok(list) if !list.is_empty() => ok(CI, "a GitHub Actions workflow is set up"),
-        Ok(_) => failed(
-            CI,
-            "the repository has no GitHub Actions workflow, so Paja would wait for CI that \
-             never comes",
-            format!(
-                "add a workflow that runs the checks on pull requests, or put `none` in \
-                 {ci_file} on the default branch"
-            ),
-        ),
-        Err(err) => failed(
-            CI,
-            err,
-            "check `gh auth status` and that `origin` is a GitHub repository you can reach",
-        ),
-    };
-    checks.push(match mode {
-        Err(err) => failed(
-            CI,
-            format!("reading {ci_file} on {rev}: {err}"),
-            "check that the repository is intact (`git status`)",
-        ),
-        Ok(Ok((crate::mestari::CiMode::None, _))) => ok(CI, format!("{ci_file} says none")),
-        Ok(Ok((crate::mestari::CiMode::Required, _))) => required(),
-        Ok(Err(why)) => failed(
-            CI,
-            format!("{ci_file} on {rev} {why}"),
-            format!("fix {ci_file} on the default branch"),
-        ),
-    });
+    if set_up {
+        checks.push(vasara::ci(proof.path(), &commit, &rev, &gh_in_repo));
+    }
 }
 
 #[cfg(test)]

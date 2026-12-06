@@ -34,8 +34,8 @@ the checks, the review rounds and what they found.
 
 You need Git, the GitHub CLI (`gh`) and Claude Code, signed in. Then:
 
-1. Install Paja Desk from the [latest release](https://github.com/eppu-peltonen/paja/releases/latest)
-   (`paja-desk_<version>_x64-setup.exe` on Windows, the `.deb` on Linux). It also puts the `paja` command on your
+1. Install the Paja app (Paja Desk) from the [latest release](https://github.com/eppu-peltonen/paja/releases/latest)
+   (`paja_<version>_x64-setup.exe` on Windows, the `.deb` on Linux). It also puts the `paja` command on your
    `PATH`.
 2. In your repository's checkout, run `paja init`. It detects the stack and opens one pull request with Paja's files;
    merge it.

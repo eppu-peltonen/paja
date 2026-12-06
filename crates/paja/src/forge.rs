@@ -80,6 +80,15 @@ pub trait Forge {
     /// Merge pull request `pr` with `method` and delete its branch. `repo` (`owner/name`)
     /// names the repository in what the person is told when the forge refuses.
     fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged>;
+    /// [`Forge::merge`], only while pull request `pr`'s head is still the commit `head`, so a
+    /// push after the caller judged it is never merged with it.
+    fn merge_at(
+        &self,
+        repo: &str,
+        pr: &str,
+        method: MergeMethod,
+        head: &str,
+    ) -> Result<(), Unmerged>;
     /// The commit merged pull request `pr` landed as, when the forge says.
     fn merge_commit(&self, pr: &str) -> Option<String>;
 

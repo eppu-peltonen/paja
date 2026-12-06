@@ -16,7 +16,7 @@ winget install Git.Git GitHub.cli
 irm https://claude.ai/install.ps1 | iex
 ```
 
-Then run Desk's installer, `paja-desk_<version>_x64-setup.exe` from the
+Then run Desk's installer, `paja_<version>_x64-setup.exe` from the
 [latest release](https://github.com/eppu-peltonen/paja/releases/latest), and open a new PowerShell window. Windows
 may stop the unsigned installer: choose **More info**, then **Run anyway**.
 
@@ -24,7 +24,7 @@ may stop the unsigned installer: choose **More info**, then **Run anyway**.
 `/usr/bin`:
 
 ```sh
-sudo apt install ./paja-desk_<version>_amd64.deb
+sudo apt install ./paja_<version>_amd64.deb
 ```
 
 To install only the `paja` binary (no Desk), or to build from source, see [`setup.md`](./setup.md). Check with:

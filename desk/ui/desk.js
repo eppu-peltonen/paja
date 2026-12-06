@@ -624,9 +624,10 @@ byId("start").addEventListener("click", async () => {
     showError("The pool has 0 workers: add a worker with Add a worker (or the + key), then Start.");
     return;
   }
+  const repo = ui.repo;
   const result = await V.busy(byId("start"), "Starting…", () =>
-    invoke("run_start", { repo: ui.repo, every: true, workers: workers }).catch((err) => ({ error: String(err) })));
-  if (result !== undefined) settle(result);
+    invoke("run_start", { repo, every: true, workers: workers }).catch((err) => ({ error: String(err) })));
+  if (result !== undefined) settle(result, repo);
 });
 
 for (const [id, now] of [["stop", false], ["stop-now", true]]) {
@@ -637,9 +638,12 @@ for (const [id, now] of [["stop", false], ["stop-now", true]]) {
 }
 
 // An action's reply: its error in the error notification, else the error goes; then read again.
-function settle(result) {
+// A run started on `repo` that sets the repository up first says so in a toast.
+function settle(result, repo) {
   if (result && result.error) showError(`error: ${result.error}`);
   else actionError = null;
+  const setting = V.settingUpNotice(repo, result);
+  if (setting) toast("info", setting.title, setting.text);
   paintNotifications();
   refresh().catch(showError);
 }
@@ -1744,6 +1748,8 @@ function repoRow(repo) {
       if (result && result.error) repoNotes.set(repo.repo, `error: ${result.error}`);
       else if (result && result.checks) repoNotes.set(repo.repo, checkText(result));
       else repoNotes.delete(repo.repo);
+      const setting = V.settingUpNotice(repo.repo, result);
+      if (setting) toast("info", setting.title, setting.text);
       refresh().catch(showError);
     });
     buttons.push(button);
@@ -2081,7 +2087,7 @@ async function showAbout() {
   const pajaText = about.paja ? `paja ${about.paja} (${about.paja_path})` : "no paja found next to this app or on PATH";
   byId("about").textContent = `Paja ${about.desk} · ${pajaText}`;
   if (!about.paja) {
-    versionsText = "Paja found no paja program. Install paja (or the Paja Desk installer, which includes it) so runs and the plugin work.";
+    versionsText = "Paja found no paja program. Install paja, or reinstall the Paja app, whose installer includes it, so runs and the plugin work.";
   } else if (!about.matches) {
     versionsText = `This app is ${about.desk} but paja is ${about.paja}. Install the same release of both.`;
   }

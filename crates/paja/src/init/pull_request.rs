@@ -70,17 +70,14 @@ fn review_section(d: &Detected) -> String {
     text
 }
 
-/// The URL of an open pull request from `paja/init`, if there is one.
-fn open_pull_request(ok: &ahjo::Untampered) -> Option<String> {
-    let out = crate::forge::gh(
-        ok,
-        &[
-            "pr", "list", "--head", BRANCH, "--state", "open", "--json", "url",
-        ],
-    )
-    .ok()?;
-    let list: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
-    list.get(0)?.get("url")?.as_str().map(str::to_string)
+/// The URL of the open pull request from this repository's `paja/init` into `base` (any
+/// branch when None), if there is one; a fork's branch of that name never counts.
+pub(super) fn open_pull_request(
+    home: &Home,
+    ok: &ahjo::Untampered,
+    base: Option<&str>,
+) -> Result<Option<String>> {
+    crate::forge::GhForge::new(home, ok).open_pull_request_from(BRANCH, base)
 }
 
 #[expect(clippy::too_many_lines, reason = "split: files, labels, push, PR")]
@@ -165,8 +162,10 @@ pub(super) fn prepare_and_open(
     let mut push = vec!["push", "-q", "-u", "origin", BRANCH];
     // A bare lease compares against the local remote-tracking ref, which a fresh clone may lack; name
     // the value the remote has right now instead (no lease when the branch is not there).
+    // A `paja/init` with no open pull request is left over from an earlier setup whose pull
+    // request was closed or never opened: replaced like `--force` does, so nobody has to.
     let lease;
-    if options.force {
+    if options.force || open_pull_request(home, ok, None)?.is_none() {
         let refname = format!("refs/heads/{BRANCH}");
         let remote = git(work, &["ls-remote", "--heads", "origin", &refname])?;
         if let Some(sha) = remote.split_whitespace().next() {
@@ -176,8 +175,8 @@ pub(super) fn prepare_and_open(
     }
     git(work, &push).map_err(|err| {
         err.context(format!(
-            "pushing {BRANCH} (never {branch}); check the `origin` remote, or run `paja init --force` if an \
-             earlier {BRANCH} is on it (if its pull request was never opened, open one by hand)"
+            "pushing {BRANCH} (never {branch}); check the `origin` remote, or run `paja init --force` if \
+             {BRANCH} has an open pull request whose branch moved on"
         ))
     })?;
     let shapes: Vec<&shape::Shape> = stacks
@@ -217,7 +216,7 @@ pub(super) fn prepare_and_open(
         Ok(out) => out,
         Err(err) => {
             // The branch is already pushed: an open pull request from it is the one to report.
-            match open_pull_request(ok) {
+            match open_pull_request(home, ok, Some(branch)).ok().flatten() {
                 Some(url) => url,
                 None => {
                     return Err(err.context(format!(

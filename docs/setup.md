@@ -114,6 +114,25 @@ In a checkout of an existing repository, with `gh` signed in and the default bra
 paja init          # --ci also writes a GitHub Actions workflow when the repository has none
 ```
 
+Or just start: `paja run` (and **Start** in Paja Desk) on a repository whose default branch has no `.paja/checks` sets
+it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
+repository's `paja/init`, never a fork's), waits for its CI as a run waits for a change's when the repository or the
+pull request has workflows (at most an hour; no check at all within 30 minutes stops it too), and merges it at the
+commit whose CI passed, then goes on to the run. Starting is your go-ahead for the setup, so nobody reviews that pull
+request: it is merged only while it changes nothing but what the setup writes (`.paja/`, `CLAUDE.md`,
+`.github/workflows/paja.yml`), on a terminal `paja run` asks first, and a run nobody confirms sets up only where its
+agents may run (a sandbox, or the `unattended-host` setting) and not while a usage window is used up. Only the commit
+this checkout's setup pushed is merged, and never one whose `.paja/checks` has no command (when Paja knows no check for
+the repository, fill them in on `paja/init` and push it). Before it waits, it writes the checks it sets and the programs
+it lets agents run on stderr. It opens the pull request into the repository's default branch only: when this
+checkout's `origin/HEAD` names another branch, it stops and says to run `git remote set-head origin --auto`. Stopping
+the run while the init agent works stops the setup before it pushes anything. When CI fails or doesn't report, the pull
+request holds other changes, or the merge is refused, the run stops with what to do (a Start that kept running stops
+too), leaves the pull request open and, when nobody confirmed it, sends a notice; fix it and start again. A pool's
+workers never set up: the pool did.
+`paja run --check` says "Paja isn't set up for this repository yet" as a warning, not a failure, and leaves out the
+checks the setup takes care of (the work label, `.paja/checks`, CI).
+
 ### Detection
 
 `paja init` runs one agent, on the `init` role in `.paja/models`, to detect the project, whatever its languages. The
@@ -157,7 +176,8 @@ and none of the agent's toolchains or services are kept.
 It also creates the work and follow-up labels (`.paja/labels`, `factory` and `factory-follow-up` when missing) if the
 repository lacks them. It works in a temporary worktree, so your checkout is untouched, and it pushes only `paja/init`,
 never the default branch. Read the pull request, change what is wrong, and merge it: Paja starts working once it is
-merged, on issues with the work label.
+merged, on issues with the work label. A `paja/init` branch on `origin` with no open pull request, whether its pull
+request was closed or never opened, is replaced without `--force`: keep work you want on another branch.
 
 If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
 default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for
@@ -392,9 +412,10 @@ failure says how to fix it. The report lists them part by part:
 The files on the default branch are read as your checkout has it (`origin/main`, else `main`); push first, or
 `paja run` will not see what you changed.
 
-With `--json` it prints `{"checks": [{"part", "name", "status", "detail", "fix"}], "ok": bool, "help": url}`; `part`
-is `Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, `fix` is null for a passing check, and `ok` is false when any check
-failed (a warning doesn't count). The exit code is non-zero when any check failed. The MCP tool `run_check` returns
+With `--json` it prints `{"checks": [{"part", "name", "status", "detail", "fix"}], "ok": bool, "set_up": bool, "help":
+url}`; `part` is `Paja`, `Jono`, `Ahjo`, `Mestari` or `Vasara`, `fix` is null for a passing check, `ok` is false when
+any check failed (a warning doesn't count), and `set_up` is false while the default branch has no `.paja/checks` (a
+run sets the repository up first). The exit code is non-zero when any check failed. The MCP tool `run_check` returns
 the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check and still works.
 
 ### How the safety layers fit
@@ -535,13 +556,17 @@ example `paja settings set weekly-limit 90`) and `paja settings reset <key>` put
 Each release also has Desk's installers, listed in the same `SHA256SUMS`. Each one carries the matching `paja`, so
 installing Desk is enough to use the CLI and the Claude Code plugin too:
 
-- **Windows:** `paja-desk_<version>_x64-setup.exe` installs for your user only and puts its folder, which holds
-  `paja.exe`, on your `PATH` (uninstalling takes it off again). Open a new terminal to use `paja`. The installer isn't
-  signed yet, so SmartScreen may stop it: choose **More info**, then **Run anyway**. Desk uses WebView2, which
-  Windows 10 and 11 already have.
-- **Linux:** `paja-desk_<version>_amd64.deb` installs `paja-desk` and `paja` in `/usr/bin`
-  (`sudo apt install ./paja-desk_<version>_amd64.deb`). The `.AppImage` runs without installing
-  (`chmod +x` it first), but its `paja` stays inside it, so install `paja` from its archive as well.
+- **Windows:** `paja_<version>_x64-setup.exe` installs the app as **Paja** (its Start menu entry and its name under
+  Installed apps), for your user only, in `%LOCALAPPDATA%\Paja`, and puts that folder, which holds `paja.exe`, on your
+  `PATH` (uninstalling takes it off again). Installing over 0.6.0 or earlier, which was called Paja Desk, first
+  asks, then closes and uninstalls that one and takes its folder off `PATH`, keeping Desk's data; if that uninstall
+  fails, the installer stops and asks you to uninstall Paja Desk under Installed apps first. Open a new terminal to use
+  `paja`. The installer isn't signed yet, so SmartScreen may stop it: choose **More info**, then **Run anyway**. Desk uses
+  WebView2, which Windows 10 and 11 already have.
+- **Linux:** `paja_<version>_amd64.deb` installs `paja-desk` and `paja` in `/usr/bin` and the app as **Paja** in
+  your desktop's menu (`sudo apt install ./paja_<version>_amd64.deb`); it replaces the `paja-desk` package of 0.6.0
+  and earlier. The `.AppImage` runs without installing (`chmod +x` it first), but its `paja` stays inside it, so
+  install `paja` from its archive as well.
 
 ### Run Desk from source
 

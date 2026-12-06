@@ -947,3 +947,12 @@ test("the boxes keep their shares when the view's height changes, and their mini
   const dragged = v.dragBoxes(500, [400, 300, 300], 0, 10);
   assert.equal(dragged.reduce((a, b) => a + b, 0), 500);
 });
+
+test("a run that sets the repository up first says so", () => {
+  const notice = v.settingUpNotice("acme/app", { started: true, setting_up: true });
+  assert.equal(notice.title, "Setting Paja up first");
+  assert.ok(notice.text.includes("Paja isn't set up for acme/app yet"), notice.text);
+  assert.ok(notice.text.includes("merges it once its CI passes"), notice.text);
+  assert.equal(v.settingUpNotice("acme/app", { started: true, setting_up: false }), null);
+  assert.equal(v.settingUpNotice("acme/app", { error: "no" }), null);
+});

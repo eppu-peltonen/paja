@@ -5,6 +5,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **The installed app is called Paja.** The installer, the Start menu entry, Windows' list of installed apps and the
+  Linux desktop entry now say "Paja", not "Paja Desk", and the release's installers are `paja_<version>_x64-setup.exe`,
+  `paja_<version>_amd64.deb` and `paja_<version>_amd64.AppImage`. On Windows it installs in `%LOCALAPPDATA%\Paja`;
+  installing over Paja Desk asks first, then closes and uninstalls it and takes its folder off `PATH`, so you're left
+  with one app and one `paja` on `PATH`, and Desk keeps its data (if that uninstall fails, the installer stops and asks
+  you to uninstall Paja Desk yourself). On Linux the `paja` package replaces `paja-desk`.
+
 - **Kaava reads clearly in Paja Desk.** The row of file-name tags under the factory's stations is gone. Kaava now has
   its own region at the bottom of the Factory page, below the fold: it says why it is there, groups its files by what
   they do (what agents are told, what a change must pass, how work comes in and goes out), writes each as a count in
