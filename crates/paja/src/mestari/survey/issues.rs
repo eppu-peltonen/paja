@@ -409,7 +409,7 @@ mod tests {
         ));
         found.evidence = format!("see /nowhere/home/events.jsonl {}", "@".repeat(5_000));
         found.cost = "@".repeat(5_000);
-        found.why = "@".repeat(5_000);
+        found.why = format!("see /nowhere/app/src/run.rs {}", "@".repeat(5_000));
         found.rule = "@".repeat(5_000);
         found.spec = format!(
             "## Goal\n\n<!-- hide\n\n```rust\nfn a() {{}}\n```\n\n```text\n{}",
@@ -428,6 +428,9 @@ mod tests {
         assert!(issue.title.ends_with(" (cut short)"), "{}", issue.title);
         assert!(issue.title.chars().count() <= 256);
         assert!(issue.body.contains("see <factory home>/events.jsonl"));
+        assert!(issue
+            .body
+            .starts_with("## Why\n\nsee <repository>/src/run.rs @"));
         assert!(
             !issue.body.contains("<!--"),
             "a comment can't hide the rest"

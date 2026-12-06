@@ -25,9 +25,8 @@ use crate::jono::{self, Labels};
 use crate::structure::Finding as StructureFinding;
 
 /// A survey ran: `{repo, base, findings: [{rule, title, paths, issue: {state, url | error}}],
-/// model, steps}`, or, when its
-/// agent gave no usable answer, `{repo, base, failed: true, model, steps}`. Kept for what it
-/// found and what it spent; no state is derived from it.
+/// model, steps}`, or, when its agent gave no usable answer, `{repo, base, failed: true, model,
+/// steps}`. Kept for what it found and what it spent; no state is derived from it.
 pub const EV_SURVEYED: &str = "survey.ran";
 
 mod due;
@@ -269,23 +268,27 @@ fn prompt(given: &Given) -> String {
          Return at most {MAX_FINDINGS} findings, worst first. Each has:\n\
          - `rule`: the design rule the code breaks, as the rules above name it.\n\
          - `title`: the spec's title, imperative, under 70 characters.\n\
-         - `why`: why it is worth doing, which the person reads first, before what to do, and \
-         decides by. Write it in plain words for someone who knows what the project is for but \
-         not its code: first the problem or risk found, with the files that show it and what \
-         it can cause (a bug a change is likely to bring in, a failure, a slow or risky kind of \
-         change, grounded in the churn where it can be), then what fixing it gains the people \
-         who use or work on the project. Two short paragraphs, with no design-rule names or \
-         numbers and no restating of the spec.\n\
+         - `why`: why it is worth doing. The person reads it first, before what to do, and \
+         decides from it whether to have it built. Write it in plain words for someone who knows \
+         what the project is for but not its code: first the problem or risk found, with the \
+         files that show it and what it can cause for people (a bug a change is likely to bring \
+         in, a failure, a kind of change that is slow or risky to make), then what fixing it \
+         gains the people who use or work on the project. Concrete counts and sizes help, such \
+         as how many recent landings changed the file; don't name or number the design rules, \
+         use no jargon such as churn or coupling, and don't restate the spec. Two short \
+         paragraphs.\n\
          - `paths`: the repository-relative files the evidence is in.\n\
          - `evidence`: what in those files breaks the rule: the functions, types or lines, and \
          their sizes.\n\
-         - `cost`: which kinds of change it makes hard, grounded in the churn where it can be.\n\
+         - `cost`: the technical side of the why: which kinds of change it makes hard, grounded \
+         in the churn where it can be.\n\
          - `spec`: the spec's Markdown body, in the format of a drafted spec: `## Goal` (the \
-         outcome, not the steps), `## What to do`, `## Design` (which module owns the change, what its interface gains or \
-         loses, what stays hidden), `## Out of scope`, `## Done when` (a checklist a test or a \
-         reviewer can check), `## Assumptions` only when it can be read more than one way, and \
-         last a line `Touches: <paths>` naming every repository-relative file the change will \
-         create or edit, tests and docs included, comma-separated. The spec is a first piece \
+         outcome, not the steps; the why is already above it), `## What to do`, `## Design` \
+         (which module owns the change, what its interface gains or loses, what stays hidden), \
+         `## Out of scope`, `## Done when` (a checklist a test or a reviewer can check), `## \
+         Assumptions` only when it can be read more than one way, and last a line `Touches: \
+         <paths>` naming every repository-relative file the change will create or edit, tests and \
+         docs included, comma-separated. The spec is a first piece \
          small enough for one pull request, with behaviour unchanged; name the rest in one line \
          under Out of scope.\n\n\
          Nothing worth doing is a good answer: return an empty list rather than a weak finding. \
@@ -431,10 +434,11 @@ mod tests {
             "both long and often changed",
             "never return these again, however worded:\n- Name the stages",
             "Return at most 3 findings, worst first.",
-            "- `why`: why it is worth doing, which the person reads first, before what to do",
+            "- `why`: why it is worth doing. The person reads it first, before what to do",
             "first the problem or risk found, with the files that show it and what it can cause",
             "then what fixing it gains the people who use or work on the project",
-            "`## Goal` (the outcome, not the steps)",
+            "don't name or number the design rules",
+            "`## Goal` (the outcome, not the steps; the why is already above it)",
             "Nothing worth doing is a good answer: return an empty list",
             "A refactor nobody's next change needs is not worth a spec",
             "a line `Touches: <paths>`",
