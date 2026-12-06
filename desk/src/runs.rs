@@ -132,7 +132,7 @@ impl Launcher {
         }
         let mut child = spawn_retrying_busy(&mut cmd).with_context(|| {
             format!(
-                "starting {} (install paja, or the Paja app, whose installer includes it)",
+                "starting {} (install paja, or reinstall the Paja app, whose installer includes it)",
                 self.program.display()
             )
         })?;

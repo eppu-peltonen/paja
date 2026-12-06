@@ -12,10 +12,13 @@
 ; or passive it says so first (Cancel stops the install). It runs the old uninstaller silently
 ; and in place (`_?=` makes ExecWait wait for it): that closes the old app if it runs, takes
 ; the old folder off PATH and keeps Desk's data, since the identifier and so the data folder
-; stay the same. A failed uninstall stops the install rather than leave two. A `paja.exe`
-; still running from the old folder (unless it is the new one) goes at the next restart. The install folder is made
-; again afterwards in case it was the old one. Everything here is in the macro, which Tauri
-; expands inside its install section, after the variables, plugins and defines it uses exist.
+; stay the same. A failed uninstall stops the install rather than leave two, and an old entry
+; without its uninstaller is reported. A `paja.exe` still running from the old folder (when
+; that isn't also the new install folder) is deleted at the next restart, which the finish
+; page then offers. Tauri has made the install folder before the hook, so stopping removes it
+; again if empty, and going on makes it again in case it was the old one. Everything here is
+; in the macro, which Tauri expands inside its install section, after the variables, plugins
+; and defines it uses exist.
 
 !macro NSIS_HOOK_PREINSTALL
   ReadRegStr $R8 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paja Desk" "InstallLocation"
@@ -24,10 +27,15 @@
     StrCpy $R8 $R8 -1 1
   ${EndIf}
   ${If} $R8 != ""
+  ${AndIfNot} ${FileExists} "$R8\uninstall.exe"
+  ${AndIfNot} ${Silent}
+    MessageBox MB_ICONEXCLAMATION "Paja Desk's uninstaller is missing from $R8. After installing, remove Paja Desk under Installed apps and that folder from your PATH."
+  ${ElseIf} $R8 != ""
   ${AndIf} ${FileExists} "$R8\uninstall.exe"
     ${IfNot} ${Silent}
     ${AndIf} $PassiveMode != 1
       ${If} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Paja Desk is now called Paja. Installing Paja removes Paja Desk from $R8 first, and closes it if it is open; your data stays." IDCANCEL`
+        RMDir $INSTDIR
         Abort
       ${EndIf}
     ${EndIf}
@@ -38,6 +46,7 @@
       ${IfNot} ${Silent}
         MessageBox MB_ICONSTOP "Paja could not remove Paja Desk from $R8. Uninstall Paja Desk under Installed apps, then run this installer again."
       ${EndIf}
+      RMDir $INSTDIR
       Abort
     ${EndIf}
     Delete "$R8\uninstall.exe"

@@ -2081,7 +2081,7 @@ async function showAbout() {
   const pajaText = about.paja ? `paja ${about.paja} (${about.paja_path})` : "no paja found next to this app or on PATH";
   byId("about").textContent = `Paja ${about.desk} · ${pajaText}`;
   if (!about.paja) {
-    versionsText = "Paja found no paja program. Install paja (or the Paja app, whose installer includes it) so runs and the plugin work.";
+    versionsText = "Paja found no paja program. Install paja, or reinstall the Paja app, whose installer includes it, so runs and the plugin work.";
   } else if (!about.matches) {
     versionsText = `This app is ${about.desk} but paja is ${about.paja}. Install the same release of both.`;
   }

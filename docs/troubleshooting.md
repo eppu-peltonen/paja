@@ -173,7 +173,8 @@ doing: the event log (`$PAJA_HOME/events.jsonl`) carries over, and a newer Paja 
 1. Stop any running `paja run`. Press Ctrl+C.
 2. Remove the worktrees Paja made (see below) while the binary is still installed.
 3. Remove the binary: `cargo uninstall paja` if you installed from source, or delete the downloaded file.
-4. Remove Paja Desk by uninstalling the app, called **Paja** (Paja Desk up to 0.6.0), the way your system uninstalls apps.
+4. Remove Paja Desk by uninstalling the app, called **Paja** (Paja Desk up to 0.6.0), the way your system uninstalls
+   apps.
 5. Remove the plugin: `claude plugin uninstall paja`.
 6. Delete `$PAJA_HOME` (`.paja` in your user profile unless you set it). It holds the event log, the hook's copy of the
    binary and the environments under `envs/`. **Deleting it loses the history**: what was queued, landed or escalated,
