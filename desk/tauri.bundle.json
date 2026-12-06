@@ -2,6 +2,12 @@
   "bundle": {
     "active": true,
     "externalBin": ["binaries/paja"],
+    "linux": {
+      "deb": {
+        "conflicts": ["paja-desk"],
+        "replaces": ["paja-desk"]
+      }
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

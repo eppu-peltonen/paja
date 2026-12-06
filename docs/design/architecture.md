@@ -1748,7 +1748,12 @@ Each `v*` release also builds Desk's installers with Tauri's bundler (the `desk`
 an AppImage and a deb on Linux, unsigned for now (no macOS builds). The installer carries the `paja` built from the same
 commit as a Tauri sidecar (`desk/tauri.bundle.json`, which only the release build merges in, names
 `desk/binaries/paja-<target>`), next to `paja-desk`: in the install folder on Windows, which the NSIS hooks in
-`desk/installer.nsh` put on the user's `PATH`, and in `/usr/bin` from the deb. Desk's activity strip header runs that
+`desk/installer.nsh` put on the user's `PATH`, and in `/usr/bin` from the deb. The installed app is named "Paja"
+(`productName`: the install folder, the Start menu shortcut, the uninstall entry, the desktop entry and the installers'
+names); its executable stays `paja-desk`, so it never clashes with `paja.exe` in the same folder, and its identifier
+stays `paja.desk`, so its data folder survives the rename. Up to 0.6.0 the product was "Paja Desk": the NSIS hook
+before installing runs that install's uninstaller silently, which takes its folder off `PATH`, and the deb conflicts
+with and replaces the `paja-desk` package, so an upgrade leaves one install. Desk's activity strip header runs that
 `paja` (next to its own executable, else on `PATH`) with `--json --version`, shows its full path (a bare name is looked
 up on `PATH`), and warns when its version differs from Desk's; a test keeps `desk/tauri.conf.json`, Desk's crate and the
 core's crate at one version.
