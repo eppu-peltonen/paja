@@ -1,5 +1,5 @@
-//! Docker Sandboxes: the one long-lived `sbx` sandbox agents and checks run in, its start, its
-//! setup and the commands that run in it.
+//! Docker Sandboxes: a repository's long-lived `sbx` sandbox, where its agents and checks run, its
+//! start, its setup and the commands that run in it.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -7,10 +7,10 @@ use std::process::{Command, Stdio};
 use anyhow::{bail, Context, Result};
 
 use super::{
-    draining_stdin, env_of, in_sandbox_path, keep_stdin, probe_fix, redirect_from, sandbox_name,
-    script_hash, setup_root, target_key, transcript_script, wrap, Backend, Choice, Run, Sandbox,
-    Step, Why, PROGRAM_VAR, PRUNE_TARGETS, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES,
-    SETUP_USER, TARGET_VAR, TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
+    draining_stdin, env_of, in_sandbox_path, keep_stdin, probe_fix, redirect_from, script_hash,
+    setup_root, target_key, transcript_script, wrap, Backend, Choice, Run, Sandbox, Step, Why,
+    PROGRAM_VAR, PRUNE_TARGETS, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
+    TARGET_VAR, TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
 };
 
 #[derive(Clone, Debug)]
@@ -81,18 +81,40 @@ impl Sandbox for Sbx {
     }
 }
 
-/// Start (or reuse) the sandbox of `program` with `mounts` reachable inside it: an error, never
-/// a silent fallback, when it can't start. `setup` is the project's `.paja/setup` from the
-/// default branch; without it the sandbox gets the Rust toolchain.
-pub(super) fn start(choice: &Choice, mounts: &[PathBuf], setup: Option<&str>) -> Result<Sbx> {
+mod name;
+
+/// Start (or reuse) the sandbox of `program` for the repository whose git data is `git_dir`
+/// ([`name::choose`]), with `mounts` reachable inside it: an error, never a silent fallback,
+/// when it can't start. `setup` is the project's `.paja/setup` from the default branch; without
+/// it the sandbox gets the Rust toolchain.
+pub(super) fn start(
+    choice: &Choice,
+    mounts: &[PathBuf],
+    setup: Option<&str>,
+    git_dir: &Path,
+) -> Result<Sbx> {
     let program = choice
         .program
         .as_deref()
         .context("no sandbox program was chosen")?;
-    let sbx = Sbx {
+    let listed = crate::platform::command(program)
+        .args(["ls", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let shared = Sbx {
         program: program.to_string(),
         why: choice.why,
-        name: sandbox_name(),
+        name: super::NAME.to_string(),
+    };
+    let probe = || {
+        shared.exec_ok("true").is_ok() && mounts.iter().all(|m| shared.exec_in(m, "true").is_ok())
+    };
+    let sbx = Sbx {
+        name: name::choose(listed.as_deref(), mounts, git_dir, probe),
+        ..shared.clone()
     };
     if sbx.exec_ok("true").is_err() {
         sbx.create(mounts)?;

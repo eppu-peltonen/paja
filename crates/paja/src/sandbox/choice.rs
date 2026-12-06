@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anyhow::{bail, Result};
 
-use super::{native, probe_within, sandbox_name};
+use super::{native, probe_within};
 
 /// The environment variable that names the `sbx` program, or is `off` for the host.
 pub const PROGRAM_VAR: &str = "PAJA_SBX";
@@ -366,11 +366,11 @@ pub fn probe(program: &str) -> Result<()> {
 
 /// What to do about an `sbx` that fails [`probe`].
 pub fn probe_fix(program: &str) -> String {
-    let name = sandbox_name();
     format!(
-        "Start Docker Desktop (the engine `sbx` needs) and run again; if the sandbox `{name}` \
-         exists and isn't signed in, run `{program} exec -it {name} claude` and type `/login`; or \
-         set {PROGRAM_VAR}=off to run on the host, behind the deny-list hook only"
+        "Start Docker Desktop (the engine `sbx` needs) and run again; if the repository's sandbox \
+         (`{program} ls` lists them) isn't signed in, run `{program} secret set anthropic`, or \
+         `{program} exec -it <sandbox> claude` and type `/login`; or set {PROGRAM_VAR}=off to run \
+         on the host, behind the deny-list hook only"
     )
 }
 

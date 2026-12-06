@@ -18,6 +18,15 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   plain words ("71 high-risk paths: two reviewers", "11 paths that wait for you") with the file's name beside it, lists
   the model each agent runs on, and, for the files a repository doesn't have, says what Paja's defaults set and what
   there is none of.
+- **Each repository gets its own sandbox.** Paja used one `sbx` sandbox, `paja`, for every repository, but a
+  sandbox's folders are fixed when it is made, so a second repository's runs and `paja init` stopped with "the sandbox
+  `paja` exists but ... is not mounted in it" (and `paja init` then fell back to a table that missed checks in
+  subfolders). Now each repository gets `paja-<folder>-<hash>`; the existing `paja` sandbox stays in use for the
+  repository it was made for. A new sandbox is signed in already when Claude's sign-in is stored with `sbx secret set
+  anthropic`.
+- **Start sees what you merged on GitHub.** `paja run --check`, which Paja Desk's Start runs first, now fetches the
+  default branch before reading `.paja/` from it. It used to read the copy from the last fetch, so after merging
+  `paja init`'s pull request on GitHub, Start still said ".paja/checks is missing on origin/main".
 
 ## 0.6.0
 

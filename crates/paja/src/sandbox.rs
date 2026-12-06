@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-/// The sandbox's name. One per machine; it is reused by every run.
+/// The shared sandbox's name, and the start of each repository's own (`sbx/name.rs`).
 const NAME: &str = "paja";
 
 /// Names another sandbox than `paja`. Tests that run a real `sbx` set it, so they never touch
@@ -579,7 +579,7 @@ pub fn start(
     if choice.why == Why::Bwrap {
         return Ok(Arc::new(native::start(choice, git_dir, programs)?));
     }
-    Ok(Arc::new(sbx::start(choice, mounts, setup)?))
+    Ok(Arc::new(sbx::start(choice, mounts, setup, git_dir)?))
 }
 
 /// `path` as the sandbox spells it. The sandbox is Linux: on Windows `C:\a\b` is `/c/a/b` there

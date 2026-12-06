@@ -57,15 +57,18 @@ Each `run.started` of a run nobody confirmed records `unattended: true`.
 ## The sandbox
 
 When [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) is installed, `paja run` (and `paja run
---workers`, `paja triage` and `paja init`'s agents) runs every agent and every check inside one sandbox named `paja`.
+--workers`, `paja triage` and `paja init`'s agents) runs every agent and every check inside a sandbox of the
+repository's own, named `paja-<folder>-<hash>` (`sbx ls` lists them). A sandbox named `paja`, from before sandboxes
+were per repository, is still used for the repository it was made for.
 You don't set anything: Paja finds `sbx` on your `PATH`. Nothing requires Docker either; without `sbx`, agents and
 checks run on your machine as described above, and a run nobody confirms starts only once you allowed it.
 
 1. Install Docker Sandboxes (`sbx`). Before a run uses it, Paja checks that `sbx version` and `sbx ls` work (`sbx ls`
    needs the Docker engine), for at most about 10 seconds. If they don't, `paja run` stops with an error that says to
    start Docker Desktop. It never falls back to running on your machine, then or later in the run.
-2. Sign in to Claude Code once inside the sandbox: `sbx exec -it paja claude`, then `/login`. (The first run creates
-   the sandbox; a run whose agent finds it isn't signed in parks the item with this command in the question.)
+2. Sign in to Claude Code with `sbx secret set anthropic`, which every sandbox uses, or once inside a sandbox:
+   `sbx exec -it <sandbox> claude`, then `/login`. (The first run creates the sandbox; a run whose agent finds it isn't
+   signed in parks the item with this command in the question.)
 3. If the project's checks need tools, put a POSIX shell script in `.paja/setup` on the default branch. Paja runs it in
    the sandbox once, and again when it changes.
 
@@ -80,7 +83,8 @@ as `backend` (`sandbox`, `native` or `host`) and `backend_why` (`detected`, `set
 
 What it adds: code only reaches the worktrees and the repository's `.git` directory. Your home folder, credential files,
 global git configuration, Paja's event log and the hook's binary are not in it, and neither are your environment
-variables. If a run says the sandbox lacks a directory, remove it with `sbx rm paja`; the next run makes it again.
+variables. If a run says the sandbox lacks a directory, remove the sandbox it names with `sbx rm <sandbox>`; the next run makes
+it again.
 
 ### Linux without Docker: the checks under `bwrap`
 
