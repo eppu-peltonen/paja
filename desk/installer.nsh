@@ -8,14 +8,16 @@
 ; Up to 0.6.0 the app was called "Paja Desk", which Tauri uses for the install folder, the
 ; Start menu shortcut and the uninstall entry; now it is "Paja", so an upgrade would otherwise
 ; leave the old app installed beside the new one, with its folder still on PATH ahead of the
-; new one. Before installing, PREINSTALL removes that old install: it asks to close the old app
-; if it runs (cancelling stops the install), then runs the old uninstaller silently and in
-; place (`_?=` makes ExecWait wait for it), which takes the old folder off PATH and keeps
-; Desk's data, since the identifier and so the data folder stay the same. It is a function so
-; the labels of Tauri's app check don't clash with those of the check in the install section,
-; and the install folder is made again afterwards in case it was the old one.
+; new one. Before installing, PREINSTALL removes that old install. Unless the install is silent
+; or passive it says so first (Cancel stops the install). It runs the old uninstaller silently
+; and in place (`_?=` makes ExecWait wait for it): that closes the old app if it runs, takes
+; the old folder off PATH and keeps Desk's data, since the identifier and so the data folder
+; stay the same. A failed uninstall stops the install rather than leave two. A `paja.exe`
+; still running from the old folder (unless it is the new one) goes at the next restart. The install folder is made
+; again afterwards in case it was the old one. Everything here is in the macro, which Tauri
+; expands inside its install section, after the variables, plugins and defines it uses exist.
 
-Function PajaRemoveDeskInstall
+!macro NSIS_HOOK_PREINSTALL
   ReadRegStr $R8 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paja Desk" "InstallLocation"
   StrCpy $R9 $R8 1
   ${If} $R9 == '"'
@@ -23,18 +25,29 @@ Function PajaRemoveDeskInstall
   ${EndIf}
   ${If} $R8 != ""
   ${AndIf} ${FileExists} "$R8\uninstall.exe"
-    !insertmacro CheckIfAppIsRunning "$R8\paja-desk.exe" "Paja Desk"
-    ExecWait '"$R8\uninstall.exe" /S _?=$R8' $R9
-    ${If} $R9 = 0
-      Delete "$R8\uninstall.exe"
-      RMDir "$R8"
+    ${IfNot} ${Silent}
+    ${AndIf} $PassiveMode != 1
+      ${If} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Paja Desk is now called Paja. Installing Paja removes Paja Desk from $R8 first, and closes it if it is open; your data stays." IDCANCEL`
+        Abort
+      ${EndIf}
     ${EndIf}
+    ClearErrors
+    ExecWait '"$R8\uninstall.exe" /S _?=$R8' $R9
+    ${If} ${Errors}
+    ${OrIf} $R9 <> 0
+      ${IfNot} ${Silent}
+        MessageBox MB_ICONSTOP "Paja could not remove Paja Desk from $R8. Uninstall Paja Desk under Installed apps, then run this installer again."
+      ${EndIf}
+      Abort
+    ${EndIf}
+    Delete "$R8\uninstall.exe"
+    ${If} $R8 != $INSTDIR
+      Delete /REBOOTOK "$R8\paja.exe"
+      RMDir /REBOOTOK "$R8"
+    ${EndIf}
+    DeleteRegKey HKCU "Software\${MANUFACTURER}\Paja Desk"
+    SetOutPath $INSTDIR
   ${EndIf}
-FunctionEnd
-
-!macro NSIS_HOOK_PREINSTALL
-  Call PajaRemoveDeskInstall
-  SetOutPath $INSTDIR
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL

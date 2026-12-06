@@ -109,8 +109,8 @@ jobs:
           mkdir -p dist
           out="target/${{ matrix.target }}/release/bundle"
           find "$out" -maxdepth 2 -type f \( -name '*.exe' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} dist/ \;
-          # Tauri names them after the product, "Paja"; the assets are lower case, like the
-          # archives: paja_<version>_<arch>.<ext>, as docs/setup.md lists them.
+          # Tauri names them after the product, "Paja"; the assets start in lower case,
+          # like the archives: paja_<version>_<arch>.<ext>, as docs/setup.md lists them.
           for f in dist/*; do
             name=$(basename "$f")
             case "$name" in Paja_*) mv "$f" "dist/paja_${name#Paja_}" ;; esac
