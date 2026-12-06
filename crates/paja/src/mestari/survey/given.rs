@@ -6,40 +6,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
-use serde::Serialize;
 
 use crate::design::OLD_INIT_DESIGN_RULES;
+use crate::mestari::huolto::{Churn, Given, CHURN_COMMITS, LONGEST};
 use crate::mestari::vcs::{git, read_from_base};
-use crate::structure::{self, Standing};
+use crate::structure;
 
-/// How many of the longest source files the agent is shown.
-pub(super) const LONGEST: usize = 20;
-/// How many commits of the default branch churn is counted over.
-pub(super) const CHURN_COMMITS: usize = 50;
 /// How many of the most-changed files the agent is shown.
 const CHURN_SHOWN: usize = 20;
 /// What separates two commits in the `git log` churn is read from.
 const COMMIT_MARK: char = '\u{1e}';
-
-/// A file, and how many of the last landings on the default branch changed it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Churn {
-    pub path: String,
-    pub landings: usize,
-}
-
-/// What Paja measures on the default branch for the agent, so it starts from numbers rather
-/// than guessing them.
-pub(super) struct Given {
-    /// The project's own design rules, which add to Paja's: the section of `CLAUDE.md` that
-    /// names them, if it has one.
-    pub(super) project_rules: Option<String>,
-    pub(super) standing: Standing,
-    pub(super) churn: Vec<Churn>,
-    /// The titles of the newest open survey issues, which the agent leaves alone, and a line
-    /// saying how many more there are, if any.
-    pub(super) open: Vec<String>,
-}
 
 /// What the agent is given about commit `base` of `branch`: its own design rules from its
 /// `CLAUDE.md`, the structure report by its own `.paja/structure`, and the churn of its last

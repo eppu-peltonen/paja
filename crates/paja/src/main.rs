@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
 use paja::ahjo::{self, CreateOptions, Env};
+use paja::describe::item as describe_item;
 use paja::home::Home;
 use paja::jono;
 use paja::mestari;
@@ -1414,69 +1415,6 @@ fn describe_talk(talk: &mestari::Discussion) -> String {
         text.push_str(&format!("\n  (cost ${cost:.2})"));
     }
     text
-}
-
-fn describe_item(item: &jono::WorkItem) -> String {
-    let mut line = format!(
-        "#{}\t{}{}\t{}",
-        item.number,
-        item.status.as_str(),
-        if item.open { "" } else { " (issue closed)" },
-        item.title
-    );
-    if let Some(note) = &item.note {
-        line.push_str(&format!("\n  note: {note}"));
-    }
-    if item.status == jono::Status::Waiting {
-        line.push_str(&format!(
-            "\n  queue again: paja work set {} queued",
-            item.number
-        ));
-    }
-    if let (Some(claim), true) = (&item.claim, item.status != jono::Status::Landed) {
-        if claim.factory == jono::WAITING_HOLDER {
-            line.push_str("\n  set waiting from another machine (its issue has the waiting label)");
-        } else {
-            line.push_str(&format!("\n  claimed by factory {}", claim.factory));
-        }
-        if let Some(until) = &claim.stale_after {
-            line.push_str(&format!(", stale after {until}"));
-        }
-    }
-    if let Some(last) = item.answers.last().filter(|a| a.by_arbiter()) {
-        line.push_str(&format!("\n  answered by arbiter: {}", last.answer));
-        if item.status == jono::Status::Queued {
-            line.push_str(&format!(
-                "\n  override: paja work answer {} \"<your answer>\"",
-                item.number
-            ));
-        }
-    }
-    if let (Some(brief), jono::Status::Escalated) = (&item.brief, item.status) {
-        line.push('\n');
-        line.push_str(&brief.describe());
-    }
-    if item.status == jono::Status::Escalated {
-        for talk in &item.talk {
-            line.push_str(&format!(
-                "\n  you: {}\n  Mestari: {}",
-                talk.said.trim().replace('\n', "\n    "),
-                talk.reply.trim().replace('\n', "\n    ")
-            ));
-            if let Some(answer) = &talk.answer {
-                line.push_str(&format!("\n    (answer offered: {answer})"));
-            }
-        }
-        line.push_str(&format!(
-            "\n  talk it through: paja work discuss {} \"<question or direction>\"",
-            item.number
-        ));
-        line.push_str(&format!(
-            "\n  answer: paja work answer {} \"<your answer>\"",
-            item.number
-        ));
-    }
-    line
 }
 
 fn describe(env: &Env) -> String {

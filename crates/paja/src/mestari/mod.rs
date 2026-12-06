@@ -10,8 +10,6 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::sandbox::{Backend, Sandbox};
-
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +19,7 @@ use crate::forge::{Forge, GhForge, RepoSettings};
 use crate::gh::{clip, tail};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
+use crate::sandbox::{Backend, Sandbox};
 
 mod agent;
 mod arbiter;
@@ -31,6 +30,7 @@ mod checks;
 mod decide;
 mod detect;
 mod follow_ups;
+mod huolto;
 mod idle;
 mod item_env;
 mod land;
@@ -66,7 +66,7 @@ pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, I
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
-pub use survey::{survey, Churn, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};
+pub use survey::{survey, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};
 use sync::synced;
 pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
