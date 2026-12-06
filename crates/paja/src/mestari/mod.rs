@@ -64,7 +64,7 @@ pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 pub use idle::{idle_work, IdleFailed, IdleWork};
-pub(crate) use land::ci::{wait_for_ci, Ci, CiTimedOut};
+pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};
 use sync::synced;
@@ -711,7 +711,7 @@ impl std::error::Error for HostRefused {}
 
 /// Whether a run may start where `why` puts its agents and checks: [`crate::sandbox::may_start`]
 /// with the home's `unattended-host` setting. `confirmed` is whether the person answers for it.
-fn may_run_here(home: &Home, confirmed: bool, why: crate::sandbox::Why) -> Result<()> {
+pub(crate) fn may_run_here(home: &Home, confirmed: bool, why: crate::sandbox::Why) -> Result<()> {
     let setting = crate::settings::Settings::read(home)?.unattended_host();
     crate::sandbox::may_start(confirmed, why, setting).map_err(|why| HostRefused(why).into())
 }

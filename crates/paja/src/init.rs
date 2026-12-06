@@ -44,7 +44,7 @@ pub use recommend::{
 };
 pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
-pub use start::{before_run, not_set_up, set_up, SetUp};
+pub use start::before_run;
 use table::{detect_stacks, Stack};
 
 // The branch the pull request comes from (Mestari's init agent works on it too).

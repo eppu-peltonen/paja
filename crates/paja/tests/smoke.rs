@@ -16640,7 +16640,19 @@ fn unset_fixture() -> (
     std::path::PathBuf,
     Vec<(&'static str, std::path::PathBuf)>,
 ) {
-    let (tmp, repo, home, _) = init_fixture(&[("go.mod", "module x\n")]);
+    unset_fixture_with(&[("go.mod", "module x\n")])
+}
+
+/// [`unset_fixture`] with `files` on main.
+fn unset_fixture_with(
+    files: &[(&str, &str)],
+) -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    Vec<(&'static str, std::path::PathBuf)>,
+) {
+    let (tmp, repo, home, _) = init_fixture(files);
     let d = slash(tmp.path());
     let gh = program(
         tmp.path(),
@@ -16844,6 +16856,7 @@ fn a_setup_says_to_push_an_unpushed_setup_and_stops_on_stop_now_while_waiting_fo
     let gh_log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
 
     // `.paja/checks` committed on the local main only: push it, rather than a second setup.
+    // (Below, a repository with no stack Paja knows.)
     std::fs::create_dir_all(repo.join(".paja")).unwrap();
     std::fs::write(repo.join(".paja/checks"), "true\n").unwrap();
     git(&repo, &["add", ".paja"]);
@@ -16887,6 +16900,24 @@ fn a_setup_says_to_push_an_unpushed_setup_and_stops_on_stop_now_while_waiting_fo
     let output = output_within(run, std::time::Duration::from_secs(60));
     assert!(!output.status.success());
     assert!(!gh_log().contains("pr merge"), "{}", gh_log());
+}
+
+#[test]
+fn a_setup_with_no_check_commands_is_not_merged() {
+    // No stack Paja knows, and the init agent can't run: `.paja/checks` holds only comments.
+    let (tmp, repo, home, vars) = unset_fixture_with(&[("notes.txt", "notes\n")]);
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains(".paja/checks has no commands") && error.contains("git switch paja/init"),
+        "{error}"
+    );
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert!(log.contains("pr create"), "{log}");
+    assert!(!log.contains("pr merge"), "{log}");
 }
 
 #[test]

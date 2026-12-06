@@ -698,8 +698,9 @@ three more):
    with landing's own wait (`mestari/land/ci.rs`, an hour at most; skipped only when neither the repository nor the
    pull request has a workflow), and merges it with the repository's merge method, pinned to the commit judged
    (`Forge::merge_at`). Starting the run is the person's go-ahead, so no reviewer reads it; on a terminal the person
-   is asked first, a run nobody confirms sets up only where its agents may run (`mestari::ready::may_set_up`, the
-   rule every run follows), and a setup that stops sends Posti's notice when nobody confirmed the run. `paja run --check` reports the
+   is asked first, a run nobody confirms sets up only where its agents may run and not while a usage window is used
+   up (the rules every run follows), a setup whose `.paja/checks` has no command is never merged, and a setup that
+   stops sends Posti's notice when nobody confirmed the run. `paja run --check` reports the
    missing setup as one warning (Vasara, `setup`, and `set_up: false`) and leaves out the checks the setup takes care
    of. A `paja/init` with no open pull request is left over and is replaced under a lease, by `paja init` too.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is

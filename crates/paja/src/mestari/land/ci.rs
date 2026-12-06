@@ -4,9 +4,18 @@
 
 use anyhow::Result;
 
-use super::{stopped, Landing, Pushed};
+use super::{Landing, Pushed};
 use crate::forge::{Checks, Forge};
 use crate::mestari::CI_FILE;
+
+/// Whether `err` is a step that `stop now` (or a second Ctrl-C) ended.
+pub(crate) fn stopped(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::Interrupted)
+    })
+}
 
 /// How the wait for a pull request's CI ended, short of a question for the person.
 #[derive(Debug)]

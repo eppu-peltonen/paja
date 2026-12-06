@@ -121,9 +121,12 @@ pull request has workflows (at most an hour; no check at all within 30 minutes s
 commit whose CI passed, then goes on to the run. Starting is your go-ahead for the setup, so nobody reviews that pull
 request: it is merged only while it changes nothing but what the setup writes (`.paja/`, `CLAUDE.md`,
 `.github/workflows/paja.yml`), on a terminal `paja run` asks first, and a run nobody confirms sets up only where its
-agents may run (a sandbox, or the `unattended-host` setting). When CI fails or doesn't report, the pull request holds
-other changes, or the merge is refused, the run stops with what to do, leaves the pull request open and, when nobody
-confirmed it, sends a notice; fix it and start again. A pool's workers never set up: the pool did.
+agents may run (a sandbox, or the `unattended-host` setting) and not while a usage window is used up. Only the commit
+this checkout's setup pushed is merged, and never one whose `.paja/checks` has no command (when Paja knows no check for
+the repository, fill them in on `paja/init` and push it). When CI fails or doesn't report, the pull request holds other
+changes, or the merge is refused, the run stops with what to do (a Start that kept running stops too), leaves the pull
+request open and, when nobody confirmed it, sends a notice; fix it and start again. A pool's workers never set up: the
+pool did.
 `paja run --check` says "Paja isn't set up for this repository yet" as a warning, not a failure, and leaves out the
 checks the setup takes care of (the work label, `.paja/checks`, CI).
 
