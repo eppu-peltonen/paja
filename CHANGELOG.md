@@ -17,6 +17,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **Upgrading from Paja Desk no longer asks for a restart.** The 0.6.1 installer asked to reboot when something was
+  left in Paja Desk's old folder, such as a `paja.exe` still running for Claude Code or a file another program put
+  there. That folder is already off `PATH`, so nothing needs the restart: what's left is still removed at the next one,
+  but the installer no longer asks. Choosing "I want to manually reboot later" on 0.6.1's prompt is safe.
+
 ## 0.6.1
 
 - **Start sets up a repository Paja isn't set up for.** Pressing Start in Paja Desk (or `paja run`) on a repository
