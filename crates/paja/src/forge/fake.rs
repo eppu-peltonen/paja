@@ -75,6 +75,8 @@ pub(crate) struct State {
     pub(crate) watched: usize,
     /// Why the next merge fails, when it does.
     pub(crate) unmergeable: Option<Unmergeable>,
+    /// The head commit the last [`Forge::merge_at`] was pinned to.
+    pub(crate) merged_at: Option<String>,
 }
 
 #[derive(Default)]
@@ -433,6 +435,17 @@ impl Forge for FakeForge {
                 advice: None,
             }),
         }
+    }
+
+    fn merge_at(
+        &self,
+        repo: &str,
+        pr: &str,
+        method: MergeMethod,
+        head: &str,
+    ) -> Result<(), Unmerged> {
+        self.0.borrow_mut().merged_at = Some(head.to_string());
+        self.merge(repo, pr, method)
     }
 
     fn merge_commit(&self, pr: &str) -> Option<String> {

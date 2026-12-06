@@ -650,16 +650,7 @@ pub(super) fn comment(home: &Home, repo: &Path, item: &WorkItem, question: &str)
     super::comment_on(home, repo, item.number, &body)
 }
 
-/// Whether `err` is a step that `stop now` (or a second Ctrl-C) ended.
-fn stopped(err: &anyhow::Error) -> bool {
-    err.chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == std::io::ErrorKind::Interrupted)
-    })
-}
-
-mod ci;
+pub(super) mod ci;
 #[cfg(test)]
 mod on_the_fake;
 

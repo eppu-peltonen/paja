@@ -150,6 +150,9 @@ rule again.
   `paja run --check` and the run record (`mestari/publish.rs`) still start `gh`. Mestari's steps ask Claude Code
   through `mestari::session::Agent` and start no `claude`; the round loop and the landing (`mestari/mod.rs`,
   `land.rs`) ask the branch through `mestari::vcs::Vcs` and start no `git`.
+- **Two ways to find a branch's open pull request** (rule 1): landing asks `Forge::open_pull_request` (`gh pr
+  view`), and Paja's setup asks `GhForge::open_pull_request_from` (`gh pr list`), which also leaves out a fork's
+  branch of the same name and can name the base. Landing moves to the second, and the first goes.
 - **The `#[expect(clippy::too_many_lines | cognitive_complexity)]`** (rule 6): the functions over
   clippy's budgets when the budgets were switched on, each with the split it needs as its reason. No function in
   `mestari/` is over the argument budget: a step takes the run's `Scene` first, and what else travels together is a

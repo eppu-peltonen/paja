@@ -724,7 +724,8 @@ fn run(cli: &Cli) -> Result<()> {
             repo,
             check: _,
             every,
-            once,
+            // `--once` is also what a run without `--every` does; the flag names it.
+            once: _,
             item,
             yes,
             tamper_checked,
@@ -733,8 +734,6 @@ fn run(cli: &Cli) -> Result<()> {
             worker,
         } => {
             // Only a single run on a terminal asks; a loop and a script never wait for a person.
-            // `--once` is also what a run without `--every` does; the flag names it.
-            let _ = once;
             let confirm = every.is_none()
                 && !*yes
                 && !*stop_on_stdin
@@ -760,6 +759,7 @@ fn run(cli: &Cli) -> Result<()> {
                     paja::platform::StopFrom::Program
                 });
             }
+            paja::init::before_run(&home, repo, confirm, *worker || *tamper_checked)?;
             if let (Some(workers), Some(minutes)) = (workers, every) {
                 let pool = mestari::pool::run(
                     &home,

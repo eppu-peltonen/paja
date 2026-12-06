@@ -632,6 +632,16 @@ function connectedNotice(path, result) {
   return { title: "Repository connected", text: `${path} is now ${c.repo}, ${how}.${newer}` };
 }
 
+// The toast for a run `run_start` started on a repository Paja isn't set up for yet: the run
+// sets it up first. Null when it is set up.
+function settingUpNotice(repo, result) {
+  if (!result?.setting_up) return null;
+  return {
+    title: "Setting Paja up first",
+    text: `Paja isn't set up for ${repo} yet. The run opens Paja's setup pull request, merges it once its CI passes, then starts work; follow it in the run's output.`,
+  };
+}
+
 // A first issue from a spec's `text` (typed, pasted or read from a `.md` file): the `title` as
 // typed, else the first `# ` heading's text, which then leaves the body. `{ title, body }`.
 function specIssue(text, title) {
@@ -1084,7 +1094,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, specIssue,
+  projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, settingUpNotice, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };
