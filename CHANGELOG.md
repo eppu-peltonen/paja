@@ -3,6 +3,18 @@
 Each release's section becomes its release notes. Add what a change means for someone using Paja under Unreleased;
 when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads that section) and start a new one.
 
+Versions follow semantic versioning (`MAJOR.MINOR.PATCH`), applied strictly. Pick the number from what Unreleased
+holds, not from how big the release feels:
+
+- **Minor** (`0.6.1` to `0.7.0`): the release adds anything new, a command, an option, a screen, a setting or a
+  behaviour, or changes how an existing one works other than to fix a bug. While Paja is below 1.0, a breaking change
+  (a removed or renamed command, flag, JSON field or file, or an event log an older `paja` can't read) is also a
+  minor release, and its entry says what to do about it. From 1.0 on, a breaking change raises the major number.
+- **Patch** (`0.6.1` to `0.6.2`): the release only fixes bugs, with no new feature and nothing that breaks.
+
+One new feature among many fixes still makes the release a minor one. A version that is tagged is never re-cut: a
+release given the wrong number keeps it, and the next one is numbered from it by these rules.
+
 ## Unreleased
 
 ## 0.6.1
