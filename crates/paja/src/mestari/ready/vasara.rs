@@ -161,7 +161,8 @@ fn structure(repo: &Path, commit: &str, rev: &str) -> Check {
             ),
             format!(
                 "run `paja init --force` to propose one in a pull request (on an older setup it \
-                 adds {STRUCTURE_FILE} and the design rules), or write it by hand as \
+                 adds {STRUCTURE_FILE} and takes the rules an older `paja init` wrote out of \
+                 CLAUDE.md), or write it by hand as \
                  docs/setup.md describes"
             ),
         ),
