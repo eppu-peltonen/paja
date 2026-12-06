@@ -15063,7 +15063,8 @@ fn a_left_behind_sandbox_that_will_not_run_says_how_to_remove_it() {
     );
     assert!(error.contains("already exists"), "{error}");
     assert!(
-        error.contains("`paja`") && error.contains(&format!("{} rm paja", sbx.display())),
+        // The repository's own sandbox, `paja-<folder>-<hash>`.
+        error.contains("`paja-") && error.contains(&format!("{} rm paja-", sbx.display())),
         "{error}"
     );
 }
@@ -15104,7 +15105,9 @@ fn agents_and_checks_run_through_the_sandbox() {
     let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
     // The sandbox is created once with the factory's environments mounted, and the agent, the
     // check and the reviewer all went through `exec`.
-    assert_eq!(log.matches("create --name paja claude").count(), 1, "{log}");
+    // The repository's own sandbox, never the shared `paja`, which this fake doesn't list.
+    assert_eq!(log.matches("create --name paja-").count(), 1, "{log}");
+    assert!(!log.contains("create --name paja claude"), "{log}");
     assert!(log.contains("test -f feature.txt"), "{log}");
     // The build agent, the check and the reviewer each build with cargo on the sandbox's own
     // disk, not in the mounted worktree, which on Windows loses the compiler's files.
@@ -15472,7 +15475,7 @@ fn an_sbx_on_path_is_used_without_paja_sbx() {
     // Probed first, then created and used.
     let lines: Vec<&str> = log.lines().collect();
     assert_eq!(lines[..2], ["version", "ls"], "{log}");
-    assert!(log.contains("create --name paja claude"), "{log}");
+    assert!(log.contains("create --name paja-"), "{log}");
     assert!(log.contains("--output-format stream-json"), "{log}");
     assert_eq!(
         started_backend(&f),
@@ -19106,7 +19109,7 @@ fn a_pools_workers_run_where_the_pool_chose_and_record_why() {
             assert!(first.contains("found on PATH"), "{err}");
             let log = std::fs::read_to_string(bin.join("sbx.log")).unwrap();
             assert!(log.starts_with("version\nls\n"), "{log}");
-            assert!(log.contains("create --name paja claude"), "{log}");
+            assert!(log.contains("create --name paja-"), "{log}");
         } else {
             assert!(first.contains("no `sbx` on PATH"), "{err}");
         }

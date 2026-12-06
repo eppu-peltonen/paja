@@ -1,8 +1,8 @@
 //! `paja run --check`: Mestari asks every part whether a run of this repository can start, before
 //! it fails partway. Each check belongs to the part it is about (Jono's GitHub sign-in, Ahjo's
 //! git and sandbox, Mestari's `claude` and hook, Vasara's checks and CI, Paja's home folder), and
-//! comes with its fix. Changes nothing in the repository. `paja doctor` is the same check under
-//! its old name.
+//! comes with its fix. Changes nothing in the repository but fetching its default branch. `paja
+//! doctor` is the same check under its old name.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -11,11 +11,10 @@ use anyhow::Result;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::ahjo;
-use crate::home::Home;
-use crate::jono;
+use crate::{ahjo, home::Home, jono};
 
 mod claude;
+mod fetch;
 mod protection;
 mod sandbox;
 mod vasara;
@@ -590,10 +589,10 @@ fn repository(home: &Home, repo: &Path, checks: &mut Vec<Check>) {
         )),
     }
 
-    // What `paja run` reads, from the default branch, found as `ahjo::show_on_default_branch`
+    // What `paja run` reads, from the default branch just fetched, found as `ahjo::default_branch`
     // finds it, so a default branch with another name is found too. Resolved once: every file
     // below is read from that one commit, and messages name the branch by its short name.
-    let found = match crate::ahjo::default_branch(&proof) {
+    let found = match fetch::default_branch(&proof) {
         Ok(found) => found,
         Err(err) => {
             checks.push(failed(
