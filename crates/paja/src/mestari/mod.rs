@@ -62,9 +62,7 @@ mod world;
 
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
-pub use detect::{
-    init_agent, may_set_up, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH,
-};
+pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};

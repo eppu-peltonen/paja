@@ -72,6 +72,48 @@ pub fn not_set_up(home: &Home, repo: &Path) -> Result<Option<String>> {
     Ok(lacks())
 }
 
+/// What `paja run` does before its pass or its pool: set the repository up when Paja isn't set
+/// up for it ([`set_up`]). Not for a pool's worker, whose pool did it, nor a run after a tamper
+/// stop, which records the person's check before running git there again (`skip`). On a
+/// terminal (`confirm`) the person is asked first, since the setup runs the init agent and
+/// merges a pull request (`PAJA_TEST_ANSWER` answers in debug builds); a run nobody confirms
+/// sets up only where its agents may run ([`crate::mestari::ready::may_set_up`]).
+pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result<()> {
+    if skip {
+        return Ok(());
+    }
+    let Some(branch) = not_set_up(home, repo)? else {
+        return Ok(());
+    };
+    if confirm && !confirmed(&branch)? {
+        bail!(
+            "Paja isn't set up for this repository yet, and the setup was declined; run `paja \
+             init` to open the setup pull request without merging it, or `paja run` again and \
+             answer yes"
+        );
+    }
+    crate::mestari::ready::may_set_up(home, confirm)?;
+    set_up(home, repo)?;
+    Ok(())
+}
+
+/// Ask on stderr whether to set up the repository, whose default branch is `branch`.
+fn confirmed(branch: &str) -> Result<bool> {
+    crate::mestari::progress(&format!(
+        "Paja isn't set up for this repository yet ({CHECKS_FILE} isn't on {branch}). Setting it \
+         up opens Paja's setup pull request, as `paja init` does, and merges it once its CI passes."
+    ));
+    eprint!("Set it up now? [y/N] ");
+    let mut answer = String::new();
+    match std::env::var("PAJA_TEST_ANSWER") {
+        Ok(forced) if cfg!(debug_assertions) => answer = forced,
+        _ => {
+            std::io::stdin().read_line(&mut answer)?;
+        }
+    }
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
 /// Set the repository at `repo` up for Paja when its default branch isn't: open the setup pull
 /// request (or take the open one), wait for its CI and merge it. None when Paja was set up
 /// already. Each stage writes a progress line on stderr.
