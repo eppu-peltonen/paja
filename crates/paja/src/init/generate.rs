@@ -1,11 +1,11 @@
 //! `paja init --new` for a stack with no built-in template: an agent on the `init` role writes the
-//! walking skeleton in the fresh clone.
+//! walking skeleton in the fresh repository.
 //!
 //! Two sessions. The first has no repository and no tools and names the programs the stack's build,
 //! formatter, linter and test runner run; Paja keeps plain program names and drops shells, network
 //! tools and the like, and those are all the second session may run besides local git, under the
 //! deny-list hook. The second writes a minimal app, one passing test, the formatter's and linter's
-//! configuration and a `.gitignore` in the clone and leaves them uncommitted. It cannot write
+//! configuration and a `.gitignore` in the repository and leaves them uncommitted. It cannot write
 //! `.github/` (the hook refuses CI configuration), so Paja writes the workflow from the detection
 //! of the result, as it does for the built-in skeletons.
 
@@ -273,7 +273,7 @@ pub fn skeleton_prompt(name: &str, stack: &str, programs: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "You are Paja's init agent. The current directory is a fresh, empty clone for a new \
+        "You are Paja's init agent. The current directory is a fresh, empty git repository for a new \
          project named {name:?} on the stack {stack:?}. Write its walking skeleton here with the \
          file tools: a minimal app, one passing test, a formatter and a linter with their \
          configuration (a formatter's check mode and the linter must fail on problems), and a \

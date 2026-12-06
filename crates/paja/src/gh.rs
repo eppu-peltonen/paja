@@ -88,7 +88,8 @@ pub(crate) fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> 
     if !output.status.success() {
         bail!(
             "`{gh} {} {}` failed in {}: {}; check `gh auth status` and that this checkout has a \
-             GitHub remote",
+             GitHub remote (a local project gets one with `paja init --connect <owner>/<name>` \
+             once you have created an empty repository for it on GitHub)",
             args[0],
             args[1],
             dir.display(),

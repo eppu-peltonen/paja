@@ -469,8 +469,8 @@ test("New project needs a name, a folder and what is built, and takes the core's
   assert.equal(v.projectErrors({ ...form, picked: "other", other: "c$" }, typed, "stack").stack, typed.errors.stack);
   assert.deepEqual(v.projectErrors({ ...form, picked: "0", other: "c$" }, typed, "stack"), {});
   assert.equal(v.projectErrors({ ...form, picked: "other" }, { errors: {} }, "stack").stack, "Type the stack to use, such as go or ruby.");
-  assert.equal(v.projectTarget({ target: "/src/app" }), "The clone goes in /src/app.");
-  assert.match(v.projectTarget(null), /under the project's name/);
+  assert.equal(v.projectTarget({ target: "/src/app" }), "The project goes in /src/app.");
+  assert.match(v.projectTarget(null), /under its name/);
 });
 
 test("the stack tiles are the recommendations, best first, then another stack", () => {
@@ -497,37 +497,48 @@ test("the stack tiles are the recommendations, best first, then another stack", 
 });
 
 test("New project shows one step at a time with at most one primary", () => {
-  assert.deepEqual(v.projectView({ step: "describe" }), { step: "describe", cancel: true, recommend: true, back: false, create: false, done: false, addAnyway: false });
+  assert.deepEqual(v.projectView({ step: "describe" }), { step: "describe", cancel: true, recommend: true, back: false, create: false, done: false });
   const stack = v.projectView({ step: "stack" });
   assert.equal(stack.create && stack.back && !stack.recommend, true);
   const running = v.projectView({ step: "create", running: true });
-  assert.equal(running.cancel && !running.done && !running.back && !running.addAnyway, true);
-  const done = v.projectView({ step: "create", report: { repo: "acme/app" } });
+  assert.equal(running.cancel && !running.done && !running.back, true);
+  const done = v.projectView({ step: "create", report: { directory: "/src/app" } });
   assert.equal(done.done && !done.cancel, true);
-  // Nothing created: back to the stack to try again; created with its clone: add it anyway.
-  assert.equal(v.projectView({ step: "create", failure: { error: "x", created: null } }).back, true);
-  const partly = v.projectView({ step: "create", failure: { error: "x", created: { repo: "acme/app" }, clone: true } });
-  assert.equal(partly.addAnyway && !partly.back, true);
-  assert.equal(v.projectView({ step: "create", failure: { error: "x", created: { repo: "acme/app" }, clone: false } }).addAnyway, false);
-  for (const state of [{ step: "describe" }, { step: "stack" }, { step: "create", report: {} }, { step: "create", failure: { created: {}, clone: true } }]) {
+  // A failure goes back to the stack to try again.
+  assert.equal(v.projectView({ step: "create", failure: { error: "x" } }).back, true);
+  for (const state of [{ step: "describe" }, { step: "stack" }, { step: "create", report: {} }, { step: "create", failure: { error: "x" } }]) {
     const shown = v.projectView(state);
-    assert.ok([shown.recommend, shown.create, shown.done, shown.addAnyway].filter(Boolean).length <= 1, JSON.stringify(state));
+    assert.ok([shown.recommend, shown.create, shown.done].filter(Boolean).length <= 1, JSON.stringify(state));
   }
   assert.deepEqual(v.projectSteps("stack"), { describe: "complete", stack: "current", create: "" });
 });
 
-test("a created project lists its repository, folder, stack and next steps", () => {
-  const report = { repo: "acme/app", url: "https://github.com/acme/app", directory: "/src/app", stack: "rust", skeleton: "built-in", next_steps: ["file an issue", "run `paja run --once`"] };
-  assert.deepEqual(v.projectResult(report), [
-    ["Repository", "acme/app", "https://github.com/acme/app"],
+test("a created project lists its folder and stack, and its repository once connected", () => {
+  const report = { directory: "/src/app", stack: "rust", skeleton: "built-in", next_steps: ["create it on GitHub"] };
+  const local = v.projectResult(report);
+  assert.deepEqual(local.slice(0, 2), [
     ["Folder", "/src/app"],
     ["Stack", "rust (built-in skeleton)"],
-    ["Next", "file an issue"],
-    ["Then", "run `paja run --once`"],
   ]);
+  assert.equal(local[2][0], "Repository");
+  assert.match(local[2][1], /create an empty one on GitHub/);
+  const connected = { repo: "acme/app", url: "https://github.com/acme/app" };
+  assert.deepEqual(v.projectResult(report, connected)[2], ["Repository", "acme/app", "https://github.com/acme/app"]);
   assert.deepEqual(v.projectResult(null), []);
-  assert.equal(v.deleteHint({ repo: "acme/app" }), "gh repo delete acme/app");
-  assert.equal(v.deleteHint(null), "");
+});
+
+test("connecting needs the GitHub repository, and says where the project went", () => {
+  assert.equal(v.remoteError(" acme/app "), "");
+  assert.match(v.remoteError("  "), /owner\/name or its URL/);
+  assert.deepEqual(v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: true } }), {
+    title: "Repository connected",
+    text: "/src/app is now acme/app, pushed and added.",
+  });
+  // Nothing pushed: it was there already, or newer commits are left for the person to push.
+  assert.equal(v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: false } }).text, "/src/app is now acme/app, already on GitHub, added.");
+  const left = v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: false, unpushed: true, next_steps: ["main has commits newer than GitHub's; push them yourself"] } });
+  assert.match(left.text, /not pushed: main has commits newer than GitHub's; push them yourself/);
+  assert.doesNotMatch(left.text, /pushed and added/);
 });
 
 test("a first issue takes its title from the spec's first heading when none is typed", () => {

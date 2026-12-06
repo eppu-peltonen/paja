@@ -9,9 +9,9 @@ use anyhow::{bail, Context, Result};
 use super::claude::{claude_file, CLAUDE_FILE};
 use super::files::{checks_file, commands_file, high_risk_file, protected_file};
 use super::{
-    find_stacks, git, shape, structure_file, table, workflow_file, Detected, Options, Report,
-    Source, BRANCH, CHECKS_FILE, CI_FILE, COMMANDS_FILE, HIGH_RISK_FILE, MODELS, MODELS_FILE,
-    WORKFLOW_FILE,
+    create_labels, find_stacks, git, shape, structure_file, table, workflow_file, Detected,
+    Options, Report, Source, BRANCH, CHECKS_FILE, CI_FILE, COMMANDS_FILE, HIGH_RISK_FILE, MODELS,
+    MODELS_FILE, WORKFLOW_FILE,
 };
 use crate::ahjo;
 use crate::home::Home;
@@ -145,20 +145,7 @@ pub(super) fn prepare_and_open(
     }
 
     // The label first: a failure here (no permission) stops before anything is pushed.
-    let mut labels_created = Vec::new();
-    for (label, description) in [
-        (&labels.work, "Work for Paja"),
-        (&labels.follow_up, "A non-blocking finding Paja filed"),
-    ] {
-        match crate::forge::gh(
-            ok,
-            &["label", "create", label, "--description", description],
-        ) {
-            Ok(_) => labels_created.push(label.clone()),
-            Err(err) if err.to_string().contains("already exists") => {}
-            Err(err) => return Err(err.context(format!("creating the label `{label}`"))),
-        }
-    }
+    let labels_created = create_labels(&crate::forge::GhForge::new(home, ok), None, &labels)?;
 
     git(work, &["add", "-A"])?;
     if git(work, &["status", "--porcelain"])?.is_empty() {

@@ -23,6 +23,7 @@ use crate::jono::{Labels, LABELS_FILE};
 use crate::structure::STRUCTURE_FILE;
 
 mod claude;
+mod connect;
 mod detect;
 mod files;
 mod generate;
@@ -32,6 +33,7 @@ mod scaffold;
 mod shape;
 mod table;
 use claude::{new_claude_file, CLAUDE_FILE};
+pub use connect::{run_connect, ConnectReport};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
 use files::{checks_file, commands_file, high_risk_file, protected_file};
 pub use generate::check_stack;
@@ -39,9 +41,7 @@ use pull_request::prepare_and_open;
 pub use recommend::{
     choose_stack, recommend, skeleton_of, split_preferences, Recommendation, Recommendations,
 };
-pub use scaffold::{
-    check_name, check_target, run_new, NewOptions, NewReport, PartlyCreated, STACKS,
-};
+pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
 use table::{detect_stacks, Stack};
 
@@ -212,6 +212,34 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Create the `work` and `follow-up` labels in `repo` (`owner/name`; the checkout's own
+/// repository when None); the ones created (one it already had is not listed).
+fn create_labels(
+    forge: &crate::forge::GhForge,
+    repo: Option<&str>,
+    labels: &Labels,
+) -> Result<Vec<String>> {
+    let mut created = Vec::new();
+    for (label, description) in [
+        (&labels.work, "Work for Paja"),
+        (&labels.follow_up, "A non-blocking finding Paja filed"),
+    ] {
+        if forge.create_label(repo, label, description)? {
+            created.push(label.clone());
+        }
+    }
+    Ok(created)
+}
+
+/// `text`, then the `Next:` steps a report ends with, one per line.
+fn with_next_steps(mut text: String, steps: &[String]) -> String {
+    text.push_str("\n\nNext:\n");
+    for step in steps {
+        text.push_str(&format!("  {step}\n"));
+    }
+    text.trim_end().to_string()
 }
 
 fn git_succeeds(dir: &Path, args: &[&str]) -> bool {

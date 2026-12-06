@@ -332,7 +332,7 @@ async fn repo_add(path: String) -> Value {
     off_main(move |home| repo_add_in(home, Path::new(path.trim()))).await
 }
 
-/// [`repo_add`] for `home`; New project adds a project's clone with it too.
+/// [`repo_add`] for `home`; Connect adds the project it connected with it too.
 pub fn repo_add_in(home: &Home, path: &Path) -> Value {
     paja::mestari::sync(home, path)
         .and_then(|report| Ok(serde_json::to_value(report)?))
@@ -353,21 +353,19 @@ async fn new_project_recommend(building: String, prefer: String) -> Value {
     off_main(move |home| new_project::recommend_in(home, &building, &prefer)).await
 }
 
-/// Create a project as `paja init --new` does and add its clone, each progress line sent to the
-/// window as [`new_project::PROGRESS`]: [`new_project::create_in`].
+/// Create a project as `paja init --new` does, each progress line sent to the window as
+/// [`new_project::PROGRESS`]: [`new_project::create_in`].
 #[tauri::command]
 async fn new_project_create(
     app: tauri::AppHandle,
     name: String,
     stack: String,
-    public: bool,
     folder: String,
 ) -> Value {
     off_main(move |home| {
         let form = new_project::NewProject {
             name: &name,
             stack: &stack,
-            public,
             folder: &folder,
         };
         new_project::create_in(home, &form, move |line| {
@@ -375,6 +373,13 @@ async fn new_project_create(
         })
     })
     .await
+}
+
+/// Connect a local project to the GitHub repository the person created for it, as `paja init
+/// --connect` does, and add it: [`new_project::connect_in`].
+#[tauri::command]
+async fn repo_connect(path: String, repository: String) -> Value {
+    off_main(move |home| new_project::connect_in(home, &path, &repository)).await
 }
 
 /// The text of a `.md` spec file for a new project's first issue: [`new_project::read_spec_in`].
@@ -837,6 +842,7 @@ pub fn run() {
             new_project_check,
             new_project_recommend,
             new_project_create,
+            repo_connect,
             new_project_spec,
             repo_check,
             kaava,
@@ -1073,9 +1079,9 @@ mod tests {
     /// A fake `gh` for every test (the variable is process-wide): it logs its arguments to
     /// `gh.log` in the checkout it runs in, fails when that checkout has a `gh-down` file, names
     /// the repository `acme/app`, prints a URL for a new issue and an empty list for any `api`
-    /// call (no open issues). `repo create <name>` prints
-    /// `https://github.com/acme/<name>`, and `repo clone <url> <dir>` clones the bare repository
-    /// `<dir>.git` with a git identity set. A shell script, so Unix only.
+    /// call (no open issues); `repo view` prints the file `name` in the checkout instead when
+    /// there is one. It also gives git an identity for the commits New project makes. A shell
+    /// script, so Unix only.
     #[cfg(unix)]
     pub(crate) fn fake_gh() {
         use std::os::unix::fs::PermissionsExt;
@@ -1092,14 +1098,19 @@ mod tests {
                  \"repo view\") if [ -f name ]; then cat name; else echo '{\"nameWithOwner\": \"acme/app\"}'; fi ;;\n\
                  \"issue create\") echo https://github.com/acme/app/issues/9 ;;\n\
                  api*) echo '[]' ;;\n\
-                 \"repo create\") echo \"https://github.com/acme/$3\" ;;\n\
-                 \"repo clone\") git clone -q \"$4.git\" \"$4\" && git -C \"$4\" config user.name test \
-                 && git -C \"$4\" config user.email test@example.com ;;\n\
                  esac\n",
             )
             .unwrap();
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::env::set_var("PAJA_GH", &gh);
+            for (name, value) in [
+                ("GIT_AUTHOR_NAME", "test"),
+                ("GIT_AUTHOR_EMAIL", "test@example.com"),
+                ("GIT_COMMITTER_NAME", "test"),
+                ("GIT_COMMITTER_EMAIL", "test@example.com"),
+            ] {
+                std::env::set_var(name, value);
+            }
             dir
         });
     }
