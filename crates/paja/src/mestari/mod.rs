@@ -843,7 +843,7 @@ fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, backend: Ba
 
 /// Ask on stderr and read a yes or no from stdin. `PAJA_TEST_ANSWER` stands in for the person
 /// in tests (the smoke harness has no terminal).
-fn confirmed() -> Result<bool> {
+pub(crate) fn confirmed() -> Result<bool> {
     // Like `progress`, never a panic on a closed stderr.
     {
         use std::io::Write as _;

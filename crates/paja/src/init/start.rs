@@ -76,7 +76,7 @@ pub fn not_set_up(home: &Home, repo: &Path) -> Result<Option<String>> {
 /// up for it ([`set_up`]). Not for a pool's worker, whose pool did it, nor a run after a tamper
 /// stop, which records the person's check before running git there again (`skip`). On a
 /// terminal (`confirm`) the person is asked first, since the setup runs the init agent and
-/// merges a pull request (`PAJA_TEST_ANSWER` answers in debug builds); a run nobody confirms
+/// merges a pull request; a run nobody confirms
 /// sets up only where its agents may run ([`crate::mestari::ready::may_set_up`]).
 pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result<()> {
     if skip {
@@ -97,21 +97,14 @@ pub fn before_run(home: &Home, repo: &Path, confirm: bool, skip: bool) -> Result
     Ok(())
 }
 
-/// Ask on stderr whether to set up the repository, whose default branch is `branch`.
+/// Ask on stderr whether to set up the repository, whose default branch is `branch`, as a run
+/// asks before its first agent (`PAJA_TEST_ANSWER` answers in debug builds).
 fn confirmed(branch: &str) -> Result<bool> {
     crate::mestari::progress(&format!(
         "Paja isn't set up for this repository yet ({CHECKS_FILE} isn't on {branch}). Setting it \
          up opens Paja's setup pull request, as `paja init` does, and merges it once its CI passes."
     ));
-    eprint!("Set it up now? [y/N] ");
-    let mut answer = String::new();
-    match std::env::var("PAJA_TEST_ANSWER") {
-        Ok(forced) if cfg!(debug_assertions) => answer = forced,
-        _ => {
-            std::io::stdin().read_line(&mut answer)?;
-        }
-    }
-    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    crate::mestari::confirmed()
 }
 
 /// Set the repository at `repo` up for Paja when its default branch isn't: open the setup pull
