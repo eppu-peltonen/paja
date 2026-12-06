@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 
 use super::pull_request::open_pull_request;
-use super::{default_branch, git, git_succeeds, Options, BRANCH, CHECKS_FILE};
+use super::{git, git_succeeds, Options, BRANCH, CHECKS_FILE};
 use crate::ahjo;
 use crate::forge::{Checks, Forge, GhForge};
 use crate::home::Home;
@@ -43,23 +43,33 @@ const WAIT: Wait = Wait {
     again: Duration::from_secs(10),
 };
 
-/// The name of the default branch of the repository at `repo`, after a fetch, when Paja isn't
-/// set up there: it has no `.paja/checks`. None when Paja is set up, and when the repository has
-/// no `origin` to open the setup pull request on (the run then says what is missing).
+/// The name of the default branch of the repository at `repo` when Paja isn't set up there: it
+/// has no `.paja/checks`. None when Paja is set up, and when the branch can't be read here (no
+/// checkout, no `origin`, no default branch), which the run itself then reports. The branch is
+/// read as the run reads it ([`ahjo::default_branch`]); only a repository that lacks the file
+/// is fetched to make sure, so a set-up repository's run fetches as it always has.
 pub fn not_set_up(home: &Home, repo: &Path) -> Result<Option<String>> {
-    let ok = ahjo::untampered(home, repo)?;
-    let top = PathBuf::from(git(ok.path(), &["rev-parse", "--show-toplevel"])?);
-    if !git_succeeds(&top, &["remote", "get-url", "origin"]) {
+    let Ok(ok) = ahjo::untampered(home, repo) else {
+        return Ok(None);
+    };
+    if !git_succeeds(ok.path(), &["remote", "get-url", "origin"]) {
         return Ok(None);
     }
-    git(&top, &["fetch", "-q", "origin"]).map_err(|err| {
+    let lacks = || {
+        let (commit, rev) = ahjo::default_branch(&ok).ok().flatten()?;
+        let file = ahjo::show_at(ok.path(), &commit, CHECKS_FILE).ok()?;
+        file.is_none()
+            .then(|| rev.strip_prefix("origin/").unwrap_or(&rev).to_string())
+    };
+    if lacks().is_none() {
+        return Ok(None);
+    }
+    git(ok.path(), &["fetch", "-q", "origin"]).map_err(|err| {
         err.context(
             "fetching origin to see whether Paja is set up; check the network and `gh auth status`",
         )
     })?;
-    let (branch, base) = default_branch(&top)?;
-    let set_up = git_succeeds(&top, &["cat-file", "-e", &format!("{base}:{CHECKS_FILE}")]);
-    Ok((!set_up).then_some(branch))
+    Ok(lacks())
 }
 
 /// Set the repository at `repo` up for Paja when its default branch isn't: open the setup pull

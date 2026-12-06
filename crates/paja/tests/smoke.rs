@@ -5043,16 +5043,29 @@ fn run_check_reports_each_check_and_the_fix_for_a_failure() {
             .contains("not logged in"),
         "{signed_in}"
     );
-    let checks = check(&report, "checks");
-    assert_eq!(checks["status"], "failed", "{checks}");
+    // No `.paja/checks`: Paja isn't set up, which a run does first, so it is a warning, and
+    // the checks the setup takes care of aren't made.
+    let setup = check(&report, "setup");
+    assert_eq!(setup["status"], "warning", "{setup}");
     assert!(
-        checks["fix"].as_str().unwrap().contains("add it"),
-        "{checks}"
+        setup["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Paja isn't set up for this repository yet: .paja/checks"),
+        "{setup}"
     );
-    assert!(
-        checks["detail"].as_str().unwrap().contains(".paja/checks"),
-        "{checks}"
-    );
+    assert!(setup["fix"].as_str().unwrap().contains("Start"), "{setup}");
+    assert_eq!(report["set_up"], false, "{report}");
+    for unset in ["checks", "work label", "ci"] {
+        assert!(
+            !report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["name"] == unset),
+            "{unset}: {report}"
+        );
+    }
     // The rest still passed.
     assert_eq!(check(&report, "git")["status"], "ok");
 }

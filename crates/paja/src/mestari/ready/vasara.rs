@@ -197,11 +197,11 @@ fn checks(repo: &Path, commit: &str, rev: &str) -> Check {
             format!("{file} on {rev} has no commands"),
             "put one check command per line in it (for example `cargo test`), commit and push",
         ),
+        // Only asked of a repository Paja is set up for ([`set_up`]).
         Ok(None) => failed(
             CHECKS,
-            format!("{file} is missing on {rev}"),
-            "add it with one check command per line (for example `cargo test`), commit and push \
-             it to the default branch",
+            format!("Paja isn't set up for this repository yet: {file} isn't on {rev}"),
+            "press Start in Paja Desk, or run `paja run`, which sets it up first",
         ),
         Err(err) => failed(
             CHECKS,
