@@ -30,6 +30,7 @@ use crate::jono::{self, Status, WorkItem};
 use crate::run::{Arbitrated, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
 
 mod guards;
+mod park;
 mod second;
 mod touches;
 
@@ -522,21 +523,14 @@ pub(super) fn settle(
         })?;
         return answered(scene, question, answer, &ruling.reason, round);
     }
-    // To the person: the arbiter's sharper question when it has one, else the raw one (with
-    // the reason when Mestari overruled an answer).
-    let asked = match (refusal, sharpened(ruling)) {
-        (None, Some(sharper)) => sharper,
-        (None, None) => question.to_string(),
-        (Some(why), sharper) => {
-            progress(&format!("the arbiter's answer is overruled: {why}"));
-            sharper.unwrap_or_else(|| {
-                format!(
-                    "{question}\n\n(Paja's arbiter looked at this first, but Mestari couldn't let \
-                     the arbiters' answer stand, so a person decides: {why}.)"
-                )
-            })
-        }
-    };
+    if let Some(why) = refusal {
+        // The arbiter answered, so the question is technical: it waits, nobody is asked.
+        account(None)?;
+        event(park::overruled(base, ruling, why))?;
+        return park::wait(scene, question, ruling, why, round);
+    }
+    // To the person: the arbiter's sharper question when it has one, else the raw one.
+    let asked = sharpened(ruling).unwrap_or_else(|| question.to_string());
     account(Some(&asked))?;
     event(Arbitrated {
         question: Some(clip(&asked)),

@@ -172,6 +172,14 @@ pub enum RunReport {
         answer: String,
         rounds: u32,
     },
+    /// The arbiter answered a technical question but Mestari couldn't let the answer stand, so
+    /// the item is set waiting with `why` as its note. Nobody was asked: only a product or
+    /// intent question reaches the person.
+    Waiting {
+        number: u64,
+        why: String,
+        rounds: u32,
+    },
     /// The person pressed Ctrl-C. The item stays active, and the next `paja run` resumes it in
     /// the same environment.
     Stopped { number: u64, rounds: u32 },

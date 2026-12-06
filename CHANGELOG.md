@@ -17,6 +17,12 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **Technical questions never reach you.** When the arbiter answers an escalation but Mestari can't let the answer
+  stand (the arbiter already answered that question once or the item three times, or a second arbiter couldn't read
+  the answer), the item is now set waiting with a note naming the question, the arbiter's answer and why, instead of
+  asking you. Only product and intent questions, and the arbiter's own "ask the person" verdicts, come to you. `paja
+  run --json` reports such an item with `outcome: waiting`; `paja work set N queued` sends it on.
+
 ## 0.6.1
 
 - **Start sets up a repository Paja isn't set up for.** Pressing Start in Paja Desk (or `paja run`) on a repository
