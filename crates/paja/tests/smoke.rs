@@ -14575,6 +14575,8 @@ fn checks_that_change_the_worktree_fail_and_are_put_back() {
     assert!(!f.gh_log().contains("pr create"));
     let log = std::fs::read_to_string(f.home.join("events.jsonl")).unwrap();
     assert!(log.contains("changed the worktree or its commits"), "{log}");
+    // It names what the checks left, so the builder needn't guess.
+    assert!(log.contains("?? stray.txt"), "{log}");
 }
 
 #[test]

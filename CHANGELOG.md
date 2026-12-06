@@ -17,6 +17,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **Vasara says which files the checks changed.** When running the checks leaves the worktree changed, the failure
+  now lists what `git status` shows (up to 20 lines) and says that a tracked file a check regenerates has to be
+  committed as the check writes it. Before, it only said that something changed, and a builder could spend rounds
+  and questions guessing which file it was.
+
 - **Upgrading from Paja Desk no longer asks for a restart.** The 0.6.1 installer asked to reboot when something was
   left in Paja Desk's old folder, such as a `paja.exe` still running for Claude Code or a file another program put
   there. That folder is already off `PATH`, so nothing needs the restart: what's left is still removed at the next one,

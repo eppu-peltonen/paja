@@ -55,6 +55,39 @@ fn run_checks_in(
     Ok(None)
 }
 
+/// The most `git status` lines [`moved`] shows.
+const MOVED_SHOWN: usize = 20;
+
+/// Vasara's failure when running the checks changed the worktree or its commits. `changed` is
+/// `git status --porcelain` afterwards: naming the files lets the builder find what wrote them
+/// (a build that regenerates a tracked file, say) instead of guessing.
+pub(super) fn moved(changed: &[String]) -> String {
+    let mut text =
+        "Running the checks changed the worktree or its commits; the change was put back. \
+                    Tests and builds must not write to the source tree or commit."
+            .to_string();
+    if changed.is_empty() {
+        return text;
+    }
+    text.push_str(
+        " What the checks left changed (`git status --porcelain`; git-ignored files don't count):\n\n",
+    );
+    for line in changed.iter().take(MOVED_SHOWN) {
+        text.push_str(&format!("    {line}\n"));
+    }
+    if changed.len() > MOVED_SHOWN {
+        text.push_str(&format!(
+            "    ... and {} more\n",
+            changed.len() - MOVED_SHOWN
+        ));
+    }
+    text.push_str(
+        "\nA tracked file a check regenerates (generated code, a lockfile) must be committed as the \
+         check writes it, or the check must write it outside the tree.",
+    );
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::run_checks_in;
@@ -153,6 +186,23 @@ mod tests {
             assert_eq!(home, Path::new("/inside/home"));
             assert_eq!(identity, &["GIT_AUTHOR_NAME=Ann"]);
         }
+    }
+
+    #[test]
+    fn a_check_that_changes_the_tree_names_what_it_changed() {
+        assert!(!super::moved(&[]).contains("git status"));
+        let said = super::moved(&["M frontend/src/routeTree.gen.ts".into()]);
+        assert!(
+            said.contains("    M frontend/src/routeTree.gen.ts\n"),
+            "{said}"
+        );
+        let many: Vec<String> = (0..25).map(|n| format!("?? f{n}")).collect();
+        let said = super::moved(&many);
+        assert!(
+            said.contains("?? f19") && !said.contains("?? f20"),
+            "{said}"
+        );
+        assert!(said.contains("... and 5 more"), "{said}");
     }
 
     #[test]

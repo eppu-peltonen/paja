@@ -37,8 +37,13 @@ pub(super) trait Vcs {
     /// Whether the branch went on from `from` by plain commits: `from` is in its history and
     /// no merge commit came after it.
     fn plain_since(&self, from: &str) -> Result<bool>;
+    /// What in the worktree is changed or untracked, as `git status --porcelain` lines (each
+    /// untracked file by name), with no leading space.
+    fn changed(&self) -> Result<Vec<String>>;
     /// Whether nothing in the worktree is changed or untracked.
-    fn clean(&self) -> Result<bool>;
+    fn clean(&self) -> Result<bool> {
+        Ok(self.changed()?.is_empty())
+    }
     /// The index with the flags it holds on each file.
     fn index(&self) -> Result<Index>;
     /// Whether a merge is under way in the worktree.

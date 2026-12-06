@@ -79,8 +79,10 @@ impl Vcs for GitVcs<'_> {
                 .is_empty())
     }
 
-    fn clean(&self) -> Result<bool> {
-        Ok(self.git(&["status", "--porcelain"])?.is_empty())
+    fn changed(&self) -> Result<Vec<String>> {
+        // Each untracked file by name, not its folder; `git` trims the output, so every line is.
+        let out = self.git(&["status", "--porcelain", "--untracked-files=all"])?;
+        Ok(out.lines().map(|l| l.trim_start().to_string()).collect())
     }
 
     fn index(&self) -> Result<Index> {
