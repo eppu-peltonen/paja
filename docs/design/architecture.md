@@ -37,7 +37,8 @@ in `.paja/structure` (zero each) hold it:
 platform
 events (with its submodule compat), home
 sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
-  public comment's quoted text and body file), run (the `run.*` event names
+  public comment's quoted text and body file), design (Paja's design rules and rules for agents), run (the
+  `run.*` event names
   and what a step spent)
 ahjo
 forge (Jono's interface to GitHub)
@@ -229,84 +230,82 @@ a sync judges it. A sync that reads its full limit of issues refuses to close an
 not see.
 
 `paja work answer <issue> <text>` records a person's answer to an escalated item (`work.answered`, with the question it
-answers) and queues the item again under the home lock, then posts the answer as a comment on the issue, made public like Paja's own comments: paths and tokens hidden, mentions made inert (an agent can write the answer too), and cut to fit. The log keeps the answer as given. Each item
-keeps its `answers`, and every later run passes them to the builder and the reviewers, since agents can't read the
-issue's comments; a reply on the issue alone doesn't reach them, and Paja's question on the issue says so. For the
-same reason `paja work set <issue> queued` refuses an escalated item and points at `paja work answer`; it is the only
-way an escalated item is queued again with its answer. Setting it `active` or `waiting` and then `queued` by hand still
-works, as a deliberate escape hatch for an item that needs no answer; it drops the escalation's question.
-`paja work file --title --body` opens a new issue with the work label. Both use `gh`, and the MCP tools `work_answer` and
-`work_file` do the same.
-`paja work draft <text>` (and `work_draft`) is the "agent drafts spec" step before filing: one fresh read-only agent
-session on the `spec` role (`mestari::draft`) reads the default branch in its own Ahjo checkout (`<repo>-<hash>-draft`,
-one draft per repository at a time, removed after) and turns the person's few words into a spec issue: a title and a
-body with Goal, What to do, Design, Out of scope, a Done when checklist, Assumptions where the words can be read more
-than one way, and a `Touches:` line the pool plans by. Design, grounded in the code and the project's design rules
-(`CLAUDE.md`, `.paja/structure`), says which module owns the change, what its interface gains or loses in the caller's
-terms, what stays hidden, any new dependency between modules and its direction, and what the deciding code must not
-touch directly; a change with no design in it (a doc fix, a version bump) has one line saying so instead. When the code
-the change lands in is over its budget or lacks the seam it needs, the spec is the preparation (behaviour unchanged)
-and the change itself is named under Out of scope. A reviewer holds a change to its issue's `## Design` section: a
-departure is a blocker unless the pull request's commits say why the spec's design was wrong, and then the reviewer
-judges the reason. The person's words are quoted at the end, so the builder and reviewers can
-check the spec against what was asked. Nothing is filed: the person edits the draft and files it with `paja work file`,
-which is their approval of the spec. Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or
-`failed` with what a draft that gave no spec spent); no state is derived from it.
-`paja work draft --from <n> [text]` (and `work_draft` with `from`) drafts from an existing open issue, usually an
-outside contributor's idea (see `CONTRIBUTING.md`); the text is then optional and steers the draft. Before any agent
-runs, `jono::outside_issue` reads the issue's number, title, body, author and URL with `gh issue view --json` (read
-only: nothing is labelled, closed or commented on); a missing issue, a failing `gh` or a closed issue is refused with
-an error naming the issue, and nothing is recorded. Comments are not read. The issue reaches the agent after its
-instructions as one `<issue number="n">` block of data, never as the request: its title and body pass through triage's
-`as_data`, so they can't open or close a prompt tag or hide in format characters, and the body is cut at
-`MAX_ISSUE_BODY` characters. The drafted body ends, after the `---` rule, with `Drafted from #<n>, opened by <login>.`
-(a link GitHub renders, the login without `@` so nobody is notified) and then the person's words, if any; the issue's
-text is not quoted. The draft's JSON has `from` (null without `--from`), and `work.drafted` carries `from`, failed
-drafts included.
-`paja survey` (and the MCP tool `survey`, `mestari::survey`) is the one agent that reads the whole codebase rather than
-one change, so structure that decays one reasonable diff at a time is caught somewhere. One fresh read-only session on
-the `survey` role reads the default branch in its own Ahjo checkout (`<repo>-<hash>-survey`, one survey per repository
-at a time under a lock in the home, removed after), under the deny-list hook with the read-only tools. Paja computes
-what it is given, the agent doesn't: the design rules (the section of `CLAUDE.md` on the default branch whose heading
-names them, else the reviewers' floor), the structure report (`structure::standing`: every finding of `.paja/structure`
-already on the default branch, and the twenty longest source files), churn (the files changed by the most of the
-last fifty commits there, with their counts; a file both long and often changed is where bad structure costs most)
-and the titles of the newest fifty open `Survey:` issues opened by an account that can write to the repository
-(`Forge::open_issues_titled`, the prefix matched in any letter case), which it is told never to return again.
-It returns at most three findings, worst first, each with the rule broken, the evidence, what it costs and a spec in
-the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an empty
-list, "nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding as an issue titled
-`Survey: <title>` with no label (`Forge::open_issue` with None), its body the spec, then the rule, evidence and cost
-and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences
-kept) and cut to fit GitHub's limits; Jono takes it only once the person adds the work label,
-which is their approval. A finding a writer's open `Survey:` issue has by title (letter case and spacing aside), or
-one filed earlier in the same survey, isn't filed again; a closed one doesn't count. Each survey is recorded as `survey.ran` (`{repo, base, findings:
-[{rule, title, paths, issue}], model, steps}`, or `failed` with what a survey without an answer spent), and Posti
-sends one `surveyed` notice when it filed or failed to file any. `--json` prints `{repo, base, findings}` with each
-finding's full spec and its `issue`: `{state: "filed" | "already_open", url}` or `{state: "failed", error}`. An idle
-`paja run --every` pass or pool surveys on its own (`mestari/survey/due.rs`, through `mestari::idle_work`, which runs
-the daily triage first when it is due): when the last `survey.ran` or `survey.failed` (`{repo, error}`, recorded when
-such a survey fails) is a week old, at least ten `run.landed` events of the repository came after it, no usage hold is
-in force and `.paja/queue` doesn't say `survey = off`, asked again under the survey's lock; a survey already running is
-skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed one's error line.
-`paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's question through with Mestari: one
-read-only agent call that replies and, for a direction, writes the answer for the person to confirm with `paja work
-answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its next status change (see
-[landing](./landing.md)).
-`paja work set <issue> waiting --note "<what it waits for>"` (and `work_set`) parks an item on something outside the
-factory, such as a real usage-limit hit to capture, so nobody is asked: the note is required, no run of this home claims
-it, Posti sends nothing, an escalated item's needs-answer label comes off, and `paja pool status` lists it after the
-queued items in `waiting`, with `why` saying what it waits for and `outside` true (as for an item another home set
-waiting), so Paja Desk shows it in its Next region and Jono's station apart from the queue, and never under needs you. The
-issue gets the waiting label (the work label and `-waiting`), so no factory of any home takes it: a claim
-on it never goes stale, as with the needs-answer label; a sync records an issue with the label and no claim as held by
-`none (labelled waiting)`; and a factory that claims an issue which got the label since its last sync finds it on the
-read-back, deletes its own claim comment and records the item as held. Stop a run that holds the item first: a run
-carries on and may land or escalate it. Statuses are kept per home, as escalations are: a home that never set the item waiting shows it as set waiting
-from another machine. Queued from another home, the item is free for every factory, but the home that set it waiting keeps it
-waiting in its own log until it is queued there too. `paja work set <issue> queued` takes
-that label off, frees the claim and queues it again. A closed waiting item's environment is freed like a closed
-escalated one's.
+answers) and queues the item again under the home lock, then posts the answer as a comment on the issue, made public
+like Paja's own comments: paths and tokens hidden, mentions made inert (an agent can write the answer too), and cut to
+fit. The log keeps the answer as given. Each item keeps its `answers`, and every later run passes them to the builder
+and the reviewers, since agents can't read the issue's comments; a reply on the issue alone doesn't reach them, and
+Paja's question on the issue says so. For the same reason `paja work set <issue> queued` refuses an escalated item and
+points at `paja work answer`; it is the only way an escalated item is queued again with its answer. Setting it `active`
+or `waiting` and then `queued` by hand still works, as a deliberate escape hatch for an item that needs no answer; it
+drops the escalation's question. `paja work file --title --body` opens a new issue with the work label. Both use `gh`,
+and the MCP tools `work_answer` and `work_file` do the same. `paja work draft <text>` (and `work_draft`) is the "agent
+drafts spec" step before filing: one fresh read-only agent session on the `spec` role (`mestari::draft`) reads the
+default branch in its own Ahjo checkout (`<repo>-<hash>-draft`, one draft per repository at a time, removed after) and
+turns the person's few words into a spec issue: a title and a body with Goal, What to do, Design, Out of scope, a Done
+when checklist, Assumptions where the words can be read more than one way, and a `Touches:` line the pool plans by.
+Design, grounded in the code and the design rules (Paja's own, which the prompt carries, with any `CLAUDE.md` and
+`.paja/structure` add), says which module owns the change, what its interface gains or loses in the caller's terms, what
+stays hidden, any new dependency between modules and its direction, and what the deciding code must not touch directly;
+a change with no design in it (a doc fix, a version bump) has one line saying so instead. When the code the change lands
+in is over its budget or lacks the seam it needs, the spec is the preparation (behaviour unchanged) and the change
+itself is named under Out of scope. A reviewer holds a change to its issue's `## Design` section: a departure is a
+blocker unless the pull request's commits say why the spec's design was wrong, and then the reviewer judges the reason.
+The person's words are quoted at the end, so the builder and reviewers can check the spec against what was asked.
+Nothing is filed: the person edits the draft and files it with `paja work file`, which is their approval of the spec.
+Each draft is recorded as `work.drafted` (`{repo, said, title, model, steps}`, or `failed` with what a draft that gave
+no spec spent); no state is derived from it. `paja work draft --from <n> [text]` (and `work_draft` with `from`) drafts
+from an existing open issue, usually an outside contributor's idea (see `CONTRIBUTING.md`); the text is then optional
+and steers the draft. Before any agent runs, `jono::outside_issue` reads the issue's number, title, body, author and URL
+with `gh issue view --json` (read only: nothing is labelled, closed or commented on); a missing issue, a failing `gh` or
+a closed issue is refused with an error naming the issue, and nothing is recorded. Comments are not read. The issue
+reaches the agent after its instructions as one `<issue number="n">` block of data, never as the request: its title and
+body pass through triage's `as_data`, so they can't open or close a prompt tag or hide in format characters, and the
+body is cut at `MAX_ISSUE_BODY` characters. The drafted body ends, after the `---` rule, with `Drafted from #<n>, opened
+by <login>.` (a link GitHub renders, the login without `@` so nobody is notified) and then the person's words, if any;
+the issue's text is not quoted. The draft's JSON has `from` (null without `--from`), and `work.drafted` carries `from`,
+failed drafts included. `paja survey` (and the MCP tool `survey`, `mestari::survey`) is the one agent that reads the
+whole codebase rather than one change, so structure that decays one reasonable diff at a time is caught somewhere. One
+fresh read-only session on the `survey` role reads the default branch in its own Ahjo checkout (`<repo>-<hash>-survey`,
+one survey per repository at a time under a lock in the home, removed after), under the deny-list hook with the
+read-only tools. Paja computes what it is given, the agent doesn't: Paja's design rules, with the project's own (the
+section of `CLAUDE.md` on the default branch whose heading names them) after them when it has some, the structure report
+(`structure::standing`: every finding of `.paja/structure` already on the default branch, and the twenty longest source
+files), churn (the files changed by the most of the last fifty commits there, with their counts; a file both long and
+often changed is where bad structure costs most) and the titles of the newest fifty open `Survey:` issues opened by an
+account that can write to the repository (`Forge::open_issues_titled`, the prefix matched in any letter case), which it
+is told never to return again. It returns at most three findings, worst first, each with the rule broken, the evidence,
+what it costs and a spec in the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending
+with `Touches:`); an empty list, "nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding
+as an issue titled `Survey: <title>` with no label (`Forge::open_issue` with None), its body the spec, then the rule,
+evidence and cost and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made
+inert, code fences kept) and cut to fit GitHub's limits; Jono takes it only once the person adds the work label, which
+is their approval. A finding a writer's open `Survey:` issue has by title (letter case and spacing aside), or one filed
+earlier in the same survey, isn't filed again; a closed one doesn't count. Each survey is recorded as `survey.ran`
+(`{repo, base, findings: [{rule, title, paths, issue}], model, steps}`, or `failed` with what a survey without an answer
+spent), and Posti sends one `surveyed` notice when it filed or failed to file any. `--json` prints `{repo, base,
+findings}` with each finding's full spec and its `issue`: `{state: "filed" | "already_open", url}` or `{state: "failed",
+error}`. An idle `paja run --every` pass or pool surveys on its own (`mestari/survey/due.rs`, through
+`mestari::idle_work`, which runs the daily triage first when it is due): when the last `survey.ran` or `survey.failed`
+(`{repo, error}`, recorded when such a survey fails) is a week old, at least ten `run.landed` events of the repository
+came after it, no usage hold is in force and `.paja/queue` doesn't say `survey = off`, asked again under the survey's
+lock; a survey already running is skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool
+tags a failed one's error line. `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's
+question through with Mestari: one read-only agent call that replies and, for a direction, writes the answer for the
+person to confirm with `paja work answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its
+next status change (see [landing](./landing.md)). `paja work set <issue> waiting --note "<what it waits for>"` (and
+`work_set`) parks an item on something outside the factory, such as a real usage-limit hit to capture, so nobody is
+asked: the note is required, no run of this home claims it, Posti sends nothing, an escalated item's needs-answer label
+comes off, and `paja pool status` lists it after the queued items in `waiting`, with `why` saying what it waits for and
+`outside` true (as for an item another home set waiting), so Paja Desk shows it in its Next region and Jono's station
+apart from the queue, and never under needs you. The issue gets the waiting label (the work label and `-waiting`), so no
+factory of any home takes it: a claim on it never goes stale, as with the needs-answer label; a sync records an issue
+with the label and no claim as held by `none (labelled waiting)`; and a factory that claims an issue which got the label
+since its last sync finds it on the read-back, deletes its own claim comment and records the item as held. Stop a run
+that holds the item first: a run carries on and may land or escalate it. Statuses are kept per home, as escalations are:
+a home that never set the item waiting shows it as set waiting from another machine. Queued from another home, the item
+is free for every factory, but the home that set it waiting keeps it waiting in its own log until it is queued there
+too. `paja work set <issue> queued` takes that label off, frees the claim and queues it again. A closed waiting item's
+environment is freed like a closed escalated one's.
 
 ## The run loop
 
@@ -589,7 +588,9 @@ three more):
    first: commits that reshape the code with behaviour unchanged and the checks passing, then the change, in the same
    pull request. A project with `.paja/structure` on its default branch is told Vasara checks those rules too. When
    making room is bigger than the change, the builder asks with `PAJA-QUESTION:` (below), recommending a preparatory
-   issue this one should depend on, since that is a question of scope.
+   issue this one should depend on, since that is a question of scope. The prompt also carries Paja's ten design rules
+   (`design.rs`) and its rules for agents (no edit to a failing test it fixes, no secrets, errors that say what to
+   do), so a project's `CLAUDE.md` needn't.
    A fix round (after failed checks, a `changes` verdict or a round with no commits) resumes the builder's own
    session from earlier in the same run with `--resume <session_id>` and sends only the feedback, so it keeps what it
    learned and its earlier turns come from the prompt cache. It runs with the same flags and hook as any session.
@@ -676,7 +677,8 @@ three more):
 
    `paja init` (`init.rs`) writes, in one pull request, `.paja/checks`, `.paja/commands`, `.paja/protected`, `.paja/models`,
    `.paja/high-risk`, `.paja/structure`, `.paja/ci` or a workflow, and the "Working with Paja" section of `CLAUDE.md`
-   (`init/claude.rs`), which carries the ten design rules of `canon.md` in words that fit any project. Its
+   (`init/claude.rs`): how Paja works there and the project's checks, nothing of Paja's rules, which its agents get in
+   their prompts (`design.rs`); `--force` takes out the rules an older `paja init` wrote into the section. Its
    `.paja/structure` (`init/shape.rs`) comes from the stacks it found: each stack's shape, kept with its other
    detection data in the built-in table (`init/table.rs`) and found by the stack's manifest whether the agent or the
    table proposed the stack, gives a loose `file-lines` budget for its source files, a `forbid` rule per suppression

@@ -5,6 +5,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Paja's design rules stay inside Paja.** `paja init` no longer writes the ten design rules or a list of rules
+  for agents into your project's `CLAUDE.md`: Paja gives them to its builder, reviewers, spec writer and surveyor in
+  their prompts, and any design rules your own `CLAUDE.md` has add to them. The "Working with Paja" section now only
+  says how Paja works in the repository and lists its checks. A new `CLAUDE.md` is titled with your checkout's name
+  instead of the name of Paja's temporary folder. On a repository an older `paja init` set up, `paja init --force`
+  takes those rules back out of the section and leaves the rest of your `CLAUDE.md` as it is.
+
 - **Paja no longer creates GitHub repositories.** `paja init --new` now makes a local git project in a new folder and
   commits the walking skeleton on `main`; nothing reaches GitHub. Create an empty repository there yourself (no README,
   licence or `.gitignore`), under any account, private or public, then run `paja init --connect <owner>/<name>` (or its

@@ -147,8 +147,10 @@ and none of the agent's toolchains or services are kept.
 - `.paja/protected`, the names of the files that only configure the stack's checks, which agents never write (see
   [safety.md](./safety.md)); each is in `.paja/high-risk` too.
 - `.paja/structure`, Vasara's structure rules (see [Structure rules](#structure-rules)).
-- `CLAUDE.md`: a starter with the project's commands, the rules for agents and the ten design rules, or, when the
-  repository has one, a "Working with Paja" section appended to it, the rest untouched.
+- `CLAUDE.md`: a starter titled with the checkout's name, with a "Working with Paja" section that says how Paja works
+  there and lists the project's checks, or, when the repository has one, that section appended to it, the rest
+  untouched. Paja's own rules for its agents, the design rules among them, are not written into the project: Paja
+  gives them to its agents in their prompts.
 - With `--ci` and no workflow in `.github/workflows`, a workflow that runs the checks on pull requests; without
   `--ci`, `.paja/ci` containing `none`, which says the repository has no CI (see [CI](#ci)).
 
@@ -158,8 +160,10 @@ never the default branch. Read the pull request, change what is wrong, and merge
 merged, on issues with the work label.
 
 If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
-default branch lacks: an older setup gets `.paja/structure` and the design rules in its "Working with Paja" section,
-and every file already there is left alone.
+default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for
+agents" list and the design rules an older `paja init` wrote into it (the rest of `CLAUDE.md` is kept), and every other
+file already there is left alone. Run it once on a repository an older `paja init` set up, so its agents aren't given
+Paja's rules twice.
 `--json` prints what it detected, the files it wrote and the pull request, and the MCP tool `init` (which takes
 `no_agent`) returns the same. `detected` holds `stacks`, `checks` (each `{command, source, file}`, `source` being
 `agent` or `table`), `commands`, `environment` (`stacks` with each one's `dir`, `toolchains`, `services`), `dropped` (each
