@@ -438,7 +438,7 @@ Desk shows a result in one of two kinds of notification, never as a paragraph ne
 | What | Kind | Where | Leaves |
 | --- | --- | --- | --- |
 | Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added or connected, a project created while New project was closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
-| An action that changed nothing (Save with every field as it was) | Toast, `info` | Top right | As above |
+| An action that changed nothing (Save with every field as it was); a run started on a repository Paja isn't set up for yet, which sets it up first | Toast, `info` | Top right | As above |
 | Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a recommendation or a project's creation, a repository's action, closing Desk | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row | When dismissed (`×`) or when the action next works |
 | What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause, a pending stop | Inline notification | Above the page (see Where things go) | When it no longer applies |
 

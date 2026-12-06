@@ -413,7 +413,8 @@ async fn kaava(repo: String) -> Value {
 }
 
 /// Start `paja run` for `repo`: one item, or `every` to keep going. Refused while a check of
-/// `paja run --check` fails (the error lists the fixes) or a run of `repo` is going.
+/// `paja run --check` fails (the error lists the fixes) or a run of `repo` is going. A
+/// repository Paja isn't set up for yet is set up by the run first (`setting_up` says so).
 #[tauri::command]
 async fn run_start(
     launcher: tauri::State<'_, Launcher>,
@@ -458,7 +459,12 @@ pub fn run_start_in(
                 failed.join("\n")
             );
         }
-        launcher.start(home, repo, &path, every, workers)
+        let mut started = launcher.start(home, repo, &path, every, workers)?;
+        // The run sets a repository Paja isn't set up for up first: the window says so.
+        if let Some(fields) = started.as_object_mut() {
+            fields.insert("setting_up".to_string(), Value::Bool(!report.set_up));
+        }
+        Ok(started)
     });
     started.unwrap_or_else(error)
 }

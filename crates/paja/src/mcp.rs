@@ -457,7 +457,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Check that a paja run of the repository can start, starting nothing (`paja run --check`). Each check belongs to the part it is about: Jono (gh, its sign-in, the work label), Ahjo (git, the checkout, left-over environments, the sandbox), Mestari (claude, the deny-list hook, the usage window, write access, .paja/models), Vasara (.paja/checks, CI) and Paja (the home folder). Returns {checks: [{part, name, status (ok, warning or failed), detail, fix}], ok, help}."
+        description = "Check that a paja run of the repository can start, starting nothing (`paja run --check`). Each check belongs to the part it is about: Jono (gh, its sign-in, the work label), Ahjo (git, the checkout, left-over environments, the sandbox), Mestari (claude, the deny-list hook, the usage window, write access, .paja/models), Vasara (.paja/checks, CI, whether Paja is set up) and Paja (the home folder). Returns {checks: [{part, name, status (ok, warning or failed), detail, fix}], ok, set_up, help}: set_up is false while the default branch has no .paja/checks, which `paja run` (or Desk's Start) sets up first by opening and merging the setup pull request."
     )]
     async fn run_check(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();

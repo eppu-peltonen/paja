@@ -12,6 +12,68 @@ use crate::structure::STRUCTURE_FILE;
 const CHECKS: Name = (Part::Vasara, "checks");
 const STRUCTURE: Name = (Part::Vasara, "structure");
 const BOUNDARY: Name = (Part::Vasara, "boundary");
+pub(super) const SETUP: Name = (Part::Vasara, "setup");
+const CI: Name = (Part::Vasara, "ci");
+
+/// Whether Paja is set up for the repository: `commit` (the default branch, `rev` by name) has
+/// `.paja/checks`. None when it is; else the warning that says a run sets it up first.
+pub(super) fn set_up(repo: &Path, commit: &str, rev: &str) -> Option<Check> {
+    let file = crate::mestari::CHECKS_FILE;
+    if !matches!(show(repo, commit, file), Ok(None)) {
+        return None;
+    }
+    Some(warning(
+        SETUP,
+        format!("Paja isn't set up for this repository yet: {file} isn't on {rev}"),
+        "press Start in Paja Desk, or run `paja run`: the run sets the repository up first, \
+         opening Paja's setup pull request as `paja init` does and merging it once its CI \
+         passes (`paja init` alone only opens it)",
+    ))
+}
+
+/// How the repository's CI is set (`.paja/ci` as `commit` has it), and whether the workflow it
+/// needs is there, asked through `gh_in_repo`.
+pub(super) fn ci(
+    repo: &Path,
+    commit: &str,
+    rev: &str,
+    gh_in_repo: &dyn Fn(&[&str]) -> Result<String, String>,
+) -> Check {
+    let ci_file = crate::mestari::CI_FILE;
+    let mode =
+        show(repo, commit, ci_file).map(|t| crate::mestari::parse_ci(&t.unwrap_or_default()));
+    let required = || match gh_in_repo(&["workflow", "list"]) {
+        Ok(list) if !list.is_empty() => ok(CI, "a GitHub Actions workflow is set up"),
+        Ok(_) => failed(
+            CI,
+            "the repository has no GitHub Actions workflow, so Paja would wait for CI that \
+             never comes",
+            format!(
+                "add a workflow that runs the checks on pull requests, or put `none` in \
+                 {ci_file} on the default branch"
+            ),
+        ),
+        Err(err) => failed(
+            CI,
+            err,
+            "check `gh auth status` and that `origin` is a GitHub repository you can reach",
+        ),
+    };
+    match mode {
+        Err(err) => failed(
+            CI,
+            format!("reading {ci_file} on {rev}: {err}"),
+            "check that the repository is intact (`git status`)",
+        ),
+        Ok(Ok((crate::mestari::CiMode::None, _))) => ok(CI, format!("{ci_file} says none")),
+        Ok(Ok((crate::mestari::CiMode::Required, _))) => required(),
+        Ok(Err(why)) => failed(
+            CI,
+            format!("{ci_file} on {rev} {why}"),
+            format!("fix {ci_file} on the default branch"),
+        ),
+    }
+}
 
 /// Each of Vasara's files as `commit` (the default branch, `rev` by name) has it.
 pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 4] {

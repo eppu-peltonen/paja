@@ -24,6 +24,23 @@ use crate::sandbox::Sandbox;
 /// The branch `paja init`'s pull request comes from, which the init agent's environment is on.
 pub const INIT_BRANCH: &str = "paja/init";
 
+/// Whether a run that sets its repository up first (`paja run` on a repository without
+/// `.paja/checks`) may start the init agent: where the sandbox in use puts it, by the rule every
+/// run follows ([`super::may_run_here`]). `confirmed` is whether the person answers for it.
+pub fn may_set_up(home: &Home, confirmed: bool) -> Result<()> {
+    let backend = crate::sandbox::choose()?;
+    super::may_run_here(home, confirmed, backend.why)
+}
+
+/// The error of a run whose default branch `branch` has no `.paja/checks`.
+pub(super) fn not_set_up(branch: &str) -> String {
+    format!(
+        "Paja isn't set up for this repository yet: {} isn't on {branch}; run `paja run` (or press \
+         Start in Paja Desk), which sets it up first, or `paja init`",
+        super::CHECKS_FILE
+    )
+}
+
 /// Run the init agent in `work`, a checkout of `base` (the default branch's tip) that Paja made
 /// for it, and return its `structured_output`. `repo` is the repository's top level; `branch` the
 /// default branch's name, for messages about `.paja/models`.

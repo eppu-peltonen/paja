@@ -690,6 +690,16 @@ three more):
    existing project the pull request names those limits and changes no linter configuration. `--force` on a project
    already set up adds only the files and the section parts the default branch lacks. `paja run --check` warns under
    Vasara (`structure`) when the default branch has no `.paja/structure`.
+
+   `paja run` (and Desk's Start, which starts it) on a repository whose default branch has no `.paja/checks` sets it
+   up first (`init/start.rs`, called from `main.rs` before the pass or the pool, never by a pool's worker): it opens
+   the setup pull request as `paja init` does, or takes up the open one from `paja/init`, waits for its CI through the
+   Forge (none to wait for without workflows; none started within ten minutes means the workflows don't run on pull
+   requests; an hour at most), and merges it with the repository's merge method. Starting the run is the person's
+   go-ahead, so no reviewer reads it; on a terminal the person is asked first, and a run nobody confirms sets up only
+   where its agents may run (`mestari::may_set_up`, the rule every run follows). `paja run --check` reports the
+   missing setup as one warning (Vasara, `setup`, and `set_up: false`) and leaves out the checks the setup takes care
+   of. A `paja/init` with no open pull request is left over and is replaced under a lease, by `paja init` too.
 3. A fresh reviewer agent reads `git diff <default branch>...HEAD` cold against the issue and `CLAUDE.md` as it is
    on the default branch, and
    answers `land`, `changes` (blockers) or `escalate`, plus other findings that Mestari sends back to the builder as the

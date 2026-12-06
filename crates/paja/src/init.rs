@@ -31,6 +31,7 @@ mod pull_request;
 mod recommend;
 mod scaffold;
 mod shape;
+mod start;
 mod table;
 use claude::{new_claude_file, CLAUDE_FILE};
 pub use connect::{run_connect, ConnectReport};
@@ -43,6 +44,7 @@ pub use recommend::{
 };
 pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
+pub use start::{not_set_up, set_up, SetUp};
 use table::{detect_stacks, Stack};
 
 // The branch the pull request comes from (Mestari's init agent works on it too).

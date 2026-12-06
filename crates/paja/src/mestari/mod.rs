@@ -62,7 +62,9 @@ mod world;
 
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
-pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
+pub use detect::{
+    init_agent, may_set_up, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH,
+};
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{survey, Churn, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};
@@ -1311,9 +1313,8 @@ fn read_config(
     target: RepoSettings,
 ) -> Result<Config> {
     let branch = target.branch.as_str();
-    let checks = read_from_base(repo, base, CHECKS_FILE)?.with_context(|| {
-        format!("{CHECKS_FILE} is missing on {branch}; add the check commands there")
-    })?;
+    let checks =
+        read_from_base(repo, base, CHECKS_FILE)?.with_context(|| detect::not_set_up(branch))?;
     let checks: Vec<String> = lines(&checks);
     if checks.is_empty() {
         // An empty gate would pass everything; that is never what the branch meant.

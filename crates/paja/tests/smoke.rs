@@ -16554,12 +16554,12 @@ fn init_force_rewrites_the_branch_without_a_tracking_ref_and_adds_no_second_sect
         "# App\n\n## Working with Paja\n\nAlready here.\n"
     );
 
-    // Without --force the second run fails at the push, and says what to do.
+    // Without --force, a `paja/init` whose pull request isn't open (here gh lists none) is
+    // left over from an earlier setup, and is replaced.
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "more"]);
     git(&repo, &["push", "-q", "origin", "main"]);
     let (ok, out) = paja_with(&home, &repo, &["init", "--ci", "--no-agent"], &vars);
-    assert!(!ok, "{out}");
-    assert!(out["error"].as_str().unwrap().contains("--force"), "{out}");
+    assert!(ok, "{out}");
 
     // With --force and no local tracking ref for origin/paja/init, the push still lands.
     let _ = Command::new("git")
@@ -16615,6 +16615,153 @@ fn init_reports_an_open_pull_request_when_creating_one_fails_and_says_how_to_rec
     let (ok, out) = paja_with(&home, &repo, &["init", "--no-agent", "--force"], &vars);
     assert!(ok, "{out}");
     assert_eq!(out["pull_request"], "https://example.com/pull/9");
+}
+
+/// A repository Paja isn't set up for, with a fake `gh` whose `pr merge` merges `paja/init`
+/// into `main` on the bare `origin`, and a fake `claude` that can't run, so `paja init` uses its
+/// table. Returns (tmp, repo, home, vars).
+fn unset_fixture() -> (
+    tempfile::TempDir,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    Vec<(&'static str, std::path::PathBuf)>,
+) {
+    let (tmp, repo, home, _) = init_fixture(&[("go.mod", "module x\n")]);
+    let d = slash(tmp.path());
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2\" in\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\", \"viewerPermission\": \"ADMIN\", \"defaultBranchRef\": {{\"name\": \"main\"}}, \"squashMergeAllowed\": true, \"mergeCommitAllowed\": false, \"rebaseMergeAllowed\": false}}' ;;\n\
+             \"pr list\") if [ -f {d}/open-pr ]; then echo '[{{\"url\": \"https://example.com/pull/9\"}}]'; else echo '[]'; fi ;;\n\
+             \"pr create\") echo https://example.com/pull/7 ;;\n\
+             \"pr merge\") git -C {d}/origin.git update-ref refs/heads/main refs/heads/paja/init ;;\n\
+             \"workflow list\") ;;\n\
+             \"label list\") echo '[{{\"name\": \"factory\"}}]' ;;\n\
+             *) echo '[]' ;;\nesac\n"
+        ),
+    );
+    let claude = program(tmp.path(), "claude", "#!/bin/sh\nexit 1\n");
+    let vars = vec![("PAJA_GH", gh), ("PAJA_CLAUDE", claude)];
+    (tmp, repo, home, vars)
+}
+
+#[test]
+fn a_run_on_a_repository_paja_isnt_set_up_for_sets_it_up_first() {
+    let (tmp, repo, home, vars) = unset_fixture();
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+
+    // The check says plainly that Paja isn't set up, and that a run sets it up: not a failure.
+    let (ok, check) = paja_with(&home, &repo, &["run", "--check"], &vars);
+    assert_eq!(check["set_up"], false, "{check}");
+    let setup = check["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "setup")
+        .unwrap_or_else(|| panic!("{check}"));
+    assert_eq!(setup["status"], "warning", "{setup}");
+    assert!(
+        setup["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Paja isn't set up for this repository yet"),
+        "{setup}"
+    );
+    assert!(setup["fix"].as_str().unwrap().contains("Start"), "{setup}");
+    // gh in the fixture can't answer every check, so whether all pass isn't asserted here.
+    let _ = ok;
+    let names: Vec<&str> = check["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    for unset in ["checks", "work label", "ci"] {
+        assert!(!names.contains(&unset), "{unset}: {check}");
+    }
+
+    // A run nobody confirms sets up only where its agents may run: here, nowhere yet.
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(!ok, "{out}");
+    assert!(
+        out["error"].as_str().unwrap().contains("unattended-host"),
+        "{out}"
+    );
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(!log.contains("pr create"), "{log}");
+    allow_unattended_host(&home, &repo);
+
+    // The run opens the setup pull request, merges it (no workflows: no CI to wait for) and
+    // goes on to the run, which finds nothing to do.
+    let output = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .envs(vars.iter().copied())
+        .args(["--json", "run", "--once", "--yes"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}\n{stderr}");
+    assert!(
+        stderr.contains("Paja isn't set up for this repository yet")
+            && stderr.contains("opened the setup pull request https://example.com/pull/7")
+            && stderr.contains("merged https://example.com/pull/7"),
+        "{stderr}"
+    );
+    let report: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(report["outcome"], "idle", "{report}");
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert!(
+        log.contains("pr create --base main --head paja/init")
+            && log.contains("pr merge https://example.com/pull/7 --squash"),
+        "{log}"
+    );
+    assert!(show(&repo, "origin/main", ".paja/checks").contains("go test ./..."));
+
+    // Set up now: the next run doesn't touch the setup again.
+    let (ok, report) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(ok, "{report}");
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert_eq!(log.matches("pr create").count(), 1, "{log}");
+}
+
+#[test]
+fn a_run_takes_up_a_setup_pull_request_left_open_and_a_declined_setup_says_what_to_do() {
+    let (tmp, repo, home, vars) = unset_fixture();
+    let mut vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+
+    // On a terminal the person is asked first; no answers no.
+    let no = Path::new("n");
+    vars.push(("PAJA_TEST_ANSWER", no));
+    let (ok, out) = paja_with(&home, &repo, &["run", "--once"], &vars);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("isn't set up") && error.contains("declined") && error.contains("paja init"),
+        "{error}"
+    );
+    vars.pop();
+
+    // An earlier start left the setup pull request open: taken up, not opened again.
+    allow_unattended_host(&home, &repo);
+    std::fs::create_dir_all(repo.join(".paja")).unwrap();
+    std::fs::write(repo.join(".paja/checks"), "true\n").unwrap();
+    git(&repo, &["checkout", "-q", "-b", "paja/init"]);
+    git(&repo, &["add", ".paja"]);
+    git(&repo, &["commit", "-q", "-m", "setup"]);
+    git(&repo, &["push", "-q", "origin", "paja/init"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(tmp.path().join("open-pr"), "").unwrap();
+    let (ok, report) = paja_with(&home, &repo, &["run", "--once", "--yes"], &vars);
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "idle", "{report}");
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert!(!log.contains("pr create"), "{log}");
+    assert!(log.contains("pr merge https://example.com/pull/9"), "{log}");
 }
 
 #[test]

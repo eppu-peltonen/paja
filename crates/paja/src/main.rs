@@ -760,6 +760,12 @@ fn run(cli: &Cli) -> Result<()> {
                     paja::platform::StopFrom::Program
                 });
             }
+            // A repository Paja isn't set up for is set up first; a pool's worker runs only
+            // once its pool did that, and a run after a tamper stop records the person's check
+            // before it runs git there again.
+            if !*worker && !*tamper_checked {
+                set_up_first(&home, repo, confirm)?;
+            }
             if let (Some(workers), Some(minutes)) = (workers, every) {
                 let pool = mestari::pool::run(
                     &home,
@@ -1207,6 +1213,39 @@ fn run_json(pass: &mestari::Pass) -> Result<serde_json::Value> {
         fields.insert("sandbox".to_string(), json!(pass.sandbox));
     }
     Ok(value)
+}
+
+/// Set the repository up for Paja when it isn't yet ([`paja::init::set_up`]). On a terminal the
+/// person is asked first, since the setup runs the init agent and merges a pull request; a run
+/// nobody confirms sets up only where its agents may run ([`mestari::may_set_up`]).
+fn set_up_first(home: &Home, repo: &std::path::Path, confirm: bool) -> Result<()> {
+    let Some(branch) = paja::init::not_set_up(home, repo)? else {
+        return Ok(());
+    };
+    if confirm {
+        eprint!(
+            "Paja isn't set up for this repository yet (.paja/checks isn't on {branch}). Set it \
+             up now? This opens Paja's setup pull request, as `paja init` does, and merges it \
+             once its CI passes. [y/N] "
+        );
+        let mut answer = String::new();
+        match std::env::var("PAJA_TEST_ANSWER") {
+            Ok(forced) if cfg!(debug_assertions) => answer = forced,
+            _ => {
+                std::io::stdin().read_line(&mut answer)?;
+            }
+        }
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            anyhow::bail!(
+                "Paja isn't set up for this repository yet, and the setup was declined; run \
+                 `paja init` to open the setup pull request without merging it, or `paja run` \
+                 again and answer yes"
+            );
+        }
+    }
+    mestari::may_set_up(home, confirm)?;
+    paja::init::set_up(home, repo)?;
+    Ok(())
 }
 
 /// `paja run --check` (and its old name, `paja doctor`): exits non-zero when a check failed.

@@ -79,18 +79,23 @@ instead of trying again. Two ways out:
 A single `paja run` on a terminal still asks "Go ahead?" and starts when you answer yes. `paja run --check` says which
 it will be.
 
-### `.paja/checks` is missing on the default branch
+### Paja isn't set up for this repository yet
 
 ```text
-.paja/checks is missing on main; add the check commands there
+Paja isn't set up for this repository yet: .paja/checks isn't on main; run `paja run` (or press Start in Paja Desk), which sets it up first, or `paja init`
 ```
+
+The default branch has no `.paja/checks`, so `paja init` never ran there or its pull request was never merged. Press
+**Start** in Paja Desk or run `paja run`: the run opens Paja's setup pull request, merges it once its CI passes and
+goes on (see [setup.md](./setup.md#setting-up-your-own-repository)). If the setup stops on failed CI or a refused merge,
+its error names the pull request; fix what it says and start again, which takes that pull request up where it is.
 
 ```text
 .paja/checks on main has no commands; add the check commands there
 ```
 
-Vasara's checks are read from the default branch, never from the branch under review. Commit a `.paja/checks` file there
-with one command per line (the commands Paja must run before a change may land), and merge it.
+Vasara's checks are read from the default branch, never from the branch under review. Put one command per line in
+`.paja/checks` there (the commands Paja must run before a change may land), and merge it.
 
 ### The repository has no CI
 
