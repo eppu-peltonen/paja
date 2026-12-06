@@ -283,19 +283,46 @@ function stations(status, items) {
   ];
 }
 
-// The Kaava row: what every agent works from, from `kaava`'s JSON, as tags: `at`, the default
-// branch's commit; `files`, each file of Kaava with what it holds; `roles`, each agent role's
-// model. Null when Kaava couldn't be read.
-function kaavaTags(kaava) {
+// Kaava's groups, in the order the factory view shows them, and what each file of Kaava (`paja
+// kaava`'s `files`) says in its group: `text` follows the file's count of entries, `about` names
+// what the file sets, for when it isn't on the default branch and Paja's default does.
+const KAAVA_GROUPS = ["What agents are told", "What a change must pass", "How work comes in and goes out"];
+const KAAVA_FILES = {
+  "CLAUDE.md": { group: 0, text: "lines of project guide", about: "the project guide" },
+  ".paja/commands": { group: 0, text: "rules for what agents may run, besides git", about: "what agents may run" },
+  ".paja/protected": { group: 0, text: "files agents may never edit", about: "files agents may never edit" },
+  ".paja/setup": { group: 0, text: "lines of sandbox setup", about: "sandbox setup" },
+  ".paja/checks": { group: 1, text: "check commands", about: "check commands" },
+  ".paja/structure": { group: 1, text: "structure rules", about: "structure rules" },
+  ".paja/high-risk": { group: 1, text: "high-risk paths: two reviewers", about: "high-risk paths" },
+  ".paja/boundary": { group: 1, text: "paths that wait for you", about: "paths that wait for you" },
+  ".paja/ci": { group: 1, text: "lines of CI settings", about: "CI" },
+  ".paja/labels": { group: 2, text: "issue labels", about: "issue labels" },
+  ".paja/queue": { group: 2, text: "rules for whose issues are work", about: "whose issues are work" },
+  ".paja/notify": { group: 2, text: "lines of notice settings", about: "notices" },
+};
+
+// The Kaava region: what every agent works from, from `kaava`'s JSON. `at`, the default branch's
+// commit; `groups`, each a title and its rows `{ count, text, file }`, one per file on the branch
+// (a group with none left out; `.paja/models` is `roles`, and a file this list doesn't know yet
+// joins the first group by its name); `defaults`, what Paja's defaults set for the files that
+// aren't, each `{ about, file }`; `roles`, each agent role's model, `settings` when the person
+// chose it in Settings. Null when Kaava couldn't be read.
+function kaavaView(kaava) {
   if (!kaava || kaava.error) return null;
   const at = kaava.branch && kaava.commit ? `${kaava.branch} ${kaava.commit.slice(0, 7)}` : "no default branch";
-  const files = (kaava.files || []).map((f) => {
-    const name = f.path.replace(/^\.paja\//, "");
-    if (!f.present) return `${name} (default)`;
-    return f.path === "CLAUDE.md" ? name : `${name} ${f.entries}`;
-  });
-  const roles = (kaava.roles || []).map((r) => `${r.role} ${r.model}${r.set_in === "settings" ? " (settings)" : ""}`);
-  return { at, files, roles };
+  const rows = KAAVA_GROUPS.map(() => []);
+  const defaults = [];
+  for (const f of kaava.files || []) {
+    if (f.path === ".paja/models") continue;
+    const file = f.path.replace(/^\.paja\//, "");
+    const known = KAAVA_FILES[f.path] || { group: 0, text: "entries", about: file };
+    if (f.present) rows[known.group].push({ count: f.entries, text: known.text, file });
+    else defaults.push({ about: known.about, file });
+  }
+  const groups = KAAVA_GROUPS.map((title, i) => ({ title, rows: rows[i] })).filter((g) => g.rows.length);
+  const roles = (kaava.roles || []).map((r) => ({ role: r.role, model: r.model, settings: r.set_in === "settings" }));
+  return { at, groups, defaults, roles };
 }
 
 // The part an activity line belongs to.
@@ -1052,7 +1079,7 @@ function dragBoxes(total, sizes, handle, delta, min = BOX_MIN) {
 const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   status, stageTitle, stageBar, labelTags,
-  workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaTags, eventPart, outcomeState, activityLine, activityLines,
+  workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
   projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,

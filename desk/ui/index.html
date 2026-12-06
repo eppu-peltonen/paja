@@ -58,22 +58,27 @@
             <div id="board"></div>
           </div>
           <div id="view-factory" class="view" hidden>
-            <section id="factory" class="region">
-              <h2 class="region-title">Stations</h2>
-              <div id="stations" class="region-body"></div>
-              <p id="kaava" title="Kaava: the rules every agent works from, read from the default branch"></p>
-            </section>
-            <div class="box-handle" data-handle="0" role="separator" aria-orientation="horizontal" tabindex="0"
-              title="Drag to resize the regions beside it (or Up and Down when focused); double-click to reset"></div>
-            <section id="workers-region" class="region">
-              <h2 id="workers-title" class="region-title">Workers</h2>
-              <div id="workers" class="region-body"></div>
-            </section>
-            <div class="box-handle" data-handle="1" role="separator" aria-orientation="horizontal" tabindex="0"
-              title="Drag to resize the regions beside it (or Up and Down when focused); double-click to reset"></div>
-            <section id="next" class="region">
-              <h2 id="next-title" class="region-title">Next</h2>
-              <div id="next-body" class="region-body"></div>
+            <div id="factory-boxes">
+              <section id="factory" class="region">
+                <h2 class="region-title">Stations</h2>
+                <div id="stations" class="region-body"></div>
+              </section>
+              <div class="box-handle" data-handle="0" role="separator" aria-orientation="horizontal" tabindex="0"
+                title="Drag to resize the regions beside it (or Up and Down when focused); double-click to reset"></div>
+              <section id="workers-region" class="region">
+                <h2 id="workers-title" class="region-title">Workers</h2>
+                <div id="workers" class="region-body"></div>
+              </section>
+              <div class="box-handle" data-handle="1" role="separator" aria-orientation="horizontal" tabindex="0"
+                title="Drag to resize the regions beside it (or Up and Down when focused); double-click to reset"></div>
+              <section id="next" class="region">
+                <h2 id="next-title" class="region-title">Next</h2>
+                <div id="next-body" class="region-body"></div>
+              </section>
+            </div>
+            <section id="kaava-region" class="region">
+              <h2 id="kaava-title" class="region-title">Kaava</h2>
+              <div id="kaava" class="region-body"></div>
             </section>
           </div>
           <div id="view-runs" class="view" hidden>

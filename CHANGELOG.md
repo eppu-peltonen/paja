@@ -5,6 +5,12 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Kaava reads clearly in Paja Desk.** The row of file-name tags under the factory's stations is gone. Kaava now has
+  its own region at the bottom of the Factory page, below the fold: it says why it is there, groups its files by what
+  they do (what agents are told, what a change must pass, how work comes in and goes out), writes each as a count in
+  plain words ("71 high-risk paths: two reviewers", "11 paths that wait for you") with the file's name beside it, lists
+  the model each agent runs on, and names what Paja's defaults set for the files a repository doesn't have.
+
 - **Paja's design rules stay inside Paja.** `paja init` no longer writes the ten design rules or a list of rules
   for agents into your project's `CLAUDE.md`: Paja gives them to its builder, reviewers, spec writer and surveyor in
   their prompts, and any design rules your own `CLAUDE.md` has add to them. The "Working with Paja" section now only
