@@ -17,6 +17,8 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.7.0
+
 - **Technical questions never reach you.** When the arbiter answers an escalation but Mestari can't let the answer
   stand (the arbiter already answered that question once or the item three times, or a second arbiter couldn't read
   the answer), the item is now set waiting with a note naming the question, the arbiter's answer and why, instead of
