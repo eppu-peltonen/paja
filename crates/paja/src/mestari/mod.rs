@@ -2979,15 +2979,11 @@ fn vasara(
     let result = ctx.world.run_checks(&env.path, checks);
     guard.check("Vasara's checks")?;
     let mut failed = result;
-    let moved = vcs.head()? != checked || vcs.index()? != flags || !vcs.clean()?;
-    if moved {
+    let changed = vcs.changed()?;
+    if vcs.head()? != checked || vcs.index()? != flags || !changed.is_empty() {
         vcs.put_back(checked)?;
         if let Ok(failure) = &mut failed {
-            failure.get_or_insert_with(|| {
-                "Running the checks changed the worktree or its commits; the change was put back. \
-                 Tests and builds must not write to the source tree or commit."
-                    .into()
-            });
+            failure.get_or_insert_with(|| checks::moved(&changed));
         }
     }
     if let Some(failure) = failed? {

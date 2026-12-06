@@ -17,6 +17,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **Vasara says which files the checks changed.** When running the checks leaves the worktree changed, the failure
+  now lists what `git status` shows (up to 20 lines) and says that a tracked file a check regenerates has to be
+  committed as the check writes it. Before, it only said that something changed, and a builder could spend rounds
+  and questions guessing which file it was.
+
 ## 0.6.1
 
 - **Start sets up a repository Paja isn't set up for.** Pressing Start in Paja Desk (or `paja run`) on a repository
