@@ -128,11 +128,13 @@ mod tests {
                 "{name}"
             );
         }
-        // Slashes either way are one path (case too, on Windows).
-        assert_eq!(
-            for_repository(Path::new(r"C:\x\app\.git")),
-            for_repository(Path::new("C:/x/app/.git")),
-        );
+        // On Windows, slashes either way (and either case) are one path.
+        if cfg!(windows) {
+            assert_eq!(
+                for_repository(Path::new(r"C:\x\app\.git")),
+                for_repository(Path::new("C:/x/app/.git")),
+            );
+        }
         let bare = for_repository(Path::new("/srv/repo.git"));
         assert!(bare.starts_with("paja-repo-git-"), "{bare}");
     }

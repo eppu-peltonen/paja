@@ -15241,9 +15241,18 @@ fn a_shared_paja_sandbox_that_mounts_the_repository_is_kept() {
     std::fs::create_dir_all(&inner).unwrap();
     fake_sbx(&inner);
     std::fs::write(inner.join("created"), "").unwrap();
+    // Spelled as Paja mounts it: git's absolute spelling, which on a runner whose temporary
+    // folder has a short (8.3) name differs from the test's own path.
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&f.repo)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .unwrap();
+    let git_dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let listed = serde_json::json!([{
         "name": "paja",
-        "workspaces": [slash(&f.home.join("envs")), slash(&f.repo.join(".git"))],
+        "workspaces": [slash(&f.home.join("envs")), git_dir],
     }]);
     std::fs::write(f.tmp.path().join("listed.json"), listed.to_string()).unwrap();
     let d = slash(f.tmp.path());
