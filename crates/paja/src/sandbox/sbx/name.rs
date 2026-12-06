@@ -9,30 +9,50 @@ use serde_json::Value;
 use super::super::{sandbox_name, script_hash, NAME};
 
 /// The sandbox for the repository whose git data is `git_dir`, which `mounts` must reach.
-/// `PAJA_SBX_NAME` decides when it is set. Otherwise the shared `paja` sandbox, when `listed`
-/// (`sbx ls --json`, or None when that failed) shows it reaches every mount, as one made before
-/// sandboxes were per repository does for its repository; else the repository's own
+/// `PAJA_SBX_NAME` decides when it is set. A scratch repository under a mount (`paja init
+/// --recommend`'s, under the environments) runs in the shared `paja` sandbox, so each one
+/// doesn't leave a sandbox behind. Otherwise `paja` too while it reaches every mount, as one made
+/// before sandboxes were per repository does for its repository: `listed` (`sbx ls --json`)
+/// says, or `probe` (which starts it) when the listing failed. Else the repository's own
 /// ([`for_repository`]).
-pub(super) fn choose(listed: Option<&str>, mounts: &[PathBuf], git_dir: &Path) -> String {
+pub(super) fn choose(
+    listed: Option<&str>,
+    mounts: &[PathBuf],
+    git_dir: &Path,
+    probe: impl FnOnce() -> bool,
+) -> String {
     let chosen = sandbox_name();
     if chosen != NAME {
         return chosen;
     }
-    if listed.is_some_and(|text| reaches(text, NAME, mounts)) {
+    let folder = same_path(&spelled(repository_folder(git_dir)));
+    let scratch = mounts.iter().any(|m| {
+        let mount = same_path(&spelled(m));
+        folder.starts_with(&format!("{mount}/"))
+    });
+    let shared = match listed {
+        Some(text) => reaches(text, NAME, mounts),
+        None => probe(),
+    };
+    if scratch || shared {
         return NAME.to_string();
     }
     for_repository(git_dir)
 }
 
-/// `paja-<folder>-<hash>`: the repository's folder name, in the letters, digits and `-` a
-/// sandbox name allows, and a hash of the whole path, so two folders of one name differ.
-pub(super) fn for_repository(git_dir: &Path) -> String {
-    let folder = if git_dir.file_name().is_some_and(|n| n == ".git") {
+/// The folder whose `.git` is `git_dir`, or `git_dir` itself for a bare repository.
+fn repository_folder(git_dir: &Path) -> &Path {
+    if git_dir.file_name().is_some_and(|n| n == ".git") {
         git_dir.parent().unwrap_or(git_dir)
     } else {
         git_dir
-    };
-    let raw = folder
+    }
+}
+
+/// `paja-<folder>-<hash>`: the repository's folder name, in the letters, digits and `-` a
+/// sandbox name allows, and a hash of the whole path, so two folders of one name differ.
+pub(super) fn for_repository(git_dir: &Path) -> String {
+    let raw = repository_folder(git_dir)
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
@@ -47,7 +67,8 @@ pub(super) fn for_repository(git_dir: &Path) -> String {
         }
     }
     let short = short.trim_end_matches('-');
-    let hash = &script_hash(&spelled(git_dir))[..8];
+    // Spelled as compared, so `C:\x\.git` and `C:/x/.git` are one repository.
+    let hash = &script_hash(&same_path(&spelled(git_dir)))[..8];
     if short.is_empty() {
         format!("{NAME}-{hash}")
     } else {
@@ -107,6 +128,11 @@ mod tests {
                 "{name}"
             );
         }
+        // Slashes either way are one path (case too, on Windows).
+        assert_eq!(
+            for_repository(Path::new(r"C:\x\app\.git")),
+            for_repository(Path::new("C:/x/app/.git")),
+        );
         let bare = for_repository(Path::new("/srv/repo.git"));
         assert!(bare.starts_with("paja-repo-git-"), "{bare}");
     }
@@ -126,13 +152,21 @@ mod tests {
         assert!(!reaches("[]", NAME, &a));
         // Without PAJA_SBX_NAME (the smoke tests set it, not these), `b` gets its own.
         if sandbox_name() == NAME {
-            assert_eq!(choose(Some(listed), &a, Path::new("/w/a/.git")), NAME);
-            let own = choose(Some(listed), &b, Path::new("/w/b/.git"));
-            assert_eq!(own, for_repository(Path::new("/w/b/.git")));
+            let never = || panic!("probed though the listing was read");
             assert_eq!(
-                choose(None, &a, Path::new("/w/a/.git")),
-                for_repository(Path::new("/w/a/.git"))
+                choose(Some(listed), &a, Path::new("/w/a/.git"), never),
+                NAME
             );
+            let own = choose(Some(listed), &b, Path::new("/w/b/.git"), never);
+            assert_eq!(own, for_repository(Path::new("/w/b/.git")));
+            // No listing: the probe decides.
+            assert_eq!(choose(None, &a, Path::new("/w/a/.git"), || true), NAME);
+            let a_own = for_repository(Path::new("/w/a/.git"));
+            assert_eq!(choose(None, &a, Path::new("/w/a/.git"), || false), a_own);
+            // A scratch repository under the environments shares `paja`.
+            let envs = [PathBuf::from("/home/p/.paja/envs")];
+            let scratch = Path::new("/home/p/.paja/envs/recommend-1-0/.git");
+            assert_eq!(choose(Some("[]"), &envs, scratch, never), NAME);
         }
     }
 }

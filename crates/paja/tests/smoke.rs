@@ -3699,6 +3699,64 @@ fn the_default_branch_github_names_is_read_without_origin_head_or_main() {
 }
 
 #[test]
+fn run_check_fetches_the_default_branch_before_reading_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    let origin = tmp.path().join("origin.git");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+    init_repo(&repo);
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["remote", "set-head", "origin", "main"]);
+    // `.paja/checks` lands on GitHub after this checkout last fetched, as when `paja init`'s
+    // pull request is merged there.
+    let other = tmp.path().join("other");
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    std::fs::create_dir_all(other.join(".paja")).unwrap();
+    std::fs::write(other.join(".paja/checks"), "cargo test\n").unwrap();
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-q", "-m", "checks"]);
+    git(&other, &["push", "-q", "origin", "main"]);
+    let gh = program(
+        tmp.path(),
+        "gh",
+        "#!/bin/sh\ncase \"$1 $2\" in\n\
+         \"repo view\") echo '{\"viewerPermission\": \"ADMIN\"}' ;;\n\
+         \"label list\") echo '[{\"name\": \"paja\"}]' ;;\nesac\n",
+    );
+    let output = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_GH", &gh)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .args(["--json", "run", "--check"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let report: Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {stdout}"));
+    let checks = report["checks"].as_array().unwrap();
+    let vasara = checks.iter().find(|c| c["name"] == "checks").unwrap();
+    assert_eq!(vasara["status"], "ok", "{report}");
+    assert!(
+        vasara["detail"].as_str().unwrap().contains("1 command(s)"),
+        "{report}"
+    );
+}
+
+#[test]
 fn run_check_reads_a_default_branch_that_is_not_main() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
@@ -4059,7 +4117,8 @@ fn run_check_says_which_backend_agents_run_in_and_why() {
     let fix = broken["fix"].as_str().unwrap();
     for part in [
         "Docker Desktop",
-        "exec -it paja claude",
+        "secret set anthropic",
+        "exec -it <sandbox> claude",
         "/login",
         "PAJA_SBX=off",
     ] {
@@ -15171,6 +15230,46 @@ fn paja_sbx_name_names_the_sandbox_paja_creates_and_runs_in() {
         !log.contains(" paja -- ") && !log.contains("--name paja "),
         "{log}"
     );
+}
+
+#[test]
+fn a_shared_paja_sandbox_that_mounts_the_repository_is_kept() {
+    // A `paja` sandbox made before sandboxes were per repository, for this repository: `sbx ls
+    // --json` lists it with the environments and the repository's git data.
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let inner = f.tmp.path().join("inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    fake_sbx(&inner);
+    std::fs::write(inner.join("created"), "").unwrap();
+    let listed = serde_json::json!([{
+        "name": "paja",
+        "workspaces": [slash(&f.home.join("envs")), slash(&f.repo.join(".git"))],
+    }]);
+    std::fs::write(f.tmp.path().join("listed.json"), listed.to_string()).unwrap();
+    let d = slash(f.tmp.path());
+    let sbx = program(
+        f.tmp.path(),
+        "sbx",
+        &format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = 'ls --json' ]; then cat {d}/listed.json; exit 0; fi\n\
+             exec {d}/inner/sbx \"$@\"\n"
+        ),
+    );
+    let (ok, report) = paja_with(
+        &f.home,
+        &f.repo,
+        &["run"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+            ("PAJA_SBX", sbx.as_path()),
+        ],
+    );
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let log = std::fs::read_to_string(inner.join("sbx.log")).unwrap();
+    assert!(!log.contains("create"), "{log}");
+    assert!(log.contains(" paja -- "), "{log}");
 }
 
 /// A fake `sbx` like [`fake_sbx`] that also models how `sbx exec -i` hangs: it passes stdin only

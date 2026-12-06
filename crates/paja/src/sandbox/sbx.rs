@@ -104,10 +104,17 @@ pub(super) fn start(
         .ok()
         .filter(|out| out.status.success())
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
-    let sbx = Sbx {
+    let shared = Sbx {
         program: program.to_string(),
         why: choice.why,
-        name: name::choose(listed.as_deref(), mounts, git_dir),
+        name: super::NAME.to_string(),
+    };
+    let probe = || {
+        shared.exec_ok("true").is_ok() && mounts.iter().all(|m| shared.exec_in(m, "true").is_ok())
+    };
+    let sbx = Sbx {
+        name: name::choose(listed.as_deref(), mounts, git_dir, probe),
+        ..shared.clone()
     };
     if sbx.exec_ok("true").is_err() {
         sbx.create(mounts)?;
