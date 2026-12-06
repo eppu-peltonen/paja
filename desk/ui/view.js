@@ -755,6 +755,12 @@ function boardColumns(board) {
   });
 }
 
+// When the running pool started, for the uptime the header counts from; null while it is
+// stopped or the core doesn't say.
+function upSince(status) {
+  return status?.state === "running" && status.started_ms != null ? status.started_ms : null;
+}
+
 // The header's workers, from `pool_board`: `up/all`, the workers a running pool keeps of all it
 // has; `-` before the board is read.
 function workersUp(board) {
@@ -1096,7 +1102,7 @@ const exported = {
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
   projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, settingUpNotice, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
-  boardColumns, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
+  boardColumns, upSince, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

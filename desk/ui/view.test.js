@@ -652,10 +652,14 @@ test("the board has five columns in the order work moves, needs you hot while it
 const DAY = 24 * 60 * 60 * 1000;
 const tileValues = (tiles) => tiles.map((t) => [t.label, t.value, t.note]);
 
-test("the header shows the workers up of all, and the tiles count the columns, today's landings and the spend", () => {
+test("the header shows how long the pool has run and the workers up of all, and the tiles count the columns, today's landings and the spend", () => {
   assert.equal(v.workersUp(BOARD), "2/3");
   assert.equal(v.workersUp({ workers: [] }), "0/0");
   assert.equal(v.workersUp(null), "-");
+  assert.equal(v.upSince({ state: "running", started_ms: 2000 }), 2000);
+  assert.equal(v.upSince({ state: "running", started_ms: null }), null);
+  assert.equal(v.upSince({ state: "stopped", started_ms: null }), null);
+  assert.equal(v.upSince(null), null);
   const now = 10 * DAY + 5000;
   const board = { ...BOARD, done: [{ number: 7, landed_ms: 10 * DAY + 10 }, { number: 9, landed_ms: 9 * DAY + 10 }] };
   assert.deepEqual(tileValues(v.figureTiles(board, now)), [
