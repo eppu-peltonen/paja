@@ -549,9 +549,10 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .region-body { flex: 1; min-height: 0; overflow: auto; }
 
 /* The factory's stations: one tile per part, in the order work flows, with the count it holds as
-   its number. */
-#stations { display: flex; align-items: stretch; gap: var(--cds-spacing-01); overflow: auto; }
-.tile.station { flex: 1 1 0; min-width: 15ch; }
+   its number. The row scrolls sideways only; a station longer than the region scrolls inside its
+   own tile, so its items never spill past the tile's surface. */
+#stations { display: flex; align-items: stretch; gap: var(--cds-spacing-01); overflow-x: auto; overflow-y: hidden; }
+.tile.station { flex: 1 1 0; min-width: 15ch; min-height: 0; overflow-y: auto; }
 .station-status { margin-top: var(--cds-spacing-02); }
 .station-row { margin-top: var(--cds-spacing-02); font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); overflow-wrap: anywhere; }
 .station-row .tag { margin-right: var(--cds-spacing-02); }
