@@ -165,7 +165,10 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
             let (base, _) = super::default_branch(&top)?;
             if base != branch {
                 bail!(
-                    "this checkout's origin/HEAD names {base}, but the repository's default                      branch is {branch}, so Paja's setup would open its pull request into the                      wrong branch; run `git remote set-head origin --auto` in {}, then start                      again",
+                    "`paja init` would open the setup pull request into {base} (the branch this \
+                     checkout's origin/HEAD names, or main or master when it names none), but \
+                     the repository's default branch is {branch}; run `git remote set-head \
+                     origin --auto` in {}, then start again",
                     top.display()
                 );
             }

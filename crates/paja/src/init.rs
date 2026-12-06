@@ -409,7 +409,17 @@ fn find_stacks(
         let d = detected(&stacks);
         return Ok((stacks, d));
     }
-    let (accepted, why) = match ask_agent(home, top, work, base, branch) {
+    let asked = ask_agent(home, top, work, base, branch);
+    // A run asked to stop (a first `stop now` lets the agent finish, a second ends it) writes
+    // nothing to GitHub after the agent: `paja init` on its own counts no stop.
+    if crate::platform::interrupts() > 0 {
+        bail!(
+            "stopped after the init agent, before Paja's setup wrote anything to GitHub; press \
+             Start in Paja Desk (or run `paja run`) in {} again to set the repository up",
+            top.display()
+        );
+    }
+    let (accepted, why) = match asked {
         Ok(accepted) if !accepted.stacks.is_empty() => (accepted, None),
         Ok(accepted) => (
             accepted,

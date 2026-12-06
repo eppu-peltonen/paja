@@ -16903,6 +16903,73 @@ fn a_setup_says_to_push_an_unpushed_setup_and_stops_on_stop_now_while_waiting_fo
 }
 
 #[test]
+fn a_stop_while_the_setups_agent_works_stops_the_setup_before_it_writes_to_github() {
+    use std::io::Write as _;
+    let (tmp, repo, home, mut vars) = unset_fixture();
+    let d = slash(tmp.path());
+    // An init agent that takes a while, then can't help: without the stop, the setup would go
+    // on with its table and push.
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!("#!/bin/sh\ntouch {d}/agent-started\nsleep 3\nexit 1\n"),
+    );
+    vars.retain(|(k, _)| *k != "PAJA_CLAUDE");
+    vars.push(("PAJA_CLAUDE", claude));
+    let vars: Vec<(&str, &Path)> = vars.iter().map(|(k, v)| (*k, v.as_path())).collect();
+    allow_unattended_host(&home, &repo);
+    let mut run = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .envs(vars.iter().copied())
+        .args(["--json", "run", "--stop-on-stdin", "--every", "1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let guard = EndOnPanic(run.id());
+    let start = std::time::Instant::now();
+    while !tmp.path().join("agent-started").exists() {
+        assert!(
+            start.elapsed().as_secs() < 120,
+            "the init agent never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut stdin = run.stdin.take().unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    std::mem::forget(guard);
+    let output = output_within(run, std::time::Duration::from_secs(60));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("stopped after the init agent"),
+        "{stdout}\n{stderr}"
+    );
+    let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap_or_default();
+    assert!(
+        !log.contains("pr create") && !log.contains("label create"),
+        "{log}"
+    );
+    let pushed = std::process::Command::new("git")
+        .args([
+            "-C",
+            &format!("{d}/origin.git"),
+            "rev-parse",
+            "--verify",
+            "-q",
+            "refs/heads/paja/init",
+        ])
+        .output()
+        .unwrap();
+    assert!(!pushed.status.success(), "paja/init was pushed");
+}
+
+#[test]
 fn a_setup_with_no_check_commands_is_not_merged() {
     // No stack Paja knows, and the init agent can't run: `.paja/checks` holds only comments.
     let (tmp, repo, home, vars) = unset_fixture_with(&[("notes.txt", "notes\n")]);
@@ -16963,7 +17030,7 @@ fn a_setup_waits_out_a_used_up_usage_window_and_never_opens_into_a_branch_origin
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
     assert!(
-        error.contains("origin/HEAD names develop") && error.contains("git remote set-head"),
+        error.contains("into develop") && error.contains("git remote set-head"),
         "{error}"
     );
     assert!(!gh_log().contains("pr create"), "{}", gh_log());
