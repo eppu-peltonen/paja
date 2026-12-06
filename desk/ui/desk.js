@@ -32,8 +32,10 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
-// Whether the person has text selected in `box`, which a redraw would take away.
+// Whether the person has text selected in `box`, which a redraw would take away. A hidden box
+// shows nothing to select.
 function selectedIn(box) {
+  if (box.closest("[hidden]")) return false;
   const selection = document.getSelection();
   return !!selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode));
 }
@@ -60,12 +62,18 @@ function redraw(box, ...children) {
   return true;
 }
 
+// Let go of a selection when the page shows something else (another page or repository), so
+// `redraw` draws it: a click on a control or a pick in a list doesn't clear a selection.
+function forgetSelection() {
+  document.getSelection()?.removeAllRanges();
+}
+
 // Which folded groups (`<details>`) the person opened or closed, by key, so a redraw draws each
 // as they left it; a group not in it starts as `fold` was told. Kept while the window is open.
 const folds = new Map();
 
 function fold(key, summary, children, open = false) {
-  const group = el("details", {}, [el("summary", {}, summary), ...children]);
+  const group = el("details", {}, [el("summary", { "data-focus": `fold-${key}` }, summary), ...children]);
   group.open = folds.get(key) ?? open;
   group.addEventListener("toggle", () => folds.set(key, group.open));
   return group;
@@ -494,6 +502,7 @@ function renderViews() {
 function showView(view) {
   if (ui.all && POOL_VIEWS.includes(view)) return;
   const opening = view !== ui.view;
+  if (opening) forgetSelection();
   ui.view = view;
   renderViews();
   if (opening && view === "settings") openSettings().catch(showError);
@@ -652,6 +661,7 @@ byId("repo-pick").addEventListener("change", () => {
   const picked = byId("repo-pick").value;
   ui.all = picked === ALL;
   if (!ui.all) ui.repo = picked;
+  forgetSelection();
   if (byId("card").open) byId("card").close();
   ui.card = null;
   refresh().catch(showError);
@@ -1439,8 +1449,10 @@ function renderDetail(force) {
   const number = ui.card;
   const repo = ui.cardRepo ?? ui.repo;
   const item = cardItem();
+  const tag = tagLink(number, item?.url ?? `https://github.com/${repo}/issues/${number}`);
+  tag.dataset.focus = "card-tag";
   byId("card-title").replaceChildren(
-    tagLink(number, item?.url ?? `https://github.com/${repo}/issues/${number}`),
+    tag,
     el("span", { className: "modal-title-text" }, item ? item.title : ""),
   );
   const tabs = V.detailTabs(item);
@@ -1455,7 +1467,7 @@ function renderDetail(force) {
   send.hidden = ui.cardTab !== "question";
   send.disabled = !!item && answering.has(itemKey(item));
   const again = focused?.dataset.focus;
-  if (again && !dialog.contains(focused)) dialog.querySelector(`[data-focus="${again}"]`)?.focus();
+  if (again && !dialog.contains(focused)) dialog.querySelector(`[data-focus="${CSS.escape(again)}"]`)?.focus();
   // A control that went (Send answer and requeue once the item is back in the queue) leaves the
   // focus on the open tab, never outside the modal.
   if (dialog.open && !dialog.contains(document.activeElement)) byId(`tab-${ui.cardTab}`)?.focus();
