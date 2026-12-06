@@ -248,11 +248,11 @@ Each component is built from the tokens as written here. Its colours are the rol
   inside: one line in `text-primary` on why Kaava is there, then its groups side by side (`spacing-07` apart, each at
   least 24ch, wrapping): What agents are told, What a change must pass, How work comes in and goes out, each a heading
   in `label-01` `text-secondary` over a `border-subtle-01` rule, then a line per file on the default branch: its count
-  in mono, what the count is in plain words, and the file's name after it in mono `label-01` `text-helper`. Which
-  model each agent runs on takes the whole width under them: each role in `text-secondary` and its model in mono, in
-  columns of at least 22ch; a model chosen in Settings says so. Last, in `helper-text-01` `text-helper`, what Paja's
-  defaults set for the files that aren't on the branch. While Kaava is read, or when it can't be, its empty state
-  says so.
+  in mono, what the count is in plain words, and the file's name after it in mono `label-01` `text-helper`. Which model
+  each agent runs on takes the whole width under them: each role in `text-secondary` and its model in mono, in columns
+  of at least 22ch; a model chosen in Settings says so. Last, in `helper-text-01` `text-helper`, for the files that
+  aren't on the branch, what Paja's defaults set, then on a line of its own what there is none of (no check commands, no
+  paths that wait for the person). While Kaava is read, or when it can't be, its empty state says so.
 - **Row list** (a region's `li`). Rows divided by `border-subtle-00`; a dimmed one `text-helper`.
 - **Data table** (`data-table`). Carbon's data table at its compact size; see Data table, below.
 - **Item tag** (`tag`). The item's glyph and number in mono semibold, `text-on-color` on the item's palette colour.

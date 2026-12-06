@@ -294,6 +294,7 @@ test("Kaava's view groups its files by what they do, names the defaults in use a
       { path: ".paja/checks", present: true, entries: 3 },
       { path: ".paja/models", present: true, entries: 2 },
       { path: ".paja/labels", present: false, entries: 0 },
+      { path: ".paja/boundary", present: false, entries: 0 },
       { path: ".paja/later", present: true, entries: 4 },
     ],
   };
@@ -304,6 +305,8 @@ test("Kaava's view groups its files by what they do, names the defaults in use a
     { title: "What a change must pass", rows: [{ count: 3, text: "check commands", file: "checks" }] },
   ]);
   assert.deepEqual(view.defaults, [{ about: "issue labels", file: "labels" }]);
+  // A missing boundary means no path waits for the person, never a default that does.
+  assert.deepEqual(view.none, [{ about: "paths that wait for you", file: "boundary" }]);
   assert.deepEqual(view.roles, []);
   kaava.roles = [{ role: "build", model: "opus", set_in: "models" }, { role: "review", model: "sonnet", set_in: "settings" }];
   assert.deepEqual(v.kaavaView(kaava).roles, [{ role: "build", model: "opus", settings: false }, { role: "review", model: "sonnet", settings: true }]);

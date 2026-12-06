@@ -709,11 +709,14 @@ function renderKaava() {
     el("h3", {}, "Which model each agent runs on"),
     roles.length ? el("div", { className: "kaava-models" }, roles) : emptyLine("No role names a model: each agent runs on the default model."),
   ]));
-  const defaults = view.defaults.map((d) => `${d.about} (${d.file})`).join(", ");
+  const named = (list) => list.map((d) => `${d.about} (${d.file})`).join(", ");
+  const defaults = named(view.defaults);
+  const none = named(view.none);
   byId("kaava").replaceChildren(
     el("p", { className: "kaava-why" }, "Every agent works by these rules, so each change is built and judged the same way. They are read from the default branch, never from the branch under review."),
     el("div", { className: "kaava-groups" }, groups),
     defaults ? el("p", { className: "kaava-defaults" }, `Paja's defaults set ${defaults}.`) : "",
+    none ? el("p", { className: "kaava-defaults" }, `Not on the default branch, so there is none: ${none}.`) : "",
   );
 }
 
