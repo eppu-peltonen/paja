@@ -1259,6 +1259,10 @@ fn describe_run(report: &mestari::RunReport) -> String {
             "#{number} answered by the arbiter and queued again: {answer}\n  override: paja work \
              answer {number} \"<your answer>\""
         ),
+        mestari::RunReport::Waiting { number, why, .. } => format!(
+            "#{number} waits, and nobody was asked:
+{why}"
+        ),
         mestari::RunReport::Stopped { number, .. } => {
             format!("stopped by Ctrl-C; #{number} resumes on the next `paja run`")
         }

@@ -227,14 +227,18 @@ verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns
 
   Who may land a change to the files that set what an agent may do is not the arbiters' question: that is the safety
   boundary's, which holds such a change for the person at its merge whatever the arbiters answered.
-- **Always to the person, enforced in code:** an answer is overruled to `RulingVerdict::Escalate` only when the arbiter
+- **Never to the person, enforced in code:** an answer is overruled only when the arbiter
   already answered the same question on this item (word for word, ignoring surrounding white space: this stops a
   repeat of Paja's own escalations, such as a second turn limit; a reviewer or builder that rewords its question gets a
   new answer, and the three-answer cap is what bounds that), when it already gave the item three answers (so an item
   that keeps escalating with new questions reaches the person; a person's answers count toward neither limit), when the
   answer is empty, or when a second arbiter was needed and couldn't run or gave no usable verdict. These are loop
-  breakers and failures, not judgements about what the answer says. The person then gets the raw question and the
-  reason.
+  breakers and failures, not judgements about what the answer says. The arbiter answered, so the question is technical,
+  and a technical question never reaches the person: the item is set `waiting` (the run reports `outcome: waiting`
+  with `why`), its worktree is freed and its branch kept, and the note says the question, the arbiter's answer and the
+  reason, so whoever fixes what keeps it stuck queues it again with `paja work set N queued`. Nobody is asked and no
+  Posti notice goes out; `run.arbitrated` shows `verdict: answer` with the `answer` and `overruled`, and no
+  `question`.
 - An arbiter that can't run or gives no usable verdict leaves the escalation as it was, and Mestari writes the brief
   from what it knows: the issue's title and first paragraph, what led to the question, and the question, with no
   options. Four landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
@@ -274,12 +278,13 @@ A person hears about a chunk only through Posti, after the arbiters have had the
 - the question is theirs: a product or domain choice the issue leaves open, a change to the issue's intent or scope,
   secrets or credentials, actions outside the repository, or their own preference;
 - an approved change touches the safety boundary, which waits for them at its merge;
-- the arbiter has already answered the item three times, or this very question once, so the item is looping;
 - something only a person can change stops the landing (a repository setting, a merge GitHub refuses), or an agent
   that had to judge couldn't run.
 
 Weakening a check (loosening a rule, dropping a scenario, editing a failing test) is not on that list: it is a
-technical call the arbiters make, with a second arbiter's look, and the reviewers judge the change that follows.
+technical call the arbiters make, with a second arbiter's look, and the reviewers judge the change that follows. Nor is
+an item that keeps escalating technical questions past the arbiter's limits: it waits, with a note, instead of asking
+the person a question the arbiter could answer.
 
 ## Rollout
 

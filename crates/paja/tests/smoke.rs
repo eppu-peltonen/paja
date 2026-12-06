@@ -10783,16 +10783,24 @@ fn the_arbiter_answers_the_same_question_only_once() {
     let (ok, first) = f.run();
     assert!(ok, "{first}");
     assert_eq!(first["outcome"], "arbitrated", "{first}");
-    // The same escalation again: the arbiter tries to answer, and is overruled.
+    // The same escalation again: the arbiter tries to answer, and is overruled. The question
+    // is technical (the arbiter answered it), so the item waits and nobody is asked.
     let (ok, second) = f.run();
     assert!(ok, "{second}");
-    assert_eq!(second["outcome"], "escalated", "{second}");
+    assert_eq!(second["outcome"], "waiting", "{second}");
+    let why = second["why"].as_str().unwrap();
+    assert!(why.contains("at most once"), "{why}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
-    assert_eq!(item["status"], "escalated", "{item}");
+    assert_eq!(item["status"], "waiting", "{item}");
     assert_eq!(item["answers"].as_array().unwrap().len(), 1, "{item}");
+    assert!(events_of(&f, "run.escalated").is_empty());
     let arbitrated = events_of(&f, "run.arbitrated");
     assert_eq!(arbitrated.len(), 2, "{arbitrated:?}");
-    assert_eq!(arbitrated[1]["data"]["verdict"], "escalate");
+    assert_eq!(arbitrated[1]["data"]["verdict"], "answer");
+    assert!(
+        arbitrated[1]["data"]["question"].is_null(),
+        "{arbitrated:?}"
+    );
     assert!(arbitrated[1]["data"]["overruled"]
         .as_str()
         .unwrap()
@@ -10820,13 +10828,14 @@ fn the_arbiter_answers_each_new_question_up_to_three_times_an_item() {
         assert!(ok, "{report}");
         assert_eq!(report["outcome"], "arbitrated", "run {n}: {report}");
     }
-    // A fourth new question reaches the person: the arbiter has used its three answers.
+    // A fourth new question waits: the arbiter has used its three answers, and a technical
+    // question never reaches the person.
     std::fs::write(f.tmp.path().join("review-question"), "Which queue?").unwrap();
     let (ok, fourth) = f.run();
     assert!(ok, "{fourth}");
-    assert_eq!(fourth["outcome"], "escalated", "{fourth}");
+    assert_eq!(fourth["outcome"], "waiting", "{fourth}");
     let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
-    assert_eq!(item["status"], "escalated", "{item}");
+    assert_eq!(item["status"], "waiting", "{item}");
     assert_eq!(item["answers"].as_array().unwrap().len(), 3, "{item}");
     let arbitrated = events_of(&f, "run.arbitrated");
     assert_eq!(arbitrated.len(), 4, "{arbitrated:?}");
@@ -11037,15 +11046,17 @@ fn any_answer_that_may_weaken_a_check_gets_a_second_arbiter() {
 }
 
 #[test]
-fn a_second_arbiter_without_a_verdict_leaves_the_question_with_the_person() {
+fn a_second_arbiter_without_a_verdict_sets_the_item_waiting_without_asking() {
     let f = Factory::new("true\n", "escalate");
     arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
     second_arbiter_says(&f, serde_json::json!({"nonsense": true}));
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "escalated", "{report}");
-    let question = report["question"].as_str().unwrap();
-    assert!(question.contains("gave no usable verdict"), "{question}");
+    assert_eq!(report["outcome"], "waiting", "{report}");
+    let why = report["why"].as_str().unwrap();
+    assert!(why.contains("gave no usable verdict"), "{why}");
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "waiting", "{item}");
     let arbitrated = events_of(&f, "run.arbitrated");
     assert_eq!(arbiter_sessions(&arbitrated[0]), 2, "{arbitrated:?}");
     assert!(
@@ -11095,7 +11106,7 @@ fn the_second_arbiters_session_is_published_apart_from_the_first() {
 }
 
 #[test]
-fn a_second_arbiter_that_cant_run_leaves_the_question_with_the_person() {
+fn a_second_arbiter_that_cant_run_sets_the_item_waiting_without_asking() {
     let f = Factory::new("true\n", "escalate");
     arbiter_answers(&f, "Change line 3 in tests/smoke.rs to match.");
     std::fs::write(
@@ -11105,9 +11116,9 @@ fn a_second_arbiter_that_cant_run_leaves_the_question_with_the_person() {
     .unwrap();
     let (ok, report) = f.run();
     assert!(ok, "{report}");
-    assert_eq!(report["outcome"], "escalated", "{report}");
-    let question = report["question"].as_str().unwrap();
-    assert!(question.contains("and couldn't"), "{question}");
+    assert_eq!(report["outcome"], "waiting", "{report}");
+    let why = report["why"].as_str().unwrap();
+    assert!(why.contains("and couldn't"), "{why}");
     let arbitrated = events_of(&f, "run.arbitrated");
     assert_eq!(arbiter_sessions(&arbitrated[0]), 1, "{arbitrated:?}");
 }
