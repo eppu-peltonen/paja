@@ -3122,7 +3122,7 @@ fn untouched_at(vcs: &dyn Vcs, commit: &str) -> Result<bool> {
 }
 
 /// Non-empty lines that are not `#` comments.
-fn lines(text: &str) -> Vec<String> {
+pub(crate) fn lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))

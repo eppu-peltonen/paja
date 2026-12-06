@@ -171,11 +171,7 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
     let head = setup_head(&top, branch, &pull_request)?;
     // A gate with no command would pass every change: the person fills it in first.
     let checks = ahjo::show_at(&top, &head, CHECKS_FILE)?.unwrap_or_default();
-    if !checks
-        .lines()
-        .map(str::trim)
-        .any(|l| !l.is_empty() && !l.starts_with('#'))
-    {
+    if crate::mestari::lines(&checks).is_empty() {
         bail!(
             "Paja's setup pull request {pull_request} is open, but its {CHECKS_FILE} has no \
              commands (Paja found no checks it knows for this repository): put the check \
