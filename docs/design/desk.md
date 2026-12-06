@@ -169,12 +169,13 @@ serves, and nowhere else.
   3. on Board and Factory only, the figure tiles (`#tiles`), from `view.js`'s `figureTiles`: Needs you, Running,
      Ready, Landed today and Spend today with yesterday's under it. Needs you is a figure like the others; what asks
      for the person is the warning notification, never a figure that changes colour;
-  4. the page's content: the views in regions that each scroll inside themselves (the board in its columns); the
-     factory view's three regions (stations, workers, next) with a handle between each two that the person drags to
-     resize them; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom with
-     the inline error a save met above it. Repositories lists the repositories, then Add a repository (the checkout
-     folder's field, the optional GitHub repository's field, which connects a local project to the repository the
-     person created before it is added, then New project, which opens the New project modal, and Add).
+  4. the page's content: the views in regions that each scroll inside themselves (the board in its columns); the factory
+     view's three regions (stations, workers, next) fill the page, with a handle between each two that the person drags
+     to resize them, and Kaava, which the person reads seldom, sits under them, below the fold, where the view scrolls
+     to it; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom with the
+     inline error a save met above it. Repositories lists the repositories, then Add a repository (the checkout folder's
+     field, the optional GitHub repository's field, which connects a local project to the repository the person created
+     before it is added, then New project, which opens the New project modal, and Add).
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
@@ -242,14 +243,21 @@ Each component is built from the tokens as written here. Its colours are the rol
   note (what the count is, what the part does), then its items, each an item tag and a line; Posti's shows the
   needs-you status indicator while it holds an item. The stations sit in one row, `spacing-01` apart, with `→`
   between them in `text-helper`.
-- **Kaava row** (`#kaava`). Under the stations: the label Kaava (`label-01`, `text-secondary`), then a neutral tag
-  for the commit every agent works from and one for each of Kaava's files with what it holds, then the label Roles
-  and a tag for each role's model.
+- **Kaava region** (`#kaava-region`). A region at the bottom of the factory view, titled Kaava with the commit every
+  agent works from beside it (`region-count`, mono). Its body is a `layer-01` surface, `spacing-04` by `spacing-05`
+  inside: one line in `text-primary` on why Kaava is there, then its groups side by side (`spacing-07` apart, each at
+  least 24ch, wrapping): What agents are told, What a change must pass, How work comes in and goes out, each a heading
+  in `label-01` `text-secondary` over a `border-subtle-01` rule, then a line per file on the default branch: its count
+  in mono, what the count is in plain words, and the file's name after it in mono `label-01` `text-helper`. Which model
+  each agent runs on takes the whole width under them: each role in `text-secondary` and its model in mono, in columns
+  of at least 22ch; a model chosen in Settings says so. Last, in `helper-text-01` `text-helper`, for the files that
+  aren't on the branch, what Paja's defaults set, then on a line of its own what there is none of (no check commands, no
+  paths that wait for the person). While Kaava is read, or when it can't be, its empty state says so.
 - **Row list** (a region's `li`). Rows divided by `border-subtle-00`; a dimmed one `text-helper`.
 - **Data table** (`data-table`). Carbon's data table at its compact size; see Data table, below.
 - **Item tag** (`tag`). The item's glyph and number in mono semibold, `text-on-color` on the item's palette colour.
 - **Tag** (`label-tag`). Carbon's read-only tag: a pill (`border-radius` 1rem) of `layer-02` with `text-primary` in
-  `label-01`, `spacing-03` each side. Neutral for Kaava's parts; the risk and label tags have a fixed 1px edge, below.
+  `label-01`, `spacing-03` each side. Neutral by default; the risk and label tags have a fixed 1px edge, below.
 - **Status indicator** (`status`). How every state shows; see Status, below.
 - **Empty state** (`empty`). A column, table, panel or station with nothing in it says, in one line of
   `body-compact-01` in `text-secondary`, what would appear there ("Items a run is working on appear here."). Never

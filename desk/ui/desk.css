@@ -392,9 +392,11 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .view { min-width: 0; min-height: 0; display: grid; gap: var(--cds-spacing-05) var(--cds-spacing-04); padding-top: var(--cds-spacing-03); }
 #view-board, #view-runs, #view-events { grid-template-rows: minmax(0, 1fr); }
 /* The factory view: the stations across the top, the workers under them, then what runs next,
-   a handle between each two. The factory box is as tall as its content up to 40% of the view,
-   the rest split equally; once the person drags a handle, desk.js adds a rule for the rows. */
-#view-factory { row-gap: 0; grid-template-rows: fit-content(40%) 16px minmax(0, 1fr) 16px minmax(0, 1fr); }
+   a handle between each two, filling the view; Kaava under them, below the fold, where the view
+   scrolls to it. The factory box is as tall as its content up to 40% of the boxes, the rest split
+   equally; once the person drags a handle, desk.js adds a rule for the rows. */
+#view-factory { grid-template-rows: 100% auto; overflow-y: auto; }
+#factory-boxes { min-height: 0; display: grid; grid-template-rows: fit-content(40%) 16px minmax(0, 1fr) 16px minmax(0, 1fr); }
 .box-handle { position: relative; cursor: row-resize; touch-action: none; }
 .box-handle::after {
   content: "";
@@ -547,7 +549,7 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .region-body { flex: 1; min-height: 0; overflow: auto; }
 
 /* The factory's stations: one tile per part, in the order work flows, with the count it holds as
-   its number, and Kaava under them as a labelled row of tags. */
+   its number. */
 #stations { display: flex; align-items: stretch; gap: var(--cds-spacing-01); overflow: auto; }
 .tile.station { flex: 1 1 0; min-width: 15ch; }
 .station-status { margin-top: var(--cds-spacing-02); }
@@ -555,21 +557,35 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .station-row .tag { margin-right: var(--cds-spacing-02); }
 .station .empty { font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); }
 .flow { align-self: center; color: var(--cds-text-helper); padding: 0 var(--cds-spacing-02); flex: none; }
-#kaava {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--cds-spacing-02);
-  margin: var(--cds-spacing-03) 0 0;
+/* Kaava (docs/design/desk.md, Kaava region): why it is there, then its groups side by side,
+   each a heading over its lines, and the parts Paja's defaults set under them. */
+#kaava-region .region-body { flex: none; overflow: visible; }
+#kaava { background: var(--cds-layer-01); padding: var(--cds-spacing-04) var(--cds-spacing-05); }
+#kaava .kaava-why { margin: 0; color: var(--cds-text-primary); }
+#kaava .kaava-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(24ch, 1fr));
+  gap: var(--cds-spacing-04) var(--cds-spacing-07);
+  margin-top: var(--cds-spacing-04);
 }
-#kaava .kaava-label {
+#kaava h3 {
+  margin: 0 0 var(--cds-spacing-02);
+  padding-bottom: var(--cds-spacing-02);
+  border-bottom: 1px solid var(--cds-border-subtle-01);
   color: var(--cds-text-secondary);
   font-size: var(--cds-label-01-font-size);
   line-height: var(--cds-label-01-line-height);
+  font-weight: var(--cds-font-weight-regular);
   letter-spacing: var(--cds-label-01-letter-spacing);
-  margin: 0 var(--cds-spacing-02);
 }
+#kaava .kaava-line { display: flex; gap: var(--cds-spacing-03); align-items: baseline; padding: var(--cds-spacing-01) 0; }
+#kaava .kaava-line .num { min-width: 4ch; flex: none; }
+#kaava .kaava-file { margin-left: var(--cds-spacing-02); color: var(--cds-text-helper); font-size: var(--cds-label-01-font-size); }
+/* The models take the groups' whole width, under them. */
+#kaava .kaava-model-group { grid-column: 1 / -1; }
+#kaava .kaava-models { display: grid; grid-template-columns: repeat(auto-fill, minmax(22ch, 1fr)); column-gap: var(--cds-spacing-07); }
+#kaava .kaava-role { min-width: 10ch; color: var(--cds-text-secondary); }
+#kaava .kaava-defaults { margin: var(--cds-spacing-04) 0 0; color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); }
 #kaava .empty { margin: 0; }
 .part { color: var(--cds-text-secondary); }
 

@@ -1608,25 +1608,27 @@ the page. Each region of a view has its title above a body that scrolls inside i
   waiting since, `failed` for an error) and how long ago, then the landed items with how long each took, what it
   spent and how long ago it landed.
 - **Factory**: one station per part, in the order work flows, each a tile with its name, the count it holds as its
-  number, what it does in a few words and the items it holds now, as tags with a line each: **Jono** (the queued items; items set `waiting` under them with
-  what they wait for), **Ahjo** (the repository's environments from `pool_status`'s `envs`, with their port blocks),
-  **Mestari** (workers building, fixing or landing, and what the agent does), **Vasara** (workers in checks or review, with
-  which reviewer of how many reads the diff, and workers waiting for CI), **Posti** (the items that need the person, with
-  the first line of each question; the needs-you status while above 0) and **Main** (`landed_last_day`, the items landed
-  in the last 24 hours, and the last one); a station with nothing in it says what would appear there. Under the
-  stations the **Kaava** row of tags says what every agent works from: the default
-  branch's commit, what `CLAUDE.md` and the `.paja` files hold, and the model of each role, from `paja kaava` (read when
-  the repository changes, after a landing, and at most every five minutes, since it asks git and `gh`). A worker's part
-  comes from its stage: `starting` is Ahjo, `build` and `land` are Mestari, `checks`, `review` and the `ci` step of
-  `land` are Vasara. The events strip has a line for each `pool.admitted` (the worker and its files, or, for a failed
-  plan, that its files are unknown and why) and each worker that ended on an error (`failed`, with the error). An
-  event's part: `pool.admitted` is Jono, a `run.step` of checks, CI or a reviewer and `run.round` are Vasara,
-  `run.escalated` is Posti, the rest Mestari. The stations region is as tall as its stations up to 40% of the view; past
-  that its stations scroll inside it and the Kaava row stays under them. The rest of the view is split equally
-  between the workers and next regions. A handle on each border between the view's three regions can be dragged to move
-  height between the two regions beside it, moved with Up and Down when it has focus, or double-clicked to put back the
-  default layout; no region goes below its title and about two lines, and the regions keep their shares when the window
-  is resized.
+  number, what it does in a few words and the items it holds now, as tags with a line each: **Jono** (the queued items;
+  items set `waiting` under them with what they wait for), **Ahjo** (the repository's environments from `pool_status`'s
+  `envs`, with their port blocks), **Mestari** (workers building, fixing or landing, and what the agent does),
+  **Vasara** (workers in checks or review, with which reviewer of how many reads the diff, and workers waiting for CI),
+  **Posti** (the items that need the person, with the first line of each question; the needs-you status while above 0)
+  and **Main** (`landed_last_day`, the items landed in the last 24 hours, and the last one); a station with nothing in
+  it says what would appear there. At the bottom of the view, under the workers and next regions and below the fold, the
+  **Kaava** region says what every agent works from and why: the default branch's commit, the files on it grouped by
+  what they do for a run (what agents are told, what a change must pass, how work comes in and goes out), each as a
+  count in plain words with the file's name, the model of each role, and, for the files that aren't there, what Paja's
+  defaults set and what there is none of, from `paja kaava` (read when the repository changes, after a landing, and at
+  most every five minutes, since it asks git and `gh`). A worker's part comes from its stage: `starting` is Ahjo,
+  `build` and `land` are Mestari, `checks`, `review` and the `ci` step of `land` are Vasara. The events strip has a line
+  for each `pool.admitted` (the worker and its files, or, for a failed plan, that its files are unknown and why) and
+  each worker that ended on an error (`failed`, with the error). An event's part: `pool.admitted` is Jono, a `run.step`
+  of checks, CI or a reviewer and `run.round` are Vasara, `run.escalated` is Posti, the rest Mestari. The stations,
+  workers and next regions fill the view's height; the stations region is as tall as its stations up to 40% of it, past
+  that its stations scroll inside it, and the rest is split equally between the workers and next regions; the view
+  scrolls down to Kaava. A handle on each border between the view's three regions can be dragged to move height between
+  the two regions beside it, moved with Up and Down when it has focus, or double-clicked to put back the default layout;
+  no region goes below its title and about two lines, and the regions keep their shares when the window is resized.
 - **Workers**, titled Workers with how many are busy of all and merging: a compact data table, a row per worker the
   pool keeps, with the columns item (the item's tag: a glyph and its number on its colour, opening the item's detail),
   title (cut with an ellipsis, with the files the worker

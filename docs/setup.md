@@ -474,16 +474,18 @@ the **workers** with what each is on and its last hour, and the **activity** fee
 
 The **factory** view shows each part of the factory and what it holds now: Jono (the queue), Ahjo (environments and
 their ports), Mestari (agents building, fixing and landing), Vasara (checks, CI and reviewers), Posti (what needs you)
-and what landed in the last 24 hours, with a Kaava line under them naming the commit, rules and models every agent works
-from. Each worker is a row in the **workers** box with its item, the part holding it and what it is doing, round, reviewers'
-verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click a row for the
-item's card. **Add a worker** adds a worker and each row's **−** removes one (as `paja pool workers <N>` does: a running pool
-reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready items, then those waiting
-and why, including items set `waiting` with what they wait for (they never show under needs you). **Runs / history**
-shows what left a worker, and how, and what landed; **Events** shows the latest events. You can file new work with **New
-work** (it shows the issue for approval before filing it). Keys: `b`, `f`, `e` the board, factory and events, `n` new
-work, `s` settings, `+` add a worker, `y` the first item that needs you, Escape closes a card. The events view's border
-shows Desk's version and the `paja` it found, and a line under the bar warns when the two differ.
+and what landed in the last 24 hours. At the bottom of the view, below the fold, **Kaava** says what every agent works
+from and why: the commit, what agents are told, what a change must pass, how work comes in and goes out, and the model
+of each agent. Each worker is a row in the **workers** box with its item, the part holding it and what it is doing,
+round, reviewers' verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click
+a row for the item's card. **Add a worker** adds a worker and each row's **−** removes one (as `paja pool workers <N>`
+does: a running pool reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready
+items, then those waiting and why, including items set `waiting` with what they wait for (they never show under needs
+you). **Runs / history** shows what left a worker, and how, and what landed; **Events** shows the latest events. You can
+file new work with **New work** (it shows the issue for approval before filing it). Keys: `b`, `f`, `e` the board,
+factory and events, `n` new work, `s` settings, `+` add a worker, `y` the first item that needs you, Escape closes a
+card. The events view's border shows Desk's version and the `paja` it found, and a line under the bar warns when the two
+differ.
 
 Under **Repositories** Desk lists every repository Paja knows. Add one by pasting its checkout folder's path (Desk
 syncs its issues there, as `paja work sync` does, and remembers the folder), or start one from nothing with **New

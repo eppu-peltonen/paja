@@ -5,6 +5,13 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+- **Kaava reads clearly in Paja Desk.** The row of file-name tags under the factory's stations is gone. Kaava now has
+  its own region at the bottom of the Factory page, below the fold: it says why it is there, groups its files by what
+  they do (what agents are told, what a change must pass, how work comes in and goes out), writes each as a count in
+  plain words ("71 high-risk paths: two reviewers", "11 paths that wait for you") with the file's name beside it, lists
+  the model each agent runs on, and, for the files a repository doesn't have, says what Paja's defaults set and what
+  there is none of.
+
 ## 0.6.0
 
 - **Paja Desk has a new look and layout.** Desk now follows one design system, with its own typeface and a dark grey

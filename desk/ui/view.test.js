@@ -286,21 +286,33 @@ test("the factory strip puts each item at the part holding it", () => {
   assert.deepEqual([by.Main.count, by.Main.note], [7, "last: #617"]);
 });
 
-test("the Kaava row's tags name the commit, what each file holds and each role's model", () => {
+test("Kaava's view groups its files by what they do, names the defaults in use and each role's model", () => {
   const kaava = {
     branch: "origin/main", commit: "4516e2fcd2fd",
     files: [
       { path: "CLAUDE.md", present: true, entries: 105 },
       { path: ".paja/checks", present: true, entries: 3 },
+      { path: ".paja/models", present: true, entries: 2 },
       { path: ".paja/labels", present: false, entries: 0 },
+      { path: ".paja/boundary", present: false, entries: 0 },
+      { path: ".paja/later", present: true, entries: 4 },
     ],
   };
-  assert.deepEqual(v.kaavaTags(kaava), { at: "origin/main 4516e2f", files: ["CLAUDE.md", "checks 3", "labels (default)"], roles: [] });
-  kaava.roles = [{ role: "build", model: "opus" }, { role: "review", model: "sonnet", set_in: "settings" }];
-  assert.deepEqual(v.kaavaTags(kaava).roles, ["build opus", "review sonnet (settings)"]);
-  assert.equal(v.kaavaTags({ files: [] }).at, "no default branch");
-  assert.equal(v.kaavaTags({ error: "x" }), null);
-  assert.equal(v.kaavaTags(null), null);
+  const view = v.kaavaView(kaava);
+  assert.equal(view.at, "origin/main 4516e2f");
+  assert.deepEqual(view.groups, [
+    { title: "What agents are told", rows: [{ count: 105, text: "lines of project guide", file: "CLAUDE.md" }, { count: 4, text: "entries", file: "later" }] },
+    { title: "What a change must pass", rows: [{ count: 3, text: "check commands", file: "checks" }] },
+  ]);
+  assert.deepEqual(view.defaults, [{ about: "issue labels", file: "labels" }]);
+  // A missing boundary means no path waits for the person, never a default that does.
+  assert.deepEqual(view.none, [{ about: "paths that wait for you", file: "boundary" }]);
+  assert.deepEqual(view.roles, []);
+  kaava.roles = [{ role: "build", model: "opus", set_in: "models" }, { role: "review", model: "sonnet", set_in: "settings" }];
+  assert.deepEqual(v.kaavaView(kaava).roles, [{ role: "build", model: "opus", settings: false }, { role: "review", model: "sonnet", settings: true }]);
+  assert.equal(v.kaavaView({ files: [] }).at, "no default branch");
+  assert.equal(v.kaavaView({ error: "x" }), null);
+  assert.equal(v.kaavaView(null), null);
 });
 
 test("activity lines name the part that did it", () => {

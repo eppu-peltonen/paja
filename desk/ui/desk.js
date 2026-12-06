@@ -684,21 +684,40 @@ async function refreshKaava() {
   }
 }
 
-// Kaava as a labelled row of tags: the commit every agent works from, Kaava's files, the roles'
-// models.
+// Kaava at the bottom of the factory view: why it is there, the commit it is read from beside its
+// title, its files grouped by what they do for a run, each role's model, and what Paja's
+// defaults set.
 function renderKaava() {
-  const row = byId("kaava");
   const mine = kaava.repo === ui.repo;
-  const tags = mine ? V.kaavaTags(kaava.value) : null;
-  const fallback = mine && kaava.value?.error ? `Kaava can't be read: ${kaava.value.error}` : "Reading the default branch…";
-  const parts = tags
-    ? [
-        labelTag(tags.at),
-        ...tags.files.map((f) => labelTag(f)),
-        ...(tags.roles.length ? [el("span", { className: "kaava-label" }, "Roles"), ...tags.roles.map((r) => labelTag(r))] : []),
-      ]
-    : [el("span", { className: "empty" }, fallback)];
-  row.replaceChildren(el("span", { className: "kaava-label" }, "Kaava"), ...parts);
+  const view = mine ? V.kaavaView(kaava.value) : null;
+  byId("kaava-title").replaceChildren("Kaava", view ? el("span", { className: "region-count num" }, view.at) : "");
+  if (!view) {
+    const fallback = mine && kaava.value?.error ? `Kaava can't be read: ${kaava.value.error}` : "Reading the default branch…";
+    byId("kaava").replaceChildren(emptyLine(fallback));
+    return;
+  }
+  const line = (count, text, file) => el("div", { className: "kaava-line" }, [
+    el("span", { className: "num" }, String(count)),
+    el("span", {}, [text, el("span", { className: "kaava-file mono" }, file)]),
+  ]);
+  const groups = view.groups.map((g) => el("div", {}, [el("h3", {}, g.title), ...g.rows.map((r) => line(r.count, r.text, r.file))]));
+  const roles = view.roles.map((r) => el("div", { className: "kaava-line" }, [
+    el("span", { className: "kaava-role" }, r.role),
+    el("span", { className: "mono", title: r.settings ? "Chosen in Settings" : "From .paja/models" }, r.settings ? `${r.model} (settings)` : r.model),
+  ]));
+  groups.push(el("div", { className: "kaava-model-group" }, [
+    el("h3", {}, "Which model each agent runs on"),
+    roles.length ? el("div", { className: "kaava-models" }, roles) : emptyLine("No role names a model: each agent runs on the default model."),
+  ]));
+  const named = (list) => list.map((d) => `${d.about} (${d.file})`).join(", ");
+  const defaults = named(view.defaults);
+  const none = named(view.none);
+  byId("kaava").replaceChildren(
+    el("p", { className: "kaava-why" }, "Every agent works by these rules, so each change is built and judged the same way. They are read from the default branch, never from the branch under review."),
+    el("div", { className: "kaava-groups" }, groups),
+    defaults ? el("p", { className: "kaava-defaults" }, `Paja's defaults set ${defaults}.`) : "",
+    none ? el("p", { className: "kaava-defaults" }, `Not on the default branch, so there is none: ${none}.`) : "",
+  );
 }
 
 // A station: a tile with the part's name, the count of what it holds as its number, and those
@@ -1034,7 +1053,7 @@ function applyFactoryBoxes() {
   factoryRule = null;
   if (!factoryBoxes) return;
   const rows = factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" 16px ");
-  factoryRule = sheet.insertRule(`#view-factory { grid-template-rows: ${rows}; }`, sheet.cssRules.length);
+  factoryRule = sheet.insertRule(`#factory-boxes { grid-template-rows: ${rows}; }`, sheet.cssRules.length);
 }
 
 // Move `handle` by `delta` pixels from the boxes' heights `from` (as drawn, when not given).
@@ -1045,7 +1064,7 @@ function moveFactoryHandle(handle, delta, from) {
   applyFactoryBoxes();
 }
 
-for (const handle of document.querySelectorAll("#view-factory .box-handle")) {
+for (const handle of document.querySelectorAll("#factory-boxes .box-handle")) {
   const which = Number(handle.dataset.handle);
   let start = null;
   handle.addEventListener("pointerdown", (event) => {
@@ -1988,7 +2007,7 @@ byId("settings-form").addEventListener("submit", async (event) => {
     kaava.staleAt = Date.now();
     renderSide();
     if (modelChanges.length) {
-      // The factory strip's Kaava line names each role's model: read it again.
+      // Kaava names each role's model: read it again.
       kaava.at = 0;
       kaava.staleAt = Date.now();
       refreshKaava();
