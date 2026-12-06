@@ -293,7 +293,7 @@ const KAAVA_FILES = {
   "CLAUDE.md": { group: 0, text: "lines of project guide", about: "a project guide", fallback: false },
   ".paja/commands": { group: 0, text: "lines naming programs agents may run, besides git", about: "what agents may run", fallback: true },
   ".paja/protected": { group: 0, text: "files agents may never edit", about: "files agents may never edit", fallback: true },
-  ".paja/setup": { group: 0, text: "lines of sandbox setup", about: "sandbox setup", fallback: false },
+  ".paja/setup": { group: 0, text: "lines of sandbox setup", about: "sandbox setup", fallback: true },
   ".paja/checks": { group: 1, text: "check commands", about: "check commands", fallback: false },
   ".paja/structure": { group: 1, text: "structure rules", about: "structure rules", fallback: false },
   ".paja/high-risk": { group: 1, text: "high-risk paths: two reviewers", about: "high-risk paths", fallback: false },
@@ -301,7 +301,7 @@ const KAAVA_FILES = {
   ".paja/ci": { group: 1, text: "lines of CI settings", about: "CI", fallback: true },
   ".paja/labels": { group: 2, text: "issue labels", about: "issue labels", fallback: true },
   ".paja/queue": { group: 2, text: "rules for whose issues are work", about: "whose issues are work", fallback: true },
-  ".paja/notify": { group: 2, text: "push URL for notices", about: "a push URL for notices", fallback: false },
+  ".paja/notify": { group: 2, text: "push URL for notices", about: "the push URL for notices", fallback: true },
 };
 
 // The Kaava region: what every agent works from, from `kaava`'s JSON. `at`, the default branch's
