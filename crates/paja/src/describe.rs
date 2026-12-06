@@ -137,7 +137,8 @@ pub fn survey(survey: &Survey) -> String {
             Filing::Failed { error } => format!("not filed: {error}"),
         };
         text.push_str(&format!(
-            "\n{}. {}\n\n{}\n\n   issue: {issue}\n   rule: {}\n   paths: {}\n   evidence: {}\n   cost: {}\n\n{}\n",
+            "\n{}. {}\n\n{}\n\n   issue: {issue}\n   rule: {}\n   paths: {}\n   evidence: {}\n   \
+             cost: {}\n\n{}\n",
             i + 1,
             f.title,
             f.why,
@@ -157,5 +158,43 @@ pub fn idle(work: &IdleWork) -> String {
     match work {
         IdleWork::Triage(report) => triage(report),
         IdleWork::Survey(found) => survey(found),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mestari::SurveyFinding;
+
+    #[test]
+    fn a_survey_says_why_under_each_title_before_its_issue() {
+        let found = Survey {
+            repo: "acme/app".into(),
+            base: "0123456789".into(),
+            findings: vec![FiledFinding {
+                finding: SurveyFinding {
+                    rule: "6".into(),
+                    title: "Split the round loop".into(),
+                    why: "A change to one stage breaks another.".into(),
+                    paths: vec!["src/run.rs".into()],
+                    evidence: "one long function".into(),
+                    cost: "every change to a round".into(),
+                    spec: "## Goal\n\nSplit it.".into(),
+                },
+                issue: Filing::Filed { url: "u".into() },
+            }],
+        };
+        let text = survey(&found);
+        assert!(
+            text.contains(
+                "\n1. Split the round loop\n\nA change to one stage breaks another.\n\n   \
+                 issue: filed as u\n   rule: 6\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("   cost: every change to a round\n\n## Goal"),
+            "{text}"
+        );
     }
 }

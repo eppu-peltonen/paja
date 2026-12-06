@@ -288,9 +288,8 @@ fn prompt(given: &Given) -> String {
          `## Out of scope`, `## Done when` (a checklist a test or a reviewer can check), `## \
          Assumptions` only when it can be read more than one way, and last a line `Touches: \
          <paths>` naming every repository-relative file the change will create or edit, tests and \
-         docs included, comma-separated. The spec is a first piece \
-         small enough for one pull request, with behaviour unchanged; name the rest in one line \
-         under Out of scope.\n\n\
+         docs included, comma-separated. The spec is a first piece small enough for one pull \
+         request, with behaviour unchanged; name the rest in one line under Out of scope.\n\n\
          Nothing worth doing is a good answer: return an empty list rather than a weak finding. \
          A refactor nobody's next change needs is not worth a spec, so prefer code that is both \
          broken and often changed, and leave alone code that breaks a rule but is stable. Too \
