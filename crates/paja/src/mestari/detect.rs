@@ -71,7 +71,7 @@ fn answer_of(agent: &dyn Agent, request: &Request) -> Result<Value> {
         .context("the init agent's answer is not JSON")
 }
 
-/// A sandbox, when one is available or `PAJA_SBX` names one, that can reach the fresh clone
+/// A sandbox, when one is available or `PAJA_SBX` names one, that can reach the fresh repository
 /// `dir`, which is not under the home's `envs` folder; else the host.
 fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
     let choice = choose_backend()?;
@@ -90,8 +90,8 @@ fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
     crate::sandbox::start(&choice, &mounts, None, &programs, &dir.join(".git"))
 }
 
-/// Run the skeleton agent in `dir`, a fresh clone with no commit, and wait for it to finish: it
-/// writes the files and leaves them uncommitted. Nothing in the clone is on a default branch yet,
+/// Run the skeleton agent in `dir`, a fresh repository with no commit, and wait for it to finish: it
+/// writes the files and leaves them uncommitted. Nothing in it is on a default branch yet,
 /// so the agent's harness and `.paja/commands` come from an empty commit made for it (no branch
 /// points at it), and `programs`, the stack's tools, are what it may run besides local git.
 pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str) -> Result<()> {
@@ -134,14 +134,14 @@ pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str
         .and_then(|a| a.finished());
     drop(sandbox);
     result?;
-    // The agent may run local git, but the skeleton must stay uncommitted on the clone's branch:
+    // The agent may run local git, but the skeleton must stay uncommitted on the new branch:
     // a commit would hide its files from the next step, and another branch would push nothing.
     let branch = git(dir, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
     let unborn = git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_err();
     if branch != env.branch || !unborn {
         bail!(
             "the init agent committed or switched branches in {} (it must leave the skeleton \
-             uncommitted on `{}`), so nothing was pushed; to avoid it, use a stack with a built-in \
+             uncommitted on `{}`), so nothing was committed; to avoid it, use a stack with a built-in \
              skeleton (rust, node, python), which needs no init agent",
             dir.display(),
             env.branch

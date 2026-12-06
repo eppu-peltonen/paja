@@ -28,8 +28,11 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Moved out of `init.rs`: the pull request `paja init` opens on another repository, from
         // `paja/init`, never its default branch.
         "init/pull_request.rs",
+        // Pushes a local project's branch to the empty repository the person created for it,
+        // and creates its labels; not a landing.
+        "init/connect.rs",
         "init/recommend.rs",
-        // Pushes the first commit of a brand-new repository, not a landing.
+        // Commits the first commit of a brand-new local project; nothing reaches GitHub.
         "init/scaffold.rs",
         "jono.rs",
         // Claim comments moved out of `jono.rs`: their wording, which count (a writer's only)

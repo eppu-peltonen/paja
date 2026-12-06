@@ -58,16 +58,19 @@ It detects the stack, writes Paja's files on a branch, creates the work labels a
 and merge it; Paja reads its files from the default branch only. Add `--ci` to also write a workflow that runs the
 checks on pull requests when the repository has none.
 
-**A new project**: `paja init --new` creates the GitHub repository, clones it and pushes a walking skeleton (a
-minimal app with a passing test, a formatter, a linter, a CI workflow and Paja's files) as the first commit:
+**A new project**: `paja init --new` makes a local git project and commits a walking skeleton (a minimal app with a
+passing test, a formatter, a linter, a CI workflow and Paja's files) as its first commit. Paja creates nothing on
+GitHub: create an empty repository there yourself (no README, licence or `.gitignore`), then connect the project to it,
+which pushes the first commit and creates the work labels:
 
 ```sh
 paja init --new my-app --stack node
 cd my-app
+paja init --connect my-name/my-app
 ```
 
 `rust`, `node` and `python` start from a ready-made skeleton; any other stack (`--stack go`) gets one an agent writes,
-and nothing is pushed unless its checks pass. The repository is private unless you pass `--public`. Not sure which
+and nothing is committed unless its checks pass. Not sure which
 stack? Leave `--stack` out on a terminal and Paja asks what you are building and which language or framework you
 prefer, shows one to three recommended stacks with their trade-offs, and takes a number or a stack name:
 

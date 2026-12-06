@@ -18,10 +18,17 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
   stopping until the run ends, even after a reload.
 
 - **Start a new project from Paja Desk.** Repositories has a New project button: describe the project, pick a
-  recommended stack (or type your own) and Desk creates the repository with Paja set up, showing each stage as it
-  goes. It then adds and selects the repository and can file a first issue, typed, pasted or read from a `.md` file.
-  If something fails after the repository exists, Desk names it, offers to add it anyway and shows the command that
-  deletes it. `paja init --new` prints a progress line for each stage too.
+  recommended stack (or type your own) and Desk makes a local git project with Paja set up, showing each stage as it
+  goes. It then adds and selects it, and its result has **Connect to GitHub** for a repository you created. `paja init
+  --new` prints a progress line for each stage too.
+
+- **Paja no longer creates GitHub repositories.** `paja init --new` now makes a local git project in a new folder and
+  commits the walking skeleton on `main`; nothing reaches GitHub. Create an empty repository there yourself (no README,
+  licence or `.gitignore`), under any account, private or public, then run `paja init --connect <owner>/<name>` (or its
+  URL) in the project: it sets `origin`, pushes the first commit and creates the work labels. `--public` and
+  `--private` are gone, and `--new`'s JSON no longer has `repo`, `url`, `private` or `labels_created`. In Paja Desk,
+  New project makes the local project and its result has **Connect to GitHub**; Repositories' **Add** takes an
+  optional **GitHub repository** to connect a local project before adding it. The MCP tool `init` takes `connect`.
 
 - **A new app icon.** Paja Desk's icon is now an anvil with a spark.
 

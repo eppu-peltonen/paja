@@ -173,7 +173,8 @@ serves, and nowhere else.
      factory view's three regions (stations, workers, next) with a handle between each two that the person drags to
      resize them; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom with
      the inline error a save met above it. Repositories lists the repositories, then Add a repository (the checkout
-     folder's field, then New project, which opens the New project modal, and Add).
+     folder's field, the optional GitHub repository's field, which connects a local project to the repository the
+     person created before it is added, then New project, which opens the New project modal, and Add).
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
@@ -214,16 +215,10 @@ Each component is built from the tokens as written here. Its colours are the rol
   under the pointer; the picked one (`selected`) has a `border-interactive` edge. The tiles stack `spacing-03` apart
   under the group's `legend` (`field-label`); the arrow keys move between them, as between radio buttons. New
   project's stacks are these.
-- **Radio button group** (`fieldset.radio-group`, each a `label.radio`). Carbon's radio button: a fieldset whose
-  `legend` is the field's label (`field-label`), the buttons in a row `spacing-06` apart, each its radio button and
-  its word in `body-compact-01`, `spacing-03` apart, in the `interactive` colour when picked. For a choice of two or
-  three short words where both are seen at once (New project's Private or Public); a longer list is a select.
 - **Progress list** (`progress-list`). The progress lines a long call sends as it goes (New project's creation), in
   an `ol` that is a polite live region: mono `code-01`, one line each with a `border-subtle-00` divider and
   `spacing-02` above and below, newest last; the newest in `text-primary`, the ones before it in `text-secondary`. It
   scrolls inside itself past 14rem and is hidden while empty.
-- **Command text** (`pre.copyable`). A command the person may copy and run (`gh repo delete …`): mono `code-02` on
-  `background`, `spacing-03` inside, selected whole with one click.
 - **Inline notification** (`notification`). Carbon's inline notification: a `layer-01` row (`layer-02` inside a
   modal) at least `size-large` high, with a 3px edge on its left in the support colour of its kind
   (`notification-error`, `-warning`, `-info`, `-success`), its title in semibold, its text in `text-primary` on one
@@ -384,7 +379,7 @@ The modals:
 | --- | --- | --- | --- |
 | The item's detail (`#card`, large) | The item tag and its whole title | Tabs: Question and Talk with Mestari for an item that needs the person, then Run and Run record for every item. `view.js`'s `detailTabs` lists them. | Close; on the Question tab, Send answer and requeue (primary) |
 | New work (`#filing`) | New work | The progress indicator (Write, Confirm), then the step's fields or the issue as it will be filed | Write: Cancel, Write spec, Review (primary). Confirm: Cancel, Back to edit, File issue (primary) |
-| New project (`#project`) | New project | The progress indicator (Describe it, Pick a stack, Create), then the step's part: the name, folder, visibility (radio buttons) and description fields; the agent's questions (info) over the stacks as selectable tiles, Another stack's field and, for a generated skeleton, its warning; the progress list, then the result (`view.js`'s `projectResult`) with File a first issue, or after a failure that created the repository, what it left and the command that deletes it. `view.js`'s `projectView` says which. | Describe it: Cancel, Recommend a stack (primary). Pick a stack: Cancel, Back, Create project (primary). Create: Close while it runs; then Done (primary), or after a failure Cancel with Back (nothing created) or Add it anyway (primary, its clone is there) |
+| New project (`#project`) | New project | The progress indicator (Describe it, Pick a stack, Create), then the step's part: the name, folder and description fields; the agent's questions (info) over the stacks as selectable tiles, Another stack's field and, for a generated skeleton, its warning; the progress list, then the result (`view.js`'s `projectResult`: the local project's folder and stack, and its repository once connected) with Connect to GitHub (the repository the person created, its field and Connect) until it is connected, and File a first issue once it is, or after a failure the core's error. `view.js`'s `projectView` says which. | Describe it: Cancel, Recommend a stack (primary). Pick a stack: Cancel, Back, Create project (primary). Create: Close while it runs; then Done (primary), or after a failure Cancel with Back |
 | Danger confirmation (`#ask`) | The action's question ("Stop acme/app now?") | What is lost | Cancel, the danger button |
 | Closing Desk (`#closing`) | Close Paja | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
 
@@ -418,9 +413,9 @@ Every input, text area, select and number field is Carbon's field (`field`), top
 checked, each refused one shows its message, and the first takes the focus; nothing is sent. What a field takes is
 `view.js`'s: `settingErrors` (a number out of its range, or not whole), `modelErrors` (an effort with no model) and
 `newWorkErrors` (no repository, no title to review, no words to write a spec from) and `projectErrors` (New project:
-no name, folder or description, no stack typed for Another stack); an answer, a message to Mestari and a repository's
-folder must not be empty. New project's name and folder are also checked as the person types, by the core
-(`new_project_check`: the name rule `paja init --new` uses, a full path, a clone folder that is free), and a stack
+no name, folder or description, no stack typed for Another stack) and `remoteError` (Connect with no GitHub
+repository); an answer, a message to Mestari and a repository's folder must not be empty. New project's name and folder are also checked as the person types, by the core
+(`new_project_check`: the name rule `paja init --new` uses, a full path, a project folder that is free), and a stack
 typed for Another stack by the core's stack rule; those messages are the core's words, in the field. What Paja itself
 refuses on submit is an inline error notification, not a field's message.
 
@@ -434,7 +429,7 @@ Desk shows a result in one of two kinds of notification, never as a paragraph ne
 
 | What | Kind | Where | Leaves |
 | --- | --- | --- | --- |
-| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added, a project created while New project was closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
+| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added or connected, a project created while New project was closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
 | An action that changed nothing (Save with every field as it was) | Toast, `info` | Top right | As above |
 | Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a recommendation or a project's creation, a repository's action, closing Desk | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row | When dismissed (`×`) or when the action next works |
 | What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause, a pending stop | Inline notification | Above the page (see Where things go) | When it no longer applies |
@@ -473,9 +468,9 @@ actions (`dialog .actions`, `.page-actions`);
 
 | Kind | Buttons |
 | --- | --- |
-| Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Recommend a stack, Create project, then Done or Add it anyway (New project, one per step), Send answer and requeue. |
+| Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Recommend a stack, Create project, then Done (New project, one per step), Send answer and requeue. |
 | Danger | Stop now (header and Repositories), Stop them now and close, the confirming button of a danger confirmation (Close anyway, closing New project while it creates). |
-| Secondary | Write spec, Back to edit, Back (New project), File issue (New project's first issue, under its fields), Leave them running and close, Ask Mestari. |
+| Secondary | Write spec, Back to edit, Back (New project), Connect (New project's Connect to GitHub, under its field), File issue (New project's first issue, under its fields), Leave them running and close, Ask Mestari. |
 | Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, New project (Repositories), Load from file… (New project's first issue), a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check. |
 
 Desk has no action that removes a repository; one added later is danger and asks once.
@@ -489,9 +484,10 @@ Desk has no action that removes a repository; one added later is danger and asks
 - **Modals.** The buttons sit in the button row at the bottom (`modal-footer actions dialog-actions`), on the right:
   Cancel or Close first, then a secondary, the primary or danger button last (rightmost). The close button `×` is
   the header's, in the top right corner. A button that belongs to a part of the body (Ask Mestari under its field)
-  sits under that part, as New project's Load from file… and File issue sit under the first issue's fields.
+  sits under that part, as New project's Connect sits under its repository's field, and Load from file… and File
+  issue under the first issue's fields.
 - **Pages.** A page form's buttons sit in its own row (`actions page-actions`) under its fields: Repositories' Add
-  under the folder field (Enter in the field is Add), with New project before it; Settings' Save on the right of the footer that stays in view. A
+  under the folder and GitHub repository fields (Enter in either is Add), with New project before it; Settings' Save on the right of the footer that stays in view. A
   page has no Close or Cancel: the navigation leaves it.
 - **Header.** The actions sit on the right after the pool's state: New work, then Stop now, then the primary last.
 - **Notifications.** A notification's one button sits at its end.

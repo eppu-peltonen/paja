@@ -1776,22 +1776,39 @@ byId("repo-path").addEventListener("keydown", (event) => {
 const PATH_EMPTY = "Give the folder of a repository's checkout.";
 checkOnLeave(byId("repo-path"), () => (byId("repo-path").value.trim() ? "" : PATH_EMPTY));
 
+// Enter in the GitHub repository field is Add too.
+byId("repo-remote").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.isComposing) return;
+  event.preventDefault();
+  if (!byId("repo-add").disabled) byId("repo-add").click();
+});
+
 // Add: a repository added is a toast; Paja's refusal is the page's inline error, over the field.
+// With a GitHub repository given, the folder is connected to it first (`repo_connect`).
 byId("repo-add").addEventListener("click", async () => {
   const input = byId("repo-path");
+  const remote = byId("repo-remote");
   const path = input.value.trim();
+  const repository = remote.value.trim();
   if (!checkFields([[input, path ? "" : PATH_EMPTY]])) return;
-  const result = await V.busy(byId("repo-add"), "Adding…", () =>
-    invoke("repo_add", { path }).catch((err) => ({ error: String(err) })));
+  const result = await V.busy(byId("repo-add"), repository ? "Connecting…" : "Adding…", () =>
+    invoke(repository ? "repo_connect" : "repo_add", repository ? { path, repository } : { path }).catch((err) => ({ error: String(err) })));
   if (result === undefined) return;
   if (result && result.error) {
-    inlineError(byId("repo-error"), `${path} wasn't added: ${result.error}`);
+    inlineError(byId("repo-error"), `${path} wasn't ${repository ? "connected" : "added"}: ${result.error}`);
+    return;
+  }
+  if (result.add_error) {
+    inlineError(byId("repo-error"), `${path} was connected to ${result.connected.repo} but not added: ${result.add_error}. Add it again without the GitHub repository.`);
+    remote.value = "";
     return;
   }
   inlineError(byId("repo-error"), "");
-  input.value = "";
-  delete input.dataset.touched;
-  const added = V.addedNotice(path, result);
+  for (const field of [input, remote]) {
+    field.value = "";
+    delete field.dataset.touched;
+  }
+  const added = repository ? V.connectedNotice(path, result) : V.addedNotice(path, result);
   toast("success", added.title, added.text);
   refresh().catch(showError);
 });
