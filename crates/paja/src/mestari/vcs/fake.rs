@@ -150,8 +150,13 @@ impl Vcs for FakeVcs {
         Ok(branch.at(from).is_some() && branch.since(from)?.iter().all(|c| c.merged.is_none()))
     }
 
-    fn clean(&self) -> Result<bool> {
-        Ok(self.branch.borrow().uncommitted.is_empty())
+    fn changed(&self) -> Result<Vec<String>> {
+        let branch = self.branch.borrow();
+        Ok(branch
+            .uncommitted
+            .iter()
+            .map(|p| format!("?? {p}"))
+            .collect())
     }
 
     fn index(&self) -> Result<Index> {
