@@ -5,6 +5,16 @@ when tagging `vX.Y.Z`, rename Unreleased to `X.Y.Z` (the release workflow reads 
 
 ## Unreleased
 
+## 0.6.1
+
+- **Start sets up a repository Paja isn't set up for.** Pressing Start in Paja Desk (or `paja run`) on a repository
+  with no `.paja/checks` on its default branch now opens `paja init`'s pull request (or takes up the open one), waits
+  for its CI for at most an hour, merges it and goes on to the run. It merges only a pull request that changes nothing
+  but `.paja/`, `CLAUDE.md` and `.github/workflows/paja.yml`, whose head is the commit it pushed and whose
+  `.paja/checks` has a command. `paja run --check` reports such a repository as one warning, "Paja isn't set up for
+  this repository yet", and Desk shows "Setting Paja up first". A leftover `paja/init` branch with no open pull
+  request is replaced instead of failing the push.
+
 - **The installed app is called Paja.** The installer, the Start menu entry, Windows' list of installed apps and the
   Linux desktop entry now say "Paja", not "Paja Desk", and the release's installers are `paja_<version>_x64-setup.exe`,
   `paja_<version>_amd64.deb` and `paja_<version>_amd64.AppImage`. On Windows it installs in `%LOCALAPPDATA%\Paja`;
