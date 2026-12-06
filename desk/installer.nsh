@@ -14,8 +14,8 @@
 ; the old folder off PATH and keeps Desk's data, since the identifier and so the data folder
 ; stay the same. A failed uninstall stops the install rather than leave two, and an old entry
 ; without its uninstaller is reported. A `paja.exe` still running from the old folder (when
-; that isn't also the new install folder) is deleted at the next restart, which the finish
-; page then offers. Tauri has made the install folder before the hook, so stopping removes it
+; that isn't also the new install folder), or anything else left in it, is deleted at the next
+; restart, without asking for one. Tauri has made the install folder before the hook, so stopping removes it
 ; again if empty, and going on makes it again in case it was the old one. Everything here is
 ; in the macro, which Tauri expands inside its install section, after the variables, plugins
 ; and defines it uses exist.
@@ -51,8 +51,18 @@
     ${EndIf}
     Delete "$R8\uninstall.exe"
     ${If} $R8 != $INSTDIR
+      ; What stays behind needs no restart, since the old folder is off PATH: a `paja.exe` still
+      ; running (Claude Code's `paja mcp`, say) or a file something else left there is removed at
+      ; the next restart, but the finish page doesn't ask for one unless the flag was set before.
+      StrCpy $R9 0
+      ${If} ${RebootFlag}
+        StrCpy $R9 1
+      ${EndIf}
       Delete /REBOOTOK "$R8\paja.exe"
       RMDir /REBOOTOK "$R8"
+      ${If} $R9 == 0
+        SetRebootFlag false
+      ${EndIf}
     ${EndIf}
     DeleteRegKey HKCU "Software\${MANUFACTURER}\Paja Desk"
     SetOutPath $INSTDIR

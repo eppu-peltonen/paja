@@ -181,6 +181,13 @@ serves, and nowhere else.
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
   the window's height, and the two scroll together: nothing overlaps and nothing is cut.
 
+Desk reads the core again every two seconds and draws the open page, the side panel and an open card's detail again
+from it. A redraw keeps what the person did to the old drawing: each region, column, station and the run record stay
+where they were scrolled, a folded group (`<details>`: a column's done or closed cards, a question's raw text) stays
+open or closed as the person left it, and the control that had the focus has it again. A region in which the person
+has text selected, or a card's detail whose field has the focus, is left alone until they are done, so a selection or
+what they type is never taken away; opening another page or picking another repository lets go of the selection.
+
 Modals open over everything, centred, and only for a task that comes back to the page: a card's detail, New work,
 New project, a danger confirmation, closing Desk (see Modal). Toasts, what finished, stack in the top right under the header, over
 the page and over an open modal (see Notifications).
