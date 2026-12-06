@@ -755,14 +755,14 @@ function boardColumns(board) {
   });
 }
 
-// The header's workers, from `pool_board`: `up/all`, the workers a running pool keeps of all it
-// has; `-` before the board is read.
 // When the running pool started, for the uptime the header counts from; null while it is
 // stopped or the core doesn't say.
 function upSince(status) {
   return status?.state === "running" && status.started_ms != null ? status.started_ms : null;
 }
 
+// The header's workers, from `pool_board`: `up/all`, the workers a running pool keeps of all it
+// has; `-` before the board is read.
 function workersUp(board) {
   if (!board) return "-";
   const workers = board.workers || [];
