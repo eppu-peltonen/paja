@@ -32,11 +32,50 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
+// Whether the person has text selected in `box`, which a redraw would take away.
+function selectedIn(box) {
+  const selection = document.getSelection();
+  return !!selection && !selection.isCollapsed && (box.contains(selection.anchorNode) || box.contains(selection.focusNode));
+}
+
+// Draw `box` again with `children` and keep what the person did to the old drawing: where `box`
+// and each part marked `data-keep` were scrolled, and which control had the focus (found again
+// by its `data-focus` or `data-opens`). A refresh every few seconds draws each page again, so
+// without this a scrolled list went back to the top and a focused card lost the focus. While
+// the person has text selected in `box`, it is left alone (false), so the selection stays.
+function redraw(box, ...children) {
+  if (selectedIn(box)) return false;
+  const scrolled = [box, ...box.querySelectorAll("[data-keep]")].map((node) => [node.dataset.keep, node.scrollTop, node.scrollLeft]);
+  const had = box.contains(document.activeElement) ? document.activeElement : null;
+  const again = had && (had.dataset.focus ?? had.dataset.opens);
+  box.replaceChildren(...children);
+  for (const [keep, top, left] of scrolled) {
+    const node = keep === undefined ? box : box.querySelector(`[data-keep="${CSS.escape(keep)}"]`);
+    if (node) [node.scrollTop, node.scrollLeft] = [top, left];
+  }
+  if (again && !box.contains(had)) {
+    const name = had.dataset.focus !== undefined ? "data-focus" : "data-opens";
+    box.querySelector(`[${name}="${CSS.escape(again)}"]`)?.focus({ preventScroll: true });
+  }
+  return true;
+}
+
+// Which folded groups (`<details>`) the person opened or closed, by key, so a redraw draws each
+// as they left it; a group not in it starts as `fold` was told. Kept while the window is open.
+const folds = new Map();
+
+function fold(key, summary, children, open = false) {
+  const group = el("details", {}, [el("summary", {}, summary), ...children]);
+  group.open = folds.get(key) ?? open;
+  group.addEventListener("toggle", () => folds.set(key, group.open));
+  return group;
+}
+
 // What Desk holds: the picked repository, whether the filter is on all of them (`all`: the board,
 // the header, the tiles and the side panel add the repositories up; the views and buttons that
 // belong to one repository wait until one is picked), the open view, the card whose detail is open (and its
-// repository), whether the done column is open, and the last read of the core.
-const ui = { repo: null, all: false, view: "board", card: null, cardRepo: null, doneOpen: true, closedOpen: false };
+// repository), and the last read of the core.
+const ui = { repo: null, all: false, view: "board", card: null, cardRepo: null };
 const ALL = "*";
 // The views that show one repository's pool.
 const POOL_VIEWS = ["factory", "runs", "events"];
@@ -56,6 +95,8 @@ const working = new Map();
 // Mark a drawn `button` as the one for `key`; a copy drawn while its call runs shows it busy.
 function busyKey(button, key) {
   button.dataset.busy = key;
+  // Its copy in the next drawing is the one a redraw gives the focus back to.
+  button.dataset.focus ??= key;
   button.dataset.idle = button.textContent;
   if (working.has(key)) {
     button.disabled = true;
@@ -716,7 +757,8 @@ function renderKaava() {
   const named = (list) => list.map((d) => `${d.about} (${d.file})`).join(", ");
   const defaults = named(view.defaults);
   const none = named(view.none);
-  byId("kaava").replaceChildren(
+  redraw(
+    byId("kaava"),
     el("p", { className: "kaava-why" }, "Every agent works by these rules, so each change is built and judged the same way. They are read from the default branch, never from the branch under review."),
     el("div", { className: "kaava-groups" }, groups),
     defaults ? el("p", { className: "kaava-defaults" }, `Paja's defaults set ${defaults}.`) : "",
@@ -728,7 +770,7 @@ function renderKaava() {
 // items under it.
 function station(s) {
   const empty = !s.rows.length && !s.note && s.empty;
-  return el("div", { className: "tile station" }, [
+  return el("div", { className: "tile station", "data-keep": `station-${s.part}` }, [
     el("div", { className: "tile-label" }, s.part),
     el("div", { className: "tile-value num" }, String(s.count)),
     el("div", { className: "tile-note" }, `${s.label} · ${s.does}`),
@@ -747,7 +789,7 @@ function renderFactory() {
     if (i) parts.push(el("div", { className: "flow" }, "→"));
     parts.push(station(s));
   });
-  byId("stations").replaceChildren(...parts);
+  redraw(byId("stations"), ...parts);
   renderKaava();
   refreshKaava();
 }
@@ -823,7 +865,7 @@ function renderWorkers() {
   const table = cards.length
     ? dataTable("Workers", WORKER_COLUMNS, cards.map(workerRow))
     : emptyLine("No workers: the items a worker runs appear here. Add a worker to run them.");
-  box.replaceChildren(...note, table, add);
+  redraw(box, ...note, table, add);
 }
 
 // Add or remove a worker: the worker count the pool keeps, one more or less. A running pool picks it
@@ -882,16 +924,6 @@ function boardCard(card, column, state) {
   return tile;
 }
 
-// A folded group of cards in a column, open as the person left it.
-function cardGroup(summary, cards, key) {
-  const group = el("details", {}, [el("summary", {}, summary), ...cards]);
-  group.open = ui[key];
-  group.addEventListener("toggle", () => {
-    ui[key] = group.open;
-  });
-  return group;
-}
-
 // A column: its heading with its count, then its cards. Needs you is marked with the warning
 // colour, and its status icon, while it holds something.
 function boardColumn(col) {
@@ -899,11 +931,11 @@ function boardColumn(col) {
   let body = cards.length ? cards : [emptyLine(col.empty)];
   if (col.key === "done" && col.count) {
     const more = col.count > col.cards.length ? `Newest ${col.cards.length} of ${col.count}` : `${col.count} landed`;
-    body = [cardGroup(more, cards, "doneOpen")];
+    body = [fold("done", more, cards, true)];
   }
   if (col.closed.length) {
     const closed = col.closed.map((c) => boardCard(c, col.key, "closed"));
-    body = [...body, cardGroup(`Closed issues (${col.closed.length})`, closed, "closedOpen")];
+    body = [...body, fold(`closed-${col.key}`, `Closed issues (${col.closed.length})`, closed)];
   }
   const icon = V.status(col.state);
   const head = el("h2", { className: "column-head" }, [
@@ -913,7 +945,7 @@ function boardColumn(col) {
   ]);
   return el("section", { className: col.hot ? "column hot" : "column", "aria-label": `${col.title}, ${col.count}` }, [
     head,
-    el("div", { className: "column-list" }, body),
+    el("div", { className: "column-list", "data-keep": `column-${col.key}` }, body),
   ]);
 }
 
@@ -923,7 +955,7 @@ function renderBoard() {
     board.replaceChildren(emptyLine("No repositories yet. Use Repositories to add a checkout."));
     return;
   }
-  board.replaceChildren(...V.boardColumns(data.board).map(boardColumn));
+  redraw(board, ...V.boardColumns(data.board).map(boardColumn));
 }
 
 // ---- Side panel: spend, workers and the activity feed -------------------------------------
@@ -969,7 +1001,8 @@ function renderSide() {
       el("div", { className: "sub" }, w.resets),
     ]);
   });
-  spend.replaceChildren(
+  redraw(
+    spend,
     day("today", board.spend.today),
     day("yesterday", board.spend.yesterday),
     el("h3", {}, "Usage windows"),
@@ -978,7 +1011,7 @@ function renderSide() {
 
   const up = board.workers.filter((r) => r.up).length;
   byId("activity-title").replaceChildren("Workers", el("span", { className: "region-count" }, `${up} of ${board.workers.length} up`));
-  workers.replaceChildren(...(board.workers.length ? board.workers.map((r) => el("div", { className: r.up ? "worker" : "worker down" }, [
+  redraw(workers, ...(board.workers.length ? board.workers.map((r) => el("div", { className: r.up ? "worker" : "worker down" }, [
     el("span", { className: "worker-name" }, ui.all ? `${r.repo} worker ${r.worker}` : `worker ${r.worker}`),
     statusEl(V.workerState(r)),
     el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : ""),
@@ -986,7 +1019,7 @@ function renderSide() {
       r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
   ])) : [emptyLine("A pool's workers appear here once it runs.")]));
 
-  feed.replaceChildren(...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
+  redraw(feed, ...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
     el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
     tagText(line.number),
     el("span", {}, `${V.feedFrom(line)} →`),
@@ -1012,7 +1045,7 @@ function renderNext() {
   const title = byId("next-title");
   if (status) title.replaceChildren("Next", el("span", { className: "region-count" }, `${ready.length} ready`));
   else title.textContent = "Next";
-  byId("next-body").replaceChildren(...(status ? nextPanel(status) : [emptyLine("No repositories yet. Use Repositories to add a checkout.")]));
+  redraw(byId("next-body"), ...(status ? nextPanel(status) : [emptyLine("No repositories yet. Use Repositories to add a checkout.")]));
 }
 
 function nextPanel(status) {
@@ -1129,7 +1162,8 @@ function renderRuns() {
     numCell(ago(card.landed_ms)),
   ]));
   const landedHead = board.done_total > board.done.length ? `Landed (newest ${board.done.length} of ${board.done_total})` : `Landed (${board.done_total})`;
-  body.replaceChildren(
+  redraw(
+    body,
     el("h3", {}, "Left a worker"),
     out.length
       ? dataTable("Left a worker", [["Item"], ["Title", "title"], ["Outcome"], ["Ended", "num"]], out)
@@ -1174,7 +1208,7 @@ function questionPanel(item) {
   if (brief) {
     for (const s of brief.sections) parts.push(el("h3", {}, s.head), el("div", { className: "question" }, s.text));
     if (item.note) {
-      parts.push(el("details", {}, [el("summary", {}, "show the raw question"), el("div", { className: "question" }, item.note)]));
+      parts.push(fold(`raw-${itemKey(item)}`, "show the raw question", [el("div", { className: "question" }, item.note)]));
     }
     if (brief.options.length) parts.push(optionsField(item, brief));
   } else if (item.note) {
@@ -1365,6 +1399,7 @@ function cardItem() {
 function showCardTab(tab) {
   ui.cardTab = tab;
   renderDetail(true);
+  byId("card-body").scrollTop = 0;
 }
 
 // The tabs (Carbon's tabs): one tab stop, the open tab; Left and Right move between them, Home
@@ -1392,14 +1427,15 @@ function renderCardTabs(tabs) {
 
 // A card's detail as the system's large modal: the item's tag and whole title as its title, its
 // sections as tabs (`V.detailTabs`), and Close, with Send answer and requeue on the Question
-// tab, in its button row. A refresh draws it again and gives the focus back to the control that
-// had it; it leaves it alone while a field in it has the focus.
+// tab, in its button row. A refresh draws it again, keeping where it was scrolled and giving the
+// focus back to the control that had it; it leaves it alone while a field in it has the focus or
+// the person has text selected in it.
 function renderDetail(force) {
   const dialog = byId("card");
   const body = byId("card-body");
   if (ui.card == null || (!dialog.open && !force)) return;
   const focused = dialog.contains(document.activeElement) ? document.activeElement : null;
-  if (!force && focused?.matches("input, textarea, select")) return;
+  if (!force && (focused?.matches("input, textarea, select") || selectedIn(dialog))) return;
   const number = ui.card;
   const repo = ui.cardRepo ?? ui.repo;
   const item = cardItem();
@@ -1412,7 +1448,9 @@ function renderDetail(force) {
   renderCardTabs(tabs);
   body.setAttribute("role", "tabpanel");
   body.setAttribute("aria-labelledby", `tab-${ui.cardTab}`);
-  body.replaceChildren(...cardPanel(ui.cardTab, item, number, repo));
+  const panel = cardPanel(ui.cardTab, item, number, repo);
+  if (force) body.replaceChildren(...panel);
+  else redraw(body, ...panel);
   const send = byId("card-send");
   send.hidden = ui.cardTab !== "question";
   send.disabled = !!item && answering.has(itemKey(item));
@@ -1434,15 +1472,23 @@ function cardPanel(tab, item, number, repo) {
 }
 
 // The item's run record as Paja publishes it, read-only: plain text, set with `textContent`, so
-// nothing in it is read as HTML. Shown even when `.paja/open` turns publishing off.
+// nothing in it is read as HTML. Shown even when `.paja/open` turns publishing off. The open
+// card keeps one box, which a refresh reads into again, so the record doesn't blink back to
+// "Reading" or lose where it was scrolled; its text is set only when it changed.
+let recordBox = null;
+
 function recordPanel(number, repo) {
-  const box = el("pre", { className: "record muted" });
-  box.textContent = "Reading the run record...";
+  const key = `${repo}#${number}`;
+  if (recordBox?.dataset.item !== key) {
+    recordBox = el("pre", { className: "record muted", "data-item": key, "data-keep": "record" });
+    recordBox.textContent = "Reading the run record...";
+  }
+  const box = recordBox;
   const show = (shown) => {
     if (ui.card !== number || (ui.cardRepo ?? ui.repo) !== repo) return;
     const { text, kind } = V.recordText(shown);
     box.className = `record ${kind}`;
-    box.textContent = text;
+    if (box.textContent !== text && !selectedIn(box)) box.textContent = text;
   };
   invoke("work_record", { repo, number })
     .then(show)
@@ -1525,9 +1571,8 @@ function renderActivity() {
   const box = byId("activity-lines");
   const stuck = box.scrollTop + box.clientHeight >= box.scrollHeight - 8;
   // A row takes the focus, which shows its whole detail; a redraw gives it back to the same event.
-  const focused = box.contains(document.activeElement) ? document.activeElement.dataset.line : undefined;
   const rows = V.activityLines(data.events).map((line) =>
-    el("tr", { tabindex: "0", "data-line": JSON.stringify([line.ts_ms, line.part, line.number, line.detail]) }, [
+    el("tr", { tabindex: "0", "data-focus": JSON.stringify([line.ts_ms, line.part, line.number, line.detail]) }, [
       numCell(new Date(line.ts_ms).toLocaleTimeString()),
       el("td", { className: "part" }, line.part),
       el("td", {}, line.state ? statusEl(line.state) : line.what),
@@ -1535,11 +1580,10 @@ function renderActivity() {
       titleCell(line.detail),
     ]),
   );
-  box.replaceChildren(rows.length
+  const drawn = redraw(box, rows.length
     ? dataTable("Events", EVENT_COLUMNS, rows)
     : emptyLine("What the pool and its runs do appears here as it happens: admissions, steps, rounds, landings."));
-  rows.find((row) => row.dataset.line === focused)?.focus({ preventScroll: true });
-  if (stuck) box.scrollTop = box.scrollHeight;
+  if (drawn && stuck) box.scrollTop = box.scrollHeight;
 }
 
 // ---- Clocks -----------------------------------------------------------------------------------
@@ -1788,7 +1832,7 @@ function checkText(report) {
 }
 
 function renderRepoList() {
-  byId("repo-list").replaceChildren(...data.repos.map(repoRow));
+  redraw(byId("repo-list"), ...data.repos.map(repoRow));
 }
 
 // Enter in the path field is Add, the page's primary.
