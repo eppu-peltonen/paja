@@ -133,7 +133,7 @@ pub(in crate::mestari) fn schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mestari::huolto::record::{Compared, Verdict};
+    use crate::mestari::huolto::record::compared::{Compared, Verdict};
 
     fn problem(id: &str, locus: &str) -> Problem {
         Problem {

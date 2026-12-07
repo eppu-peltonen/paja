@@ -2,9 +2,9 @@
 
 use serde_json::{json, Value};
 
+use super::compared::{Checked, Same, Verdict};
 use super::{
-    decide, replay, written, At, Checked, Compared, Decided, Listed, Looked, Record, Same, Verdict,
-    MEASURES_SHOWN, TOO_BIG,
+    decide, replay, written, At, Compared, Decided, Listed, Looked, Record, MEASURES_SHOWN, TOO_BIG,
 };
 use crate::events::Event;
 
