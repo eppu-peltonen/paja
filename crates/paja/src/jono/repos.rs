@@ -19,11 +19,12 @@ use crate::home::Home;
 
 /// Before a sync in the checkout at `top` imports anything: each other repository a sync
 /// recorded a checkout of in this same folder that the forge now calls `name`, the checkout's
-/// own repository, was renamed or moved to it. Each is recorded as [`EV_RENAMED`], once: the
-/// events before it, this folder's checkout among them, then read under `name`, so its items,
-/// runs and settings carry over. A checkout recorded under the old name after the rename (a run
-/// that was already going) is found again by the next sync, whose rename covers it too. A name the forge can't answer for (deleted, offline, signed
-/// out) is left as it is and asked about again by the next sync; this never fails the sync.
+/// own repository, was renamed or moved to it (a change of letter case too). Each is recorded as
+/// [`EV_RENAMED`], once, so its items, runs and settings read under `name` from then on, and so
+/// does what a run already going writes under the old name. Only a rename the forge redirects is
+/// found: a name it gives another repository now is that repository's. A name the forge can't
+/// answer for (deleted, offline, signed out) is left as it is and asked about again by the next
+/// sync, at the cost of one question each sync; this never fails the sync.
 pub(super) fn record_renames(
     home: &Home,
     forge: &dyn Forge,
@@ -32,15 +33,12 @@ pub(super) fn record_renames(
 ) -> Result<Vec<Renamed>> {
     let events = home.events().read_all()?;
     let others: BTreeSet<String> = checkouts(&events)
-        .filter(|c| !c.repo.eq_ignore_ascii_case(name) && same_dir(Path::new(&c.path), top))
+        .filter(|c| c.repo != name && same_dir(Path::new(&c.path), top))
         .map(|c| c.repo)
         .collect();
     let mut renamed = Vec::new();
     for old in others {
-        if !forge
-            .current_name(&old)
-            .is_ok_and(|now| now.eq_ignore_ascii_case(name))
-        {
+        if !forge.current_name(&old).is_ok_and(|now| now == name) {
             continue;
         }
         let lock = home.lock()?;

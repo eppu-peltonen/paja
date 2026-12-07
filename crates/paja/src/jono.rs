@@ -749,7 +749,8 @@ pub fn list(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
 }
 
 /// Every repository's work items, by repository and then in Jono's order (see [`list`]), but a
-/// removed repository's ([`remove`]). `repo` is the checkout's repository, which events from before items carried one may belong to.
+/// removed repository's ([`remove`]). `repo` is the checkout's repository, which events from
+/// before items carried one may belong to.
 pub fn list_all(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
     let events = home.events().read_all()?;
     let mut items: Vec<WorkItem> = replay(&events, repo)?.into_values().collect();

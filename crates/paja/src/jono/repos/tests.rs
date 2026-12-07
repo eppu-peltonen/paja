@@ -67,6 +67,53 @@ fn a_repository_renamed_in_the_same_folder_carries_its_items_over_once() {
 }
 
 #[test]
+fn a_rename_of_letter_case_only_is_recorded() {
+    let (_dir, home, top) = home_and_checkout();
+    record_checkout(&home, "Acme/App", &top).unwrap();
+    imported(&home, "Acme/App", 1);
+    let forge = FakeForge::default();
+    forge
+        .0
+        .borrow_mut()
+        .names
+        .insert("Acme/App".into(), REPO.into());
+    let renamed = record_renames(&home, &forge, REPO, &top).unwrap();
+    assert_eq!(renamed.len(), 1);
+    let events = home.events().read_all().unwrap();
+    assert_eq!(replay_repo(&events, REPO).unwrap().len(), 1);
+}
+
+#[test]
+fn a_parked_items_environment_named_after_the_old_name_is_found_after_a_rename() {
+    let (dir, home, top) = home_and_checkout();
+    record_checkout(&home, "acme/old", &top).unwrap();
+    imported(&home, "acme/old", 5);
+    let status = json!({ "repo": "acme/old", "number": 5, "status": "escalated", "note": "?" });
+    append(&home, crate::jono::EV_STATUS, status);
+    append(
+        &home,
+        crate::jono::EV_CLOSED,
+        json!({ "repo": "acme/old", "number": 5 }),
+    );
+    let old_env = env_name("acme/old", 5);
+    let env = json!({
+        "name": old_env, "repo": top, "path": dir.path().join("gone-tree"),
+        "branch": format!("paja/{old_env}"), "base_commit": "0", "port_base": 41000,
+        "port_count": 10, "created_ms": 0,
+    });
+    append(&home, crate::ahjo::EV_CREATED, env);
+    append(&home, EV_RENAMED, json!({ "from": "acme/old", "to": REPO }));
+    let forge = FakeForge::default();
+    forge.put(5, "", &[]);
+    forge.close(5);
+    // The checkout is no git repository here, so it is kept, which shows the sync found it.
+    let (freed, kept) = crate::jono::free_closed(&home, &forge, REPO, &top);
+    assert!(freed.is_empty(), "{freed:?}");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].env, old_env);
+}
+
+#[test]
 fn another_repository_once_in_the_folder_or_one_the_forge_cant_name_is_not_merged() {
     let (dir, home, top) = home_and_checkout();
     record_checkout(&home, "acme/other", &top).unwrap();

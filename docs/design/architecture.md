@@ -113,12 +113,14 @@ asks the forge what each is called now (`Forge::current_name`: `gh api repos/<ow
 a renamed repository). Each that GitHub now calls the checkout's repository is recorded once as `repo.renamed`
 (`from`, `to`) and listed under the sync's `renamed`; a name the forge can't answer for (deleted, offline, signed out)
 is left alone and asked about by the next sync, and a different repository once checked out in the folder is never
-merged. Where the log is read (`EventLog::read_all`, `events::repos`, after `compat::upgrade`), every event written
-before a rename whose `repo` (or a tamper stop's `work_repo`) names the renamed repository, in any letter case, is read
-as its newest name. The log is walked newest first, so a rename reaches only what came before it: renames chain, one
-back to an earlier name makes that name the newest again, and a name used again after a rename (a new repository, or
-one swapped in) stays that repository's own. A checkout recorded under the old name after the rename (a run already
-going) is found by the next sync, whose rename covers it. So the old name's items, runs, spend, checkouts and model
+merged; only a rename GitHub redirects is found, since a name GitHub gives another repository now is that one's. A
+change of letter case only is a rename too. A name GitHub can't answer for costs one question each sync. Where the log
+is read (`EventLog::read_all`, `events::repos`, after `compat::upgrade`), every event whose `repo` (or a tamper stop's
+`work_repo`) names a renamed repository, in any letter case, is read as the repository's newest name. The log is
+walked oldest first and each name is taken to mean one repository at each point: renames chain, one back to an
+earlier name makes that name the newest again, what a run already going writes under the old name after the rename
+carries over, and once a sync names the old name again (`work.imported`, `work.synced` or `work.checkout`: a new
+repository, or one swapped in) it is that repository's own. So the old name's items, runs, spend, checkouts and model
 choices read under the new name everywhere, and the old name leaves every list. `repo.*` events, and `paja log`, are
 read as written. An item in flight at the rename keeps its old environment, whose name hashes the old name; its next
 run starts in one named for the new name. A sync frees a closed, parked item's environment under any name the item's

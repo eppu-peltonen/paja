@@ -12,7 +12,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Old names read as new ones, and old JSON keys printed beside new ones; no state.
         "events/compat.rs",
         // The `repo.*` events' types, and renames read where the log is read, after
-        // `compat.rs`; changes the spelling of a repository's name, never which events exist.
+        // `compat.rs`: changes the name an event's `repo` (and a tamper stop's `work_repo`)
+        // reads as, never which events exist or a path. Every change that wires it in touches
+        // `events.rs`, which is high risk.
         "events/repos.rs",
         // Terminal text of reports that `--json` prints in full; decides nothing.
         "describe.rs",
