@@ -11,18 +11,18 @@
 # A `fallback <model>` line names a model to use when the chosen one is busy.
 # A role with no line runs on the account's default model.
 # build (the first build round) decides how the change is made, so it runs on a strong model;
-# fix (later rounds) applies the reviewers' named findings and stays cheaper.
+# fix (later rounds) runs on the same model, so the change stays as strong as it began.
 build opus
-fix sonnet
+fix opus
 review opus
-re-review sonnet medium
+re-review sonnet
 # review-2 is the second gate on high-risk changes, so it runs as the first does.
 review-2 opus
 # triage (the follow-up sorting pass of `paja triage`) closes issues on its own judgment.
 triage sonnet
 # plan (the pool's planner, listing the files an item will touch) reads code to predict where
-# a change lands; a wrong guess puts two workers on the same files.
-plan sonnet
+# a change lands; a wrong guess puts two workers on the same files, so it runs on a strong model.
+plan opus
 # init (`paja init`'s agent, which reads a repository to find its stacks and checks) decides
 # least: it runs once per repository, and Paja keeps only what the default branch's files back up.
 init haiku

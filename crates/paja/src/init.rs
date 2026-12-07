@@ -63,14 +63,20 @@ const MODELS: &str = "\
 # Roles: build (first build round), fix (later build rounds), review (first full review),
 # re-review (normal-risk fix-only review), review-2 (second high-risk reviewer), triage
 # (`paja triage`), plan (the pool's planner), init (`paja init`'s detection of the project),
-# arbiter (settles an escalation before it reaches the person) and spec (`paja work draft`).
+# arbiter (settles an escalation before it reaches the person), spec (`paja work draft`) and
+# survey (`paja survey`).
 # A `fallback <model>` line names a model to use when the chosen one is busy.
 # A role with no line runs on the account's default model.
-build sonnet
-fix sonnet
+build opus
+fix opus
 review opus
-re-review sonnet medium
-review-2 sonnet medium
+re-review sonnet
+review-2 opus
+triage sonnet
+plan opus
+arbiter opus
+spec opus
+survey opus
 # The most turns one session of a role may take: `max-turns <role> <turns>`.
 max-turns build 80
 max-turns fix 80

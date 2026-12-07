@@ -616,7 +616,7 @@ same time, so more workers reach its limits sooner.
 
 Paja keeps workers off each other's files as far as the plans and the changes so far show them. Before an item gets a
 worker, Paja plans which files it will touch: a `Touches: src/a.rs, docs/` line in the issue names them, and otherwise a
-short, cheap agent (the `plan` role in `.paja/models`) reads the code and lists them. An item that overlaps a running
+short agent (the `plan` role in `.paja/models`) reads the code and lists them. An item that overlaps a running
 one waits, and `paja pool status` says which one. Two items run side by side whenever their files don't overlap, high
 risk or not, and a running item also keeps others off the files its change has edited beyond its plan. `paja pool plan
 <number>` shows an item's plan. A plan carries over to later pool runs until you edit the item's title or text (say its

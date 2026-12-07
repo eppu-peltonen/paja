@@ -157,7 +157,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 - **A cheaper model only where the review reads less.** The first reviewer of a round runs as the `review` role in
   `.paja/models` (Opus here). The second high-risk reviewer, which reads the whole change as the first does, runs as
   `review-2` (Opus here too, so the stricter gate is no weaker than the first). A normal-risk re-review, which judges
-  only the fix against a fixed list of blockers, runs as `re-review` (Sonnet at medium effort here).
+  only the fix against a fixed list of blockers, runs as `re-review` (Sonnet at its default effort here).
 - **Each review is a fresh, short session.** Reviewers never share context with the builder or with each other, which
   keeps them independent and keeps each session small.
 - **One change lands at a time, on the latest default branch.** A change the reviewers approved waits for the
