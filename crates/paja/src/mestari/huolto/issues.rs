@@ -51,13 +51,13 @@ pub struct FiledFinding {
 
 /// An open survey issue: its title and URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct OpenSurvey {
+pub(in crate::mestari) struct OpenSurvey {
     title: String,
     url: String,
 }
 
 /// Where a survey files: the forge, what it already holds and what goes in each body.
-pub(super) struct Filer<'a> {
+pub(in crate::mestari) struct Filer<'a> {
     pub forge: &'a dyn Forge,
     /// The open survey issues, as [`open`] read them before the agent ran.
     pub open: Vec<OpenSurvey>,
@@ -73,7 +73,7 @@ pub(super) struct Filer<'a> {
 /// The open Huolto issues on `forge`, newest first, then the open `Survey:` ones, of authors who
 /// can write to it. An error when an author's permission can't be read, since leaving their
 /// issues out would file their findings again.
-pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
+pub(in crate::mestari) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
     let mut writers: BTreeMap<String, bool> = BTreeMap::new();
     let mut open: Vec<OpenSurvey> = Vec::new();
     let mut issues = forge.open_issues_titled(PREFIX)?;
@@ -111,7 +111,7 @@ pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
 
 /// The titles of the first [`SHOWN`] `open` issues, without their prefix, for the agent to
 /// leave alone, and how many more there are.
-pub(super) fn open_titles(open: &[OpenSurvey]) -> (Vec<String>, usize) {
+pub(in crate::mestari) fn open_titles(open: &[OpenSurvey]) -> (Vec<String>, usize) {
     let shown = open
         .iter()
         .take(SHOWN)
@@ -123,7 +123,7 @@ pub(super) fn open_titles(open: &[OpenSurvey]) -> (Vec<String>, usize) {
 impl Filer<'_> {
     /// File each of `findings` that no open survey issue has, in order; a finding repeated in
     /// `findings` is filed once.
-    pub(super) fn file(mut self, findings: Vec<SurveyFinding>) -> Vec<FiledFinding> {
+    pub(in crate::mestari) fn file(mut self, findings: Vec<SurveyFinding>) -> Vec<FiledFinding> {
         findings
             .into_iter()
             .map(|finding| {

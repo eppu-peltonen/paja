@@ -6,7 +6,7 @@
 //! default branch against the axis's standard, given what Paja measured within its paths (the
 //! structure report and the churn of recent landings, `given.rs`), lists every problem it finds
 //! and drafts at most three specs, worst first. Each spec is filed as an issue titled `Huolto:
-//! <title>` with no label (`issues.rs`), so it isn't work until the person adds the work label,
+//! <title>` with no label (`huolto/issues.rs`), so it isn't work until the person adds the work label,
 //! which is their approval. When each axis is due is `due.rs`'s.
 
 use std::path::Path;
@@ -38,11 +38,11 @@ pub use super::huolto::SurveyFinding;
 
 mod due;
 mod given;
-mod issues;
+use super::huolto::issues;
+pub use super::huolto::issues::{FiledFinding, Filing};
 pub use due::huolto_due;
 pub(super) use due::survey_if_due;
 use given::gather;
-pub use issues::{FiledFinding, Filing};
 
 /// What one axis's run returns: at most three findings, worst first, each with its issue, and
 /// the run's tally of the problems it recorded.

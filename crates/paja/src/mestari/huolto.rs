@@ -6,11 +6,12 @@
 //! records) and `steps.rs` its agent steps as named states; `compare.rs` is the compare step's
 //! prompt and schema; `record.rs` the record of the problems runs found, replayed from the log,
 //! and the rules an answer is held to; `problems.rs` the record at the edge (`paja huolto status`
-//! and `paja huolto close`). Filing the specs and when an axis is due are `survey.rs`'s, and
-//! what Paja measures for the look is `survey/given.rs`'s.
+//! and `paja huolto close`); `issues.rs` files the specs as issues. When an axis is due is
+//! `survey.rs`'s, and what Paja measures for the look is `survey/given.rs`'s.
 
 pub(super) mod axes;
 pub(super) mod compare;
+pub(super) mod issues;
 pub(super) mod problems;
 pub(super) mod record;
 pub(super) mod run;
