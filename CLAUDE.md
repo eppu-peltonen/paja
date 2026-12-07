@@ -74,8 +74,8 @@ the real repository, to the smoke tests.
   person's few words into a spec issue before filing, its tools and its checkout), `survey.rs` (`paja huolto`, and
   `paja survey`, its `design` axis: the read-only agent that reads the default branch along one axis of `.paja/huolto`,
   its paths against its standard, given the structure report and churn, and drafts at most three specs, its tools and
-  its checkout; `survey/given.rs` is what it is given, `survey/due.rs` when each axis is due and `survey/issues.rs`
-  files each as an unlabelled `Huolto:` issue), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the only
+  its checkout; `survey/given.rs` is what it is given, `survey/due.rs` when each axis is due and `huolto/issues.rs`
+  files each proposal (`huolto/propose.rs`) as an unlabelled `Huolto:` issue), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the only
   reader of `.paja/huolto`), `publish.rs` (the run record as one redacted comment
   on the item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
   (with `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and

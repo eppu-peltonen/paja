@@ -76,52 +76,66 @@ only the section under it (to the next heading of its level); `measure findings`
 blank lines are allowed, and a line Paja can't read is an error naming the file, the line and what to write. Without
 the file one axis applies, `design`: the design-rules section of `CLAUDE.md` over the whole tree, counting findings.
 
-`paja huolto --axis <slug>` (and the MCP tool `huolto` with `axis`) runs one axis: one read-only session on the
-`survey` role reads the default branch, the files the axis covers against its standard, and drafts the changes worth
-making. Paja gives it the standard (Paja's own design rules, the floor every reviewer holds code to, when the default
-branch has no such file or section), the structure report (every finding `.paja/structure` already has there, and the
-twenty longest source files) and churn (the files the last fifty landings changed most), both within the axis's paths,
-and the titles of the open Huolto issues to leave alone, and it returns at most three findings, worst first: why it is
-worth doing (in plain words for the person: the problem or risk found, with the files that show it and what it can
-cause, then what fixing it gains), the rule broken, the evidence, what it costs, and a spec in the drafted-spec format,
-a first piece small enough for one pull request. "Nothing worth doing" is a good answer, and a change nobody's next
-change needs is not worth a spec. `paja survey` (and the MCP tool `survey`) is `paja huolto --axis design`, with the
-same JSON. Each finding is filed as a GitHub issue titled `Huolto: <title>`, the why first, then the spec with the
-rule, evidence and cost under it, and no label, so it reads as a Huolto finding among the issues but Jono doesn't take it: the person adds the work label to the ones they want built,
-which approves them like any filed spec, and closes the rest. A finding an open `Huolto:` issue already has (the same
-title, letter case and spacing aside), or an open `Survey:` issue as earlier surveys titled them, is not filed again;
-only issues opened by an account that can write to the repository count, and the agent is shown the first fifty of
-their titles. A closed issue doesn't count, so a finding the person closed may be filed again if a later run finds it
-again. The open issues are read through GitHub's search, whose index can lag a minute behind an issue just filed, so
-two runs one right after the other may file the same finding twice. A finding GitHub won't take stays in the output
-with its error. Posti sends one notice when a run filed issues or failed to file any. One run of Huolto goes on per
-repository at a time.
+`paja huolto --axis <slug>` (and the MCP tool `huolto` with `axis`) runs one axis. `paja survey` (and the MCP tool
+`survey`) is `paja huolto --axis design`, with the same JSON. Huolto remembers what it finds, so each run can tell a
+new problem from one it saw before, notice one that went away and show a trend, and it proposes what to do about them.
+A run of an axis has four steps:
 
-Huolto also remembers what it finds, so each run can tell a new problem from one it saw before, notice one that went
-away and show a trend. A run of an axis has three steps:
-
-1. **Look**: the read-only session above also lists every problem it finds, one entry per problem and place (`class`,
-   `locus` such as a file and line or a function's name, `summary`, the rule it breaks): instances, not themes. When
-   the axis's paths are too big to cover honestly it returns one `too-big` entry instead of a partial list, and the
-   run records no problem.
+1. **Look**: one read-only session on the `survey` role reads the default branch, the files the axis covers against
+   its standard, and lists every problem it finds, one entry per problem and place (`class`, `locus` such as a file and
+   line or a function's name, `summary`, the rule it breaks): instances, not themes. Paja gives it the standard (Paja's
+   own design rules, the floor every reviewer holds code to, when the default branch has no such file or section), the
+   structure report (every finding `.paja/structure` already has there, and the twenty longest source files) and
+   churn (the files the last fifty landings changed most), both within the axis's paths. When the axis's paths are too
+   big to cover honestly it returns one `too-big` entry instead of a partial list, and the run records and proposes
+   nothing.
 2. **Compare**: a second fresh read-only session on the `huolto-compare` role (on the `survey` role's model when
    `.paja/models` has no line for it), which hasn't seen the look's reasoning, is given the look's list and the
    axis's open problems from the record, and those the person closed. It says which entries are the **same** as a
    recorded problem (the same thing wrong at the same place, however worded; when unsure, new) and, for each open
    problem no entry is, whether it checked it and found it **gone** or **still there**; it never calls one gone it
-   didn't check. It runs only when the record has something of the axis to compare with.
+   didn't check. It is told which open problems a change that landed since the axis's last run should have fixed. It
+   runs only when the record has something of the axis to compare with.
 3. **Record**: Paja, not an agent, holds the answer to the record (every id it names is a problem of this axis, only
    open ones checked; no entry or id named twice) and writes `huolto.found` for each new problem, with an id Paja
-   mints (`<axis>-<n>`), `huolto.seen` for each one found again or still there and `huolto.gone` for each one gone. An
-   answer Paja refuses is asked for once more, in a fresh session told why; a second refusal fails the run, recorded
-   as failed with what its sessions spent.
+   mints (`<axis>-<n>`), `huolto.seen` for each one found again or still there and `huolto.gone` for each one gone. A
+   problem still there after a change citing it landed is `huolto.seen` with `regressed: true`, and is listed first
+   from then on. An answer Paja refuses is asked for once more, in a fresh session told why; a second refusal fails the
+   run, recorded as failed with what its sessions spent.
+4. **Propose**: the session that holds the result (the compare's, or the look's when nothing was compared) is resumed,
+   recorded as the step `huolto-propose`, and asked for at most three proposals, those that would move the axis's
+   measure most, looking first for what produces many problems. Each has a `kind` (`fix`: clean up the problems;
+   `prevent`: change the guidance that keeps producing them; `automate`: add a check so no later run needs an agent to
+   spot that kind again, looking first for a tool Paja already runs that can be tightened, then an existing tool it
+   doesn't run, then a new `.paja/structure` rule or test, naming the tool and rule, after which the axis's `rules`
+   should point at it; `ask`: something only the person can decide), a title, why it is worth doing (in plain words for
+   the person), a spec in the drafted-spec format and `problems`, the ids it answers. It is shown only the open
+   problems no open `Huolto:` issue cites and no declined proposal did, and the titles of the open Huolto issues.
+   Paja (`mestari/huolto/propose.rs`) refuses a proposal with no title, why or spec, citing no problem, citing an id
+   it wasn't shown or one an earlier proposal of the run cites, and any past the third; the refused stay in the output
+   and `huolto.ran` with why. It runs only when there is a problem to cite.
+
+Each proposal is filed as a GitHub issue titled `Huolto: <title>`, the why first, then the spec, its kind, the problems
+it answers (id, locus and summary) and last a hidden marker of their ids, which only `mestari/huolto/issues.rs` writes
+and reads; it has no label, so Jono doesn't take it. The person accepts one by adding the work label, which approves
+it like any filed spec, and declines one by closing it. A proposal an open `Huolto:` issue already has (the same title,
+letter case and spacing aside), or an open `Survey:` issue as earlier surveys titled them, is not filed again; only
+issues opened by an account that can write to the repository count. The open issues are read through GitHub's search,
+whose index can lag a minute behind an issue just filed. A proposal GitHub won't take stays in the output with its
+error. Posti sends one notice when a run filed issues or failed to file any. One run of Huolto goes on per repository
+at a time.
 
 The run's `huolto.ran` carries `measure`, the axis's number for the run (the count of problems the look listed, or
-what its `measure command` printed), even when nothing was found, and how many problems were `new`, `seen` and
-`gone`. `paja huolto status [--axis <slug>]` (the MCP tool `huolto_status`) replays these into each axis's open
-problems and its last twenty measures, newest last. The person closes a problem by hand with `paja huolto close <id>
---note <why>` (the MCP tool `huolto_close`), recorded as `huolto.closed`; a later run that finds it again reopens it
-with `huolto.seen`.
+what its `measure command` printed), even when nothing was found, how many problems were `new`, `seen` and `gone`, and
+each proposal with its `kind`, `title`, `problems`, `issue` and, when this run filed it, the issue's `number`. Before
+its look, a run asks GitHub about each proposal of the axis it filed earlier that the person hasn't answered: one no
+longer open, closed without the work label, is recorded as `huolto.declined` (`{repo, axis, number, ids}`), and its
+problems are never proposed again (one found anew after being gone has a new id). A labelled one leaves its problems
+open and cited until its item lands: on `run.landed` of that item the axis is due at once, and its compare is told
+which problems that change should have fixed. `paja huolto status [--axis <slug>]` (the MCP tool `huolto_status`)
+replays these into each axis's open problems, regressed first, and its last twenty measures, newest last. The person
+closes a problem by hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as
+`huolto.closed`; a later run that finds it again reopens it with `huolto.seen`.
 
 Code drifts between the changes anyone looks at, so a Paja kept running checks each axis without being asked. Each
 axis is due on its own: when its own last run is at least a week old and at least ten changes that touched its paths

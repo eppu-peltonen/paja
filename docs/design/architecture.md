@@ -279,22 +279,25 @@ number. Paja computes what the agent is given, the agent doesn't (`mestari/surve
 design rules), the structure report (`structure::standing`: every finding of `.paja/structure` already on the default
 branch, and the twenty longest source files) and churn (the files changed by the most of the last fifty commits there,
 with their counts; a file both long and often changed is where bad structure costs most), both within the axis's
-paths, and the titles of the first fifty open `Huolto:` and then `Survey:` issues opened by an account that can write to
-the repository (`Forge::open_issues_titled`, the prefix matched in any letter case), which it is told never to return
-again. It returns at most three findings, worst first, each with why it is worth doing (in plain words for the person:
-the problem or risk found and what fixing it gains), the rule broken, the evidence, what it costs and a spec in the
-drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an empty list,
-"nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding as an issue titled `Huolto:
-<title>` with no label (`Forge::open_issue` with None), its body the why under `## Why`, then the spec, then the rule,
-evidence and cost and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences kept)
-and cut to fit GitHub's limits; Jono takes it only once the person adds the work label, which is their approval. A
-finding a writer's open `Huolto:` or `Survey:` issue has by title (prefix, letter case and spacing aside), or one filed
-earlier in the same run, isn't filed again; a closed one doesn't count. The look also lists every problem, one per
-place; the compare step (`huolto/steps.rs`, a second fresh read-only session on the `huolto-compare` role) holds that
-list against the record, and Paja writes `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id
-minted by `huolto/record.rs`), `huolto.seen` and `huolto.gone` (`{repo, axis, id, base}`) under the home lock; the
-person's `paja huolto close` writes `huolto.closed` (`{repo, axis, id, note}`). Each run is recorded as `huolto.ran`
-(`{repo, axis, base, findings: [{rule, title, paths, issue}], model, steps, measure, new, seen, gone}`, with `too_big`
+paths. The look lists every problem, one per place; the compare step (`huolto/steps.rs`, a second fresh read-only
+session on the `huolto-compare` role, told which problems a landed change should have fixed) holds that list against
+the record, and Paja writes `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id minted by
+`huolto/record.rs`), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis, id, base}`)
+under the home lock; the person's `paja huolto close` writes `huolto.closed` (`{repo, axis, id, note}`). Then the
+propose step resumes the session that holds the result and asks for at most three proposals (`huolto/propose.rs`:
+the `Kind` enum `fix`, `prevent`, `automate`, `ask`, the prompt and schema, and `validate`, pure, which refuses a
+proposal citing an id that isn't open, free and shown on the axis), given the titles of the first fifty open `Huolto:`
+and then `Survey:` issues opened by an account that can write to the repository (`Forge::open_issues_titled`, with
+their bodies). `mestari/huolto/issues.rs` files each as an issue titled `Huolto: <title>` with no label
+(`Forge::open_issue` with None), its body the why under `## Why`, then the spec, its kind, the problems it cites and
+how to approve or decline it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code
+fences kept) and cut to fit GitHub's limits, then Paja's hidden marker of the cited ids, which `issues.rs` alone
+writes and reads back from open issues so a cited problem isn't proposed again. A proposal a writer's open issue has
+by title, or one filed earlier in the same run, isn't filed again. `huolto/record/cites.rs` replays what each filed
+proposal cites: one closed without the work label is recorded as `huolto.declined` (`{repo, axis, number, ids}`,
+asked through `Forge::state` and `Forge::thread`), and on `run.landed` of its item its problems wait for the axis's
+next run, which `survey/due.rs` makes due at once. Each run is recorded as `huolto.ran` (`{repo, axis, base,
+proposals: [{kind, title, problems, number, issue}], refused, model, steps, measure, new, seen, gone}`, with `too_big`
 when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
 events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
 measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`) prints `{repo, axes:
@@ -336,9 +339,9 @@ that reads an answer that may change a test or a check; `arbiter/touches.rs` and
 answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
 works in), `triage.rs` (`paja triage`), `survey.rs` (`paja huolto` and `paja survey`: one axis's run, its agent's
-sandbox and the filing of its specs; `survey/given.rs`, what the look is given; `survey/issues.rs`, its findings filed
+sandbox and the filing of its specs; `survey/given.rs`, what the look is given; `huolto/issues.rs`, its proposals filed
 as issues), `huolto.rs` (the look's prompt, schema and answer; `huolto/axes.rs`, the `.paja/huolto` format;
-`huolto/run.rs`, one run's checkout, measure and records; `huolto/steps.rs`, the look and the compare as named states;
+`huolto/run.rs`, one run's checkout, measure and records; `huolto/steps.rs`, the look, the compare, the record and the propose as named states; `huolto/propose.rs`, the propose step's kinds, prompt, schema and rules; `huolto/record/cites.rs`, what filed proposals cite;
 `huolto/compare.rs`, the compare's prompt and schema; `huolto/record.rs`, the record of problems replayed from the
 log, pure, and the rules the compare's answer is held to; `huolto/problems.rs`, `paja huolto status` and `paja huolto
 close`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the

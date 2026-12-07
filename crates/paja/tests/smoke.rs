@@ -2726,6 +2726,8 @@ impl Factory {
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
+                 *PAJA-HUOLTO-COMPARE*) cat {d}/compare.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"same\": [], \"checked\": []}}}}' ;;
+                 *PAJA-HUOLTO-PROPOSE*) cat {d}/propose.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"proposals\": []}}}}' ;;
                  *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"problems\": [], \"findings\": []}}}}' ;;\n\
                  *\"You are Paja's second arbiter\"*) if [ -f {d}/second-arbiter-tamper ]; then git config paja.planted yes; fi; cat {d}/second-arbiter.json 2>/dev/null || cat {d}/arbiter.json ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
@@ -10328,17 +10330,30 @@ fn survey(f: &Factory, notifier: &std::path::Path) -> (bool, Value) {
 fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_person() {
     let f = Factory::new("true\n", "approve");
     let (notifier, notices) = fake_notifier(&f);
-    let finding = |title: &str| {
+    let finding = |title: &str, id: &str| {
         serde_json::json!({
-            "rule": "6. Units stay small enough to hold in the head.",
+            "kind": "fix",
             "title": title,
             "why": "A change to one stage of a round keeps breaking another.",
-            "paths": ["feature.txt"],
-            "evidence": "one function of 1,017 lines",
-            "cost": "every change to a round",
+            "problems": [id],
             "spec": format!("## Goal\n\n{title}.\n\nTouches: feature.txt\n"),
         })
     };
+    let propose = |proposals: Value| {
+        std::fs::write(
+            f.tmp.path().join("propose.json"),
+            json!({"is_error": false, "total_cost_usd": 0.02,
+                   "structured_output": {"proposals": proposals}})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let problems: Vec<Value> = (1..=4)
+        .map(|n| {
+            json!({"class": "long-function", "locus": format!("feature.txt:{n}"),
+                        "summary": "too long", "rule": "6"})
+        })
+        .collect();
     let titled = |issues: &[(u64, &str)]| {
         let list: Vec<Value> = issues
             .iter()
@@ -10353,30 +10368,31 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     ]);
     std::fs::write(
         f.tmp.path().join("survey.json"),
-        serde_json::json!({
-            "is_error": false, "total_cost_usd": 0.06,
-            "structured_output": {"problems": [], "findings": [
-                finding("Split the round loop"), finding("Name the stages"),
-                finding("Parse events once"), finding("A fourth one"),
-            ]}
-        })
+        json!({"is_error": false, "total_cost_usd": 0.06, "session_id": "look-1",
+               "structured_output": {"problems": problems}})
         .to_string(),
     )
     .unwrap();
+    propose(json!([
+        finding("Split the round loop", "design-1"),
+        finding("Name the stages", "design-2"),
+        finding("Parse events once", "design-3"),
+        finding("A fourth one", "design-4"),
+    ]));
     let (ok, found) = survey(&f, &notifier);
     assert!(ok, "{found}");
     assert_eq!(found["repo"], "acme/app", "{found}");
     assert_eq!(found["base"].as_str().unwrap().len(), 40, "{found}");
-    let findings = found["findings"].as_array().unwrap();
+    let findings = found["proposals"].as_array().unwrap();
     assert_eq!(findings.len(), 3, "at most three: {found}");
+    assert_eq!(found["refused"][0]["title"], "A fourth one", "{found}");
     assert_eq!(findings[0]["title"], "Split the round loop", "{found}");
     assert_eq!(
         findings[0]["spec"],
         "## Goal\n\nSplit the round loop.\n\nTouches: feature.txt"
     );
-    for key in ["rule", "why", "paths", "evidence", "cost"] {
-        assert!(!findings[0][key].is_null(), "{key} missing from {found}");
-    }
+    assert_eq!(findings[0]["kind"], "fix", "{found}");
+    assert_eq!(findings[0]["problems"], json!(["design-1"]), "{found}");
     let issue = |i: usize| {
         (
             findings[i]["issue"]["state"].clone(),
@@ -10433,13 +10449,23 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         "the why leads the issue: {gh}"
     );
     assert!(
-        gh.contains("**Evidence:**\n\none function of 1,017 lines"),
-        "{gh}"
+        gh.contains("**Problems it answers:**\n\n- design-1 at feature.txt:1: too long\n\n"),
+        "the body lists its problems: {gh}"
     );
     assert!(
-        gh.contains("add the `factory` label to have it built, or close it"),
+        gh.contains("close it to decline it.\n\n<!-- paja-huolto-problems: design-1 -->"),
         "{gh}"
     );
+    // The propose step resumed the look's session, told what open issues already propose.
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    let proposer = &args[args.rfind("PAJA-HUOLTO-PROPOSE").unwrap()..];
+    for part in [
+        "- design-1: [long-function] feature.txt:1: too long (rule: 6).",
+        "never propose these again, however worded:\n- Name the stages\n\n",
+        "--resume look-1",
+    ] {
+        assert!(proposer.contains(part), "{part} missing from {proposer}");
+    }
     for write in ["issue edit", "issue comment", "label create"] {
         assert!(!gh.contains(write), "{write} in {gh}");
     }
@@ -10451,9 +10477,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         "The 20 longest source files:\n- ",
         "among the last 50 commits:\n- ",
         " landings",
-        "never return these again, however worded:\n- Name the stages\n\n",
-        "in `findings`, return at most 3 findings, worst first.",
-        "Nothing worth doing is a good answer",
+        "No problem is a good answer",
         "--tools Read,Glob,Grep,Bash ",
         "--read-only",
         "--permission-mode auto",
@@ -10470,11 +10494,21 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     assert_eq!(data["axis"], "design", "{data}");
     assert!(data.get("measured").is_none(), "{data}");
     assert_eq!(data["base"], found["base"], "{data}");
-    assert_eq!(data["findings"].as_array().unwrap().len(), 3, "{data}");
-    assert_eq!(data["findings"][0]["title"], "Split the round loop");
-    assert_eq!(data["findings"][0]["paths"][0], "feature.txt");
-    assert_eq!(data["findings"][0]["issue"], findings[0]["issue"], "{data}");
-    assert!(data["findings"][0]["spec"].is_null(), "{data}");
+    assert_eq!(data["proposals"].as_array().unwrap().len(), 3, "{data}");
+    assert_eq!(data["proposals"][0]["title"], "Split the round loop");
+    assert_eq!(data["proposals"][0]["problems"], json!(["design-1"]));
+    assert_eq!(data["proposals"][0]["number"], 41, "{data}");
+    assert_eq!(
+        data["proposals"][0]["issue"], findings[0]["issue"],
+        "{data}"
+    );
+    assert!(data["proposals"][0]["spec"].is_null(), "{data}");
+    assert_eq!(
+        data["proposals"][1].get("number"),
+        None,
+        "already open: {data}"
+    );
+    assert_eq!(data["steps"][1]["step"], "huolto-propose", "{data}");
     assert_eq!(data["steps"][0]["role"], "survey", "{data}");
     assert_eq!(data["steps"][0]["cost_usd"], 0.06, "{data}");
     let told = std::fs::read_to_string(&notices).unwrap();
@@ -10493,6 +10527,14 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     assert!(branches.trim().is_empty(), "{branches}");
 
     // The MCP door gives the same JSON; once filed, the same findings aren't filed again.
+    let same: Vec<Value> = (1..=4)
+        .map(|n| json!({"entry": n, "id": format!("design-{n}")}))
+        .collect();
+    std::fs::write(
+        f.tmp.path().join("compare.json"),
+        json!({"is_error": false, "structured_output": {"same": same, "checked": []}}).to_string(),
+    )
+    .unwrap();
     titled(&[
         (41, "Huolto: Split the round loop"),
         (12, "Survey: Name the stages"),
@@ -10512,9 +10554,10 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     assert!(ok, "{door}");
     let mut again = found.clone();
     for (i, n) in [41, 12, 42].into_iter().enumerate() {
-        again["findings"][i]["issue"] = json!({"state": "already_open", "url": format!("https://example.com/acme/app/issues/{n}")});
+        again["proposals"][i]["issue"] = json!({"state": "already_open", "url": format!("https://example.com/acme/app/issues/{n}")});
     }
     again["base"] = door["base"].clone();
+    (again["new"], again["seen"]) = (json!(0), json!(4));
     assert_eq!(door, again, "both doors give the same JSON");
     // `paja survey` is `paja huolto --axis design`, with the same JSON.
     let (ok, by_axis) = paja_with(
@@ -10543,27 +10586,24 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     );
 
     // Nothing worth doing is an answer, and no notice.
-    std::fs::remove_file(f.tmp.path().join("survey.json")).unwrap();
+    for file in ["survey.json", "compare.json", "propose.json"] {
+        std::fs::remove_file(f.tmp.path().join(file)).unwrap();
+    }
     let (ok, none) = survey(&f, &notifier);
     assert!(ok, "{none}");
-    assert_eq!(none["findings"], serde_json::json!([]), "{none}");
+    assert_eq!(none["proposals"], serde_json::json!([]), "{none}");
     let after = std::fs::read_to_string(&notices).unwrap().lines().count();
     assert_eq!(after, 1, "no notice without findings");
 
     // A finding GitHub won't take is kept with its error, and the person is told.
     titled(&[]);
     std::fs::write(f.tmp.path().join("create-down"), "").unwrap();
-    std::fs::write(
-        f.tmp.path().join("survey.json"),
-        json!({"is_error": false, "structured_output": {"problems": [], "findings": [finding("Split it")]}})
-            .to_string(),
-    )
-    .unwrap();
+    propose(json!([finding("Split it", "design-1")]));
     let (ok, kept) = survey(&f, &notifier);
     assert!(ok, "{kept}");
-    assert_eq!(kept["findings"][0]["issue"]["state"], "failed", "{kept}");
+    assert_eq!(kept["proposals"][0]["issue"]["state"], "failed", "{kept}");
     assert!(
-        kept["findings"][0]["issue"]["error"]
+        kept["proposals"][0]["issue"]["error"]
             .as_str()
             .unwrap()
             .contains("HTTP 502"),
@@ -10631,7 +10671,7 @@ fn a_declared_axis_runs_with_its_own_rules_and_paths() {
     let (ok, found) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "desk"], &vars);
     assert!(ok, "{found}");
     assert_eq!(found["repo"], "acme/app", "{found}");
-    assert_eq!(found["findings"], json!([]), "{found}");
+    assert_eq!(found["proposals"], json!([]), "{found}");
     // The agent was given the desk axis's standard, its section only, and its paths.
     let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
     let last = &args[args.rfind("PAJA-SURVEY").unwrap()..];
@@ -10647,7 +10687,7 @@ fn a_declared_axis_runs_with_its_own_rules_and_paths() {
     let ran = events_of(&f, "huolto.ran");
     assert_eq!(ran.len(), 1, "{ran:?}");
     assert_eq!(ran[0]["data"]["axis"], "desk", "{ran:?}");
-    assert_eq!(ran[0]["data"]["findings"], json!([]), "{ran:?}");
+    assert_eq!(ran[0]["data"]["proposals"], json!([]), "{ran:?}");
 
     // An axis the file doesn't declare is an error naming those it does.
     let (ok, unknown) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "docs"], &vars);
@@ -12649,13 +12689,18 @@ fn survey_calls(f: &Factory) -> usize {
 #[test]
 fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     let (f, notifier, notices) = survey_due_factory();
+    let problem = json!({"class": "long-function", "locus": "feature.txt:1", "summary": "too long", "rule": "6"});
     std::fs::write(
         f.tmp.path().join("survey.json"),
-        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"problems": [], "findings": [{
-            "rule": "6", "title": "Split the round loop", "why": "Changes break each other.",
-            "paths": ["feature.txt"],
-            "evidence": "one long function", "cost": "every change to a round",
-            "spec": "## Goal\n\nSplit it.\n\nTouches: feature.txt\n"}]}})
+        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"problems": [problem]}})
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        f.tmp.path().join("propose.json"),
+        json!({"is_error": false, "structured_output": {"proposals": [{
+            "kind": "fix", "title": "Split the round loop", "why": "Changes break each other.",
+            "problems": ["design-1"], "spec": "## Goal\n\nSplit it.\n\nTouches: feature.txt\n"}]}})
         .to_string(),
     )
     .unwrap();
@@ -12667,7 +12712,7 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     assert_eq!(surveyed.len(), 1, "{lines:?}");
     assert_eq!(surveyed[0]["survey"]["repo"], "acme/app", "{lines:?}");
     assert_eq!(
-        surveyed[0]["survey"]["findings"][0]["title"],
+        surveyed[0]["survey"]["proposals"][0]["title"],
         "Split the round loop"
     );
     assert_eq!(survey_calls(&f), 1);
@@ -12685,7 +12730,7 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
         "{gh}"
     );
     assert_eq!(
-        surveyed[0]["survey"]["findings"][0]["issue"]["state"],
+        surveyed[0]["survey"]["proposals"][0]["issue"]["state"],
         "filed"
     );
     // The next idle pass: the week isn't over, so no survey starts.
