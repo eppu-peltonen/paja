@@ -1,12 +1,13 @@
-//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`
-//! and `paja survey` print without `--json`, and an idle `paja run --every` pass's triage or
-//! survey.
+//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`,
+//! `paja survey`, `paja run` and `paja run --check` print without `--json`, and an idle `paja
+//! run --every` pass's triage or survey.
 
 use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    AxisRun, FiledFinding, Filing, Huolto, IdleWork, Ran, Survey, TriageReport, Verdict,
+    format_utc, ready, AxisRun, FiledFinding, Filing, Huolto, HuoltoStatus, IdleWork, Ran,
+    RunReport, Survey, TriageReport, Verdict,
 };
 use crate::settings::Report;
 
@@ -186,21 +187,35 @@ pub fn triage(report: &TriageReport) -> String {
     lines.join("\n")
 }
 
-/// `paja survey` and `paja huolto --axis`: each finding with its issue and spec, worst first.
+/// The first seven characters of a commit.
+fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(7)]
+}
+
+/// `paja survey` and `paja huolto --axis`: what the run recorded, then each finding with its
+/// issue and spec, worst first.
 pub fn survey(survey: &Survey) -> String {
-    let base = &survey.base[..survey.base.len().min(7)];
+    let base = short(&survey.base);
     let measured = survey
         .measured
         .map_or(String::new(), |n| format!(" (measured {n})"));
+    let t = &survey.tally;
+    let recorded = match &survey.too_big {
+        Some(why) => format!("too big to look at, so nothing was recorded: {why}"),
+        None => format!(
+            "problems: {} new, {} seen again, {} gone; `paja huolto status` lists the open ones",
+            t.new, t.seen, t.gone
+        ),
+    };
     if survey.findings.is_empty() {
         return format!(
-            "survey of {} at {base}{measured}: nothing worth doing",
+            "survey of {} at {base}{measured}: nothing worth doing\n{recorded}",
             survey.repo
         );
     }
     let mut text = format!(
         "survey of {} at {base}{measured}: {} finding(s), worst first, each filed as a \
-         `Huolto:` issue with no label\n",
+         `Huolto:` issue with no label\n{recorded}\n",
         survey.repo,
         survey.findings.len()
     );
@@ -242,6 +257,102 @@ pub fn huolto(due: &Huolto) -> String {
         .join("\n\n")
 }
 
+/// `paja huolto status`: each axis's open problems, then its measures, newest last.
+pub fn huolto_status(status: &HuoltoStatus) -> String {
+    if status.axes.is_empty() {
+        return format!(
+            "Huolto has recorded no problem of {} yet; `paja huolto --axis <slug>` runs an axis",
+            status.repo
+        );
+    }
+    let mut lines = vec![format!("Huolto's record of {}", status.repo)];
+    for axis in &status.axes {
+        lines.push(format!("\naxis {}: {} open", axis.axis, axis.open.len()));
+        for p in &axis.open {
+            let l = &p.listed;
+            lines.push(format!(
+                "  {} [{}] {}: {} (rule: {})",
+                p.id, l.class, l.locus, l.summary, l.rule
+            ));
+        }
+        let measures: Vec<String> = axis
+            .measures
+            .iter()
+            .map(|m| match m.tally.measure {
+                Some(n) => format!("{n} at {}", short(&m.base)),
+                None => format!("none at {}", short(&m.base)),
+            })
+            .collect();
+        if !measures.is_empty() {
+            lines.push(format!("  measures, newest last: {}", measures.join(", ")));
+        }
+    }
+    lines.push("\nclose one by hand: paja huolto close <id> --note \"<why>\"".to_string());
+    lines.join("\n")
+}
+
+/// `paja run --check`: each check with its fix, then whether a run can start.
+pub fn check(report: &ready::Report) -> String {
+    let mut out = Vec::new();
+    for check in &report.checks {
+        out.push(format!(
+            "{:<8}{:<8}{}: {}",
+            check.status.as_str(),
+            check.part.as_str(),
+            check.name,
+            check.detail
+        ));
+        if let Some(fix) = &check.fix {
+            out.push(format!("                fix: {fix}"));
+        }
+    }
+    out.push(if report.ok {
+        "ready: no check failed".to_string()
+    } else {
+        "not ready: fix the failed checks above, then run `paja run --check` again".to_string()
+    });
+    out.push(format!("more on errors and fixes: {}", report.help));
+    out.join("\n")
+}
+
+/// `paja run`: how the pass ended.
+pub fn run(report: &RunReport) -> String {
+    match report {
+        RunReport::Idle => "nothing queued".to_string(),
+        RunReport::Landed { number, pr, rounds } => {
+            format!("#{number} landed in {rounds} round(s): {pr}")
+        }
+        RunReport::Escalated {
+            number, question, ..
+        } => format!(
+            "#{number} escalated:\n{question}\n  answer: paja work answer {number} \"<your answer>\""
+        ),
+        RunReport::Arbitrated { number, answer, .. } => format!(
+            "#{number} answered by the arbiter and queued again: {answer}\n  override: paja work \
+             answer {number} \"<your answer>\""
+        ),
+        RunReport::Waiting { number, why, .. } => {
+            format!("#{number} waits, and nobody was asked:\n{why}")
+        }
+        RunReport::Stopped { number, .. } => {
+            format!("stopped by Ctrl-C; #{number} resumes on the next `paja run`")
+        }
+        RunReport::UsageLimit {
+            number, resets_at, ..
+        } => match resets_at {
+            Some(ms) => format!(
+                "usage limit; #{number} resumes on the next `paja run` after {}",
+                format_utc(*ms)
+            ),
+            None => format!("usage limit; #{number} resumes on the next `paja run`"),
+        },
+        RunReport::Paused { resets_at, .. } => format!(
+            "a usage window hasn't reset; `paja run` can run again at {}",
+            format_utc(*resets_at)
+        ),
+    }
+}
+
 /// What an idle `paja run --every` pass did: its triage or its survey, as those commands say it.
 pub fn idle(work: &IdleWork) -> String {
     match work {
@@ -253,7 +364,53 @@ pub fn idle(work: &IdleWork) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mestari::SurveyFinding;
+    use crate::mestari::{AxisRecord, Listed, Measured, Problem, SurveyFinding, Tally};
+
+    #[test]
+    fn a_status_lists_each_axiss_open_problems_and_its_measures() {
+        let empty = HuoltoStatus {
+            repo: "acme/app".into(),
+            axes: Vec::new(),
+        };
+        assert!(huolto_status(&empty).contains("no problem of acme/app yet"));
+        let measured = |base: &str, measure| Measured {
+            base: base.into(),
+            ts_ms: 1,
+            tally: Tally {
+                measure,
+                new: 0,
+                seen: 0,
+                gone: 0,
+            },
+        };
+        let problem = Problem {
+            id: "design-1".into(),
+            listed: Listed {
+                class: "long-function".into(),
+                locus: "src/run.rs:12".into(),
+                summary: "too long".into(),
+                rule: "6".into(),
+            },
+            found: "0123456789".into(),
+            seen: "0123456789".into(),
+        };
+        let status = HuoltoStatus {
+            repo: "acme/app".into(),
+            axes: vec![AxisRecord {
+                axis: "design".into(),
+                open: vec![problem],
+                measures: vec![measured("0123456789", Some(3.0)), measured("abcdef0", None)],
+            }],
+        };
+        let text = huolto_status(&status);
+        for part in [
+            "axis design: 1 open\n  design-1 [long-function] src/run.rs:12: too long (rule: 6)",
+            "measures, newest last: 3 at 0123456, none at abcdef0",
+            "paja huolto close <id> --note",
+        ] {
+            assert!(text.contains(part), "{part:?} not in {text}");
+        }
+    }
 
     #[test]
     fn a_survey_says_why_under_each_title_before_its_issue() {
@@ -273,8 +430,19 @@ mod tests {
                 issue: Filing::Filed { url: "u".into() },
             }],
             measured: None,
+            tally: Tally {
+                measure: Some(4.0),
+                new: 1,
+                seen: 3,
+                gone: 2,
+            },
+            too_big: None,
         };
         let text = survey(&found);
+        assert!(
+            text.contains("\nproblems: 1 new, 3 seen again, 2 gone; `paja huolto status`"),
+            "{text}"
+        );
         assert!(
             text.contains(
                 "\n1. Split the round loop\n\nA change to one stage breaks another.\n\n   \

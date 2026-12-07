@@ -11,7 +11,7 @@ use crate::events::Event;
 use crate::home::Home;
 
 /// The roles `.paja/models` may name, besides `fallback`.
-pub const ROLES: [&str; 11] = [
+pub const ROLES: [&str; 12] = [
     "build",
     "fix",
     "review",
@@ -23,6 +23,7 @@ pub const ROLES: [&str; 11] = [
     "arbiter",
     "spec",
     "survey",
+    "huolto-compare",
 ];
 /// The effort levels Claude Code takes.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -46,7 +47,7 @@ pub fn plain_word(word: &str) -> bool {
 
 /// The roles whose model can be chosen per repository: every `.paja/models` role but `init`,
 /// which runs before Paja knows the repository by name.
-pub const MODEL_ROLES: [&str; 10] = [
+pub const MODEL_ROLES: [&str; 11] = [
     "build",
     "fix",
     "review",
@@ -57,6 +58,7 @@ pub const MODEL_ROLES: [&str; 10] = [
     "arbiter",
     "spec",
     "survey",
+    "huolto-compare",
 ];
 /// The longest model name a choice may hold.
 const MAX_MODEL_LEN: usize = 100;
@@ -74,6 +76,9 @@ fn role_about(role: &str) -> &'static str {
         "arbiter" => "Settles an escalation before it reaches you, when an agent can decide it.",
         "spec" => "Turns a few words from New work into a spec issue for you to edit and file.",
         "survey" => "`paja survey`: reads the whole codebase and drafts refactor specs to file.",
+        "huolto-compare" => {
+            "`paja huolto`: matches a run's problems to the record, checks the rest."
+        }
         _ => "",
     }
 }
@@ -285,7 +290,8 @@ mod tests {
         assert_eq!(models.chosen("build").unwrap().model, "fable");
         assert_eq!(models.chosen("review").unwrap().model, "opus");
         assert_eq!(models.chosen_in_settings, ["build", "plan"]);
-        assert!(describe_models(&report).contains("build      fable"));
+        // Aligned to the longest role, `huolto-compare`.
+        assert!(describe_models(&report).contains("build           fable"));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! `{"error": "..."}`, so an agent reads both the same way.
 
 mod args;
+mod huolto;
 
 use std::path::PathBuf;
 
@@ -21,15 +22,15 @@ use crate::home::Home;
 use crate::jono;
 use args::checkout;
 pub use args::{
-    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, InitArgs, ListArgs,
-    LogArgs, ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs,
-    RepoArgs, SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
+    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, HuoltoCloseArgs,
+    HuoltoStatusArgs, InitArgs, ListArgs, LogArgs, ModelSetArgs, NameArgs, NumberArgs,
+    OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs, SetArgs, SettingsSetArgs, StructureArgs,
+    UsageArgs, WorkersArgs,
 };
 
 #[derive(Clone)]
 pub struct PajaMcp {
     home: Home,
-    #[allow(dead_code)] // read by the code #[tool_handler] generates
     tool_router: ToolRouter<Self>,
 }
 
@@ -69,7 +70,7 @@ impl PajaMcp {
     pub fn new(home: Home) -> Self {
         Self {
             home,
-            tool_router: Self::tool_router(),
+            tool_router: Self::tool_router() + Self::huolto_router(),
         }
     }
 
@@ -511,28 +512,6 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Huolto, Paja's standing check of the whole codebase (paja huolto), one axis at a time. Each axis of .paja/huolto on the default branch (`axis <slug>`, `paths <glob>...`, `rules <path>[#<heading>]`, `measure findings | command <program> <args>...`; without the file one axis, design: CLAUDE.md's design rules section, else Paja's design rules, over the whole tree) has one read-only agent on the survey role read the files its paths cover against its standard, given the structure report and churn within those paths, and draft at most three changes worth making, worst first; an empty list means nothing is worth doing. Each finding is {rule, title, why, paths, evidence, cost, spec}, why being why it is worth doing in plain words (the problem or risk found, with the files that show it, then what fixing it gains), which leads the issue, and spec being a drafted spec's body ending with a Touches: line, filed as a GitHub issue titled `Huolto: <title>` with no label, so it isn't work until the person adds the work label; one an open Huolto: or Survey: issue already has (same title) isn't filed again. Each finding's issue is {state: filed | already_open, url} or {state: failed, error}. With axis: runs it and returns {repo, base, findings, measured (only for a measure command)}. Without: runs every due axis (a week after its last run, with ten landings since that touched its paths) and returns {repo, runs: [{axis, survey} | {axis, error}]}. Records huolto.ran per run and sends one notice when it filed or failed to file any; a second run in the repository while one runs is refused."
-    )]
-    async fn huolto(&self, Parameters(args): Parameters<HuoltoArgs>) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            let repo = checkout(args.repo)?;
-            Ok(match args.axis {
-                Some(axis) => serde_json::to_value(crate::mestari::huolto(&home, &repo, &axis)?)?,
-                None => serde_json::to_value(crate::mestari::huolto_due(&home, &repo)?)?,
-            })
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Survey the codebase (paja survey): the huolto tool with axis design. Returns the same JSON, {repo, base, findings}."
-    )]
-    async fn survey(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
-        on_checkout(&self.home, args.repo, crate::mestari::survey).await
-    }
-
-    #[tool(
         description = "Paja's settings for this machine, as `paja --json settings` prints them: {settings: [{key, value, default, takes, about}]}, value null when the setting is at its default. session-limit and weekly-limit are the used shares (percent) of the session and weekly usage windows from which Mestari starts no build (set, they win over .paja/models); check-every the minutes between checks for work when Paja Desk keeps a run going; notifications (auto, desktop, off) and push-url how notices reach the person."
     )]
     async fn settings(&self) -> Result<String, String> {
@@ -600,7 +579,7 @@ impl PajaMcp {
     }
 }
 
-#[tool_handler]
+#[tool_handler(router = self.tool_router)]
 impl ServerHandler for PajaMcp {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

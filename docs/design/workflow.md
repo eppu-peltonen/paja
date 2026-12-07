@@ -97,6 +97,32 @@ two runs one right after the other may file the same finding twice. A finding Gi
 with its error. Posti sends one notice when a run filed issues or failed to file any. One run of Huolto goes on per
 repository at a time.
 
+Huolto also remembers what it finds, so each run can tell a new problem from one it saw before, notice one that went
+away and show a trend. A run of an axis has three steps:
+
+1. **Look**: the read-only session above also lists every problem it finds, one entry per problem and place (`class`,
+   `locus` such as a file and line or a function's name, `summary`, the rule it breaks): instances, not themes. When
+   the axis's paths are too big to cover honestly it returns one `too-big` entry instead of a partial list, and the
+   run records no problem.
+2. **Compare**: a second fresh read-only session on the `huolto-compare` role (on the `survey` role's model when
+   `.paja/models` has no line for it), which hasn't seen the look's reasoning, is given the look's list and the
+   axis's open problems from the record, and those the person closed. It says which entries are the **same** as a
+   recorded problem (the same thing wrong at the same place, however worded; when unsure, new) and, for each open
+   problem no entry is, whether it checked it and found it **gone** or **still there**; it never calls one gone it
+   didn't check. It runs only when the record has something of the axis to compare with.
+3. **Record**: Paja, not an agent, holds the answer to the record (every id it names is a problem of this axis, only
+   open ones checked; no entry or id named twice) and writes `huolto.found` for each new problem, with an id Paja
+   mints (`<axis>-<n>`), `huolto.seen` for each one found again or still there and `huolto.gone` for each one gone. An
+   answer Paja refuses is asked for once more, in a fresh session told why; a second refusal fails the run, recorded
+   as failed with what its sessions spent.
+
+The run's `huolto.ran` carries `measure`, the axis's number for the run (the count of problems the look listed, or
+what its `measure command` printed), even when nothing was found, and how many problems were `new`, `seen` and
+`gone`. `paja huolto status [--axis <slug>]` (the MCP tool `huolto_status`) replays these into each axis's open
+problems and its last twenty measures, newest last. The person closes a problem by hand with `paja huolto close <id>
+--note <why>` (the MCP tool `huolto_close`), recorded as `huolto.closed`; a later run that finds it again reopens it
+with `huolto.seen`.
+
 Code drifts between the changes anyone looks at, so a Paja kept running checks each axis without being asked. Each
 axis is due on its own: when its own last run is at least a week old and at least ten changes that touched its paths
 have landed on the default branch since (`run.landed` events of the repository, each with the files its last
