@@ -299,6 +299,7 @@ pub(super) fn printed_result(err: &anyhow::Error) -> Option<Value> {
     stopped(err)?.kept.clone()
 }
 
+pub(super) mod carried;
 #[cfg(test)]
 pub(super) mod scripted;
 #[cfg(test)]

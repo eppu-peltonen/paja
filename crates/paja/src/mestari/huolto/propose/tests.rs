@@ -1,7 +1,10 @@
 //! The propose step's prompt, schema and rules, with no agent.
 
-use super::*;
-use crate::mestari::huolto::record::Listed;
+use serde_json::json;
+
+use super::{prompt, schema, validate, Kind, Proposal, Proposed, Proposing, MAX_PROPOSALS};
+use crate::mestari::huolto::axes::Axis;
+use crate::mestari::huolto::record::{Listed, Problem};
 
 fn problem(id: &str, regressed: bool) -> Problem {
     Problem {

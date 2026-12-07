@@ -1,8 +1,14 @@
 //! Filing proposals on the in-memory forge, reading the citations back and finding declines.
 
-use super::*;
+use std::path::Path;
+
+use super::{
+    cited, cited_in, closed, declined, open, open_titles, Filer, Filing, OpenSurvey, PREFIX, SHOWN,
+};
 use crate::forge::fake::FakeForge;
-use crate::mestari::huolto::record::Listed;
+use crate::mestari::huolto::propose::{Kind, Proposal};
+use crate::mestari::huolto::record::cites::Pending;
+use crate::mestari::huolto::record::{Listed, Problem};
 
 fn proposal(title: &str) -> Proposal {
     Proposal {
