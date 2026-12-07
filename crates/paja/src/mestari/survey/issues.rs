@@ -1,9 +1,10 @@
-//! The survey's issues: each finding filed as a GitHub issue titled `Survey: <title>` and
-//! carrying no label, so it shows among the repository's issues as a survey finding but Jono
-//! doesn't take it as work until the person adds the work label; closing it drops it. A
-//! finding an open survey issue already has, by its title, is not filed again. Only survey
-//! issues opened by an account that can write to the repository count, so a stranger can
-//! neither hold a finding back nor fill the agent's prompt.
+//! Huolto's issues: each finding filed as a GitHub issue titled `Huolto: <title>` and carrying
+//! no label, so it shows among the repository's issues as a Huolto finding but Jono doesn't
+//! take it as work until the person adds the work label; closing it drops it. A finding an open
+//! Huolto issue already has, by its title, is not filed again; an open `Survey: <title>` issue,
+//! as earlier surveys titled them, counts too. Only those opened by an account that can write to
+//! the repository count, so a stranger can neither hold a finding back nor fill the agent's
+//! prompt.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -14,8 +15,10 @@ use super::SurveyFinding;
 use crate::comment::public_text;
 use crate::forge::Forge;
 
-/// What opens a survey issue's title, so it reads as a survey finding among the issues.
-pub const PREFIX: &str = "Survey: ";
+/// What opens a Huolto issue's title, so it reads as a Huolto finding among the issues.
+pub const PREFIX: &str = "Huolto: ";
+/// What opened the title of an issue an earlier `paja survey` filed.
+const OLD_PREFIX: &str = "Survey: ";
 /// The most open survey titles the agent is shown, newest first.
 const SHOWN: usize = 50;
 /// The most characters of the finding's title in an issue's title, which GitHub holds to 256
@@ -67,13 +70,18 @@ pub(super) struct Filer<'a> {
     pub factory_home: &'a Path,
 }
 
-/// The open survey issues on `forge`, newest first, of authors who can write to it. An error
-/// when an author's permission can't be read, since leaving their issues out would file their
-/// findings again.
+/// The open Huolto issues on `forge`, newest first, then the open `Survey:` ones, of authors who
+/// can write to it. An error when an author's permission can't be read, since leaving their
+/// issues out would file their findings again.
 pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
     let mut writers: BTreeMap<String, bool> = BTreeMap::new();
-    let mut open = Vec::new();
-    for issue in forge.open_issues_titled(PREFIX)? {
+    let mut open: Vec<OpenSurvey> = Vec::new();
+    let mut issues = forge.open_issues_titled(PREFIX)?;
+    issues.extend(forge.open_issues_titled(OLD_PREFIX)?);
+    for issue in issues {
+        if open.iter().any(|o| o.url == issue.url) {
+            continue;
+        }
         let Some(login) = issue.author_login() else {
             continue;
         };
@@ -101,13 +109,13 @@ pub(super) fn open(forge: &dyn Forge) -> anyhow::Result<Vec<OpenSurvey>> {
     Ok(open)
 }
 
-/// The titles of the newest [`SHOWN`] `open` survey issues, without [`PREFIX`], for the agent
-/// to leave alone, and how many more there are.
+/// The titles of the first [`SHOWN`] `open` issues, without their prefix, for the agent to
+/// leave alone, and how many more there are.
 pub(super) fn open_titles(open: &[OpenSurvey]) -> (Vec<String>, usize) {
     let shown = open
         .iter()
         .take(SHOWN)
-        .map(|i| i.title.get(PREFIX.len()..).unwrap_or(&i.title).to_string())
+        .map(|i| unprefixed(&i.title).to_string())
         .collect();
     (shown, open.len().saturating_sub(SHOWN))
 }
@@ -132,7 +140,8 @@ impl Filer<'_> {
             .collect::<Vec<_>>()
             .join(" ");
         let title = format!("{PREFIX}{}", self.public(&title, MAX_TITLE));
-        if let Some(open) = self.open.iter().find(|i| same(&i.title, &title)) {
+        let found = |i: &&OpenSurvey| same(unprefixed(&i.title), unprefixed(&title));
+        if let Some(open) = self.open.iter().find(found) {
             return Filing::AlreadyOpen {
                 url: open.url.clone(),
             };
@@ -158,7 +167,7 @@ impl Filer<'_> {
         format!(
             "## Why\n\n{why}\n\n{spec}\n\n---\n\n\
              **Rule:**\n\n{rule}\n\n**Evidence:**\n\n{evidence}\n\n**Cost:**\n\n{cost}\n\n\
-             Filed by `paja survey`, which read the default branch at {base}. It has no label, so \
+             Filed by `paja huolto`, which read the default branch at {base}. It has no label, so \
              Paja doesn't build it: add the `{label}` label to have it built, or close it.",
             why = closed(&self.public(&finding.why, MAX_PART)),
             spec = closed(&self.public(&finding.spec, MAX_SPEC)),
@@ -216,7 +225,19 @@ fn closed(text: &str) -> String {
     }
 }
 
-/// Whether two survey titles name the same finding: alike but for letter case and spacing.
+/// `title` without its [`PREFIX`] or [`OLD_PREFIX`], in any letter case.
+fn unprefixed(title: &str) -> &str {
+    [PREFIX, OLD_PREFIX]
+        .iter()
+        .find_map(|prefix| {
+            let head = title.get(..prefix.len())?;
+            head.eq_ignore_ascii_case(prefix)
+                .then(|| &title[prefix.len()..])
+        })
+        .unwrap_or(title)
+}
+
+/// Whether two titles name the same finding: alike but for letter case and spacing.
 fn same(a: &str, b: &str) -> bool {
     let key = |t: &str| {
         t.split_whitespace()
@@ -265,7 +286,7 @@ mod tests {
         assert!(url.ends_with("/issues/1"), "{url}");
         let state = forge.0.borrow();
         let issue = &state.issues[&1];
-        assert_eq!(issue.title, "Survey: Split the round loop");
+        assert_eq!(issue.title, "Huolto: Split the round loop");
         assert!(issue.labels.is_empty(), "{:?}", issue.labels);
         assert!(
             issue.body.starts_with(
@@ -294,6 +315,7 @@ mod tests {
             forge.0.borrow_mut().issues.get_mut(&number).unwrap().title = title.into();
         };
         titled(7, "survey: split  the ROUND loop", &[]);
+        titled(4, "HUOLTO: parse once", &[]);
         titled(8, "Name the stages", &["paja"]);
         // A stranger's survey issue holds nothing back.
         forge.put_by(5, "spec", &[], Some("mallory"));
@@ -303,16 +325,28 @@ mod tests {
         forge.put_by(6, "spec", &[], None);
         forge.0.borrow_mut().issues.get_mut(&6).unwrap().title = "Survey: Name the stages".into();
         let open = open(&forge).unwrap();
-        assert_eq!(open.len(), 1, "only writers' survey issues: {open:?}");
+        assert_eq!(open.len(), 2, "only writers' issues: {open:?}");
+        // Huolto's own issues first, then those an earlier survey filed.
         assert_eq!(
             open_titles(&open),
-            (vec!["split  the ROUND loop".to_string()], 0)
+            (
+                vec![
+                    "parse once".to_string(),
+                    "split  the ROUND loop".to_string()
+                ],
+                0
+            )
         );
         let filed = filer(&forge, open).file(vec![
             finding("Split the round loop"),
             finding("Name the stages"),
             finding("Name  the stages"),
+            finding("Parse once"),
         ]);
+        assert!(
+            matches!(&filed[3].issue, Filing::AlreadyOpen { url } if url.ends_with("/issues/4")),
+            "{filed:?}"
+        );
         assert!(
             matches!(&filed[0].issue, Filing::AlreadyOpen { url } if url.ends_with("/issues/7")),
             "{filed:?}"
@@ -325,7 +359,7 @@ mod tests {
             matches!(&filed[2].issue, Filing::AlreadyOpen { url } if url.ends_with("/issues/9")),
             "filed once in one survey: {filed:?}"
         );
-        assert_eq!(forge.0.borrow().issues.len(), 5);
+        assert_eq!(forge.0.borrow().issues.len(), 6);
     }
 
     #[test]
@@ -362,7 +396,7 @@ mod tests {
         filer(&forge, Vec::new()).file(vec![found]);
         let state = forge.0.borrow();
         let issue = &state.issues[&1];
-        assert_eq!(issue.title, "Survey: Split ```");
+        assert_eq!(issue.title, "Huolto: Split ```");
         assert!(
             issue
                 .body
@@ -421,7 +455,7 @@ mod tests {
         assert!(
             issue
                 .title
-                .starts_with("Survey: Ask @\u{200b}bob about <repository>/src"),
+                .starts_with("Huolto: Ask @\u{200b}bob about <repository>/src"),
             "{}",
             issue.title
         );

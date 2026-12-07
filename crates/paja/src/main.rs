@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
 use paja::ahjo::{self, CreateOptions, Env};
+use paja::describe::item as describe_item;
 use paja::home::Home;
 use paja::jono;
 use paja::mestari;
@@ -110,9 +111,19 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Read the whole default branch against the design rules and draft at most three refactor
-    /// specs, worst first, given the structure report and churn. Each is filed as an unlabelled
-    /// `Survey: <title>` issue unless an open one has it; label the ones you want built.
+    /// Huolto: read the default branch along one axis of `.paja/huolto` (its paths against its
+    /// standard; without the file, the design rules over the whole tree) and draft at most three
+    /// specs, worst first, each filed as an unlabelled `Huolto: <title>` issue unless an open one
+    /// has it; label the ones you want built. Without --axis, runs every axis that is due.
+    Huolto {
+        /// Any path inside the repository's checkout (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// The axis to run, by its slug (default: every axis that is due).
+        #[arg(long)]
+        axis: Option<String>,
+    },
+    /// `paja huolto --axis design`.
     Survey {
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]
@@ -636,13 +647,18 @@ fn run(cli: &Cli) -> Result<()> {
                 paja::describe::triage(&report)
             });
         }
-        Command::Survey { repo } => {
+        Command::Huolto { repo, axis: None } => {
             paja::platform::catch_interrupts()?;
-            let survey = mestari::survey(&home, repo)?;
-            emit(cli, serde_json::to_value(&survey)?, || {
-                paja::describe::survey(&survey)
+            let due = mestari::huolto_due(&home, repo)?;
+            emit(cli, serde_json::to_value(&due)?, || {
+                paja::describe::huolto(&due)
             });
         }
+        Command::Huolto {
+            repo,
+            axis: Some(axis),
+        } => survey(cli, &home, repo, axis)?,
+        Command::Survey { repo } => survey(cli, &home, repo, "design")?,
         Command::Doctor { repo } => check_run(cli, &home, repo)?,
         Command::TamperChecked { repo } => {
             let done = ahjo::tamper_checked(&home, &std::path::absolute(repo)?)?;
@@ -1184,6 +1200,16 @@ fn run(cli: &Cli) -> Result<()> {
 
 /// Print `value` with `--json`, with the old keys of renamed fields beside the new ones
 /// ([`paja::events::compat::with_old_keys`]), else `text`.
+/// `paja huolto --axis <axis>`, and `paja survey`, its `design` axis.
+fn survey(cli: &Cli, home: &Home, repo: &std::path::Path, axis: &str) -> Result<()> {
+    paja::platform::catch_interrupts()?;
+    let survey = mestari::huolto(home, repo, axis)?;
+    emit(cli, serde_json::to_value(&survey)?, || {
+        paja::describe::survey(&survey)
+    });
+    Ok(())
+}
+
 fn emit(cli: &Cli, value: Value, text: impl FnOnce() -> String) {
     emit_as_is(cli, paja::events::compat::with_old_keys(value), text);
 }
@@ -1414,69 +1440,6 @@ fn describe_talk(talk: &mestari::Discussion) -> String {
         text.push_str(&format!("\n  (cost ${cost:.2})"));
     }
     text
-}
-
-fn describe_item(item: &jono::WorkItem) -> String {
-    let mut line = format!(
-        "#{}\t{}{}\t{}",
-        item.number,
-        item.status.as_str(),
-        if item.open { "" } else { " (issue closed)" },
-        item.title
-    );
-    if let Some(note) = &item.note {
-        line.push_str(&format!("\n  note: {note}"));
-    }
-    if item.status == jono::Status::Waiting {
-        line.push_str(&format!(
-            "\n  queue again: paja work set {} queued",
-            item.number
-        ));
-    }
-    if let (Some(claim), true) = (&item.claim, item.status != jono::Status::Landed) {
-        if claim.factory == jono::WAITING_HOLDER {
-            line.push_str("\n  set waiting from another machine (its issue has the waiting label)");
-        } else {
-            line.push_str(&format!("\n  claimed by factory {}", claim.factory));
-        }
-        if let Some(until) = &claim.stale_after {
-            line.push_str(&format!(", stale after {until}"));
-        }
-    }
-    if let Some(last) = item.answers.last().filter(|a| a.by_arbiter()) {
-        line.push_str(&format!("\n  answered by arbiter: {}", last.answer));
-        if item.status == jono::Status::Queued {
-            line.push_str(&format!(
-                "\n  override: paja work answer {} \"<your answer>\"",
-                item.number
-            ));
-        }
-    }
-    if let (Some(brief), jono::Status::Escalated) = (&item.brief, item.status) {
-        line.push('\n');
-        line.push_str(&brief.describe());
-    }
-    if item.status == jono::Status::Escalated {
-        for talk in &item.talk {
-            line.push_str(&format!(
-                "\n  you: {}\n  Mestari: {}",
-                talk.said.trim().replace('\n', "\n    "),
-                talk.reply.trim().replace('\n', "\n    ")
-            ));
-            if let Some(answer) = &talk.answer {
-                line.push_str(&format!("\n    (answer offered: {answer})"));
-            }
-        }
-        line.push_str(&format!(
-            "\n  talk it through: paja work discuss {} \"<question or direction>\"",
-            item.number
-        ));
-        line.push_str(&format!(
-            "\n  answer: paja work answer {} \"<your answer>\"",
-            item.number
-        ));
-    }
-    line
 }
 
 fn describe(env: &Env) -> String {

@@ -1,52 +1,37 @@
 //! What Paja measures on the default branch for the survey agent, so it starts from numbers
-//! rather than guessing them: the project's own design rules from `CLAUDE.md`, the structure report by the
-//! repository's own `.paja/structure` and the churn of its last landings.
+//! rather than guessing them: the axis's standard from its rules file, and the structure report
+//! by the repository's own `.paja/structure` and the churn of its last landings, both within the
+//! axis's paths.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::Result;
-use serde::Serialize;
+use anyhow::{Context, Result};
 
 use crate::design::OLD_INIT_DESIGN_RULES;
+use crate::mestari::huolto::axes::Axis;
+use crate::mestari::huolto::{Churn, Given, CHURN_COMMITS, LONGEST};
 use crate::mestari::vcs::{git, read_from_base};
-use crate::structure::{self, Standing};
+use crate::structure;
 
-/// How many of the longest source files the agent is shown.
-pub(super) const LONGEST: usize = 20;
-/// How many commits of the default branch churn is counted over.
-pub(super) const CHURN_COMMITS: usize = 50;
 /// How many of the most-changed files the agent is shown.
 const CHURN_SHOWN: usize = 20;
 /// What separates two commits in the `git log` churn is read from.
 const COMMIT_MARK: char = '\u{1e}';
 
-/// A file, and how many of the last landings on the default branch changed it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Churn {
-    pub path: String,
-    pub landings: usize,
-}
-
-/// What Paja measures on the default branch for the agent, so it starts from numbers rather
-/// than guessing them.
-pub(super) struct Given {
-    /// The project's own design rules, which add to Paja's: the section of `CLAUDE.md` that
-    /// names them, if it has one.
-    pub(super) project_rules: Option<String>,
-    pub(super) standing: Standing,
-    pub(super) churn: Vec<Churn>,
-    /// The titles of the newest open survey issues, which the agent leaves alone, and a line
-    /// saying how many more there are, if any.
-    pub(super) open: Vec<String>,
-}
-
-/// What the agent is given about commit `base` of `branch`: its own design rules from its
-/// `CLAUDE.md`, the structure report by its own `.paja/structure`, and the churn of its last
-/// [`CHURN_COMMITS`] commits.
-pub(super) fn measure(repo: &Path, base: &str, branch: &str, open: Vec<String>) -> Result<Given> {
-    let claude_md = read_from_base(repo, base, "CLAUDE.md")?;
-    let standing = structure::standing(repo, base, branch, LONGEST)?;
+/// What the agent is given about commit `base` of `branch` for `axis`: its standard, the
+/// structure report by the commit's own `.paja/structure`, and the churn of its last
+/// [`CHURN_COMMITS`] commits, both within the axis's paths.
+pub(super) fn gather(
+    repo: &Path,
+    base: &str,
+    branch: &str,
+    axis: &Axis,
+    open: Vec<String>,
+) -> Result<Given> {
+    let rules = read_from_base(repo, base, &axis.rules.path)
+        .with_context(|| format!("reading {} from {branch}", axis.rules.path))?;
+    let standing = structure::standing(repo, base, branch, LONGEST, &axis.paths)?;
     let commits = CHURN_COMMITS.to_string();
     let log = git(
         repo,
@@ -63,20 +48,24 @@ pub(super) fn measure(repo: &Path, base: &str, branch: &str, open: Vec<String>) 
         ],
     )?;
     Ok(Given {
-        project_rules: project_rules(claude_md.as_deref()),
+        standard: standard(rules.as_deref(), axis.rules.heading.as_deref()),
         standing,
-        churn: churn(&log),
+        churn: churn(&log, |path| axis.covers(path)),
         open,
     })
 }
 
 /// The files changed by the most commits of `log` (`git log --format=%x1e --name-only`: each
-/// commit a [`COMMIT_MARK`] line, then the paths it changed), most first, with their counts. A
-/// path counts once per commit; ties go in path order; at most [`CHURN_SHOWN`].
-fn churn(log: &str) -> Vec<Churn> {
+/// commit a [`COMMIT_MARK`] line, then the paths it changed), most first, with their counts,
+/// those `covered` leaves out not counted. A path counts once per commit; ties go in path
+/// order; at most [`CHURN_SHOWN`].
+fn churn(log: &str, covered: impl Fn(&str) -> bool) -> Vec<Churn> {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for commit in log.split(COMMIT_MARK) {
-        let mut paths: Vec<&str> = commit.lines().filter(|l| !l.trim().is_empty()).collect();
+        let mut paths: Vec<&str> = commit
+            .lines()
+            .filter(|l| !l.trim().is_empty() && covered(l))
+            .collect();
         paths.sort_unstable();
         paths.dedup();
         for path in paths {
@@ -99,12 +88,18 @@ fn churn(log: &str) -> Vec<Churn> {
     churn
 }
 
-/// The design rules in `claude_md`: the section under the first heading that names them, up
-/// to the next heading of its level or higher. None when there is no such section, or it is empty.
-fn project_rules(claude_md: Option<&str>) -> Option<String> {
-    let lines: Vec<&str> = claude_md.unwrap_or_default().lines().collect();
+/// The standard in the rules file `text`: with a `heading`, the section under the first heading
+/// that names it (without letter case), up to the next heading of its level or higher; else the
+/// whole file. None when there is no file or no such section, or it is empty.
+fn standard(text: Option<&str>, heading: Option<&str>) -> Option<String> {
+    let text = text?;
+    let Some(heading) = heading else {
+        return Some(text.trim().to_string()).filter(|t| !t.is_empty());
+    };
+    let heading = heading.to_lowercase();
+    let lines: Vec<&str> = text.lines().collect();
     let mut from = 0;
-    while let Some((rules, end)) = rules_section(&lines[from..]) {
+    while let Some((rules, end)) = section(&lines[from..], &heading) {
         // The copy of Paja's own rules an older `paja init` wrote is not the project's: look on.
         if !rules.is_empty() && rules != OLD_INIT_DESIGN_RULES.trim() {
             return Some(rules);
@@ -114,9 +109,9 @@ fn project_rules(claude_md: Option<&str>) -> Option<String> {
     None
 }
 
-/// The first section of `lines` whose heading names design rules, trimmed, and the index of the
-/// line it ends before.
-fn rules_section(lines: &[&str]) -> Option<(String, usize)> {
+/// The first section of `lines` whose heading names `heading` (lowercase), trimmed, and the
+/// index of the line it ends before.
+fn section(lines: &[&str], heading: &str) -> Option<(String, usize)> {
     let mut level = None;
     let mut fenced = false;
     let mut section = Vec::new();
@@ -124,11 +119,9 @@ fn rules_section(lines: &[&str]) -> Option<(String, usize)> {
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         }
-        let heading = if fenced { None } else { heading_level(line) };
-        match (level, heading) {
-            (None, Some(depth)) if line.to_lowercase().contains("design rules") => {
-                level = Some(depth)
-            }
+        let depth = if fenced { None } else { heading_level(line) };
+        match (level, depth) {
+            (None, Some(depth)) if line.to_lowercase().contains(heading) => level = Some(depth),
             (Some(at), Some(depth)) if depth <= at => {
                 return Some((section.join("\n").trim().to_string(), i))
             }
@@ -153,8 +146,9 @@ mod tests {
     fn churn_counts_each_file_once_per_landing_most_first() {
         let log = "\u{1e}\n\nsrc/run.rs\nsrc/a.rs\n\u{1e}\n\nsrc/run.rs\nsrc/run.rs\n\
                    \u{1e}\n\nsrc/b.rs\nsrc/run.rs\nsrc/a.rs\n\u{1e}\n";
+        let all = |_: &str| true;
         assert_eq!(
-            churn(log),
+            churn(log, all),
             [
                 Churn {
                     path: "src/run.rs".into(),
@@ -170,11 +164,34 @@ mod tests {
                 },
             ]
         );
-        assert!(churn("").is_empty());
+        assert!(churn("", all).is_empty());
         let many: String = (0..30).map(|i| format!("\u{1e}\n\nf{i:02}.rs\n")).collect();
-        let shown = churn(&many);
+        let shown = churn(&many, all);
         assert_eq!(shown.len(), CHURN_SHOWN);
         assert_eq!(shown[0].path, "f00.rs", "ties in path order");
+        // Within an axis's paths, the files outside them don't count.
+        let within = churn(log, |path| path != "src/run.rs");
+        let paths: Vec<&str> = within.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(paths, ["src/a.rs", "src/b.rs"]);
+    }
+
+    /// The design rules section, as the built-in `design` axis reads it.
+    fn project_rules(claude_md: Option<&str>) -> Option<String> {
+        standard(claude_md, Some("Design rules"))
+    }
+
+    #[test]
+    fn a_standard_is_its_whole_file_or_the_section_its_heading_names() {
+        let desk = "# Desk\n\n- Tokens only.\n";
+        assert_eq!(standard(Some(desk), None).as_deref(), Some(desk.trim()));
+        assert_eq!(standard(Some(" \n"), None), None);
+        assert_eq!(standard(None, None), None);
+        let doc = "# Doc\n\n## Colour\n\nState or action.\n\n## Type\n\nTokens.\n";
+        assert_eq!(
+            standard(Some(doc), Some("COLOUR")).as_deref(),
+            Some("State or action.")
+        );
+        assert_eq!(standard(Some(doc), Some("Spacing")), None);
     }
 
     #[test]

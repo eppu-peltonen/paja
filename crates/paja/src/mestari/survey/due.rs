@@ -1,95 +1,185 @@
-//! The weekly survey an idle `paja run --every` or pool starts on its own: due once a week, when
-//! at least ten changes have landed since the last one, `.paja/queue` doesn't say `survey =
-//! off` and no usage window holds builds back. Built like the daily triage.
+//! When Huolto checks each axis on its own: an idle `paja run --every` pass or pool runs the
+//! first due axis, and `paja huolto` without an axis runs every due one. An axis is due a week
+//! after its own last run, when at least ten landings since touched its paths, `.paja/queue`
+//! doesn't say `survey = off` and no usage window holds builds back. Built like the daily
+//! triage. A `survey.ran` or `survey.failed` event, from before Huolto had axes, is a run of the
+//! `design` axis.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{survey_holding, Survey, EV_SURVEYED};
+use super::{already_running, survey_holding, AxisRun, Huolto, Ran, Survey};
+use super::{EV_HUOLTO_RAN, EV_SURVEYED};
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, QueueRules};
+use crate::mestari::huolto::axes::{self, Axis, DESIGN};
 use crate::mestari::{is_fatal, record, usage_pause};
 use crate::run::RunEvent;
 
-/// A survey an idle pass started failed: `{repo, error}`. It counts as the week's attempt, so a
-/// survey that keeps failing doesn't spend a long agent session every few minutes.
+/// A survey an idle pass started failed, before Huolto had axes: `{repo, error}`. No longer
+/// written; read as a failed run of the `design` axis.
 const EV_SURVEY_FAILED: &str = "survey.failed";
-/// An idle pass surveys at most once in this long.
+/// A due axis's run failed: `{repo, axis, error}`. It counts as the week's attempt, so an axis
+/// that keeps failing doesn't spend a long agent session every few minutes.
+const EV_HUOLTO_FAILED: &str = "huolto.failed";
+/// An axis runs on its own at most once in this long.
 const INTERVAL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-/// The fewest landings since the last survey worth a new one: a codebase that hasn't changed
-/// has nothing new to say.
+/// The fewest landings touching an axis's paths since its last run worth a new one: code that
+/// hasn't changed has nothing new to say.
 const MIN_LANDINGS: usize = 10;
 
-/// The repository a `survey.ran` or `survey.failed` event is of.
+/// The repository and axis a run event is of.
 #[derive(Deserialize)]
 struct Of {
     repo: String,
+    #[serde(default)]
+    axis: Option<String>,
 }
 
-/// Whether an idle pass surveys `repo` at `now_ms`, by `rules` and the log's `events`.
-fn is_due(rules: &QueueRules, events: &[Event], repo: &str, now_ms: u64) -> bool {
+/// The repository and axis `event` is a run or failed run of, if it is one.
+fn run_of(event: &Event) -> Option<(String, String)> {
+    let of = Of::deserialize(&event.data).ok()?;
+    match event.kind.as_str() {
+        EV_SURVEYED | EV_SURVEY_FAILED => Some((of.repo, DESIGN.to_string())),
+        EV_HUOLTO_RAN | EV_HUOLTO_FAILED => Some((of.repo, of.axis?)),
+        _ => None,
+    }
+}
+
+/// Whether `axis` of `repo` is due at `now_ms`, by `rules` and the log's `events`.
+fn is_due(rules: &QueueRules, events: &[Event], repo: &str, axis: &Axis, now_ms: u64) -> bool {
     if !rules.survey || usage_pause(events, now_ms).is_some() {
         return false;
     }
-    let last = events.iter().rfind(|e| {
-        matches!(e.kind.as_str(), EV_SURVEYED | EV_SURVEY_FAILED)
-            && Of::deserialize(&e.data).is_ok_and(|of| of.repo == repo)
-    });
+    let last = events
+        .iter()
+        .rfind(|e| run_of(e).is_some_and(|(r, a)| r == repo && a == axis.slug));
     if last.is_some_and(|e| now_ms.saturating_sub(e.ts_ms) < INTERVAL_MS) {
         return false;
     }
-    let since = last.map_or(0, |e| e.seq);
-    let landed = events
-        .iter()
-        .filter(|e| e.seq > since)
-        .filter(|e| {
-            matches!(RunEvent::read(e), Some(RunEvent::Landed(landed))
-                if landed.repo.as_deref() == Some(repo))
-        })
-        .count();
-    landed >= MIN_LANDINGS
+    landings_touching(events, repo, last.map_or(0, |e| e.seq), axis) >= MIN_LANDINGS
 }
 
-/// A survey for an idle `paja run --every` pass or pool: none when it isn't due ([`is_due`]) or
-/// one is already running. A failed survey is recorded as the week's attempt and returned.
-pub fn survey_if_due(home: &Home, repo: &Path) -> Result<Option<Survey>> {
-    let repo = std::path::absolute(repo)?;
-    let name = jono::repo_name(home, &repo)?;
-    let rules = QueueRules::of_default_branch(&crate::ahjo::untampered(home, &repo)?)?;
-    let due = || -> Result<bool> {
+/// How many landings of `repo` after the event numbered `since` changed a file `axis` covers,
+/// by the files the item's last `run.changed` named; a landing whose files the log doesn't have
+/// counts.
+fn landings_touching(events: &[Event], repo: &str, since: u64, axis: &Axis) -> usize {
+    let mut changed: HashMap<u64, Vec<String>> = HashMap::new();
+    let mut landed = 0;
+    for event in events {
+        match RunEvent::read(event) {
+            Some(RunEvent::Changed(c)) if c.repo.as_deref() == Some(repo) => {
+                changed.insert(c.number, c.paths);
+            }
+            Some(RunEvent::Landed(l)) if event.seq > since && l.repo.as_deref() == Some(repo) => {
+                let paths = changed.get(&l.number);
+                if paths.is_none_or(|paths| paths.iter().any(|p| axis.covers(p))) {
+                    landed += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    landed
+}
+
+/// A repository's due check: its checkout, name, queue rules and axes, read once.
+struct Due {
+    repo: PathBuf,
+    name: String,
+    rules: QueueRules,
+    axes: Vec<Axis>,
+}
+
+impl Due {
+    fn read(home: &Home, repo: &Path) -> Result<Due> {
+        let repo = std::path::absolute(repo)?;
+        let name = jono::repo_name(home, &repo)?;
+        let ok = crate::ahjo::untampered(home, &repo)?;
+        Ok(Due {
+            rules: QueueRules::of_default_branch(&ok)?,
+            axes: axes::on_default_branch(&ok)?,
+            repo,
+            name,
+        })
+    }
+
+    /// Whether `axis` is due now, by the log as it is.
+    fn is_due(&self, home: &Home, axis: &Axis) -> Result<bool> {
         let events = home.events().read_all()?;
-        Ok(is_due(&rules, &events, &name, crate::events::now_ms()))
-    };
-    if !due()? {
-        return Ok(None);
+        let now = crate::events::now_ms();
+        Ok(is_due(&self.rules, &events, &self.name, axis, now))
     }
-    // A survey already running (a `paja survey` by hand, say) is this week's: skip it, unrecorded.
-    let Some(_lock) = home.try_survey_lock(&name)? else {
-        return Ok(None);
-    };
-    // Asked again under the lock: a survey that finished in between was this week's.
-    if !due()? {
-        return Ok(None);
-    }
-    // The lock is held until a failure is recorded too, so no other pass sees the week as due.
-    match survey_holding(home, &repo, name.clone()) {
-        Ok(survey) => Ok(Some(survey)),
-        Err(err) => {
-            if !is_fatal(&err) {
+
+    /// Run `axis`, holding the lock; a failure is recorded as its week's attempt.
+    fn run(&self, home: &Home, axis: &Axis) -> Result<Survey> {
+        let ran = survey_holding(home, &self.repo, self.name.clone(), &axis.slug);
+        if let Err(err) = &ran {
+            if !is_fatal(err) {
                 let error = crate::gh::clip(&format!("{err:#}"));
                 let _ = record(
                     home,
-                    EV_SURVEY_FAILED,
-                    json!({ "repo": name, "error": error }),
+                    EV_HUOLTO_FAILED,
+                    json!({ "repo": self.name, "axis": axis.slug, "error": error }),
                 );
             }
-            Err(err)
+        }
+        ran
+    }
+}
+
+/// The first due axis's run for an idle `paja run --every` pass or pool: none when no axis is
+/// due ([`is_due`]) or a run is already going. A failed run is recorded as the week's attempt
+/// and returned.
+pub fn survey_if_due(home: &Home, repo: &Path) -> Result<Option<Survey>> {
+    let due = Due::read(home, repo)?;
+    // A run already going (a `paja huolto` by hand, say) is this week's: skip it, unrecorded.
+    let Some(_lock) = home.try_survey_lock(&due.name)? else {
+        return Ok(None);
+    };
+    for axis in &due.axes {
+        // Asked under the lock, so a run that finished just before was this week's.
+        if due.is_due(home, axis)? {
+            return due.run(home, axis).map(Some);
         }
     }
+    Ok(None)
+}
+
+/// `paja huolto` without an axis: every due axis of the repository checked out at `repo`, one
+/// after the other, in the file's order. An axis whose run fails is listed with its error and
+/// the rest go on, unless the failure stops Paja (a tamper stop, an interrupt).
+pub fn huolto_due(home: &Home, repo: &Path) -> Result<Huolto> {
+    let due = Due::read(home, repo)?;
+    let Some(_lock) = home.try_survey_lock(&due.name)? else {
+        anyhow::bail!("{}", already_running(&due.name));
+    };
+    let mut runs = Vec::new();
+    for axis in &due.axes {
+        if !due.is_due(home, axis)? {
+            continue;
+        }
+        let ran = match due.run(home, axis) {
+            Ok(survey) => Ran::Surveyed { survey },
+            Err(err) if is_fatal(&err) => return Err(err),
+            Err(err) => Ran::Failed {
+                error: format!("{err:#}"),
+            },
+        };
+        runs.push(AxisRun {
+            axis: axis.slug.clone(),
+            ran,
+        });
+    }
+    Ok(Huolto {
+        repo: due.name,
+        runs,
+    })
 }
 
 #[cfg(test)]
@@ -109,9 +199,13 @@ mod tests {
         }
     }
 
-    /// A survey of `acme/app` `ago` before [`NOW`], then `landed` landings of it.
-    fn log(kind: &str, ago: u64, landed: u64) -> Vec<Event> {
-        let mut events = vec![event(1, NOW - ago, kind, json!({"repo": "acme/app"}))];
+    /// A run of `acme/app` (`data` added) `ago` before [`NOW`], then `landed` landings of it.
+    fn log(kind: &str, data: Value, ago: u64, landed: u64) -> Vec<Event> {
+        let mut run = json!({"repo": "acme/app"});
+        run.as_object_mut()
+            .unwrap()
+            .extend(data.as_object().unwrap().clone());
+        let mut events = vec![event(1, NOW - ago, kind, run)];
         for i in 0..landed {
             let data = json!({"repo": "acme/app", "number": 10 + i});
             events.push(event(2 + i, NOW - 1, crate::run::EV_LANDED, data));
@@ -119,39 +213,114 @@ mod tests {
         events
     }
 
+    fn desk() -> Axis {
+        axes::parse(
+            Some("axis desk\npaths desk/ui/**\nrules docs/design/desk.md\nmeasure findings\n"),
+            "main",
+        )
+        .unwrap()
+        .remove(0)
+    }
+
+    fn due_for(events: &[Event], axis: &Axis) -> bool {
+        is_due(&QueueRules::default(), events, "acme/app", axis, NOW)
+    }
+
     fn due(events: &[Event]) -> bool {
-        is_due(&QueueRules::default(), events, "acme/app", NOW)
+        due_for(events, &Axis::design())
     }
 
     #[test]
-    fn a_survey_is_due_a_week_and_ten_landings_after_the_last() {
-        assert!(!due(&log(EV_SURVEYED, INTERVAL_MS - 1, 30)), "under a week");
-        assert!(!due(&log(EV_SURVEYED, INTERVAL_MS, 9)), "nine landings");
-        assert!(due(&log(EV_SURVEYED, INTERVAL_MS, 10)), "ten landings");
+    fn an_axis_is_due_a_week_and_ten_landings_after_its_own_last_run() {
+        let design = json!({"axis": "design"});
+        assert!(!due(&log(
+            EV_HUOLTO_RAN,
+            design.clone(),
+            INTERVAL_MS - 1,
+            30
+        )));
+        assert!(!due(&log(EV_HUOLTO_RAN, design.clone(), INTERVAL_MS, 9)));
+        assert!(due(&log(EV_HUOLTO_RAN, design.clone(), INTERVAL_MS, 10)));
         assert!(
-            !due(&log(EV_SURVEY_FAILED, 1000, 10)),
+            !due(&log(EV_HUOLTO_FAILED, design.clone(), 1000, 10)),
             "a failure is the week's"
         );
-        assert!(due(&log(EV_SURVEY_FAILED, INTERVAL_MS, 10)));
-        // Only this repository's surveys and landings count.
-        let mut other = log(EV_SURVEYED, INTERVAL_MS, 10);
-        other.push(event(20, NOW - 1, EV_SURVEYED, json!({"repo": "acme/lib"})));
+        assert!(due(&log(EV_HUOLTO_FAILED, design.clone(), INTERVAL_MS, 10)));
+        // Another axis's run doesn't count as this one's.
+        let recent_desk = log(EV_HUOLTO_RAN, json!({"axis": "desk"}), 1000, 10);
+        assert!(
+            due(&recent_desk),
+            "design never ran: ten landings are enough"
+        );
+        assert!(!due_for(&recent_desk, &desk()), "desk ran an hour ago");
+        // Only this repository's runs and landings count.
+        let mut other = log(EV_HUOLTO_RAN, design.clone(), INTERVAL_MS, 10);
+        other.push(event(
+            20,
+            NOW - 1,
+            EV_HUOLTO_RAN,
+            json!({"repo": "acme/lib", "axis": "design"}),
+        ));
         assert!(due(&other));
-        let elsewhere = log(EV_SURVEYED, INTERVAL_MS, 10);
-        assert!(!is_due(&QueueRules::default(), &elsewhere, "acme/lib", NOW));
-        // Never surveyed: ten landings are enough.
-        assert!(due(&log(EV_SURVEYED, INTERVAL_MS, 10)[1..]));
-        assert!(!due(&log(EV_SURVEYED, INTERVAL_MS, 9)[1..]));
+        let elsewhere = log(EV_HUOLTO_RAN, design, INTERVAL_MS, 10);
+        assert!(!is_due(
+            &QueueRules::default(),
+            &elsewhere,
+            "acme/lib",
+            &Axis::design(),
+            NOW
+        ));
     }
 
     #[test]
-    fn survey_off_or_a_usage_hold_keeps_it_from_starting() {
-        let events = log(EV_SURVEYED, INTERVAL_MS, 10);
+    fn old_survey_events_count_as_runs_of_the_design_axis() {
+        assert!(!due(&log(EV_SURVEYED, json!({}), 1000, 10)));
+        assert!(!due(&log(EV_SURVEY_FAILED, json!({}), 1000, 10)));
+        assert!(due(&log(EV_SURVEYED, json!({}), INTERVAL_MS, 10)));
+        // They aren't another axis's.
+        assert!(due_for(&log(EV_SURVEYED, json!({}), 1000, 10), &desk()));
+    }
+
+    #[test]
+    fn only_landings_that_touched_an_axiss_paths_count_for_it() {
+        let mut events = log(EV_HUOLTO_RAN, json!({"axis": "desk"}), INTERVAL_MS, 0);
+        for i in 0..10 {
+            let number = 10 + i;
+            let paths = if i < 9 {
+                json!(["crates/paja/src/main.rs"])
+            } else {
+                json!(["desk/ui/desk.css"])
+            };
+            events.push(event(
+                2 + 2 * i,
+                NOW - 2,
+                crate::run::EV_CHANGED,
+                json!({"repo": "acme/app", "number": number, "round": 1, "paths": paths}),
+            ));
+            events.push(event(
+                3 + 2 * i,
+                NOW - 1,
+                crate::run::EV_LANDED,
+                json!({"repo": "acme/app", "number": number}),
+            ));
+        }
+        assert_eq!(landings_touching(&events, "acme/app", 1, &desk()), 1);
+        assert!(!due_for(&events, &desk()), "one landing touched desk/ui");
+        assert!(due(&events), "every landing is in the design axis's paths");
+        // A landing whose files the log doesn't have counts for every axis.
+        let unknown = log(EV_HUOLTO_RAN, json!({"axis": "desk"}), INTERVAL_MS, 10);
+        assert!(due_for(&unknown, &desk()));
+    }
+
+    #[test]
+    fn survey_off_or_a_usage_hold_keeps_every_axis_from_starting() {
+        let events = log(EV_HUOLTO_RAN, json!({"axis": "design"}), INTERVAL_MS, 10);
         let off = QueueRules {
             survey: false,
             ..QueueRules::default()
         };
-        assert!(!is_due(&off, &events, "acme/app", NOW));
+        assert!(!is_due(&off, &events, "acme/app", &Axis::design(), NOW));
+        assert!(!is_due(&off, &events, "acme/app", &desk(), NOW));
         let mut held = events.clone();
         held.push(event(
             30,

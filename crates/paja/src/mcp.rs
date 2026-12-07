@@ -21,9 +21,9 @@ use crate::home::Home;
 use crate::jono;
 use args::checkout;
 pub use args::{
-    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, InitArgs, ListArgs, LogArgs,
-    ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs,
-    SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
+    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, InitArgs, ListArgs,
+    LogArgs, ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs,
+    RepoArgs, SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
 };
 
 #[derive(Clone)]
@@ -38,6 +38,16 @@ pub struct PajaMcp {
 /// ([`crate::events::compat::with_old_keys`]).
 async fn call(work: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<String, String> {
     call_as_is(move || work().map(crate::events::compat::with_old_keys)).await
+}
+
+/// [`call`] of a core function that takes the home and the checkout of `repo` ([`checkout`]).
+async fn on_checkout<T: serde::Serialize + 'static>(
+    home: &Home,
+    repo: Option<String>,
+    work: fn(&Home, &std::path::Path) -> Result<T>,
+) -> Result<String, String> {
+    let home = home.clone();
+    call(move || Ok(serde_json::to_value(work(&home, &checkout(repo)?)?)?)).await
 }
 
 /// [`call`] without the old keys: for `log`, which returns events as written.
@@ -112,12 +122,7 @@ impl PajaMcp {
         description = "Jono: import open GitHub issues with the repository's work label (.paja/labels on the default branch, factory when missing) into the work queue (uses gh). Removes the clean environment (worktree, not branch) of a parked item whose issue was closed, listed under freed; one it keeps is listed under kept with the reason. A labelled issue whose author can't write to the repository isn't work (authors in .paja/queue): it is listed under not_trusted with the fix, and Posti tells the person once."
     )]
     async fn work_sync(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            let repo = std::path::absolute(PathBuf::from(args.repo.unwrap_or_else(|| ".".into())))?;
-            Ok(serde_json::to_value(crate::mestari::sync(&home, &repo)?)?)
-        })
-        .await
+        on_checkout(&self.home, args.repo, crate::mestari::sync).await
     }
 
     #[tool(
@@ -223,14 +228,7 @@ impl PajaMcp {
         &self,
         Parameters(args): Parameters<RepoArgs>,
     ) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            let repo = checkout(args.repo)?;
-            Ok(serde_json::to_value(
-                crate::mestari::pool::check_usage_now(&home, &repo)?,
-            )?)
-        })
-        .await
+        on_checkout(&self.home, args.repo, crate::mestari::pool::check_usage_now).await
     }
 
     #[tool(
@@ -460,14 +458,7 @@ impl PajaMcp {
         description = "Check that a paja run of the repository can start, starting nothing (`paja run --check`). Each check belongs to the part it is about: Jono (gh, its sign-in, the work label), Ahjo (git, the checkout, left-over environments, the sandbox), Mestari (claude, the deny-list hook, the usage window, write access, .paja/models), Vasara (.paja/checks, CI, whether Paja is set up) and Paja (the home folder). Returns {checks: [{part, name, status (ok, warning or failed), detail, fix}], ok, set_up, help}: set_up is false while the default branch has no .paja/checks, which `paja run` (or Desk's Start) sets up first by opening and merging the setup pull request."
     )]
     async fn run_check(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            Ok(serde_json::to_value(crate::mestari::ready::check(
-                &home,
-                &checkout(args.repo)?,
-            )?)?)
-        })
-        .await
+        on_checkout(&self.home, args.repo, crate::mestari::ready::check).await
     }
 
     #[tool(
@@ -484,28 +475,14 @@ impl PajaMcp {
         &self,
         Parameters(args): Parameters<RepoArgs>,
     ) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            Ok(serde_json::to_value(crate::ahjo::tamper_checked(
-                &home,
-                &checkout(args.repo)?,
-            )?)?)
-        })
-        .await
+        on_checkout(&self.home, args.repo, crate::ahjo::tamper_checked).await
     }
 
     #[tool(
         description = "Kaava: the harness files every agent works from, all read from one commit of the repository's default branch as last fetched. Returns {commit, branch, files: [{path, present, entries}] (CLAUDE.md, .paja/checks, .paja/high-risk, .paja/structure, .paja/models, .paja/commands, .paja/labels, .paja/queue, .paja/ci, .paja/notify, .paja/setup; entries counts the lines that aren't blank or # comments, every non-blank line for CLAUDE.md and the roles for .paja/models; a missing file means Paja's defaults), roles: [{role, model, set_in, file_model}], the roles Paja knows that .paja/models names, in file order (the first line of each), then those only Paja's settings choose a model for; model is what the role runs on, set_in says where it comes from (models: the file, settings: chosen in Paja's settings for this repository) and file_model is the file's model for it, null when the file has no line}."
     )]
     async fn kaava(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            Ok(serde_json::to_value(crate::kaava::summary(
-                &home,
-                &checkout(args.repo)?,
-            )?)?)
-        })
-        .await
+        on_checkout(&self.home, args.repo, crate::kaava::summary).await
     }
 
     #[tool(
@@ -530,28 +507,29 @@ impl PajaMcp {
         description = "Triage the open follow-up issues: one cheap agent reading the default branch sorts each into keep, duplicate of #N, already fixed (with the commit or file that shows it) or not worth doing. Duplicates and already-fixed issues are closed with a comment giving the reason and the evidence; not-worth-doing ones are only listed. A duplicate's original gets a comment naming it; a note that failed is tried again by later passes. Returns {repo, base, items: [{number, title, verdict, duplicate_of, evidence, reason, closed, error}], closed, not_worth_doing, retried_notes: [{number, on, error}] (left out when empty)}."
     )]
     async fn triage(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
+        on_checkout(&self.home, args.repo, crate::mestari::triage).await
+    }
+
+    #[tool(
+        description = "Huolto, Paja's standing check of the whole codebase (paja huolto), one axis at a time. Each axis of .paja/huolto on the default branch (`axis <slug>`, `paths <glob>...`, `rules <path>[#<heading>]`, `measure findings | command <program> <args>...`; without the file one axis, design: CLAUDE.md's design rules section, else Paja's design rules, over the whole tree) has one read-only agent on the survey role read the files its paths cover against its standard, given the structure report and churn within those paths, and draft at most three changes worth making, worst first; an empty list means nothing is worth doing. Each finding is {rule, title, why, paths, evidence, cost, spec}, why being why it is worth doing in plain words (the problem or risk found, with the files that show it, then what fixing it gains), which leads the issue, and spec being a drafted spec's body ending with a Touches: line, filed as a GitHub issue titled `Huolto: <title>` with no label, so it isn't work until the person adds the work label; one an open Huolto: or Survey: issue already has (same title) isn't filed again. Each finding's issue is {state: filed | already_open, url} or {state: failed, error}. With axis: runs it and returns {repo, base, findings, measured (only for a measure command)}. Without: runs every due axis (a week after its last run, with ten landings since that touched its paths) and returns {repo, runs: [{axis, survey} | {axis, error}]}. Records huolto.ran per run and sends one notice when it filed or failed to file any; a second run in the repository while one runs is refused."
+    )]
+    async fn huolto(&self, Parameters(args): Parameters<HuoltoArgs>) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
-            Ok(serde_json::to_value(crate::mestari::triage(
-                &home,
-                &checkout(args.repo)?,
-            )?)?)
+            let repo = checkout(args.repo)?;
+            Ok(match args.axis {
+                Some(axis) => serde_json::to_value(crate::mestari::huolto(&home, &repo, &axis)?)?,
+                None => serde_json::to_value(crate::mestari::huolto_due(&home, &repo)?)?,
+            })
         })
         .await
     }
 
     #[tool(
-        description = "Survey the codebase (paja survey): one read-only agent on the survey role reads the whole default branch against Paja's design rules and any the project's CLAUDE.md adds, given the structure report (every inherited finding of .paja/structure and the twenty longest source files) and churn (the files changed by the most landings among the last fifty commits), and drafts at most three refactors worth doing, worst first; an empty list means nothing is worth doing. Each finding is {rule, title, why, paths, evidence, cost, spec}, why being why it is worth doing in plain words (the problem or risk found, with the files that show it, then what fixing it gains), which leads the issue, and spec being a drafted spec's body (behaviour unchanged, one pull request, ending with a Touches: line). Each is filed as a GitHub issue titled `Survey: <title>` with no label, so it isn't work until the person adds the work label; a finding an open survey issue already has (same title) isn't filed again, and the agent is shown the open ones to leave alone. Each finding's issue is {state: filed | already_open, url} or {state: failed, error}. Records survey.ran and sends one notice when it filed or failed to file any; a second survey of the repository while one runs is refused. Returns {repo, base, findings}."
+        description = "Survey the codebase (paja survey): the huolto tool with axis design. Returns the same JSON, {repo, base, findings}."
     )]
     async fn survey(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            Ok(serde_json::to_value(crate::mestari::survey(
-                &home,
-                &checkout(args.repo)?,
-            )?)?)
-        })
-        .await
+        on_checkout(&self.home, args.repo, crate::mestari::survey).await
     }
 
     #[tool(

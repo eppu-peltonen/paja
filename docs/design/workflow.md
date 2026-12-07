@@ -54,42 +54,66 @@ the follow-up label instead (issues people filed; Mestari files none), and it go
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any
 follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default branch turns this off.
 
-## Survey of the codebase
+## Survey of the codebase (Huolto)
 
-Every agent in the loop sees one change; none sees the codebase, so structure that decays one reasonable diff at a time
-is never caught there. `paja survey` (and the MCP tool `survey`, which returns the same JSON) is the agent that does:
-one read-only session on the `survey` role reads the whole default branch against the design rules and drafts the
-refactors worth doing. Paja gives it its own design rules and any the project's `CLAUDE.md` adds, the structure report
-(every finding `.paja/structure` already has there, and the twenty longest source files), churn (the files the last
-fifty landings changed most) and the titles of the open survey issues to leave alone, and it returns at most three
-findings, worst first: why it is worth doing (in plain words for the person: the problem or risk found, with the files
-that show it and what it can cause, then what fixing it gains), the rule broken, the evidence, what it costs, and a spec
-in the drafted-spec format, a first piece small enough for one pull request with behaviour unchanged. "Nothing worth
-doing" is a good answer, and a refactor nobody's next change needs is not worth a spec. Each finding is filed as a
-GitHub issue titled `Survey: <title>`, the why first, then the spec with the rule, evidence and cost under it, and no
-label, so it reads as a survey finding among the issues but Jono doesn't take it: the person adds the work label to the
-ones they want built, which approves them like any filed spec, and closes the rest. A finding an open `Survey:` issue
-already has (the same title, letter case and spacing aside) is not filed again; only issues opened by an account that
-can write to the repository count, and the agent is shown the newest fifty of their titles. A closed survey issue
-doesn't count, so a finding the person closed may be filed again if a later survey finds it again. The open issues are
-read through GitHub's search, whose index can lag a minute behind an issue just filed, so two surveys run one right
-after the other may file the same finding twice. A finding GitHub won't take stays in the output with its error. Posti
-sends one notice when a survey filed issues or failed to file any. One survey runs per repository at a time.
+Every agent in the loop sees one change; none sees the codebase, so code that drifts one reasonable diff at a time
+is never caught there. Huolto, Paja's standing check of the whole codebase, is the agent that does. A repository
+declares what it wants checked as **axes** in `.paja/huolto` on the default branch (never read from a branch under
+review), one block per axis:
 
-Structure decays between the changes anyone looks at, so a Paja kept running surveys without being asked. A `paja run
---every` pass, or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below) surveys the
-repository when the last survey is at least a week old and at least ten changes have landed on the default branch
-since it (`run.landed` events of the repository): a codebase that hasn't changed has nothing new to say. It reads
-`survey.ran` and `survey.failed` (recorded when such a survey fails, so a broken one isn't retried every few minutes)
-to know when the last one was. When triage and the survey are both due, triage goes first and the survey waits for the
-next idle pass. It takes the survey's lock, so a survey already running (started by hand) is this week's and the pass
-skips it without recording anything; the due check is asked again under the lock. It doesn't start while a usage
-window holds builds back, and Ctrl-C or a `stop` line stops it like any agent step. The loop prints one more JSON
-line, `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed survey's error line too (`{"outcome":
-"survey", "error": "..."}`). It files its findings as issues like a survey by hand, and Posti's one notice goes out
-only when it filed or failed to file any.
-`survey = off` in `.paja/queue` on the default branch turns this off (`weekly` is the default); `paja survey` by hand
-works either way.
+```
+axis desk
+  paths desk/ui/**
+  rules docs/design/desk.md
+  measure findings
+```
+
+`axis <slug>` (lowercase letters, digits and `-`, unique in the file) opens the block; `paths <glob>...` is what the
+axis covers, in the globs of `.paja/structure`; `rules <path>[#<heading>]` is where its standard lives, with a heading
+only the section under it (to the next heading of its level); `measure findings` counts the problems found, and
+`measure command <program> <args>...` also runs a command, through the sandbox in use with only the programs
+`.paja/commands` allows, whose stdout's last line is a number (`measured` in the output and the log). `#` comments and
+blank lines are allowed, and a line Paja can't read is an error naming the file, the line and what to write. Without
+the file one axis applies, `design`: the design-rules section of `CLAUDE.md` over the whole tree, counting findings.
+
+`paja huolto --axis <slug>` (and the MCP tool `huolto` with `axis`) runs one axis: one read-only session on the
+`survey` role reads the default branch, the files the axis covers against its standard, and drafts the changes worth
+making. Paja gives it the standard (Paja's own design rules, the floor every reviewer holds code to, when the default
+branch has no such file or section), the structure report (every finding `.paja/structure` already has there, and the
+twenty longest source files) and churn (the files the last fifty landings changed most), both within the axis's paths,
+and the titles of the open Huolto issues to leave alone, and it returns at most three findings, worst first: why it is
+worth doing (in plain words for the person: the problem or risk found, with the files that show it and what it can
+cause, then what fixing it gains), the rule broken, the evidence, what it costs, and a spec in the drafted-spec format,
+a first piece small enough for one pull request. "Nothing worth doing" is a good answer, and a change nobody's next
+change needs is not worth a spec. `paja survey` (and the MCP tool `survey`) is `paja huolto --axis design`, with the
+same JSON. Each finding is filed as a GitHub issue titled `Huolto: <title>`, the why first, then the spec with the
+rule, evidence and cost under it, and no label, so it reads as a Huolto finding among the issues but Jono doesn't take it: the person adds the work label to the ones they want built,
+which approves them like any filed spec, and closes the rest. A finding an open `Huolto:` issue already has (the same
+title, letter case and spacing aside), or an open `Survey:` issue as earlier surveys titled them, is not filed again;
+only issues opened by an account that can write to the repository count, and the agent is shown the first fifty of
+their titles. A closed issue doesn't count, so a finding the person closed may be filed again if a later run finds it
+again. The open issues are read through GitHub's search, whose index can lag a minute behind an issue just filed, so
+two runs one right after the other may file the same finding twice. A finding GitHub won't take stays in the output
+with its error. Posti sends one notice when a run filed issues or failed to file any. One run of Huolto goes on per
+repository at a time.
+
+Code drifts between the changes anyone looks at, so a Paja kept running checks each axis without being asked. Each
+axis is due on its own: when its own last run is at least a week old and at least ten changes that touched its paths
+have landed on the default branch since (`run.landed` events of the repository, each with the files its last
+`run.changed` named; a landing whose files the log doesn't have counts for every axis): code that hasn't changed has
+nothing new to say. Paja reads `huolto.ran` and `huolto.failed` (recorded when a due run fails, so a broken axis isn't
+retried every few minutes) to know when an axis last ran; a `survey.ran` or `survey.failed` from before Huolto had axes
+counts as a run of `design`. `paja huolto` without `--axis` (the MCP tool without `axis`) runs every due axis, one after
+the other in the file's order, and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. A `paja run --every` pass,
+or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below) runs the first due axis.
+When triage and Huolto are both due, triage goes first and Huolto waits for the next idle pass. It takes Huolto's lock,
+so a run already going (started by hand) is this week's and the pass skips it without recording anything; the due
+check is asked under the lock. It doesn't start while a usage window holds builds back, and Ctrl-C or a `stop` line
+stops it like any agent step. The loop prints one more JSON line, `{"outcome": "survey", "survey": {...}}`, and a pool
+tags a failed run's error line too (`{"outcome": "survey", "error": "..."}`). It files its findings as issues like a
+run by hand, and Posti's one notice goes out only when it filed or failed to file any. `survey = off` in `.paja/queue`
+on the default branch turns all of this off (`weekly` is the default); `paja huolto` and `paja survey` by hand work
+either way.
 
 ## Triage of follow-ups
 

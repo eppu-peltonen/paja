@@ -47,6 +47,14 @@ pub struct RepoArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct HuoltoArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// The axis of .paja/huolto to run, by its slug. Leave it out to run every axis that is due.
+    pub(super) axis: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct StructureArgs {
     /// Any path inside the repository. Defaults to the directory the server runs in.
     pub(super) repo: Option<String>,

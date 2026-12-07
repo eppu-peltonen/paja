@@ -1,0 +1,16 @@
+# Huolto's axes: what Paja checks this codebase for, one axis at a time. Read from main, never
+# from the branch under review.
+#
+# axis <slug>                          lowercase letters, digits and `-`
+#   paths <glob>...                    what it covers, in the globs of .paja/structure
+#   rules <path>[#<heading>]           where its standard lives; with a heading, that section
+#   measure findings | command <program> <args>...
+axis design
+  paths crates/** desk/src/**
+  rules CLAUDE.md#Design rules
+  measure findings
+
+axis desk
+  paths desk/ui/**
+  rules docs/design/desk.md
+  measure findings
