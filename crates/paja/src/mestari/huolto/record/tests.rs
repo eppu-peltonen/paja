@@ -1,6 +1,6 @@
 //! The record's rules on events built by hand: no log, no agent.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -50,7 +50,7 @@ fn after(before: &[Event], base: &str, decided: &Decided) -> Vec<Event> {
         base,
     };
     let mut all = pairs(before);
-    let new = written(&record, &at, decided);
+    let new = written(&record, &at, decided, &HashMap::new());
     all.extend(new.into_iter().map(|(k, d)| (k.to_string(), d)));
     log(all)
 }

@@ -298,7 +298,7 @@ impl Run<'_> {
             axis: &self.axis.slug,
             base: &self.base,
         };
-        problems::write(self.home, &at, decided)?;
+        problems::write(self.home, self.repo, &at, decided)?;
         Ok(Step::Propose(settled))
     }
 

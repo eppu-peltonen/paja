@@ -10785,6 +10785,7 @@ fn a_declared_axis_runs_with_its_own_rules_and_paths() {
 fn huolto_status_shows_the_problems_a_run_recorded_and_a_close_by_hand() {
     let f = Factory::new("true\n", "approve");
     let (notifier, _) = fake_notifier(&f);
+    f.on_main("feature.txt", "one\n");
     let problem = |locus: &str| json!({"class": "long-function", "locus": locus, "summary": "too long", "rule": "6"});
     std::fs::write(
         f.tmp.path().join("survey.json"),
@@ -10821,6 +10822,14 @@ fn huolto_status_shows_the_problems_a_run_recorded_and_a_close_by_hand() {
     assert_eq!(ids, ["design-1", "design-2"], "{status}");
     assert_eq!(design["open"][0]["locus"], "feature.txt:1", "{status}");
     assert_eq!(design["open"][0]["found"], ran["base"], "{status}");
+    // The line feature.txt:1 came in with main's last commit, which no Paja run landed; there
+    // is no line 9 to blame.
+    assert_eq!(
+        design["open"][0]["introduced"],
+        json!({"commit": ran["base"], "run": null}),
+        "{status}"
+    );
+    assert_eq!(design["open"][1]["introduced"], Value::Null, "{status}");
     assert_eq!(design["measures"][0]["measure"], 2.0, "{status}");
     assert_eq!(design["measures"][0]["base"], ran["base"], "{status}");
 

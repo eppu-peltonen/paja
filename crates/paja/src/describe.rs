@@ -283,6 +283,16 @@ pub fn huolto_status(status: &HuoltoStatus) -> String {
                 "  {} [{}] {}: {} (rule: {})",
                 p.id, l.class, l.locus, l.summary, l.rule
             ));
+            if let Some(introduced) = &p.introduced {
+                let commit = short(&introduced.commit);
+                lines.push(match &introduced.run {
+                    Some(run) => format!(
+                        "    came in with {commit}, landed by #{} in {} round(s)",
+                        run.number, run.rounds
+                    ),
+                    None => format!("    came in with {commit}, not landed by Paja"),
+                });
+            }
         }
         let measures: Vec<String> = axis
             .measures
@@ -434,6 +444,7 @@ pub fn talk(talk: &Discussion) -> String {
 mod tests {
     use super::*;
     use crate::mestari::{AxisRecord, Kind, Listed, Measured, Problem, Proposal, Refused, Tally};
+    use serde_json::json;
 
     #[test]
     fn a_confirm_argument_is_quoted_only_where_quotes_hold() {
@@ -471,18 +482,31 @@ mod tests {
             found: "0123456789".into(),
             seen: "0123456789".into(),
             regressed: false,
+            introduced: None,
         };
+        let mut came_in = serde_json::to_value(&problem).unwrap();
+        came_in["id"] = json!("design-2");
+        came_in["introduced"] = json!({"commit": "fedcba9876", "run": null});
+        let mut landed = came_in.clone();
+        landed["id"] = json!("design-3");
+        landed["introduced"]["run"] = json!({"number": 12, "pr": "u", "rounds": 2});
+        let [came_in, landed]: [Problem; 2] =
+            [came_in, landed].map(|p| serde_json::from_value(p).unwrap());
         let status = HuoltoStatus {
             repo: "acme/app".into(),
             axes: vec![AxisRecord {
                 axis: "design".into(),
-                open: vec![problem],
+                open: vec![problem, came_in, landed],
                 measures: vec![measured("0123456789", Some(3.0)), measured("abcdef0", None)],
             }],
         };
         let text = huolto_status(&status);
         for part in [
-            "axis design: 1 open\n  design-1 [long-function] src/run.rs:12: too long (rule: 6)",
+            "axis design: 3 open\n  design-1 [long-function] src/run.rs:12: too long (rule: 6)\n  \
+             design-2",
+            "design-2 [long-function] src/run.rs:12: too long (rule: 6)\n    came in with \
+             fedcba9, not landed by Paja\n",
+            "    came in with fedcba9, landed by #12 in 2 round(s)\n",
             "measures, newest last: 3 at 0123456, none at abcdef0",
             "paja huolto close <id> --note",
         ] {

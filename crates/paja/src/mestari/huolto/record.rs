@@ -6,18 +6,20 @@
 //! says which entries are the same as a recorded problem and which open problems it checked are
 //! gone; [`decide`] (`compared.rs`) holds that answer to the record, and [`written`] turns what it decided into
 //! events: `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id minted
-//! here), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis,
+//! here, and `introduced`, the [`Commit`] that brought it in, when known; the run that landed
+//! that commit is read from the log by `origin.rs`), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis,
 //! id, base}`). The person closes a problem by hand with `huolto.closed` (`{repo, axis, id,
 //! note}`); a later `huolto.seen` reopens it. Each run's `huolto.ran` carries its [`Tally`] and
 //! its proposals, each with what it cites (`cites.rs`). A problem cited by a declined proposal
 //! isn't proposed again; one whose proposal's item landed is checked by the axis's next run,
 //! which is due at once, and recorded regressed when it is still there.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::origin::{Commit, Introduced, Landings};
 use crate::events::Event;
 
 pub(in crate::mestari) mod cites;
@@ -79,8 +81,8 @@ impl Looked {
     }
 }
 
-/// A recorded problem.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// A recorded problem, as `paja huolto status` gives it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     /// Paja's id for it, `<axis>-<n>`.
     pub id: String,
@@ -91,6 +93,8 @@ pub struct Problem {
     pub seen: String,
     /// Still there after a change that should have fixed it landed; shown first.
     pub regressed: bool,
+    /// The commit that brought it in, and the Paja run that landed it; null when unknown.
+    pub introduced: Option<Introduced>,
 }
 
 /// Where a recorded problem stands.
@@ -209,6 +213,8 @@ pub(in crate::mestari) struct Record {
     axes: Vec<String>,
     /// The filed proposals the person hasn't answered.
     filed: Filed,
+    /// The commits Paja's runs landed.
+    landings: Landings,
 }
 
 /// The fields a problem's events share.
@@ -229,6 +235,8 @@ struct Found {
     of: Of,
     #[serde(flatten)]
     listed: Listed,
+    #[serde(default)]
+    introduced: Option<Commit>,
 }
 
 #[derive(Deserialize)]
@@ -263,6 +271,7 @@ pub(in crate::mestari) fn replay(events: &[Event], repo: &str) -> Record {
 
 impl Record {
     fn apply(&mut self, event: &Event) {
+        self.landings.apply(&self.repo, event);
         match event.kind.as_str() {
             EV_FOUND => {
                 let Ok(found) = Found::deserialize(&event.data) else {
@@ -278,6 +287,7 @@ impl Record {
                     found: base.clone(),
                     seen: base,
                     regressed: false,
+                    introduced: found.introduced.map(|c| self.landings.introduced(c.commit)),
                 };
                 self.note_axis(&found.of.axis);
                 self.problems.push(Entry {
@@ -528,20 +538,25 @@ pub(in crate::mestari) struct At<'a> {
 }
 
 /// The events that record what a run `decided`, in order, each new problem given the next id
-/// of the axis in `record`. A problem seen again after a change citing it landed is regressed.
+/// of the axis in `record` and the commit that brought its locus in, from `introduced`. A
+/// problem seen again after a change citing it landed is regressed.
 pub(in crate::mestari) fn written(
     record: &Record,
     at: &At,
     decided: &Decided,
+    introduced: &HashMap<String, String>,
 ) -> Vec<(&'static str, Value)> {
     let At { repo, axis, base } = at;
     let first = record.next_number(axis);
     let found = decided.new.iter().enumerate().map(|(i, l)| {
         let id = format!("{axis}-{}", first + i);
-        let data = json!({
+        let mut data = json!({
             "repo": repo, "axis": axis, "id": id, "class": l.class, "locus": l.locus,
             "summary": l.summary, "rule": l.rule, "base": base,
         });
+        if let Some(commit) = introduced.get(&l.locus) {
+            data["introduced"] = json!({ "commit": commit });
+        }
         (EV_FOUND, data)
     });
     let fixed: HashSet<&str> = record.fixed(axis).iter().map(|p| p.id.as_str()).collect();

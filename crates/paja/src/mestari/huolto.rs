@@ -5,7 +5,8 @@
 //! answer is held to and the answer's type. `run.rs` is one run (its checkout, its measure, what
 //! it records) and `steps.rs` its agent steps as named states; `compare.rs` is the compare
 //! step's prompt and schema; `record.rs` the record of the problems runs found and the proposals
-//! citing them, replayed from the log, and the rules an answer is held to; `problems.rs` the
+//! citing them, replayed from the log, and the rules an answer is held to; `origin.rs` the
+//! commit that brought each problem in and the run that landed it; `problems.rs` the
 //! record at the edge (`paja huolto status` and `paja huolto close`); `propose.rs` the propose
 //! step's prompt, schema and rules; `issues.rs` files the proposals as issues, citing their
 //! problems. When an axis is due is `survey.rs`'s, and what Paja measures for the look is
@@ -14,6 +15,7 @@
 pub(super) mod axes;
 pub(super) mod compare;
 pub(super) mod issues;
+pub(super) mod origin;
 pub(super) mod problems;
 pub(super) mod propose;
 pub(super) mod record;

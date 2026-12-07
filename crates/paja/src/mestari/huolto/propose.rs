@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::axes::Axis;
+use super::origin::Landing;
 use super::record::Problem;
 use crate::mestari::triage::as_data;
 
@@ -112,10 +113,53 @@ fn shown(problem: &Problem) -> String {
     )
 }
 
+/// Per kind of problem among `proposable`, in the order first met: how many came in through
+/// Paja's own runs, and which runs, each once, with the review rounds it passed.
+fn came_in(proposable: &[&Problem]) -> Vec<String> {
+    let mut classes: Vec<&str> = Vec::new();
+    for p in proposable {
+        if !classes.contains(&p.listed.class.as_str()) {
+            classes.push(&p.listed.class);
+        }
+    }
+    let shown_class = |class: &str| {
+        let of: Vec<&&Problem> = proposable
+            .iter()
+            .filter(|p| p.listed.class == class)
+            .collect();
+        let (mut count, mut runs) = (0, Vec::<&Landing>::new());
+        for landed in of
+            .iter()
+            .filter_map(|p| p.introduced.as_ref()?.run.as_ref())
+        {
+            count += 1;
+            if !runs.iter().any(|r| r.number == landed.number) {
+                runs.push(landed);
+            }
+        }
+        let runs: Vec<String> = runs
+            .iter()
+            .map(|r| format!("#{} ({} review round(s))", r.number, r.rounds))
+            .collect();
+        let which = if runs.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", runs.join(", "))
+        };
+        format!(
+            "- {}: {count} of {} came in through Paja's runs{which}",
+            as_data(class, true),
+            of.len()
+        )
+    };
+    classes.into_iter().map(shown_class).collect()
+}
+
 /// What the propose step is asked. It carries the marker the smoke tests' fake `claude` looks
 /// for.
 pub(in crate::mestari) fn prompt(proposing: &Proposing) -> String {
     let problems = listed(proposing.proposable.iter().map(|p| shown(p)).collect());
+    let came_in = listed(came_in(proposing.proposable));
     let open = listed(
         proposing
             .open_issues
@@ -134,6 +178,8 @@ pub(in crate::mestari) fn prompt(proposing: &Proposing) -> String {
          rule nobody checks, guidance that teaches the wrong thing, an example being copied. \
          You are read-only: read what you need, and don't change anything.\n\n\
          The open problems you may cite, by id; regressed ones first:\n{problems}\n\n\
+         Where each kind of them came in: how many were brought in by changes Paja built, \
+         reviewed and landed itself, and in which of its runs, by item:\n{came_in}\n\n\
          Already proposed as open Huolto issues, so never propose these again, however \
          worded:\n{open}\n\n\
          Each proposal has:\n\
@@ -150,7 +196,8 @@ pub(in crate::mestari) fn prompt(proposing: &Proposing) -> String {
          - `ask`: something only the person can decide, such as scope or intent, or an axis too \
          big to cover.\n\
          When the same kind of problem keeps coming back, propose `automate` rather than another \
-         `fix`.\n\
+         `fix`. When a kind keeps coming in through Paja's own runs, whose reviews passed it, \
+         prefer `prevent` (the builder's and reviewers' guidance) or `automate` over a `fix`.\n\
          - `problems`: the ids above it answers, at least one. Cite only ids listed above, each \
          in one proposal at most; Paja refuses a proposal citing any other.\n\
          - `title`: the spec's title, imperative, under 70 characters.\n\
