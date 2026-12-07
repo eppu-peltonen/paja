@@ -453,7 +453,8 @@ default branch in again: when that branch moved on while it waited, Vasara's che
 only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for another round
 (`conflict` or `checks_failed`) within the round limit, which a conflict raises by a round (up to three), and the
 next review reads the whole change. A pool admits an
-item to a worker only when the files it will touch don't overlap a running item's (`crates/paja/src/mestari/plan.rs`).
+item to a worker only when the files it will touch don't overlap a running item's (`crates/paja/src/mestari/plan.rs`); the choice of which
+items to admit and which to plan is made in `crates/paja/src/mestari/pool/admit.rs`.
 Before a worker starts it, the pool plans the item in a `paja pool plan <number>` of its own, so its ticks go on
 meanwhile, recorded as `pool.planning`. With a worker free, it runs at most as many plans at once as there are free workers.
 With every worker busy, it looks every 5 seconds and plans ahead, in queue order, until the first items a freed worker could
