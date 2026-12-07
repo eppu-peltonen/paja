@@ -165,6 +165,9 @@ pub(super) fn read_renamed(events: &mut [Event]) {
 /// called now: `repo` itself unless it was renamed. A run that started before a rename still
 /// finds its item by the name it started with.
 pub fn current(events: &[Event], repo: &str) -> String {
+    if !events.iter().any(|e| e.kind == EV_RENAMED) {
+        return repo.to_string();
+    }
     let repos = Repos::of(events);
     repos
         .means

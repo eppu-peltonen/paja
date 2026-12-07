@@ -95,6 +95,40 @@ fn a_run_that_started_before_the_rename_still_sets_its_items_status() {
     assert_eq!(listed, [REPO]);
 }
 
+#[test]
+fn a_runs_events_read_by_the_old_name_until_a_new_repository_takes_it() {
+    let (_dir, home, _top) = home_and_checkout();
+    imported(&home, "acme/old", 4);
+    append(
+        &home,
+        "run.round",
+        json!({ "repo": "acme/old", "number": 4, "round": 1 }),
+    );
+    append(&home, EV_RENAMED, json!({ "from": "acme/old", "to": REPO }));
+    let late = json!({ "repo": "acme/old", "number": 4, "status": "escalated", "note": "?" });
+    append(&home, crate::jono::EV_STATUS, late);
+    let events = home.events().read_all().unwrap();
+    let seqs = |repo: &str| -> Vec<u64> {
+        crate::jono::item_events(&events, repo, 4)
+            .map(|e| e.seq)
+            .collect()
+    };
+    assert_eq!(seqs("acme/old"), [1, 2, 4]);
+    assert_eq!(seqs(REPO), seqs("acme/old"));
+    let status = crate::jono::status_seq(&events, "acme/old", 4);
+    assert_eq!(status, Some(4));
+    assert_eq!(crate::jono::status_seq(&events, REPO, 4), status);
+
+    // A new repository synced under the old name: the name is its own from then on.
+    imported(&home, "acme/old", 4);
+    let events = home.events().read_all().unwrap();
+    let old: Vec<u64> = crate::jono::item_events(&events, "acme/old", 4)
+        .map(|e| e.seq)
+        .collect();
+    assert_eq!(old, [5]);
+    assert_eq!(crate::jono::status_seq(&events, "acme/old", 4), None);
+}
+
 /// The case this came from: a repository renamed on GitHub, synced under its new name in the
 /// same folder before Paja knew, and the rename found by a later sync.
 #[test]
