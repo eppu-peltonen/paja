@@ -40,7 +40,7 @@ findings, and triage run on sonnet. Init, which runs once per repository and who
 default branch's files, runs on haiku in Paja's own file and on the account's default model where `paja init` wrote
 the file. Builds and claims hold at 90% of the session window and 95% of a weekly
 one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models` on your default
-branch. It moves build to sonnet, fix, the re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn
+branch. It moves build to sonnet, fix, the re-reviews, triage and plan to haiku, reviews on sonnet, lowers the turn
 caps and starts no build once 80% of the session window or 90% of a weekly window is used. Expect cheaper items that
 sometimes need more rounds; if it does, raise the caps.
 

@@ -70,7 +70,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   change, both reviewers agree. A re-review reads the fix and checks the earlier findings are settled (high risk: the
   whole change). Mestari files no follow-up issue.
 - **Reviews hand the fixer a plan.** The reviewer, which read the whole change, decides how each finding is fixed, so
-  the cheaper fix step carries it out rather than choosing. Each finding is one step of a fix plan: `finding` (a title
+  the fix step carries it out rather than choosing. Each finding is one step of a fix plan: `finding` (a title
   line and the problem), `where` (the path, with a line or function), `fix` (the exact change; where the reviewer sees
   more than one, it picks one and says why) and `check` (a test to add or run, or behaviour to observe). The schema
   requires `where`, `fix` and `check`, except `fix` on an `outside` finding, and a `changes` verdict names at least

@@ -482,6 +482,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_models_paja_init_writes_are_pajas_default_lineup() {
+        let models = crate::mestari::Models::parse(MODELS).unwrap();
+        let lineup: Vec<(&str, &str)> = models
+            .roles
+            .iter()
+            .map(|(role, chosen)| {
+                assert_eq!(chosen.effort, None, "{role} runs at default effort");
+                (role.as_str(), chosen.model.as_str())
+            })
+            .collect();
+        assert_eq!(
+            lineup,
+            [
+                ("arbiter", "opus"),
+                ("build", "opus"),
+                ("fix", "opus"),
+                ("plan", "opus"),
+                ("re-review", "sonnet"),
+                ("review", "opus"),
+                ("review-2", "opus"),
+                ("spec", "opus"),
+                ("survey", "opus"),
+                ("triage", "sonnet"),
+            ]
+        );
+        assert!(models.skipped.is_empty(), "{:?}", models.skipped);
+    }
+
+    #[test]
     fn a_working_directory_yaml_would_misread_is_quoted() {
         let step = detect::Step {
             uses: String::new(),
