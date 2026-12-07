@@ -904,7 +904,7 @@ test("the header says stopping while a stop Desk sent is pending, and stopped on
   assert.deepEqual(v.status("stopping"), { key: "stopping", word: "stopping", icon: "◧", tone: "warning" });
 });
 
-test("a pending stop says what it does, in a notification and in the repository's run line", () => {
+test("a pending stop says what it does, in a notification", () => {
   assert.equal(v.stopLine(null), "");
   assert.match(v.stopLine("after_step"), /^Stopping after this step: each worker finishes the step it is in.*Stop now cuts the step short\.$/);
   assert.match(v.stopLine("now"), /^Stopping now/);

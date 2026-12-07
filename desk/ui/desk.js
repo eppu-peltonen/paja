@@ -1849,8 +1849,9 @@ function repoRow(repo) {
     box.querySelector("button").addEventListener("click", () => repoNotes.delete(repo.repo));
     children.push(box);
   }
+  // Keyed by the outcome too, so a failed check opens it even after a passing one was closed.
   if (note.check) {
-    children.push(fold(`repo-check ${repo.repo}`, "Check details", [el("pre", { className: "output" }, checkText(note.check))], !note.check.ok));
+    children.push(fold(`repo-check ${repo.repo} ${note.check.ok ? "ok" : "failed"}`, "Check details", [el("pre", { className: "output" }, checkText(note.check))], !note.check.ok));
   }
   if (runs.output) {
     children.push(fold(`repo-log ${repo.repo}`, "Show log", [el("pre", { className: "output", "data-keep": `repo-log ${repo.repo}` }, runs.output)]));
