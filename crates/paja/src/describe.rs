@@ -1,12 +1,13 @@
-//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`
-//! and `paja survey` print without `--json`, and an idle `paja run --every` pass's triage or
-//! survey.
+//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`,
+//! `paja survey`, `paja run` and `paja run --check` print without `--json`, and an idle `paja
+//! run --every` pass's triage or survey.
 
 use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    AxisRun, FiledFinding, Filing, Huolto, IdleWork, Ran, Survey, TriageReport, Verdict,
+    format_utc, ready, AxisRun, FiledFinding, Filing, Huolto, IdleWork, Ran, RunReport, Survey,
+    TriageReport, Verdict,
 };
 use crate::settings::Report;
 
@@ -240,6 +241,68 @@ pub fn huolto(due: &Huolto) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// `paja run --check`: each check with its fix, then whether a run can start.
+pub fn check(report: &ready::Report) -> String {
+    let mut out = Vec::new();
+    for check in &report.checks {
+        out.push(format!(
+            "{:<8}{:<8}{}: {}",
+            check.status.as_str(),
+            check.part.as_str(),
+            check.name,
+            check.detail
+        ));
+        if let Some(fix) = &check.fix {
+            out.push(format!("                fix: {fix}"));
+        }
+    }
+    out.push(if report.ok {
+        "ready: no check failed".to_string()
+    } else {
+        "not ready: fix the failed checks above, then run `paja run --check` again".to_string()
+    });
+    out.push(format!("more on errors and fixes: {}", report.help));
+    out.join("\n")
+}
+
+/// `paja run`: how the pass ended.
+pub fn run(report: &RunReport) -> String {
+    match report {
+        RunReport::Idle => "nothing queued".to_string(),
+        RunReport::Landed { number, pr, rounds } => {
+            format!("#{number} landed in {rounds} round(s): {pr}")
+        }
+        RunReport::Escalated {
+            number, question, ..
+        } => format!(
+            "#{number} escalated:\n{question}\n  answer: paja work answer {number} \"<your answer>\""
+        ),
+        RunReport::Arbitrated { number, answer, .. } => format!(
+            "#{number} answered by the arbiter and queued again: {answer}\n  override: paja work \
+             answer {number} \"<your answer>\""
+        ),
+        RunReport::Waiting { number, why, .. } => {
+            format!("#{number} waits, and nobody was asked:\n{why}")
+        }
+        RunReport::Stopped { number, .. } => {
+            format!("stopped by Ctrl-C; #{number} resumes on the next `paja run`")
+        }
+        RunReport::UsageLimit {
+            number, resets_at, ..
+        } => match resets_at {
+            Some(ms) => format!(
+                "usage limit; #{number} resumes on the next `paja run` after {}",
+                format_utc(*ms)
+            ),
+            None => format!("usage limit; #{number} resumes on the next `paja run`"),
+        },
+        RunReport::Paused { resets_at, .. } => format!(
+            "a usage window hasn't reset; `paja run` can run again at {}",
+            format_utc(*resets_at)
+        ),
+    }
 }
 
 /// What an idle `paja run --every` pass did: its triage or its survey, as those commands say it.

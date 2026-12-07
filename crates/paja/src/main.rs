@@ -818,7 +818,7 @@ fn run(cli: &Cli) -> Result<()> {
                             return Err(err);
                         }
                     };
-                    emit(cli, run_json(&pass)?, || describe_run(&pass.report));
+                    emit(cli, run_json(&pass)?, || paja::describe::run(&pass.report));
                     break;
                 };
                 // A long-running loop reports an error and carries on; it must not stop the factory.
@@ -828,7 +828,7 @@ fn run(cli: &Cli) -> Result<()> {
                 let wait = match outcome {
                     Ok(pass) => {
                         failures.passed();
-                        emit(cli, run_json(&pass)?, || describe_run(&pass.report));
+                        emit(cli, run_json(&pass)?, || paja::describe::run(&pass.report));
                         let report = pass.report;
                         idle = matches!(report, mestari::RunReport::Idle);
                         reset = match &report {
@@ -1239,73 +1239,12 @@ fn run_json(pass: &mestari::Pass) -> Result<serde_json::Value> {
 fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
     let report = mestari::ready::check(home, repo)?;
     emit(cli, serde_json::to_value(&report)?, || {
-        describe_check(&report)
+        paja::describe::check(&report)
     });
     if !report.ok {
         std::process::exit(1);
     }
     Ok(())
-}
-
-fn describe_check(report: &mestari::ready::Report) -> String {
-    let mut out = Vec::new();
-    for check in &report.checks {
-        out.push(format!(
-            "{:<8}{:<8}{}: {}",
-            check.status.as_str(),
-            check.part.as_str(),
-            check.name,
-            check.detail
-        ));
-        if let Some(fix) = &check.fix {
-            out.push(format!("                fix: {fix}"));
-        }
-    }
-    out.push(if report.ok {
-        "ready: no check failed".to_string()
-    } else {
-        "not ready: fix the failed checks above, then run `paja run --check` again".to_string()
-    });
-    out.push(format!("more on errors and fixes: {}", report.help));
-    out.join("\n")
-}
-
-fn describe_run(report: &mestari::RunReport) -> String {
-    match report {
-        mestari::RunReport::Idle => "nothing queued".to_string(),
-        mestari::RunReport::Landed { number, pr, rounds } => {
-            format!("#{number} landed in {rounds} round(s): {pr}")
-        }
-        mestari::RunReport::Escalated {
-            number, question, ..
-        } => format!(
-            "#{number} escalated:\n{question}\n  answer: paja work answer {number} \"<your answer>\""
-        ),
-        mestari::RunReport::Arbitrated { number, answer, .. } => format!(
-            "#{number} answered by the arbiter and queued again: {answer}\n  override: paja work \
-             answer {number} \"<your answer>\""
-        ),
-        mestari::RunReport::Waiting { number, why, .. } => format!(
-            "#{number} waits, and nobody was asked:
-{why}"
-        ),
-        mestari::RunReport::Stopped { number, .. } => {
-            format!("stopped by Ctrl-C; #{number} resumes on the next `paja run`")
-        }
-        mestari::RunReport::UsageLimit {
-            number, resets_at, ..
-        } => match resets_at {
-            Some(ms) => format!(
-                "usage limit; #{number} resumes on the next `paja run` after {}",
-                mestari::format_utc(*ms)
-            ),
-            None => format!("usage limit; #{number} resumes on the next `paja run`"),
-        },
-        mestari::RunReport::Paused { resets_at, .. } => format!(
-            "a usage window hasn't reset; `paja run` can run again at {}",
-            mestari::format_utc(*resets_at)
-        ),
-    }
 }
 
 fn describe_recommendations(found: &paja::init::Recommendations) -> String {
