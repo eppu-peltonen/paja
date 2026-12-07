@@ -159,6 +159,7 @@ mod tests {
             found: "b1".into(),
             seen: "b1".into(),
             regressed: false,
+            introduced: None,
         }
     }
 
