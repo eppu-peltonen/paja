@@ -144,10 +144,14 @@ mod tests {
     fn a_run_that_cant_start_is_the_cores_error() {
         let dir = tempfile::tempdir().unwrap();
         let (home, checkout) = recorded(dir.path());
-        // The checkout has no `origin` to fetch the default branch from.
+        // The checkout has no `origin` to fetch the default branch from. Git's own words name
+        // the fetch's ref, which differs per call, so the core's context is what is compared.
         let ran = run_in(&home, "acme/app", "design", &checkout);
         let cli = paja::mestari::huolto(&home, &checkout, "design").unwrap_err();
-        assert_eq!(ran, json!({ "error": format!("{cli:#}") }));
+        let error = ran["error"].as_str().unwrap_or_else(|| panic!("{ran}"));
+        let context = |text: &str| text.split(": ").next().unwrap_or_default().to_string();
+        assert_eq!(context(error), context(&format!("{cli:#}")), "{error}");
+        assert!(error.starts_with("fetching origin/"), "{error}");
         let elsewhere = run_in(&home, "acme/other", "design", &checkout);
         let error = elsewhere["error"].as_str().unwrap();
         assert!(
