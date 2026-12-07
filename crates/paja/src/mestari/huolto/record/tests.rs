@@ -205,7 +205,7 @@ fn the_status_has_each_axiss_open_problems_and_measures_newest_last() {
     let found = first_run(&["a.rs:1"]);
     events.extend(pairs(&found));
     let record = replay(&log(events), "acme/app");
-    let status = record.status(None);
+    let status = record.status(None, &[]);
     let axes: Vec<&str> = status.axes.iter().map(|a| a.axis.as_str()).collect();
     assert_eq!(axes, ["desk", "design"]);
     let design = &status.axes[1];
@@ -217,9 +217,9 @@ fn the_status_has_each_axiss_open_problems_and_measures_newest_last() {
         json["measures"][0],
         json!({"base": "b1", "ts_ms": 3000, "measure": 0.0, "new": 1, "seen": 0, "gone": 0})
     );
-    let only = record.status(Some("docs"));
+    let only = record.status(Some("docs"), &[]);
     assert!(only.axes[0].open.is_empty() && only.axes[0].measures.is_empty());
-    assert!(replay(&found, "acme/lib").status(None).axes.is_empty());
+    assert!(replay(&found, "acme/lib").status(None, &[]).axes.is_empty());
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn only_the_last_measures_are_shown() {
             ("huolto.ran".to_string(), data)
         })
         .collect();
-    let status = replay(&log(events), "acme/app").status(Some("design"));
+    let status = replay(&log(events), "acme/app").status(Some("design"), &[]);
     let measures = &status.axes[0].measures;
     assert_eq!(measures.len(), MEASURES_SHOWN);
     assert_eq!(measures[0].base, "b5");
@@ -302,4 +302,58 @@ fn the_run_after_a_fix_landed_frees_its_problems_even_unchecked() {
     let proposable = record.proposable("design", &HashSet::new());
     let ids: Vec<&str> = proposable.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(ids, ["design-1"]);
+}
+
+#[test]
+fn the_status_lists_the_declared_axes_first_and_each_problems_pending_issue() {
+    let mut all = pairs(&first_run(&["a.rs:1", "b.rs:2"]));
+    all.push((
+        "huolto.ran".into(),
+        json!({"repo": "acme/app", "axis": "design", "base": "b1", "new": 2,
+               "proposals": [{"kind": "fix", "title": "t", "number": 40,
+                              "problems": ["design-2"], "issue": {"state": "filed"}}]}),
+    ));
+    let record = replay(&log(all.clone()), "acme/app");
+    let declared = ["desk".to_string()];
+    let status = record.status(None, &declared);
+    let axes: Vec<&str> = status.axes.iter().map(|a| a.axis.as_str()).collect();
+    assert_eq!(axes, ["desk", "design"], "declared first, then recorded");
+    assert!(status.axes[0].open.is_empty() && status.axes[0].measures.is_empty());
+    let design = &status.axes[1];
+    let issues: Vec<Option<u64>> = design.open.iter().map(|p| p.issue).collect();
+    assert_eq!(issues, [None, Some(40)]);
+    assert_eq!(
+        design.open[0].found_ms, 1000,
+        "when its huolto.found was written"
+    );
+    let json = serde_json::to_value(&design.open[1]).unwrap();
+    assert_eq!(
+        (
+            &json["id"],
+            &json["locus"],
+            &json["issue"],
+            &json["found_ms"]
+        ),
+        (
+            &json!("design-2"),
+            &json!("b.rs:2"),
+            &json!(40),
+            &json!(2000)
+        )
+    );
+    let declared = ["design".to_string(), "desk".to_string()];
+    let status = record.status(None, &declared);
+    let axes: Vec<&str> = status.axes.iter().map(|a| a.axis.as_str()).collect();
+    assert_eq!(
+        axes,
+        ["design", "desk"],
+        "each axis once, in the file's order"
+    );
+    // Once the proposal's item lands, no pending proposal cites the problem.
+    all.push((
+        crate::run::EV_LANDED.into(),
+        json!({"repo": "acme/app", "number": 40}),
+    ));
+    let landed = replay(&log(all), "acme/app").status(Some("design"), &[]);
+    assert!(landed.axes[0].open.iter().all(|p| p.issue.is_none()));
 }

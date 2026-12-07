@@ -16,6 +16,7 @@ use paja::jono;
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager};
 
+pub mod huolto;
 pub mod new_project;
 pub mod runs;
 use runs::Launcher;
@@ -193,7 +194,7 @@ const CHECKOUTS_ASKED: usize = 3;
 
 /// Where to run the core's commands for `repo`: the newest checkout Paja worked in for it that
 /// is still a checkout of `repo`, else the directory Desk started in when that is one.
-fn checkout_of(home: &Home, repo: &str, cwd: &Path) -> anyhow::Result<PathBuf> {
+pub(crate) fn checkout_of(home: &Home, repo: &str, cwd: &Path) -> anyhow::Result<PathBuf> {
     checkout_within(home, repo, cwd, CHECKOUTS_ASKED)
 }
 
@@ -426,6 +427,25 @@ async fn kaava(repo: String) -> Value {
             .unwrap_or_else(error)
     })
     .await
+}
+
+/// Huolto's record of `repo`, as `paja --json huolto status` prints it: [`huolto::status_in`].
+#[tauri::command]
+async fn huolto_status(repo: String) -> Value {
+    off_main(move |home| huolto::status_in(home, &repo, &checkout())).await
+}
+
+/// Run `repo`'s Huolto axis `axis` now, as `paja --json huolto --axis` does: [`huolto::run_in`].
+#[tauri::command]
+async fn huolto_run(repo: String, axis: String) -> Value {
+    off_main(move |home| huolto::run_in(home, &repo, &axis, &checkout())).await
+}
+
+/// Close `repo`'s open Huolto problem `id` with why, as `paja --json huolto close` does:
+/// [`huolto::close_in`].
+#[tauri::command]
+async fn huolto_close(repo: String, id: String, note: String) -> Value {
+    off_main(move |home| huolto::close_in(home, &repo, &id, &note, &checkout())).await
 }
 
 /// Start `paja run` for `repo`: one item, or `every` to keep going. Refused while a check of
@@ -869,6 +889,9 @@ pub fn run() {
             new_project_spec,
             repo_check,
             kaava,
+            huolto_status,
+            huolto_run,
+            huolto_close,
             run_start,
             run_stop,
             pool_status,

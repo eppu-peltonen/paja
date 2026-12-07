@@ -1100,6 +1100,125 @@ function dragBoxes(total, sizes, handle, delta, min = BOX_MIN) {
   return next;
 }
 
+// ---- Huolto (docs/design/desk.md, Where things go) ---------------------------------------------
+
+// How many heights a trend's bars come in (`trend-1` to `trend-5` in desk.css); a measure of
+// zero is `trend-0`, a run with no measure `trend-none`.
+const TREND_LEVELS = 5;
+
+// The trend of an axis's last measures, oldest first (`paja huolto status`'s `measures`): one
+// bar per run, each `{ level, title }` with `level` 0 to TREND_LEVELS in proportion to the
+// largest (null for a run with no measure), and `label`, its text alternative.
+function trend(measures) {
+  const runs = measures ?? [];
+  const values = runs.map((m) => (typeof m.measure === "number" ? m.measure : null));
+  const top = Math.max(0, ...values.filter((n) => n !== null));
+  const shown = (n) => (n === null ? "none" : String(Number(n.toFixed(2))));
+  const bars = runs.map((m, i) => {
+    const n = values[i];
+    const level = n === null ? null : n <= 0 || top <= 0 ? 0 : Math.max(1, Math.ceil((n / top) * TREND_LEVELS));
+    return { level, title: `${shown(n)} at ${(m.base ?? "").slice(0, 7)}` };
+  });
+  const label = runs.length
+    ? `Measure over the last ${runs.length === 1 ? "run" : `${runs.length} runs`}, oldest first: ${values.map(shown).join(", ")}`
+    : "No run yet";
+  return { bars, label };
+}
+
+// An axis's open problems as its counts: `{ open, regressed, proposed }`, `proposed` those a
+// `Huolto:` issue the person hasn't answered cites.
+function huoltoCounts(open) {
+  const all = open ?? [];
+  return { open: all.length, regressed: all.filter((p) => p.regressed).length, proposed: all.filter((p) => p.issue != null).length };
+}
+
+// `3h 12m ago`, or `never` before `ms`.
+function ago(ms, now) {
+  return ms ? `${duration(now - ms)} ago` : "never";
+}
+
+// Each axis of `paja huolto status` as the page's tile: `{ axis, ran, measure, trend, counts,
+// line }`, `ran` when its last run was, `measure` its latest (`-` without one) and `line` its
+// counts in words.
+function huoltoAxes(status, now) {
+  return (status?.axes ?? []).map((a) => {
+    const measures = a.measures ?? [];
+    const last = measures[measures.length - 1];
+    const counts = huoltoCounts(a.open);
+    const parts = [`${counts.open} open`];
+    if (counts.regressed) parts.push(`${counts.regressed} regressed`);
+    if (counts.proposed) parts.push(`${counts.proposed} proposed`);
+    return {
+      axis: a.axis,
+      ran: last ? `ran ${ago(last.ts_ms, now)}` : "not run yet",
+      measure: typeof last?.measure === "number" ? String(Number(last.measure.toFixed(2))) : "-",
+      trend: trend(measures),
+      counts,
+      line: parts.join(" · "),
+    };
+  });
+}
+
+// The axis the page shows: `picked` while the record still has it, else the first.
+function pickedAxis(status, picked) {
+  const axes = (status?.axes ?? []).map((a) => a.axis);
+  return axes.includes(picked) ? picked : axes[0] ?? null;
+}
+
+// The open problems of `axis` as the table's rows, regressed ones first, else in the order
+// found: `{ id, locus, kind, summary, rule, since, sinceTitle, introduced, issue, regressed }`,
+// `introduced` the default branch's commit the run that found it read (empty when unknown).
+function problemRows(status, axis, now) {
+  const record = (status?.axes ?? []).find((a) => a.axis === axis);
+  const open = [...(record?.open ?? [])];
+  open.sort((a, b) => Number(!!b.regressed) - Number(!!a.regressed));
+  return open.map((p) => ({
+    id: p.id,
+    locus: p.locus,
+    kind: p.class,
+    summary: p.summary,
+    rule: p.rule,
+    since: ago(p.found_ms, now),
+    sinceTitle: p.found_ms ? new Date(p.found_ms).toISOString() : "",
+    introduced: (p.found ?? "").slice(0, 7),
+    issue: p.issue ?? null,
+    regressed: !!p.regressed,
+  }));
+}
+
+// What the problems table says when `axis` has no open problem: that it hasn't run yet, or that
+// its runs left none open.
+function problemsEmpty(status, axis) {
+  if (!axis) return "Each axis's open problems appear here once it has run.";
+  const record = (status?.axes ?? []).find((a) => a.axis === axis);
+  return record?.measures?.length ? `No open problem along ${axis}.` : `${axis} hasn't run yet: Run now checks it.`;
+}
+
+// What a run of an axis finished with, as its toast's text, from `paja huolto --axis`'s JSON.
+function huoltoRanNotice(axis, survey) {
+  if (survey?.too_big) return `The ${axis} axis was too big to cover: ${survey.too_big}`;
+  const tally = `${survey?.new ?? 0} new, ${survey?.seen ?? 0} seen again, ${survey?.gone ?? 0} gone`;
+  const filed = (survey?.proposals ?? []).filter((p) => p.issue?.state === "filed").length;
+  const proposals = filed ? `; ${filed === 1 ? "1 proposal" : `${filed} proposals`} filed` : "";
+  return `Huolto checked ${axis}: ${tally}${proposals}.`;
+}
+
+// Closing a problem asks once, with why: `{ title, problem, text, verb }`, `problem` the row's
+// place and summary.
+function closeAsk(row) {
+  return {
+    title: `Close ${row.id}?`,
+    problem: `${row.locus}: ${row.summary}`,
+    text: "Closing it records that it isn't worth fixing, with your note. A later Huolto run that finds it again opens it again.",
+    verb: "Close problem",
+  };
+}
+
+// What the note of a close takes: some words on why.
+function closeNoteError(note) {
+  return (note ?? "").trim() ? "" : "Say why you close it.";
+}
+
 const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
   status, stageTitle, stageBar, labelTags,
@@ -1108,6 +1227,7 @@ const exported = {
   projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, settingUpNotice, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
+  TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;

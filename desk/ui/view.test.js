@@ -969,3 +969,92 @@ test("a run that sets the repository up first says so", () => {
   assert.equal(v.settingUpNotice("acme/app", { started: true, setting_up: false }), null);
   assert.equal(v.settingUpNotice("acme/app", { error: "no" }), null);
 });
+
+// `paja --json huolto status` of a repository whose design axis ran three times and whose desk
+// axis is declared but never ran.
+const HOUR = 60 * 60 * 1000;
+const NOW = 100 * HOUR;
+const huoltoStatus = {
+  repo: "acme/app",
+  axes: [
+    {
+      axis: "design",
+      open: [
+        { id: "design-1", class: "long-function", locus: "a.rs:1", summary: "too long", rule: "6", found: "b1aaaaaaaa", seen: "b3", regressed: false, found_ms: NOW - 3 * HOUR, issue: null },
+        { id: "design-2", class: "io-in-domain", locus: "b.rs:2", summary: "reads a file", rule: "3", found: "", seen: "b3", regressed: true, found_ms: NOW - 2 * HOUR, issue: 40 },
+        { id: "design-3", class: "long-function", locus: "c.rs:3", summary: "too long", rule: "6", found: "b2", seen: "b3", regressed: false, found_ms: NOW - HOUR, issue: 41 },
+      ],
+      measures: [
+        { base: "b1aaaaaaaa", ts_ms: NOW - 3 * HOUR, measure: 8, new: 8, seen: 0, gone: 0 },
+        { base: "b2", ts_ms: NOW - 2 * HOUR, measure: null, new: 0, seen: 0, gone: 0 },
+        { base: "b3", ts_ms: NOW - HOUR, measure: 3, new: 1, seen: 2, gone: 6 },
+      ],
+    },
+    { axis: "desk", open: [], measures: [] },
+  ],
+};
+
+test("each Huolto axis is a tile with when it ran, its latest measure, its trend and its counts", () => {
+  const [design, desk] = v.huoltoAxes(huoltoStatus, NOW);
+  assert.equal(design.axis, "design");
+  assert.equal(design.ran, "ran 1h 0m ago");
+  assert.equal(design.measure, "3");
+  assert.deepEqual(design.counts, { open: 3, regressed: 1, proposed: 2 });
+  assert.equal(design.line, "3 open · 1 regressed · 2 proposed");
+  assert.deepEqual(design.trend.bars.map((b) => b.level), [5, null, 2]);
+  assert.equal(design.trend.bars[0].title, "8 at b1aaaaa");
+  assert.equal(design.trend.label, "Measure over the last 3 runs, oldest first: 8, none, 3");
+  assert.deepEqual(desk, {
+    axis: "desk", ran: "not run yet", measure: "-", trend: { bars: [], label: "No run yet" },
+    counts: { open: 0, regressed: 0, proposed: 0 }, line: "0 open",
+  });
+  assert.deepEqual(v.huoltoAxes({ error: "no" }, NOW), []);
+});
+
+test("a trend's bars grow with the measure, a zero is the lowest and a missing one shows none", () => {
+  const bars = v.trend([{ measure: 0 }, { measure: 1 }, { measure: 10 }, { measure: 0.5 }]).bars.map((b) => b.level);
+  assert.deepEqual(bars, [0, 1, v.TREND_LEVELS, 1]);
+  assert.deepEqual(v.trend([{ measure: 0 }, { measure: 0 }]).bars.map((b) => b.level), [0, 0]);
+  assert.equal(v.trend([{ measure: 2.125, base: "abc" }]).label, "Measure over the last run, oldest first: 2.13");
+  assert.deepEqual(v.trend(undefined), { bars: [], label: "No run yet" });
+});
+
+test("the picked axis stays picked while the record has it", () => {
+  assert.equal(v.pickedAxis(huoltoStatus, "desk"), "desk");
+  assert.equal(v.pickedAxis(huoltoStatus, "docs"), "design");
+  assert.equal(v.pickedAxis(huoltoStatus, null), "design");
+  assert.equal(v.pickedAxis({ axes: [] }, "design"), null);
+  assert.equal(v.pickedAxis(null, "design"), null);
+});
+
+test("an axis's open problems are rows, regressed first, with since, introduced by and their issue", () => {
+  const rows = v.problemRows(huoltoStatus, "design", NOW);
+  assert.deepEqual(rows.map((r) => r.id), ["design-2", "design-1", "design-3"]);
+  assert.deepEqual(rows[0], {
+    id: "design-2", locus: "b.rs:2", kind: "io-in-domain", summary: "reads a file", rule: "3",
+    since: "2h 0m ago", sinceTitle: new Date(NOW - 2 * HOUR).toISOString(), introduced: "", issue: 40, regressed: true,
+  });
+  assert.equal(rows[1].introduced, "b1aaaaa");
+  assert.equal(rows[1].issue, null);
+  assert.deepEqual(v.problemRows(huoltoStatus, "desk", NOW), []);
+  assert.deepEqual(v.problemRows(huoltoStatus, "docs", NOW), []);
+  assert.equal(v.problemsEmpty(huoltoStatus, "desk"), "desk hasn't run yet: Run now checks it.");
+  const cleared = { axes: [{ axis: "design", open: [], measures: huoltoStatus.axes[0].measures }] };
+  assert.equal(v.problemsEmpty(cleared, "design"), "No open problem along design.");
+  assert.equal(v.problemsEmpty(null, null), "Each axis's open problems appear here once it has run.");
+});
+
+test("a finished Huolto run says what it found, and closing asks once for why", () => {
+  const survey = { repo: "acme/app", base: "b4", new: 2, seen: 1, gone: 0, proposals: [{ issue: { state: "filed", url: "u" } }, { issue: { state: "failed" } }] };
+  assert.equal(v.huoltoRanNotice("design", survey), "Huolto checked design: 2 new, 1 seen again, 0 gone; 1 proposal filed.");
+  assert.equal(v.huoltoRanNotice("desk", { new: 0, seen: 0, gone: 3, proposals: [] }), "Huolto checked desk: 0 new, 0 seen again, 3 gone.");
+  assert.equal(v.huoltoRanNotice("design", { too_big: "4,000 files" }), "The design axis was too big to cover: 4,000 files");
+  const ask = v.closeAsk(v.problemRows(huoltoStatus, "design", NOW)[1]);
+  assert.equal(ask.title, "Close design-1?");
+  assert.equal(ask.problem, "a.rs:1: too long");
+  assert.equal(ask.verb, "Close problem");
+  assert.ok(ask.text.includes("opens it again"), ask.text);
+  assert.equal(v.closeNoteError("  "), "Say why you close it.");
+  assert.equal(v.closeNoteError(undefined), "Say why you close it.");
+  assert.equal(v.closeNoteError("kept on purpose"), "");
+});

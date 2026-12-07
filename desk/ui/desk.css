@@ -114,6 +114,7 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
 .label-tag-high-risk { box-shadow: inset 0 0 0 1px var(--cds-support-error); }
 .label-tag-blocked { box-shadow: inset 0 0 0 1px var(--cds-support-warning); }
 .label-tag-follow-up { box-shadow: inset 0 0 0 1px var(--cds-status-gray); }
+.label-tag-regressed { box-shadow: inset 0 0 0 1px var(--cds-support-error); }
 
 /* Empty state: what a column, table or panel with nothing in it would show, in one line. */
 .empty {
@@ -842,6 +843,29 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
   font-weight: var(--cds-heading-compact-01-font-weight);
 }
 .tile-select .tile-note { overflow-wrap: anywhere; }
+
+/* Huolto (docs/design/desk.md, Where things go): its axes as selectable tiles on the page, in a
+   row that wraps, then Run now, then the picked axis's open problems, which scroll with the page
+   under their held header. */
+.huolto-axis-tiles { display: flex; flex-wrap: wrap; gap: var(--cds-spacing-03); }
+.huolto-axis-tiles .tile-select { flex: 0 1 20rem; min-width: 14rem; background: var(--cds-layer-01); }
+.huolto-axis-tiles .tile-select:hover { background: var(--cds-layer-hover-01); }
+.huolto-axis-tiles .empty { margin: 0; }
+.huolto-counts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-spacing-03); }
+#huolto-problems { margin-top: var(--cds-spacing-06); }
+#huolto-problems .region-body { flex: none; overflow: visible; }
+
+/* Trend: an axis's measure over its last runs, one neutral bar each, oldest first, its height in
+   proportion to the largest; a zero is the lowest bar, a run with no measure a mark on the track. */
+.trend { display: inline-flex; align-items: flex-end; gap: var(--cds-spacing-01); height: var(--cds-spacing-06); }
+.trend-bar { width: var(--cds-spacing-02); background: var(--cds-border-strong-01); }
+.trend-0 { height: var(--cds-spacing-01); }
+.trend-1 { height: var(--cds-spacing-02); }
+.trend-2 { height: var(--cds-spacing-03); }
+.trend-3 { height: var(--cds-spacing-04); }
+.trend-4 { height: var(--cds-spacing-05); }
+.trend-5 { height: var(--cds-spacing-06); }
+.trend-bar.trend-none { height: var(--cds-spacing-01); background: var(--cds-layer-02); }
 
 /* Progress list: a long call's progress lines as they come, newest last, in mono; the newest in
    text-primary, the ones before it in text-secondary. */

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, Result};
 
+use super::axes;
 use super::record::{self, At, Closed, Decided, HuoltoStatus};
 use crate::home::Home;
 use crate::jono;
@@ -22,11 +23,21 @@ pub(super) fn write(home: &Home, at: &At, decided: &Decided) -> Result<()> {
 }
 
 /// `paja huolto status`: each axis's open problems and last measures in the repository checked
-/// out at `repo`, replayed from the log, or only `axis`'s.
+/// out at `repo`, replayed from the log, or only `axis`'s. Without `axis`, every axis its
+/// default branch declares is listed, each recorded one after them.
 pub fn huolto_status(home: &Home, repo: &Path, axis: Option<&str>) -> Result<HuoltoStatus> {
-    let name = jono::repo_name(home, &std::path::absolute(repo)?)?;
+    let repo = std::path::absolute(repo)?;
+    let name = jono::repo_name(home, &repo)?;
+    let declared: Vec<String> = match axis {
+        Some(_) => Vec::new(),
+        None => {
+            let ok = crate::ahjo::untampered(home, &repo)?;
+            let axes = axes::on_default_branch(&ok)?;
+            axes.into_iter().map(|a| a.slug).collect()
+        }
+    };
     let events = home.events().read_all()?;
-    Ok(record::replay(&events, &name).status(axis))
+    Ok(record::replay(&events, &name).status(axis, &declared))
 }
 
 /// `paja huolto close`: close the open problem `id` of the repository checked out at `repo` by

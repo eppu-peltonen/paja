@@ -1,6 +1,6 @@
 // Paja Desk's window, in the shell docs/design/desk.md lays out: a header (the repository, the
 // pool's state and the actions on the whole factory), a navigation of the pages (the board of
-// work items, the factory, runs and history, the events, then Repositories and Settings), the
+// work items, the factory, runs and history, the events, Huolto, then Repositories and Settings), the
 // open page under its notifications and title, a side panel (spend, workers, the activity feed)
 // and a card's detail, all read from the core's commands (`work_list`, `repos`, `pool_status`,
 // `pool_board`, `pool_events`, `work_run`) and the event log. It keeps nothing of its own beyond
@@ -87,8 +87,10 @@ const ui = { repo: null, all: false, view: "board", card: null, cardRepo: null }
 const ALL = "*";
 // The views that show one repository's pool.
 const POOL_VIEWS = ["factory", "runs", "events"];
+// The views of one repository: its pool's, and Huolto's record of its codebase.
+const ONE_REPO_VIEWS = [...POOL_VIEWS, "huolto"];
 // Every page, as the navigation lists them, with the title it starts with.
-const PAGE_TITLES = { board: "Board", factory: "Factory", runs: "Runs", events: "Events", repos: "Repositories", settings: "Settings" };
+const PAGE_TITLES = { board: "Board", factory: "Factory", runs: "Runs", events: "Events", huolto: "Huolto", repos: "Repositories", settings: "Settings" };
 // The pages that show the figure tiles under their title.
 const TILE_VIEWS = ["board", "factory"];
 let data = { repos: [], items: [], status: null, board: null, events: [] };
@@ -476,7 +478,7 @@ function render() {
 // not on every refresh, so a refresh never undoes what the person is typing in it.
 function renderViews() {
   // With every repository picked, the views of one repository's pool wait for a repository.
-  if (ui.all && POOL_VIEWS.includes(ui.view)) ui.view = "board";
+  if (ui.all && ONE_REPO_VIEWS.includes(ui.view)) ui.view = "board";
   for (const entry of document.querySelectorAll(".nav-item[data-view]")) {
     const open = entry.dataset.view === ui.view;
     entry.classList.toggle("active", open);
@@ -484,8 +486,8 @@ function renderViews() {
     else entry.removeAttribute("aria-current");
     // The entry's own hint (its name and key) is kept while it says why it is disabled.
     if (entry.dataset.hint === undefined) entry.dataset.hint = entry.title;
-    entry.disabled = ui.all && POOL_VIEWS.includes(entry.dataset.view);
-    entry.title = entry.disabled ? "Pick one repository to see its pool" : entry.dataset.hint;
+    entry.disabled = ui.all && ONE_REPO_VIEWS.includes(entry.dataset.view);
+    entry.title = entry.disabled ? (POOL_VIEWS.includes(entry.dataset.view) ? "Pick one repository to see its pool" : "Pick one repository to see its record") : entry.dataset.hint;
   }
   for (const view of Object.keys(PAGE_TITLES)) byId(`view-${view}`).hidden = view !== ui.view;
   byId("page-title").textContent = PAGE_TITLES[ui.view];
@@ -498,11 +500,12 @@ function renderViews() {
     renderNext();
   } else if (ui.view === "runs") renderRuns();
   else if (ui.view === "events") renderActivity();
+  else if (ui.view === "huolto") renderHuolto();
   else if (ui.view === "repos") renderRepoList();
 }
 
 function showView(view) {
-  if (ui.all && POOL_VIEWS.includes(view)) return;
+  if (ui.all && ONE_REPO_VIEWS.includes(view)) return;
   const opening = view !== ui.view;
   if (opening) forgetSelection();
   ui.view = view;

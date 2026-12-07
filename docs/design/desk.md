@@ -48,7 +48,7 @@ and a reader learns what the colour means from its name.
 | `text-inverse` | Text on a light fill (`support-warning` behind a badge). |
 | `text-disabled` | Text of a control that can't be used. |
 | `border-subtle-00`, `border-subtle-01` | Dividers between rows (`00`), the edges of fields and the rule under a board column's heading (`01`). |
-| `border-strong-01` | An edge that has to read clearly, such as a field that must be noticed. |
+| `border-strong-01` | An edge that has to read clearly, such as a field that must be noticed; the bars of a trend. |
 | `border-interactive` | The edge of the open navigation entry, and anything under the pointer that can be clicked or dragged. |
 | `border-disabled` | The edge of a control that can't be used. |
 | `link-primary`, `link-primary-hover` | A link, and the text of a ghost button. |
@@ -153,10 +153,10 @@ serves, and nowhere else.
 
   Figures, notices and errors never go in the header.
 - **Navigation** (`#nav`), Carbon's side navigation on the left, under the header: one entry per page, each an icon and
-  a label. The top group is the views of the work: Board, Factory, Runs, Events. The bottom group is configuration:
-  Repositories, Settings. The open entry is marked as the side navigation marks it and carries
-  `aria-current="page"`. An entry for a view of one repository's pool is disabled, saying why in its tooltip, while all
-  repositories are shown. Under Carbon's large breakpoint (1056px) the navigation folds to its icons, the label then
+  a label. The top group is the views of the work: Board, Factory, Runs, Events, Huolto. The bottom group is
+  configuration: Repositories, Settings. The open entry is marked as the side navigation marks it and carries
+  `aria-current="page"`. An entry for a view of one repository (its pool's views, and Huolto) is disabled, saying why
+  in its tooltip, while all repositories are shown. Under Carbon's large breakpoint (1056px) the navigation folds to its icons, the label then
   only in the entry's tooltip and its accessible name. The keys stay: `b`, `f`, `e` and `s` open Board, Factory, Events
   and Settings, `n` New work and `y` the first item that needs the person.
 - **Page** (`#page`), the rest of the width: what the open entry shows, top to bottom:
@@ -184,6 +184,19 @@ serves, and nowhere else.
      output. A raw log is never shown open in the list. Then Add a repository (the checkout folder's
      field, the optional GitHub repository's field, which connects a local project to the repository the person created
      before it is added, then New project, which opens the New project modal, and Add).
+     Huolto is one page that scrolls, the picked repository's record of its codebase (`paja huolto status`), read
+     when the page opens, after Run now or a Close, and every 30 seconds while it is open. Top to bottom: a line on
+     what Huolto is; Axes, each axis of `.paja/huolto` on the default branch (then any other the log has a record of)
+     as a selectable tile in a row that wraps (`view.js`'s `huoltoAxes`): its slug in mono as the title, when it last
+     ran and its latest measure, its trend, and its counts (open, regressed as the regressed tag, proposed: cited by a
+     `Huolto:` issue the person hasn't answered); the first is picked until the person picks another
+     (`pickedAxis`); Run now's error, an inline error notification; Run now, the page's one primary, which runs the
+     picked axis (`paja huolto --axis`) and says `Running <axis>…` until it ends; then the region Open problems along
+     the picked axis, with their count: a data table of them (`problemRows`), regressed first: the locus in mono, the
+     kind (after the regressed tag on a regressed one), the summary with its id and rule under it, since when (how long
+     ago it was found, the time in its tooltip), the default branch's commit the run that found it read (`Found at`,
+     mono, `-` when unknown), the `Huolto:` issue citing it as a link, and at the row's end Close, a ghost button that
+     opens the close modal. With none open, its empty line says whether the axis hasn't run yet (`problemsEmpty`).
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
@@ -197,7 +210,7 @@ has text selected, or a card's detail whose field has the focus, is left alone u
 what they type is never taken away; opening another page or picking another repository lets go of the selection.
 
 Modals open over everything, centred, and only for a task that comes back to the page: a card's detail, New work,
-New project, a danger confirmation, closing Desk (see Modal). Toasts, what finished, stack in the top right under the header, over
+New project, a danger confirmation, closing Desk, closing a Huolto problem (see Modal). Toasts, what finished, stack in the top right under the header, over
 the page and over an open modal (see Notifications).
 
 ## Components
@@ -230,7 +243,15 @@ Each component is built from the tokens as written here. Its colours are the rol
   `layer-02` surface in a modal, `spacing-04` by `spacing-05` inside, with a 1px transparent edge; `layer-hover-02`
   under the pointer; the picked one (`selected`) has a `border-interactive` edge. The tiles stack `spacing-03` apart
   under the group's `legend` (`field-label`); the arrow keys move between them, as between radio buttons. New
-  project's stacks are these.
+  project's stacks are these. On a page they are `layer-01` (`layer-hover-01` under the pointer) and sit in a row that
+  wraps, `spacing-03` apart, each 14rem to 20rem wide: Huolto's axes.
+- **Trend** (`trend`). Carbon's sparkline, as bars: a measure over its last runs, oldest first, one bar
+  (`trend-bar`) per run, `spacing-02` wide and `spacing-01` apart, `spacing-06` high at most, in the neutral
+  `border-strong-01`. A bar's height is one of five steps (`trend-1` to `trend-5`, `spacing-02` to `spacing-06`) in
+  proportion to the largest measure shown; a zero is `trend-0` (`spacing-01`); a run with no measure is a
+  `spacing-01` mark in `layer-02` (`trend-none`). `view.js`'s `trend` picks the steps. It is data, not a state, so it
+  has no support colour. Its text alternative (`role="img"`, `aria-label`, and its tooltip) lists the measures in
+  order; each bar's tooltip names its measure and commit.
 - **Progress list** (`progress-list`). The progress lines a long call sends as it goes (New project's creation), in
   an `ol` that is a polite live region: mono `code-01`, one line each with a `border-subtle-00` divider and
   `spacing-02` above and below, newest last; the newest in `text-primary`, the ones before it in `text-secondary`. It
@@ -343,13 +364,14 @@ the colour is never alone. `view.js`'s `labelTags` lists the ones that apply, in
 | High risk (`label-tag-high-risk`) | high risk | `support-error` | The card says the item is high risk (`high_risk`). |
 | Follow-up (`label-tag-follow-up`) | follow-up | `status-gray` | The item has the follow-up label (its priority is `follow-up`). |
 | Blocked (`label-tag-blocked`) | blocked | `support-warning` | Something holds the item back (the card's `blocked`, which the facts line names). |
+| Regressed (`label-tag-regressed`) | regressed, or `<n> regressed` on an axis's tile | `support-error` | A Huolto problem still there after a change that should have fixed it landed (its `regressed`). |
 
 The item tag (`tag`) keeps the item's own colour beside them: it is how the person follows one item across panels.
 
 ## Data table
 
 A list whose rows have the same fields is Carbon's data table (`data-table`) at its compact size: the factory's
-workers, Runs' "Left a worker" and "Landed", and Events.
+workers, Runs' "Left a worker" and "Landed", Events, and Huolto's open problems.
 
 - **Headers** (`th scope="col"`): sentence case, `heading-compact-01`, `text-primary`, on `layer-02`, held in view
   while the table scrolls. A column with no visible header (a row's buttons) has one a screen reader reads. The table
@@ -384,13 +406,14 @@ Fields in a modal are `field-02`, a notification `layer-02`. Sizes: the default 
 the large modal (`modal-large`), 64rem wide and 88% of the window high.
 
 **Focus.** Opening a modal moves the focus into it: to the control that modal names (New work's title, the danger
-confirmation's and the closing question's Cancel, the item's open tab, New project's name on its first step), else
+confirmation's and the closing question's Cancel, the item's open tab, New project's name on its first step, a Huolto close's Why), else
 its first control. Tab and Shift+Tab go
 round the modal's own controls and never leave it while it is open. Closing it gives the focus back to what opened it.
 
 **Escape** closes a modal, as its close button does, unless closing would lose work, in which case it asks first.
 None of Desk's modals loses work by closing: New work and New project keep their fields until the issue is filed or
-the project made, and an item's answer and talk keep their drafts. So Escape asks nothing; it does nothing only while
+the project made, an item's answer and talk keep their drafts, and a Huolto close keeps its Why until the problem is
+closed or another's Close opens the modal. So Escape asks nothing; it does nothing only while
 the modal's Cancel can't be used (New work while Claude writes the spec, the closing question while the runs stop).
 The one exception is New project while it creates the project: closing would hide its progress and its error, so
 Escape, the close button, Close and a click on the overlay ask once (`Close New project?`, with Close anyway as the
@@ -405,6 +428,7 @@ The modals:
 | New work (`#filing`) | New work | The progress indicator (Write, Confirm), then the step's fields or the issue as it will be filed | Write: Cancel, Write spec, Review (primary). Confirm: Cancel, Back to edit, File issue (primary) |
 | New project (`#project`) | New project | The progress indicator (Describe it, Pick a stack, Create), then the step's part: the name, folder and description fields; the agent's questions (info) over the stacks as selectable tiles, Another stack's field and, for a generated skeleton, its warning; the progress list, then the result (`view.js`'s `projectResult`: the local project's folder and stack, and its repository once connected) with Connect to GitHub (the repository the person created, its field and Connect) until it is connected, and File a first issue once it is, or after a failure the core's error. `view.js`'s `projectView` says which. | Describe it: Cancel, Recommend a stack (primary). Pick a stack: Cancel, Back, Create project (primary). Create: Close while it runs; then Done (primary), or after a failure Cancel with Back |
 | Danger confirmation (`#ask`) | The action's question ("Stop acme/app now?") | What is lost | Cancel, the danger button |
+| Close a Huolto problem (`#huolto-close`) | "Close design-3?" | The problem's locus and summary, what closing records (`view.js`'s `closeAsk`), then the Why field, which must not be empty (`closeNoteError`) | Cancel, Close problem (primary) |
 | Closing Desk (`#closing`) | Close Paja | The repositories still running and what stopping cuts off | Cancel, Leave them running and close, Stop them now and close (danger) |
 
 **The Question tab** reads in the order the person decides: the question first (Mestari's brief: what the item is,
@@ -438,7 +462,7 @@ checked, each refused one shows its message, and the first takes the focus; noth
 `view.js`'s: `settingErrors` (a number out of its range, or not whole), `modelErrors` (an effort with no model) and
 `newWorkErrors` (no repository, no title to review, no words to write a spec from) and `projectErrors` (New project:
 no name, folder or description, no stack typed for Another stack) and `remoteError` (Connect with no GitHub
-repository); an answer, a message to Mestari and a repository's folder must not be empty. New project's name and folder are also checked as the person types, by the core
+repository); an answer, a message to Mestari, a repository's folder and a Huolto close's Why (`closeNoteError`) must not be empty. New project's name and folder are also checked as the person types, by the core
 (`new_project_check`: the name rule `paja init --new` uses, a full path, a project folder that is free), and a stack
 typed for Another stack by the core's stack rule; those messages are the core's words, in the field. What Paja itself
 refuses on submit is an inline error notification, not a field's message.
@@ -453,9 +477,9 @@ Desk shows a result in one of two kinds of notification, never as a paragraph ne
 
 | What | Kind | Where | Leaves |
 | --- | --- | --- | --- |
-| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added, connected or removed, a project created while New project was closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
+| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added, connected or removed, a project created while New project was closed, a Huolto run (`view.js`'s `huoltoRanNotice`: what it found and filed), a Huolto problem closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
 | An action that changed nothing (Save with every field as it was); a run started on a repository Paja isn't set up for yet, which sets it up first | Toast, `info` | Top right | As above |
-| Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a recommendation or a project's creation, a repository's action, closing Desk | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row | When dismissed (`×`) or when the action next works |
+| Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a recommendation or a project's creation, a repository's action, closing Desk, a Huolto run or close | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row, over Huolto's Run now (kept per repository) | When dismissed (`×`) or when the action next works |
 | What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause, a pending stop | Inline notification | Above the page (see Where things go) | When it no longer applies |
 
 **Toast** (`toast`): Carbon's toast notification, a `layer-02` box 24rem wide with the 3px edge of its kind on its
@@ -492,10 +516,10 @@ actions (`dialog .actions`, `.page-actions`);
 
 | Kind | Buttons |
 | --- | --- |
-| Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Recommend a stack, Create project, then Done (New project, one per step), Send answer and requeue. |
+| Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Recommend a stack, Create project, then Done (New project, one per step), Send answer and requeue, Run now (Huolto), Close problem (Huolto's close modal). |
 | Danger | Stop now (header and Repositories), a repository's Remove, Stop them now and close, the confirming button of a danger confirmation (Close anyway, closing New project while it creates, Remove). |
 | Secondary | Write spec, Back to edit, Back (New project), Connect (New project's Connect to GitHub, under its field), File issue (New project's first issue, under its fields), Leave them running and close, Ask Mestari. |
-| Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, New project (Repositories), Load from file… (New project's first issue), a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check. |
+| Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, New project (Repositories), Load from file… (New project's first issue), a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check, a Huolto problem's Close. |
 
 A repository's Remove is danger and asks once ("Remove acme/app?"), saying that nothing on GitHub or on disk changes
 and that adding its folder again brings it back.
@@ -529,7 +553,7 @@ A danger action that ends running work or removes something first opens a confir
 names what is lost, Cancel (ghost, with the focus) and the danger button, labelled with the same verb as the button
 that opened it. Close's own dialog is that confirmation for Stop them now and close: its text says what stopping cuts
 off. Closing New project while it creates the project asks the same way (Close anyway): nothing is stopped, but its
-progress and any error are only shown there. Nothing else asks: an action that loses nothing never confirms.
+progress and any error are only shown there. Nothing else asks: an action that loses nothing never confirms. A Huolto problem's Close opens its own modal for why it is closed, which is a form, not a danger confirmation.
 
 ### Keyboard
 

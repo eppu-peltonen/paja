@@ -133,7 +133,9 @@ longer open, closed without the work label, is recorded as `huolto.declined` (`{
 problems are never proposed again (one found anew after being gone has a new id). A labelled one leaves its problems
 open and cited until its item lands: on `run.landed` of that item the axis is due at once, and its compare is told
 which problems that change should have fixed. `paja huolto status [--axis <slug>]` (the MCP tool `huolto_status`)
-replays these into each axis's open problems, regressed first, and its last twenty measures, newest last. The person
+replays these into each axis's open problems, regressed first, each with when it was found and the unanswered
+proposal citing it, and its last twenty measures, newest last, for every axis the default branch declares and any
+other with a record; Paja Desk's Huolto page shows the same, with Run now and a problem's Close. The person
 closes a problem by hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as
 `huolto.closed`; a later run that finds it again reopens it with `huolto.seen`.
 

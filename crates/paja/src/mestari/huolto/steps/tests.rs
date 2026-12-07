@@ -112,8 +112,12 @@ fn events(home: &Home, kind: &str) -> Vec<Event> {
 
 fn open(home: &Home) -> Vec<String> {
     let all = home.events().read_all().unwrap();
-    let status = record::replay(&all, "acme/app").status(Some("design"));
-    status.axes[0].open.iter().map(|p| p.id.clone()).collect()
+    let status = record::replay(&all, "acme/app").status(Some("design"), &[]);
+    status.axes[0]
+        .open
+        .iter()
+        .map(|p| p.problem.id.clone())
+        .collect()
 }
 
 fn home() -> (tempfile::TempDir, Home) {

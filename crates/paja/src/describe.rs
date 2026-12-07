@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    format_utc, ready, AxisRun, Discussion, FiledProposal, Filing, Huolto, HuoltoStatus, IdleWork,
-    Ran, RunReport, Survey, TriageReport, Verdict,
+    format_utc, ready, AxisRecord, AxisRun, Discussion, FiledProposal, Filing, Huolto,
+    HuoltoStatus, IdleWork, Ran, RunReport, Survey, TriageReport, Verdict,
 };
 use crate::settings::Report;
 
@@ -268,7 +268,8 @@ pub fn huolto(due: &Huolto) -> String {
 
 /// `paja huolto status`: each axis's open problems, then its measures, newest last.
 pub fn huolto_status(status: &HuoltoStatus) -> String {
-    if status.axes.is_empty() {
+    let recorded = |a: &AxisRecord| !a.open.is_empty() || !a.measures.is_empty();
+    if !status.axes.iter().any(recorded) {
         return format!(
             "Huolto has recorded no problem of {} yet; `paja huolto --axis <slug>` runs an axis",
             status.repo
@@ -277,10 +278,14 @@ pub fn huolto_status(status: &HuoltoStatus) -> String {
     let mut lines = vec![format!("Huolto's record of {}", status.repo)];
     for axis in &status.axes {
         lines.push(format!("\naxis {}: {} open", axis.axis, axis.open.len()));
-        for p in &axis.open {
-            let l = &p.listed;
+        for open in &axis.open {
+            let (p, l) = (&open.problem, &open.problem.listed);
+            let regressed = if p.regressed { " regressed" } else { "" };
+            let issue = open
+                .issue
+                .map_or(String::new(), |n| format!(", proposed in #{n}"));
             lines.push(format!(
-                "  {} [{}] {}: {} (rule: {})",
+                "  {}{regressed} [{}] {}: {} (rule: {}{issue})",
                 p.id, l.class, l.locus, l.summary, l.rule
             ));
         }
@@ -433,7 +438,7 @@ pub fn talk(talk: &Discussion) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mestari::{AxisRecord, Kind, Listed, Measured, Problem, Proposal, Refused, Tally};
+    use crate::mestari::{Kind, Listed, Measured, OpenProblem, Problem, Proposal, Refused, Tally};
 
     #[test]
     fn a_confirm_argument_is_quoted_only_where_quotes_hold() {
@@ -450,6 +455,15 @@ mod tests {
             axes: Vec::new(),
         };
         assert!(huolto_status(&empty).contains("no problem of acme/app yet"));
+        let unrun = HuoltoStatus {
+            repo: "acme/app".into(),
+            axes: vec![AxisRecord {
+                axis: "design".into(),
+                open: Vec::new(),
+                measures: Vec::new(),
+            }],
+        };
+        assert!(huolto_status(&unrun).contains("no problem of acme/app yet"));
         let measured = |base: &str, measure| Measured {
             base: base.into(),
             ts_ms: 1,
@@ -472,17 +486,27 @@ mod tests {
             seen: "0123456789".into(),
             regressed: false,
         };
+        let mut regressed = problem.clone();
+        regressed.id = "design-2".into();
+        regressed.regressed = true;
+        let open = |problem, issue| OpenProblem {
+            problem,
+            found_ms: 1,
+            issue,
+        };
         let status = HuoltoStatus {
             repo: "acme/app".into(),
             axes: vec![AxisRecord {
                 axis: "design".into(),
-                open: vec![problem],
+                open: vec![open(regressed, Some(40)), open(problem, None)],
                 measures: vec![measured("0123456789", Some(3.0)), measured("abcdef0", None)],
             }],
         };
         let text = huolto_status(&status);
         for part in [
-            "axis design: 1 open\n  design-1 [long-function] src/run.rs:12: too long (rule: 6)",
+            "axis design: 2 open\n  design-2 regressed [long-function] src/run.rs:12: too long \
+             (rule: 6, proposed in #40)",
+            "\n  design-1 [long-function] src/run.rs:12: too long (rule: 6)\n",
             "measures, newest last: 3 at 0123456, none at abcdef0",
             "paja huolto close <id> --note",
         ] {

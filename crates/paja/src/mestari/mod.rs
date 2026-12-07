@@ -64,7 +64,9 @@ mod world;
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
-pub use huolto::record::{AxisRecord, Closed, HuoltoStatus, Listed, Measured, Problem, Tally};
+pub use huolto::record::{
+    AxisRecord, Closed, HuoltoStatus, Listed, Measured, OpenProblem, Problem, Tally,
+};
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};

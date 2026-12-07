@@ -10821,6 +10821,11 @@ fn huolto_status_shows_the_problems_a_run_recorded_and_a_close_by_hand() {
     assert_eq!(ids, ["design-1", "design-2"], "{status}");
     assert_eq!(design["open"][0]["locus"], "feature.txt:1", "{status}");
     assert_eq!(design["open"][0]["found"], ran["base"], "{status}");
+    assert!(
+        design["open"][0]["found_ms"].as_u64().unwrap() > 0,
+        "{status}"
+    );
+    assert!(design["open"][0].get("issue").is_some(), "{status}");
     assert_eq!(design["measures"][0]["measure"], 2.0, "{status}");
     assert_eq!(design["measures"][0]["base"], ran["base"], "{status}");
 
