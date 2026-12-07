@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use super::{
-    claim_on_github, get, replay_repo, sync_on, Claim, Freeing, Labels, QueueRules, Race,
-    CLAIM_SECS, EV_CLOSED, FETCH_LIMIT,
+    claim_on_github, get, replay_repo, Claim, Freeing, Labels, QueueRules, Race, CLAIM_SECS,
+    EV_CLOSED, FETCH_LIMIT,
 };
 use crate::forge::fake::{FakeForge, LOGIN, REPO};
 use crate::forge::Forge;
@@ -14,6 +14,16 @@ use crate::home::Home;
 /// A live claim of `factory`, as another factory posts it.
 fn live_claim(factory: &str) -> String {
     super::claim_text(factory, super::now_secs())
+}
+
+/// [`super::sync_on`] of the fake forge's repository.
+fn sync_on(
+    home: &Home,
+    forge: &FakeForge,
+    labels: &Labels,
+    rules: &QueueRules,
+) -> anyhow::Result<super::SyncReport> {
+    super::sync_on(home, forge, REPO, labels, rules)
 }
 
 fn home() -> (tempfile::TempDir, Home) {

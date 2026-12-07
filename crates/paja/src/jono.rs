@@ -171,18 +171,23 @@ fn queue_order(items: &mut [WorkItem]) {
 mod claims;
 mod events;
 mod queue;
+mod repos;
+pub use crate::events::repos::{Removed, Renamed};
 use claims::{
     claim_text, claims_for, holder, label_is_another_factories, own_claim_ignored, race_result,
     race_winner, to_free, ClaimComment, Uncounted, Writers,
 };
-use events::{checkouts, placed, unplaced, Fact, Placed};
 pub use events::{
     event_repo, item_events, legacy_repo, newest_checkout, Answered, Checkout, ClaimSeen, Closed,
     Discussed, Drafted, Listed, Reopened, Reply, StatusChange, Step, Steps, Synced, Talked,
     Waiting, WorkEvent, EV_ANSWERED, EV_CHANGED, EV_CHECKOUT, EV_CLAIM, EV_CLOSED, EV_DISCUSSED,
     EV_DRAFTED, EV_IMPORTED, EV_REOPENED, EV_STATUS, EV_SYNCED, EV_WAITING, REOPENED_ON_GITHUB,
 };
+use events::{placed, unplaced, Fact, Placed};
 use queue::Queue;
+use repos::record_checkout;
+pub(crate) use repos::{checkout_top, same_dir};
+pub use repos::{known_checkout, known_checkouts, remove, removed, RemoveReport};
 
 /// The id this home's factory claims items under, created once: `{"id"}`.
 pub const EV_FACTORY: &str = "factory.created";
@@ -595,6 +600,9 @@ pub struct SyncReport {
     /// repository (`authors` in `.paja/queue`), each with what to do; one imported earlier is
     /// closed in the queue.
     pub not_trusted: Vec<NotTrusted>,
+    /// The other repositories this checkout was recorded under that the forge now calls this
+    /// one: renamed or moved, and read under this name from now on ([`repos::record_renames`]).
+    pub renamed: Vec<Renamed>,
 }
 
 /// An environment a sync could have freed but kept.
@@ -646,8 +654,11 @@ fn pin_legacy(
 }
 
 /// The queue of one repository, derived by replaying the event log.
+/// A repository asked for by a name it had before a rename is the renamed one
+/// ([`crate::events::repos::current`]), so a run that started before the rename finds its item.
 pub fn replay_repo(events: &[Event], repo: &str) -> Result<BTreeMap<u64, WorkItem>> {
-    Ok(items_in(replay(events, repo)?, repo))
+    let named = crate::events::repos::current(events, repo);
+    Ok(items_in(replay(events, repo)?, &named))
 }
 
 /// `repo`'s items among every repository's, by number.
@@ -677,7 +688,8 @@ fn replay_with_hidden(events: &[Event], fallback: &str) -> Result<Queue> {
 /// The facts of `repo` in `events`, oldest first (`repo` is the fallback, as in [`legacy_repo`]).
 fn facts_of(events: &[Event], repo: &str) -> Result<Vec<Placed>> {
     let mut facts = placed(events, repo)?;
-    facts.retain(|placed| placed.repo == repo);
+    let named = crate::events::repos::current(events, repo);
+    facts.retain(|placed| placed.repo == named);
     Ok(facts)
 }
 
@@ -740,14 +752,21 @@ pub fn list(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
     Ok(items)
 }
 
-/// Every repository's work items, by repository and then in Jono's order (see [`list`]). `repo`
-/// is the checkout's repository, which events from before items carried one may belong to.
+/// Every repository's work items, by repository and then in Jono's order (see [`list`]), but a
+/// removed repository's ([`remove`]). `repo` is the checkout's repository, which events from
+/// before items carried one may belong to.
 pub fn list_all(home: &Home, repo: &str) -> Result<Vec<WorkItem>> {
-    let mut items: Vec<WorkItem> = replay(&home.events().read_all()?, repo)?
-        .into_values()
-        .collect();
-    queue_order(&mut items);
+    let events = home.events().read_all()?;
+    let mut items: Vec<WorkItem> = replay(&events, repo)?.into_values().collect();
+    shown(&events, &mut items);
     Ok(items)
+}
+
+/// `items` in Jono's order, without those of a repository the person removed ([`remove`]).
+fn shown(events: &[Event], items: &mut Vec<WorkItem>) {
+    let gone = removed(events);
+    items.retain(|item| !gone.contains(&item.repo.to_ascii_lowercase()));
+    queue_order(items);
 }
 
 /// Every repository's work items, as [`list_all`], for a command run in `checkout`. Only a log
@@ -762,7 +781,7 @@ pub fn list_all_from(home: &Home, checkout: &Path) -> Result<Vec<WorkItem>> {
         String::new()
     };
     let mut items: Vec<WorkItem> = replay(&events, &fallback)?.into_values().collect();
-    queue_order(&mut items);
+    shown(&events, &mut items);
     Ok(items)
 }
 
@@ -1597,22 +1616,27 @@ pub fn sync_with(
         None => QueueRules::of_default_branch(&ok)?,
     };
     let forge = GhForge::new(home, &ok);
-    let mut report = sync_on(home, &forge, &labels, &rules)?;
-    let top = checkout_top(repo)?;
+    let (name, top) = (forge.repo_name()?, checkout_top(repo)?);
+    // Before anything is imported under the new name, so a renamed repository's items carry on.
+    let renamed = repos::record_renames(home, &forge, &name, &top)?;
+    let mut report = sync_on(home, &forge, &name, &labels, &rules)?;
+    report.renamed = renamed;
     record_checkout(home, &report.repo, &top)?;
     (report.freed, report.kept) = free_closed(home, &forge, &report.repo, &top);
     Ok(report)
 }
 
 /// What a sync asks the forge and records, all but the checkout's part: the items imported,
-/// changed, closed and reopened, their dependencies and their claims.
+/// changed, closed and reopened, their dependencies and their claims. `name` is the forge's
+/// repository.
 fn sync_on(
     home: &Home,
     forge: &dyn Forge,
+    name: &str,
     labels: &Labels,
     rules: &QueueRules,
 ) -> Result<SyncReport> {
-    let name = forge.repo_name()?;
+    let name = name.to_string();
     // An issue whose author may not write work is not listed, so one imported earlier closes.
     let mut admission = trust::Admission::new(forge, rules.authors);
     let mut listed = trust::fetch_issues(forge, &labels.work, Priority::Work, &mut admission)?;
@@ -1744,14 +1768,21 @@ fn free_closed(home: &Home, forge: &dyn Forge, repo: &str, top: &Path) -> (Vec<S
     let found = (|| -> Result<Vec<(u64, String)>> {
         let events = home.events().read_all()?;
         let envs = crate::ahjo::replay(&events)?;
+        // An environment made before the repository was renamed is named after an old name.
+        let former = crate::events::repos::former(&events, repo);
         Ok(replay_repo(&events, repo)?
             .values()
             .filter(|item| !item.open && matches!(item.status, Status::Escalated | Status::Waiting))
             .flat_map(|item| {
+                let old = former
+                    .iter()
+                    .map(|name| (item.number, env_name(name, item.number)));
                 [
                     (item.number, item.env_name()),
                     (item.number, format!("work-{}", item.number)),
                 ]
+                .into_iter()
+                .chain(old.collect::<Vec<_>>())
             })
             .filter(|(_, name)| envs.get(name).is_some_and(|env| same_dir(&env.repo, top)))
             // A `work-<n>` carries no repository: it is the item's only when the log shows the
@@ -1869,60 +1900,6 @@ fn still_free(
         }
     }
     Ok(None)
-}
-
-/// The top level of the checkout `path` is in (the nearest folder holding `.git`), so a sync
-/// from a subdirectory names the same checkout as one from its root. Found from the path's own
-/// spelling, not from git, so it compares equal to the path an environment records; `..` parts
-/// are folded first, so `/a/b/../c` is `/a/c`.
-pub(crate) fn checkout_top(path: &Path) -> Result<std::path::PathBuf> {
-    let path = fold_parents(&std::path::absolute(path)?);
-    Ok(path
-        .ancestors()
-        .find(|dir| dir.join(".git").exists())
-        .map_or_else(|| path.clone(), Path::to_path_buf))
-}
-
-/// `path` with each `..` part taking away the part before it, as a shell's `cd` does, without
-/// asking the file system. A `..` at the root stays at the root.
-fn fold_parents(path: &Path) -> std::path::PathBuf {
-    use std::path::Component;
-    let mut folded = std::path::PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::ParentDir => {
-                if matches!(folded.components().next_back(), Some(Component::Normal(_))) {
-                    folded.pop();
-                }
-            }
-            Component::CurDir => {}
-            other => folded.push(other),
-        }
-    }
-    folded
-}
-
-/// Record that `path` is a checkout of `repo`, unless it is already the last one recorded. A
-/// path that isn't UTF-8 can't be written to the log as text, so it isn't recorded: Paja Desk
-/// then finds the checkout only by starting there.
-fn record_checkout(home: &Home, repo: &str, path: &Path) -> Result<()> {
-    let path = std::path::absolute(path)?;
-    let Some(text) = path.to_str() else {
-        return Ok(());
-    };
-    let lock = home.lock()?;
-    let log = home.events();
-    let last = checkouts(&log.read_all()?)
-        .rev()
-        .find(|checkout| checkout.repo == repo);
-    // The same directory spelled another way (through a symlink, a Windows short name) is
-    // not news either.
-    if last.is_some_and(|checkout| same_dir(Path::new(&checkout.path), &path)) {
-        return Ok(());
-    }
-    let (repo, path) = (repo.to_string(), text.to_string());
-    WorkEvent::Checkout(Checkout { repo, path }).append(&log, &lock)?;
-    Ok(())
 }
 
 /// Bring the queue of `repo` in line with its current open issues. Separate from `sync` so it
@@ -2478,73 +2455,6 @@ fn clear_label(forge: &dyn Forge, number: u64, label: &str) -> Result<()> {
     Ok(())
 }
 
-/// The local checkout of `repo` (`owner/name`) that Paja last worked in: the checkout it last
-/// synced in, or the repository an environment for one of its items was made from, newest
-/// first, when it still exists. None when neither happened yet. For a front end that starts outside any
-/// checkout, such as Paja Desk, so it can run the core's commands where `gh` finds `repo`.
-pub fn known_checkout(home: &Home, repo: &str) -> Result<Option<std::path::PathBuf>> {
-    Ok(known_checkouts(home, repo)?.into_iter().next())
-}
-
-/// Every checkout [`known_checkout`] could name for `repo`, newest first, each once: a caller
-/// that finds the newest one stale (its remote changed) can try the next.
-pub fn known_checkouts(home: &Home, repo: &str) -> Result<Vec<std::path::PathBuf>> {
-    let events = home.events().read_all()?;
-    let prefix = env_name(repo, 0);
-    let prefix = prefix.strip_suffix('0').unwrap_or(&prefix);
-    Ok(events
-        .iter()
-        .rev()
-        .filter_map(|e| match e.kind.as_str() {
-            EV_CHECKOUT => match WorkEvent::read(e) {
-                Ok(Some(WorkEvent::Checkout(c))) if c.repo.eq_ignore_ascii_case(repo) => {
-                    Some(std::path::PathBuf::from(c.path))
-                }
-                _ => None,
-            },
-            crate::ahjo::EV_CREATED => crate::ahjo::Env::deserialize(&e.data)
-                .ok()
-                .filter(|env| {
-                    env.name
-                        .strip_prefix(prefix)
-                        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                })
-                .map(|env| env.repo),
-            _ => None,
-        })
-        .fold(
-            Vec::new(),
-            |mut kept: Vec<(std::path::PathBuf, std::path::PathBuf)>, path| {
-                // Each directory once, however it was spelled: the newest spelling is kept. Each
-                // spelling is resolved once; one that can't be is no directory now.
-                if !kept.iter().any(|(known, _)| *known == path) {
-                    if let Ok(resolved) = std::fs::canonicalize(&path) {
-                        if resolved.is_dir() && !kept.iter().any(|(_, r)| *r == resolved) {
-                            kept.push((path, resolved));
-                        }
-                    }
-                }
-                kept
-            },
-        )
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect())
-}
-
-/// Whether `a` and `b` name the same directory: as resolved by the file system (symlinks,
-/// Windows short names and letter case where it is ignored), or spelled alike when either
-/// can't be resolved.
-pub(crate) fn same_dir(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
-}
-
 /// A GitHub issue filed for Jono.
 #[derive(Debug, Clone, Serialize)]
 pub struct Filed {
@@ -2658,47 +2568,6 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_top_folds_parents_and_finds_the_nearest_git() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::path::absolute(dir.path()).unwrap();
-        let repo = root.join("repo");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
-        std::fs::create_dir_all(repo.join("src")).unwrap();
-        // A `..` part is folded away, so the top is spelled as an environment records it.
-        let roundabout = repo.join("src").join("..").join(".").join("src");
-        assert_eq!(checkout_top(&roundabout).unwrap(), repo);
-        // A linked worktree's `.git` is a file.
-        let linked = root.join("linked");
-        std::fs::create_dir_all(linked.join("deep")).unwrap();
-        std::fs::write(linked.join(".git"), "gitdir: elsewhere\n").unwrap();
-        assert_eq!(checkout_top(&linked.join("deep")).unwrap(), linked);
-        // No `.git` above it: the path itself. A temporary directory that is itself inside
-        // some checkout finds that one instead, and the fallback isn't exercised then.
-        let bare = root.join("bare").join("x");
-        std::fs::create_dir_all(&bare).unwrap();
-        let above = root
-            .ancestors()
-            .find(|dir| dir.join(".git").exists())
-            .map_or_else(|| bare.clone(), Path::to_path_buf);
-        assert_eq!(checkout_top(&bare.join("..").join("x")).unwrap(), above);
-    }
-
-    #[test]
-    fn fold_parents_takes_away_the_part_before_each_dot_dot() {
-        let path = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>();
-        let top = std::path::absolute("/").unwrap();
-        assert_eq!(
-            fold_parents(&top.join(path(&["a", "b", "..", "c"]))),
-            top.join(path(&["a", "c"]))
-        );
-        assert_eq!(fold_parents(&top.join(path(&["..", "a"]))), top.join("a"));
-        assert_eq!(
-            fold_parents(&top.join(path(&["a", ".", "b"]))),
-            top.join(path(&["a", "b"]))
-        );
-    }
-
-    #[test]
     fn a_closed_items_environment_is_kept_once_the_item_moves_on_or_a_run_holds_it() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
@@ -2801,181 +2670,6 @@ mod tests {
         assert!(item.talk.is_empty());
         let err = discussed(&home, R, 5, seq(&home), talk("x")).unwrap_err();
         assert!(format!("{err:#}").contains("is active now"), "{err:#}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_checkout_path_that_is_not_utf8_is_not_recorded() {
-        use std::os::unix::ffi::OsStrExt;
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"app\xff"));
-        record_checkout(&home, R, &odd).unwrap();
-        assert!(home.events().read_all().unwrap().is_empty());
-    }
-
-    #[test]
-    fn known_checkout_is_the_newest_existing_one_of_that_repository() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        let (old, new, gone, other) = ("old", "new", "gone", "other");
-        for name in [old, new, other] {
-            std::fs::create_dir_all(dir.path().join(name)).unwrap();
-        }
-        let lock = home.lock().unwrap();
-        let log = home.events();
-        let env = |repo: &str, number: u64, path: &str| {
-            json!({
-                "name": env_name(repo, number),
-                "repo": dir.path().join(path),
-                "path": dir.path().join("env"),
-                "branch": "b",
-                "base_commit": "0",
-                "port_base": 41000,
-                "port_count": 10,
-                "created_ms": 0,
-            })
-        };
-        log.append(&lock, crate::ahjo::EV_CREATED, env(R, 1, old))
-            .unwrap();
-        log.append(&lock, crate::ahjo::EV_CREATED, env(R, 12, new))
-            .unwrap();
-        log.append(&lock, crate::ahjo::EV_CREATED, env(R, 2, gone))
-            .unwrap();
-        log.append(
-            &lock,
-            crate::ahjo::EV_CREATED,
-            env("acme/application", 3, other),
-        )
-        .unwrap();
-        drop(lock);
-        // The newest of R's whose folder still exists; another repository's never counts.
-        assert_eq!(
-            known_checkout(&home, R).unwrap(),
-            Some(dir.path().join(new))
-        );
-        assert_eq!(known_checkout(&home, "acme/none").unwrap(), None);
-        // Every one still there, newest first, each once.
-        let lock = home.lock().unwrap();
-        log.append(&lock, crate::ahjo::EV_CREATED, env(R, 1, old))
-            .unwrap();
-        drop(lock);
-        assert_eq!(
-            known_checkouts(&home, R).unwrap(),
-            vec![dir.path().join(old), dir.path().join(new)]
-        );
-    }
-
-    /// A checkout reached through a symlink is the same checkout: recorded once, named once.
-    #[cfg(unix)]
-    #[test]
-    fn a_checkout_spelled_through_a_symlink_is_recorded_and_named_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        let real = dir.path().join("real");
-        std::fs::create_dir_all(&real).unwrap();
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
-        record_checkout(&home, R, &real).unwrap();
-        record_checkout(&home, R, &link).unwrap();
-        let recorded = |home: &Home| {
-            home.events()
-                .read_all()
-                .unwrap()
-                .into_iter()
-                .filter(|e| e.kind == EV_CHECKOUT)
-                .count()
-        };
-        assert_eq!(recorded(&home), 1);
-        // Both spellings in the log, as an older Paja recorded them: named once, the newest.
-        let lock = home.lock().unwrap();
-        home.events()
-            .append(&lock, EV_CHECKOUT, json!({ "repo": R, "path": link }))
-            .unwrap();
-        drop(lock);
-        assert_eq!(known_checkouts(&home, R).unwrap(), vec![link]);
-    }
-
-    /// On Windows a checkout spelled in other letter case is the same checkout.
-    #[cfg(windows)]
-    #[test]
-    fn a_checkout_spelled_in_other_letter_case_is_recorded_and_named_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        let real = std::path::absolute(dir.path()).unwrap().join("Real");
-        std::fs::create_dir_all(&real).unwrap();
-        let other = std::path::PathBuf::from(real.to_str().unwrap().to_uppercase());
-        assert_ne!(other, real);
-        record_checkout(&home, R, &real).unwrap();
-        record_checkout(&home, R, &other).unwrap();
-        let recorded = home
-            .events()
-            .read_all()
-            .unwrap()
-            .into_iter()
-            .filter(|e| e.kind == EV_CHECKOUT)
-            .count();
-        assert_eq!(recorded, 1);
-        assert_eq!(known_checkouts(&home, R).unwrap(), vec![real]);
-    }
-
-    #[test]
-    fn a_synced_checkout_counts_and_the_newest_existing_one_wins() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        for name in ["env-repo", "synced", "other"] {
-            std::fs::create_dir_all(dir.path().join(name)).unwrap();
-        }
-        let lock = home.lock().unwrap();
-        let log = home.events();
-        let env = json!({
-            "name": env_name(R, 1), "repo": dir.path().join("env-repo"),
-            "path": dir.path().join("env"), "branch": "b", "base_commit": "0",
-            "port_base": 41000, "port_count": 10, "created_ms": 0,
-        });
-        log.append(&lock, crate::ahjo::EV_CREATED, env).unwrap();
-        let checkout =
-            |repo: &str, path: &str| json!({ "repo": repo, "path": dir.path().join(path) });
-        log.append(&lock, EV_CHECKOUT, checkout(R, "synced"))
-            .unwrap();
-        log.append(&lock, EV_CHECKOUT, checkout("acme/lib", "other"))
-            .unwrap();
-        drop(lock);
-        // A sync newer than the environment wins; another repository's never counts.
-        assert_eq!(
-            known_checkout(&home, R).unwrap(),
-            Some(dir.path().join("synced"))
-        );
-        assert_eq!(
-            known_checkout(&home, "acme/lib").unwrap(),
-            Some(dir.path().join("other"))
-        );
-        // Once its folder is gone, the older environment's repository is next.
-        std::fs::remove_dir(dir.path().join("synced")).unwrap();
-        assert_eq!(
-            known_checkout(&home, R).unwrap(),
-            Some(dir.path().join("env-repo"))
-        );
-    }
-
-    #[test]
-    fn a_checkout_is_found_whatever_the_case_of_the_repository_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        std::fs::create_dir_all(dir.path().join("synced")).unwrap();
-        let lock = home.lock().unwrap();
-        home.events()
-            .append(
-                &lock,
-                EV_CHECKOUT,
-                json!({ "repo": R, "path": dir.path().join("synced") }),
-            )
-            .unwrap();
-        drop(lock);
-        assert_eq!(
-            known_checkouts(&home, "Acme/App").unwrap(),
-            vec![dir.path().join("synced")]
-        );
     }
 
     // The queue of one repository, which most tests are about.

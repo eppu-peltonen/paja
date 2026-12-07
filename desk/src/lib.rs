@@ -299,13 +299,16 @@ pub fn repos_in(home: &Home, launcher: &Launcher, cwd: &Path) -> Value {
             .map(|item| item.repo)
             .filter(|repo| !repo.is_empty())
             .collect();
+        let events = home.events().read_all()?;
         names.extend(
-            home.events()
-                .read_all()?
+            events
                 .iter()
                 .filter(|e| e.kind == jono::EV_CHECKOUT)
                 .filter_map(|e| e.data["repo"].as_str().map(str::to_string)),
         );
+        // A repository the person removed stays off the list until a sync names it again.
+        let removed = jono::removed(&events);
+        names.retain(|name| !removed.contains(&name.to_ascii_lowercase()));
         names.sort();
         names.dedup();
         let repos: Vec<Value> = names
@@ -323,6 +326,19 @@ pub fn repos_in(home: &Home, launcher: &Launcher, cwd: &Path) -> Value {
         Ok(Value::Array(repos))
     })();
     listed.unwrap_or_else(error)
+}
+
+/// Take a repository off Desk's list and the board, as `paja repo remove` does: [`repo_remove_in`].
+#[tauri::command]
+async fn repo_remove(repo: String) -> Value {
+    off_main(move |home| repo_remove_in(home, repo.trim())).await
+}
+
+/// [`repo_remove`] for `home`: `{repo, removed: true}`, the JSON `paja --json repo remove` prints.
+pub fn repo_remove_in(home: &Home, repo: &str) -> Value {
+    jono::remove(home, repo)
+        .and_then(|removed| Ok(serde_json::to_value(removed)?))
+        .unwrap_or_else(error)
 }
 
 /// Add a repository by its checkout folder: sync its issues there, as `paja work sync` does,
@@ -845,6 +861,7 @@ pub fn run() {
             about,
             repos,
             repo_add,
+            repo_remove,
             new_project_check,
             new_project_recommend,
             new_project_create,
@@ -1518,6 +1535,37 @@ mod tests {
         assert_eq!(listed[0]["runs"]["desk"], false, "{listed}");
         assert_eq!(listed[1]["repo"], "acme/lib", "{listed}");
         assert_eq!(listed[1]["checkout"], Value::Null, "{listed}");
+    }
+
+    #[test]
+    fn a_renamed_or_removed_repository_leaves_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::at(dir.path().join("home")).unwrap();
+        import(&home, "acme/app", 1, "Add a login page");
+        import(&home, "acme/old", 2, "Fix the parser");
+        import(&home, "acme/lib", 3, "Speed it up");
+        let lock = home.lock().unwrap();
+        let renamed = json!({ "from": "acme/old", "to": "acme/new" });
+        let kind = paja::events::repos::EV_RENAMED;
+        home.events().append(&lock, kind, renamed).unwrap();
+        drop(lock);
+        let removed = repo_remove_in(&home, "acme/lib");
+        assert_eq!(removed, json!({ "repo": "acme/lib", "removed": true }));
+        let unknown = repo_remove_in(&home, "acme/none");
+        assert!(unknown["error"].as_str().is_some(), "{unknown}");
+
+        let launcher = Launcher::new(dir.path().join("no-paja"));
+        let listed = repos_in(&home, &launcher, dir.path());
+        let names: Vec<&str> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|repo| repo["repo"].as_str())
+            .collect();
+        assert_eq!(names, ["acme/app", "acme/new"], "{listed}");
+        let items = list_items(&home, dir.path()).unwrap();
+        let repos: Vec<&str> = items.iter().map(|item| item.repo.as_str()).collect();
+        assert_eq!(repos, ["acme/app", "acme/new"]);
     }
 
     #[test]

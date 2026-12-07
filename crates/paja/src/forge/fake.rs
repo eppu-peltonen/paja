@@ -62,6 +62,8 @@ pub(crate) struct State {
     pub(crate) asked: Vec<String>,
     /// The calls that fail, by method name.
     pub(crate) failing: BTreeSet<&'static str>,
+    /// What [`Forge::current_name`] answers for each old name; [`REPO`] is its own.
+    pub(crate) names: BTreeMap<String, String>,
     /// A comment someone else posts right after this factory's next one: `(issue, body)`.
     pub(crate) then_posted: Option<(u64, String)>,
     /// The repository's settings; `main` with squash merging when unset.
@@ -227,6 +229,16 @@ impl Forge for FakeForge {
     fn repo_name(&self) -> Result<String> {
         self.check("repo_name")?;
         Ok(REPO.into())
+    }
+
+    fn current_name(&self, repo: &str) -> Result<String> {
+        self.check("current_name")?;
+        let state = self.0.borrow();
+        match state.names.get(repo) {
+            Some(name) => Ok(name.clone()),
+            None if repo == REPO => Ok(REPO.into()),
+            None => bail!("no repository {repo}"),
+        }
     }
 
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>> {

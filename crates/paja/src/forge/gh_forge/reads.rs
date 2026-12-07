@@ -188,6 +188,20 @@ pub(super) fn is_user_login(login: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Whether `repo` is a repository's name, `owner/name`, as GitHub spells one: letters, digits,
+/// `-`, `_` and `.`, neither part empty or starting with `-` or `.`, all safe in a URL path and
+/// none taken for a flag.
+pub(super) fn is_repo_name(repo: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with(['-', '.'])
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    repo.split_once('/')
+        .is_some_and(|(owner, name)| part(owner) && part(name))
+}
+
 /// Whether an account's permission on a repository, as GitHub's collaborator permission answer
 /// names it, lets it write there.
 pub(super) fn permits_writing(permission: &str) -> bool {
@@ -287,6 +301,18 @@ mod tests {
         // Another method being off says nothing about this one.
         let v = json!({"viewerPermission": "ADMIN", "rebaseMergeAllowed": false});
         assert_eq!(why(v, super::SQUASH), None);
+    }
+
+    #[test]
+    fn a_repository_name_is_owner_and_name_with_nothing_taken_for_a_flag() {
+        for good in ["acme/app", "Acme-1/app.rs", "a_b/c-d.e"] {
+            assert!(is_repo_name(good), "{good}");
+        }
+        for bad in [
+            "", "acme", "acme/", "/app", "-x/app", "acme/-x", "acme/.x", "a/b/c", "a b/c", "a/b?c",
+        ] {
+            assert!(!is_repo_name(bad), "{bad}");
+        }
     }
 
     #[test]

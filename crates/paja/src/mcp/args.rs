@@ -47,6 +47,12 @@ pub struct RepoArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct RepoNameArgs {
+    /// The repository, `owner/name`, as Paja Desk lists it.
+    pub(super) repo: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct HuoltoArgs {
     /// Any path inside the repository. Defaults to the directory the server runs in.
     pub(super) repo: Option<String>,

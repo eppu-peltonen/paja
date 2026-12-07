@@ -262,6 +262,11 @@ enum Command {
         #[command(subcommand)]
         command: Option<SettingsCommand>,
     },
+    /// The repositories Paja knows.
+    Repo {
+        #[command(subcommand)]
+        command: RepoCommand,
+    },
     /// Show the event log, newest last.
     Log {
         /// Only the last N events.
@@ -498,6 +503,16 @@ enum WorkCommand {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum RepoCommand {
+    /// Take a repository off Paja Desk's list and every list of all repositories' items, as for
+    /// one that was deleted. Its history stays in the log; a sync in its checkout brings it back.
+    Remove {
+        /// The repository, `owner/name`, as Paja Desk lists it.
+        repo: String,
     },
 }
 
@@ -1031,7 +1046,7 @@ fn run(cli: &Cli) -> Result<()> {
                 let shown = paja::mestari::live::show(&home, &name, *number)?;
                 let item: jono::WorkItem = serde_json::from_value(shown.clone())?;
                 emit(cli, shown.clone(), || {
-                    let run = describe_live(&shown["run"])
+                    let run = paja::describe::live(&shown["run"])
                         .map(|r| format!("\n  {r}"))
                         .unwrap_or_default();
                     format!(
@@ -1079,7 +1094,9 @@ fn run(cli: &Cli) -> Result<()> {
             }
             WorkCommand::Discuss { number, text, repo } => {
                 let talk = mestari::discuss(&home, &std::path::absolute(repo)?, *number, text)?;
-                emit(cli, serde_json::to_value(&talk)?, || describe_talk(&talk));
+                emit(cli, serde_json::to_value(&talk)?, || {
+                    paja::describe::talk(&talk)
+                });
             }
             WorkCommand::Draft { text, from, repo } => {
                 let draft = mestari::draft_from(
@@ -1176,6 +1193,14 @@ fn run(cli: &Cli) -> Result<()> {
             let report = paja::usage::report(&home, &name, *item, since.as_deref())?;
             emit(cli, paja::usage::to_json(&report)?, || {
                 paja::usage::describe(&report)
+            });
+        }
+        Command::Repo {
+            command: RepoCommand::Remove { repo },
+        } => {
+            let removed = jono::remove(&home, repo)?;
+            emit(cli, serde_json::to_value(&removed)?, || {
+                format!("removed {} from Paja's lists", removed.repo)
             });
         }
         Command::Settings {
@@ -1376,65 +1401,6 @@ fn describe_init(report: &paja::init::Report) -> String {
     text
 }
 
-/// An active item's run in one line: `running: round 2 of 3, fix (opus) since 14:02:11 UTC`.
-fn describe_live(run: &serde_json::Value) -> Option<String> {
-    let state = run["state"].as_str()?;
-    let mut line = format!(
-        "{state}: round {} of {}",
-        run["round"].as_u64().unwrap_or(0),
-        run["max_rounds"].as_u64().unwrap_or(0)
-    );
-    if let Some(step) = run["step"].as_object() {
-        line.push_str(&format!(", {}", step["role"].as_str().unwrap_or("a step")));
-        if let Some(model) = step.get("model").and_then(|m| m.as_str()) {
-            line.push_str(&format!(" ({model})"));
-        }
-        if let Some(ms) = step.get("started_ms").and_then(|m| m.as_u64()) {
-            let secs = ms / 1000 % 86_400;
-            line.push_str(&format!(
-                " since {:02}:{:02}:{:02} UTC",
-                secs / 3600,
-                secs / 60 % 60,
-                secs % 60
-            ));
-        }
-    }
-    if let Some(pr) = run["pr"].as_str() {
-        line.push_str(&format!(", {pr}"));
-    }
-    Some(line)
-}
-
-/// `answer` as an argument to type after `paja work answer N`: in single quotes, which keep the
-/// text as it is in sh and in PowerShell alike, unless it holds one (PowerShell takes curly ones
-/// for it too), a line break, or starts like a flag; then a placeholder.
-fn confirm_arg(answer: &str) -> String {
-    let quoting = [
-        '\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\n', '\r',
-    ];
-    if answer.contains(quoting) || answer.starts_with('-') {
-        "\"<the answer>\"".to_string()
-    } else {
-        format!("'{answer}'")
-    }
-}
-
-fn describe_talk(talk: &mestari::Discussion) -> String {
-    let mut text = format!("Mestari: {}", talk.reply);
-    if let Some(answer) = &talk.answer {
-        text.push_str(&format!("\n\nThe answer, to send: {answer}"));
-        text.push_str(&format!(
-            "\n  confirm: paja work answer {} {}",
-            talk.number,
-            confirm_arg(answer)
-        ));
-    }
-    if let Some(cost) = talk.cost_usd {
-        text.push_str(&format!("\n  (cost ${cost:.2})"));
-    }
-    text
-}
-
 fn describe(env: &Env) -> String {
     format!(
         "{}\n  path:   {}\n  branch: {} (from {})\n  ports:  {}-{}",
@@ -1445,15 +1411,4 @@ fn describe(env: &Env) -> String {
         env.port_base,
         env.port_base + env.port_count - 1
     )
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_confirm_argument_is_quoted_only_where_quotes_hold() {
-        assert_eq!(super::confirm_arg("Use v2"), "'Use v2'");
-        for odd in ["don't", "don\u{2019}t", "a\rb", "a\nb", "-x"] {
-            assert_eq!(super::confirm_arg(odd), "\"<the answer>\"", "{odd:?}");
-        }
-    }
 }
