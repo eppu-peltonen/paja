@@ -73,11 +73,12 @@ the real repository, to the smoke tests.
   the pool admits it by, and whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the
   person's few words into a spec issue before filing, its tools and its checkout), `survey.rs` (`paja huolto`, and
   `paja survey`, its `design` axis: the read-only agent that reads the default branch along one axis of `.paja/huolto`,
-  its paths against its standard, given the structure report and churn, and drafts at most three specs, its tools and
-  its checkout; `survey/given.rs` is what it is given, `survey/due.rs` when each axis is due and `huolto/issues.rs`
-  files each proposal (`huolto/propose.rs`) as an unlabelled `Huolto:` issue), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the only
-  reader of `.paja/huolto`), `publish.rs` (the run record as one redacted comment
-  on the item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
+  its paths against its standard, given the structure report and churn, and lists the problems it finds, after which
+  the propose step (`huolto/propose.rs`) drafts at most three proposals citing them; its tools and its checkout;
+  `survey/given.rs` is what it is given, `survey/due.rs` when each axis is due and `huolto/issues.rs` files each
+  proposal as an unlabelled `Huolto:` issue), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the only
+  reader of `.paja/huolto`), `publish.rs` (the run record as one redacted comment on the item's pull request or
+  issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
   (with `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and
   pushed under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent),
   `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs`
