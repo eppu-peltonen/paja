@@ -360,6 +360,13 @@ impl Record {
             return;
         }
         self.note_axis(&axis);
+        // This run was the check a landed fix was owed: what it saw or found gone is applied
+        // already, since `huolto.seen` and `huolto.gone` come before `huolto.ran`.
+        for entry in self.problems.iter_mut().filter(|e| e.axis == axis) {
+            if matches!(entry.cited, Cited::FixLanded(seq) if seq < event.seq) {
+                entry.cited = Cited::Free;
+            }
+        }
         let tally = Tally {
             measure: ran.measure,
             new,

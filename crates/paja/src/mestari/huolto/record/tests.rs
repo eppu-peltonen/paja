@@ -1,5 +1,7 @@
 //! The record's rules on events built by hand: no log, no agent.
 
+use std::collections::HashSet;
+
 use serde_json::{json, Value};
 
 use super::compared::{Checked, Same, Verdict};
@@ -250,4 +252,54 @@ fn a_look_with_a_too_big_entry_lists_nothing() {
         Looked::of(vec![listed("a.rs:1")]),
         Looked::Listed(vec![listed("a.rs:1")])
     );
+}
+
+/// `before`, then a run of the `design` axis that filed issue #40 citing `design-1`, and #40
+/// landing.
+fn fix_landed(before: &[Event]) -> Vec<Event> {
+    let mut all = pairs(before);
+    all.push((
+        "huolto.ran".into(),
+        json!({"repo": "acme/app", "axis": "design", "base": "b1", "new": 0,
+               "proposals": [{"kind": "fix", "title": "t", "number": 40,
+                              "problems": ["design-1"], "issue": {"state": "filed"}}]}),
+    ));
+    all.push((
+        crate::run::EV_LANDED.into(),
+        json!({"repo": "acme/app", "number": 40}),
+    ));
+    log(all)
+}
+
+#[test]
+fn a_problem_whose_fix_landed_must_be_checked_by_the_compare_step() {
+    let events = fix_landed(&first_run(&["a.rs:1"]));
+    let record = replay(&events, "acme/app");
+    assert_eq!(record.fixed("design").len(), 1);
+    let skipped = decide(&record, "design", &[], &compared(&[], &[])).unwrap_err();
+    assert!(
+        skipped.contains("`design-1` should have been fixed by a change that landed"),
+        "{skipped}"
+    );
+    let still = compared(&[], &[("design-1", Verdict::StillThere)]);
+    let decided = decide(&record, "design", &[], &still).unwrap();
+    assert_eq!(decided.seen, ["design-1"]);
+    let written = after(&events, "b2", &decided);
+    let seen = written.last().unwrap();
+    assert_eq!(seen.kind, "huolto.seen");
+    assert_eq!(seen.data["regressed"], json!(true));
+}
+
+#[test]
+fn the_run_after_a_fix_landed_frees_its_problems_even_unchecked() {
+    let mut all = pairs(&fix_landed(&first_run(&["a.rs:1"])));
+    all.push((
+        "huolto.ran".into(),
+        json!({"repo": "acme/app", "axis": "design", "base": "b2", "new": 0}),
+    ));
+    let record = replay(&log(all), "acme/app");
+    assert!(record.fixed("design").is_empty());
+    let proposable = record.proposable("design", &HashSet::new());
+    let ids: Vec<&str> = proposable.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["design-1"]);
 }

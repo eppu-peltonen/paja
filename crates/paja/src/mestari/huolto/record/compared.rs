@@ -39,7 +39,8 @@ pub(in crate::mestari) enum Verdict {
 
 /// Hold the compare step's answer to the record: every id it names is a problem of `axis` (an
 /// entry may be the same as one the person closed; only an open one is checked), every entry it
-/// names is on the `listed`, and nothing is named twice. What it decided, or why it is refused.
+/// names is on the `listed`, nothing is named twice, and every problem a landed change should
+/// have fixed is matched or checked. What it decided, or why it is refused.
 pub(in crate::mestari) fn decide(
     record: &Record,
     axis: &str,
@@ -86,6 +87,17 @@ pub(in crate::mestari) fn decide(
             Verdict::Gone => gone.push(checked.id.clone()),
             Verdict::StillThere => seen.push(checked.id.clone()),
         }
+    }
+    if let Some(id) = record
+        .fixed(axis)
+        .iter()
+        .map(|p| p.id.as_str())
+        .find(|id| !ids.contains(id))
+    {
+        return Err(format!(
+            "`{id}` should have been fixed by a change that landed; check it at its place, or \
+             name the entry that is the same as it"
+        ));
     }
     let new = (1..=listed.len())
         .filter(|n| !entries.contains(n))

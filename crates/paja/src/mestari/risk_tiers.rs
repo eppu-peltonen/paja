@@ -105,10 +105,6 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/survey/due.rs",
         // What the survey's agent is given: read from git, no agent or permission in it.
         "mestari/survey/given.rs",
-        // Huolto's proposals filed as unlabelled issues; their text is made public by
-        // `comment::public_text`, which is high risk, and nothing is work until the person
-        // labels it.
-        "mestari/huolto/issues.rs",
         // Jono's sync and Posti's notice, called in turn; the decisions are theirs.
         "mestari/sync.rs",
         "mestari/usage.rs",
