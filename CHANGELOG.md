@@ -17,6 +17,13 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **`paja init` writes a stronger default model lineup.** A new repository's `.paja/models` runs build, fix, review,
+  review-2, plan, arbiter, spec and survey on opus, and re-review and triage on sonnet, all at default effort. Before,
+  build and fix ran on sonnet, re-review and review-2 on sonnet at medium effort, review and the arbiter (which follows
+  review) on opus, and triage, plan, spec and survey on the account's default model. This spends more usage per item.
+  Repositories already set up keep their file and the models chosen in Settings; for a smaller plan, see
+  `docs/usage-models.example`.
+
 - **Technical questions never reach you.** When the arbiter answers an escalation but Mestari can't let the answer
   stand (the arbiter already answered that question once or the item three times, or a second arbiter couldn't read
   the answer), the item is now set waiting with a note naming the question, the arbiter's answer and why, instead of

@@ -16635,7 +16635,7 @@ fn init_sets_a_node_repository_up_in_a_pull_request_and_is_refused_twice() {
     let protected = show(&repo, "paja/init", ".paja/protected");
     assert!(protected.contains("\neslint.config.js\n"), "{protected}");
     assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\neslint.config.js\n"));
-    assert!(show(&repo, "paja/init", ".paja/models").contains("build sonnet"));
+    assert!(show(&repo, "paja/init", ".paja/models").contains("build opus\nfix opus\n"));
     // Titled after the checkout, never the temporary worktree; Paja's rules aren't in it.
     let claude = show(&repo, "paja/init", "CLAUDE.md");
     let name = repo.file_name().unwrap().to_string_lossy();

@@ -70,7 +70,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   change, both reviewers agree. A re-review reads the fix and checks the earlier findings are settled (high risk: the
   whole change). Mestari files no follow-up issue.
 - **Reviews hand the fixer a plan.** The reviewer, which read the whole change, decides how each finding is fixed, so
-  the cheaper fix step carries it out rather than choosing. Each finding is one step of a fix plan: `finding` (a title
+  the fix step carries it out rather than choosing. Each finding is one step of a fix plan: `finding` (a title
   line and the problem), `where` (the path, with a line or function), `fix` (the exact change; where the reviewer sees
   more than one, it picks one and says why) and `check` (a test to add or run, or behaviour to observe). The schema
   requires `where`, `fix` and `check`, except `fix` on an `outside` finding, and a `changes` verdict names at least
@@ -157,7 +157,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 - **A cheaper model only where the review reads less.** The first reviewer of a round runs as the `review` role in
   `.paja/models` (Opus here). The second high-risk reviewer, which reads the whole change as the first does, runs as
   `review-2` (Opus here too, so the stricter gate is no weaker than the first). A normal-risk re-review, which judges
-  only the fix against a fixed list of blockers, runs as `re-review` (Sonnet at medium effort here).
+  only the fix against a fixed list of blockers, runs as `re-review` (Sonnet at its default effort here).
 - **Each review is a fresh, short session.** Reviewers never share context with the builder or with each other, which
   keeps them independent and keeps each session small.
 - **One change lands at a time, on the latest default branch.** A change the reviewers approved waits for the
