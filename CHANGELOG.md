@@ -22,8 +22,14 @@ release given the wrong number keeps it, and the next one is numbered from it by
 - **Huolto checks the whole codebase along the axes you choose.** A repository can declare in `.paja/huolto`, on its
   default branch, each thing it wants checked as an axis: the paths it covers, where its standard lives (a file, or one
   section of it) and how it is measured. `paja huolto [--axis <slug>]` (MCP `huolto`) runs one axis, or every axis
-  that is due; without the file, one built-in `design` axis does what `paja survey` did. `paja survey` and its MCP tool
-  stay and run the `design` axis with the same JSON. Issues it files are titled `Huolto: <title>`.
+  that is due; without the file, one built-in `design` axis does what `paja survey` did. Each axis is due on its own,
+  a week after its last run with ten landings that touched its paths, and an idle `paja run --every` or pool runs the
+  first due one. Issues it files are titled `Huolto: <title>`; an open `Survey:` issue still counts as filed.
+
+- **Breaking: `paja survey --json` and the MCP tool `survey` return Huolto's JSON.** They still run the `design` axis,
+  but the answer lists `proposals` (`kind`, `title`, `why`, `spec`, `problems`, `issue`) in place of `findings`
+  (`rule`, `title`, `paths`, `evidence`, `cost`, `spec`, `issue`), with the run's `measure` and its `new`, `seen` and
+  `gone` counts. A script that read `findings` reads `proposals` instead.
 
 - **Huolto remembers what it found.** Each run records every problem it finds, one per place, then a second, fresh
   agent compares the list with the problems already open: new, the same as before, or gone. `paja huolto status`
@@ -33,8 +39,10 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 - **Huolto proposes work that cites the problems it fixes.** Each proposal is a fix, a change to the guidance that
   keeps causing a kind of problem, a check that catches that kind automatically, or a question for you. Add the work
-  label to accept one; close it to decline. When accepted work lands, that axis runs again at once and checks the
-  problems it answered are gone; one that is still there is marked regressed and shown first.
+  label to accept one; close it to decline. Each issue opens with `## Why`, in plain words: the problem found, the
+  files that show it, what it can cause and what fixing it gains; then the spec, its kind and the problems it answers.
+  When accepted work lands, that axis is due again at once (the next idle `paja run --every` or `paja huolto` runs it)
+  and checks the problems it answered are gone; one that is still there is marked regressed and shown first.
 
 - **Huolto traces a problem to the change that brought it in.** Where a problem has a line, Paja finds the commit
   that added it and, when Paja landed that commit, the run and pull request. `paja huolto status --json` shows both,
@@ -43,10 +51,6 @@ release given the wrong number keeps it, and the next one is numbered from it by
 - **Paja Desk has a Huolto page.** For the selected repository it shows each axis with its last run, its measure and
   trend, and its open, regressed and proposed problems; select one to see its problems in a table. Run now runs the
   axis, and Close closes a problem with a note.
-
-- **Survey issues lead with why the work matters.** A `Survey:` or `Huolto:` issue now opens with `## Why`, in plain
-  words: the problem found, the files that show it, what it can cause and what fixing it gains. The spec follows, and
-  the rule, evidence and cost come below it as detail.
 
 - **A renamed repository carries over to its new name.** When a repository is renamed or transferred on GitHub, the
   next sync records the rename, and its items, runs, spend, checkout and model choices show under the new name. `paja
