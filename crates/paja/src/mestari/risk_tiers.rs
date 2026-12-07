@@ -47,6 +47,10 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "jono/queue.rs",
         "jono/queue/tests.rs",
         "jono/replay_tests.rs",
+        // The repositories Paja knows: checkouts, renames (read in `events.rs`) and removals,
+        // and their tests; asks the forge only through the `Forge` trait.
+        "jono/repos.rs",
+        "jono/repos/tests.rs",
         // `.paja/queue`'s rules, read from the default branch; the queue's order is `jono.rs`'s.
         "jono/rules.rs",
         // Whose labelled issues are work, as `claims.rs` judges whose claims count; asks the
@@ -57,6 +61,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mcp/args.rs",
         // Huolto's tools, as `mcp.rs` holds the rest; the work is `mestari`'s.
         "mcp/huolto.rs",
+        // The repositories' tools, as `mcp.rs` holds the rest; the work is `jono`'s.
+        "mcp/repos.rs",
         // Reads the log only: the board Desk and `paja pool board` show.
         "mestari/board.rs",
         "mestari/builder.rs",

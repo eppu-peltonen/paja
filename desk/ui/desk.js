@@ -1825,6 +1825,17 @@ function repoActions(repo) {
     act("Keep running", "ghost", calling("Starting…", () => invoke("run_start", { repo: repo.repo, every: true })));
   }
   if (repo.checkout) act("Check", "ghost", calling("Checking…", () => invoke("repo_check", { repo: repo.repo })));
+  // Remove takes a stale repository (deleted, or left behind by a rename Paja couldn't see) off
+  // the list and the board. It asks once, and isn't offered while a run goes there.
+  if (!runs.desk && !runs.terminal) {
+    act("Remove", "danger", async (button) => {
+      const asked = { title: `Remove ${repo.repo}?`, text: "It leaves the repository list and the board. Nothing on GitHub or on disk changes and its history stays; add its folder again to bring it back.", verb: "Remove" };
+      if (!(await askDanger(asked))) return undefined;
+      const removed = await calling("Removing…", () => invoke("repo_remove", { repo: repo.repo }))(button);
+      if (removed && !removed.error) toast("success", "Repository removed", `${repo.repo} is off the list.`);
+      return removed;
+    });
+  }
   return buttons;
 }
 

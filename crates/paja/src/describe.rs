@@ -1,13 +1,13 @@
 //! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`,
-//! `paja survey`, `paja run` and `paja run --check` print without `--json`, and an idle `paja
+//! `paja survey`, `paja run`, `paja run --check`, `paja work show` and `paja work discuss` print without `--json`, and an idle `paja
 //! run --every` pass's triage or survey.
 
 use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    format_utc, ready, AxisRun, FiledFinding, Filing, Huolto, HuoltoStatus, IdleWork, Ran,
-    RunReport, Survey, TriageReport, Verdict,
+    format_utc, ready, AxisRun, Discussion, FiledFinding, Filing, Huolto, HuoltoStatus, IdleWork,
+    Ran, RunReport, Survey, TriageReport, Verdict,
 };
 use crate::settings::Report;
 
@@ -18,6 +18,12 @@ pub fn sync(report: &SyncReport) -> String {
         "imported {:?}, changed {:?}, closed {:?}, reopened {:?}",
         report.imported, report.changed, report.closed, report.reopened
     );
+    for renamed in &report.renamed {
+        let (from, to) = (&renamed.from, &renamed.to);
+        text.push_str(&format!(
+            "\n{from} is {to} now: its items and settings carry over"
+        ));
+    }
     if !report.freed.is_empty() {
         text.push_str(&format!("\nfreed {}", report.freed.join(", ")));
     }
@@ -361,10 +367,78 @@ pub fn idle(work: &IdleWork) -> String {
     }
 }
 
+/// An active item's run in one line: `running: round 2 of 3, fix (opus) since 14:02:11 UTC`.
+pub fn live(run: &Value) -> Option<String> {
+    let state = run["state"].as_str()?;
+    let mut line = format!(
+        "{state}: round {} of {}",
+        run["round"].as_u64().unwrap_or(0),
+        run["max_rounds"].as_u64().unwrap_or(0)
+    );
+    if let Some(step) = run["step"].as_object() {
+        line.push_str(&format!(", {}", step["role"].as_str().unwrap_or("a step")));
+        if let Some(model) = step.get("model").and_then(|m| m.as_str()) {
+            line.push_str(&format!(" ({model})"));
+        }
+        if let Some(ms) = step.get("started_ms").and_then(|m| m.as_u64()) {
+            let secs = ms / 1000 % 86_400;
+            line.push_str(&format!(
+                " since {:02}:{:02}:{:02} UTC",
+                secs / 3600,
+                secs / 60 % 60,
+                secs % 60
+            ));
+        }
+    }
+    if let Some(pr) = run["pr"].as_str() {
+        line.push_str(&format!(", {pr}"));
+    }
+    Some(line)
+}
+
+/// `answer` as an argument to type after `paja work answer N`: in single quotes, which keep the
+/// text as it is in sh and in PowerShell alike, unless it holds one (PowerShell takes curly ones
+/// for it too), a line break, or starts like a flag; then a placeholder.
+fn confirm_arg(answer: &str) -> String {
+    let quoting = [
+        '\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}', '\n', '\r',
+    ];
+    if answer.contains(quoting) || answer.starts_with('-') {
+        "\"<the answer>\"".to_string()
+    } else {
+        format!("'{answer}'")
+    }
+}
+
+/// `paja work discuss`: Mestari's reply, and the answer it drew with the command that sends it.
+pub fn talk(talk: &Discussion) -> String {
+    let mut text = format!("Mestari: {}", talk.reply);
+    if let Some(answer) = &talk.answer {
+        text.push_str(&format!("\n\nThe answer, to send: {answer}"));
+        text.push_str(&format!(
+            "\n  confirm: paja work answer {} {}",
+            talk.number,
+            confirm_arg(answer)
+        ));
+    }
+    if let Some(cost) = talk.cost_usd {
+        text.push_str(&format!("\n  (cost ${cost:.2})"));
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::mestari::{AxisRecord, Listed, Measured, Problem, SurveyFinding, Tally};
+
+    #[test]
+    fn a_confirm_argument_is_quoted_only_where_quotes_hold() {
+        assert_eq!(confirm_arg("Use v2"), "'Use v2'");
+        for odd in ["don't", "don\u{2019}t", "a\rb", "a\nb", "-x"] {
+            assert_eq!(confirm_arg(odd), "\"<the answer>\"", "{odd:?}");
+        }
+    }
 
     #[test]
     fn a_status_lists_each_axiss_open_problems_and_its_measures() {

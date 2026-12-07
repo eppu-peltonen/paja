@@ -21,8 +21,8 @@ use crate::home::Home;
 mod reads;
 
 use reads::{
-    cut_short, failed_checks, failed_job, is_user_login, label_missing, last_table, merge_refusal,
-    parse_open_issues, parse_settings, permits_writing, query_value,
+    cut_short, failed_checks, failed_job, is_repo_name, is_user_login, label_missing, last_table,
+    merge_refusal, parse_open_issues, parse_settings, permits_writing, query_value,
 };
 
 /// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
@@ -193,6 +193,23 @@ impl Forge for GhForge<'_> {
                     self.ok.path().display()
                 )
             })
+    }
+
+    /// Asked of GitHub's REST API by the old name, which GitHub redirects to a renamed or moved
+    /// repository.
+    fn current_name(&self, repo: &str) -> Result<String> {
+        if !is_repo_name(repo) {
+            bail!("{repo:?} is not a repository name of the form owner/name");
+        }
+        let out = self.gh(&["api", &format!("repos/{repo}"), "--jq", ".full_name"])?;
+        let name = out.trim();
+        if !is_repo_name(name) {
+            bail!(
+                "`{} api repos/{repo}` named no repository; check `gh auth status`",
+                program()
+            );
+        }
+        Ok(name.to_string())
     }
 
     /// Read from the REST issues listing, not `gh issue list --label`: gh answers that from

@@ -176,7 +176,8 @@ serves, and nowhere else.
      to it; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom with the
      inline error a save met above it. Repositories lists the repositories as a row list, one row each: its name and
      its status indicator (`view.js`'s `repoState`: running, stopping, failed while its last Check fails, else
-     stopped), with the row's actions on the right; under them its checkout folder in mono `code-01` `text-helper`, and
+     stopped), with the row's actions on the right (Remove, danger and last, while no run goes there: it asks once,
+     then takes the repository off the list and the board, as `paja repo remove` does); under them its checkout folder in mono `code-01` `text-helper`, and
      what the status means in a few words when it says more than the word (when the run started, the item a run from a
      terminal works on, a failing or passing Check). What is only read when wanted is folded (`<details>`), closed
      unless said: Check details, the last Check's line per check, open when it failed; Show log, the end of the run's
@@ -452,7 +453,7 @@ Desk shows a result in one of two kinds of notification, never as a paragraph ne
 
 | What | Kind | Where | Leaves |
 | --- | --- | --- | --- |
-| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added or connected, a project created while New project was closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
+| Something that finished: an issue filed, a spec written, an answer sent, settings saved, a repository added, connected or removed, a project created while New project was closed | Toast, `success` | Top right | On its own after 8 seconds (not while the pointer or the focus is on it), or its `×` |
 | An action that changed nothing (Save with every field as it was); a run started on a repository Paja isn't set up for yet, which sets it up first | Toast, `info` | Top right | As above |
 | Something that failed: a filing, a spec, an answer, a message to Mestari, a save, an add, a recommendation or a project's creation, a repository's action, closing Desk | Inline notification, `error` | Inside the modal or page it belongs to: the body's top of its modal, over Repositories' field, over Settings' Save, in the repository's row | When dismissed (`×`) or when the action next works |
 | What applies to the whole factory: the core's error, items that need the person, a version mismatch, a usage pause, a pending stop | Inline notification | Above the page (see Where things go) | When it no longer applies |
@@ -492,11 +493,12 @@ actions (`dialog .actions`, `.page-actions`);
 | Kind | Buttons |
 | --- | --- |
 | Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Recommend a stack, Create project, then Done (New project, one per step), Send answer and requeue. |
-| Danger | Stop now (header and Repositories), Stop them now and close, the confirming button of a danger confirmation (Close anyway, closing New project while it creates). |
+| Danger | Stop now (header and Repositories), a repository's Remove, Stop them now and close, the confirming button of a danger confirmation (Close anyway, closing New project while it creates, Remove). |
 | Secondary | Write spec, Back to edit, Back (New project), Connect (New project's Connect to GitHub, under its field), File issue (New project's first issue, under its fields), Leave them running and close, Ask Mestari. |
 | Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, New project (Repositories), Load from file… (New project's first issue), a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check. |
 
-Desk has no action that removes a repository; one added later is danger and asks once.
+A repository's Remove is danger and asks once ("Remove acme/app?"), saying that nothing on GitHub or on disk changes
+and that adding its folder again brings it back.
 
 ### Placement
 

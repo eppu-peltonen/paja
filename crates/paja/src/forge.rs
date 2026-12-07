@@ -34,6 +34,10 @@ pub fn titled(title: &str, prefix: &str) -> bool {
 pub trait Forge {
     /// The repository's name, `owner/name`.
     fn repo_name(&self) -> Result<String>;
+    /// What the forge calls the repository once named `repo` (`owner/name`) now: that name,
+    /// or the one it was renamed or moved to. An error when the forge can't say (no such
+    /// repository, or none this account may see).
+    fn current_name(&self, repo: &str) -> Result<String>;
     /// The open issues that carry `label`, oldest first, at most `limit` of them, each with
     /// its author.
     fn open_issues(&self, label: &str, limit: usize) -> Result<Vec<OpenIssue>>;

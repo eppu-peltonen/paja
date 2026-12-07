@@ -114,11 +114,13 @@ impl EventLog {
     /// corruption. Any bad line that ends in a newline is an error naming its line.
     ///
     /// Events an older release wrote under names since renamed are read under today's names
-    /// ([`compat::upgrade`]), so every replay sees one spelling. The lines themselves
-    /// are never changed; [`EventLog::tail`] shows them as written.
+    /// ([`compat::upgrade`]), and events about a repository its forge renamed under the
+    /// repository's newest name ([`repos::read_renamed`]), so every replay sees one spelling.
+    /// The lines themselves are never changed; [`EventLog::tail`] shows them as written.
     pub fn read_all(&self) -> Result<Vec<Event>> {
         let mut events = self.read_as_written()?;
         events.iter_mut().for_each(compat::upgrade);
+        repos::read_renamed(&mut events);
         Ok(events)
     }
 
@@ -282,6 +284,210 @@ pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+pub mod repos {
+    //! The `repo.*` events: a repository its forge renamed or moved to another owner
+    //! ([`Renamed`]), and one the person took off Paja's lists ([`Removed`]). They live under the log
+    //! because a rename is applied where the log is read: [`read_renamed`] reads every event that
+    //! names a renamed repository under its newest name, so each part's replay sees one name. The
+    //! lines in `events.jsonl` are never changed.
+
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Serialize};
+    use serde_json::Value;
+
+    use super::Event;
+
+    /// [`Renamed`].
+    pub const EV_RENAMED: &str = "repo.renamed";
+    /// [`Removed`].
+    pub const EV_REMOVED: &str = "repo.removed";
+
+    /// [`EV_RENAMED`]: the repository `from` (`owner/name`) is called `to` now.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Renamed {
+        pub from: String,
+        pub to: String,
+    }
+
+    /// [`EV_REMOVED`]: the person took repository `repo` (`owner/name`) off Paja's lists.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Removed {
+        pub repo: String,
+    }
+
+    impl Renamed {
+        /// `event` as a rename: None for another kind, and for one whose payload can't be read or
+        /// names no repository, which renames nothing.
+        pub fn read(event: &Event) -> Option<Renamed> {
+            let renamed: Renamed = (event.kind == EV_RENAMED)
+                .then(|| Renamed::deserialize(&event.data).ok())
+                .flatten()?;
+            (!renamed.from.is_empty() && !renamed.to.is_empty()).then_some(renamed)
+        }
+    }
+
+    impl Removed {
+        /// `event` as a removal: None for another kind, and for one that can't be read.
+        pub fn read(event: &Event) -> Option<Removed> {
+            (event.kind == EV_REMOVED)
+                .then(|| Removed::deserialize(&event.data).ok())
+                .flatten()
+        }
+    }
+
+    /// Each renamed repository's newest name, by every name it had before, in lower case (GitHub's
+    /// names are ASCII and match in any case). Renames chain: `a` to `b`, then `b` to `c`, reads `a`
+    /// as `c`; a rename back to an earlier name makes that name the newest again.
+    #[derive(Debug, Default)]
+    pub struct Names(BTreeMap<String, String>);
+
+    impl Names {
+        /// The names the renames in `events` leave, in log order.
+        pub fn of(events: &[Event]) -> Names {
+            let mut names: BTreeMap<String, String> = BTreeMap::new();
+            for renamed in events.iter().filter_map(Renamed::read) {
+                for newest in names.values_mut() {
+                    if renamed.from.eq_ignore_ascii_case(newest) {
+                        newest.clone_from(&renamed.to);
+                    }
+                }
+                names.insert(renamed.from.to_ascii_lowercase(), renamed.to.clone());
+                // The new name is a name of its own now, even when it was an old one before.
+                names.remove(&renamed.to.to_ascii_lowercase());
+            }
+            Names(names)
+        }
+
+        /// `repo`'s newest name: itself unless it was renamed.
+        pub fn newest<'a>(&'a self, repo: &'a str) -> &'a str {
+            self.0
+                .get(&repo.to_ascii_lowercase())
+                .map_or(repo, String::as_str)
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.0.is_empty()
+        }
+    }
+
+    /// Read each event's `repo` that names a renamed repository as its newest name ([`Names`]). The
+    /// `repo.*` events themselves are read as written: a removal names the repository as it was
+    /// called then.
+    pub(super) fn read_renamed(events: &mut [Event]) {
+        let names = Names::of(events);
+        if names.is_empty() {
+            return;
+        }
+        for event in events.iter_mut().filter(|e| !e.kind.starts_with("repo.")) {
+            if let Some(Value::String(repo)) = event.data.get_mut("repo") {
+                let newest = names.newest(repo);
+                if newest != repo {
+                    *repo = newest.to_string();
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use serde_json::json;
+
+        use super::*;
+
+        fn event(seq: u64, kind: &str, data: Value) -> Event {
+            Event {
+                v: 1,
+                seq,
+                ts_ms: seq,
+                kind: kind.into(),
+                data,
+            }
+        }
+
+        fn renamed(seq: u64, from: &str, to: &str) -> Event {
+            event(seq, EV_RENAMED, json!({ "from": from, "to": to }))
+        }
+
+        fn read(mut events: Vec<Event>) -> Vec<Value> {
+            read_renamed(&mut events);
+            events.into_iter().map(|e| e.data["repo"].clone()).collect()
+        }
+
+        #[test]
+        fn a_renamed_repository_reads_as_its_newest_name_before_and_after_the_rename() {
+            let events = vec![
+                event(
+                    1,
+                    "work.imported",
+                    json!({ "repo": "acme/old", "number": 1 }),
+                ),
+                event(
+                    2,
+                    "settings.model",
+                    json!({ "repo": "Acme/Old", "role": "build" }),
+                ),
+                event(
+                    3,
+                    "work.status",
+                    json!({ "repo": "acme/other", "number": 1 }),
+                ),
+                renamed(4, "acme/old", "acme/new"),
+                event(5, "work.claim", json!({ "repo": "acme/old", "number": 1 })),
+                event(6, EV_REMOVED, json!({ "repo": "acme/old" })),
+                event(7, "run.tampered", json!({ "repo": "/home/x/.git" })),
+            ];
+            assert_eq!(
+                read(events),
+                [
+                    json!("acme/new"),
+                    json!("acme/new"),
+                    json!("acme/other"),
+                    Value::Null,
+                    json!("acme/new"),
+                    json!("acme/old"),
+                    json!("/home/x/.git"),
+                ]
+            );
+        }
+
+        #[test]
+        fn renames_chain_and_a_rename_back_makes_the_old_name_newest_again() {
+            let chain = vec![
+                event(1, "work.imported", json!({ "repo": "a/one" })),
+                renamed(2, "a/one", "a/two"),
+                event(3, "work.imported", json!({ "repo": "a/two" })),
+                renamed(4, "A/Two", "b/three"),
+            ];
+            let names = Names::of(&chain);
+            assert_eq!(names.newest("a/one"), "b/three");
+            assert_eq!(names.newest("a/two"), "b/three");
+            assert_eq!(names.newest("b/three"), "b/three");
+            assert_eq!(
+                read(chain)[..3],
+                [json!("b/three"), Value::Null, json!("b/three")]
+            );
+
+            let back = vec![renamed(1, "a/one", "a/two"), renamed(2, "a/two", "a/one")];
+            let names = Names::of(&back);
+            assert_eq!(names.newest("a/one"), "a/one");
+            assert_eq!(names.newest("a/two"), "a/one");
+        }
+
+        #[test]
+        fn a_rename_that_cannot_be_read_renames_nothing() {
+            let events = vec![
+                event(1, "work.imported", json!({ "repo": "a/one" })),
+                event(2, EV_RENAMED, json!({ "from": "a/one" })),
+                event(3, EV_RENAMED, json!({ "from": "", "to": "a/two" })),
+                event(4, EV_RENAMED, json!({ "from": "a/one", "to": "" })),
+            ];
+            assert!(Names::of(&events).is_empty());
+            assert_eq!(read(events)[0], json!("a/one"));
+        }
+    }
 }
 
 #[cfg(test)]
