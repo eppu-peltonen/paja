@@ -174,7 +174,13 @@ serves, and nowhere else.
      view's three regions (stations, workers, next) fill the page, with a handle between each two that the person drags
      to resize them, and Kaava, which the person reads seldom, sits under them, below the fold, where the view scrolls
      to it; Repositories and Settings as one form that scrolls, Settings' Save held in view at its bottom with the
-     inline error a save met above it. Repositories lists the repositories, then Add a repository (the checkout folder's
+     inline error a save met above it. Repositories lists the repositories as a row list, one row each: its name and
+     its status indicator (`view.js`'s `repoState`: running, stopping, failed while its last Check fails, else
+     stopped), with the row's actions on the right; under them its checkout folder in `label-01` `text-helper`, and
+     what the status means in a few words when it says more than the word (when the run started, the item a run from a
+     terminal works on, a failing or passing Check). What is only read when wanted is folded (`<details>`), closed
+     unless said: Check details, the last Check's line per check, open when it failed; Show log, the end of the run's
+     output. A raw log is never shown open in the list. Then Add a repository (the checkout folder's
      field, the optional GitHub repository's field, which connects a local project to the repository the person created
      before it is added, then New project, which opens the New project modal, and Add).
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
@@ -299,8 +305,8 @@ word.
 | waiting | waiting | `○` | `status-gray` | An item queued, or blocked by another item or its plan; an idle worker. |
 | needs you | needs you | `!` | `support-warning` | An item Paja stopped on until the person answers. |
 | landed | landed | `✓` | `support-success` | An item on the default branch; a stage done. |
-| failed | failed | `✕` | `support-error` | A run or worker that failed; a stage that failed. |
-| stopped | stopped | `■` | `status-gray` | A pool that runs nothing; a worker no pool keeps; an escalated item whose issue closed. |
+| failed | failed | `✕` | `support-error` | A run or worker that failed; a stage that failed; a repository whose last Check failed. |
+| stopped | stopped | `■` | `status-gray` | A pool or repository that runs nothing; a worker no pool keeps; an escalated item whose issue closed. |
 | paused | paused | `‖` | `support-warning` | A pool a usage window holds back. |
 | stopping | stopping | `◧` | `support-warning` | A run Desk asked to stop (after this step, or now) that hasn't ended yet: the launcher's `runs.stopping`, kept across a reload. |
 

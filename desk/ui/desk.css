@@ -882,9 +882,18 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
 .toast-content { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--cds-spacing-01); }
 .toast .notification-text { white-space: normal; overflow-wrap: anywhere; }
 
-#repo-list li { padding: var(--cds-spacing-03) 0; border-bottom: 1px solid var(--cds-border-subtle-00); }
-#repo-list .row { display: flex; gap: var(--cds-spacing-03); align-items: baseline; }
-#repo-list .inline-errors:not(:empty) { margin: var(--cds-spacing-03) 0 0; }
+/* Repositories: a row list, each row its name and status with its actions on the right, its
+   checkout and state under it, and the check's lines and the run's log folded. */
+#repo-list { list-style: none; padding: 0; margin: 0 0 var(--cds-spacing-07); border-top: 1px solid var(--cds-border-subtle-00); }
+#repo-list li { padding: var(--cds-spacing-04) 0; border-bottom: 1px solid var(--cds-border-subtle-00); display: flex; flex-direction: column; gap: var(--cds-spacing-02); }
+#repo-list .repo-head { display: flex; flex-wrap: wrap; gap: var(--cds-spacing-03); align-items: center; justify-content: space-between; }
+#repo-list .repo-name { display: flex; flex-wrap: wrap; gap: var(--cds-spacing-04); align-items: baseline; min-width: 0; }
+#repo-list .repo-head .actions { margin: 0; }
+#repo-list .repo-path { color: var(--cds-text-helper); font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); overflow-wrap: anywhere; }
+#repo-list .repo-line { color: var(--cds-text-secondary); }
+#repo-list summary { cursor: pointer; color: var(--cds-text-secondary); width: max-content; }
+#repo-list pre.output { margin: var(--cds-spacing-02) 0 0; }
+#repo-list .inline-errors:not(:empty) { margin: var(--cds-spacing-02) 0 0; }
 #view-repos .field, #view-settings .field { max-width: 40rem; }
 #view-settings input.number { max-width: 10rem; }
 #view-settings .form-group:first-child .form-heading { margin-top: 0; }

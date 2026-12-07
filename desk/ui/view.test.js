@@ -913,12 +913,21 @@ test("a pending stop says what it does, in a notification and in the repository'
     ["paused", "info", "Paused", "check-usage"],
     ["stopping", "info", "Stopping", null],
   ]);
+});
+
+test("a repository's state is a status and a short line, a run before a check", () => {
   const runs = { desk: true, every: true, started_ms: 1 };
-  assert.equal(v.runLine(runs, "10:00"), "Paja keeps running here, started 10:00.");
-  assert.equal(v.runLine({ ...runs, stopping: "after_step" }, "10:00"), "Paja keeps running here, started 10:00, stopping after this step.");
-  assert.equal(v.runLine({ ...runs, every: false, stopping: "now" }, "10:00"), "Paja runs one item here, started 10:00, stopping now.");
-  assert.equal(v.runLine({ desk: false, terminal: 4 }, ""), "A paja run started elsewhere is working on #4.");
-  assert.equal(v.runLine({}, ""), "Not running.");
+  assert.deepEqual(v.repoState(runs, null, "10:00"), { state: "running", line: "Keeps running, started 10:00." });
+  assert.deepEqual(v.repoState({ ...runs, stopping: "after_step" }, null, "10:00"), { state: "stopping", line: "Keeps running, started 10:00, stopping after this step." });
+  assert.deepEqual(v.repoState({ ...runs, every: false, stopping: "now" }, { ok: false }, "10:00"), { state: "stopping", line: "Runs one item, started 10:00, stopping now." });
+  assert.deepEqual(v.repoState({ desk: false, terminal: 4 }, null, ""), { state: "running", line: "A run started from a terminal is working on #4." });
+  assert.deepEqual(v.repoState({}, { ok: false }, ""), { state: "failed", line: "Check failing: runs won't start until it is fixed." });
+  assert.deepEqual(v.repoState({}, { ok: true }, ""), { state: "stopped", line: "Check passed: ready to run." });
+  assert.deepEqual(v.repoState({}, null, ""), { state: "stopped", line: "" });
+  assert.deepEqual(v.repoState(undefined, null, ""), { state: "stopped", line: "" });
+  for (const { state } of [v.repoState(runs, null, ""), v.repoState({}, { ok: false }, ""), v.repoState({}, null, "")]) {
+    assert.notEqual(v.status(state).key, "unknown", state);
+  }
 });
 
 test("Stop now's confirmation names what is lost, with the button's verb", () => {
