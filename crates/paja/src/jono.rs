@@ -654,8 +654,11 @@ fn pin_legacy(
 }
 
 /// The queue of one repository, derived by replaying the event log.
+/// A repository asked for by a name it had before a rename is the renamed one
+/// ([`crate::events::repos::current`]), so a run that started before the rename finds its item.
 pub fn replay_repo(events: &[Event], repo: &str) -> Result<BTreeMap<u64, WorkItem>> {
-    Ok(items_in(replay(events, repo)?, repo))
+    let named = crate::events::repos::current(events, repo);
+    Ok(items_in(replay(events, repo)?, &named))
 }
 
 /// `repo`'s items among every repository's, by number.
@@ -685,7 +688,8 @@ fn replay_with_hidden(events: &[Event], fallback: &str) -> Result<Queue> {
 /// The facts of `repo` in `events`, oldest first (`repo` is the fallback, as in [`legacy_repo`]).
 fn facts_of(events: &[Event], repo: &str) -> Result<Vec<Placed>> {
     let mut facts = placed(events, repo)?;
-    facts.retain(|placed| placed.repo == repo);
+    let named = crate::events::repos::current(events, repo);
+    facts.retain(|placed| placed.repo == named);
     Ok(facts)
 }
 

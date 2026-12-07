@@ -63,6 +63,8 @@ struct Repos {
     names: Vec<Vec<String>>,
     /// Each event's key of [`NAMING`] that names a repository, with that repository.
     named: Vec<(usize, &'static str, usize)>,
+    /// The repository each name means once the whole log is read, by the name in lower case.
+    means: BTreeMap<String, usize>,
 }
 
 impl Repos {
@@ -75,6 +77,7 @@ impl Repos {
         let mut repos = Repos {
             names: Vec::new(),
             named: Vec::new(),
+            means: BTreeMap::new(),
         };
         let mut means: BTreeMap<String, usize> = BTreeMap::new();
         for (at, event) in events.iter().enumerate() {
@@ -112,7 +115,14 @@ impl Repos {
                 repos.named.push((at, key, id));
             }
         }
+        repos.means = means;
         repos
+    }
+
+    /// The name repository `id` reads as: its newest if it was ever renamed, else None, and
+    /// each of its events keeps the spelling it was written in.
+    fn renamed(&self, id: usize) -> Option<&str> {
+        (self.names[id].len() > 1).then(|| self.newest(id))
     }
 
     /// A repository first seen as `name`.
@@ -139,13 +149,28 @@ pub(super) fn read_renamed(events: &mut [Event]) {
     }
     let repos = Repos::of(events);
     for (at, key, id) in &repos.named {
-        let newest = repos.newest(*id);
+        // A repository never renamed (or a path) keeps each spelling as written.
+        let Some(newest) = repos.renamed(*id) else {
+            continue;
+        };
         if let Some(Value::String(repo)) = events[*at].data.get_mut(*key) {
             if repo != newest {
                 *repo = newest.to_string();
             }
         }
     }
+}
+
+/// What the repository `repo` (`owner/name`, any letter case) means at the end of `events` is
+/// called now: `repo` itself unless it was renamed. A run that started before a rename still
+/// finds its item by the name it started with.
+pub fn current(events: &[Event], repo: &str) -> String {
+    let repos = Repos::of(events);
+    repos
+        .means
+        .get(&repo.to_ascii_lowercase())
+        .and_then(|id| repos.renamed(*id))
+        .map_or_else(|| repo.to_string(), str::to_string)
 }
 
 /// Every earlier name of the repository called `repo` now, spelled as written: what an
@@ -328,6 +353,24 @@ mod tests {
             renamed(3, "acme/b", "acme/c"),
         ];
         assert_eq!(read(taken)[0], json!("acme/b"));
+    }
+
+    #[test]
+    fn a_name_never_renamed_keeps_each_spelling_and_current_follows_renames() {
+        let events = vec![
+            event(1, "env.created", json!({ "repo": "/x/Work/App" })),
+            event(2, "env.created", json!({ "repo": "/x/work/app" })),
+            event(3, "work.imported", json!({ "repo": "acme/old" })),
+            renamed(4, "x/y", "x/z"),
+            renamed(5, "acme/old", "acme/new"),
+        ];
+        assert_eq!(current(&events, "Acme/Old"), "acme/new");
+        assert_eq!(current(&events, "x/y"), "x/z");
+        assert_eq!(current(&events, "acme/other"), "acme/other");
+        assert_eq!(
+            read(events)[..2],
+            [json!("/x/Work/App"), json!("/x/work/app")]
+        );
     }
 
     #[test]

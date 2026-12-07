@@ -121,8 +121,11 @@ walked oldest first and each name is taken to mean one repository at each point:
 earlier name makes that name the newest again, what a run already going writes under the old name after the rename
 carries over, and once a sync names the old name again (`work.imported`, `work.synced` or `work.checkout`: a new
 repository, or one swapped in) it is that repository's own. So the old name's items, runs, spend, checkouts and model
-choices read under the new name everywhere, and the old name leaves every list. `repo.*` events, and `paja log`, are
-read as written. An item in flight at the rename keeps its old environment, whose name hashes the old name; its next
+choices read under the new name everywhere, and the old name leaves every list. A repository never renamed keeps each
+spelling as written, and so does every path. `repo.*` events, and `paja log`, are read as written. Jono asked for an
+item by a name its repository had before a rename (`events::repos::current`) answers with the renamed repository's, so
+a run that started before the rename still finds and sets its item. Its run lock is still taken under the old name,
+so until it ends a run under the new name could take the same item. An item in flight at the rename keeps its old environment, whose name hashes the old name; its next
 run starts in one named for the new name. A sync frees a closed, parked item's environment under any name the item's
 repository had (`events::repos::former`). A rename also brings back a repository removed under its old name, since
 the sync that records it records the checkout too.

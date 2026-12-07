@@ -58,12 +58,76 @@ fn a_repository_renamed_in_the_same_folder_carries_its_items_over_once() {
     let events = home.events().read_all().unwrap();
     let items = replay_repo(&events, REPO).unwrap();
     assert_eq!(items[&4].status, Status::Escalated);
-    assert!(replay_repo(&events, "acme/old").unwrap().is_empty());
+    // No list names the old name.
+    let listed: Vec<String> = list_all(&home, REPO)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.repo)
+        .collect();
+    assert_eq!(listed, [REPO]);
     assert_eq!(known_checkouts(&home, REPO).unwrap(), vec![top.clone()]);
     // Recorded once: the old name reads as the new one now, so nothing is asked again.
     assert!(record_renames(&home, &forge, REPO, &top)
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn a_run_that_started_before_the_rename_still_sets_its_items_status() {
+    let (_dir, home, top) = home_and_checkout();
+    record_checkout(&home, "acme/old", &top).unwrap();
+    imported(&home, "acme/old", 4);
+    crate::jono::set_status(&home, "acme/old", 4, Status::Active, None).unwrap();
+    append(&home, EV_RENAMED, json!({ "from": "acme/old", "to": REPO }));
+    // The run still knows its item as acme/old.
+    let set = crate::jono::set_status(&home, "acme/old", 4, Status::Escalated, Some("?"));
+    set.unwrap();
+    let events = home.events().read_all().unwrap();
+    assert_eq!(
+        replay_repo(&events, REPO).unwrap()[&4].status,
+        Status::Escalated
+    );
+    let listed: Vec<String> = list_all(&home, REPO)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.repo)
+        .collect();
+    assert_eq!(listed, [REPO]);
+}
+
+/// The case this came from: a repository renamed on GitHub, synced under its new name in the
+/// same folder before Paja knew, and the rename found by a later sync.
+#[test]
+fn a_rename_found_after_the_new_name_already_synced_merges_both_into_it() {
+    let (old, new) = ("owner/ambient-weather", "owner/weather-station");
+    let (_dir, home, top) = home_and_checkout();
+    record_checkout(&home, old, &top).unwrap();
+    imported(&home, old, 7);
+    let model = json!({ "repo": old, "role": "build", "model": "opus", "effort": null });
+    append(&home, "settings.model", model);
+    record_checkout(&home, new, &top).unwrap();
+    append(&home, "triage.ran", json!({ "repo": new }));
+    let forge = FakeForge::default();
+    forge.0.borrow_mut().names.insert(old.into(), new.into());
+
+    assert_eq!(record_renames(&home, &forge, new, &top).unwrap().len(), 1);
+    let listed: Vec<String> = list_all(&home, new)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.repo)
+        .collect();
+    assert_eq!(listed, [new]);
+    let events = home.events().read_all().unwrap();
+    let models: Vec<&str> = events
+        .iter()
+        .filter(|e| e.kind == "settings.model")
+        .filter_map(|e| e.data["repo"].as_str())
+        .collect();
+    assert_eq!(models, [new]);
+    let named: BTreeSet<String> = checkouts(&events).map(|c| c.repo).collect();
+    assert_eq!(named, BTreeSet::from([new.to_string()]));
+    assert_eq!(known_checkouts(&home, new).unwrap(), vec![top.clone()]);
+    assert!(record_renames(&home, &forge, new, &top).unwrap().is_empty());
 }
 
 #[test]
