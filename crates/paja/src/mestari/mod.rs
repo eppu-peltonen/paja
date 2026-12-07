@@ -69,8 +69,10 @@ pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use started::{is_mistake, Declined, HostRefused, Mistake};
-pub use survey::{huolto, huolto_due, survey, AxisRun, FiledFinding, Filing, Huolto, Ran};
-pub use survey::{huolto_close, huolto_status, Survey, SurveyFinding, EV_HUOLTO_RAN, EV_SURVEYED};
+pub use survey::{huolto, huolto_due, survey, AxisRun, FiledProposal, Filing, Huolto, Ran};
+pub use survey::{
+    huolto_close, huolto_status, Kind, Proposal, Refused, Survey, EV_HUOLTO_RAN, EV_SURVEYED,
+};
 pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 
@@ -83,7 +85,7 @@ use agent::{
     keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
 use arbiter::{ask_person, settle};
-use builder::{account_of, builder_prompt, deviations, question_in, show_answer};
+use builder::{account_of, builder_prompt, deviations, question_in};
 pub(crate) use decide::boundary_list;
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
@@ -99,8 +101,9 @@ use land::{comment, land_turn, parked_line, tell, Landing};
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
+use session::carried::{carried_session, new_session_id, Carried};
 use session::{printed_result, stopped, Access, Agent, Answer, Ended, Request, Start, UsageLimit};
-use usage::{recorded_totals, window_nearly_used, LiveStep};
+use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
 use vcs::{review_diff, section_names};
@@ -136,7 +139,7 @@ pub use crate::ahjo::{Tampered, EV_TAMPERED, EV_TAMPER_CHECKED};
 use crate::run::{
     Escalated, RunEvent, StepOn, StepUsage, EV_ACCOUNT, EV_ARBITRATED, EV_CHANGED, EV_CHECKED,
     EV_ESCALATED, EV_LANDED, EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP,
-    EV_STEP_DISCARDED, EV_STEP_STARTED, EV_TRANSCRIPT,
+    EV_STEP_DISCARDED, EV_TRANSCRIPT,
 };
 use crate::settings::{plain_word, RoleModel, EFFORTS, ROLES};
 
@@ -2293,122 +2296,6 @@ fn usage_stopped(
         rounds: round,
         resets_at,
     })
-}
-
-/// A builder session of an earlier run of the item, which the next run may resume.
-struct Carried {
-    session_id: String,
-    /// The short prompt the resumed session gets instead of the whole issue.
-    prompt: String,
-    /// What the recorded steps of that session add up to, to take off its running totals.
-    totals: Option<StepUsage>,
-}
-
-/// Whether `id` is safe to hand to `claude --resume` (and to a sandbox shell): a UUID-like word.
-fn is_session_id(id: &str) -> bool {
-    !id.is_empty()
-        && !id.starts_with('-')
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-}
-
-/// A new version 4 UUID, for a session Mestari names itself.
-fn new_session_id() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut bytes = [0u8; 16];
-    for chunk in bytes.chunks_mut(8) {
-        // `RandomState` is seeded by the operating system; time, process and a counter keep two
-        // ids apart even if it were not.
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u64(crate::events::now_ms());
-        hasher.write_u32(std::process::id());
-        hasher.write_u64(COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-        chunk.copy_from_slice(&hasher.finish().to_le_bytes());
-    }
-    bytes[6] = bytes[6] & 0x0f | 0x40;
-    bytes[8] = bytes[8] & 0x3f | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    )
-}
-
-/// The builder session an earlier run left for the item on `branch`, from the event log: the
-/// last one started, unless its work was discarded or the item landed since. `escalated` says
-/// the run after it ended by asking a person.
-fn earlier_session(
-    events: &[crate::events::Event],
-    repo: &str,
-    number: u64,
-    branch: &str,
-) -> Option<(String, bool)> {
-    let mut last: Option<(String, bool)> = None;
-    for event in jono::item_events(events, repo, number) {
-        match event.kind.as_str() {
-            EV_STEP_STARTED => {
-                let id = event.data["session_id"]
-                    .as_str()
-                    .filter(|id| is_session_id(id));
-                last = match (id, event.data["branch"].as_str()) {
-                    (Some(id), Some(b)) if b == branch => Some((id.to_string(), false)),
-                    _ => None,
-                };
-            }
-            EV_STEP_DISCARDED => {
-                if last
-                    .as_ref()
-                    .is_some_and(|(id, _)| event.data["session_id"].as_str() == Some(id))
-                {
-                    last = None;
-                }
-            }
-            EV_ESCALATED => {
-                if let Some((_, escalated)) = &mut last {
-                    *escalated = true;
-                }
-            }
-            EV_LANDED => last = None,
-            _ => {}
-        }
-    }
-    last
-}
-
-/// The earlier builder session to resume in this run, with the short prompt it gets. Nothing
-/// when the log holds none, or when the sandbox lost its transcript.
-fn carried_session(home: &Home, item: &WorkItem, branch: &str) -> Result<Option<Carried>> {
-    let events = home.events().read_all()?;
-    let Some((session_id, escalated)) = earlier_session(&events, &item.repo, item.number, branch)
-    else {
-        return Ok(None);
-    };
-    if !crate::sandbox::current().has_transcript(&session_id) {
-        progress(&format!(
-            "the builder's earlier session {session_id} has no transcript in the sandbox; \
-             starting a fresh one"
-        ));
-        return Ok(None);
-    }
-    let prompt = match (escalated, item.answers.last()) {
-        (true, Some(answer)) => format!(
-            "A person answered Paja's question about this issue.\n{}\nContinue with that.",
-            show_answer(answer)
-        ),
-        _ => "Your earlier session was interrupted. Check `git status` and `git log`, finish the \
-              issue, and commit."
-            .to_string(),
-    };
-    progress("resuming the builder's own session from the earlier run");
-    Ok(Some(Carried {
-        totals: recorded_totals(&events, &item.repo, item.number, &session_id),
-        session_id,
-        prompt,
-    }))
 }
 
 /// Record that a step of `round` starts, for anyone following the run: an agent step of

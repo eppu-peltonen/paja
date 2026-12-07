@@ -1,57 +1,61 @@
 //! `paja huolto` (and `paja survey`, its `design` axis): the one agent that reads the whole
 //! codebase rather than one change. Every other agent in the loop sees a diff, so code that
 //! drifts from a standard one reasonable change at a time is never caught there. One run checks
-//! one axis of `.paja/huolto` (`huolto/axes.rs`): it looks, compares and records
+//! one axis of `.paja/huolto` (`huolto/axes.rs`): it looks, compares, records and proposes
 //! (`huolto/steps.rs`). The look, one fresh read-only session on the `survey` role, reads the
 //! default branch against the axis's standard, given what Paja measured within its paths (the
-//! structure report and the churn of recent landings, `given.rs`), lists every problem it finds
-//! and drafts at most three specs, worst first. Each spec is filed as an issue titled `Huolto:
-//! <title>` with no label (`issues.rs`), so it isn't work until the person adds the work label,
-//! which is their approval. When each axis is due is `due.rs`'s.
+//! structure report and the churn of recent landings, `given.rs`), and lists every problem it
+//! finds. Once they are recorded, the propose step drafts at most three proposals citing them
+//! (`huolto/propose.rs`), each filed as an issue titled `Huolto: <title>` with no label
+//! (`huolto/issues.rs`), so it isn't work until the person adds the work label, which is their
+//! approval; closing it declines it. When each axis is due is `due.rs`'s.
 
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
-use serde_json::{json, Value};
 
 use super::agent::{start_sandbox, ClaudeCode};
 use super::checks::builder_programs;
 use super::huolto::axes::{self, Axis, Measure, DESIGN, HUOLTO_FILE};
-use super::huolto::record::Tally;
+use super::huolto::issues::{self, OpenSurvey};
+use super::huolto::record::cites::Cites;
+use super::huolto::record::{self, Problem, Tally};
 use super::huolto::run::Run;
-use super::huolto::steps::Sessions;
+use super::huolto::steps::{Brief, Checked, Sessions};
 use super::huolto::{prompt, ROLE};
 use super::vcs::fetch_tip;
 use super::{is_tampered, models_on, repo_settings};
 use crate::ahjo;
-use crate::forge::GhForge;
+use crate::forge::{Forge, GhForge};
 use crate::home::Home;
 use crate::jono::{self, Labels};
 
 /// A survey ran, before Huolto had axes: `{repo, base, findings, model, steps}` or `{repo, base,
 /// failed: true, model, steps}`. No longer written; read as a run of the `design` axis.
 pub const EV_SURVEYED: &str = "survey.ran";
+pub use super::huolto::issues::{FiledProposal, Filing};
 pub use super::huolto::problems::{huolto_close, huolto_status};
+pub use super::huolto::propose::{Kind, Proposal, Refused};
 pub use super::huolto::record::EV_HUOLTO_RAN;
-pub use super::huolto::SurveyFinding;
 
 mod due;
 mod given;
-mod issues;
 pub use due::huolto_due;
 pub(super) use due::survey_if_due;
 use given::gather;
-pub use issues::{FiledFinding, Filing};
 
-/// What one axis's run returns: at most three findings, worst first, each with its issue, and
-/// the run's tally of the problems it recorded.
+/// What one axis's run returns: at most three proposals, each with its issue, those Paja
+/// refused, and the run's tally of the problems it recorded.
 #[derive(Debug, Serialize)]
 pub struct Survey {
     pub repo: String,
     /// The default branch's commit the run read.
     pub base: String,
-    pub findings: Vec<FiledFinding>,
+    pub proposals: Vec<FiledProposal>,
+    /// The proposals Paja refused to file, with why; left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<Refused>,
     /// What the axis's `measure command` printed; left out for an axis that counts findings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measured: Option<f64>,
@@ -60,6 +64,16 @@ pub struct Survey {
     /// Why the look found the axis's paths too big to cover, when it did; nothing was recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub too_big: Option<String>,
+}
+
+/// A filed proposal as `huolto.ran` records it: its kind, title and issue, and what it cites.
+#[derive(Serialize)]
+struct Recorded<'a> {
+    kind: Kind,
+    title: &'a str,
+    issue: &'a Filing,
+    #[serde(flatten)]
+    cites: Cites,
 }
 
 /// What `paja huolto` without an axis returns: each due axis's run, in the file's order.
@@ -91,9 +105,9 @@ pub fn survey(home: &Home, repo: &Path) -> Result<Survey> {
 }
 
 /// Check the repository checked out at `repo` along its axis `slug`: one read-only agent reads
-/// its default branch and drafts at most three specs, each filed as an unlabelled `Huolto:`
-/// issue unless an open one has it. Recorded as `huolto.ran` and, when it filed any, told
-/// through Posti.
+/// its default branch and lists its problems, which Paja records, then drafts at most three
+/// proposals citing them, each filed as an unlabelled `Huolto:` issue unless an open one has it.
+/// Recorded as `huolto.ran` and, when it filed any, told through Posti.
 pub fn huolto(home: &Home, repo: &Path, slug: &str) -> Result<Survey> {
     let repo = std::path::absolute(repo)?;
     ahjo::ensure_untampered(home, &repo)?;
@@ -157,11 +171,7 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
     let open = issues::open(&forge)
         .context("listing the open `Huolto:` and `Survey:` issues; check `gh auth status`")?;
     let work_label = Labels::of_default_branch(&ok)?.work;
-    let (mut titles, more) = issues::open_titles(&open);
-    if more > 0 {
-        titles.push(format!("(and {more} older ones not shown)"));
-    }
-    let given = gather(repo, &base, branch, &axis, titles)?;
+    let given = gather(repo, &base, branch, &axis)?;
     let models = models_on(home, &name, repo, &base, branch)?;
     let run = Run {
         home,
@@ -171,6 +181,12 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
         base,
         axis,
     };
+    note_declined(&run, &forge, &open, &work_label)?;
+    let (mut titles, more) = issues::open_titles(&open);
+    if more > 0 {
+        titles.push(format!("(and {more} older ones not shown)"));
+    }
+    let cited = issues::cited(&open);
     let _sandbox = crate::sandbox::enter(start_sandbox(home, repo, &run.base)?);
     let agent = ClaudeCode::new(home);
     let prompt = prompt(&run.axis, &given);
@@ -182,30 +198,21 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
             env,
             models: &models,
         };
-        match run.look_and_compare(&sessions, &prompt, measured) {
+        let brief = Brief {
+            prompt: &prompt,
+            measured,
+            cited: &cited,
+            open_issues: &titles,
+        };
+        match run.check(&sessions, &brief) {
             // Out of the checkout as its own error, so the checkout is kept for the person.
             Err(stop) if is_tampered(&stop.error) => Err(stop.error),
             ran => Ok(ran),
         }
     });
     let checked = run.settle(ran)?;
-    let findings = issues::Filer {
-        forge: &forge,
-        open,
-        work_label: &work_label,
-        base: &run.base,
-        repo,
-        factory_home: home.root(),
-    }
-    .file(checked.findings.clone());
-    let recorded: Vec<Value> = findings
-        .iter()
-        .map(|FiledFinding { finding: f, issue }| {
-            json!({ "rule": f.rule, "title": f.title, "paths": f.paths, "issue": issue })
-        })
-        .collect();
-    let tally = run.record_checked(&checked, recorded)?;
-    let count = |of: fn(&Filing) -> bool| findings.iter().filter(|f| of(&f.issue)).count();
+    let (proposals, tally) = file_and_record(&run, &forge, open, &work_label, &checked)?;
+    let count = |of: fn(&Filing) -> bool| proposals.iter().filter(|f| of(&f.issue)).count();
     let filed = count(|i| matches!(i, Filing::Filed { .. }));
     let failed = count(|i| matches!(i, Filing::Failed { .. }));
     if filed + failed > 0 {
@@ -217,52 +224,74 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
         measured: tally.measure.filter(|_| command),
         base: run.base,
         repo: name,
-        findings,
+        proposals,
+        refused: checked.refused,
         tally,
         too_big: checked.too_big,
     })
 }
 
-/// The look's findings in a result shaped as an agent session's (`structured_output`); None
-/// when it has no list of problems and findings.
-#[cfg(test)]
-fn findings_of(out: &Value) -> Option<Vec<SurveyFinding>> {
-    serde_json::from_value(out.get("structured_output")?.clone())
-        .ok()
-        .map(|s: super::huolto::Surveyed| super::huolto::findings(s.findings))
+/// Record, as `huolto.declined`, each proposal of `run`'s axis the person declined since the
+/// axis's last run: one no longer among the `open` issues, closed without the work label.
+fn note_declined(
+    run: &Run,
+    forge: &dyn Forge,
+    open: &[OpenSurvey],
+    work_label: &str,
+) -> Result<()> {
+    let events = run.home.events().read_all()?;
+    let record = record::replay(&events, run.name);
+    let declined = issues::declined(forge, record.pending(&run.axis.slug), open, work_label)?;
+    run.record_declined(&declined)
+}
+
+/// File the proposals `run` `checked` on `forge`, unless an `open` issue has one, each listing
+/// the problems it cites as the record has them now, then record `huolto.ran` with each and
+/// what it cites. The proposals with their issues, and the run's tally.
+fn file_and_record(
+    run: &Run,
+    forge: &dyn Forge,
+    open: Vec<OpenSurvey>,
+    work_label: &str,
+    checked: &Checked,
+) -> Result<(Vec<FiledProposal>, Tally)> {
+    let events = run.home.events().read_all()?;
+    let record = record::replay(&events, run.name);
+    let problems: Vec<Problem> = record.open(&run.axis.slug).into_iter().cloned().collect();
+    let proposals = issues::Filer {
+        forge,
+        open,
+        work_label,
+        base: &run.base,
+        problems: &problems,
+        repo: run.repo,
+        factory_home: run.home.root(),
+    }
+    .file(checked.proposals.clone());
+    let recorded = proposals
+        .iter()
+        .map(|FiledProposal { proposal: p, issue }| {
+            let cites = Cites {
+                number: issue.filed_number(),
+                problems: p.problems.clone(),
+            };
+            let recorded = Recorded {
+                kind: p.kind,
+                title: &p.title,
+                issue,
+                cites,
+            };
+            serde_json::to_value(recorded)
+        })
+        .collect::<serde_json::Result<Vec<_>>>()?;
+    let tally = run.record_checked(checked, recorded)?;
+    Ok((proposals, tally))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_answer_is_capped_at_three_and_needs_a_title_a_why_and_a_spec() {
-        let finding = |title: &str, spec: &str| {
-            json!({"rule": "6", "title": title, "why": " It breaks.\n", "paths": ["a.rs"],
-                   "evidence": "e", "cost": "c", "spec": spec})
-        };
-        let mut no_why = finding("No why", "body");
-        no_why["why"] = json!("  ");
-        let out = json!({"structured_output": {"problems": [], "findings": [
-            finding("Split\n run", " ## Goal\n\nG.\n\nTouches: a.rs \n"),
-            finding(" ", "body"),
-            no_why,
-            finding("B", "b"),
-            finding("C", "c"),
-            finding("D", "d"),
-        ]}});
-        let found = findings_of(&out).unwrap();
-        let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
-        assert_eq!(titles, ["Split run", "B", "C"]);
-        assert_eq!(found[0].spec, "## Goal\n\nG.\n\nTouches: a.rs");
-        assert_eq!(found[0].why, "It breaks.");
-        let none =
-            findings_of(&json!({"structured_output": {"problems": [], "findings": []}})).unwrap();
-        assert!(findings_of(&json!({"structured_output": {"findings": []}})).is_none());
-        assert!(none.is_empty());
-        assert!(findings_of(&json!({"result": "done"})).is_none());
-    }
+    use serde_json::json;
 
     #[test]
     fn a_measure_runs_only_a_program_commands_allows() {
@@ -309,7 +338,8 @@ mod tests {
         let survey = Survey {
             repo: "acme/app".into(),
             base: "abc".into(),
-            findings: Vec::new(),
+            proposals: Vec::new(),
+            refused: Vec::new(),
             measured: None,
             tally: Tally {
                 measure: Some(2.0),
@@ -321,7 +351,7 @@ mod tests {
         };
         assert_eq!(
             ran(Ran::Surveyed { survey }),
-            json!({"axis": "desk", "survey": {"repo": "acme/app", "base": "abc", "findings": [],
+            json!({"axis": "desk", "survey": {"repo": "acme/app", "base": "abc", "proposals": [],
                    "measure": 2.0, "new": 1, "seen": 1, "gone": 0}})
         );
         assert_eq!(

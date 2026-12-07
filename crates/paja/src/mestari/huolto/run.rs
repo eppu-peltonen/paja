@@ -6,9 +6,10 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::record::{At, Decided, Tally, EV_HUOLTO_RAN};
+use super::record::cites::{self, Pending};
+use super::record::{Decided, Tally, EV_HUOLTO_RAN};
 use super::steps::Checked;
-use super::{problems, ROLE};
+use super::ROLE;
 use crate::ahjo::{self, CreateOptions, Env};
 use crate::home::Home;
 use crate::jono;
@@ -41,31 +42,42 @@ impl Run<'_> {
         crate::mestari::record(self.home, EV_HUOLTO_RAN, data)
     }
 
-    /// Record a run that `checked` its axis: what it decided about each problem, then
-    /// `huolto.ran` with its `findings` as filed, what each session spent and the run's tally.
+    /// Record a run that `checked` its axis, whose steps recorded what it decided about each
+    /// problem: `huolto.ran` with its `proposals` as filed, those Paja refused, what each
+    /// session spent and the run's tally.
     pub(in crate::mestari) fn record_checked(
         &self,
         checked: &Checked,
-        findings: Vec<Value>,
+        proposals: Vec<Value>,
     ) -> Result<Tally> {
         let decided = checked.decided.clone().unwrap_or_default();
-        if checked.decided.is_some() {
-            let at = At {
-                repo: self.name,
-                axis: &self.axis.slug,
-                base: &self.base,
-            };
-            problems::write(self.home, &at, &decided)?;
-        }
         let tally = Decided::tally(&decided, checked.measure);
         let mut outcome = serde_json::to_value(&tally)?;
-        outcome["findings"] = json!(findings);
+        outcome["proposals"] = json!(proposals);
         outcome["steps"] = json!(checked.spent);
+        if !checked.refused.is_empty() {
+            outcome["refused"] = json!(checked.refused);
+        }
         if let Some(why) = &checked.too_big {
             outcome["too_big"] = json!(why);
         }
         self.record(outcome)?;
         Ok(tally)
+    }
+
+    /// Record each of the axis's proposals in `declined` as `huolto.declined`, holding the
+    /// home's lock.
+    pub(in crate::mestari) fn record_declined(&self, declined: &[Pending]) -> Result<()> {
+        if declined.is_empty() {
+            return Ok(());
+        }
+        let lock = self.home.lock()?;
+        let log = self.home.events();
+        for pending in declined {
+            let (kind, data) = cites::declined(self.name, &self.axis.slug, pending);
+            log.append(&lock, kind, data)?;
+        }
+        Ok(())
     }
 
     /// The error of a run that gave no usable answer, recorded as failed when its sessions

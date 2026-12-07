@@ -22,13 +22,7 @@ const COMMIT_MARK: char = '\u{1e}';
 /// What the agent is given about commit `base` of `branch` for `axis`: its standard, the
 /// structure report by the commit's own `.paja/structure`, and the churn of its last
 /// [`CHURN_COMMITS`] commits, both within the axis's paths.
-pub(super) fn gather(
-    repo: &Path,
-    base: &str,
-    branch: &str,
-    axis: &Axis,
-    open: Vec<String>,
-) -> Result<Given> {
+pub(super) fn gather(repo: &Path, base: &str, branch: &str, axis: &Axis) -> Result<Given> {
     let rules = read_from_base(repo, base, &axis.rules.path)
         .with_context(|| format!("reading {} from {branch}", axis.rules.path))?;
     let standing = structure::standing(repo, base, branch, LONGEST, &axis.paths)?;
@@ -51,7 +45,6 @@ pub(super) fn gather(
         standard: standard(rules.as_deref(), axis.rules.heading.as_deref()),
         standing,
         churn: churn(&log, |path| axis.covers(path)),
-        open,
     })
 }
 

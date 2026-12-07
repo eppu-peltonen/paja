@@ -4,11 +4,14 @@
 //!
 //! A run's look lists every problem it finds, one entry per problem and place. Its compare step
 //! says which entries are the same as a recorded problem and which open problems it checked are
-//! gone; [`decide`] holds that answer to the record, and [`written`] turns what it decided into
+//! gone; [`decide`] (`compared.rs`) holds that answer to the record, and [`written`] turns what it decided into
 //! events: `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id minted
-//! here), `huolto.seen` and `huolto.gone` (`{repo, axis, id, base}`). The person closes a problem
-//! by hand with `huolto.closed` (`{repo, axis, id, note}`); a later `huolto.seen` reopens it.
-//! Each run's `huolto.ran` carries its [`Tally`].
+//! here), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis,
+//! id, base}`). The person closes a problem by hand with `huolto.closed` (`{repo, axis, id,
+//! note}`); a later `huolto.seen` reopens it. Each run's `huolto.ran` carries its [`Tally`] and
+//! its proposals, each with what it cites (`cites.rs`). A problem cited by a declined proposal
+//! isn't proposed again; one whose proposal's item landed is checked by the axis's next run,
+//! which is due at once, and recorded regressed when it is still there.
 
 use std::collections::HashSet;
 
@@ -17,14 +20,21 @@ use serde_json::{json, Value};
 
 use crate::events::Event;
 
-/// An axis ran: `{repo, axis, base, findings: [{rule, title, paths, issue: {state, url |
-/// error}}], model, steps}` and the run's [`Tally`] (with `too_big` when the look found the
-/// axis too big to cover), or, when it gave no usable answer, `{repo, axis, base, failed: true,
-/// model, steps}`. Read for when the axis is next due and for its measures.
+pub(in crate::mestari) mod cites;
+pub(in crate::mestari) mod compared;
+use cites::{Answered, Filed, Pending};
+pub(in crate::mestari) use compared::{decide, Compared};
+
+/// An axis ran: `{repo, axis, base, proposals: [{kind, title, problems, number, issue: {state,
+/// url | error}}], model, steps}` and the run's [`Tally`] (with `too_big` when the look found
+/// the axis too big to cover, and `refused` when Paja refused any proposal), or, when it gave no
+/// usable answer, `{repo, axis, base, failed: true, model, steps}`. Runs from before proposals
+/// carry `findings` instead. Read for when the axis is next due, its measures and its proposals.
 pub const EV_HUOLTO_RAN: &str = "huolto.ran";
 /// A problem a run found that the record didn't have.
 const EV_FOUND: &str = "huolto.found";
-/// An open or closed problem a run found again, or checked and found still there.
+/// An open or closed problem a run found again, or checked and found still there; `regressed`
+/// when a proposal citing it landed since the axis's last run.
 const EV_SEEN: &str = "huolto.seen";
 /// An open problem a run's compare step checked and found no longer true.
 const EV_GONE: &str = "huolto.gone";
@@ -79,6 +89,8 @@ pub struct Problem {
     /// The default branch's commit it was first found at, and last seen at.
     pub found: String,
     pub seen: String,
+    /// Still there after a change that should have fixed it landed; shown first.
+    pub regressed: bool,
 }
 
 /// Where a recorded problem stands.
@@ -88,6 +100,26 @@ enum Standing {
     /// Closed by the person; a run that finds it again reopens it.
     Closed,
     Gone,
+}
+
+/// Where a recorded problem stands with the proposals that cite it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cited {
+    /// No answered proposal holds it back: it may be proposed.
+    Free,
+    /// A proposal citing it was declined: never proposed again.
+    Declined,
+    /// A proposal citing it landed, in the event numbered so; the axis's next run checks it.
+    FixLanded(u64),
+}
+
+/// A recorded problem with its axis and where it stands.
+#[derive(Debug)]
+struct Entry {
+    axis: String,
+    problem: Problem,
+    standing: Standing,
+    cited: Cited,
 }
 
 /// The numbers a run's `huolto.ran` carries: the axis's measure (the count of problems the look
@@ -135,36 +167,6 @@ pub struct Closed {
     pub note: String,
 }
 
-/// The compare step's answer, as its schema (`compare.rs`) shapes it.
-#[derive(Debug, Clone, Deserialize)]
-pub(in crate::mestari) struct Compared {
-    /// The listed entries that are a recorded problem.
-    pub(in crate::mestari) same: Vec<Same>,
-    /// The open problems no entry is, which it checked.
-    pub(in crate::mestari) checked: Vec<Checked>,
-}
-
-/// A listed entry, by its number from 1, that is the recorded problem `id`.
-#[derive(Debug, Clone, Deserialize)]
-pub(in crate::mestari) struct Same {
-    pub(in crate::mestari) entry: usize,
-    pub(in crate::mestari) id: String,
-}
-
-/// An open problem the compare step checked, and what it found.
-#[derive(Debug, Clone, Deserialize)]
-pub(in crate::mestari) struct Checked {
-    pub(in crate::mestari) id: String,
-    pub(in crate::mestari) verdict: Verdict,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(in crate::mestari) enum Verdict {
-    Gone,
-    StillThere,
-}
-
 /// What a run's compare step decided, held to the record.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(in crate::mestari) struct Decided {
@@ -199,12 +201,14 @@ impl Decided {
 #[derive(Debug, Default)]
 pub(in crate::mestari) struct Record {
     repo: String,
-    /// Each problem with its axis and standing, in the order found.
-    problems: Vec<(String, Problem, Standing)>,
+    /// Each problem, in the order found.
+    problems: Vec<Entry>,
     /// Each run's measure, oldest first, with its axis.
     measures: Vec<(String, Measured)>,
     /// The axes in the order they first appear.
     axes: Vec<String>,
+    /// The filed proposals the person hasn't answered.
+    filed: Filed,
 }
 
 /// The fields a problem's events share.
@@ -215,6 +219,8 @@ struct Of {
     id: String,
     #[serde(default)]
     base: Option<String>,
+    #[serde(default)]
+    regressed: bool,
 }
 
 #[derive(Deserialize)]
@@ -271,14 +277,29 @@ impl Record {
                     listed: found.listed,
                     found: base.clone(),
                     seen: base,
+                    regressed: false,
                 };
                 self.note_axis(&found.of.axis);
-                self.problems.push((found.of.axis, problem, Standing::Open));
+                self.problems.push(Entry {
+                    axis: found.of.axis,
+                    problem,
+                    standing: Standing::Open,
+                    cited: Cited::Free,
+                });
             }
             EV_SEEN | EV_GONE | EV_CLOSED => self.mark(event),
             EV_HUOLTO_RAN => self.ran(event),
             _ => {}
         }
+        if let Some(answered) = self.filed.apply(&self.repo, event) {
+            self.answered(answered, event.seq);
+        }
+    }
+
+    /// The problem `id` of `axis`.
+    fn entry(&mut self, axis: &str, id: &str) -> Option<&mut Entry> {
+        let mut entries = self.problems.iter_mut();
+        entries.find(|e| e.axis == axis && e.problem.id == id)
     }
 
     /// A problem seen again, gone or closed.
@@ -289,20 +310,41 @@ impl Record {
         if of.repo != self.repo {
             return;
         }
-        let found = self
-            .problems
-            .iter_mut()
-            .find(|(axis, p, _)| *axis == of.axis && p.id == of.id);
-        let Some((_, problem, standing)) = found else {
+        let Some(entry) = self.entry(&of.axis, &of.id) else {
             return;
         };
-        *standing = match event.kind.as_str() {
+        entry.standing = match event.kind.as_str() {
             EV_SEEN => Standing::Open,
             EV_GONE => Standing::Gone,
             _ => Standing::Closed,
         };
+        match event.kind.as_str() {
+            EV_SEEN if of.regressed => {
+                entry.problem.regressed = true;
+                entry.cited = Cited::Free;
+            }
+            EV_GONE => {
+                entry.problem.regressed = false;
+                entry.cited = Cited::Free;
+            }
+            _ => {}
+        }
         if let (Some(base), true) = (of.base, event.kind == EV_SEEN) {
-            problem.seen = base;
+            entry.problem.seen = base;
+        }
+    }
+
+    /// The problems a proposal the person `answered` cites, marked declined or, by the event
+    /// numbered `seq`, with their fix landed.
+    fn answered(&mut self, answered: Answered, seq: u64) {
+        let (axis, ids, cited) = match answered {
+            Answered::Declined { axis, ids } => (axis, ids, Cited::Declined),
+            Answered::Landed { axis, ids } => (axis, ids, Cited::FixLanded(seq)),
+        };
+        for id in &ids {
+            if let Some(entry) = self.entry(&axis, id) {
+                entry.cited = cited;
+            }
         }
     }
 
@@ -318,6 +360,13 @@ impl Record {
             return;
         }
         self.note_axis(&axis);
+        // This run was the check a landed fix was owed: what it saw or found gone is applied
+        // already, since `huolto.seen` and `huolto.gone` come before `huolto.ran`.
+        for entry in self.problems.iter_mut().filter(|e| e.axis == axis) {
+            if matches!(entry.cited, Cited::FixLanded(seq) if seq < event.seq) {
+                entry.cited = Cited::Free;
+            }
+        }
         let tally = Tally {
             measure: ran.measure,
             new,
@@ -338,23 +387,60 @@ impl Record {
         }
     }
 
-    /// The problems of `axis` that stand as `standing`, in the order found.
-    fn of(&self, axis: &str, standing: Standing) -> Vec<&Problem> {
-        self.problems
+    /// The entries of `axis` that stand as `standing`, regressed ones first, else in the order
+    /// found.
+    fn of(&self, axis: &str, standing: Standing) -> Vec<&Entry> {
+        let mut of: Vec<&Entry> = self
+            .problems
             .iter()
-            .filter(|(a, _, s)| a == axis && *s == standing)
-            .map(|(_, p, _)| p)
+            .filter(|e| e.axis == axis && e.standing == standing)
+            .collect();
+        of.sort_by_key(|e| !e.problem.regressed);
+        of
+    }
+
+    /// The open problems of `axis`, regressed ones first, else in the order found.
+    pub(in crate::mestari) fn open(&self, axis: &str) -> Vec<&Problem> {
+        let open = self.of(axis, Standing::Open).into_iter();
+        open.map(|e| &e.problem).collect()
+    }
+
+    /// The open problems of `axis` a proposal may cite: none whose proposal was declined or
+    /// whose fix landed and isn't checked yet, nor any of `cited`, the ids open issues cite.
+    pub(in crate::mestari) fn proposable(
+        &self,
+        axis: &str,
+        cited: &HashSet<String>,
+    ) -> Vec<&Problem> {
+        let open = self.of(axis, Standing::Open).into_iter();
+        open.filter(|e| e.cited == Cited::Free && !cited.contains(&e.problem.id))
+            .map(|e| &e.problem)
             .collect()
     }
 
-    /// The open problems of `axis`, in the order found.
-    pub(in crate::mestari) fn open(&self, axis: &str) -> Vec<&Problem> {
-        self.of(axis, Standing::Open)
+    /// The open problems of `axis` a landed change should have fixed, which its next run checks.
+    pub(in crate::mestari) fn fixed(&self, axis: &str) -> Vec<&Problem> {
+        let open = self.of(axis, Standing::Open).into_iter();
+        open.filter(|e| matches!(e.cited, Cited::FixLanded(_)))
+            .map(|e| &e.problem)
+            .collect()
+    }
+
+    /// Whether a change citing a problem of `axis` landed after the event numbered `since`.
+    pub(in crate::mestari) fn fix_landed_after(&self, axis: &str, since: u64) -> bool {
+        let mut entries = self.problems.iter().filter(|e| e.axis == axis);
+        entries.any(|e| matches!(e.cited, Cited::FixLanded(seq) if seq > since))
+    }
+
+    /// The proposals of `axis` filed as issues the person hasn't answered, oldest first.
+    pub(in crate::mestari) fn pending(&self, axis: &str) -> Vec<&Pending> {
+        self.filed.pending(axis)
     }
 
     /// The problems of `axis` the person closed by hand.
     pub(in crate::mestari) fn closed(&self, axis: &str) -> Vec<&Problem> {
-        self.of(axis, Standing::Closed)
+        let closed = self.of(axis, Standing::Closed).into_iter();
+        closed.map(|e| &e.problem).collect()
     }
 
     /// Each axis's open problems and last measures; only `axis` when one is given, empty when
@@ -402,7 +488,8 @@ impl Record {
             ));
         }
         let repo = &self.repo;
-        let Some((axis, _, standing)) = self.problems.iter().find(|(_, p, _)| p.id == id) else {
+        let Some(Entry { axis, standing, .. }) = self.problems.iter().find(|e| e.problem.id == id)
+        else {
             return Err(format!(
                 "{repo} has no Huolto problem `{id}`; `paja huolto status` lists the open ones"
             ));
@@ -429,65 +516,8 @@ impl Record {
 
     /// The number the next problem found along `axis` gets.
     fn next_number(&self, axis: &str) -> usize {
-        self.problems.iter().filter(|(a, _, _)| a == axis).count() + 1
+        self.problems.iter().filter(|e| e.axis == axis).count() + 1
     }
-}
-
-/// Hold the compare step's answer to the record: every id it names is a problem of `axis` (an
-/// entry may be the same as one the person closed; only an open one is checked), every entry it
-/// names is on the `listed`, and nothing is named twice. What it decided, or why it is refused.
-pub(in crate::mestari) fn decide(
-    record: &Record,
-    axis: &str,
-    listed: &[Listed],
-    compared: &Compared,
-) -> Result<Decided, String> {
-    let open: HashSet<&str> = record.open(axis).iter().map(|p| p.id.as_str()).collect();
-    let closed: HashSet<&str> = record.closed(axis).iter().map(|p| p.id.as_str()).collect();
-    let mut ids = HashSet::new();
-    let mut entries = HashSet::new();
-    let mut seen = Vec::new();
-    for same in &compared.same {
-        if same.entry == 0 || same.entry > listed.len() {
-            return Err(format!(
-                "entry {} is not on the list, whose entries are 1 to {}",
-                same.entry,
-                listed.len()
-            ));
-        }
-        if !entries.insert(same.entry) {
-            return Err(format!("entry {} is named twice", same.entry));
-        }
-        let id = same.id.as_str();
-        if !open.contains(id) && !closed.contains(id) {
-            return Err(format!(
-                "`{id}` is no recorded problem of the `{axis}` axis"
-            ));
-        }
-        if !ids.insert(id) {
-            return Err(format!("`{id}` is named twice"));
-        }
-        seen.push(same.id.clone());
-    }
-    let mut gone = Vec::new();
-    for checked in &compared.checked {
-        let id = checked.id.as_str();
-        if !open.contains(id) {
-            return Err(format!("`{id}` is no open problem of the `{axis}` axis"));
-        }
-        if !ids.insert(id) {
-            return Err(format!("`{id}` is named twice"));
-        }
-        match checked.verdict {
-            Verdict::Gone => gone.push(checked.id.clone()),
-            Verdict::StillThere => seen.push(checked.id.clone()),
-        }
-    }
-    let new = (1..=listed.len())
-        .filter(|n| !entries.contains(n))
-        .map(|n| listed[n - 1].clone())
-        .collect();
-    Ok(Decided { new, seen, gone })
 }
 
 /// Where a run's events go: its repository, axis and the default branch's commit it read.
@@ -498,7 +528,7 @@ pub(in crate::mestari) struct At<'a> {
 }
 
 /// The events that record what a run `decided`, in order, each new problem given the next id
-/// of the axis in `record`.
+/// of the axis in `record`. A problem seen again after a change citing it landed is regressed.
 pub(in crate::mestari) fn written(
     record: &Record,
     at: &At,
@@ -514,20 +544,20 @@ pub(in crate::mestari) fn written(
         });
         (EV_FOUND, data)
     });
-    let marked = |kind: &'static str, ids: &[String]| -> Vec<(&'static str, Value)> {
-        ids.iter()
-            .map(|id| {
-                (
-                    kind,
-                    json!({"repo": repo, "axis": axis, "id": id, "base": base}),
-                )
-            })
-            .collect()
-    };
-    found
-        .chain(marked(EV_SEEN, &decided.seen))
-        .chain(marked(EV_GONE, &decided.gone))
-        .collect()
+    let fixed: HashSet<&str> = record.fixed(axis).iter().map(|p| p.id.as_str()).collect();
+    let seen = decided.seen.iter().map(|id| {
+        let regressed = fixed.contains(id.as_str());
+        let data =
+            json!({"repo": repo, "axis": axis, "id": id, "base": base, "regressed": regressed});
+        (EV_SEEN, data)
+    });
+    let gone = decided.gone.iter().map(|id| {
+        (
+            EV_GONE,
+            json!({"repo": repo, "axis": axis, "id": id, "base": base}),
+        )
+    });
+    found.chain(seen).chain(gone).collect()
 }
 
 #[cfg(test)]

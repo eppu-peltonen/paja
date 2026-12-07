@@ -3,7 +3,7 @@
 pub(in crate::mestari) use crate::run::{Approval, Prior};
 
 use crate::mestari::follow_ups::{Finding, FindingKind};
-use crate::mestari::Carried;
+use crate::mestari::session::carried::Carried;
 use crate::run::StepUsage;
 
 /// What an item's run carries from round to round, and what the round under way has found.

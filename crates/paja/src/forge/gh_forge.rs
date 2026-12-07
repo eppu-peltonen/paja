@@ -244,7 +244,7 @@ impl Forge for GhForge<'_> {
             "--search",
             &search,
             "--json",
-            "number,title,url,labels,author",
+            "number,title,body,url,labels,author",
             "--limit",
             &limit,
         ])?;
