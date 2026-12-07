@@ -53,6 +53,7 @@ mod round_tests;
 mod run_replay_tests;
 mod session;
 mod spec;
+mod started;
 mod survey;
 mod sync;
 mod triage;
@@ -67,6 +68,7 @@ pub use huolto::record::{AxisRecord, Closed, HuoltoStatus, Listed, Measured, Pro
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
+pub use started::{is_mistake, Declined, HostRefused, Mistake};
 pub use survey::{huolto, huolto_due, survey, AxisRun, FiledFinding, Filing, Huolto, Ran};
 pub use survey::{huolto_close, huolto_status, Survey, SurveyFinding, EV_HUOLTO_RAN, EV_SURVEYED};
 pub use sync::{sync, sync_queue, sync_queue_on};
@@ -704,58 +706,11 @@ pub struct RunOptions<'a> {
     pub host_decided: bool,
 }
 
-/// A run nobody confirms would run on the host, and the person hasn't allowed that (the
-/// `unattended-host` setting): a mistake waiting can't get past, so a loop or a pool stops on
-/// it ([`is_fatal`]) and nothing is claimed.
-#[derive(Debug)]
-pub struct HostRefused(String);
-
-impl std::fmt::Display for HostRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for HostRefused {}
-
 /// Whether a run may start where `why` puts its agents and checks: [`crate::sandbox::may_start`]
 /// with the home's `unattended-host` setting. `confirmed` is whether the person answers for it.
 pub(crate) fn may_run_here(home: &Home, confirmed: bool, why: crate::sandbox::Why) -> Result<()> {
     let setting = crate::settings::Settings::read(home)?.unattended_host();
     crate::sandbox::may_start(confirmed, why, setting).map_err(|why| HostRefused(why).into())
-}
-
-/// The person did not confirm the run, so nothing was started.
-#[derive(Debug)]
-pub struct Declined;
-
-impl std::fmt::Display for Declined {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("not confirmed; nothing was started (pass --yes to skip the question)")
-    }
-}
-
-impl std::error::Error for Declined {}
-
-/// A mistake in how `paja run` was started (a `--repo` that isn't a directory, an `--item`
-/// that isn't queued): the error goes to whoever started it (the person's terminal, or the pool
-/// that started a worker), so no notice goes out for it.
-#[derive(Debug)]
-pub struct Mistake(String);
-
-impl std::fmt::Display for Mistake {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Mistake {}
-
-/// Whether `err` comes from how the run was started, not from a pass that ran: a [`Mistake`]
-/// or a run the person [`Declined`].
-pub fn is_mistake(err: &anyhow::Error) -> bool {
-    err.chain()
-        .any(|e| e.is::<Mistake>() || e.is::<Declined>() || e.is::<HostRefused>())
 }
 
 /// Set an item's status by hand (`paja work set`, the `work_set` tool) in the checkout at

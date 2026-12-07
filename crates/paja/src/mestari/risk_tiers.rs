@@ -84,6 +84,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Reports where a run would put agents and checks; the choice itself is `sandbox`'s.
         "mestari/ready/sandbox.rs",
         "mestari/ready/vasara.rs",
+        // The error types a run stops with because of how it was started; whether it may run on
+        // the host is decided in `mod.rs` and `sandbox`.
+        "mestari/started.rs",
         // Reads the log only, as `live.rs` does, and starts no process.
         "mestari/record.rs",
         // When an idle pass surveys, read from the log and `.paja/queue`; the survey's agent,
