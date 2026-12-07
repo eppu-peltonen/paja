@@ -7,6 +7,7 @@
 
 mod args;
 mod huolto;
+mod repos;
 
 use std::path::PathBuf;
 
@@ -70,7 +71,7 @@ impl PajaMcp {
     pub fn new(home: Home) -> Self {
         Self {
             home,
-            tool_router: Self::tool_router() + Self::huolto_router(),
+            tool_router: Self::tool_router() + Self::huolto_router() + Self::repos_router(),
         }
     }
 
@@ -117,13 +118,6 @@ impl PajaMcp {
             Ok(serde_json::to_value(ahjo::RemoveReport::from(&env))?)
         })
         .await
-    }
-
-    #[tool(
-        description = "Jono: import open GitHub issues with the repository's work label (.paja/labels on the default branch, factory when missing) into the work queue (uses gh). Removes the clean environment (worktree, not branch) of a parked item whose issue was closed, listed under freed; one it keeps is listed under kept with the reason. A labelled issue whose author can't write to the repository isn't work (authors in .paja/queue): it is listed under not_trusted with the fix, and Posti tells the person once."
-    )]
-    async fn work_sync(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
-        on_checkout(&self.home, args.repo, crate::mestari::sync).await
     }
 
     #[tool(

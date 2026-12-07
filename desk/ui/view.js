@@ -999,16 +999,21 @@ function stopLine(stopping) {
   return "";
 }
 
-// A repository's run line in Repositories, from its `runs` (`Launcher::status`); `at` is when
-// Desk's run started, as the person's clock shows it.
-function runLine(runs, at) {
-  if (runs.desk) {
-    const kind = runs.every ? "keeps running" : "runs one item";
+// A repository's state in Repositories, from its `runs` (`Launcher::status`) and the last Check
+// Desk ran there (`check`, `paja run --check`'s report; null when none since the page opened):
+// `{ state, line }`, `state` one of the status vocabulary's and `line` what it means in a few
+// words, empty when the status says it all. A run outranks a check: a run starts only once its
+// check passes. `at` is when Desk's run started, as the person's clock shows it.
+function repoState(runs, check, at) {
+  if (runs?.desk) {
+    const kind = runs.every ? "Keeps running" : "Runs one item";
     const stop = runs.stopping === "now" ? ", stopping now" : runs.stopping ? ", stopping after this step" : "";
-    return `Paja ${kind} here, started ${at}${stop}.`;
+    return { state: runs.stopping ? "stopping" : "running", line: `${kind}, started ${at}${stop}.` };
   }
-  if (runs.terminal) return `A paja run started elsewhere is working on #${runs.terminal}.`;
-  return "Not running.";
+  if (runs?.terminal) return { state: "running", line: `A run started from a terminal is working on #${runs.terminal}.` };
+  if (check && !check.ok) return { state: "failed", line: "Check failing: runs won't start until it is fixed." };
+  if (check) return { state: "stopped", line: "Check passed: ready to run." };
+  return { state: "stopped", line: "" };
 }
 
 // Which of the header's run buttons show for the picked repository: `start` (Start, primary)
@@ -1101,7 +1106,7 @@ const exported = {
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
   projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, settingUpNotice, specIssue,
-  effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, runLine, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
+  effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

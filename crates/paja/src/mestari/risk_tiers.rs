@@ -11,6 +11,11 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
     const STANDARD: &[&str] = &[
         // Old names read as new ones, and old JSON keys printed beside new ones; no state.
         "events/compat.rs",
+        // The `repo.*` events' types, and renames read where the log is read, after
+        // `compat.rs`: changes the name an event's `repo` (and a tamper stop's `work_repo`)
+        // reads as, never which events exist or a path. Every change that wires it in touches
+        // `events.rs`, which is high risk.
+        "events/repos.rs",
         // Terminal text of reports that `--json` prints in full; decides nothing.
         "describe.rs",
         // Runs `gh` in a checkout its callers proved untampered.
@@ -47,6 +52,10 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "jono/queue.rs",
         "jono/queue/tests.rs",
         "jono/replay_tests.rs",
+        // The repositories Paja knows: checkouts, renames (read in `events.rs`) and removals,
+        // and their tests; asks the forge only through the `Forge` trait.
+        "jono/repos.rs",
+        "jono/repos/tests.rs",
         // `.paja/queue`'s rules, read from the default branch; the queue's order is `jono.rs`'s.
         "jono/rules.rs",
         // Whose labelled issues are work, as `claims.rs` judges whose claims count; asks the
@@ -57,6 +66,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mcp/args.rs",
         // Huolto's tools, as `mcp.rs` holds the rest; the work is `mestari`'s.
         "mcp/huolto.rs",
+        // The repositories' tools, as `mcp.rs` holds the rest; the work is `jono`'s.
+        "mcp/repos.rs",
         // Reads the log only: the board Desk and `paja pool board` show.
         "mestari/board.rs",
         "mestari/builder.rs",

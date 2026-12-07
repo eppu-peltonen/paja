@@ -1993,7 +1993,9 @@ fn a_bad_labels_file_says_which_line_to_fix() {
 }
 
 /// A fake `gh` for a repository called `name` (`owner/name`) whose open issues are `issues`
-/// (JSON, in `issues.json` beside it, so a test can change them); it logs its arguments.
+/// (JSON, in `issues.json` beside it, so a test can change them); it logs its arguments. Asked
+/// for another repository's name (`gh api repos/<owner>/<name>`), it prints `full-name` beside
+/// it, when there is one, as GitHub names a renamed repository by its new name.
 fn gh_naming(dir: &Path, name: &str, issues: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("issues.json"), issues).unwrap();
@@ -2006,11 +2008,79 @@ fn gh_naming(dir: &Path, name: &str, issues: &str) -> std::path::PathBuf {
              \"repo view\") echo '{{\"nameWithOwner\": \"{name}\"}}' ;;\n\
              {LIST_CALL} {listed} ;;\n\
              {permission}\
+             \"api repos/\"*) if [ -f {d}/full-name ]; then cat {d}/full-name; fi ;;\n\
              *) ;;\nesac\n",
             listed = list_issues(&d, "issues.json"),
             permission = permission(&d),
         ),
     )
+}
+
+#[test]
+fn a_renamed_repository_carries_over_and_a_stale_one_can_be_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let app = tmp.path().join("app");
+    init_repo(&app);
+    let issues = r#"[{"number": 1, "title": "One", "body": "", "url": "https://example.com/1"}]"#;
+    let gh_old = gh_naming(&tmp.path().join("gh-old"), "acme/old", issues);
+    let (ok, report) = paja_with(&home, &app, &["work", "sync"], &[("PAJA_GH", &gh_old)]);
+    assert!(ok, "{report}");
+    let set = ["work", "set", "1", "escalated", "--note", "Which API?"];
+    let (ok, esc) = paja_with(&home, &app, &set, &[("PAJA_GH", &gh_old)]);
+    assert!(ok, "{esc}");
+
+    // GitHub renamed it: the same checkout is acme/new now, and GitHub names acme/old so too.
+    let gh_new = gh_naming(&tmp.path().join("gh-new"), "acme/new", issues);
+    std::fs::write(tmp.path().join("gh-new/full-name"), "acme/new\n").unwrap();
+    let in_new = [("PAJA_GH", gh_new.as_path())];
+    let (ok, report) = paja_with(&home, &app, &["work", "sync"], &in_new);
+    assert!(ok, "{report}");
+    assert_eq!(
+        report["renamed"],
+        serde_json::json!([{"from": "acme/old", "to": "acme/new"}]),
+        "{report}"
+    );
+    assert_eq!(report["imported"], serde_json::json!([]), "{report}");
+    let (ok, one) = paja_with(&home, &app, &["work", "show", "1"], &in_new);
+    assert!(ok, "{one}");
+    assert_eq!(
+        (&one["repo"], &one["status"]),
+        (&"acme/new".into(), &"escalated".into())
+    );
+    let (ok, all) = paja_with(&home, &app, &["work", "list", "--all"], &in_new);
+    assert!(ok, "{all}");
+    let repos: Vec<&Value> = all.as_array().unwrap().iter().map(|i| &i["repo"]).collect();
+    assert_eq!(repos, [&Value::from("acme/new")], "{all}");
+    // Recorded once.
+    let (ok, report) = paja_with(&home, &app, &["work", "sync"], &in_new);
+    assert!(ok, "{report}");
+    assert_eq!(report["renamed"], serde_json::json!([]), "{report}");
+
+    // Removed, it leaves every list of all repositories; a typo removes nothing.
+    let mut mcp = Mcp::start(&home, &app, &in_new);
+    mcp.initialize();
+    let (ok, by_mcp) = mcp.call("repo_remove", serde_json::json!({"repo": "Acme/New"}));
+    assert!(ok, "{by_mcp}");
+    assert_eq!(
+        by_mcp,
+        serde_json::json!({"repo": "acme/new", "removed": true})
+    );
+    // Removed again from the CLI: the same JSON, and nothing more recorded.
+    let (ok, removed) = paja_with(&home, &app, &["repo", "remove", "acme/new"], &in_new);
+    assert!(ok, "{removed}");
+    assert_eq!(removed, by_mcp);
+    let (_, all) = paja_with(&home, &app, &["work", "list", "--all"], &in_new);
+    assert_eq!(all, serde_json::json!([]));
+    let (ok, err) = paja_with(&home, &app, &["repo", "remove", "acme/nope"], &in_new);
+    assert!(!ok);
+    let err = err["error"].as_str().unwrap_or_default();
+    assert!(err.contains("knows no repository acme/nope"), "{err}");
+    // A sync in its checkout brings it back.
+    let (ok, report) = paja_with(&home, &app, &["work", "sync"], &in_new);
+    assert!(ok, "{report}");
+    let (_, all) = paja_with(&home, &app, &["work", "list", "--all"], &in_new);
+    assert_eq!(all.as_array().map(Vec::len), Some(1), "{all}");
 }
 
 #[test]

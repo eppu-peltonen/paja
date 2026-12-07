@@ -537,9 +537,10 @@ pub fn item_events<'a>(
     number: u64,
 ) -> impl Iterator<Item = &'a Event> {
     let legacy = legacy_repo(events, repo);
+    let named = crate::events::repos::current(events, repo);
     events
         .iter()
-        .filter(move |e| e.data["number"] == number && event_repo(e, legacy) == repo)
+        .filter(move |e| e.data["number"] == number && event_repo(e, legacy) == named)
 }
 
 /// A part of a payload its readers take as absent when it can't be read.

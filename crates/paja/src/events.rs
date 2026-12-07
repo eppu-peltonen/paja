@@ -5,6 +5,7 @@
 //! replaying the log.
 
 pub mod compat;
+pub mod repos;
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{Seek, SeekFrom, Write};
@@ -114,11 +115,13 @@ impl EventLog {
     /// corruption. Any bad line that ends in a newline is an error naming its line.
     ///
     /// Events an older release wrote under names since renamed are read under today's names
-    /// ([`compat::upgrade`]), so every replay sees one spelling. The lines themselves
-    /// are never changed; [`EventLog::tail`] shows them as written.
+    /// ([`compat::upgrade`]), and events written before a repository was renamed under its
+    /// newest name ([`repos::read_renamed`]), so every replay sees one spelling.
+    /// The lines themselves are never changed; [`EventLog::tail`] shows them as written.
     pub fn read_all(&self) -> Result<Vec<Event>> {
         let mut events = self.read_as_written()?;
         events.iter_mut().for_each(compat::upgrade);
+        repos::read_renamed(&mut events);
         Ok(events)
     }
 

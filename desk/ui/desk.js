@@ -1788,15 +1788,15 @@ byId("file-send").addEventListener("click", async () => {
   toast("success", "Issue filed", filedAs.text, filedAs.url);
 });
 
-// Repositories and the runs Desk starts in them.
-function runLine(repo) {
-  const runs = repo.runs || {};
-  return V.runLine(runs, runs.desk ? new Date(runs.started_ms).toLocaleTimeString() : "");
-}
+// Repositories and the runs Desk starts in them: one row each, its name, checkout and state on
+// top with its actions, then what the person may want to read, folded: the last check's lines and
+// the end of the run's output.
 
+// What a repository's last action left, by repository: `{ error }` when it failed, `{ check }`
+// (`paja run --check`'s report) after Check. Gone when another action works.
 const repoNotes = new Map();
 
-function repoRow(repo) {
+function repoActions(repo) {
   const buttons = [];
   // Each button is drawn again by every refresh while the page is open; its key keeps a copy busy.
   // `run(button)` makes the call through `busyKeyed` and returns its reply, undefined when it
@@ -1806,8 +1806,8 @@ function repoRow(repo) {
     button.addEventListener("click", async () => {
       const result = await run(button);
       if (result === undefined) return;
-      if (result && result.error) repoNotes.set(repo.repo, `error: ${result.error}`);
-      else if (result && result.checks) repoNotes.set(repo.repo, checkText(result));
+      if (result && result.error) repoNotes.set(repo.repo, { error: result.error });
+      else if (result && result.checks) repoNotes.set(repo.repo, { check: result });
       else repoNotes.delete(repo.repo);
       const setting = V.settingUpNotice(repo.repo, result);
       if (setting) toast("info", setting.title, setting.text);
@@ -1825,27 +1825,56 @@ function repoRow(repo) {
     act("Keep running", "ghost", calling("Starting…", () => invoke("run_start", { repo: repo.repo, every: true })));
   }
   if (repo.checkout) act("Check", "ghost", calling("Checking…", () => invoke("repo_check", { repo: repo.repo })));
+  // Remove takes a stale repository (deleted, or left behind by a rename Paja couldn't see) off
+  // the list and the board. It asks once, and isn't offered while a run goes there.
+  if (!runs.desk && !runs.terminal) {
+    act("Remove", "danger", async (button) => {
+      const asked = { title: `Remove ${repo.repo}?`, text: "It leaves the repository list and the board. Nothing on GitHub or on disk changes and its history stays; add its folder again to bring it back.", verb: "Remove" };
+      if (!(await askDanger(asked))) return undefined;
+      const removed = await calling("Removing…", () => invoke("repo_remove", { repo: repo.repo }))(button);
+      if (removed && !removed.error) toast("success", "Repository removed", `${repo.repo} is off the list.`);
+      return removed;
+    });
+  }
+  return buttons;
+}
+
+function repoRow(repo) {
+  const runs = repo.runs || {};
+  const note = repoNotes.get(repo.repo) ?? {};
+  const shown = V.repoState(runs, note.check ?? null, runs.desk ? new Date(runs.started_ms).toLocaleTimeString() : "");
   const children = [
-    el("div", { className: "row" }, [el("strong", {}, repo.repo), el("span", { className: "muted" }, repo.checkout ?? "checkout unknown: add it below")]),
-    ...(repo.checkout_error ? [el("div", { className: "muted" }, "not confirmed with gh: " + repo.checkout_error)] : []),
-    el("div", {}, runLine(repo)),
-    el("div", { className: "actions" }, buttons),
+    el("div", { className: "repo-head" }, [
+      el("div", { className: "repo-name" }, [el("strong", {}, repo.repo), statusEl(shown.state)]),
+      el("div", { className: "actions" }, repoActions(repo)),
+    ]),
+    repo.checkout
+      ? el("div", { className: "repo-path mono" }, repo.checkout)
+      : el("div", { className: "repo-path" }, "Checkout unknown: add its folder under Add a repository."),
+    ...(repo.checkout_error ? [el("div", { className: "repo-line" }, "Not confirmed with gh: " + repo.checkout_error)] : []),
+    ...(shown.line ? [el("div", { className: "repo-line" }, shown.line)] : []),
   ];
-  const note = repoNotes.get(repo.repo);
-  if (note && note.startsWith("error")) {
+  if (note.error) {
     const box = el("div", { className: "inline-errors" });
-    inlineError(box, note, false);
+    inlineError(box, `error: ${note.error}`, false);
     box.querySelector("button").addEventListener("click", () => repoNotes.delete(repo.repo));
     children.push(box);
-  } else if (note) children.push(el("pre", {}, note));
-  if (runs.output) children.push(el("pre", { className: "output" }, runs.output));
+  }
+  // Keyed by the outcome too, so a failed check opens it even after a passing one was closed.
+  if (note.check) {
+    children.push(fold(`repo-check ${repo.repo} ${note.check.ok ? "ok" : "failed"}`, "Check details", [el("pre", { className: "output" }, checkText(note.check))], !note.check.ok));
+  }
+  if (runs.output) {
+    children.push(fold(`repo-log ${repo.repo}`, "Show log", [el("pre", { className: "output", "data-keep": `repo-log ${repo.repo}` }, runs.output)]));
+  }
   return el("li", {}, children);
 }
 
+// One line per check: its outcome, part, name and detail, with its fix.
 function checkText(report) {
-  const lines = report.checks.map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${(c.part ?? "").padEnd(7)} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`);
-  lines.unshift(report.ok ? "Ready to run." : "A check failed; runs won't start until it is fixed.");
-  return lines.join("\n");
+  return report.checks
+    .map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${(c.part ?? "").padEnd(7)} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`)
+    .join("\n");
 }
 
 function renderRepoList() {
