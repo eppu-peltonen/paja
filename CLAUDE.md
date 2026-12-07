@@ -37,11 +37,11 @@ the real repository, to the smoke tests.
 ## Layout
 
 - **Dependency order**, lowest first; a module names only modules before it, and `forbid` rules in `.paja/structure`
-  hold it at zero: `platform`; `events` (with `events/compat.rs` and `events/repos.rs`), `home`; `sandbox`, `hook`, `gh` (runs `gh`), `redact`
-  (secrets and local paths out of text), `comment` (a public comment's text), `design` (Paja's design rules and rules
-  for agents), `run` (the `run.*` event names, `StepUsage`); `ahjo`; `forge` (Jono's interface to GitHub); `jono`;
-  `settings`, `usage`, `structure`; `posti`; `mestari`; `kaava`, `describe`; `init`, `mcp`, `main`. Move what two
-  modules need below both.
+  hold it at zero: `platform`; `events` (with `events/compat.rs` and `events/repos.rs`), `home`; `sandbox`, `hook`,
+  `gh` (runs `gh`), `redact` (secrets and local paths out of text), `comment` (a public comment's text), `design`
+  (Paja's design rules and rules for agents), `run` (the `run.*` event names, `StepUsage`); `ahjo`; `forge` (Jono's
+  interface to GitHub); `jono`; `settings`, `usage`, `structure`; `posti`; `mestari`; `kaava`, `describe`; `init`,
+  `mcp`, `main`. Move what two modules need below both.
 - `crates/paja/src/design.rs`: Paja's design rules and rules for agents, which Mestari gives its builder, reviewers,
   spec writer and surveyor in their prompts and which are never written into a project's `CLAUDE.md`; high risk.
 - `crates/paja/src/events.rs`: the append-only event log, the core's only source of truth.

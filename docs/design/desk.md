@@ -177,8 +177,8 @@ serves, and nowhere else.
      inline error a save met above it. Repositories lists the repositories as a row list, one row each: its name and
      its status indicator (`view.js`'s `repoState`: running, stopping, failed while its last Check fails, else
      stopped), with the row's actions on the right (Remove, danger and last, while no run goes there: it asks once,
-     then takes the repository off the list and the board, as `paja repo remove` does); under them its checkout folder in mono `code-01` `text-helper`, and
-     what the status means in a few words when it says more than the word (when the run started, the item a run from a
+     then takes the repository off the list and the board, as `paja repo remove` does); under them its checkout
+     folder in mono `code-01` `text-helper`, and what the status means in a few words when it says more than the word (when the run started, the item a run from a
      terminal works on, a failing or passing Check). What is only read when wanted is folded (`<details>`), closed
      unless said: Check details, the last Check's line per check, open when it failed; Show log, the end of the run's
      output. A raw log is never shown open in the list. Then Add a repository (the checkout folder's

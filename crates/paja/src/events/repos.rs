@@ -1,8 +1,7 @@
 //! The `repo.*` events: a repository its forge renamed or moved to another owner
 //! ([`Renamed`]), and one the person took off Paja's lists ([`Removed`]). They live under the log
-//! because a rename is applied where the log is read: [`read_renamed`] reads each event written
-//! before a rename that names the renamed repository under its newest name, so each part's
-//! replay sees one name. The lines in `events.jsonl` are never changed.
+//! because a rename is applied where the log is read: [`read_renamed`] reads each event that
+//! names a renamed repository under its newest name, so each part's replay sees one name. The lines in `events.jsonl` are never changed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,54 +52,117 @@ impl Removed {
     }
 }
 
-/// Read each event written before a rename that names the renamed repository (any letter case:
-/// GitHub's names are ASCII and match in any case) under the repository's newest name. The log
-/// is walked newest first, so a rename reaches only what came before it: renames chain (`a` to
-/// `b`, then `b` to `c`, reads `a` as `c`), a rename back makes the old name newest again, and a
-/// name used again after a rename (by a new repository, or one swapped in) stays that
-/// repository's own. The `repo.*` events themselves are read as written.
+/// The kinds only a sync writes, and only for the repository `gh` names in its checkout: one of
+/// them naming a name another repository was renamed away from shows that a repository is called
+/// that again (a new one, or one swapped in).
+const SYNCED: &[&str] = &["work.imported", "work.synced", "work.checkout"];
+
+/// Which repository each name in the log means at each point, as [`Repos::of`] finds it.
+struct Repos {
+    /// Each repository's names, oldest first; the last is what it reads as.
+    names: Vec<Vec<String>>,
+    /// Each event's key of [`NAMING`] that names a repository, with that repository.
+    named: Vec<(usize, &'static str, usize)>,
+}
+
+impl Repos {
+    /// Walk the log oldest first. A name first seen is a repository of its own. A rename gives
+    /// the repository `from` means its new name, and `to` means it from then on (whatever `to`
+    /// meant before is another repository). `from` keeps meaning it too, so what a run already
+    /// going writes under the old name carries over, until a sync names `from` again
+    /// ([`SYNCED`]): from then on it is another repository's.
+    fn of(events: &[Event]) -> Repos {
+        let mut repos = Repos {
+            names: Vec::new(),
+            named: Vec::new(),
+        };
+        let mut means: BTreeMap<String, usize> = BTreeMap::new();
+        for (at, event) in events.iter().enumerate() {
+            if let Some(renamed) = Renamed::read(event) {
+                let from = renamed.from.to_ascii_lowercase();
+                let id = match means.get(&from) {
+                    Some(id) => *id,
+                    None => repos.add(&renamed.from),
+                };
+                repos.names[id].push(renamed.to.clone());
+                means.insert(from, id);
+                means.insert(renamed.to.to_ascii_lowercase(), id);
+                continue;
+            }
+            if event.kind.starts_with("repo.") {
+                continue;
+            }
+            for key in NAMING {
+                let Some(name) = event.data.get(*key).and_then(Value::as_str) else {
+                    continue;
+                };
+                let lower = name.to_ascii_lowercase();
+                let taken_again = |id: usize| {
+                    SYNCED.contains(&event.kind.as_str())
+                        && !repos.newest(id).eq_ignore_ascii_case(name)
+                };
+                let id = match means.get(&lower) {
+                    Some(id) if !taken_again(*id) => *id,
+                    _ => {
+                        let id = repos.add(name);
+                        means.insert(lower, id);
+                        id
+                    }
+                };
+                repos.named.push((at, key, id));
+            }
+        }
+        repos
+    }
+
+    /// A repository first seen as `name`.
+    fn add(&mut self, name: &str) -> usize {
+        self.names.push(vec![name.to_string()]);
+        self.names.len() - 1
+    }
+
+    fn newest(&self, id: usize) -> &str {
+        self.names[id].last().map_or("", String::as_str)
+    }
+}
+
+/// Read each event that names a repository (`repo`, or a tamper stop's `work_repo`) under the
+/// repository's newest name, in any letter case (GitHub's names are ASCII and match in any
+/// case), as [`Repos::of`] tells the repositories apart: renames chain (`a` to `b`, then `b` to
+/// `c`, reads `a` as `c`), a rename back makes the old name newest again, what a run already
+/// going writes under the old name carries over, and a name a sync uses again after a rename (a
+/// new repository, or one swapped in) is that repository's own. The `repo.*` events themselves
+/// are read as written.
 pub(super) fn read_renamed(events: &mut [Event]) {
     if !events.iter().any(|e| e.kind == EV_RENAMED) {
         return;
     }
-    // Each name an earlier event may use, in lower case, with what it reads as.
-    let mut newest: BTreeMap<String, String> = BTreeMap::new();
-    for event in events.iter_mut().rev() {
-        if let Some(renamed) = Renamed::read(event) {
-            let to = newest
-                .get(&renamed.to.to_ascii_lowercase())
-                .cloned()
-                .unwrap_or(renamed.to);
-            newest.insert(renamed.from.to_ascii_lowercase(), to);
-            continue;
-        }
-        if event.kind.starts_with("repo.") {
-            continue;
-        }
-        for key in NAMING {
-            if let Some(Value::String(repo)) = event.data.get_mut(*key) {
-                if let Some(name) = newest.get(&repo.to_ascii_lowercase()) {
-                    repo.clone_from(name);
-                }
+    let repos = Repos::of(events);
+    for (at, key, id) in &repos.named {
+        let newest = repos.newest(*id);
+        if let Some(Value::String(repo)) = events[*at].data.get_mut(*key) {
+            if repo != newest {
+                *repo = newest.to_string();
             }
         }
     }
 }
 
-/// Every name the renames in `events` carried over to `repo`, as written: what an environment
-/// made before a rename is named after.
+/// Every earlier name of the repository called `repo` now, spelled as written: what an
+/// environment made before a rename is named after.
 pub fn former(events: &[Event], repo: &str) -> BTreeSet<String> {
-    let renames: Vec<Renamed> = events.iter().filter_map(Renamed::read).collect();
-    let mut names = BTreeSet::new();
-    let mut reached = vec![repo.to_ascii_lowercase()];
-    while let Some(name) = reached.pop() {
-        for renamed in renames.iter().filter(|r| r.to.eq_ignore_ascii_case(&name)) {
-            if !renamed.from.eq_ignore_ascii_case(repo) && names.insert(renamed.from.clone()) {
-                reached.push(renamed.from.to_ascii_lowercase());
-            }
-        }
-    }
-    names
+    Repos::of(events)
+        .names
+        .iter()
+        .filter(|names| names.last().is_some_and(|n| n.eq_ignore_ascii_case(repo)))
+        .flat_map(|names| {
+            let newest = names.last();
+            names
+                .iter()
+                .filter(move |name| Some(*name) != newest)
+                .cloned()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -231,6 +293,12 @@ mod tests {
                 json!("acme/app"),
             ]
         );
+        let swap = [
+            renamed(1, "acme/app", "acme/app-old"),
+            renamed(2, "acme/app-v2", "acme/app"),
+        ];
+        let former_names = BTreeSet::from(["acme/app".to_string()]);
+        assert_eq!(former(&swap, "acme/app-old"), former_names);
         // A new repository made under a name another one left behind.
         let reused = vec![
             event(
@@ -244,10 +312,60 @@ mod tests {
                 "work.imported",
                 json!({ "repo": "acme/old", "number": 1 }),
             ),
+            event(4, "work.status", json!({ "repo": "acme/old", "number": 1 })),
+        ];
+        let read_as = [
+            json!("acme/new"),
+            Value::Null,
+            json!("acme/old"),
+            json!("acme/old"),
+        ];
+        assert_eq!(read(reused), read_as);
+        // A deleted repository's name, taken by a rename, stays the deleted one's before it.
+        let taken = vec![
+            event(1, "work.imported", json!({ "repo": "acme/b", "number": 1 })),
+            renamed(2, "acme/a", "acme/b"),
+            renamed(3, "acme/b", "acme/c"),
+        ];
+        assert_eq!(read(taken)[0], json!("acme/b"));
+    }
+
+    #[test]
+    fn what_a_run_writes_under_the_old_name_after_the_rename_carries_over() {
+        let events = vec![
+            event(
+                1,
+                "work.imported",
+                json!({ "repo": "acme/old", "number": 1 }),
+            ),
+            renamed(2, "acme/old", "acme/new"),
+            event(3, "work.status", json!({ "repo": "acme/old", "number": 1 })),
+            event(4, "run.round", json!({ "repo": "Acme/Old", "number": 1 })),
+        ];
+        let read_as = [
+            json!("acme/new"),
+            Value::Null,
+            json!("acme/new"),
+            json!("acme/new"),
+        ];
+        assert_eq!(read(events), read_as);
+        // A change of letter case only.
+        let case = vec![
+            event(
+                1,
+                "work.imported",
+                json!({ "repo": "Acme/App", "number": 1 }),
+            ),
+            renamed(2, "Acme/App", "acme/app"),
+            event(
+                3,
+                "work.imported",
+                json!({ "repo": "acme/app", "number": 2 }),
+            ),
         ];
         assert_eq!(
-            read(reused),
-            [json!("acme/new"), Value::Null, json!("acme/old")]
+            read(case),
+            [json!("acme/app"), Value::Null, json!("acme/app")]
         );
     }
 
