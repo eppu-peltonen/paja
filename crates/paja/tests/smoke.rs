@@ -10759,6 +10759,24 @@ fn a_declared_axis_runs_with_its_own_rules_and_paths() {
     assert_eq!(ran[0]["data"]["axis"], "desk", "{ran:?}");
     assert_eq!(ran[0]["data"]["proposals"], json!([]), "{ran:?}");
 
+    // The status lists every axis the file declares, in its order, a never-run one too.
+    let (ok, status) = paja_with(&f.home, &f.repo, &["huolto", "status"], &vars);
+    assert!(ok, "{status}");
+    let axes: Vec<&str> = status["axes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["axis"].as_str().unwrap())
+        .collect();
+    assert_eq!(axes, ["design", "desk"], "{status}");
+    assert_eq!(status["axes"][0]["measures"], json!([]), "{status}");
+    assert_eq!(status["axes"][0]["open"], json!([]), "{status}");
+    assert_eq!(
+        status["axes"][1]["measures"].as_array().unwrap().len(),
+        1,
+        "{status}"
+    );
+
     // An axis the file doesn't declare is an error naming those it does.
     let (ok, unknown) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "docs"], &vars);
     assert!(!ok, "{unknown}");
@@ -10822,6 +10840,11 @@ fn huolto_status_shows_the_problems_a_run_recorded_and_a_close_by_hand() {
     assert_eq!(ids, ["design-1", "design-2"], "{status}");
     assert_eq!(design["open"][0]["locus"], "feature.txt:1", "{status}");
     assert_eq!(design["open"][0]["found"], ran["base"], "{status}");
+    assert!(
+        design["open"][0]["found_ms"].as_u64().unwrap() > 0,
+        "{status}"
+    );
+    assert!(design["open"][0].get("issue").is_some(), "{status}");
     // The line feature.txt:1 came in with main's last commit, which no Paja run landed; there
     // is no line 9 to blame.
     assert_eq!(

@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    format_utc, ready, AxisRun, Discussion, FiledProposal, Filing, Huolto, HuoltoStatus, IdleWork,
-    Ran, RunReport, Survey, TriageReport, Verdict,
+    format_utc, ready, AxisRecord, AxisRun, Discussion, FiledProposal, Filing, Huolto,
+    HuoltoStatus, IdleWork, Ran, RunReport, Survey, TriageReport, Verdict,
 };
 use crate::settings::Report;
 
@@ -268,7 +268,8 @@ pub fn huolto(due: &Huolto) -> String {
 
 /// `paja huolto status`: each axis's open problems, then its measures, newest last.
 pub fn huolto_status(status: &HuoltoStatus) -> String {
-    if status.axes.is_empty() {
+    let recorded = |a: &AxisRecord| !a.open.is_empty() || !a.measures.is_empty();
+    if !status.axes.iter().any(recorded) {
         return format!(
             "Huolto has recorded no problem of {} yet; `paja huolto --axis <slug>` runs an axis",
             status.repo
@@ -277,10 +278,14 @@ pub fn huolto_status(status: &HuoltoStatus) -> String {
     let mut lines = vec![format!("Huolto's record of {}", status.repo)];
     for axis in &status.axes {
         lines.push(format!("\naxis {}: {} open", axis.axis, axis.open.len()));
-        for p in &axis.open {
-            let l = &p.listed;
+        for open in &axis.open {
+            let (p, l) = (&open.problem, &open.problem.listed);
+            let regressed = if p.regressed { " regressed" } else { "" };
+            let issue = open
+                .issue
+                .map_or(String::new(), |n| format!(", proposed in #{n}"));
             lines.push(format!(
-                "  {} [{}] {}: {} (rule: {})",
+                "  {}{regressed} [{}] {}: {} (rule: {}{issue})",
                 p.id, l.class, l.locus, l.summary, l.rule
             ));
             if let Some(introduced) = &p.introduced {
@@ -443,7 +448,7 @@ pub fn talk(talk: &Discussion) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mestari::{AxisRecord, Kind, Listed, Measured, Problem, Proposal, Refused, Tally};
+    use crate::mestari::{Kind, Listed, Measured, OpenProblem, Problem, Proposal, Refused, Tally};
     use serde_json::json;
 
     #[test]
@@ -461,6 +466,15 @@ mod tests {
             axes: Vec::new(),
         };
         assert!(huolto_status(&empty).contains("no problem of acme/app yet"));
+        let unrun = HuoltoStatus {
+            repo: "acme/app".into(),
+            axes: vec![AxisRecord {
+                axis: "design".into(),
+                open: Vec::new(),
+                measures: Vec::new(),
+            }],
+        };
+        assert!(huolto_status(&unrun).contains("no problem of acme/app yet"));
         let measured = |base: &str, measure| Measured {
             base: base.into(),
             ts_ms: 1,
@@ -489,14 +503,24 @@ mod tests {
         came_in["introduced"] = json!({"commit": "fedcba9876", "run": null});
         let mut landed = came_in.clone();
         landed["id"] = json!("design-3");
+        landed["regressed"] = json!(true);
         landed["introduced"]["run"] = json!({"number": 12, "pr": "u", "rounds": 2});
         let [came_in, landed]: [Problem; 2] =
             [came_in, landed].map(|p| serde_json::from_value(p).unwrap());
+        let open = |problem, issue| OpenProblem {
+            problem,
+            found_ms: 1,
+            issue,
+        };
         let status = HuoltoStatus {
             repo: "acme/app".into(),
             axes: vec![AxisRecord {
                 axis: "design".into(),
-                open: vec![problem, came_in, landed],
+                open: vec![
+                    open(problem, None),
+                    open(came_in, None),
+                    open(landed, Some(40)),
+                ],
                 measures: vec![measured("0123456789", Some(3.0)), measured("abcdef0", None)],
             }],
         };
@@ -506,7 +530,8 @@ mod tests {
              design-2",
             "design-2 [long-function] src/run.rs:12: too long (rule: 6)\n    came in with \
              fedcba9, not landed by Paja\n",
-            "    came in with fedcba9, landed by #12 in 2 round(s)\n",
+            "  design-3 regressed [long-function] src/run.rs:12: too long (rule: 6, proposed in \
+             #40)\n    came in with fedcba9, landed by #12 in 2 round(s)\n",
             "measures, newest last: 3 at 0123456, none at abcdef0",
             "paja huolto close <id> --note",
         ] {

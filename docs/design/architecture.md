@@ -330,8 +330,8 @@ next run, which `survey/due.rs` makes due at once. Each run is recorded as `huol
 proposals: [{kind, title, problems, number, issue}], refused, model, steps, measure, new, seen, gone}`, with `too_big`
 when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
 events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
-measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`) prints `{repo, axes:
-[{axis, open, measures}]}`, replayed from the log alone. Posti sends one `surveyed` notice when a run filed or failed
+measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`, Desk's Huolto page) prints `{repo, axes:
+[{axis, open, measures}]}`, replayed from the log, each axis the default branch declares first, then any other with a record; each open problem carries `found_ms`, when it was first found, and `issue`, the unanswered proposal citing it. Posti sends one `surveyed` notice when a run filed or failed
 to file any. `--json` with `--axis` prints `{repo, base, findings, measure, new, seen, gone}` (and `measured`,
 `too_big`) with each finding's full spec and its `issue`: `{state: "filed" |
 "already_open", url}` or `{state: "failed", error}`. Each axis is due on its own (`mestari/survey/due.rs`): when its

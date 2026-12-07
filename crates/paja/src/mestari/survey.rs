@@ -19,8 +19,8 @@ use super::agent::{start_sandbox, ClaudeCode};
 use super::checks::builder_programs;
 use super::huolto::axes::{self, Axis, Measure, DESIGN, HUOLTO_FILE};
 use super::huolto::issues::{self, OpenSurvey};
+use super::huolto::record;
 use super::huolto::record::cites::Cites;
-use super::huolto::record::{self, Problem, Tally};
 use super::huolto::run::Run;
 use super::huolto::steps::{Brief, Checked, Sessions};
 use super::huolto::{prompt, ROLE};
@@ -38,6 +38,9 @@ pub use super::huolto::issues::{FiledProposal, Filing};
 pub use super::huolto::problems::{huolto_close, huolto_status};
 pub use super::huolto::propose::{Kind, Proposal, Refused};
 pub use super::huolto::record::EV_HUOLTO_RAN;
+pub use super::huolto::record::{
+    AxisRecord, Closed, HuoltoStatus, Listed, Measured, OpenProblem, Problem, Tally,
+};
 
 mod due;
 mod given;

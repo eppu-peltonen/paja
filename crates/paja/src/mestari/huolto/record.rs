@@ -26,6 +26,8 @@ pub(in crate::mestari) mod cites;
 pub(in crate::mestari) mod compared;
 use cites::{Answered, Filed, Pending};
 pub(in crate::mestari) use compared::{decide, Compared};
+mod status;
+pub use status::{AxisRecord, HuoltoStatus, OpenProblem};
 
 /// An axis ran: `{repo, axis, base, proposals: [{kind, title, problems, number, issue: {state,
 /// url | error}}], model, steps}` and the run's [`Tally`] (with `too_big` when the look found
@@ -45,8 +47,6 @@ const EV_CLOSED: &str = "huolto.closed";
 
 /// The class of the one entry a look returns when the axis's paths are too big to cover.
 pub(in crate::mestari) const TOO_BIG: &str = "too-big";
-/// How many of an axis's last measures `paja huolto status` shows.
-const MEASURES_SHOWN: usize = 20;
 
 /// One problem at one place, as a look lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +122,8 @@ enum Cited {
 struct Entry {
     axis: String,
     problem: Problem,
+    /// When it was first found.
+    found_ms: u64,
     standing: Standing,
     cited: Cited,
 }
@@ -145,21 +147,6 @@ pub struct Measured {
     pub ts_ms: u64,
     #[serde(flatten)]
     pub tally: Tally,
-}
-
-/// One axis's open problems and its last measures, newest last.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AxisRecord {
-    pub axis: String,
-    pub open: Vec<Problem>,
-    pub measures: Vec<Measured>,
-}
-
-/// `paja huolto status`: each axis the log has a record of, in the order it first appears.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HuoltoStatus {
-    pub repo: String,
-    pub axes: Vec<AxisRecord>,
 }
 
 /// A problem the person closed by hand: the `huolto.closed` event's payload.
@@ -293,6 +280,7 @@ impl Record {
                 self.problems.push(Entry {
                     axis: found.of.axis,
                     problem,
+                    found_ms: event.ts_ms,
                     standing: Standing::Open,
                     cited: Cited::Free,
                 });
@@ -451,36 +439,6 @@ impl Record {
     pub(in crate::mestari) fn closed(&self, axis: &str) -> Vec<&Problem> {
         let closed = self.of(axis, Standing::Closed).into_iter();
         closed.map(|e| &e.problem).collect()
-    }
-
-    /// Each axis's open problems and last measures; only `axis` when one is given, empty when
-    /// the log has no record of it.
-    pub(in crate::mestari) fn status(&self, axis: Option<&str>) -> HuoltoStatus {
-        let axes: Vec<&str> = match axis {
-            Some(axis) => vec![axis],
-            None => self.axes.iter().map(String::as_str).collect(),
-        };
-        let axes = axes
-            .into_iter()
-            .map(|axis| {
-                let measures: Vec<Measured> = self
-                    .measures
-                    .iter()
-                    .filter(|(a, _)| a == axis)
-                    .map(|(_, m)| m.clone())
-                    .collect();
-                let skip = measures.len().saturating_sub(MEASURES_SHOWN);
-                AxisRecord {
-                    axis: axis.to_string(),
-                    open: self.open(axis).into_iter().cloned().collect(),
-                    measures: measures.into_iter().skip(skip).collect(),
-                }
-            })
-            .collect();
-        HuoltoStatus {
-            repo: self.repo.clone(),
-            axes,
-        }
     }
 
     /// The `huolto.closed` event that closes the open problem `id` with the person's `note`, or
