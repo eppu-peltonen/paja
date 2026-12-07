@@ -20,6 +20,8 @@ pub(in crate::mestari) struct Comparing<'a> {
     pub(in crate::mestari) open: &'a [&'a Problem],
     /// The problems the person closed by hand: an entry may be one of them, which reopens it.
     pub(in crate::mestari) closed: &'a [&'a Problem],
+    /// The open problems a change that landed since the axis's last run should have fixed.
+    pub(in crate::mestari) fixed: &'a [&'a Problem],
     /// Why its last answer was refused, on its one retry.
     pub(in crate::mestari) refused: Option<&'a str>,
 }
@@ -63,6 +65,15 @@ pub(in crate::mestari) fn prompt(comparing: &Comparing) -> String {
             .map(|(i, l)| format!("{}. {}", i + 1, shown(l)))
             .collect(),
     );
+    let fixed = if comparing.fixed.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "A change that landed since this axis's last run should have fixed these open \
+             problems; check each of them at its place, unless an entry is the same as it:\n{}\n\n",
+            recorded(comparing.fixed)
+        )
+    };
     let refused = comparing.refused.map_or(String::new(), |why| {
         format!(
             "\n\nYour earlier answer was refused: {}. Answer again, by the rules above.",
@@ -78,6 +89,7 @@ pub(in crate::mestari) fn prompt(comparing: &Comparing) -> String {
          Listed now:\n{entries}\n\n\
          Open in the record:\n{open}\n\n\
          Closed by the person (an entry may be one of these; never check them):\n{closed}\n\n\
+         {fixed}\
          Decide two things:\n\
          1. For each listed entry, whether it is the same as a recorded problem, open or \
          closed: the same thing wrong at the same place, however worded. When unsure, it is \
@@ -146,6 +158,7 @@ mod tests {
             },
             found: "b1".into(),
             seen: "b1".into(),
+            regressed: false,
         }
     }
 
@@ -159,6 +172,7 @@ mod tests {
             listed: &listed,
             open: &[&open],
             closed: &[&closed],
+            fixed: &[],
             refused: None,
         };
         let text = prompt(&comparing);
@@ -176,6 +190,18 @@ mod tests {
             assert!(text.contains(part), "{part:?} not in {text}");
         }
         assert!(!text.contains("refused"), "{text}");
+        assert!(!text.contains("should have fixed"), "{text}");
+        let fixed = prompt(&Comparing {
+            fixed: &[&open],
+            ..comparing
+        });
+        assert!(
+            fixed.contains(
+                "should have fixed these open problems; check each of them at its place, unless \
+                 an entry is the same as it:\n- design-1: [long-function] a.rs:1"
+            ),
+            "{fixed}"
+        );
         let again = prompt(&Comparing {
             refused: Some("`design-9` is no recorded problem"),
             ..comparing

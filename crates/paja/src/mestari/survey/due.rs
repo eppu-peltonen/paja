@@ -1,7 +1,8 @@
 //! When Huolto checks each axis on its own: an idle `paja run --every` pass or pool runs the
 //! first due axis, and `paja huolto` without an axis runs every due one. An axis is due a week
 //! after its own last run, when at least ten landings since touched its paths, `.paja/queue`
-//! doesn't say `survey = off` and no usage window holds builds back. Built like the daily
+//! doesn't say `survey = off` and no usage window holds builds back; at once when the item of a
+//! proposal citing its problems landed since its last run. Built like the daily
 //! triage. A `survey.ran` or `survey.failed` event, from before Huolto had axes, is a run of the
 //! `design` axis.
 
@@ -18,6 +19,7 @@ use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, QueueRules};
 use crate::mestari::huolto::axes::{self, Axis, DESIGN};
+use crate::mestari::huolto::record as problems;
 use crate::mestari::{is_fatal, record, usage_pause};
 use crate::run::RunEvent;
 
@@ -59,10 +61,14 @@ fn is_due(rules: &QueueRules, events: &[Event], repo: &str, axis: &Axis, now_ms:
     let last = events
         .iter()
         .rfind(|e| run_of(e).is_some_and(|(r, a)| r == repo && a == axis.slug));
+    let since = last.map_or(0, |e| e.seq);
+    if problems::replay(events, repo).fix_landed_after(&axis.slug, since) {
+        return true;
+    }
     if last.is_some_and(|e| now_ms.saturating_sub(e.ts_ms) < INTERVAL_MS) {
         return false;
     }
-    landings_touching(events, repo, last.map_or(0, |e| e.seq), axis) >= MIN_LANDINGS
+    landings_touching(events, repo, since, axis) >= MIN_LANDINGS
 }
 
 /// How many landings of `repo` after the event numbered `since` changed a file `axis` covers,
@@ -270,6 +276,26 @@ mod tests {
             &Axis::design(),
             NOW
         ));
+    }
+
+    #[test]
+    fn an_axis_is_due_at_once_when_a_proposal_citing_its_problems_landed() {
+        let found = json!({"repo": "acme/app", "axis": "design", "id": "design-1",
+                           "class": "c", "locus": "a.rs:1", "summary": "s", "rule": "6"});
+        let ran = json!({"repo": "acme/app", "axis": "design", "new": 1,
+                         "proposals": [{"number": 40, "problems": ["design-1"]}]});
+        let mut events = vec![
+            event(1, NOW - 2000, "huolto.found", found),
+            event(2, NOW - 2000, EV_HUOLTO_RAN, ran),
+        ];
+        assert!(!due(&events), "ran a moment ago");
+        let landed = json!({"repo": "acme/app", "number": 40});
+        events.push(event(3, NOW - 1000, crate::run::EV_LANDED, landed));
+        assert!(due(&events), "its fix landed since");
+        assert!(!due_for(&events, &desk()), "another axis's fix");
+        let again = json!({"repo": "acme/app", "axis": "design", "new": 0});
+        events.push(event(4, NOW - 10, EV_HUOLTO_RAN, again));
+        assert!(!due(&events), "the run after the landing checked it");
     }
 
     #[test]

@@ -69,8 +69,10 @@ pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use started::{is_mistake, Declined, HostRefused, Mistake};
-pub use survey::{huolto, huolto_due, survey, AxisRun, FiledFinding, Filing, Huolto, Ran};
-pub use survey::{huolto_close, huolto_status, Survey, SurveyFinding, EV_HUOLTO_RAN, EV_SURVEYED};
+pub use survey::{huolto, huolto_due, survey, AxisRun, FiledProposal, Filing, Huolto, Ran};
+pub use survey::{
+    huolto_close, huolto_status, Kind, Proposal, Refused, Survey, EV_HUOLTO_RAN, EV_SURVEYED,
+};
 pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 

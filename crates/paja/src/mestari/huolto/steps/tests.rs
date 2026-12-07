@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::Sessions;
+use std::collections::HashSet;
+
+use super::{Brief, Checked, Sessions};
 use crate::ahjo::Env;
 use crate::events::Event;
 use crate::home::Home;
@@ -57,6 +59,17 @@ fn compare(same: Value, checked: Value) -> Answer {
 /// Run `acme/app`'s `design` axis at `base` on `agent`, with what its `measure command`
 /// printed, and record it as a run does once its sessions are done.
 fn check(home: &Home, base: &str, agent: &Scripted, measured: Option<f64>) -> anyhow::Result<()> {
+    check_citing(home, base, agent, measured, &HashSet::new()).map(|_| ())
+}
+
+/// [`check`], with `cited` the ids open issues cite; what the steps checked.
+fn check_citing(
+    home: &Home,
+    base: &str,
+    agent: &Scripted,
+    measured: Option<f64>,
+    cited: &HashSet<String>,
+) -> anyhow::Result<Checked> {
     let (env, models) = (env(), Models::default());
     let sessions = Sessions {
         agent,
@@ -71,10 +84,25 @@ fn check(home: &Home, base: &str, agent: &Scripted, measured: Option<f64>) -> an
         axis: Axis::design(),
         model: None,
     };
-    let ran = run.look_and_compare(&sessions, "PAJA-SURVEY.", measured);
+    let brief = Brief {
+        prompt: "PAJA-SURVEY.",
+        measured,
+        cited,
+        open_issues: &[],
+    };
+    let ran = run.check(&sessions, &brief);
     let checked = run.settle(Ok(ran))?;
     run.record_checked(&checked, Vec::new())?;
-    Ok(())
+    Ok(checked)
+}
+
+/// A propose step's answer.
+fn propose(proposals: Value) -> Answer {
+    answered(0.125, json!({ "proposals": proposals }))
+}
+
+fn proposal(title: &str, ids: &[&str]) -> Value {
+    json!({"kind": "fix", "title": title, "why": "w", "spec": "## Goal\n\nG.", "problems": ids})
 }
 
 fn events(home: &Home, kind: &str) -> Vec<Event> {
@@ -98,10 +126,10 @@ fn home() -> (tempfile::TempDir, Home) {
 fn an_axis_run_twice_records_what_is_new_seen_again_and_gone() {
     let (_dir, home) = home();
     // The first run has nothing to compare with: every problem is new, and no compare runs.
-    let first = Scripted::new([look(&["a.rs:1", "b.rs:2"])]);
+    let first = Scripted::new([look(&["a.rs:1", "b.rs:2"]), propose(json!([]))]);
     check(&home, "b1", &first, None).unwrap();
     let asked = first.asked();
-    assert_eq!(asked.len(), 1);
+    assert_eq!(asked.len(), 2, "the look, then the propose");
     assert_eq!(
         (asked[0].role.as_str(), asked[0].read_only),
         ("survey", true)
@@ -117,10 +145,11 @@ fn an_axis_run_twice_records_what_is_new_seen_again_and_gone() {
             json!([{"entry": 1, "id": "design-1"}]),
             json!([{"id": "design-2", "verdict": "gone"}]),
         ),
+        propose(json!([])),
     ]);
     check(&home, "b2", &second, None).unwrap();
     let asked = second.asked();
-    assert_eq!(asked.len(), 2);
+    assert_eq!(asked.len(), 3);
     let comparer = &asked[1];
     assert_eq!(comparer.role, "huolto-compare");
     assert!(comparer.read_only && comparer.schema && comparer.start == "fresh");
@@ -138,13 +167,19 @@ fn an_axis_run_twice_records_what_is_new_seen_again_and_gone() {
     for key in ["new", "seen", "gone"] {
         assert_eq!(ran[key], 1, "{key} in {ran}");
     }
-    assert_eq!(ran["steps"].as_array().unwrap().len(), 2, "{ran}");
+    assert_eq!(ran["steps"].as_array().unwrap().len(), 3, "{ran}");
 }
 
 #[test]
 fn a_refused_compare_answer_is_asked_once_more_then_the_run_fails() {
     let (_dir, home) = home();
-    check(&home, "b1", &Scripted::new([look(&["a.rs:1"])]), None).unwrap();
+    check(
+        &home,
+        "b1",
+        &Scripted::new([look(&["a.rs:1"]), propose(json!([]))]),
+        None,
+    )
+    .unwrap();
     let unknown = compare(json!([{"entry": 1, "id": "design-9"}]), json!([]));
     let twice = compare(
         json!([{"entry": 1, "id": "design-1"}]),
@@ -181,6 +216,7 @@ fn a_refused_compare_answer_is_asked_once_more_then_the_run_fails() {
         look(&["a.rs:1"]),
         compare(json!([{"entry": 1, "id": "design-9"}]), json!([])),
         compare(json!([{"entry": 1, "id": "design-1"}]), json!([])),
+        propose(json!([])),
     ]);
     check(&home, "b3", &agent, None).unwrap();
     assert_eq!(events(&home, "huolto.seen").len(), 1);
@@ -201,7 +237,13 @@ fn the_measure_is_recorded_on_a_run_that_found_nothing() {
 #[test]
 fn an_axis_too_big_to_look_at_records_no_problem_and_asks_no_compare() {
     let (_dir, home) = home();
-    check(&home, "b1", &Scripted::new([look(&["a.rs:1"])]), None).unwrap();
+    check(
+        &home,
+        "b1",
+        &Scripted::new([look(&["a.rs:1"]), propose(json!([]))]),
+        None,
+    )
+    .unwrap();
     let too_big = json!({"class": TOO_BIG, "locus": "**", "summary": "4,000 files", "rule": "-"});
     let output = json!({"problems": [too_big], "findings": []});
     let agent = Scripted::new([answered(0.5, output)]);
@@ -216,13 +258,176 @@ fn an_axis_too_big_to_look_at_records_no_problem_and_asks_no_compare() {
 #[test]
 fn a_look_without_a_list_fails_the_run_with_what_it_spent() {
     let (_dir, home) = home();
-    let agent = Scripted::new([answered(0.5, json!({"findings": []}))]);
+    let agent = Scripted::new([answered(0.5, json!({"title": "x"}))]);
     let err = check(&home, "b1", &agent, None).unwrap_err().to_string();
-    assert!(
-        err.contains("gave no list of problems and findings"),
-        "{err}"
-    );
+    assert!(err.contains("gave no list of problems"), "{err}");
     let ran = &events(&home, "huolto.ran")[0].data;
     assert_eq!(ran["failed"], true);
     assert_eq!(ran["steps"][0]["cost_usd"], 0.5);
+}
+
+/// `answer`, from the session `id`.
+fn from_session(mut answer: Answer, id: &str) -> Answer {
+    answer.session_id = Some(id.to_string());
+    answer
+}
+
+#[test]
+fn the_propose_step_resumes_the_session_holding_the_result_and_cites_only_free_problems() {
+    let (_dir, home) = home();
+    let first = Scripted::new([
+        from_session(look(&["a.rs:1"]), "look-1"),
+        propose(json!([])),
+    ]);
+    check(&home, "b1", &first, None).unwrap();
+    let asked = first.asked();
+    assert_eq!(
+        asked[1].start, "resume look-1",
+        "nothing compared: the look's session"
+    );
+    assert_eq!(
+        (asked[1].role.as_str(), asked[1].step.as_str()),
+        ("survey", "huolto-propose")
+    );
+
+    // design-2 is cited by an open issue: never offered, and a proposal citing it is refused,
+    // as is one citing an id the axis doesn't have.
+    let agent = Scripted::new([
+        look(&["a.rs:1", "b.rs:2", "c.rs:3"]),
+        from_session(
+            compare(json!([{"entry": 1, "id": "design-1"}]), json!([])),
+            "compare-1",
+        ),
+        propose(json!([
+            proposal("Split a", &["design-1"]),
+            proposal("Split b", &["design-2"]),
+            proposal("Split z", &["design-9"]),
+        ])),
+    ]);
+    let cited = HashSet::from(["design-2".to_string()]);
+    let checked = check_citing(&home, "b2", &agent, None, &cited).unwrap();
+    let asked = agent.asked();
+    let proposer = &asked[2];
+    assert_eq!(proposer.start, "resume compare-1");
+    assert_eq!(proposer.role, "huolto-compare");
+    assert!(
+        proposer.prompt.starts_with("PAJA-HUOLTO-PROPOSE."),
+        "{}",
+        proposer.prompt
+    );
+    assert!(proposer
+        .prompt
+        .contains("- design-3: [long-function] c.rs:3"));
+    assert!(
+        !proposer.prompt.contains("- design-2:"),
+        "{}",
+        proposer.prompt
+    );
+    let titles: Vec<&str> = checked.proposals.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["Split a"]);
+    let refused: Vec<&str> = checked.refused.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(refused, ["Split b", "Split z"]);
+    assert!(checked.refused[1]
+        .why
+        .contains("`design-9` is no open problem"));
+    let ran = &events(&home, "huolto.ran")[1].data;
+    assert_eq!(ran["refused"][0]["title"], "Split b", "{ran}");
+
+    // With nothing free to cite, no propose session runs.
+    let cited: HashSet<String> = (1..=3).map(|n| format!("design-{n}")).collect();
+    let agent = Scripted::new([
+        look(&["a.rs:1"]),
+        compare(json!([{"entry": 1, "id": "design-1"}]), json!([])),
+    ]);
+    check_citing(&home, "b3", &agent, None, &cited).unwrap();
+    assert_eq!(agent.asked().len(), 2);
+}
+
+/// Record a run of the `design` axis that filed issue `number` citing `ids`.
+fn filed(home: &Home, number: u64, ids: &[&str]) {
+    let data = json!({"repo": "acme/app", "axis": "design", "base": "b", "new": 0,
+                      "proposals": [{"kind": "fix", "title": "t", "number": number,
+                                     "problems": ids, "issue": {"state": "filed"}}]});
+    crate::mestari::record(home, "huolto.ran", data).unwrap();
+}
+
+#[test]
+fn a_problem_still_there_after_its_fix_landed_is_regressed_and_shown_first() {
+    let (_dir, home) = home();
+    check(
+        &home,
+        "b1",
+        &Scripted::new([look(&["a.rs:1", "b.rs:2"]), propose(json!([]))]),
+        None,
+    )
+    .unwrap();
+    filed(&home, 40, &["design-2"]);
+    let landed = json!({"repo": "acme/app", "number": 40});
+    crate::mestari::record(&home, crate::run::EV_LANDED, landed).unwrap();
+    let all = home.events().read_all().unwrap();
+    assert_eq!(record::replay(&all, "acme/app").fixed("design").len(), 1);
+    // The compare is told what the change should have fixed; it is still there.
+    let agent = Scripted::new([
+        look(&["a.rs:1", "b.rs:2"]),
+        compare(
+            json!([{"entry": 1, "id": "design-1"}, {"entry": 2, "id": "design-2"}]),
+            json!([]),
+        ),
+        propose(json!([])),
+    ]);
+    check(&home, "b2", &agent, None).unwrap();
+    let comparer = &agent.asked()[1].prompt;
+    assert!(
+        comparer.contains(
+            "should have fixed these open problems; check each of them at its \
+                           place, unless an entry is the same as it:\n- design-2:"
+        ),
+        "{comparer}"
+    );
+    let seen = events(&home, "huolto.seen");
+    assert_eq!(
+        (
+            seen[0].data["regressed"].clone(),
+            seen[1].data["regressed"].clone()
+        ),
+        (json!(false), json!(true))
+    );
+    assert_eq!(open(&home), ["design-2", "design-1"], "regressed first");
+    assert!(agent.asked()[2]
+        .prompt
+        .contains("design-2: [long-function] b.rs:2: too long (rule: 6). REGRESSED"));
+}
+
+#[test]
+fn a_declined_problem_is_not_proposed_again() {
+    let (_dir, home) = home();
+    check(
+        &home,
+        "b1",
+        &Scripted::new([look(&["a.rs:1"]), propose(json!([]))]),
+        None,
+    )
+    .unwrap();
+    filed(&home, 41, &["design-1"]);
+    let all = home.events().read_all().unwrap();
+    let record = record::replay(&all, "acme/app");
+    assert_eq!(record.pending("design")[0].number, 41);
+    let declined = record::cites::declined("acme/app", "design", record.pending("design")[0]);
+    crate::mestari::record(&home, declined.0, declined.1).unwrap();
+    let all = home.events().read_all().unwrap();
+    let record = record::replay(&all, "acme/app");
+    assert!(record.pending("design").is_empty());
+    assert!(record.proposable("design", &HashSet::new()).is_empty());
+    assert_eq!(
+        record.open("design").len(),
+        1,
+        "a decline leaves the problem open"
+    );
+    // No propose session runs for it.
+    let agent = Scripted::new([
+        look(&["a.rs:1"]),
+        compare(json!([{"entry": 1, "id": "design-1"}]), json!([])),
+    ]);
+    check(&home, "b2", &agent, None).unwrap();
+    assert_eq!(agent.asked().len(), 2);
 }

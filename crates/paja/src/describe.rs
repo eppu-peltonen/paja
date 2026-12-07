@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    format_utc, ready, AxisRun, FiledFinding, Filing, Huolto, HuoltoStatus, IdleWork, Ran,
+    format_utc, ready, AxisRun, FiledProposal, Filing, Huolto, HuoltoStatus, IdleWork, Ran,
     RunReport, Survey, TriageReport, Verdict,
 };
 use crate::settings::Report;
@@ -192,8 +192,8 @@ fn short(commit: &str) -> &str {
     &commit[..commit.len().min(7)]
 }
 
-/// `paja survey` and `paja huolto --axis`: what the run recorded, then each finding with its
-/// issue and spec, worst first.
+/// `paja survey` and `paja huolto --axis`: what the run recorded, then each proposal with its
+/// issue, the problems it cites and its spec, then those Paja refused.
 pub fn survey(survey: &Survey) -> String {
     let base = short(&survey.base);
     let measured = survey
@@ -207,38 +207,41 @@ pub fn survey(survey: &Survey) -> String {
             t.new, t.seen, t.gone
         ),
     };
-    if survey.findings.is_empty() {
-        return format!(
-            "survey of {} at {base}{measured}: nothing worth doing\n{recorded}",
+    let mut text = if survey.proposals.is_empty() {
+        format!(
+            "survey of {} at {base}{measured}: nothing proposed\n{recorded}",
             survey.repo
-        );
-    }
-    let mut text = format!(
-        "survey of {} at {base}{measured}: {} finding(s), worst first, each filed as a \
-         `Huolto:` issue with no label\n{recorded}\n",
-        survey.repo,
-        survey.findings.len()
-    );
-    for (i, FiledFinding { finding: f, issue }) in survey.findings.iter().enumerate() {
+        )
+    } else {
+        format!(
+            "survey of {} at {base}{measured}: {} proposal(s), each filed as a `Huolto:` issue \
+             with no label\n{recorded}\n",
+            survey.repo,
+            survey.proposals.len()
+        )
+    };
+    for (i, FiledProposal { proposal: p, issue }) in survey.proposals.iter().enumerate() {
         let issue = match issue {
             Filing::Filed { url } => format!("filed as {url}"),
             Filing::AlreadyOpen { url } => format!("already open as {url}"),
             Filing::Failed { error } => format!("not filed: {error}"),
         };
         text.push_str(&format!(
-            "\n{}. {}\n\n{}\n\n   issue: {issue}\n   rule: {}\n   paths: {}\n   evidence: {}\n   \
-             cost: {}\n\n{}\n",
+            "\n{}. {} ({})\n\n{}\n\n   issue: {issue}\n   problems: {}\n\n{}\n",
             i + 1,
-            f.title,
-            f.why,
-            f.rule,
-            f.paths.join(", "),
-            f.evidence,
-            f.cost,
-            f.spec
+            p.title,
+            p.kind.name(),
+            p.why,
+            p.problems.join(", "),
+            p.spec
         ));
     }
-    text.push_str("\nAdd the work label to the issues you want built, and close the rest.");
+    for refused in &survey.refused {
+        text.push_str(&format!("\nrefused: {}: {}", refused.title, refused.why));
+    }
+    if !survey.proposals.is_empty() {
+        text.push_str("\nAdd the work label to the issues you want built, and close the rest.");
+    }
     text
 }
 
@@ -364,7 +367,7 @@ pub fn idle(work: &IdleWork) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mestari::{AxisRecord, Listed, Measured, Problem, SurveyFinding, Tally};
+    use crate::mestari::{AxisRecord, Kind, Listed, Measured, Problem, Proposal, Refused, Tally};
 
     #[test]
     fn a_status_lists_each_axiss_open_problems_and_its_measures() {
@@ -393,6 +396,7 @@ mod tests {
             },
             found: "0123456789".into(),
             seen: "0123456789".into(),
+            regressed: false,
         };
         let status = HuoltoStatus {
             repo: "acme/app".into(),
@@ -417,17 +421,19 @@ mod tests {
         let found = Survey {
             repo: "acme/app".into(),
             base: "0123456789".into(),
-            findings: vec![FiledFinding {
-                finding: SurveyFinding {
-                    rule: "6".into(),
+            proposals: vec![FiledProposal {
+                proposal: Proposal {
+                    kind: Kind::Fix,
                     title: "Split the round loop".into(),
                     why: "A change to one stage breaks another.".into(),
-                    paths: vec!["src/run.rs".into()],
-                    evidence: "one long function".into(),
-                    cost: "every change to a round".into(),
                     spec: "## Goal\n\nSplit it.".into(),
+                    problems: vec!["design-1".into(), "design-2".into()],
                 },
                 issue: Filing::Filed { url: "u".into() },
+            }],
+            refused: vec![Refused {
+                title: "Guess".into(),
+                why: "it cites no problem".into(),
             }],
             measured: None,
             tally: Tally {
@@ -445,13 +451,13 @@ mod tests {
         );
         assert!(
             text.contains(
-                "\n1. Split the round loop\n\nA change to one stage breaks another.\n\n   \
-                 issue: filed as u\n   rule: 6\n"
+                "\n1. Split the round loop (fix)\n\nA change to one stage breaks another.\n\n   \
+                 issue: filed as u\n   problems: design-1, design-2\n\n## Goal"
             ),
             "{text}"
         );
         assert!(
-            text.contains("   cost: every change to a round\n\n## Goal"),
+            text.contains("\nrefused: Guess: it cites no problem"),
             "{text}"
         );
     }
