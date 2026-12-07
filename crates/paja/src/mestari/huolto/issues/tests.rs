@@ -35,6 +35,7 @@ fn problems() -> Vec<Problem> {
             found: "b1".into(),
             seen: "b1".into(),
             regressed: false,
+            introduced: None,
         })
         .collect()
 }

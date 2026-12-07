@@ -194,8 +194,9 @@ serves, and nowhere else.
      picked axis (`paja huolto --axis`) and says `Running <axis>…` until it ends; then the region Open problems along
      the picked axis, with their count: a data table of them (`problemRows`), regressed first: the locus in mono, the
      kind (after the regressed tag on a regressed one), the summary with its id and rule under it, since when (how long
-     ago it was found, the time in its tooltip), the default branch's commit the run that found it read (`Found at`,
-     mono, `-` when unknown), the `Huolto:` issue citing it as a link, and at the row's end Close, a ghost button that
+     ago it was found, the time in its tooltip), what introduced it (`Introduced by`: the commit
+     that brought its locus in, in mono, then the item tag of the Paja run that landed it, if one did; `-` when
+     unknown), the `Huolto:` issue citing it as a link, and at the row's end Close, a ghost button that
      opens the close modal. With none open, its empty line says whether the axis hasn't run yet (`problemsEmpty`).
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how

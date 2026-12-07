@@ -70,6 +70,18 @@ fn check_citing(
     measured: Option<f64>,
     cited: &HashSet<String>,
 ) -> anyhow::Result<Checked> {
+    check_in(home, Path::new("repo"), base, agent, measured, cited)
+}
+
+/// [`check_citing`], in the checkout at `repo`.
+fn check_in(
+    home: &Home,
+    repo: &Path,
+    base: &str,
+    agent: &Scripted,
+    measured: Option<f64>,
+    cited: &HashSet<String>,
+) -> anyhow::Result<Checked> {
     let (env, models) = (env(), Models::default());
     let sessions = Sessions {
         agent,
@@ -78,7 +90,7 @@ fn check_citing(
     };
     let run = Run {
         home,
-        repo: Path::new("repo"),
+        repo,
         name: "acme/app",
         base: base.to_string(),
         axis: Axis::design(),
@@ -400,6 +412,77 @@ fn a_problem_still_there_after_its_fix_landed_is_regressed_and_shown_first() {
     assert!(agent.asked()[2]
         .prompt
         .contains("design-2: [long-function] b.rs:2: too long (rule: 6). REGRESSED"));
+}
+
+/// Commit `text` as `f.txt` in the repository at `dir`; the commit.
+fn commit(dir: &Path, text: &str) -> String {
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    };
+    std::fs::write(dir.join("f.txt"), text).unwrap();
+    git(&["add", "f.txt"]);
+    git(&["commit", "-qm", "c"]);
+    git(&["rev-parse", "HEAD"])
+}
+
+#[test]
+fn each_new_problem_records_the_commit_that_brought_it_in_and_the_run_that_landed_it() {
+    let (dir, home) = home();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&repo)
+        .status()
+        .unwrap();
+    assert!(init.success());
+    // The first commit isn't Paja's; items 1 and 2 each landed one more line.
+    let outside = commit(&repo, "a\n");
+    let first = commit(&repo, "a\nb\n");
+    let second = commit(&repo, "a\nb\nc\n");
+    for (number, merge) in [(1, &first), (2, &second)] {
+        let landed = json!({"repo": "acme/app", "number": number, "pr": format!("u/{number}"),
+                            "rounds": number + 1, "merge_commit": merge});
+        crate::mestari::record(&home, crate::run::EV_LANDED, landed).unwrap();
+    }
+    let agent = Scripted::new([
+        look(&["f.txt:3", "f.txt:1", "run_loop"]),
+        propose(json!([])),
+    ]);
+    check_in(&home, &repo, &second, &agent, None, &HashSet::new()).unwrap();
+    let found = events(&home, "huolto.found");
+    assert_eq!(found[0].data["introduced"], json!({ "commit": second }));
+    assert_eq!(found[1].data["introduced"], json!({ "commit": outside }));
+    assert_eq!(found[2].data["introduced"], Value::Null, "no line: none");
+
+    let all = home.events().read_all().unwrap();
+    let status = record::replay(&all, "acme/app").status(Some("design"), &[]);
+    let open = serde_json::to_value(&status.axes[0].open).unwrap();
+    assert_eq!(
+        open[0]["introduced"],
+        json!({"commit": second, "run": {"number": 2, "pr": "u/2", "rounds": 3}})
+    );
+    assert_eq!(
+        open[1]["introduced"],
+        json!({"commit": outside, "run": null})
+    );
+    assert_eq!(open[2]["introduced"], Value::Null);
+    // The propose step is told, per kind, how many came in through Paja's runs, and which.
+    let proposer = &agent.asked()[1].prompt;
+    assert!(
+        proposer.contains(
+            "- long-function: 1 of 3 came in through Paja's runs: #2 (3 review round(s))"
+        ),
+        "{proposer}"
+    );
 }
 
 #[test]

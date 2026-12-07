@@ -18,6 +18,46 @@ fn problem(id: &str, regressed: bool) -> Problem {
         found: "b1".into(),
         seen: "b1".into(),
         regressed,
+        introduced: None,
+    }
+}
+
+/// `problem`, of `class`, brought in by `commit`, landed by item `run` when it was Paja's.
+fn came_in(id: &str, class: &str, commit: &str, run: Option<u64>) -> Problem {
+    let mut p = problem(id, false);
+    p.listed.class = class.into();
+    let run = run.map(|number| json!({"number": number, "pr": null, "rounds": number % 3}));
+    p.introduced = Some(serde_json::from_value(json!({"commit": commit, "run": run})).unwrap());
+    p
+}
+
+#[test]
+fn the_prompt_says_per_kind_how_many_came_in_through_pajas_runs() {
+    let ps = [
+        came_in("design-1", "long-function", "c1", Some(12)),
+        came_in("design-2", "long-function", "c1", Some(12)),
+        came_in("design-3", "long-function", "c2", Some(14)),
+        came_in("design-4", "long-function", "c0", None),
+        problem("design-5", false),
+        came_in("design-6", "raw-string", "c0", None),
+    ];
+    let axis = Axis::design();
+    let proposable: Vec<&Problem> = ps.iter().collect();
+    let text = prompt(&Proposing {
+        axis: &axis,
+        proposable: &proposable,
+        open_issues: &[],
+        measure: None,
+    });
+    for part in [
+        "in which of its runs, by item:\n\
+         - long-function: 3 of 5 came in through Paja's runs: #12 (0 review round(s)), \
+         #14 (2 review round(s))\n\
+         - raw-string: 0 of 1 came in through Paja's runs\n",
+        "When a kind keeps coming in through Paja's own runs, whose reviews passed it, prefer \
+         `prevent`",
+    ] {
+        assert!(text.contains(part), "{part:?} not in {text}");
     }
 }
 

@@ -1,13 +1,12 @@
 //! The record's rules on events built by hand: no log, no agent.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
 use super::compared::{Checked, Same, Verdict};
-use super::{
-    decide, replay, written, At, Compared, Decided, Listed, Looked, Record, MEASURES_SHOWN, TOO_BIG,
-};
+use super::status::MEASURES_SHOWN;
+use super::{decide, replay, written, At, Compared, Decided, Listed, Looked, Record, TOO_BIG};
 use crate::events::Event;
 
 fn listed(locus: &str) -> Listed {
@@ -50,7 +49,7 @@ fn after(before: &[Event], base: &str, decided: &Decided) -> Vec<Event> {
         base,
     };
     let mut all = pairs(before);
-    let new = written(&record, &at, decided);
+    let new = written(&record, &at, decided, &HashMap::new());
     all.extend(new.into_iter().map(|(k, d)| (k.to_string(), d)));
     log(all)
 }

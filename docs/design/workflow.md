@@ -101,7 +101,13 @@ A run of an axis has four steps:
    mints (`<axis>-<n>`), `huolto.seen` for each one found again or still there and `huolto.gone` for each one gone. A
    problem still there after a change citing it landed is `huolto.seen` with `regressed: true`, and is listed first
    from then on. An answer Paja refuses is asked for once more, in a fresh session told why; a second refusal fails the
-   run, recorded as failed with what its sessions spent.
+   run, recorded as failed with what its sessions spent. Each new problem whose locus names a file and line carries
+   `introduced` (`{commit}`): the commit that brought that line in, which Paja, not an agent, finds with `git blame
+   --first-parent` at the run's base, so a branch merged with a merge commit is blamed on the merge
+   (`mestari/huolto/origin.rs`). A locus with no line, or one git can't blame, has none, and the run goes on.
+   Replaying the log maps the commit to the Paja run that landed it, the item whose `run.landed` names it as its
+   `merge_commit` or whose `run.pushed` named it as the branch's head, with that run's pull request and review rounds;
+   a commit no Paja run landed has no run.
 4. **Propose**: the session that holds the result (the compare's, or the look's when nothing was compared) is resumed,
    recorded as the step `huolto-propose`, and asked for at most three proposals, those that would move the axis's
    measure most, looking first for what produces many problems. Each has a `kind` (`fix`: clean up the problems;
@@ -110,8 +116,10 @@ A run of an axis has four steps:
    doesn't run, then a new `.paja/structure` rule or test, naming the tool and rule, after which the axis's `rules`
    should point at it; `ask`: something only the person can decide), a title, why it is worth doing (in plain words for
    the person), a spec in the drafted-spec format and `problems`, the ids it answers. It is shown only the open
-   problems no open `Huolto:` issue cites and no declined proposal did, and the titles of the open Huolto issues.
-   Paja (`mestari/huolto/propose.rs`) refuses a proposal with no title, why or spec, citing no problem, citing an id
+   problems no open `Huolto:` issue cites and no declined proposal did, and the titles of the open Huolto issues,
+   and, per kind of problem among them, how many came in through Paja's own runs and which runs, with the review
+   rounds each passed; a kind that keeps coming in through runs whose reviews passed it should get a `prevent` or
+   `automate` proposal rather than a `fix`. Paja (`mestari/huolto/propose.rs`) refuses a proposal with no title, why or spec, citing no problem, citing an id
    it wasn't shown or one an earlier proposal of the run cites, and any past the third; the refused stay in the output
    and `huolto.ran` with why. It runs only when there is a problem to cite.
 
@@ -133,9 +141,10 @@ longer open, closed without the work label, is recorded as `huolto.declined` (`{
 problems are never proposed again (one found anew after being gone has a new id). A labelled one leaves its problems
 open and cited until its item lands: on `run.landed` of that item the axis is due at once, and its compare is told
 which problems that change should have fixed. `paja huolto status [--axis <slug>]` (the MCP tool `huolto_status`)
-replays these into each axis's open problems, regressed first, each with when it was found and the unanswered
-proposal citing it, and its last twenty measures, newest last, for every axis the default branch declares and any
-other with a record; Paja Desk's Huolto page shows the same, with Run now and a problem's Close. The person
+replays these into each axis's open problems, regressed first, each with when it was found, the unanswered proposal
+citing it, its `introduced` commit and the `run` (`{number, pr, rounds}`) that landed it when known, and its last
+twenty measures, newest last, for every axis the default branch declares and any other with a record; Paja Desk's
+Huolto page shows the same, with Run now and a problem's Close. The person
 closes a problem by hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as
 `huolto.closed`; a later run that finds it again reopens it with `huolto.seen`.
 

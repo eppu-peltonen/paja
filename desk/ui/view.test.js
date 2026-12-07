@@ -980,8 +980,8 @@ const huoltoStatus = {
     {
       axis: "design",
       open: [
-        { id: "design-1", class: "long-function", locus: "a.rs:1", summary: "too long", rule: "6", found: "b1aaaaaaaa", seen: "b3", regressed: false, found_ms: NOW - 3 * HOUR, issue: null },
-        { id: "design-2", class: "io-in-domain", locus: "b.rs:2", summary: "reads a file", rule: "3", found: "", seen: "b3", regressed: true, found_ms: NOW - 2 * HOUR, issue: 40 },
+        { id: "design-1", class: "long-function", locus: "a.rs:1", summary: "too long", rule: "6", found: "b1aaaaaaaa", seen: "b3", regressed: false, found_ms: NOW - 3 * HOUR, issue: null, introduced: { commit: "c0ffee1234", run: { number: 12, pr: "u", rounds: 2 } } },
+        { id: "design-2", class: "io-in-domain", locus: "b.rs:2", summary: "reads a file", rule: "3", found: "b1aaaaaaaa", seen: "b3", regressed: true, found_ms: NOW - 2 * HOUR, issue: 40, introduced: null },
         { id: "design-3", class: "long-function", locus: "c.rs:3", summary: "too long", rule: "6", found: "b2", seen: "b3", regressed: false, found_ms: NOW - HOUR, issue: 41 },
       ],
       measures: [
@@ -1032,9 +1032,12 @@ test("an axis's open problems are rows, regressed first, with since, introduced 
   assert.deepEqual(rows.map((r) => r.id), ["design-2", "design-1", "design-3"]);
   assert.deepEqual(rows[0], {
     id: "design-2", locus: "b.rs:2", kind: "io-in-domain", summary: "reads a file", rule: "3",
-    since: "2h 0m ago", sinceTitle: new Date(NOW - 2 * HOUR).toISOString(), introduced: "", issue: 40, regressed: true,
+    since: "2h 0m ago", sinceTitle: new Date(NOW - 2 * HOUR).toISOString(), introduced: "", landedBy: null, issue: 40, regressed: true,
   });
-  assert.equal(rows[1].introduced, "b1aaaaa");
+  assert.equal(rows[1].introduced, "c0ffee1");
+  assert.equal(rows[1].landedBy, 12);
+  assert.equal(rows[2].introduced, "");
+  assert.equal(rows[2].landedBy, null);
   assert.equal(rows[1].issue, null);
   assert.deepEqual(v.problemRows(huoltoStatus, "desk", NOW), []);
   assert.deepEqual(v.problemRows(huoltoStatus, "docs", NOW), []);

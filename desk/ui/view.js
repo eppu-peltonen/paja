@@ -1166,8 +1166,9 @@ function pickedAxis(status, picked) {
 }
 
 // The open problems of `axis` as the table's rows, regressed ones first, else in the order
-// found: `{ id, locus, kind, summary, rule, since, sinceTitle, introduced, issue, regressed }`,
-// `introduced` the default branch's commit the run that found it read (empty when unknown).
+// found: `{ id, locus, kind, summary, rule, since, sinceTitle, introduced, landedBy, issue, regressed }`,
+// `introduced` the commit that brought its locus in (empty when unknown) and `landedBy` the item
+// whose Paja run landed that commit (null when none did, or it is unknown).
 function problemRows(status, axis, now) {
   const record = (status?.axes ?? []).find((a) => a.axis === axis);
   const open = [...(record?.open ?? [])];
@@ -1180,7 +1181,8 @@ function problemRows(status, axis, now) {
     rule: p.rule,
     since: ago(p.found_ms, now),
     sinceTitle: p.found_ms ? new Date(p.found_ms).toISOString() : "",
-    introduced: (p.found ?? "").slice(0, 7),
+    introduced: (p.introduced?.commit ?? "").slice(0, 7),
+    landedBy: p.introduced?.run?.number ?? null,
     issue: p.issue ?? null,
     regressed: !!p.regressed,
   }));

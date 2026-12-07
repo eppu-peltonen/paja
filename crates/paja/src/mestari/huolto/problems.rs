@@ -6,17 +6,20 @@ use std::path::Path;
 use anyhow::{anyhow, Result};
 
 use super::axes;
+use super::origin;
 use super::record::{self, At, Closed, Decided, HuoltoStatus};
 use crate::home::Home;
 use crate::jono;
 
 /// Record what a run decided (`huolto.found`, `huolto.seen`, `huolto.gone`), holding the home's
-/// lock, so each new problem's id is minted once.
-pub(super) fn write(home: &Home, at: &At, decided: &Decided) -> Result<()> {
+/// lock, so each new problem's id is minted once. Each new problem carries the commit that
+/// brought its locus in, blamed in the checkout at `repo` before the lock is taken.
+pub(super) fn write(home: &Home, repo: &Path, at: &At, decided: &Decided) -> Result<()> {
+    let introduced = origin::introduced(repo, at.base, &decided.new);
     let lock = home.lock()?;
     let log = home.events();
     let record = record::replay(&log.read_all()?, at.repo);
-    for (kind, data) in record::written(&record, at, decided) {
+    for (kind, data) in record::written(&record, at, decided, &introduced) {
         log.append(&lock, kind, data)?;
     }
     Ok(())

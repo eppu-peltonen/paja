@@ -311,7 +311,8 @@ with their counts; a file both long and often changed is where bad structure cos
 paths. The look lists every problem, one per place; the compare step (`huolto/steps.rs`, a second fresh read-only
 session on the `huolto-compare` role, told which problems a landed change should have fixed) holds that list against
 the record, and Paja writes `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id minted by
-`huolto/record.rs`), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis, id, base}`)
+`huolto/record.rs`, with `introduced: {commit}` when `huolto/origin.rs` could blame the locus's line at the base;
+the run that landed that commit is read from `run.landed` and `run.pushed` when the record is replayed), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis, id, base}`)
 under the home lock; the person's `paja huolto close` writes `huolto.closed` (`{repo, axis, id, note}`). Then the
 propose step resumes the session that holds the result and asks for at most three proposals (`huolto/propose.rs`:
 the `Kind` enum `fix`, `prevent`, `automate`, `ask`, the prompt and schema, and `validate`, pure, which refuses a

@@ -133,7 +133,7 @@ function renderHuoltoProblems(record, picked, now) {
   const title = picked ? `Open problems along ${picked}` : "Open problems";
   byId("huolto-problems-title").replaceChildren(title, el("span", { className: "region-count num" }, String(rows.length)));
   const table = rows.length
-    ? dataTable(`Open problems along ${picked}`, [["Locus"], ["Kind"], ["Summary", "title"], ["Since", "num"], ["Found at"], ["Issue"], ["Actions", "hidden"]], rows.map(huoltoRow))
+    ? dataTable(`Open problems along ${picked}`, [["Locus"], ["Kind"], ["Summary", "title"], ["Since", "num"], ["Introduced by"], ["Issue"], ["Actions", "hidden"]], rows.map(huoltoRow))
     : emptyLine(V.problemsEmpty(record, picked));
   redraw(byId("huolto-table"), table);
 }
@@ -147,10 +147,18 @@ function huoltoRow(row) {
     el("td", {}, kind),
     titleCell(row.summary, `${row.id} · rule ${row.rule}`),
     numCell(row.since, row.sinceTitle),
-    el("td", { className: "mono", title: "The default branch's commit the run that found it read" }, row.introduced || "-"),
+    introducedCell(row),
     el("td", {}, row.issue == null ? "-" : huoltoIssueLink(row.issue)),
     el("td", {}, close),
   ]);
+}
+
+// What brought a problem in: the commit, in mono, and the item whose Paja run landed it, as its
+// tag; `-` when unknown.
+function introducedCell(row) {
+  if (!row.introduced) return el("td", {}, "-");
+  const commit = el("span", { className: "mono", title: "The commit that brought its locus in" }, row.introduced);
+  return el("td", {}, row.landedBy == null ? commit : [commit, " ", tagLink(row.landedBy)]);
 }
 
 // The `Huolto:` issue citing a problem, opening in the browser.

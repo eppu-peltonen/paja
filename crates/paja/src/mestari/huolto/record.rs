@@ -6,24 +6,28 @@
 //! says which entries are the same as a recorded problem and which open problems it checked are
 //! gone; [`decide`] (`compared.rs`) holds that answer to the record, and [`written`] turns what it decided into
 //! events: `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id minted
-//! here), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis,
+//! here, and `introduced`, the [`Commit`] that brought it in, when known; the run that landed
+//! that commit is read from the log by `origin.rs`), `huolto.seen` (`{repo, axis, id, base, regressed}`) and `huolto.gone` (`{repo, axis,
 //! id, base}`). The person closes a problem by hand with `huolto.closed` (`{repo, axis, id,
 //! note}`); a later `huolto.seen` reopens it. Each run's `huolto.ran` carries its [`Tally`] and
 //! its proposals, each with what it cites (`cites.rs`). A problem cited by a declined proposal
 //! isn't proposed again; one whose proposal's item landed is checked by the axis's next run,
 //! which is due at once, and recorded regressed when it is still there.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::origin::{Commit, Introduced, Landings};
 use crate::events::Event;
 
 pub(in crate::mestari) mod cites;
 pub(in crate::mestari) mod compared;
 use cites::{Answered, Filed, Pending};
 pub(in crate::mestari) use compared::{decide, Compared};
+mod status;
+pub use status::{AxisRecord, HuoltoStatus, OpenProblem};
 
 /// An axis ran: `{repo, axis, base, proposals: [{kind, title, problems, number, issue: {state,
 /// url | error}}], model, steps}` and the run's [`Tally`] (with `too_big` when the look found
@@ -43,8 +47,6 @@ const EV_CLOSED: &str = "huolto.closed";
 
 /// The class of the one entry a look returns when the axis's paths are too big to cover.
 pub(in crate::mestari) const TOO_BIG: &str = "too-big";
-/// How many of an axis's last measures `paja huolto status` shows.
-const MEASURES_SHOWN: usize = 20;
 
 /// One problem at one place, as a look lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,8 +81,8 @@ impl Looked {
     }
 }
 
-/// A recorded problem.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// A recorded problem, as `paja huolto status` gives it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Problem {
     /// Paja's id for it, `<axis>-<n>`.
     pub id: String,
@@ -91,6 +93,8 @@ pub struct Problem {
     pub seen: String,
     /// Still there after a change that should have fixed it landed; shown first.
     pub regressed: bool,
+    /// The commit that brought it in, and the Paja run that landed it; null when unknown.
+    pub introduced: Option<Introduced>,
 }
 
 /// Where a recorded problem stands.
@@ -145,33 +149,6 @@ pub struct Measured {
     pub tally: Tally,
 }
 
-/// An open problem as `paja huolto status` shows it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct OpenProblem {
-    #[serde(flatten)]
-    pub problem: Problem,
-    /// When it was first found.
-    pub found_ms: u64,
-    /// The `Huolto:` issue of a proposal the person hasn't answered yet that cites it.
-    pub issue: Option<u64>,
-}
-
-/// One axis's open problems, regressed ones first, and its last measures, newest last.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct AxisRecord {
-    pub axis: String,
-    pub open: Vec<OpenProblem>,
-    pub measures: Vec<Measured>,
-}
-
-/// `paja huolto status`: each axis the default branch declares, then each other one the log has
-/// a record of, in the order it first appears.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HuoltoStatus {
-    pub repo: String,
-    pub axes: Vec<AxisRecord>,
-}
-
 /// A problem the person closed by hand: the `huolto.closed` event's payload.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Closed {
@@ -223,6 +200,8 @@ pub(in crate::mestari) struct Record {
     axes: Vec<String>,
     /// The filed proposals the person hasn't answered.
     filed: Filed,
+    /// The commits Paja's runs landed.
+    landings: Landings,
 }
 
 /// The fields a problem's events share.
@@ -243,6 +222,8 @@ struct Found {
     of: Of,
     #[serde(flatten)]
     listed: Listed,
+    #[serde(default)]
+    introduced: Option<Commit>,
 }
 
 #[derive(Deserialize)]
@@ -277,6 +258,7 @@ pub(in crate::mestari) fn replay(events: &[Event], repo: &str) -> Record {
 
 impl Record {
     fn apply(&mut self, event: &Event) {
+        self.landings.apply(&self.repo, event);
         match event.kind.as_str() {
             EV_FOUND => {
                 let Ok(found) = Found::deserialize(&event.data) else {
@@ -292,6 +274,7 @@ impl Record {
                     found: base.clone(),
                     seen: base,
                     regressed: false,
+                    introduced: found.introduced.map(|c| self.landings.introduced(c.commit)),
                 };
                 self.note_axis(&found.of.axis);
                 self.problems.push(Entry {
@@ -458,56 +441,6 @@ impl Record {
         closed.map(|e| &e.problem).collect()
     }
 
-    /// Each axis's open problems and last measures: only `axis` when one is given, else each
-    /// of `declared` (the default branch's axes) and then every other axis with a record. An
-    /// axis the log has no record of has none.
-    pub(in crate::mestari) fn status(
-        &self,
-        axis: Option<&str>,
-        declared: &[String],
-    ) -> HuoltoStatus {
-        let mut axes: Vec<&str> = match axis {
-            Some(axis) => vec![axis],
-            None => declared.iter().map(String::as_str).collect(),
-        };
-        if axis.is_none() {
-            let recorded = self.axes.iter().filter(|a| !declared.contains(a));
-            axes.extend(recorded.map(String::as_str));
-        }
-        HuoltoStatus {
-            repo: self.repo.clone(),
-            axes: axes
-                .into_iter()
-                .map(|axis| self.axis_record(axis))
-                .collect(),
-        }
-    }
-
-    /// `axis`'s open problems, each with the pending proposal citing it, and its last measures.
-    fn axis_record(&self, axis: &str) -> AxisRecord {
-        let measures: Vec<Measured> = self
-            .measures
-            .iter()
-            .filter(|(a, _)| a == axis)
-            .map(|(_, m)| m.clone())
-            .collect();
-        let skip = measures.len().saturating_sub(MEASURES_SHOWN);
-        let pending = self.pending(axis);
-        let open = self.of(axis, Standing::Open).into_iter().map(|e| {
-            let citing = pending.iter().find(|p| p.ids.contains(&e.problem.id));
-            OpenProblem {
-                problem: e.problem.clone(),
-                found_ms: e.found_ms,
-                issue: citing.map(|p| p.number),
-            }
-        });
-        AxisRecord {
-            axis: axis.to_string(),
-            open: open.collect(),
-            measures: measures.into_iter().skip(skip).collect(),
-        }
-    }
-
     /// The `huolto.closed` event that closes the open problem `id` with the person's `note`, or
     /// why it can't.
     pub(in crate::mestari) fn close(
@@ -563,20 +496,25 @@ pub(in crate::mestari) struct At<'a> {
 }
 
 /// The events that record what a run `decided`, in order, each new problem given the next id
-/// of the axis in `record`. A problem seen again after a change citing it landed is regressed.
+/// of the axis in `record` and the commit that brought its locus in, from `introduced`. A
+/// problem seen again after a change citing it landed is regressed.
 pub(in crate::mestari) fn written(
     record: &Record,
     at: &At,
     decided: &Decided,
+    introduced: &HashMap<String, String>,
 ) -> Vec<(&'static str, Value)> {
     let At { repo, axis, base } = at;
     let first = record.next_number(axis);
     let found = decided.new.iter().enumerate().map(|(i, l)| {
         let id = format!("{axis}-{}", first + i);
-        let data = json!({
+        let mut data = json!({
             "repo": repo, "axis": axis, "id": id, "class": l.class, "locus": l.locus,
             "summary": l.summary, "rule": l.rule, "base": base,
         });
+        if let Some(commit) = introduced.get(&l.locus) {
+            data["introduced"] = json!({ "commit": commit });
+        }
         (EV_FOUND, data)
     });
     let fixed: HashSet<&str> = record.fixed(axis).iter().map(|p| p.id.as_str()).collect();
