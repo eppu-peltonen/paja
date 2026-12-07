@@ -21,9 +21,9 @@ use crate::home::Home;
 use crate::jono;
 use args::checkout;
 pub use args::{
-    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, InitArgs, ListArgs, LogArgs,
-    ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs,
-    SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
+    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, InitArgs, ListArgs,
+    LogArgs, ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs,
+    RepoArgs, SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
 };
 
 #[derive(Clone)]
@@ -511,7 +511,22 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Survey the codebase (paja survey): one read-only agent on the survey role reads the whole default branch against Paja's design rules and any the project's CLAUDE.md adds, given the structure report (every inherited finding of .paja/structure and the twenty longest source files) and churn (the files changed by the most landings among the last fifty commits), and drafts at most three refactors worth doing, worst first; an empty list means nothing is worth doing. Each finding is {rule, title, paths, evidence, cost, spec}, spec being a drafted spec's body (behaviour unchanged, one pull request, ending with a Touches: line). Each is filed as a GitHub issue titled `Survey: <title>` with no label, so it isn't work until the person adds the work label; a finding an open survey issue already has (same title) isn't filed again, and the agent is shown the open ones to leave alone. Each finding's issue is {state: filed | already_open, url} or {state: failed, error}. Records survey.ran and sends one notice when it filed or failed to file any; a second survey of the repository while one runs is refused. Returns {repo, base, findings}."
+        description = "Huolto, Paja's standing check of the whole codebase (paja huolto), one axis at a time. Each axis of .paja/huolto on the default branch (`axis <slug>`, `paths <glob>...`, `rules <path>[#<heading>]`, `measure findings | command <program> <args>...`; without the file one axis, design: CLAUDE.md's design rules section, else Paja's design rules, over the whole tree) has one read-only agent on the survey role read the files its paths cover against its standard, given the structure report and churn within those paths, and draft at most three changes worth making, worst first; an empty list means nothing is worth doing. Each finding is {rule, title, paths, evidence, cost, spec}, spec being a drafted spec's body ending with a Touches: line, filed as a GitHub issue titled `Huolto: <title>` with no label, so it isn't work until the person adds the work label; one an open Huolto: or Survey: issue already has (same title) isn't filed again. Each finding's issue is {state: filed | already_open, url} or {state: failed, error}. With axis: runs it and returns {repo, base, findings, measured (only for a measure command)}. Without: runs every due axis (a week after its last run, with ten landings since that touched its paths) and returns {repo, runs: [{axis, survey} | {axis, error}]}. Records huolto.ran per run and sends one notice when it filed or failed to file any; a second run in the repository while one runs is refused."
+    )]
+    async fn huolto(&self, Parameters(args): Parameters<HuoltoArgs>) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let repo = checkout(args.repo)?;
+            Ok(match args.axis {
+                Some(axis) => serde_json::to_value(crate::mestari::huolto(&home, &repo, &axis)?)?,
+                None => serde_json::to_value(crate::mestari::huolto_due(&home, &repo)?)?,
+            })
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Survey the codebase (paja survey): the huolto tool with axis design. Returns the same JSON, {repo, base, findings}."
     )]
     async fn survey(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         on_checkout(&self.home, args.repo, crate::mestari::survey).await

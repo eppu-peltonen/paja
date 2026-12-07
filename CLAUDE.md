@@ -2,7 +2,8 @@
 
 Paja is a software factory that builds itself. This file is the harness (Kaava) for agents working on Paja's own code.
 The design is in `docs/` (start at `docs/index.md`); `docs/glossary.md` names the parts (Jono, Kaava, Posti, Mestari,
-Ahjo, Vasara, Paja Desk). Use those names in code, docs and commit messages. When a change alters the design, update
+Ahjo, Vasara, Huolto, the standing check of the whole codebase, Paja Desk). Use those names in code, docs and commit
+messages. When a change alters the design, update
 the matching file in `docs/design/` in the same pull request.
 
 ## Commands
@@ -70,10 +71,12 @@ the real repository, to the smoke tests.
   follow-ups), `detect.rs` (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning
   agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch, which
   the pool admits it by, and whether it is high risk), `spec.rs` (`paja work draft`: the read-only agent that turns the
-  person's few words into a spec issue before filing, its tools and its checkout), `survey.rs` (`paja survey`: the
-  read-only agent that reads the whole default branch against the design rules, given the structure report and churn,
-  and drafts at most three refactor specs, its tools and its checkout; `survey/given.rs` is what it is given and
-  `survey/issues.rs` files each as an unlabelled `Survey:` issue), `publish.rs` (the run record as one redacted comment
+  person's few words into a spec issue before filing, its tools and its checkout), `survey.rs` (`paja huolto`, and
+  `paja survey`, its `design` axis: the read-only agent that reads the default branch along one axis of `.paja/huolto`,
+  its paths against its standard, given the structure report and churn, and drafts at most three specs, its tools and
+  its checkout; `survey/given.rs` is what it is given, `survey/due.rs` when each axis is due and `survey/issues.rs`
+  files each as an unlabelled `Huolto:` issue), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the only
+  reader of `.paja/huolto`), `publish.rs` (the run record as one redacted comment
   on the item's pull request or issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
   (with `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and
   pushed under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent),
@@ -97,7 +100,9 @@ the real repository, to the smoke tests.
   repository's `work`, `follow-up` and `needs-answer` issue labels (`factory`, `factory-follow-up` and
   `factory-needs-answer` when missing) and how much of each agent session is published (`sessions = summary`, an
   account in the run record; `full`, also a transcript on `paja-records`; or `off`; `summary` when missing).
-  `paja run` reads them from `main`, never from the branch under review.
+  `paja run` reads them from `main`, never from the branch under review. `.paja/huolto`, read from `main` too: Huolto's
+  axes (`axis <slug>`, then `paths <glob>...`, `rules <path>[#<heading>]` and `measure findings` or `measure command
+  <program> <args>...`; the `design` axis alone when missing).
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
   Windows, no automatic `git maintenance`).
 - `crates/paja/src/hook.rs`: the deny-list hook (`paja hook`) every agent Mestari starts runs under. It allows local
@@ -110,7 +115,8 @@ the real repository, to the smoke tests.
   and per repository the model each agent role runs on over `.paja/models` (`settings.model` events).
 - `crates/paja/src/mcp.rs`: `paja mcp`, the same core functions as MCP tools over stdio; `mcp/args.rs` holds each
   tool's arguments.
-- `crates/paja/src/describe.rs`: the text `paja settings`, `paja triage` and `paja survey` print without `--json`.
+- `crates/paja/src/describe.rs`: the text `paja settings`, `paja triage`, `paja huolto` and `paja survey` print without
+  `--json`.
 - `crates/paja/src/platform.rs`: what differs between Windows and Unix. Paja runs natively on both; keep
   `std::os::unix`, `/`-only paths and `sh` assumptions out of the other modules' non-test code. Every program the
   core or Desk starts is made with `platform::command`, which keeps Paja Desk from opening a console window for each

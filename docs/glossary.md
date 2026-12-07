@@ -13,6 +13,7 @@ Paja's parts have Finnish names from the smithy. Use them in code, docs and comm
 | Mestari | master craftsman | Orchestrator that runs workflow graphs |
 | Ahjo | forge hearth | Isolated environments where the work runs |
 | Vasara | hammer | Verifier |
+| Huolto | maintenance, upkeep | The standing check of the whole codebase, one axis of `.paja/huolto` at a time (`paja huolto`) |
 | Paja Desk | workshop desk | App for watching and steering the fleet |
 
 Other terms:

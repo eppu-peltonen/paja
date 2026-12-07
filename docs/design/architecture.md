@@ -210,8 +210,9 @@ landed item the log still has open whose issue the sync lists: its pull request 
 it before any sync saw it closed. If its events show a reopen since a minute before the landing (the close comes with
 the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
 again; otherwise it stays landed until a sync sees the issue close. `.paja/queue`'s other rule is `survey = off`
-(`weekly` is the default), which stops an idle `paja run --every` pass or pool from surveying the codebase once a week
-(see `paja survey` below). `authors = anyone` (`writers` is the default) takes labelled issues from every author;
+(`weekly` is the default), which stops an idle `paja run --every` pass or pool, and `paja huolto` without `--axis`,
+from running Huolto's due axes, each once a week (see `paja huolto` below; the axes are `.paja/huolto`'s, read from the
+default branch like `.paja/queue`). `authors = anyone` (`writers` is the default) takes labelled issues from every author;
 otherwise `sync` lists and imports only those whose author can write to the repository (`jono/trust.rs`, which asks
 `Forge::can_write`), reports the rest under `not_trusted`, and Posti sends one `not_trusted` notice per issue. Mestari
 asks `jono::still_work` before each build and before landing. Each setting takes one line; a line Jono can't read is an
@@ -263,33 +264,43 @@ body pass through triage's `as_data`, so they can't open or close a prompt tag o
 body is cut at `MAX_ISSUE_BODY` characters. The drafted body ends, after the `---` rule, with `Drafted from #<n>, opened
 by <login>.` (a link GitHub renders, the login without `@` so nobody is notified) and then the person's words, if any;
 the issue's text is not quoted. The draft's JSON has `from` (null without `--from`), and `work.drafted` carries `from`,
-failed drafts included. `paja survey` (and the MCP tool `survey`, `mestari::survey`) is the one agent that reads the
-whole codebase rather than one change, so structure that decays one reasonable diff at a time is caught somewhere. One
-fresh read-only session on the `survey` role reads the default branch in its own Ahjo checkout (`<repo>-<hash>-survey`,
-one survey per repository at a time under a lock in the home, removed after), under the deny-list hook with the
-read-only tools. Paja computes what it is given, the agent doesn't: Paja's design rules, with the project's own (the
-section of `CLAUDE.md` on the default branch whose heading names them) after them when it has some, the structure report
-(`structure::standing`: every finding of `.paja/structure` already on the default branch, and the twenty longest source
-files), churn (the files changed by the most of the last fifty commits there, with their counts; a file both long and
-often changed is where bad structure costs most) and the titles of the newest fifty open `Survey:` issues opened by an
-account that can write to the repository (`Forge::open_issues_titled`, the prefix matched in any letter case), which it
-is told never to return again. It returns at most three findings, worst first, each with the rule broken, the evidence,
-what it costs and a spec in the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending
-with `Touches:`); an empty list, "nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding
-as an issue titled `Survey: <title>` with no label (`Forge::open_issue` with None), its body the spec, then the rule,
-evidence and cost and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made
-inert, code fences kept) and cut to fit GitHub's limits; Jono takes it only once the person adds the work label, which
-is their approval. A finding a writer's open `Survey:` issue has by title (letter case and spacing aside), or one filed
-earlier in the same survey, isn't filed again; a closed one doesn't count. Each survey is recorded as `survey.ran`
-(`{repo, base, findings: [{rule, title, paths, issue}], model, steps}`, or `failed` with what a survey without an answer
-spent), and Posti sends one `surveyed` notice when it filed or failed to file any. `--json` prints `{repo, base,
-findings}` with each finding's full spec and its `issue`: `{state: "filed" | "already_open", url}` or `{state: "failed",
-error}`. An idle `paja run --every` pass or pool surveys on its own (`mestari/survey/due.rs`, through
-`mestari::idle_work`, which runs the daily triage first when it is due): when the last `survey.ran` or `survey.failed`
-(`{repo, error}`, recorded when such a survey fails) is a week old, at least ten `run.landed` events of the repository
-came after it, no usage hold is in force and `.paja/queue` doesn't say `survey = off`, asked again under the survey's
-lock; a survey already running is skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool
-tags a failed one's error line. `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's
+failed drafts included. Huolto, `paja huolto [--axis <slug>]` (and the MCP tool `huolto`, `mestari::huolto` and
+`mestari::huolto_due`), is the one agent that reads the whole codebase rather than one change, so code that drifts one
+reasonable diff at a time is caught somewhere. It runs one axis at a time; the axes are declared in `.paja/huolto` on
+the default branch, whose format `mestari/huolto/axes.rs` alone knows and parses once into typed `Axis { slug, paths,
+rules, measure }` values (`Measure` is `Findings` or `Command`); without the file the one axis is `design` (the
+design-rules section of `CLAUDE.md` over `**`, counting findings). `paja survey` (and the MCP tool `survey`) is `paja
+huolto --axis design`. One fresh read-only session on the `survey` role reads the default branch in its own Ahjo
+checkout (`<repo>-<hash>-survey`, one run per repository at a time under a lock in the home, removed after), under the
+deny-list hook with the read-only tools; an axis with `measure command` first runs its program there through the
+sandbox in use (`mestari/checks.rs`), refused unless `.paja/commands` allows it, and its stdout's last line is the
+number. Paja computes what the agent is given, the agent doesn't (`mestari/survey/given.rs`; the prompt and schema are
+`mestari/huolto.rs`'s): the axis's standard (its rules file, or the section under the heading it names, else Paja's
+design rules), the structure report (`structure::standing`: every finding of `.paja/structure` already on the default
+branch, and the twenty longest source files) and churn (the files changed by the most of the last fifty commits there,
+with their counts; a file both long and often changed is where bad structure costs most), both within the axis's
+paths, and the titles of the first fifty open `Huolto:` and then `Survey:` issues opened by an account that can write to
+the repository (`Forge::open_issues_titled`, the prefix matched in any letter case), which it is told never to return
+again. It returns at most three findings, worst first, each with the rule broken, the evidence, what it costs and a
+spec in the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an
+empty list, "nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding as an issue titled
+`Huolto: <title>` with no label (`Forge::open_issue` with None), its body the spec, then the rule, evidence and cost and
+how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences kept)
+and cut to fit GitHub's limits; Jono takes it only once the person adds the work label, which is their approval. A
+finding a writer's open `Huolto:` or `Survey:` issue has by title (prefix, letter case and spacing aside), or one filed
+earlier in the same run, isn't filed again; a closed one doesn't count. Each run is recorded as `huolto.ran` (`{repo,
+axis, base, findings: [{rule, title, paths, issue}], model, steps}`, with `measured` for a measure command, or `failed`
+with what a run without an answer spent); the `survey.ran` events written before axes stay readable and count as runs
+of `design`. Posti sends one `surveyed` notice when a run filed or failed to file any. `--json` with `--axis` prints
+`{repo, base, findings}` (and `measured`) with each finding's full spec and its `issue`: `{state: "filed" |
+"already_open", url}` or `{state: "failed", error}`. Each axis is due on its own (`mestari/survey/due.rs`): when its
+last `huolto.ran` or `huolto.failed` (`{repo, axis, error}`, recorded when a due run fails; an old `survey.ran` or
+`survey.failed` is `design`'s) is a week old, at least ten `run.landed` events of the repository came after it whose
+item's last `run.changed` named a file the axis covers (or named none the log has), no usage hold is in force and
+`.paja/queue` doesn't say `survey = off`, asked under Huolto's lock. `paja huolto` without `--axis` runs every due axis
+in turn and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. An idle `paja run --every` pass or pool runs the
+first due axis (through `mestari::idle_work`, which runs the daily triage first when it is due); a run already going is
+skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed one's error line. `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's
 question through with Mestari: one read-only agent call that replies and, for a direction, writes the answer for the
 person to confirm with `paja work answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its
 next status change (see [landing](./landing.md)). `paja work set <issue> waiting --note "<what it waits for>"` (and
@@ -316,8 +327,9 @@ verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped ru
 that reads an answer that may change a test or a check; `arbiter/touches.rs` and `arbiter/guards.rs`, what sends an
 answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
-works in), `triage.rs` (`paja triage`), `survey.rs` (`paja survey`: its agent's sandbox, read-only tools and
-checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as issues), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
+works in), `triage.rs` (`paja triage`), `survey.rs` (`paja huolto` and `paja survey`: one axis's run, its agent's
+sandbox, read-only tools and checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as
+issues), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the `.paja/huolto` format), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run), `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),

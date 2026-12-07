@@ -104,8 +104,8 @@ impl Notice {
         }
     }
 
-    /// `paja survey` filed `filed` refactor issues with no label, so the person picks the work,
-    /// and couldn't file `failed` more.
+    /// A run of Huolto (`paja huolto`, `paja survey`) filed `filed` refactor issues with no
+    /// label, so the person picks the work, and couldn't file `failed` more.
     pub fn surveyed(repo: &str, filed: usize, failed: usize, work_label: &str) -> Self {
         let issues = |n: usize| if n == 1 { "issue" } else { "issues" };
         let (title, mut text) = if filed == 0 {
@@ -113,7 +113,7 @@ impl Notice {
             (title, String::new())
         } else {
             let text = format!(
-                "paja survey filed {filed} {} titled \"Survey: ...\" with no label, so nothing \
+                "Huolto filed {filed} {} titled \"Huolto: ...\" with no label, so nothing \
                  builds them yet. Add the {work_label} label to the ones you want built and close \
                  the rest.",
                 issues(filed)

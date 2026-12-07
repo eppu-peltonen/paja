@@ -10403,23 +10403,25 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
             json!("https://example.com/acme/app/issues/42")
         )
     );
-    // Filed titled as a survey finding, with no label, so Jono doesn't take it as work.
+    // Filed titled as a Huolto finding, with no label, so Jono doesn't take it as work; the
+    // open issues an earlier survey filed count too.
     let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
-    assert!(
-        gh.contains("issue list --state open --search in:title \"Survey:\" sort:created-desc"),
-        "{gh}"
-    );
+    for prefix in ["Huolto:", "Survey:"] {
+        let search =
+            format!("issue list --state open --search in:title \"{prefix}\" sort:created-desc");
+        assert!(gh.contains(&search), "{gh}");
+    }
     let created: Vec<&str> = gh
         .lines()
         .filter(|l| l.starts_with("issue create"))
         .collect();
     assert_eq!(created.len(), 2, "{gh}");
     assert!(
-        created[0].starts_with("issue create --title Survey: Split the round loop --body-file "),
+        created[0].starts_with("issue create --title Huolto: Split the round loop --body-file "),
         "{gh}"
     );
     assert!(
-        created[1].starts_with("issue create --title Survey: Parse events once "),
+        created[1].starts_with("issue create --title Huolto: Parse events once "),
         "{gh}"
     );
     assert!(created.iter().all(|l| !l.contains("--label")), "{gh}");
@@ -10451,11 +10453,15 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     ] {
         assert!(last.contains(part), "{part} missing from {last}");
     }
-    // Recorded with each issue and what the session spent, and told in one notice.
-    let ran = events_of(&f, "survey.ran");
+    // Recorded as a run of the design axis with each issue and what the session spent, and told
+    // in one notice.
+    assert!(events_of(&f, "survey.ran").is_empty());
+    let ran = events_of(&f, "huolto.ran");
     assert_eq!(ran.len(), 1, "{ran:?}");
     let data = &ran[0]["data"];
     assert_eq!(data["repo"], "acme/app", "{data}");
+    assert_eq!(data["axis"], "design", "{data}");
+    assert!(data.get("measured").is_none(), "{data}");
     assert_eq!(data["base"], found["base"], "{data}");
     assert_eq!(data["findings"].as_array().unwrap().len(), 3, "{data}");
     assert_eq!(data["findings"][0]["title"], "Split the round loop");
@@ -10481,9 +10487,9 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
 
     // The MCP door gives the same JSON; once filed, the same findings aren't filed again.
     titled(&[
-        (41, "Survey: Split the round loop"),
+        (41, "Huolto: Split the round loop"),
         (12, "Survey: Name the stages"),
-        (42, "Survey: Parse events once"),
+        (42, "Huolto: Parse events once"),
     ]);
     let mut mcp = Mcp::start(
         &f.home,
@@ -10503,6 +10509,19 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     }
     again["base"] = door["base"].clone();
     assert_eq!(door, again, "both doors give the same JSON");
+    // `paja survey` is `paja huolto --axis design`, with the same JSON.
+    let (ok, by_axis) = paja_with(
+        &f.home,
+        &f.repo,
+        &["huolto", "--axis", "design"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+            ("PAJA_NOTIFIER", notifier.as_path()),
+        ],
+    );
+    assert!(ok, "{by_axis}");
+    assert_eq!(by_axis, door, "the alias gives the same JSON");
     let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
     assert_eq!(
         gh.lines().filter(|l| l.starts_with("issue create")).count(),
@@ -10562,9 +10581,13 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     let (ok, broken) = survey(&f, &notifier);
     assert!(!ok, "{broken}");
     let err = broken["error"].as_str().unwrap();
-    assert!(err.contains("try `paja survey` again"), "{err}");
-    let ran = events_of(&f, "survey.ran");
+    assert!(
+        err.contains("try `paja huolto --axis design` again"),
+        "{err}"
+    );
+    let ran = events_of(&f, "huolto.ran");
     assert_eq!(ran.last().unwrap()["data"]["failed"], true, "{ran:?}");
+    assert_eq!(ran.last().unwrap()["data"]["axis"], "design", "{ran:?}");
     assert_eq!(ran.last().unwrap()["data"]["steps"][0]["cost_usd"], 0.01);
 
     // GitHub unreachable before the agent: no session is spent, and the error says what to do.
@@ -10577,7 +10600,68 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         "{down}"
     );
     assert_eq!(survey_calls(&f), asked, "no agent ran");
-    assert_eq!(events_of(&f, "survey.ran").len(), surveys);
+    assert_eq!(events_of(&f, "huolto.ran").len(), surveys);
+}
+
+#[test]
+fn a_declared_axis_runs_with_its_own_rules_and_paths() {
+    let f = Factory::new("true\n", "approve");
+    let (notifier, _) = fake_notifier(&f);
+    f.on_main(
+        "DESK.md",
+        "# Desk\n\n## Colour\n\nColour means state or action.\n\n## Type\n\nTokens only.\n",
+    );
+    f.on_main(
+        ".paja/huolto",
+        "# Huolto's axes\naxis design\n  paths **\n  rules CLAUDE.md#Design rules\n  measure findings\n\
+         axis desk\n  paths ui/**\n  rules DESK.md#Colour\n  measure findings\n",
+    );
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+        ("PAJA_NOTIFIER", notifier.as_path()),
+    ];
+    let (ok, found) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "desk"], &vars);
+    assert!(ok, "{found}");
+    assert_eq!(found["repo"], "acme/app", "{found}");
+    assert_eq!(found["findings"], json!([]), "{found}");
+    // The agent was given the desk axis's standard, its section only, and its paths.
+    let args = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap();
+    let last = &args[args.rfind("PAJA-SURVEY").unwrap()..];
+    for part in [
+        "along Huolto's `desk` axis",
+        "those the globs `ui/**` match",
+        "The standard, from `DESK.md#Colour` on the default branch:\n\nColour means state or action.\n\n",
+    ] {
+        assert!(last.contains(part), "{part} missing from {last}");
+    }
+    assert!(!last.contains("Tokens only."), "{last}");
+    assert!(!last.contains("Paja's design rules:"), "{last}");
+    let ran = events_of(&f, "huolto.ran");
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(ran[0]["data"]["axis"], "desk", "{ran:?}");
+    assert_eq!(ran[0]["data"]["findings"], json!([]), "{ran:?}");
+
+    // An axis the file doesn't declare is an error naming those it does.
+    let (ok, unknown) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "docs"], &vars);
+    assert!(!ok, "{unknown}");
+    let err = unknown["error"].as_str().unwrap();
+    assert!(err.contains("no axis `docs` in .paja/huolto"), "{err}");
+    assert!(err.contains("`design`, `desk`"), "{err}");
+
+    // Without an axis, only the due ones run: none is, with nothing landed.
+    let (ok, due) = paja_with(&f.home, &f.repo, &["huolto"], &vars);
+    assert!(ok, "{due}");
+    assert_eq!(due, json!({"repo": "acme/app", "runs": []}));
+
+    // A line Paja can't read stops the run, naming the file, the line and the fix.
+    f.on_main(".paja/huolto", "axis Desk\n");
+    let (ok, broken) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "desk"], &vars);
+    assert!(!ok, "{broken}");
+    let err = broken["error"].as_str().unwrap();
+    assert!(err.contains(".paja/huolto on main, line 1"), "{err}");
+    assert!(err.contains("write `axis <slug>`"), "{err}");
+    assert_eq!(events_of(&f, "huolto.ran").len(), 1, "no agent ran");
 }
 
 // Unix only: the wait for the held survey uses the fake's marker file, as the draft's test does.
@@ -10610,7 +10694,7 @@ fn one_survey_per_repository_runs_at_a_time() {
         second["error"]
             .as_str()
             .unwrap()
-            .contains("a survey of acme/app is already running"),
+            .contains("a Huolto run of acme/app is already running"),
         "{second}"
     );
     std::fs::remove_file(dir.join("survey-hold")).unwrap();
@@ -10621,7 +10705,7 @@ fn one_survey_per_repository_runs_at_a_time() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    assert_eq!(events_of(&f, "huolto.ran").len(), 1);
 }
 
 #[test]
@@ -12505,7 +12589,7 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
         "Split the round loop"
     );
     assert_eq!(survey_calls(&f), 1);
-    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    assert_eq!(events_of(&f, "huolto.ran").len(), 1);
     let told = std::fs::read_to_string(&notices).unwrap();
     assert_eq!(told.lines().count(), 1, "{told}");
     assert!(
@@ -12515,7 +12599,7 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     // Filed as an unlabelled survey issue.
     let gh = std::fs::read_to_string(f.tmp.path().join("gh.log")).unwrap_or_default();
     assert!(
-        gh.contains("issue create --title Survey: Split the round loop "),
+        gh.contains("issue create --title Huolto: Split the round loop "),
         "{gh}"
     );
     assert_eq!(
@@ -12527,7 +12611,7 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     assert!(running);
     assert!(lines.iter().all(|l| l["outcome"] != "survey"), "{lines:?}");
     assert_eq!(survey_calls(&f), 1, "surveyed twice in a week");
-    assert_eq!(events_of(&f, "survey.ran").len(), 1);
+    assert_eq!(events_of(&f, "huolto.ran").len(), 1);
     let told = std::fs::read_to_string(&notices).unwrap();
     assert_eq!(told.lines().count(), 1, "{told}");
 }
@@ -12548,7 +12632,7 @@ fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
         cmd.env("PAJA_NOTIFIER", &notifier);
     });
     wait_until(&f, "the idle pool's survey failing", || {
-        !events_of(&f, "survey.failed").is_empty()
+        !events_of(&f, "huolto.failed").is_empty()
     });
     let mut stdin = pool.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
@@ -12564,7 +12648,10 @@ fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
     let surveyed: Vec<&Value> = lines.iter().filter(|l| l["outcome"] == "survey").collect();
     assert_eq!(surveyed.len(), 1, "{lines:?}");
     let error = surveyed[0]["error"].as_str().unwrap();
-    assert!(error.contains("try `paja survey` again"), "{error}");
+    assert!(
+        error.contains("try `paja huolto --axis design` again"),
+        "{error}"
+    );
     assert!(
         lines
             .iter()
@@ -12572,13 +12659,13 @@ fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
         "{lines:?}"
     );
     // Recorded as the week's attempt, once; no notice without findings.
-    let failed = events_of(&f, "survey.failed");
+    let failed = events_of(&f, "huolto.failed");
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert_eq!(failed[0]["data"]["repo"], "acme/app");
     assert!(failed[0]["data"]["error"]
         .as_str()
         .unwrap()
-        .contains("try `paja survey` again"));
+        .contains("try `paja huolto --axis design` again"));
     assert_eq!(survey_calls(&f), 1, "{err}");
     let told = std::fs::read_to_string(&notices).unwrap_or_default();
     assert!(!told.contains("survey"), "{told}");

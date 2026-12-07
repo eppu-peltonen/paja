@@ -7,7 +7,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use super::{count_lines, judge, judged, parse, tree, Finding, Judgement, Rule, STRUCTURE_FILE};
+use super::{
+    count_lines, glob, judge, judged, parse, tree, Finding, Judgement, Rule, STRUCTURE_FILE,
+};
 use crate::ahjo;
 
 /// A file and its lines.
@@ -29,18 +31,22 @@ pub struct Standing {
 }
 
 /// Judge `commit` (read from `branch`) of the repository at `repo` by the rules in its own
-/// [`STRUCTURE_FILE`], and list its `longest` longest source files.
+/// [`STRUCTURE_FILE`], and list its `longest` longest source files; only the files one of the
+/// globs `within` matches count.
 pub(crate) fn standing(
     repo: &Path,
     commit: &str,
     branch: &str,
     longest: usize,
+    within: &[String],
 ) -> Result<Standing> {
     let text = ahjo::show_at(repo, commit, STRUCTURE_FILE)
         .with_context(|| format!("reading {STRUCTURE_FILE} from {branch}"))?;
     let rules = parse(text.as_deref().unwrap_or_default(), branch)?;
     let reads_files = rules.iter().any(|r| !matches!(r, Rule::SkipFrom { .. }));
-    let files = tree::files_at(repo, commit, |path| !reads_files || judged(&rules, path))?;
+    let files = tree::files_at(repo, commit, |path| {
+        (!reads_files || judged(&rules, path)) && within.iter().any(|g| glob::matches(g, path))
+    })?;
     let Judgement { inherited, .. } = judge(&rules, &files, &files);
     Ok(Standing {
         inherited,
@@ -94,7 +100,7 @@ mod tests {
         git_in(dir.path(), &["init", "-q"]);
         git_in(dir.path(), &["add", "-A"]);
         git_in(dir.path(), &["commit", "-q", "-m", "seed"]);
-        let found = standing(dir.path(), "HEAD", "main", 5).unwrap();
+        let found = standing(dir.path(), "HEAD", "main", 5, &["**".into()]).unwrap();
         assert_eq!(found.inherited.len(), 2, "{:?}", found.inherited);
         assert!(
             found.inherited.iter().any(|f| matches!(
@@ -114,6 +120,10 @@ mod tests {
         );
         let paths: Vec<&str> = found.longest.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["src/big.rs", "src/small.rs"]);
+        // Within the small file's path alone, the big one is neither judged nor listed.
+        let within = standing(dir.path(), "HEAD", "main", 5, &["src/small.rs".into()]).unwrap();
+        assert!(within.inherited.is_empty(), "{:?}", within.inherited);
+        assert_eq!(within.longest.len(), 1, "{:?}", within.longest);
     }
 
     #[test]

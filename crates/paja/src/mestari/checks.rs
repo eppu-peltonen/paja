@@ -55,6 +55,46 @@ fn run_checks_in(
     Ok(None)
 }
 
+/// Run a Huolto axis's `measure command` (a program and its arguments) in `dir` where the checks
+/// run, with no more credentials than they get: what it printed on stdout, or an error naming it
+/// with the end of its output when it fails.
+pub(super) fn run_measure(dir: &Path, command: &[String]) -> Result<String> {
+    let identity = git_identity(dir);
+    run_measure_in(
+        &*crate::sandbox::current(),
+        dir,
+        &identity,
+        command,
+        |cmd| crate::platform::output_until_stopped(cmd.stdin(std::process::Stdio::null())),
+    )
+}
+
+/// [`run_measure`] in `sandbox`, its command run by `run`.
+fn run_measure_in(
+    sandbox: &dyn Sandbox,
+    dir: &Path,
+    identity: &[(&str, String)],
+    command: &[String],
+    run: impl FnOnce(&mut Command) -> std::io::Result<Output>,
+) -> Result<String> {
+    let home = crate::sandbox::scratch_home(sandbox, dir)?;
+    let step = Step {
+        dir,
+        home: &home,
+        identity,
+    };
+    let shown = command.join(" ");
+    let mut cmd = sandbox.command_for(&step, Run::Program(command))?;
+    let output = run(&mut cmd).with_context(|| format!("running the measure `{shown}`"))?;
+    if !output.status.success() {
+        anyhow::bail!(
+            "the measure `{shown}` failed; fix it or the axis's `measure` line in .paja/huolto:\n\n{}",
+            tail(&output)
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// The most `git status` lines [`moved`] shows.
 const MOVED_SHOWN: usize = 20;
 
@@ -90,7 +130,7 @@ pub(super) fn moved(changed: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::run_checks_in;
+    use super::{run_checks_in, run_measure_in};
     use crate::sandbox::{Backend, Run, Sandbox, Step, Why};
     use std::path::{Path, PathBuf};
     use std::process::{Command, ExitStatus, Output};
@@ -118,15 +158,17 @@ mod tests {
             Some(PathBuf::from("/inside/home"))
         }
         fn command_for(&self, step: &Step<'_>, run: Run<'_>) -> anyhow::Result<Command> {
-            let Run::Script(script) = run else {
-                anyhow::bail!("a check is a script, not {run:?}");
+            let script = match run {
+                Run::Script(script) => script.to_string(),
+                Run::Program(program) => program.join(" "),
+                Run::Prompted(_) => anyhow::bail!("a check or a measure is no agent: {run:?}"),
             };
             let identity = step.identity.iter().map(|(k, v)| format!("{k}={v}"));
             self.asked.lock().unwrap().push(Asked(
                 step.dir.to_path_buf(),
                 step.home.path().to_path_buf(),
                 identity.collect(),
-                script.to_string(),
+                script.clone(),
             ));
             Ok(Command::new(format!("recorded-{script}")))
         }
@@ -203,6 +245,40 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("... and 5 more"), "{said}");
+    }
+
+    #[test]
+    fn a_measure_runs_its_program_where_the_checks_run_and_gives_its_stdout() {
+        let sandbox = Recording::default();
+        let command = ["count", "--all"].map(String::from);
+        let output = |code: i32, stdout: &[u8]| Output {
+            status: exited(code),
+            stdout: stdout.to_vec(),
+            stderr: Vec::new(),
+        };
+        let printed = run_measure_in(&sandbox, Path::new("/work"), &[], &command, |cmd| {
+            assert_eq!(cmd.get_program(), "recorded-count --all");
+            Ok(output(0, b"7\n"))
+        })
+        .unwrap();
+        assert_eq!(printed, "7\n");
+        let asked = sandbox.asked.into_inner().unwrap();
+        assert_eq!(asked[0].0, Path::new("/work"));
+        assert_eq!(asked[0].1, Path::new("/inside/home"));
+        let failed = run_measure_in(
+            &Recording::default(),
+            Path::new("/work"),
+            &[],
+            &command,
+            |_| Ok(output(2, b"no such file")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            failed.contains("the measure `count --all` failed"),
+            "{failed}"
+        );
+        assert!(failed.contains(".paja/huolto"), "{failed}");
     }
 
     #[test]

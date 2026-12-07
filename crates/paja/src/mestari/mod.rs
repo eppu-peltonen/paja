@@ -66,8 +66,8 @@ pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, I
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
-pub use survey::{survey, FiledFinding, Filing, Survey, SurveyFinding, EV_SURVEYED};
-use sync::synced;
+pub use survey::{huolto, huolto_due, survey, AxisRun, FiledFinding, Filing, Huolto, Ran};
+pub use survey::{Survey, SurveyFinding, EV_HUOLTO_RAN, EV_SURVEYED};
 pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 
@@ -989,7 +989,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // The work items of this checkout's repository only: other repositories' items sharing the
     // home are never claimed.
     let name = if opts.sync {
-        synced(
+        sync::synced(
             home,
             &repo,
             jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,

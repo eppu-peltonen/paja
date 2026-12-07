@@ -18,6 +18,8 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 pub use forbid::{Forbid, ForbidFinding, Pattern, Place};
+/// The path globs of [`STRUCTURE_FILE`], which `.paja/huolto` writes its paths in too.
+pub(crate) use glob::{invalid as invalid_glob, matches as glob_matches};
 pub(crate) use standing::standing;
 pub use standing::{FileSize, Standing};
 

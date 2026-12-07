@@ -1,10 +1,13 @@
-//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage` and `paja survey`
-//! print without `--json`, and an idle `paja run --every` pass's triage or survey.
+//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`
+//! and `paja survey` print without `--json`, and an idle `paja run --every` pass's triage or
+//! survey.
 
 use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
-use crate::mestari::{FiledFinding, Filing, IdleWork, Survey, TriageReport, Verdict};
+use crate::mestari::{
+    AxisRun, FiledFinding, Filing, Huolto, IdleWork, Ran, Survey, TriageReport, Verdict,
+};
 use crate::settings::Report;
 
 /// `paja work sync`: what changed in the queue, the environments freed and kept, and each
@@ -183,15 +186,21 @@ pub fn triage(report: &TriageReport) -> String {
     lines.join("\n")
 }
 
-/// `paja survey`: each finding with its issue and spec, worst first.
+/// `paja survey` and `paja huolto --axis`: each finding with its issue and spec, worst first.
 pub fn survey(survey: &Survey) -> String {
     let base = &survey.base[..survey.base.len().min(7)];
+    let measured = survey
+        .measured
+        .map_or(String::new(), |n| format!(" (measured {n})"));
     if survey.findings.is_empty() {
-        return format!("survey of {} at {base}: nothing worth doing", survey.repo);
+        return format!(
+            "survey of {} at {base}{measured}: nothing worth doing",
+            survey.repo
+        );
     }
     let mut text = format!(
-        "survey of {} at {base}: {} refactor(s), worst first, each filed as a `Survey:` issue \
-         with no label\n",
+        "survey of {} at {base}{measured}: {} finding(s), worst first, each filed as a \
+         `Huolto:` issue with no label\n",
         survey.repo,
         survey.findings.len()
     );
@@ -214,6 +223,21 @@ pub fn survey(survey: &Survey) -> String {
     }
     text.push_str("\nAdd the work label to the issues you want built, and close the rest.");
     text
+}
+
+/// `paja huolto` without an axis: each due axis's run, or that none was due.
+pub fn huolto(due: &Huolto) -> String {
+    if due.runs.is_empty() {
+        return format!("Huolto of {}: no axis is due", due.repo);
+    }
+    due.runs
+        .iter()
+        .map(|AxisRun { axis, ran }| match ran {
+            Ran::Surveyed { survey: found } => format!("axis {axis}: {}", survey(found)),
+            Ran::Failed { error } => format!("axis {axis}: failed: {error}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// What an idle `paja run --every` pass did: its triage or its survey, as those commands say it.

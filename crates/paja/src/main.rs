@@ -111,9 +111,19 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Read the whole default branch against the design rules and draft at most three refactor
-    /// specs, worst first, given the structure report and churn. Each is filed as an unlabelled
-    /// `Survey: <title>` issue unless an open one has it; label the ones you want built.
+    /// Huolto: read the default branch along one axis of `.paja/huolto` (its paths against its
+    /// standard; without the file, the design rules over the whole tree) and draft at most three
+    /// specs, worst first, each filed as an unlabelled `Huolto: <title>` issue unless an open one
+    /// has it; label the ones you want built. Without --axis, runs every axis that is due.
+    Huolto {
+        /// Any path inside the repository's checkout (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+        /// The axis to run, by its slug (default: every axis that is due).
+        #[arg(long)]
+        axis: Option<String>,
+    },
+    /// `paja huolto --axis design`.
     Survey {
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]
@@ -637,13 +647,18 @@ fn run(cli: &Cli) -> Result<()> {
                 paja::describe::triage(&report)
             });
         }
-        Command::Survey { repo } => {
+        Command::Huolto { repo, axis: None } => {
             paja::platform::catch_interrupts()?;
-            let survey = mestari::survey(&home, repo)?;
-            emit(cli, serde_json::to_value(&survey)?, || {
-                paja::describe::survey(&survey)
+            let due = mestari::huolto_due(&home, repo)?;
+            emit(cli, serde_json::to_value(&due)?, || {
+                paja::describe::huolto(&due)
             });
         }
+        Command::Huolto {
+            repo,
+            axis: Some(axis),
+        } => survey(cli, &home, repo, axis)?,
+        Command::Survey { repo } => survey(cli, &home, repo, "design")?,
         Command::Doctor { repo } => check_run(cli, &home, repo)?,
         Command::TamperChecked { repo } => {
             let done = ahjo::tamper_checked(&home, &std::path::absolute(repo)?)?;
@@ -1185,6 +1200,16 @@ fn run(cli: &Cli) -> Result<()> {
 
 /// Print `value` with `--json`, with the old keys of renamed fields beside the new ones
 /// ([`paja::events::compat::with_old_keys`]), else `text`.
+/// `paja huolto --axis <axis>`, and `paja survey`, its `design` axis.
+fn survey(cli: &Cli, home: &Home, repo: &std::path::Path, axis: &str) -> Result<()> {
+    paja::platform::catch_interrupts()?;
+    let survey = mestari::huolto(home, repo, axis)?;
+    emit(cli, serde_json::to_value(&survey)?, || {
+        paja::describe::survey(&survey)
+    });
+    Ok(())
+}
+
 fn emit(cli: &Cli, value: Value, text: impl FnOnce() -> String) {
     emit_as_is(cli, paja::events::compat::with_old_keys(value), text);
 }
