@@ -2726,7 +2726,7 @@ impl Factory {
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
                  *PAJA-TALK*) while [ -f {d}/talk-hold ]; do : > {d}/talk-alive; sleep 0.1; done; cat {d}/talk.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.02, \"structured_output\": {{\"reply\": \"fake reply\"}}}}' ;;\n\
                  *PAJA-SPEC*) while [ -f {d}/spec-hold ]; do : > {d}/spec-alive; sleep 0.1; done; cat {d}/spec.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.04, \"structured_output\": {{\"title\": \"Fake spec\", \"body\": \"Fake body.\"}}}}' ;;\n\
-                 *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"findings\": []}}}}' ;;\n\
+                 *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"problems\": [], \"findings\": []}}}}' ;;\n\
                  *\"You are Paja's second arbiter\"*) if [ -f {d}/second-arbiter-tamper ]; then git config paja.planted yes; fi; cat {d}/second-arbiter.json 2>/dev/null || cat {d}/arbiter.json ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
@@ -10355,7 +10355,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         f.tmp.path().join("survey.json"),
         serde_json::json!({
             "is_error": false, "total_cost_usd": 0.06,
-            "structured_output": {"findings": [
+            "structured_output": {"problems": [], "findings": [
                 finding("Split the round loop"), finding("Name the stages"),
                 finding("Parse events once"), finding("A fourth one"),
             ]}
@@ -10452,7 +10452,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         "among the last 50 commits:\n- ",
         " landings",
         "never return these again, however worded:\n- Name the stages\n\n",
-        "Return at most 3 findings, worst first.",
+        "in `findings`, return at most 3 findings, worst first.",
         "Nothing worth doing is a good answer",
         "--tools Read,Glob,Grep,Bash ",
         "--read-only",
@@ -10555,7 +10555,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
     std::fs::write(f.tmp.path().join("create-down"), "").unwrap();
     std::fs::write(
         f.tmp.path().join("survey.json"),
-        json!({"is_error": false, "structured_output": {"findings": [finding("Split it")]}})
+        json!({"is_error": false, "structured_output": {"problems": [], "findings": [finding("Split it")]}})
             .to_string(),
     )
     .unwrap();
@@ -10669,6 +10669,80 @@ fn a_declared_axis_runs_with_its_own_rules_and_paths() {
     assert!(err.contains(".paja/huolto on main, line 1"), "{err}");
     assert!(err.contains("write `axis <slug>`"), "{err}");
     assert_eq!(events_of(&f, "huolto.ran").len(), 1, "no agent ran");
+}
+
+#[test]
+fn huolto_status_shows_the_problems_a_run_recorded_and_a_close_by_hand() {
+    let f = Factory::new("true\n", "approve");
+    let (notifier, _) = fake_notifier(&f);
+    let problem = |locus: &str| json!({"class": "long-function", "locus": locus, "summary": "too long", "rule": "6"});
+    std::fs::write(
+        f.tmp.path().join("survey.json"),
+        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {
+            "problems": [problem("feature.txt:1"), problem("feature.txt:9")], "findings": []}})
+        .to_string(),
+    )
+    .unwrap();
+    let vars = [
+        ("PAJA_GH", f.gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+        ("PAJA_NOTIFIER", notifier.as_path()),
+    ];
+    let (ok, ran) = paja_with(&f.home, &f.repo, &["huolto", "--axis", "design"], &vars);
+    assert!(ok, "{ran}");
+    assert_eq!(
+        (&ran["new"], &ran["measure"]),
+        (&json!(2), &json!(2.0)),
+        "{ran}"
+    );
+    assert_eq!(events_of(&f, "huolto.found").len(), 2);
+
+    let (ok, status) = paja_with(&f.home, &f.repo, &["huolto", "status"], &vars);
+    assert!(ok, "{status}");
+    assert_eq!(status["repo"], "acme/app", "{status}");
+    let design = &status["axes"][0];
+    assert_eq!(design["axis"], "design", "{status}");
+    let ids: Vec<&str> = design["open"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["design-1", "design-2"], "{status}");
+    assert_eq!(design["open"][0]["locus"], "feature.txt:1", "{status}");
+    assert_eq!(design["open"][0]["found"], ran["base"], "{status}");
+    assert_eq!(design["measures"][0]["measure"], 2.0, "{status}");
+    assert_eq!(design["measures"][0]["base"], ran["base"], "{status}");
+
+    // Closed by hand, with why; an id that isn't open says what to do.
+    let close = ["huolto", "close", "design-1", "--note", "kept on purpose"];
+    let (ok, closed) = paja_with(&f.home, &f.repo, &close, &vars);
+    assert!(ok, "{closed}");
+    assert_eq!(
+        closed,
+        json!({"repo": "acme/app", "axis": "design", "id": "design-1", "note": "kept on purpose"})
+    );
+    let (ok, again) = paja_with(&f.home, &f.repo, &close, &vars);
+    assert!(!ok, "{again}");
+    assert!(
+        again["error"]
+            .as_str()
+            .unwrap()
+            .contains("`paja huolto status`"),
+        "{again}"
+    );
+    assert_eq!(events_of(&f, "huolto.closed").len(), 1);
+
+    // The MCP door gives the same JSON.
+    let status_of_design = ["huolto", "status", "--axis", "design"];
+    let (ok, status) = paja_with(&f.home, &f.repo, &status_of_design, &vars);
+    assert!(ok, "{status}");
+    assert_eq!(status["axes"][0]["open"][0]["id"], "design-2", "{status}");
+    let mut mcp = Mcp::start(&f.home, &f.repo, &vars);
+    mcp.initialize();
+    let (ok, door) = mcp.call("huolto_status", json!({"axis": "design"}));
+    assert!(ok, "{door}");
+    assert_eq!(door, status, "both doors give the same JSON");
 }
 
 // Unix only: the wait for the held survey uses the fake's marker file, as the draft's test does.
@@ -12577,7 +12651,7 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     let (f, notifier, notices) = survey_due_factory();
     std::fs::write(
         f.tmp.path().join("survey.json"),
-        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"findings": [{
+        json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"problems": [], "findings": [{
             "rule": "6", "title": "Split the round loop", "why": "Changes break each other.",
             "paths": ["feature.txt"],
             "evidence": "one long function", "cost": "every change to a round",

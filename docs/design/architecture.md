@@ -289,11 +289,18 @@ drafted-spec format (a first piece for one pull request, behaviour unchanged, en
 evidence and cost and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences kept)
 and cut to fit GitHub's limits; Jono takes it only once the person adds the work label, which is their approval. A
 finding a writer's open `Huolto:` or `Survey:` issue has by title (prefix, letter case and spacing aside), or one filed
-earlier in the same run, isn't filed again; a closed one doesn't count. Each run is recorded as `huolto.ran` (`{repo,
-axis, base, findings: [{rule, title, paths, issue}], model, steps}`, with `measured` for a measure command, or `failed`
-with what a run without an answer spent); the `survey.ran` events written before axes stay readable and count as runs
-of `design`. Posti sends one `surveyed` notice when a run filed or failed to file any. `--json` with `--axis` prints
-`{repo, base, findings}` (and `measured`) with each finding's full spec and its `issue`: `{state: "filed" |
+earlier in the same run, isn't filed again; a closed one doesn't count. The look also lists every problem, one per
+place; the compare step (`huolto/steps.rs`, a second fresh read-only session on the `huolto-compare` role) holds that
+list against the record, and Paja writes `huolto.found` (`{repo, axis, id, class, locus, summary, rule, base}`, the id
+minted by `huolto/record.rs`), `huolto.seen` and `huolto.gone` (`{repo, axis, id, base}`) under the home lock; the
+person's `paja huolto close` writes `huolto.closed` (`{repo, axis, id, note}`). Each run is recorded as `huolto.ran`
+(`{repo, axis, base, findings: [{rule, title, paths, issue}], model, steps, measure, new, seen, gone}`, with `too_big`
+when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
+events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
+measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`) prints `{repo, axes:
+[{axis, open, measures}]}`, replayed from the log alone. Posti sends one `surveyed` notice when a run filed or failed
+to file any. `--json` with `--axis` prints `{repo, base, findings, measure, new, seen, gone}` (and `measured`,
+`too_big`) with each finding's full spec and its `issue`: `{state: "filed" |
 "already_open", url}` or `{state: "failed", error}`. Each axis is due on its own (`mestari/survey/due.rs`): when its
 last `huolto.ran` or `huolto.failed` (`{repo, axis, error}`, recorded when a due run fails; an old `survey.ran` or
 `survey.failed` is `design`'s) is a week old, at least ten `run.landed` events of the repository came after it whose
@@ -329,8 +336,12 @@ that reads an answer that may change a test or a check; `arbiter/touches.rs` and
 answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
 works in), `triage.rs` (`paja triage`), `survey.rs` (`paja huolto` and `paja survey`: one axis's run, its agent's
-sandbox, read-only tools and checkout; `survey/given.rs`, what it is given; `survey/issues.rs`, its findings filed as
-issues), `huolto.rs` (Huolto's prompt and schema; `huolto/axes.rs`, the `.paja/huolto` format), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
+sandbox and the filing of its specs; `survey/given.rs`, what the look is given; `survey/issues.rs`, its findings filed
+as issues), `huolto.rs` (the look's prompt, schema and answer; `huolto/axes.rs`, the `.paja/huolto` format;
+`huolto/run.rs`, one run's checkout, measure and records; `huolto/steps.rs`, the look and the compare as named states;
+`huolto/compare.rs`, the compare's prompt and schema; `huolto/record.rs`, the record of problems replayed from the
+log, pure, and the rules the compare's answer is held to; `huolto/problems.rs`, `paja huolto status` and `paja huolto
+close`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run), `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
