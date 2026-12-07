@@ -1,6 +1,6 @@
-//! The text `paja settings`, `paja work sync`, `paja work list`, `paja triage`, `paja huolto`,
-//! `paja survey`, `paja run`, `paja run --check`, `paja work show` and `paja work discuss` print without `--json`, and an idle `paja
-//! run --every` pass's triage or survey.
+//! The text `paja settings`, `paja work sync`, `paja work list`, `paja work show`, `paja work
+//! discuss`, `paja triage`, `paja huolto`, `paja survey`, `paja run` and `paja run --check` print
+//! without `--json`, and an idle `paja run --every` pass's triage or survey.
 
 use serde_json::Value;
 

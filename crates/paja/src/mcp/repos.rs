@@ -26,7 +26,7 @@ impl PajaMcp {
         let home = self.home.clone();
         call(move || {
             let removed = crate::jono::remove(&home, &args.repo)?;
-            Ok(serde_json::json!({ "repo": removed.repo, "removed": true }))
+            Ok(serde_json::to_value(removed)?)
         })
         .await
     }

@@ -337,7 +337,7 @@ async fn repo_remove(repo: String) -> Value {
 /// [`repo_remove`] for `home`: `{repo, removed: true}`, the JSON `paja --json repo remove` prints.
 pub fn repo_remove_in(home: &Home, repo: &str) -> Value {
     jono::remove(home, repo)
-        .map(|removed| json!({ "repo": removed.repo, "removed": true }))
+        .and_then(|removed| Ok(serde_json::to_value(removed)?))
         .unwrap_or_else(error)
 }
 

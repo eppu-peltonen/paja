@@ -8,20 +8,21 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{bail, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::env_name;
 use super::events::{checkouts, Checkout, WorkEvent, EV_CHECKOUT};
-use crate::events::repos::{Names, Removed, Renamed, EV_REMOVED, EV_RENAMED};
+use crate::events::repos::{Removed, Renamed, EV_REMOVED, EV_RENAMED};
 use crate::events::Event;
 use crate::forge::Forge;
 use crate::home::Home;
 
 /// Before a sync in the checkout at `top` imports anything: each other repository a sync
 /// recorded a checkout of in this same folder that the forge now calls `name`, the checkout's
-/// own repository, was renamed or moved to it. Each is recorded as [`EV_RENAMED`] (once: a
-/// repository already read as `name` is no other repository), so its items, runs and settings
-/// read under `name` from now on. A name the forge can't answer for (deleted, offline, signed
+/// own repository, was renamed or moved to it. Each is recorded as [`EV_RENAMED`], once: the
+/// events before it, this folder's checkout among them, then read under `name`, so its items,
+/// runs and settings carry over. A checkout recorded under the old name after the rename (a run
+/// that was already going) is found again by the next sync, whose rename covers it too. A name the forge can't answer for (deleted, offline, signed
 /// out) is left as it is and asked about again by the next sync; this never fails the sync.
 pub(super) fn record_renames(
     home: &Home,
@@ -44,11 +45,11 @@ pub(super) fn record_renames(
         }
         let lock = home.lock()?;
         let log = home.events();
-        // Another sync may have recorded it while the forge was asked.
-        if Names::of(&log.read_all()?)
-            .newest(&old)
-            .eq_ignore_ascii_case(name)
-        {
+        // Another sync may have recorded it while the forge was asked: its checkout here then
+        // reads under `name`.
+        let still =
+            checkouts(&log.read_all()?).any(|c| c.repo == old && same_dir(Path::new(&c.path), top));
+        if !still {
             continue;
         }
         let rename = Renamed {
@@ -66,7 +67,7 @@ pub(super) fn record_renames(
 /// events stay, and any `work.*` event that names it later (a sync in its checkout) brings it
 /// back. A repository the log has no work item or checkout of is an error, so a typo removes
 /// nothing; one removed already is removed again without a second event.
-pub fn remove(home: &Home, repo: &str) -> Result<Removed> {
+pub fn remove(home: &Home, repo: &str) -> Result<RemoveReport> {
     let lock = home.lock()?;
     let log = home.events();
     let events = log.read_all()?;
@@ -87,7 +88,18 @@ pub fn remove(home: &Home, repo: &str) -> Result<Removed> {
     if !removed(&events).contains(&known.to_ascii_lowercase()) {
         log.append(&lock, EV_REMOVED, serde_json::to_value(&removal)?)?;
     }
-    Ok(removal)
+    Ok(RemoveReport {
+        repo: removal.repo,
+        removed: true,
+    })
+}
+
+/// What [`remove`] did, as `paja repo remove`, its MCP tool and Paja Desk return it:
+/// `{repo, removed: true}`, `repo` spelled as Paja knows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemoveReport {
+    pub repo: String,
+    pub removed: bool,
 }
 
 /// The repositories the person removed ([`remove`]) and that no `work.*` event has named since,

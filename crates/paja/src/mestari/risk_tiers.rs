@@ -11,6 +11,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
     const STANDARD: &[&str] = &[
         // Old names read as new ones, and old JSON keys printed beside new ones; no state.
         "events/compat.rs",
+        // The `repo.*` events' types, and renames read where the log is read, after
+        // `compat.rs`; changes the spelling of a repository's name, never which events exist.
+        "events/repos.rs",
         // Terminal text of reports that `--json` prints in full; decides nothing.
         "describe.rs",
         // Runs `gh` in a checkout its callers proved untampered.

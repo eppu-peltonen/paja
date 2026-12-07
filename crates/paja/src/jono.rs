@@ -187,7 +187,7 @@ use events::{placed, unplaced, Fact, Placed};
 use queue::Queue;
 use repos::record_checkout;
 pub(crate) use repos::{checkout_top, same_dir};
-pub use repos::{known_checkout, known_checkouts, remove, removed};
+pub use repos::{known_checkout, known_checkouts, remove, removed, RemoveReport};
 
 /// The id this home's factory claims items under, created once: `{"id"}`.
 pub const EV_FACTORY: &str = "factory.created";
@@ -1763,14 +1763,21 @@ fn free_closed(home: &Home, forge: &dyn Forge, repo: &str, top: &Path) -> (Vec<S
     let found = (|| -> Result<Vec<(u64, String)>> {
         let events = home.events().read_all()?;
         let envs = crate::ahjo::replay(&events)?;
+        // An environment made before the repository was renamed is named after an old name.
+        let former = crate::events::repos::former(&events, repo);
         Ok(replay_repo(&events, repo)?
             .values()
             .filter(|item| !item.open && matches!(item.status, Status::Escalated | Status::Waiting))
             .flat_map(|item| {
+                let old = former
+                    .iter()
+                    .map(|name| (item.number, env_name(name, item.number)));
                 [
                     (item.number, item.env_name()),
                     (item.number, format!("work-{}", item.number)),
                 ]
+                .into_iter()
+                .chain(old.collect::<Vec<_>>())
             })
             .filter(|(_, name)| envs.get(name).is_some_and(|env| same_dir(&env.repo, top)))
             // A `work-<n>` carries no repository: it is the item's only when the log shows the

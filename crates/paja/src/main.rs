@@ -1199,11 +1199,9 @@ fn run(cli: &Cli) -> Result<()> {
             command: RepoCommand::Remove { repo },
         } => {
             let removed = jono::remove(&home, repo)?;
-            emit(
-                cli,
-                json!({ "repo": removed.repo, "removed": true }),
-                || format!("removed {} from Paja's lists", removed.repo),
-            );
+            emit(cli, serde_json::to_value(&removed)?, || {
+                format!("removed {} from Paja's lists", removed.repo)
+            });
         }
         Command::Settings {
             command: Some(SettingsCommand::Models { repo }),

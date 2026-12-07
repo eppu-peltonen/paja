@@ -2058,12 +2058,18 @@ fn a_renamed_repository_carries_over_and_a_stale_one_can_be_removed() {
     assert_eq!(report["renamed"], serde_json::json!([]), "{report}");
 
     // Removed, it leaves every list of all repositories; a typo removes nothing.
-    let (ok, removed) = paja_with(&home, &app, &["repo", "remove", "acme/new"], &in_new);
-    assert!(ok, "{removed}");
+    let mut mcp = Mcp::start(&home, &app, &in_new);
+    mcp.initialize();
+    let (ok, by_mcp) = mcp.call("repo_remove", serde_json::json!({"repo": "Acme/New"}));
+    assert!(ok, "{by_mcp}");
     assert_eq!(
-        removed,
+        by_mcp,
         serde_json::json!({"repo": "acme/new", "removed": true})
     );
+    // Removed again from the CLI: the same JSON, and nothing more recorded.
+    let (ok, removed) = paja_with(&home, &app, &["repo", "remove", "acme/new"], &in_new);
+    assert!(ok, "{removed}");
+    assert_eq!(removed, by_mcp);
     let (_, all) = paja_with(&home, &app, &["work", "list", "--all"], &in_new);
     assert_eq!(all, serde_json::json!([]));
     let (ok, err) = paja_with(&home, &app, &["repo", "remove", "acme/nope"], &in_new);
