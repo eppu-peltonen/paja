@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::triage::as_data;
 use crate::design::DESIGN_RULES;
 use crate::structure::{Finding as StructureFinding, Standing};
-use axes::Axis;
+use axes::{Axis, DESIGN};
 
 /// The most findings a survey returns: three can be read and decided; thirty are ignored.
 pub(super) const MAX_FINDINGS: usize = 3;
@@ -76,10 +76,15 @@ fn listed(lines: Vec<String>) -> String {
 }
 
 /// The axis's standard as the prompt gives it: its text, or Paja's design rules, the floor
-/// every reviewer holds code to, when the default branch has none.
+/// every reviewer holds code to, when the default branch has none. The `design` axis always
+/// gives Paja's design rules, the project's own after them.
 fn standard(axis: &Axis, given: &Given) -> String {
     let rules = as_data(&axis.rules.to_string(), true);
     match &given.standard {
+        Some(own) if axis.slug == DESIGN => format!(
+            "Paja's design rules:\n\n{DESIGN_RULES}\n\nThe project's own design rules, from \
+             `{rules}` on the default branch, which add to Paja's:\n\n{own}"
+        ),
         Some(text) => format!("The standard, from `{rules}` on the default branch:\n\n{text}"),
         None => format!(
             "The default branch has no `{rules}`, or it is empty, so the standard is the floor \
@@ -234,8 +239,6 @@ mod tests {
         for part in [
             "along Huolto's `design` axis",
             "those the globs `**` match",
-            "The standard, from `CLAUDE.md#Design rules` on the default branch:\n\n\
-             - Keep the domain free of I/O.\n\n",
             "- src/run.rs: 5899 lines, over its budget of 600",
             "The 20 longest source files:\n- src/run.rs: 5899 lines",
             "among the last 50 commits:\n- src/run.rs: 31 landings",
@@ -255,7 +258,12 @@ mod tests {
         ] {
             assert!(text.contains(part), "{part:?} not in {text}");
         }
-        assert!(!text.contains("Paja's design rules:"), "{text}");
+        assert!(
+            text.contains("Paja's design rules:\n\n1. **One owner per decision.**"),
+            "{text}"
+        );
+        let own = text.find("which add to Paja's:\n\n- Keep the domain free of I/O.\n\n");
+        assert!(own > text.find("Paja's design rules:"), "{text}");
         let empty = Given {
             standing: Standing::default(),
             churn: Vec::new(),
@@ -272,6 +280,25 @@ mod tests {
         );
         assert!(
             text.contains("Paja's design rules:\n\n1. **One owner per decision.**"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_declared_design_axis_gives_pajas_rules_and_the_projects_own() {
+        let axis = axes::parse(
+            Some("axis design\npaths crates/**\nrules CLAUDE.md#Design rules\nmeasure findings\n"),
+            "main",
+        )
+        .unwrap()
+        .remove(0);
+        let text = prompt(&axis, &given());
+        assert!(
+            text.contains("Paja's design rules:\n\n1. **One owner per decision.**"),
+            "{text}"
+        );
+        assert!(
+            text.contains("which add to Paja's:\n\n- Keep the domain free of I/O."),
             "{text}"
         );
     }

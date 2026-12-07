@@ -142,17 +142,25 @@ fn axis_named(repo: &Path, base: &str, branch: &str, slug: &str) -> Result<Axis>
             names.join(", ")
         );
     };
+    measure_allowed(&axis, &builder_programs(repo, base)?, branch)?;
+    Ok(axis)
+}
+
+/// Whether `axis`'s measure may run: an error when it runs a program not among `allowed`, the
+/// programs `.paja/commands` on `branch` lets agents run.
+fn measure_allowed(axis: &Axis, allowed: &[String], branch: &str) -> Result<()> {
     if let Measure::Command(command) = &axis.measure {
-        if !builder_programs(repo, base)?.contains(&command[0]) {
+        if !allowed.contains(&command[0]) {
             bail!(
-                "axis `{slug}` measures with `{}`, which {} on {branch} doesn't allow; add it \
+                "axis `{}` measures with `{}`, which {} on {branch} doesn't allow; add it \
                  there, or change the axis's `measure` line in {HUOLTO_FILE}",
+                axis.slug,
                 command[0],
                 crate::hook::COMMANDS_FILE
             );
         }
     }
-    Ok(axis)
+    Ok(())
 }
 
 /// One run of one axis of a repository: what it reads and what it records.
@@ -395,6 +403,30 @@ mod tests {
         let none = findings_of(&json!({"structured_output": {"findings": []}})).unwrap();
         assert!(none.is_empty());
         assert!(findings_of(&json!({"result": "done"})).is_none());
+    }
+
+    #[test]
+    fn a_measure_runs_only_a_program_commands_allows() {
+        let axis = axes::parse(
+            Some("axis count\npaths **\nrules CLAUDE.md\nmeasure command count --all\n"),
+            "main",
+        )
+        .unwrap()
+        .remove(0);
+        let err = measure_allowed(&axis, &["cargo".into()], "main")
+            .unwrap_err()
+            .to_string();
+        for part in [
+            "`count`",
+            crate::hook::COMMANDS_FILE,
+            "add it there",
+            "change the axis's `measure` line",
+        ] {
+            assert!(err.contains(part), "{part:?} not in {err}");
+        }
+        assert!(measure_allowed(&axis, &["count".into()], "main").is_ok());
+        assert!(measure_allowed(&axis, &["cargo".into(), "count".into()], "main").is_ok());
+        assert!(measure_allowed(&Axis::design(), &[], "main").is_ok());
     }
 
     #[test]
