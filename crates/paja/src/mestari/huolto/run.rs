@@ -6,7 +6,9 @@ use std::path::Path;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 
-use super::{EV_HUOLTO_RAN, ROLE};
+use super::record::{At, Decided, Tally, EV_HUOLTO_RAN};
+use super::steps::Checked;
+use super::{problems, ROLE};
 use crate::ahjo::{self, CreateOptions, Env};
 use crate::home::Home;
 use crate::jono;
@@ -15,35 +17,62 @@ use crate::mestari::checks::run_measure;
 use crate::mestari::huolto::axes::{Axis, Measure, HUOLTO_FILE};
 use crate::mestari::huolto::measured;
 use crate::mestari::vcs::git;
-use crate::mestari::{is_tampered, record, StepUsage};
+use crate::mestari::{is_tampered, StepUsage};
 
 /// One run of one axis of a repository: what it reads and what it records.
-pub(super) struct Run<'a> {
-    pub(super) home: &'a Home,
-    pub(super) repo: &'a Path,
-    pub(super) name: &'a str,
-    pub(super) base: String,
-    pub(super) axis: Axis,
-    pub(super) model: Option<String>,
+pub(in crate::mestari) struct Run<'a> {
+    pub(in crate::mestari) home: &'a Home,
+    pub(in crate::mestari) repo: &'a Path,
+    pub(in crate::mestari) name: &'a str,
+    pub(in crate::mestari) base: String,
+    pub(in crate::mestari) axis: Axis,
+    pub(in crate::mestari) model: Option<String>,
 }
 
 impl Run<'_> {
     /// Record `huolto.ran` with `outcome`, the run's repository, axis, base and model added.
-    pub(super) fn record(&self, outcome: Value) -> Result<()> {
+    fn record(&self, outcome: Value) -> Result<()> {
         let mut data = json!({
             "repo": self.name, "axis": self.axis.slug, "base": self.base, "model": self.model,
         });
         if let (Some(data), Value::Object(outcome)) = (data.as_object_mut(), outcome) {
             data.extend(outcome);
         }
-        record(self.home, EV_HUOLTO_RAN, data).map(|_| ())
+        crate::mestari::record(self.home, EV_HUOLTO_RAN, data)
     }
 
-    /// The error of a run that gave no usable answer, recorded as failed when it `spent`
-    /// anything, so the log has what it cost.
-    pub(super) fn failed(&self, spent: Option<&StepUsage>, why: String) -> anyhow::Error {
-        if let Some(used) = spent {
-            let _ = self.record(json!({ "failed": true, "steps": [used] }));
+    /// Record a run that `checked` its axis: what it decided about each problem, then
+    /// `huolto.ran` with its `findings` as filed, what each session spent and the run's tally.
+    pub(in crate::mestari) fn record_checked(
+        &self,
+        checked: &Checked,
+        findings: Vec<Value>,
+    ) -> Result<Tally> {
+        let decided = checked.decided.clone().unwrap_or_default();
+        if checked.decided.is_some() {
+            let at = At {
+                repo: self.name,
+                axis: &self.axis.slug,
+                base: &self.base,
+            };
+            problems::write(self.home, &at, &decided)?;
+        }
+        let tally = Decided::tally(&decided, checked.measure);
+        let mut outcome = serde_json::to_value(&tally)?;
+        outcome["findings"] = json!(findings);
+        outcome["steps"] = json!(checked.spent);
+        if let Some(why) = &checked.too_big {
+            outcome["too_big"] = json!(why);
+        }
+        self.record(outcome)?;
+        Ok(tally)
+    }
+
+    /// The error of a run that gave no usable answer, recorded as failed when its sessions
+    /// `spent` anything, so the log has what it cost.
+    pub(in crate::mestari) fn failed(&self, spent: &[StepUsage], why: String) -> anyhow::Error {
+        if !spent.is_empty() {
+            let _ = self.record(json!({ "failed": true, "steps": spent }));
         }
         let slug = &self.axis.slug;
         anyhow!(
@@ -55,7 +84,7 @@ impl Run<'_> {
 
     /// What the axis's `measure command` prints in the checkout at `dir`; None for an axis
     /// that counts findings.
-    pub(super) fn measure(&self, dir: &Path) -> Result<Option<f64>> {
+    pub(in crate::mestari) fn measure(&self, dir: &Path) -> Result<Option<f64>> {
         let Measure::Command(command) = &self.axis.measure else {
             return Ok(None);
         };
@@ -71,7 +100,10 @@ impl Run<'_> {
     }
 
     /// `work` in the run's own checkout of the default branch, removed after.
-    pub(super) fn in_checkout<T>(&self, work: impl FnOnce(&Env) -> Result<T>) -> Result<T> {
+    pub(in crate::mestari) fn in_checkout<T>(
+        &self,
+        work: impl FnOnce(&Env) -> Result<T>,
+    ) -> Result<T> {
         let (home, repo, base) = (self.home, self.repo, self.base.as_str());
         let env_name = jono::env_name_for(self.name, ROLE);
         let branch = format!("refs/heads/paja/{env_name}");

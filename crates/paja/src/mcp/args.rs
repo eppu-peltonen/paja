@@ -55,6 +55,24 @@ pub struct HuoltoArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct HuoltoStatusArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// Only this axis, by its slug. Leave it out for every axis the record has.
+    pub(super) axis: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct HuoltoCloseArgs {
+    /// Any path inside the repository. Defaults to the directory the server runs in.
+    pub(super) repo: Option<String>,
+    /// The open problem's id, as huolto_status shows it, such as `design-3`.
+    pub(super) id: String,
+    /// Why it is closed.
+    pub(super) note: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct StructureArgs {
     /// Any path inside the repository. Defaults to the directory the server runs in.
     pub(super) repo: Option<String>,

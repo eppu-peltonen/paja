@@ -114,8 +114,12 @@ enum Command {
     /// Huolto: read the default branch along one axis of `.paja/huolto` (its paths against its
     /// standard; without the file, the design rules over the whole tree) and draft at most three
     /// specs, worst first, each filed as an unlabelled `Huolto: <title>` issue unless an open one
-    /// has it; label the ones you want built. Without --axis, runs every axis that is due.
+    /// has it; label the ones you want built. Without --axis, runs every axis that is due. Each
+    /// run also records the problems it found: see `paja huolto status`.
+    #[command(args_conflicts_with_subcommands = true)]
     Huolto {
+        #[command(subcommand)]
+        command: Option<HuoltoCommand>,
         /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
@@ -304,6 +308,30 @@ enum SettingsCommand {
         #[arg(long, conflicts_with = "model")]
         reset: bool,
         /// Any path inside the repository (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum HuoltoCommand {
+    /// Each axis's open problems, as Huolto's runs recorded them, and its last measures.
+    Status {
+        /// Only this axis, by its slug.
+        #[arg(long)]
+        axis: Option<String>,
+        /// Any path inside the repository's checkout (default: current directory).
+        #[arg(long, default_value = ".")]
+        repo: PathBuf,
+    },
+    /// Close an open problem by hand, saying why; a later run that finds it again reopens it.
+    Close {
+        /// The problem's id, as `paja huolto status` shows it.
+        id: String,
+        /// Why it is closed.
+        #[arg(long)]
+        note: String,
+        /// Any path inside the repository's checkout (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
@@ -647,7 +675,13 @@ fn run(cli: &Cli) -> Result<()> {
                 paja::describe::triage(&report)
             });
         }
-        Command::Huolto { repo, axis: None } => {
+        Command::Huolto {
+            command: Some(command),
+            ..
+        } => huolto_record(cli, &home, command)?,
+        Command::Huolto {
+            repo, axis: None, ..
+        } => {
             paja::platform::catch_interrupts()?;
             let due = mestari::huolto_due(&home, repo)?;
             emit(cli, serde_json::to_value(&due)?, || {
@@ -657,6 +691,7 @@ fn run(cli: &Cli) -> Result<()> {
         Command::Huolto {
             repo,
             axis: Some(axis),
+            ..
         } => survey(cli, &home, repo, axis)?,
         Command::Survey { repo } => survey(cli, &home, repo, "design")?,
         Command::Doctor { repo } => check_run(cli, &home, repo)?,
@@ -1207,6 +1242,25 @@ fn survey(cli: &Cli, home: &Home, repo: &std::path::Path, axis: &str) -> Result<
     emit(cli, serde_json::to_value(&survey)?, || {
         paja::describe::survey(&survey)
     });
+    Ok(())
+}
+
+/// `paja huolto status` and `paja huolto close`: the record of the problems Huolto's runs found.
+fn huolto_record(cli: &Cli, home: &Home, command: &HuoltoCommand) -> Result<()> {
+    match command {
+        HuoltoCommand::Status { axis, repo } => {
+            let status = mestari::huolto_status(home, repo, axis.as_deref())?;
+            emit(cli, serde_json::to_value(&status)?, || {
+                paja::describe::huolto_status(&status)
+            });
+        }
+        HuoltoCommand::Close { id, note, repo } => {
+            let closed = mestari::huolto_close(home, repo, id, note)?;
+            emit(cli, serde_json::to_value(&closed)?, || {
+                format!("closed {} of {}: {}", closed.id, closed.repo, closed.note)
+            });
+        }
+    }
     Ok(())
 }
 

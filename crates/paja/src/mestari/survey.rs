@@ -1,24 +1,27 @@
 //! `paja huolto` (and `paja survey`, its `design` axis): the one agent that reads the whole
 //! codebase rather than one change. Every other agent in the loop sees a diff, so code that
 //! drifts from a standard one reasonable change at a time is never caught there. One run checks
-//! one axis of `.paja/huolto` (`huolto/axes.rs`): one fresh read-only session on the `survey`
-//! role reads the default branch against the axis's standard, given what Paja measured within
-//! its paths (the structure report and the churn of recent landings, `given.rs`), and drafts at
-//! most three specs, worst first. Each is filed as an issue titled `Huolto: <title>` with no
-//! label (`issues.rs`), so it isn't work until the person adds the work label, which is their
-//! approval. When each axis is due is `due.rs`'s.
+//! one axis of `.paja/huolto` (`huolto/axes.rs`): it looks, compares and records
+//! (`huolto/steps.rs`). The look, one fresh read-only session on the `survey` role, reads the
+//! default branch against the axis's standard, given what Paja measured within its paths (the
+//! structure report and the churn of recent landings, `given.rs`), lists every problem it finds
+//! and drafts at most three specs, worst first. Each spec is filed as an issue titled `Huolto:
+//! <title>` with no label (`issues.rs`), so it isn't work until the person adds the work label,
+//! which is their approval. When each axis is due is `due.rs`'s.
 
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::agent::{start_sandbox, ClaudeCode};
 use super::checks::builder_programs;
 use super::huolto::axes::{self, Axis, Measure, DESIGN, HUOLTO_FILE};
-use super::huolto::{prompt, schema, MAX_FINDINGS};
-use super::session::{stopped, Access, Agent, Request};
+use super::huolto::record::Tally;
+use super::huolto::run::Run;
+use super::huolto::steps::Sessions;
+use super::huolto::{prompt, ROLE};
 use super::vcs::fetch_tip;
 use super::{is_tampered, models_on, repo_settings};
 use crate::ahjo;
@@ -29,46 +32,20 @@ use crate::jono::{self, Labels};
 /// A survey ran, before Huolto had axes: `{repo, base, findings, model, steps}` or `{repo, base,
 /// failed: true, model, steps}`. No longer written; read as a run of the `design` axis.
 pub const EV_SURVEYED: &str = "survey.ran";
-/// An axis ran: `{repo, axis, base, findings: [{rule, title, paths, issue: {state, url |
-/// error}}], model, steps}`, with `measured` when the axis measures with a command, or, when its
-/// agent gave no usable answer, `{repo, axis, base, failed: true, model, steps}`. Kept for what
-/// it found and what it spent, and read for when the axis is next due.
-pub const EV_HUOLTO_RAN: &str = "huolto.ran";
+pub use super::huolto::problems::{huolto_close, huolto_status};
+pub use super::huolto::record::EV_HUOLTO_RAN;
+pub use super::huolto::SurveyFinding;
 
 mod due;
 mod given;
 mod issues;
-mod run;
 pub use due::huolto_due;
 pub(super) use due::survey_if_due;
 use given::gather;
 pub use issues::{FiledFinding, Filing};
-use run::Run;
 
-/// The `.paja/models` role the agent runs on, and the name of its checkout.
-const ROLE: &str = "survey";
-
-/// A change worth making, as the agent found it, with its spec.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SurveyFinding {
-    /// The rule of the axis's standard the code breaks.
-    pub rule: String,
-    /// The spec's title.
-    pub title: String,
-    /// Why it is worth doing, in plain words for the person, who reads it first: the problem or
-    /// risk found, with the files that show it, and what fixing it gains them.
-    pub why: String,
-    /// The files the evidence is in.
-    pub paths: Vec<String>,
-    /// What in those files breaks the rule.
-    pub evidence: String,
-    /// Which kinds of change it makes hard.
-    pub cost: String,
-    /// The spec's body in the drafted-spec format, ending with its `Touches:` line.
-    pub spec: String,
-}
-
-/// What one axis's run returns: at most three findings, worst first, each with its issue.
+/// What one axis's run returns: at most three findings, worst first, each with its issue, and
+/// the run's tally of the problems it recorded.
 #[derive(Debug, Serialize)]
 pub struct Survey {
     pub repo: String,
@@ -78,6 +55,11 @@ pub struct Survey {
     /// What the axis's `measure command` printed; left out for an axis that counts findings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub measured: Option<f64>,
+    #[serde(flatten)]
+    pub tally: Tally,
+    /// Why the look found the axis's paths too big to cover, when it did; nothing was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub too_big: Option<String>,
 }
 
 /// What `paja huolto` without an axis returns: each due axis's run, in the file's order.
@@ -101,12 +83,6 @@ pub struct AxisRun {
 pub enum Ran {
     Surveyed { survey: Survey },
     Failed { error: String },
-}
-
-/// The agent's answer, as its schema shapes it.
-#[derive(Deserialize)]
-struct Surveyed {
-    findings: Vec<SurveyFinding>,
 }
 
 /// `paja survey`: [`huolto`] of the `design` axis.
@@ -198,26 +174,21 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
     let _sandbox = crate::sandbox::enter(start_sandbox(home, repo, &run.base)?);
     let agent = ClaudeCode::new(home);
     let prompt = prompt(&run.axis, &given);
-    let session = run.in_checkout(|env| {
+    let ran = run.in_checkout(|env| {
         // Measured first, so a broken measure spends no agent session.
         let measured = run.measure(&env.path)?;
-        let schema = schema();
-        let request =
-            Request::new(env, &run.base, &models, ROLE, &prompt, Access::Read).schema(&schema);
-        Ok((agent.run(&request)?.finished()?, measured))
-    });
-    let (out, measured) = match session {
-        Ok(out) => out,
-        Err(err) if is_tampered(&err) => return Err(err),
-        Err(err) => {
-            let spent = stopped(&err).and_then(|answer| answer.spent.as_ref());
-            return Err(run.failed(spent, format!("{err:#}")));
+        let sessions = Sessions {
+            agent: &agent,
+            env,
+            models: &models,
+        };
+        match run.look_and_compare(&sessions, &prompt, measured) {
+            // Out of the checkout as its own error, so the checkout is kept for the person.
+            Err(stop) if is_tampered(&stop.error) => Err(stop.error),
+            ran => Ok(ran),
         }
-    };
-    let used = out.spent.clone().unwrap_or_default();
-    let Some(findings) = out.output::<Surveyed>().and_then(Result::ok).map(findings) else {
-        return Err(run.failed(Some(&used), "the agent gave no list of findings".into()));
-    };
+    });
+    let checked = run.settle(ran)?;
     let findings = issues::Filer {
         forge: &forge,
         open,
@@ -226,18 +197,14 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
         repo,
         factory_home: home.root(),
     }
-    .file(findings);
+    .file(checked.findings.clone());
     let recorded: Vec<Value> = findings
         .iter()
         .map(|FiledFinding { finding: f, issue }| {
             json!({ "rule": f.rule, "title": f.title, "paths": f.paths, "issue": issue })
         })
         .collect();
-    let mut outcome = json!({ "findings": recorded, "steps": [used] });
-    if let Some(measured) = measured {
-        outcome["measured"] = json!(measured);
-    }
-    run.record(outcome)?;
+    let tally = run.record_checked(&checked, recorded)?;
     let count = |of: fn(&Filing) -> bool| findings.iter().filter(|f| of(&f.issue)).count();
     let filed = count(|i| matches!(i, Filing::Filed { .. }));
     let failed = count(|i| matches!(i, Filing::Failed { .. }));
@@ -245,42 +212,24 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
         let notice = crate::posti::Notice::surveyed(&name, filed, failed, &work_label);
         crate::posti::send(home, repo, &notice);
     }
+    let command = matches!(run.axis.measure, Measure::Command(_));
     Ok(Survey {
+        measured: tally.measure.filter(|_| command),
         base: run.base,
         repo: name,
         findings,
-        measured,
+        tally,
+        too_big: checked.too_big,
     })
 }
 
-/// The agent's findings, at most [`MAX_FINDINGS`], those without a title, a why or a spec left
-/// out: a finding that can't say why it is worth doing isn't.
-fn findings(surveyed: Surveyed) -> Vec<SurveyFinding> {
-    surveyed
-        .findings
-        .into_iter()
-        .filter(|f| {
-            [&f.title, &f.why, &f.spec]
-                .iter()
-                .all(|t| !t.trim().is_empty())
-        })
-        .map(|f| SurveyFinding {
-            title: f.title.split_whitespace().collect::<Vec<_>>().join(" "),
-            why: f.why.trim().to_string(),
-            spec: f.spec.trim().to_string(),
-            ..f
-        })
-        .take(MAX_FINDINGS)
-        .collect()
-}
-
-/// The [`findings`] in a result shaped as an agent session's (`structured_output`); None when it
-/// has no list.
+/// The look's findings in a result shaped as an agent session's (`structured_output`); None
+/// when it has no list of problems and findings.
 #[cfg(test)]
 fn findings_of(out: &Value) -> Option<Vec<SurveyFinding>> {
     serde_json::from_value(out.get("structured_output")?.clone())
         .ok()
-        .map(findings)
+        .map(|s: super::huolto::Surveyed| super::huolto::findings(s.findings))
 }
 
 #[cfg(test)]
@@ -295,7 +244,7 @@ mod tests {
         };
         let mut no_why = finding("No why", "body");
         no_why["why"] = json!("  ");
-        let out = json!({"structured_output": {"findings": [
+        let out = json!({"structured_output": {"problems": [], "findings": [
             finding("Split\n run", " ## Goal\n\nG.\n\nTouches: a.rs \n"),
             finding(" ", "body"),
             no_why,
@@ -308,7 +257,9 @@ mod tests {
         assert_eq!(titles, ["Split run", "B", "C"]);
         assert_eq!(found[0].spec, "## Goal\n\nG.\n\nTouches: a.rs");
         assert_eq!(found[0].why, "It breaks.");
-        let none = findings_of(&json!({"structured_output": {"findings": []}})).unwrap();
+        let none =
+            findings_of(&json!({"structured_output": {"problems": [], "findings": []}})).unwrap();
+        assert!(findings_of(&json!({"structured_output": {"findings": []}})).is_none());
         assert!(none.is_empty());
         assert!(findings_of(&json!({"result": "done"})).is_none());
     }
@@ -360,10 +311,18 @@ mod tests {
             base: "abc".into(),
             findings: Vec::new(),
             measured: None,
+            tally: Tally {
+                measure: Some(2.0),
+                new: 1,
+                seen: 1,
+                gone: 0,
+            },
+            too_big: None,
         };
         assert_eq!(
             ran(Ran::Surveyed { survey }),
-            json!({"axis": "desk", "survey": {"repo": "acme/app", "base": "abc", "findings": []}})
+            json!({"axis": "desk", "survey": {"repo": "acme/app", "base": "abc", "findings": [],
+                   "measure": 2.0, "new": 1, "seen": 1, "gone": 0}})
         );
         assert_eq!(
             ran(Ran::Failed { error: "e".into() }),

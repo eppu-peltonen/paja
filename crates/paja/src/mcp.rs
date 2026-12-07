@@ -22,9 +22,10 @@ use crate::home::Home;
 use crate::jono;
 use args::checkout;
 pub use args::{
-    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, InitArgs, ListArgs,
-    LogArgs, ModelSetArgs, NameArgs, NumberArgs, OldWorkersArgs, RecommendArgs, RemoveArgs,
-    RepoArgs, SetArgs, SettingsSetArgs, StructureArgs, UsageArgs, WorkersArgs,
+    AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, HuoltoCloseArgs,
+    HuoltoStatusArgs, InitArgs, ListArgs, LogArgs, ModelSetArgs, NameArgs, NumberArgs,
+    OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs, SetArgs, SettingsSetArgs, StructureArgs,
+    UsageArgs, WorkersArgs,
 };
 
 #[derive(Clone)]

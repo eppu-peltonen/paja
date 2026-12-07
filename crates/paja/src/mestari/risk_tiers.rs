@@ -55,6 +55,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "kaava.rs",
         "mcp.rs",
         "mcp/args.rs",
+        // Huolto's tools, as `mcp.rs` holds the rest; the work is `mestari`'s.
+        "mcp/huolto.rs",
         // Reads the log only: the board Desk and `paja pool board` show.
         "mestari/board.rs",
         "mestari/builder.rs",

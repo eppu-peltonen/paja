@@ -1,21 +1,81 @@
 //! Huolto: Paja's standing check of the whole codebase, one axis at a time. Each axis
 //! (`axes.rs`, read from `.paja/huolto` on the default branch) names what it covers, the
-//! standard it holds those files to and what a run counts. Here: what the agent, the surveyor,
-//! is asked for one axis and the schema its answer is held to. The run itself (the checkout, the
-//! session, the issues, when an axis is due) is `survey.rs`'s, and what Paja measures for it is
-//! `survey/given.rs`'s.
+//! standard it holds those files to and what a run counts. A run looks, compares and records.
+//! Here: what the look's agent, the surveyor, is asked for one axis, the schema its answer is
+//! held to and the answer's type. `run.rs` is one run (its checkout, its measure, what it
+//! records) and `steps.rs` its agent steps as named states; `compare.rs` is the compare step's
+//! prompt and schema; `record.rs` the record of the problems runs found, replayed from the log,
+//! and the rules an answer is held to; `problems.rs` the record at the edge (`paja huolto status`
+//! and `paja huolto close`). Filing the specs and when an axis is due are `survey.rs`'s, and
+//! what Paja measures for the look is `survey/given.rs`'s.
 
 pub(super) mod axes;
+pub(super) mod compare;
+pub(super) mod problems;
+pub(super) mod record;
+pub(super) mod run;
+pub(super) mod steps;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::triage::as_data;
 use crate::design::DESIGN_RULES;
 use crate::structure::{Finding as StructureFinding, Standing};
 use axes::{Axis, DESIGN};
+use record::{Listed, TOO_BIG};
 
+/// The `.paja/models` role the look runs on, and the name of the run's checkout.
+pub(super) const ROLE: &str = "survey";
 /// The most findings a survey returns: three can be read and decided; thirty are ignored.
 pub(super) const MAX_FINDINGS: usize = 3;
+
+/// A change worth making, as the agent found it, with its spec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SurveyFinding {
+    /// The rule of the axis's standard the code breaks.
+    pub rule: String,
+    /// The spec's title.
+    pub title: String,
+    /// Why it is worth doing, in plain words for the person, who reads it first: the problem or
+    /// risk found, with the files that show it, and what fixing it gains them.
+    pub why: String,
+    /// The files the evidence is in.
+    pub paths: Vec<String>,
+    /// What in those files breaks the rule.
+    pub evidence: String,
+    /// Which kinds of change it makes hard.
+    pub cost: String,
+    /// The spec's body in the drafted-spec format, ending with its `Touches:` line.
+    pub spec: String,
+}
+
+/// The look's answer, as [`schema`] shapes it.
+#[derive(Deserialize)]
+pub(super) struct Surveyed {
+    pub(super) problems: Vec<Listed>,
+    pub(super) findings: Vec<SurveyFinding>,
+}
+
+/// The agent's findings, at most [`MAX_FINDINGS`], those without a title, a why or a spec left
+/// out: a finding that can't say why it is worth doing isn't.
+pub(super) fn findings(found: Vec<SurveyFinding>) -> Vec<SurveyFinding> {
+    found
+        .into_iter()
+        .filter(|f| {
+            [&f.title, &f.why, &f.spec]
+                .iter()
+                .all(|t| !t.trim().is_empty())
+        })
+        .map(|f| SurveyFinding {
+            title: f.title.split_whitespace().collect::<Vec<_>>().join(" "),
+            why: f.why.trim().to_string(),
+            spec: f.spec.trim().to_string(),
+            ..f
+        })
+        .take(MAX_FINDINGS)
+        .collect()
+}
 /// How many of the longest source files the agent is shown.
 pub(super) const LONGEST: usize = 20;
 /// How many commits of the default branch churn is counted over.
@@ -138,7 +198,19 @@ pub(super) fn prompt(axis: &Axis, given: &Given) -> String {
          A file that is both long and often changed is where bad structure costs most.\n\n\
          Already filed as open Huolto issues, so never return these again, however worded:\n\
          {open}\n\n\
-         Return at most {MAX_FINDINGS} findings, worst first. Each has:\n\
+         First list, in `problems`, every problem you find in those files: one entry per \
+         problem and place, instances rather than themes, so one problem in seventeen places is \
+         seventeen entries. Each has:\n\
+         - `class`: a short kebab-case name for the kind of problem, the same for each instance.\n\
+         - `locus`: where it is, a repository-relative file and line such as `src/run.rs:412`, \
+         or a function's name.\n\
+         - `summary`: what is wrong there, in one sentence.\n\
+         - `rule`: the rule of the standard it breaks, as the standard names it.\n\
+         An already filed problem is listed too. If the files are too big to cover honestly, \
+         don't list some of them: return one entry whose class is `{TOO_BIG}` and whose summary \
+         says why, and nothing else in `problems`. Paja compares the list with what earlier runs \
+         found, so it must be the whole list.\n\n\
+         Then, in `findings`, return at most {MAX_FINDINGS} findings, worst first. Each has:\n\
          - `rule`: the rule of the standard the code breaks, as the standard names it.\n\
          - `title`: the spec's title, imperative, under 70 characters.\n\
          - `why`: why it is worth doing. The person reads it first, before what to do, and \
@@ -182,6 +254,14 @@ pub(super) fn schema() -> Value {
     json!({
         "type": "object",
         "properties": {
+            "problems": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"class": text, "locus": text, "summary": text, "rule": text},
+                    "required": ["class", "locus", "summary", "rule"]
+                }
+            },
             "findings": {
                 "type": "array",
                 "maxItems": MAX_FINDINGS,
@@ -200,7 +280,7 @@ pub(super) fn schema() -> Value {
                 }
             }
         },
-        "required": ["findings"]
+        "required": ["problems", "findings"]
     })
 }
 
@@ -244,7 +324,9 @@ mod tests {
             "among the last 50 commits:\n- src/run.rs: 31 landings",
             "both long and often changed",
             "never return these again, however worded:\n- Name the stages",
-            "Return at most 3 findings, worst first.",
+            "in `findings`, return at most 3 findings, worst first.",
+            "every problem you find in those files: one entry per problem and place",
+            "return one entry whose class is `too-big`",
             "- `why`: why it is worth doing. The person reads it first, before what to do",
             "first the problem or risk found, with the files that show it and what it can cause",
             "then what fixing it gains the people who use or work on the project",
@@ -332,6 +414,7 @@ mod tests {
     #[test]
     fn the_answer_is_held_to_at_most_three_findings_each_with_a_why() {
         assert_eq!(schema()["properties"]["findings"]["maxItems"], MAX_FINDINGS);
+        assert_eq!(schema()["required"], json!(["problems", "findings"]));
         assert_eq!(
             schema()["properties"]["findings"]["items"]["required"][2],
             "why"

@@ -6,8 +6,8 @@ use serde_json::Value;
 
 use crate::jono::{self, SyncReport, WorkItem};
 use crate::mestari::{
-    format_utc, ready, AxisRun, FiledFinding, Filing, Huolto, IdleWork, Ran, RunReport, Survey,
-    TriageReport, Verdict,
+    format_utc, ready, AxisRun, FiledFinding, Filing, Huolto, HuoltoStatus, IdleWork, Ran,
+    RunReport, Survey, TriageReport, Verdict,
 };
 use crate::settings::Report;
 
@@ -187,21 +187,35 @@ pub fn triage(report: &TriageReport) -> String {
     lines.join("\n")
 }
 
-/// `paja survey` and `paja huolto --axis`: each finding with its issue and spec, worst first.
+/// The first seven characters of a commit.
+fn short(commit: &str) -> &str {
+    &commit[..commit.len().min(7)]
+}
+
+/// `paja survey` and `paja huolto --axis`: what the run recorded, then each finding with its
+/// issue and spec, worst first.
 pub fn survey(survey: &Survey) -> String {
-    let base = &survey.base[..survey.base.len().min(7)];
+    let base = short(&survey.base);
     let measured = survey
         .measured
         .map_or(String::new(), |n| format!(" (measured {n})"));
+    let t = &survey.tally;
+    let recorded = match &survey.too_big {
+        Some(why) => format!("too big to look at, so nothing was recorded: {why}"),
+        None => format!(
+            "problems: {} new, {} seen again, {} gone; `paja huolto status` lists the open ones",
+            t.new, t.seen, t.gone
+        ),
+    };
     if survey.findings.is_empty() {
         return format!(
-            "survey of {} at {base}{measured}: nothing worth doing",
+            "survey of {} at {base}{measured}: nothing worth doing\n{recorded}",
             survey.repo
         );
     }
     let mut text = format!(
         "survey of {} at {base}{measured}: {} finding(s), worst first, each filed as a \
-         `Huolto:` issue with no label\n",
+         `Huolto:` issue with no label\n{recorded}\n",
         survey.repo,
         survey.findings.len()
     );
@@ -241,6 +255,40 @@ pub fn huolto(due: &Huolto) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// `paja huolto status`: each axis's open problems, then its measures, newest last.
+pub fn huolto_status(status: &HuoltoStatus) -> String {
+    if status.axes.is_empty() {
+        return format!(
+            "Huolto has recorded no problem of {} yet; `paja huolto --axis <slug>` runs an axis",
+            status.repo
+        );
+    }
+    let mut lines = vec![format!("Huolto's record of {}", status.repo)];
+    for axis in &status.axes {
+        lines.push(format!("\naxis {}: {} open", axis.axis, axis.open.len()));
+        for p in &axis.open {
+            let l = &p.listed;
+            lines.push(format!(
+                "  {} [{}] {}: {} (rule: {})",
+                p.id, l.class, l.locus, l.summary, l.rule
+            ));
+        }
+        let measures: Vec<String> = axis
+            .measures
+            .iter()
+            .map(|m| match m.tally.measure {
+                Some(n) => format!("{n} at {}", short(&m.base)),
+                None => format!("none at {}", short(&m.base)),
+            })
+            .collect();
+        if !measures.is_empty() {
+            lines.push(format!("  measures, newest last: {}", measures.join(", ")));
+        }
+    }
+    lines.push("\nclose one by hand: paja huolto close <id> --note \"<why>\"".to_string());
+    lines.join("\n")
 }
 
 /// `paja run --check`: each check with its fix, then whether a run can start.
@@ -316,7 +364,53 @@ pub fn idle(work: &IdleWork) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mestari::SurveyFinding;
+    use crate::mestari::{AxisRecord, Listed, Measured, Problem, SurveyFinding, Tally};
+
+    #[test]
+    fn a_status_lists_each_axiss_open_problems_and_its_measures() {
+        let empty = HuoltoStatus {
+            repo: "acme/app".into(),
+            axes: Vec::new(),
+        };
+        assert!(huolto_status(&empty).contains("no problem of acme/app yet"));
+        let measured = |base: &str, measure| Measured {
+            base: base.into(),
+            ts_ms: 1,
+            tally: Tally {
+                measure,
+                new: 0,
+                seen: 0,
+                gone: 0,
+            },
+        };
+        let problem = Problem {
+            id: "design-1".into(),
+            listed: Listed {
+                class: "long-function".into(),
+                locus: "src/run.rs:12".into(),
+                summary: "too long".into(),
+                rule: "6".into(),
+            },
+            found: "0123456789".into(),
+            seen: "0123456789".into(),
+        };
+        let status = HuoltoStatus {
+            repo: "acme/app".into(),
+            axes: vec![AxisRecord {
+                axis: "design".into(),
+                open: vec![problem],
+                measures: vec![measured("0123456789", Some(3.0)), measured("abcdef0", None)],
+            }],
+        };
+        let text = huolto_status(&status);
+        for part in [
+            "axis design: 1 open\n  design-1 [long-function] src/run.rs:12: too long (rule: 6)",
+            "measures, newest last: 3 at 0123456, none at abcdef0",
+            "paja huolto close <id> --note",
+        ] {
+            assert!(text.contains(part), "{part:?} not in {text}");
+        }
+    }
 
     #[test]
     fn a_survey_says_why_under_each_title_before_its_issue() {
@@ -336,8 +430,19 @@ mod tests {
                 issue: Filing::Filed { url: "u".into() },
             }],
             measured: None,
+            tally: Tally {
+                measure: Some(4.0),
+                new: 1,
+                seen: 3,
+                gone: 2,
+            },
+            too_big: None,
         };
         let text = survey(&found);
+        assert!(
+            text.contains("\nproblems: 1 new, 3 seen again, 2 gone; `paja huolto status`"),
+            "{text}"
+        );
         assert!(
             text.contains(
                 "\n1. Split the round loop\n\nA change to one stage breaks another.\n\n   \

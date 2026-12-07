@@ -63,11 +63,12 @@ mod world;
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
+pub use huolto::record::{AxisRecord, Closed, HuoltoStatus, Listed, Measured, Problem, Tally};
 pub use idle::{idle_work, IdleFailed, IdleWork};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use survey::{huolto, huolto_due, survey, AxisRun, FiledFinding, Filing, Huolto, Ran};
-pub use survey::{Survey, SurveyFinding, EV_HUOLTO_RAN, EV_SURVEYED};
+pub use survey::{huolto_close, huolto_status, Survey, SurveyFinding, EV_HUOLTO_RAN, EV_SURVEYED};
 pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 
@@ -651,13 +652,13 @@ impl Models {
             })
     }
 
-    /// The model line a role runs on: its own, or for `arbiter` with no line of its own, the
-    /// `review` line.
+    /// The model line a role runs on: its own, or with no line of its own, for `arbiter` the
+    /// `review` line and for `huolto-compare` the `survey` line.
     pub fn chosen(&self, role: &str) -> Option<&RoleModel> {
-        self.roles.get(role).or_else(|| {
-            (role == "arbiter")
-                .then(|| self.roles.get("review"))
-                .flatten()
+        self.roles.get(role).or_else(|| match role {
+            "arbiter" => self.roles.get("review"),
+            "huolto-compare" => self.roles.get("survey"),
+            _ => None,
         })
     }
 
