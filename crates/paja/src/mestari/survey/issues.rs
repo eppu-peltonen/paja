@@ -24,8 +24,8 @@ const SHOWN: usize = 50;
 /// The most characters of the finding's title in an issue's title, which GitHub holds to 256
 /// with [`PREFIX`] and the cut's mark.
 const MAX_TITLE: usize = 230;
-/// The most characters of the spec in an issue's body, and of its evidence and its cost each:
-/// with the rule and the frame they stay under GitHub's 65,536.
+/// The most characters of the spec in an issue's body, and of its why, its evidence and its cost
+/// each: with the rule and the frame they stay under GitHub's 65,536.
 const MAX_SPEC: usize = 55_000;
 const MAX_PART: usize = 2_000;
 
@@ -160,14 +160,16 @@ impl Filer<'_> {
         }
     }
 
-    /// The issue's body: the spec, then what the survey found and what the person does next.
+    /// The issue's body: why it is worth doing, which the person decides by, then the spec, then
+    /// what the survey measured and what the person does next.
     fn body(&self, finding: &SurveyFinding) -> String {
         let base = &self.base[..self.base.len().min(7)];
         format!(
-            "{spec}\n\n---\n\n\
+            "## Why\n\n{why}\n\n{spec}\n\n---\n\n\
              **Rule:**\n\n{rule}\n\n**Evidence:**\n\n{evidence}\n\n**Cost:**\n\n{cost}\n\n\
              Filed by `paja huolto`, which read the default branch at {base}. It has no label, so \
              Paja doesn't build it: add the `{label}` label to have it built, or close it.",
+            why = closed(&self.public(&finding.why, MAX_PART)),
             spec = closed(&self.public(&finding.spec, MAX_SPEC)),
             rule = closed(&self.public(&finding.rule, MAX_TITLE)),
             evidence = closed(&self.public(&finding.evidence, MAX_PART)),
@@ -255,6 +257,7 @@ mod tests {
         SurveyFinding {
             rule: "6. Units stay small.".into(),
             title: title.into(),
+            why: "A change to a round breaks another.\n\nSplit, each is safe alone.".into(),
             paths: vec!["src/run.rs".into()],
             evidence: "one function of 1,017 lines".into(),
             cost: "every change to a round".into(),
@@ -285,9 +288,14 @@ mod tests {
         let issue = &state.issues[&1];
         assert_eq!(issue.title, "Huolto: Split the round loop");
         assert!(issue.labels.is_empty(), "{:?}", issue.labels);
-        assert!(issue
-            .body
-            .starts_with("## Goal\n\nSplit it.\n\nTouches: src/run.rs\n\n---"));
+        assert!(
+            issue.body.starts_with(
+                "## Why\n\nA change to a round breaks another.\n\nSplit, each is safe alone.\n\n\
+                 ## Goal\n\nSplit it.\n\nTouches: src/run.rs\n\n---"
+            ),
+            "the why comes first: {}",
+            issue.body
+        );
         for part in [
             "**Rule:**\n\n6. Units stay small.",
             "**Evidence:**\n\none function of 1,017 lines",
@@ -435,6 +443,7 @@ mod tests {
         ));
         found.evidence = format!("see /nowhere/home/events.jsonl {}", "@".repeat(5_000));
         found.cost = "@".repeat(5_000);
+        found.why = format!("see /nowhere/app/src/run.rs {}", "@".repeat(5_000));
         found.rule = "@".repeat(5_000);
         found.spec = format!(
             "## Goal\n\n<!-- hide\n\n```rust\nfn a() {{}}\n```\n\n```text\n{}",
@@ -453,6 +462,9 @@ mod tests {
         assert!(issue.title.ends_with(" (cut short)"), "{}", issue.title);
         assert!(issue.title.chars().count() <= 256);
         assert!(issue.body.contains("see <factory home>/events.jsonl"));
+        assert!(issue
+            .body
+            .starts_with("## Why\n\nsee <repository>/src/run.rs @"));
         assert!(
             !issue.body.contains("<!--"),
             "a comment can't hide the rest"

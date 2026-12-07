@@ -136,18 +136,28 @@ pub(super) fn prompt(axis: &Axis, given: &Given) -> String {
          Return at most {MAX_FINDINGS} findings, worst first. Each has:\n\
          - `rule`: the rule of the standard the code breaks, as the standard names it.\n\
          - `title`: the spec's title, imperative, under 70 characters.\n\
+         - `why`: why it is worth doing. The person reads it first, before what to do, and \
+         decides from it whether to have it built. Write it in plain words for someone who knows \
+         what the project is for but not its code: first the problem or risk found, with the \
+         files that show it and what it can cause for people (a bug a change is likely to bring \
+         in, a failure, a kind of change that is slow or risky to make), then what fixing it \
+         gains the people who use or work on the project. Concrete counts and sizes help, such \
+         as how many recent landings changed the file; don't name or number the standard's \
+         rules, use no jargon such as churn or coupling, and don't restate the spec. Two short \
+         paragraphs.\n\
          - `paths`: the repository-relative files the evidence is in.\n\
          - `evidence`: what in those files breaks the rule: the functions, types or lines, and \
          their sizes.\n\
-         - `cost`: which kinds of change it makes hard, grounded in the churn where it can be.\n\
-         - `spec`: the spec's Markdown body, in the format of a drafted spec: `## Goal`, `## \
-         What to do`, `## Design` (which module owns the change, what its interface gains or \
-         loses, what stays hidden), `## Out of scope`, `## Done when` (a checklist a test or a \
-         reviewer can check), `## Assumptions` only when it can be read more than one way, and \
-         last a line `Touches: <paths>` naming every repository-relative file the change will \
-         create or edit, tests and docs included, comma-separated. The spec is a first piece \
-         small enough for one pull request, with behaviour unchanged; name the rest in one line \
-         under Out of scope.\n\n\
+         - `cost`: the technical side of the why: which kinds of change it makes hard, grounded \
+         in the churn where it can be.\n\
+         - `spec`: the spec's Markdown body, in the format of a drafted spec: `## Goal` (the \
+         outcome, not the steps; the why is already above it), `## What to do`, `## Design` \
+         (which module owns the change, what its interface gains or loses, what stays hidden), \
+         `## Out of scope`, `## Done when` (a checklist a test or a reviewer can check), `## \
+         Assumptions` only when it can be read more than one way, and last a line `Touches: \
+         <paths>` naming every repository-relative file the change will create or edit, tests and \
+         docs included, comma-separated. The spec is a first piece small enough for one pull \
+         request, with behaviour unchanged; name the rest in one line under Out of scope.\n\n\
          Nothing worth doing is a good answer: return an empty list rather than a weak finding. \
          A change nobody's next change needs is not worth a spec, so prefer code that is both \
          broken and often changed, and leave alone code that breaks a rule but is stable. Too \
@@ -175,12 +185,13 @@ pub(super) fn schema() -> Value {
                     "properties": {
                         "rule": text,
                         "title": text,
+                        "why": text,
                         "paths": {"type": "array", "items": text},
                         "evidence": text,
                         "cost": text,
                         "spec": text
                     },
-                    "required": ["rule", "title", "paths", "evidence", "cost", "spec"]
+                    "required": ["rule", "title", "why", "paths", "evidence", "cost", "spec"]
                 }
             }
         },
@@ -231,6 +242,11 @@ mod tests {
             "both long and often changed",
             "never return these again, however worded:\n- Name the stages",
             "Return at most 3 findings, worst first.",
+            "- `why`: why it is worth doing. The person reads it first, before what to do",
+            "first the problem or risk found, with the files that show it and what it can cause",
+            "then what fixing it gains the people who use or work on the project",
+            "don't name or number the standard's rules",
+            "`## Goal` (the outcome, not the steps; the why is already above it)",
             "Nothing worth doing is a good answer: return an empty list",
             "A change nobody's next change needs is not worth a spec",
             "a line `Touches: <paths>`",
@@ -287,7 +303,11 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_is_held_to_at_most_three_findings() {
+    fn the_answer_is_held_to_at_most_three_findings_each_with_a_why() {
         assert_eq!(schema()["properties"]["findings"]["maxItems"], MAX_FINDINGS);
+        assert_eq!(
+            schema()["properties"]["findings"]["items"]["required"][2],
+            "why"
+        );
     }
 }

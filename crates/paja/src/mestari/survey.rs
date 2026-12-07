@@ -53,6 +53,9 @@ pub struct SurveyFinding {
     pub rule: String,
     /// The spec's title.
     pub title: String,
+    /// Why it is worth doing, in plain words for the person, who reads it first: the problem or
+    /// risk found, with the files that show it, and what fixing it gains them.
+    pub why: String,
     /// The files the evidence is in.
     pub paths: Vec<String>,
     /// What in those files breaks the rule.
@@ -334,14 +337,20 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
     })
 }
 
-/// The agent's findings, at most [`MAX_FINDINGS`], those without a title or a spec left out.
+/// The agent's findings, at most [`MAX_FINDINGS`], those without a title, a why or a spec left
+/// out: a finding that can't say why it is worth doing isn't.
 fn findings(surveyed: Surveyed) -> Vec<SurveyFinding> {
     surveyed
         .findings
         .into_iter()
-        .filter(|f| !f.title.trim().is_empty() && !f.spec.trim().is_empty())
+        .filter(|f| {
+            [&f.title, &f.why, &f.spec]
+                .iter()
+                .all(|t| !t.trim().is_empty())
+        })
         .map(|f| SurveyFinding {
             title: f.title.split_whitespace().collect::<Vec<_>>().join(" "),
+            why: f.why.trim().to_string(),
             spec: f.spec.trim().to_string(),
             ..f
         })
@@ -363,14 +372,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_answer_is_capped_at_three_and_needs_a_title_and_a_spec() {
+    fn the_answer_is_capped_at_three_and_needs_a_title_a_why_and_a_spec() {
         let finding = |title: &str, spec: &str| {
-            json!({"rule": "6", "title": title, "paths": ["a.rs"], "evidence": "e",
-                   "cost": "c", "spec": spec})
+            json!({"rule": "6", "title": title, "why": " It breaks.\n", "paths": ["a.rs"],
+                   "evidence": "e", "cost": "c", "spec": spec})
         };
+        let mut no_why = finding("No why", "body");
+        no_why["why"] = json!("  ");
         let out = json!({"structured_output": {"findings": [
             finding("Split\n run", " ## Goal\n\nG.\n\nTouches: a.rs \n"),
             finding(" ", "body"),
+            no_why,
             finding("B", "b"),
             finding("C", "c"),
             finding("D", "d"),
@@ -379,6 +391,7 @@ mod tests {
         let titles: Vec<&str> = found.iter().map(|f| f.title.as_str()).collect();
         assert_eq!(titles, ["Split run", "B", "C"]);
         assert_eq!(found[0].spec, "## Goal\n\nG.\n\nTouches: a.rs");
+        assert_eq!(found[0].why, "It breaks.");
         let none = findings_of(&json!({"structured_output": {"findings": []}})).unwrap();
         assert!(none.is_empty());
         assert!(findings_of(&json!({"result": "done"})).is_none());

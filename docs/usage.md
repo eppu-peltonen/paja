@@ -31,16 +31,18 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
   otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round.
 - **Workers.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.
 
-Paja's own `.paja/models` is the default to compare with. The roles that decide something run on strong models:
-build (which decides how a change is made), the first review, the second high-risk review and the arbiter, which stands
-in for the person, on opus. Fix and the normal-risk re-review, which act on the reviewers' named findings, run on
-sonnet, and so do plan and triage. Spec, which drafts the issue the builder and reviewers work from, runs on
-opus. Init, which runs once per repository and whose findings Paja checks against the default branch's files, runs on
-haiku. Builds and claims hold at 90% of the session window and 95% of a weekly
-one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models` on your default
-branch. It moves build to sonnet, fix, the re-reviews and the cheap roles to haiku, reviews on sonnet, lowers the turn
-caps and starts no build once 80% of the session window or 90% of a weekly window is used. Expect cheaper items that
-sometimes need more rounds; if it does, raise the caps.
+The `.paja/models` that `paja init` writes, and Paja's own, are the default to compare with. Every role that shapes a
+change or stands in for the person runs on opus: build (which decides how a change is made) and fix (which carries the
+change on through later rounds), the first review, the second high-risk review, the arbiter, which stands in for the
+person, plan (whose guess of the files an item touches keeps workers apart), spec (which drafts the issue the builder
+and reviewers work from) and survey (which judges the whole codebase). The normal-risk re-review, which checks a fix
+against the earlier findings, runs on sonnet, and so does triage, which only sorts follow-ups. Init, which runs once per
+repository and whose findings Paja checks against the default branch's files, runs on haiku in Paja's own file and on
+the account's default model where `paja init` wrote the file. Builds and claims hold at 90% of the session window and
+95% of a weekly one. For a smaller plan, copy [`usage-models.example`](./usage-models.example) to `.paja/models` on your
+default branch. It moves build to sonnet, fix, the re-reviews, triage and plan to haiku, review and spec on sonnet,
+lowers the turn caps and starts no build once 80% of the session window or 90% of a weekly window is used. Expect
+cheaper items that sometimes need more rounds; if it does, raise the caps.
 
 ## At a usage limit
 

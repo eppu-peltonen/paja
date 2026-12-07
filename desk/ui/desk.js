@@ -635,6 +635,9 @@ function renderBar() {
   // notification above the page, so a pool that starts nothing doesn't look stuck.
   const paused = status?.state === "running" && status?.paused ? status.paused : null;
   byId("state-status").replaceChildren(statusEl(V.barState(status?.state, paused, stopping)));
+  // How long the running pool has run, ticking with the other clocks.
+  const since = V.upSince(status);
+  byId("state-up").replaceChildren(...(since != null ? ["for ", clock(since), " ·"] : []));
   byId("state-workers").textContent = V.workersUp(data.board);
 
   // Stop is there for any run Desk started, a single item's included.

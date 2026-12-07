@@ -2556,8 +2556,9 @@ fn note_discarded<T>(
 }
 
 /// The `.paja/models` role a review runs as. The first reviewer of a round reads the most and
-/// keeps `review`. A normal-risk review of only the fix, and the second high-risk reviewer (a
-/// second opinion on what the first also reads in full), can run on a cheaper model.
+/// keeps `review`. A normal-risk review of only the fix runs as `re-review`, on a cheaper model by
+/// default; the second high-risk reviewer (a second opinion on what the first also reads in full)
+/// runs as `review-2`.
 fn review_role(risky: bool, reviewer: usize, fix_only: bool) -> &'static str {
     match (risky, reviewer) {
         (true, 0) => "review",

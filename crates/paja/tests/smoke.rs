@@ -10332,6 +10332,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         serde_json::json!({
             "rule": "6. Units stay small enough to hold in the head.",
             "title": title,
+            "why": "A change to one stage of a round keeps breaking another.",
             "paths": ["feature.txt"],
             "evidence": "one function of 1,017 lines",
             "cost": "every change to a round",
@@ -10373,7 +10374,7 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         findings[0]["spec"],
         "## Goal\n\nSplit the round loop.\n\nTouches: feature.txt"
     );
-    for key in ["rule", "paths", "evidence", "cost"] {
+    for key in ["rule", "why", "paths", "evidence", "cost"] {
         assert!(!findings[0][key].is_null(), "{key} missing from {found}");
     }
     let issue = |i: usize| {
@@ -10425,6 +10426,12 @@ fn a_survey_files_each_finding_once_as_an_unlabelled_survey_issue_and_tells_the_
         "{gh}"
     );
     assert!(created.iter().all(|l| !l.contains("--label")), "{gh}");
+    assert!(
+        gh.contains(
+            "## Why\n\nA change to one stage of a round keeps breaking another.\n\n## Goal"
+        ),
+        "the why leads the issue: {gh}"
+    );
     assert!(
         gh.contains("**Evidence:**\n\none function of 1,017 lines"),
         "{gh}"
@@ -12571,7 +12578,8 @@ fn an_idle_run_every_surveys_once_a_week_and_tells_the_person_once() {
     std::fs::write(
         f.tmp.path().join("survey.json"),
         json!({"is_error": false, "total_cost_usd": 0.06, "structured_output": {"findings": [{
-            "rule": "6", "title": "Split the round loop", "paths": ["feature.txt"],
+            "rule": "6", "title": "Split the round loop", "why": "Changes break each other.",
+            "paths": ["feature.txt"],
             "evidence": "one long function", "cost": "every change to a round",
             "spec": "## Goal\n\nSplit it.\n\nTouches: feature.txt\n"}]}})
         .to_string(),
@@ -16714,7 +16722,7 @@ fn init_sets_a_node_repository_up_in_a_pull_request_and_is_refused_twice() {
     let protected = show(&repo, "paja/init", ".paja/protected");
     assert!(protected.contains("\neslint.config.js\n"), "{protected}");
     assert!(show(&repo, "paja/init", ".paja/high-risk").contains("\neslint.config.js\n"));
-    assert!(show(&repo, "paja/init", ".paja/models").contains("build sonnet"));
+    assert!(show(&repo, "paja/init", ".paja/models").contains("build opus\nfix opus\n"));
     // Titled after the checkout, never the temporary worktree; Paja's rules aren't in it.
     let claude = show(&repo, "paja/init", "CLAUDE.md");
     let name = repo.file_name().unwrap().to_string_lossy();

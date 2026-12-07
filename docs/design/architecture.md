@@ -281,11 +281,12 @@ branch, and the twenty longest source files) and churn (the files changed by the
 with their counts; a file both long and often changed is where bad structure costs most), both within the axis's
 paths, and the titles of the first fifty open `Huolto:` and then `Survey:` issues opened by an account that can write to
 the repository (`Forge::open_issues_titled`, the prefix matched in any letter case), which it is told never to return
-again. It returns at most three findings, worst first, each with the rule broken, the evidence, what it costs and a
-spec in the drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an
-empty list, "nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding as an issue titled
-`Huolto: <title>` with no label (`Forge::open_issue` with None), its body the spec, then the rule, evidence and cost and
-how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences kept)
+again. It returns at most three findings, worst first, each with why it is worth doing (in plain words for the person:
+the problem or risk found and what fixing it gains), the rule broken, the evidence, what it costs and a spec in the
+drafted-spec format (a first piece for one pull request, behaviour unchanged, ending with `Touches:`); an empty list,
+"nothing worth doing", is a good answer. `mestari/survey/issues.rs` files each finding as an issue titled `Huolto:
+<title>` with no label (`Forge::open_issue` with None), its body the why under `## Why`, then the spec, then the rule,
+evidence and cost and how to approve it, made public by `comment::public_text` (redacted, mentions and `<!--` made inert, code fences kept)
 and cut to fit GitHub's limits; Jono takes it only once the person adds the work label, which is their approval. A
 finding a writer's open `Huolto:` or `Survey:` issue has by title (prefix, letter case and spacing aside), or one filed
 earlier in the same run, isn't filed again; a closed one doesn't count. Each run is recorded as `huolto.ran` (`{repo,

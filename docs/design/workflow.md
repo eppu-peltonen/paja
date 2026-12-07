@@ -81,12 +81,13 @@ the file one axis applies, `design`: the design-rules section of `CLAUDE.md` ove
 making. Paja gives it the standard (Paja's own design rules, the floor every reviewer holds code to, when the default
 branch has no such file or section), the structure report (every finding `.paja/structure` already has there, and the
 twenty longest source files) and churn (the files the last fifty landings changed most), both within the axis's paths,
-and the titles of the open Huolto issues to leave alone, and it returns at most three findings, worst first: the rule
-broken, the evidence, what it costs, and a spec in the drafted-spec format, a first piece small enough for one pull
-request. "Nothing worth doing" is a good answer, and a change nobody's next change needs is not worth a spec. `paja
-survey` (and the MCP tool `survey`) is `paja huolto --axis design`, with the same JSON. Each finding is filed as a
-GitHub issue titled `Huolto: <title>`, the spec with the rule, evidence and cost under it, and no label, so it reads as
-a Huolto finding among the issues but Jono doesn't take it: the person adds the work label to the ones they want built,
+and the titles of the open Huolto issues to leave alone, and it returns at most three findings, worst first: why it is
+worth doing (in plain words for the person: the problem or risk found, with the files that show it and what it can
+cause, then what fixing it gains), the rule broken, the evidence, what it costs, and a spec in the drafted-spec format,
+a first piece small enough for one pull request. "Nothing worth doing" is a good answer, and a change nobody's next
+change needs is not worth a spec. `paja survey` (and the MCP tool `survey`) is `paja huolto --axis design`, with the
+same JSON. Each finding is filed as a GitHub issue titled `Huolto: <title>`, the why first, then the spec with the
+rule, evidence and cost under it, and no label, so it reads as a Huolto finding among the issues but Jono doesn't take it: the person adds the work label to the ones they want built,
 which approves them like any filed spec, and closes the rest. A finding an open `Huolto:` issue already has (the same
 title, letter case and spacing aside), or an open `Survey:` issue as earlier surveys titled them, is not filed again;
 only issues opened by an account that can write to the repository count, and the agent is shown the first fifty of
