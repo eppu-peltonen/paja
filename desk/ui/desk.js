@@ -1892,16 +1892,19 @@ function checkText(report) {
     .join("\n");
 }
 
-// A project New project made that isn't on GitHub yet: Connect to GitHub puts its folder in Add a
-// repository's field and moves to the GitHub repository's, so Add connects it and adds it.
+// A project New project made that isn't one of the repositories yet. Not on GitHub: Connect to
+// GitHub puts its folder in Add a repository's field and moves to the GitHub repository's, so Add
+// connects it and adds it. Connected but not added: its button puts the folder there and moves to
+// Add.
 function unconnectedRow(made) {
   const shown = V.unconnectedProject(made);
-  const connect = el("button", { type: "button", className: "ghost" }, "Connect to GitHub");
+  const connect = el("button", { type: "button", className: "ghost", "data-focus": `project ${made.dir}` }, shown.action);
   connect.addEventListener("click", () => {
     const path = byId("repo-path");
     path.value = made.dir;
     setFieldError(path, "");
-    byId("repo-remote").focus();
+    if (made.connected) byId("repo-remote").value = "";
+    byId(made.connected ? "repo-add" : "repo-remote").focus();
   });
   return el("li", {}, [
     el("div", { className: "repo-head" }, [

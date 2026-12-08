@@ -525,12 +525,21 @@ function newWorkErrors(form, step) {
   return errors;
 }
 
-// How Repositories shows a project New project made that isn't on GitHub yet (`projects_unconnected`'s
-// `{name, dir}`): its tag, and the line under its folder that says how to connect it.
+// How Repositories shows a project New project made that isn't one of its repositories yet
+// (`projects_unconnected`'s `{name, dir, connected}`): its tag, its button, and the line under its
+// folder that says what to do. One connected to GitHub that wasn't added only needs Add.
 function unconnectedProject(made) {
+  if (made.connected) {
+    return {
+      tag: "Not added",
+      action: "Add to Repositories",
+      line: `Connected to ${made.connected}, with the plan's first issues filed, but not added here. Add to Repositories, then Add.`,
+    };
+  }
   return {
     tag: "Not on GitHub",
-    line: `Made by New project, not on GitHub yet. Create an empty repository for ${made.name} there (no README, licence or .gitignore), then Connect to GitHub, give it as owner/name and Add: that files the plan's first issues.`,
+    action: "Connect to GitHub",
+    line: `Create an empty repository for ${made.name} on GitHub (no README, licence or .gitignore), then Connect to GitHub: Add files the plan's first issues.`,
   };
 }
 

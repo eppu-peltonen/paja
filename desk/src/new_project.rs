@@ -185,7 +185,7 @@ pub fn open_in(home: &Home) -> Value {
 }
 
 /// The projects New project made that aren't connected to GitHub yet, as `paja --json project
-/// unconnected` prints them: `[{name, dir}]`; Repositories lists them, each with Connect to
+/// unconnected` prints them: `[{name, dir, connected}]`; Repositories lists them, each with Connect to
 /// GitHub.
 pub fn unconnected_in(home: &Home) -> Value {
     paja::mestari::interview::unconnected(home)

@@ -280,6 +280,24 @@ impl Tree {
         Self::latest(events, |s| dir(&s.dir))
     }
 
+    /// Every interview started in `events`, in the order they were started, each replayed, in one
+    /// pass over the log.
+    pub fn all(events: &[Event]) -> Vec<Self> {
+        let mut trees: Vec<Tree> = Vec::new();
+        let mut at: BTreeMap<u64, usize> = BTreeMap::new();
+        for event in events {
+            if event.kind == EV_STARTED {
+                if let Ok(started) = serde_json::from_value::<Started>(event.data.clone()) {
+                    at.insert(event.seq, trees.len());
+                    trees.push(Tree::new(event.seq, started));
+                }
+            } else if let Some(&i) = event.data["interview"].as_u64().and_then(|id| at.get(&id)) {
+                trees[i].apply(event);
+            }
+        }
+        trees
+    }
+
     /// The latest interview started in `events`, whatever its name, replayed.
     pub fn newest(events: &[Event]) -> Option<Self> {
         Self::latest(events, |_| true)

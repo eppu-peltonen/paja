@@ -778,8 +778,8 @@ three more):
    does for the plan's stacks, with `docs/plan.md`, the spec unchanged as `docs/spec.md` and a "What this is" paragraph
    opening `CLAUDE.md`. The first issues stay in the log until `paja init --connect`, which files them redacted, with
    the work label, to the connected repository only (`init/first_issues.rs`), recording each as `interview.filed` so a
-   second connect files only what is missing, then `interview.connected`. A made project with no `interview.connected`
-   and no checkout recorded in its folder is unconnected (`interview/filing.rs`'s `unconnected`, `paja project
+   second connect files only what is missing, then `interview.connected`. A made project with no checkout recorded in
+   its folder (connected or not) is unconnected (`interview/filing.rs`'s `unconnected`, `paja project
    unconnected`), and Desk's Repositories lists it until it is connected. Nothing reaches GitHub before Connect, and Paja never creates the
    repository. `paja init --new <name> --stack <stack>` still skips planning.
 

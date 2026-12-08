@@ -40,8 +40,10 @@ pub enum ProjectCommand {
         #[arg(long)]
         note: Option<String>,
     },
-    /// The projects made here that aren't connected to GitHub and added yet, newest first, each
-    /// with its folder; connect one with `paja init --connect <owner/name> --repo <folder>`.
+    /// The projects made here that aren't added to Paja's repositories yet, newest first, each
+    /// with its folder and the GitHub repository it was connected to (null before): connect one
+    /// with `paja init --connect <owner/name> --repo <folder>`, add a connected one with `paja
+    /// work sync --repo <folder>`.
     Unconnected,
 }
 
@@ -61,15 +63,20 @@ impl Project {
             Project::Interview(interview) => interview.text(),
             Project::Made(made) => made.text(),
             Project::Unconnected(projects) if projects.is_empty() => {
-                "every project made is connected to GitHub".to_string()
+                "every project made is connected to GitHub and added".to_string()
             }
             Project::Unconnected(projects) => projects
                 .iter()
-                .map(|p| {
-                    format!(
+                .map(|p| match &p.connected {
+                    Some(repo) => format!(
+                        "{} in {}: connected to {repo}, not added; add it with `paja work sync \
+                         --repo {}`",
+                        p.name, p.dir, p.dir
+                    ),
+                    None => format!(
                         "{} in {}: connect it with `paja init --connect <owner/name> --repo {}`",
                         p.name, p.dir, p.dir
-                    )
+                    ),
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),

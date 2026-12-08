@@ -342,9 +342,10 @@ so running it again after a failure files only what is missing and never one twi
 project is recorded as connected (`interview.connected`). Start in Desk or `paja run` then builds them in order. A
 project with no interview behind it files nothing.
 
-Until then, `paja project unconnected` lists the projects made that aren't connected yet, newest first, each with its
-folder (`[{name, dir}]`; one whose folder is gone is left out, and so is one added to Paja's repositories another way);
-the MCP tool `project_unconnected` returns the same. Paja Desk's Repositories lists them, marked Not on GitHub, each
+Until it is added to Paja's repositories (a sync in its folder, which Desk's Add runs after connecting), `paja project
+unconnected` lists a made project, newest first, with its folder and the repository it was connected to (`[{name, dir,
+connected}]`, `connected` null before; one whose folder is gone is left out); the MCP tool `project_unconnected`
+returns the same. Paja Desk's Repositories lists them, marked Not on GitHub, each
 with Connect to GitHub, which puts its folder in Add a repository so Add connects it.
 
 `--json` prints the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether

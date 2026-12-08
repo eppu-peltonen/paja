@@ -10,9 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use serde::Serialize;
 
 use super::make::public;
-use super::tree::{
-    Connected, Filed, PlannedIssue, Started, Tree, EV_CONNECTED, EV_FILED, EV_STARTED,
-};
+use super::tree::{Connected, Filed, PlannedIssue, Tree, EV_CONNECTED, EV_FILED};
 use crate::home::Home;
 
 /// The plan of a made project, its issues as they are filed.
@@ -65,33 +63,29 @@ pub struct Unconnected {
     pub name: String,
     /// The project's folder.
     pub dir: String,
+    /// The GitHub repository (`owner/name`) it was connected to, every issue of its plan filed,
+    /// when it was but wasn't added to Paja's repositories after; null before it is connected.
+    pub connected: Option<String>,
 }
 
-/// The projects interviews made whose folder still exists, newest first, that are not connected
-/// to GitHub yet: no `paja init --connect` there filed the whole plan ([`connected`]) and no sync
-/// recorded a checkout there (one added to Paja's repositories another way).
+/// The projects interviews made whose folder still exists and that no sync recorded a checkout
+/// in, newest first: made locally and not yet added to Paja's repositories, most of them not
+/// connected to GitHub yet either (`paja init --connect`, Paja Desk's Repositories' Add, which
+/// adds it too). Each interview once, also one whose name a later interview took.
 pub fn unconnected(home: &Home) -> Result<Vec<Unconnected>> {
     let events = home.events().read_all()?;
-    let mut names: Vec<String> = Vec::new();
-    for event in events.iter().rev().filter(|e| e.kind == EV_STARTED) {
-        if let Ok(started) = serde_json::from_value::<Started>(event.data.clone()) {
-            if !names.contains(&started.name) {
-                names.push(started.name);
-            }
-        }
-    }
-    Ok(names
-        .iter()
-        .filter_map(|name| Tree::named(&events, name))
-        .filter(|tree| tree.made && tree.connected.is_none())
-        .map(|tree| tree.started)
-        .filter(|started| {
-            let dir = Path::new(&started.dir);
+    Ok(Tree::all(&events)
+        .into_iter()
+        .rev()
+        .filter(|tree| tree.made)
+        .filter(|tree| {
+            let dir = Path::new(&tree.started.dir);
             dir.is_dir() && !crate::jono::checked_out_in(&events, dir)
         })
-        .map(|started| Unconnected {
-            name: started.name,
-            dir: started.dir,
+        .map(|tree| Unconnected {
+            name: tree.started.name,
+            dir: tree.started.dir,
+            connected: tree.connected,
         })
         .collect())
 }

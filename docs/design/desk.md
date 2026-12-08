@@ -188,10 +188,11 @@ serves, and nowhere else.
      terminal works on, a failing or passing Check). What is only read when wanted is folded (`<details>`), closed
      unless said: Check details, the last Check's line per check, open when it failed; Show log, the end of the run's
      output. A raw log is never shown open in the list. Above the repositories, each project New project made that isn't
-     on GitHub yet (`projects_unconnected`, `paja project unconnected`) is a row of its own: its name with a neutral tag,
-     Not on GitHub, and Connect to GitHub (ghost), which puts its folder in Add a repository's field and moves to the
-     GitHub repository's; under them its folder, and `view.js`'s `unconnectedProject` line on how to connect it. Then
-     Add a repository (the checkout folder's
+     one of them yet (`projects_unconnected`, `paja project unconnected`) is a row of its own: its name with a neutral
+     tag and one ghost button (`view.js`'s `unconnectedProject`): Not on GitHub with Connect to GitHub, which puts its
+     folder in Add a repository's field and moves to the GitHub repository's, or, connected but not added, Not added
+     with Add to Repositories, which puts the folder there and moves to Add; under them its folder and a line on what
+     to do. Then Add a repository (the checkout folder's
      field, the optional GitHub repository's field, which connects a local project to the repository the person created
      before it is added, then New project, which opens the New project modal, and Add).
      Huolto is one page that scrolls, the picked repository's record of its codebase (`paja huolto status`), read
@@ -550,7 +551,7 @@ actions (`dialog .actions`, `.page-actions`);
 | Primary | The header's Start, or while Desk's run goes, Stop after this step. A page's or modal's confirming action: Save (Settings), Add (Repositories), Review and File issue (New work, one per step), Start planning, Send answers (Go on after a step that stopped), Make project, then Done (New project, one per step), Send answer and requeue, Run now (Huolto), Close problem (Huolto's close modal). |
 | Danger | Stop now (header and Repositories), a repository's Remove, Stop them now and close, the confirming button of a danger confirmation (Close anyway, closing New project while it makes the project, Remove). |
 | Secondary | Write spec, Back to edit, Use your recommendations for the rest, Send back and Back (New project), Connect (New project's Connect to GitHub, under its field), Leave them running and close, Ask Mestari. |
-| Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, New project (Repositories), Start another project (New project), a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check, a project's Connect to GitHub (Repositories), a Huolto problem's Close. |
+| Ghost | Cancel and Close, a modal's close (`×`), a toast's and an error's `×`, New work, New project (Repositories), Start another project (New project), a notification's Open and Check usage now, the item's tabs, the navigation's entries, the side panel's fold (`»`, `«`), Add a worker and a worker's remove (`−`), Use this answer, a repository's Run one item, Keep running, Stop after this step and Check, a project's Connect to GitHub and Add to Repositories (Repositories), a Huolto problem's Close. |
 
 A repository's Remove is danger and asks once ("Remove acme/app?"), saying that nothing on GitHub or on disk changes
 and that adding its folder again brings it back.

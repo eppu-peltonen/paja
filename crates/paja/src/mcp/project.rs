@@ -82,7 +82,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "The projects interviews made that aren't connected to GitHub and added to Paja's repositories yet (paja project unconnected), newest first, read from the event log: [{name, dir}], only those whose folder still exists. Connect one with init's connect on its dir once the person has created an empty GitHub repository for it; that files its plan's issues and takes it off this list."
+        description = "The projects interviews made that aren't added to Paja's repositories yet (paja project unconnected), newest first, read from the event log: [{name, dir, connected}], only those whose folder still exists; connected is the GitHub repository it was connected to with every plan issue filed, null before. Connect one with init's connect on its dir once the person has created an empty GitHub repository for it, which files its plan's issues; work_sync in its dir then adds it and takes it off this list."
     )]
     async fn project_unconnected(&self) -> Result<String, String> {
         let home = self.home.clone();
