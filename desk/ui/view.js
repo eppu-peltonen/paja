@@ -929,7 +929,7 @@ function windowRows(windows, limits, now) {
     const lim = limits?.[w.kind] ?? null;
     const near = lim != null && w.used_percent >= lim;
     return {
-      label: `${w.kind} (${w.name})`,
+      label: `${w.kind.charAt(0).toUpperCase()}${w.kind.slice(1)} (${w.name})`,
       used: Math.round(w.used_percent),
       limit: lim,
       near,
