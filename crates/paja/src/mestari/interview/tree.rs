@@ -1,8 +1,8 @@
-//! The interview as the event log has it: the four `interview.*` events' payloads, the tree they
+//! The interview as the event log has it: the `interview.*` events' payloads, the tree they
 //! replay into, and the pure rule [`next`] that decides the interview's next step from it. No
 //! process, file or clock: the caller reads the log and runs the step.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,9 @@ pub const EV_ANSWERED: &str = "interview.answered";
 pub const EV_PLANNED: &str = "interview.planned";
 /// The planned project was made: a [`Made`].
 pub const EV_MADE: &str = "interview.made";
+/// One of the plan's issues was filed on the repository the made project was connected to: a
+/// [`Filed`].
+pub const EV_FILED: &str = "interview.filed";
 
 /// The most questions one round asks.
 pub const ROUND_QUESTIONS: usize = 6;
@@ -162,6 +165,16 @@ pub struct Made {
     pub interview: u64,
 }
 
+/// `interview.filed`: the plan's issue at place `issue` (from 1) was filed as issue `number`, at
+/// `url`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Filed {
+    pub interview: u64,
+    pub issue: usize,
+    pub number: u64,
+    pub url: String,
+}
+
 /// One interview, replayed from its events.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
@@ -184,6 +197,8 @@ pub struct Tree {
     pub notes: Vec<String>,
     /// Whether the planned project was made.
     pub made: bool,
+    /// The plan's issues filed so far, by their place in the plan (from 1).
+    pub filed: BTreeMap<usize, Filed>,
     /// What the interview's agents spent.
     pub spent: Vec<StepUsage>,
     /// The sequence number of its latest event, so a step can tell whether another went on.
@@ -227,6 +242,7 @@ impl Tree {
             plan: None,
             notes: Vec::new(),
             made: false,
+            filed: BTreeMap::new(),
             spent: Vec::new(),
             last_seq: id,
         }
@@ -234,6 +250,16 @@ impl Tree {
 
     /// The interview `name` in `events`: the latest one started under that name, replayed.
     pub fn named(events: &[Event], name: &str) -> Option<Self> {
+        Self::latest(events, |s| s.name == name)
+    }
+
+    /// The latest interview in `events` started for a folder `dir` says is the one, replayed.
+    pub fn in_dir(events: &[Event], dir: impl Fn(&str) -> bool) -> Option<Self> {
+        Self::latest(events, |s| dir(&s.dir))
+    }
+
+    /// The latest interview in `events` whose start `wanted`, replayed.
+    fn latest(events: &[Event], wanted: impl Fn(&Started) -> bool) -> Option<Self> {
         let (id, started) = events
             .iter()
             .rev()
@@ -244,7 +270,7 @@ impl Tree {
                     serde_json::from_value::<Started>(e.data.clone()).ok()?,
                 ))
             })
-            .find(|(_, s)| s.name == name)?;
+            .find(|(_, s)| wanted(s))?;
         let mut tree = Tree::new(id, started);
         for event in events.iter().filter(|e| e.seq > id) {
             tree.apply(event);
@@ -302,6 +328,12 @@ impl Tree {
                 }
             }
             EV_MADE => self.made = true,
+            EV_FILED => {
+                let Ok(filed) = serde_json::from_value::<Filed>(data) else {
+                    return;
+                };
+                self.filed.entry(filed.issue).or_insert(filed);
+            }
             _ => return,
         }
         self.last_seq = event.seq;

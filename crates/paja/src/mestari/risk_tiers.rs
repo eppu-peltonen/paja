@@ -36,6 +36,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Pushes a local project's branch to the empty repository the person created for it,
         // and creates its labels; not a landing.
         "init/connect.rs",
+        // Files a made project's plan as its first issues, through the `Forge` trait, on the
+        // repository `connect.rs` just connected; redacted, and recorded so none is filed twice.
+        "init/first_issues.rs",
         // Checks a new project's name and folder, then starts its interview in `mestari`.
         "init/project.rs",
         // Makes a planned project as `scaffold.rs` makes a new one, with its plan's files;
@@ -87,8 +90,10 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/idle.rs",
         // A new project's planning interview: its agent has no tools and no repository, and
         // what it answers is checked and recorded; nothing lands, nothing reaches GitHub.
+        // `filing.rs` only reads and records which of the plan's issues `init` filed.
         "mestari/interview.rs",
         "mestari/interview/answers.rs",
+        "mestari/interview/filing.rs",
         "mestari/interview/make.rs",
         "mestari/interview/prompt.rs",
         "mestari/interview/tests.rs",

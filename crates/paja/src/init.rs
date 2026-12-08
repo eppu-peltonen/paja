@@ -25,6 +25,7 @@ mod claude;
 mod connect;
 mod detect;
 mod files;
+mod first_issues;
 mod generate;
 mod make;
 mod project;
