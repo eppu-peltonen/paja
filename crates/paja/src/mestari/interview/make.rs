@@ -124,8 +124,8 @@ fn plan_of(tree: &Tree) -> Result<&Plan> {
 }
 
 /// The plan of project `name` as `docs/plan.md` holds it: the summary, who uses it, the first
-/// version's user stories, what is out of scope, the stacks, and each decision with who made it
-/// and why.
+/// version's user stories, what is out of scope, the technologies, and each decision with who
+/// made it and why.
 pub fn plan_markdown(name: &str, plan: &Plan) -> String {
     let mut text = format!(
         "# {name}: the plan\n\n{}\n\n## Who uses it\n\n{}\n\n## User stories for the first \
@@ -136,8 +136,8 @@ pub fn plan_markdown(name: &str, plan: &Plan) -> String {
     bullets(&mut text, &plan.stories);
     text.push_str("## Out of scope\n\n");
     bullets(&mut text, &plan.out_of_scope);
-    text.push_str("## Built with\n\n");
-    bullets(&mut text, &plan.stacks);
+    text.push_str("## Technologies\n\n");
+    bullets(&mut text, &plan.technologies);
     text.push_str(
         "## Decisions\n\nEach with who made it (you, the person who asked for the project; your \
          spec; or Mestari, Paja's planner) and why.\n\n",

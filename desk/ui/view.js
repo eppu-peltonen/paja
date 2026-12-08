@@ -672,7 +672,8 @@ const DECIDED_BY = { person: "You", spec: "Your spec", mestari: "Mestari" };
 
 // The plan as Review plan lists it, in sections `{ title, items: [{ text, note }] }`: what it is
 // and who uses it, the first version's stories, what is out of scope, each decision with who
-// made it and why, the stacks, and the first issues in build order with what each waits for.
+// made it and why, the technologies, and the first issues in build order with what each waits
+// for.
 function planSections(plan) {
   if (!plan) return [];
   const lines = (list) => (list || []).map((text) => ({ text, note: "" }));
@@ -687,7 +688,10 @@ function planSections(plan) {
         return { text: `${d.title}: ${d.answer}`, note: d.why ? `${by}: ${d.why}` : by };
       }),
     },
-    { title: "Built with", items: [{ text: (plan.stacks || []).join(", "), note: "" }] },
+    {
+      title: "Technologies",
+      items: [{ text: (plan.technologies || []).join(", "), note: "" }],
+    },
     {
       title: "First issues",
       items: (plan.issues || []).map((issue, i) => ({
@@ -705,7 +709,7 @@ function projectResult(report, connected) {
   if (!report) return [];
   const rows = [
     ["Folder", report.directory],
-    ["Built with", `${report.stack} (${report.skeleton} skeleton)`],
+    ["Skeleton", `${report.stack} (${report.skeleton})`],
     connected
       ? ["Repository", connected.repo, connected.url]
       : ["Repository", "None yet: create an empty one on GitHub, then connect it below."],

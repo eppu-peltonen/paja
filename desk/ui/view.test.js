@@ -629,6 +629,7 @@ test("the plan is reviewed with who made each decision and why, then its first i
       { title: "Language", answer: "Rust", by: "mestari", why: "Preferred and fits." },
     ],
     stacks: ["rust"],
+    technologies: ["Rust", "SQLite"],
     issues: [
       { title: "Skeleton", body: "B", depends_on: [] },
       { title: "Add a book", body: "B", depends_on: [1] },
@@ -636,20 +637,21 @@ test("the plan is reviewed with who made each decision and why, then its first i
   };
   const sections = v.planSections(plan);
   // A section with nothing in it is left out.
-  assert.deepEqual(sections.map((s) => s.title), ["What it is", "First version", "Decisions", "Built with", "First issues"]);
+  assert.deepEqual(sections.map((s) => s.title), ["What it is", "First version", "Decisions", "Technologies", "First issues"]);
   assert.deepEqual(sections[0].items, [{ text: "A reading list.", note: "For Readers" }]);
   assert.deepEqual(sections[2].items.map((i) => i.note), ["Your spec: Your spec says so.", "You", "Mestari: Preferred and fits."]);
   assert.equal(sections[2].items[2].text, "Language: Rust");
+  assert.deepEqual(sections[3].items, [{ text: "Rust, SQLite", note: "" }]);
   assert.deepEqual(sections[4].items, [{ text: "1. Skeleton", note: "" }, { text: "2. Add a book", note: "After 1" }]);
   assert.deepEqual(v.planSections(null), []);
 });
 
-test("a made project lists its folder and stacks, then its repository and the issues it filed", () => {
+test("a made project lists its folder and skeleton, then its repository and the issues it filed", () => {
   const report = { directory: "/src/app", stack: "rust", skeleton: "built-in", next_steps: ["create it on GitHub"] };
   const local = v.projectResult(report);
   assert.deepEqual(local.slice(0, 2), [
     ["Folder", "/src/app"],
-    ["Built with", "rust (built-in skeleton)"],
+    ["Skeleton", "rust (built-in)"],
   ]);
   assert.equal(local[2][0], "Repository");
   assert.match(local[2][1], /create an empty one on GitHub/);

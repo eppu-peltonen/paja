@@ -219,6 +219,7 @@ mod tests {
             out_of_scope: Vec::new(),
             decisions: Vec::new(),
             stacks: vec!["rust".to_string()],
+            technologies: Vec::new(),
             issues: Vec::new(),
         });
         Interview {

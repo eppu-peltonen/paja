@@ -99,13 +99,16 @@ fn plan_task(tree: &Tree) -> String {
         "Give a `summary` (two or three sentences), its `users`, the user `stories` it serves, \
          what is `out_of_scope`, and the `stacks` its code is written in: the languages and \
          frameworks only, at most {MAX_STACKS}, each one plain name such as `go`, `SvelteKit` or \
-         `Ruby on Rails`, with no commas or brackets. Databases, libraries, hosting, adapters \
-         and versions go in `technical`. Give every technical choice (languages, framework, \
-         database, test tools) in `technical`, each with its `answer` and a one-line `why`. A \
-         preference the person gave for a part, in `<prefer>`, in an answer or in the spec, wins unless it fits \
-         the product badly: then leave it out and say why in that choice's `why`. Where they \
-         have no preference, choose yourself. {DEPENDENCIES} \
-         Then split the work into {} to {} `issues`, thin slices each worth building on its \
+         `Ruby on Rails`, with no commas or brackets. Databases, libraries, hosting, adapters and \
+         versions go in `technical`, and in `technologies` too. In `technologies` give a short \
+         name, with its version where it matters, for every technology the plan uses, languages, \
+         frameworks, database, libraries, test tools and hosting alike, such as `Go`, `SQLite` or \
+         `htmx 2`: the person reads it as the plan's overview. Give every technical choice \
+         (languages, framework, database, test tools) in `technical`, each with its `answer` and \
+         a one-line `why`. A preference the person gave for a part, in `<prefer>`, in an answer \
+         or in the spec, wins unless it fits the product badly: then leave it out and say why in \
+         that choice's `why`. Where they have no preference, choose yourself. {DEPENDENCIES} Then \
+         split the work into {} to {} `issues`, thin slices each worth building on its \
          own, in the order they are built: the first is the smallest end-to-end piece. Each has \
          a `title`, a `body` (what to build and how to tell it is done) and `depends_on`, the \
          places in your list (from 1) of the earlier issues it needs.\n\n\
@@ -206,6 +209,7 @@ pub fn plan_schema() -> Value {
                 "required": ["title", "answer", "why"]
             }},
             "stacks": {"type": "array", "minItems": 1, "maxItems": MAX_STACKS, "items": text},
+            "technologies": texts,
             "issues": {"type": "array", "minItems": PLAN_ISSUES.start(), "maxItems": PLAN_ISSUES.end(), "items": {
                 "type": "object",
                 "properties": {
@@ -215,7 +219,10 @@ pub fn plan_schema() -> Value {
                 "required": ["title", "body", "depends_on"]
             }}
         },
-        "required": ["summary", "users", "stories", "out_of_scope", "technical", "stacks", "issues"]
+        "required": [
+            "summary", "users", "stories", "out_of_scope", "technical", "stacks", "technologies",
+            "issues"
+        ]
     })
 }
 
@@ -289,6 +296,8 @@ pub struct PlanAnswer {
     out_of_scope: Vec<String>,
     technical: Vec<Technical>,
     stacks: Vec<String>,
+    #[serde(default)]
+    technologies: Vec<String>,
     issues: Vec<PlannedIssue>,
 }
 
@@ -356,6 +365,7 @@ pub fn plan(tree: &Tree, answer: PlanAnswer) -> Result<Plan> {
         out_of_scope: trimmed(answer.out_of_scope),
         decisions,
         stacks: trimmed(answer.stacks),
+        technologies: trimmed(answer.technologies),
         issues: answer.issues,
     })
 }

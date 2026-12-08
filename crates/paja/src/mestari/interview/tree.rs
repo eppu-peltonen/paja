@@ -103,7 +103,12 @@ pub struct Plan {
     pub stories: Vec<String>,
     pub out_of_scope: Vec<String>,
     pub decisions: Vec<Decision>,
+    /// The languages and frameworks the code is written in, which its skeleton is made for.
     pub stacks: Vec<String>,
+    /// A short name for every technology the plan uses, for the person. Replay fills it from
+    /// `stacks` in a plan written before it was asked for, so every reader finds it filled.
+    #[serde(default)]
+    pub technologies: Vec<String>,
     pub issues: Vec<PlannedIssue>,
 }
 
@@ -330,8 +335,11 @@ impl Tree {
                     return;
                 };
                 self.spent.extend(planned.step);
-                if planned.plan.is_some() {
-                    self.plan = planned.plan;
+                if let Some(mut plan) = planned.plan {
+                    if plan.technologies.is_empty() {
+                        plan.technologies = plan.stacks.clone();
+                    }
+                    self.plan = Some(plan);
                     self.notes.extend(planned.note);
                 }
             }

@@ -17,6 +17,14 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **Review plan lists the plan's Technologies.** Every technology Mestari's plan uses (languages, database, libraries,
+  test tools, hosting) is listed under Technologies, also in `docs/plan.md`; the languages the skeleton is made from
+  stay internal, and Create names the skeleton. The plan's JSON gains `technologies`.
+
+- **A generated project's toolchain downloads from hosts the sandbox allows.** The sandbox's network blocks most
+  project websites, such as `go.dev`, so a setup script that asked one for the latest release failed with 403; the
+  init agent now downloads from registries, code hosts and download hosts only, with a pinned version.
+
 - **A generated project gets its toolchain in the sandbox.** Making a new project on a stack with no built-in skeleton
   (Go, say) failed in a sandbox, which held Rust only: its checks ended with `go: not found`. The init agent now also
   writes the script that installs the stack's programs; Paja sets up the sandbox with it before the skeleton is written
