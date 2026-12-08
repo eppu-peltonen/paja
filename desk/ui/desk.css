@@ -820,6 +820,25 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
 .modal-body .notification { margin: 0 0 var(--cds-spacing-05); }
 .modal-body .notification:not(.notification-error) .notification-text { white-space: normal; overflow: visible; padding: var(--cds-spacing-03) 0; }
 
+/* Inline loading: Carbon's, a spinner and what runs ("Sending…") in the place of the button that
+   started it, and the spinner at the start of a working notification. The spinner is a
+   spacing-05 ring in border-subtle-01 whose arc in the interactive colour turns, slower when
+   the person asks for less motion. */
+.inline-loading { display: inline-flex; flex: none; align-items: center; gap: var(--cds-spacing-03); min-height: var(--cds-size-small); padding: 0 var(--cds-spacing-05); color: var(--cds-text-primary); }
+.inline-loading-spinner {
+  flex: none;
+  width: var(--cds-spacing-05);
+  height: var(--cds-spacing-05);
+  box-sizing: border-box;
+  border: 2px solid var(--cds-border-subtle-01);
+  border-top-color: var(--cds-interactive);
+  border-radius: 50%;
+  animation: inline-loading-turn 690ms linear infinite;
+}
+.notification-elapsed { white-space: nowrap; }
+@keyframes inline-loading-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .inline-loading-spinner { animation-duration: 2s; } }
+
 /* Selectable tile: Carbon's radio tile, one choice of a group, each a layer-02 tile with its
    radio; the picked one has an interactive edge. */
 .tile-group { display: flex; flex-direction: column; gap: var(--cds-spacing-03); min-width: 0; margin: 0 0 var(--cds-spacing-05); padding: 0; border: none; }

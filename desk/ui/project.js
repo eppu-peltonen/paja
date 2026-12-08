@@ -34,8 +34,8 @@ async function checkProject() {
 // The footer's buttons a call to the core runs from, by `projectView`'s keys.
 const PROJECT_BUTTONS = { start: "project-go", rest: "project-rest", send: "project-send", sendBack: "project-send-back", make: "project-make" };
 
-// While a call runs, an info notification says what Mestari is doing and, every second, how long
-// it has run; the time is left out of what a screen reader announces.
+// While a call runs, an info notification with a spinner says what Mestari is doing and, every
+// second, how long it has run; the time is left out of what a screen reader announces.
 function drawWorking(working) {
   const box = byId("project-working");
   if (!working) {
@@ -50,6 +50,7 @@ function drawWorking(working) {
   }
   box.dataset.title = working.title;
   box.replaceChildren(el("div", { className: "notification notification-info" }, [
+    el("span", { className: "inline-loading-spinner", "aria-hidden": "true" }),
     el("span", { className: "notification-title" }, working.title),
     el("span", { className: "notification-text" }, [working.text, el("span", { className: "notification-elapsed", "aria-hidden": "true" }, elapsed)]),
   ]));
@@ -72,10 +73,13 @@ function showProject() {
   for (const [key, id] of Object.entries(PROJECT_BUTTONS)) {
     const button = byId(id);
     button.dataset.idle ??= button.textContent;
-    button.hidden = !shown[key];
+    // The pressed button gives its place to the inline loading, which says it works.
+    button.hidden = !shown[key] || shown.busyButton === key;
     button.disabled = project.running;
-    button.textContent = shown.busyButton === key ? shown.busyLabel : key === "send" ? shown.sendLabel : button.dataset.idle;
+    button.textContent = key === "send" ? shown.sendLabel : button.dataset.idle;
   }
+  byId("project-loading").hidden = !shown.busyButton;
+  byId("project-loading-label").textContent = shown.busyLabel;
   for (const part of ["project-start", "project-plan", "project-review"]) {
     for (const control of byId(part).querySelectorAll("input, textarea, select, button")) control.disabled = project.running;
   }
@@ -130,8 +134,8 @@ async function runStep(busy, call) {
   byId("project-lines").replaceChildren();
   const pressed = document.activeElement;
   showProject();
-  // The pressed button is disabled now; the focus waits on Close instead of the page.
-  if (pressed?.disabled) byId("project-cancel").focus();
+  // The pressed button is gone now; the focus waits on Close instead of the page.
+  if (pressed?.disabled || pressed?.hidden) byId("project-cancel").focus();
   const tick = setInterval(() => drawWorking(V.projectView(project).working), 1000);
   let stop = null;
   try {
