@@ -1,8 +1,9 @@
 //! Owns Mestari's planning interview for a new project (`paja project start`, `answer`, `show`
-//! and `make`): before a project is made, Mestari asks the person rounds of product and intent
-//! questions, each with a recommended answer, settles what their spec file already answers, and
-//! ends with a plan, which the person makes or sends back with a note. Technical choices are
-//! Mestari's own, made in the plan.
+//! and `make`): before a project is made, Mestari asks the person rounds of product, intent and
+//! preference questions, each with a recommended answer, settles what their spec file already
+//! answers, and ends with a plan, which the person makes or sends back with a note. A preference
+//! question asks whether the person prefers a technology for one part the product needs; the
+//! person's preference wins in the plan, and every other technical choice is Mestari's own.
 //!
 //! The interview lives only in the event log (`interview.started`, `interview.asked`,
 //! `interview.answered`, `interview.planned`, `interview.made`, `interview.filed`), replayed

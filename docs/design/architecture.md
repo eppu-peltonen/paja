@@ -758,8 +758,10 @@ three more):
    (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
    `interview.filed`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project folder and name,
    each written under the home lock. What happens next (ask a round, settle the rest by Mestari's recommendations,
-   write the plan) is the pure `tree::next`, tested without an agent. A round asks at most six product and intent
-   questions that can be asked now, each with Mestari's recommended answer; what the person's spec answers is settled
+   write the plan) is the pure `tree::next`, tested without an agent. A round asks at most six product, intent and
+   preference questions that can be asked now (a preference question names one part the product needs, such as its
+   storage, backend or frontend, and offers the technologies that fit it, Mestari's choice recommended and `No
+   preference` last; test tools, libraries and versions are Mestari's own), each with Mestari's recommended answer; what the person's spec answers is settled
    from it, with the line used; after round eight, or when the person asks, the rest take the recommendations, marked
    as Mestari's. Each round and the plan is one fresh session on the `interview` role (opus unless `.paja/models` or
    Settings say otherwise) with no tools and no repository (`Access::Prompt`), given the person's words, their spec as

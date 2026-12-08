@@ -285,10 +285,11 @@ paja project make my-app [--note "<what to change>"]
 
 `start` checks the name and the folder as `init --new` does (the folder must be empty or missing), needs `--about`,
 `--spec` or both, and prints the first round. A spec file over 60,000 characters is refused. Each round has at most six
-product and intent questions, `{id, title, body, options, recommended, kind}`, asked only once the questions they rest
-on (`requires`) are settled; `spec_answers` lists what your spec already answers, each with its quote. Technical
-choices are Mestari's own, each with a one-line reason; a preference that fits badly is left out and the reason says
-why. Answer with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, "q3": {"text": "..."}}`
+product, intent and preference questions, `{id, title, body, options, recommended, kind}`, asked only once the
+questions they rest on (`requires`) are settled; `spec_answers` lists what your spec already answers, each with its
+quote. A `preference` question names one part the product needs (its storage, backend or frontend, say) and offers
+the technologies that fit it, Mestari's choice recommended and `No preference` last. Every other technical choice
+is Mestari's own, each with a one-line reason; a preference that fits badly is left out and the reason says why. Answer with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, "q3": {"text": "..."}}`
 (options count from 0), plus `"rest": "recommend"` to take Mestari's recommendations for the rest and `"changed":
 {"s1": "..."}` to change an answer taken from the spec. After round eight the rest take the recommendations. When
 nothing is left open, `answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer,
