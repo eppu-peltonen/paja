@@ -17,6 +17,12 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **A project made without GitHub waits under Repositories.** Closing New project after Make project without connecting
+  no longer loses track of the project: Paja Desk's Repositories lists it, marked Not on GitHub, with Connect to GitHub,
+  which fills in Add a repository so Add connects it and files the plan's first issues. One connected whose add failed
+  is listed as Not added, with Add to Repositories. `paja project unconnected` and
+  the MCP tool `project_unconnected` list the same projects.
+
 - **Review plan lists the plan's Technologies.** Every technology Mestari's plan uses (languages, database, libraries,
   test tools, hosting) is listed under Technologies, also in `docs/plan.md`; the languages the skeleton is made from
   stay internal, and Create names the skeleton. The plan's JSON gains `technologies`.

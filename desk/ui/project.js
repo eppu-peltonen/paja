@@ -374,8 +374,10 @@ byId("project-make").addEventListener("click", async () => {
     project.interview = result.interview;
     project.report = result.project;
     drawProjectReport();
-    if (!open) toast("success", "Project made", `${name} is ready in ${result.project.directory}; connect it to GitHub from Repositories' Add`);
+    if (!open) toast("success", "Project made", `${name} is ready in ${result.project.directory}; it waits under Repositories until you connect it to GitHub`);
   }
+  // A project made shows under Repositories, Not on GitHub, until it is connected.
+  refresh().catch(showError);
   showProject();
   if (open) (project.report ? byId("project-remote") : byId("project-back")).focus();
 });
@@ -476,7 +478,7 @@ byId("project-done").addEventListener("click", () => {
 async function leaveProject() {
   const go = await askDanger({
     title: "Close New project?",
-    text: "The project is still being made, and closing doesn't stop it: it goes on in its folder. Its progress and any error are only shown here; connect it to GitHub later from Repositories' Add.",
+    text: "The project is still being made, and closing doesn't stop it: it goes on in its folder. Its progress and any error are only shown here; once made, it waits under Repositories until you connect it to GitHub.",
     verb: "Close anyway",
   });
   if (go) byId("project").close();
@@ -495,7 +497,7 @@ onOverlayClick(projectDialog, () => {
   else projectDialog.close();
 });
 // Closed once a project was made: it is done with, so the next New project starts empty (one
-// not connected yet is connected from Repositories' Add).
+// not connected yet waits under Repositories, with Connect to GitHub).
 byId("project").addEventListener("close", () => {
   if (!project.running && project.report) resetProject();
 });

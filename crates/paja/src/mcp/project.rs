@@ -1,5 +1,6 @@
 //! A new project's tools: Mestari's planning interview (`project_start`, `project_answer`,
-//! `project_show`) and the project it plans (`project_make`).
+//! `project_show`), the project it plans (`project_make`) and the made projects not yet connected
+//! to GitHub (`project_unconnected`).
 
 use std::path::PathBuf;
 
@@ -76,6 +77,19 @@ impl PajaMcp {
         call(move || {
             let interview = crate::mestari::interview::show(&home, args.name.as_deref())?;
             Ok(serde_json::to_value(interview)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "The projects interviews made that aren't added to Paja's repositories yet (paja project unconnected), newest first, read from the event log: [{name, dir, connected}], only those whose folder still exists; connected is the GitHub repository it was connected to with every plan issue filed, null before. Connect one with init's connect on its dir once the person has created an empty GitHub repository for it, which files its plan's issues; work_sync in its dir then adds it and takes it off this list."
+    )]
+    async fn project_unconnected(&self) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            Ok(serde_json::to_value(
+                crate::mestari::interview::unconnected(&home)?,
+            )?)
         })
         .await
     }

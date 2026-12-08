@@ -23,6 +23,9 @@ pub const EV_MADE: &str = "interview.made";
 /// One of the plan's issues was filed on the repository the made project was connected to: a
 /// [`Filed`].
 pub const EV_FILED: &str = "interview.filed";
+/// The made project was connected to its GitHub repository and every one of the plan's issues
+/// was filed there: a [`Connected`].
+pub const EV_CONNECTED: &str = "interview.connected";
 
 /// The most questions one round asks.
 pub const ROUND_QUESTIONS: usize = 6;
@@ -183,6 +186,14 @@ pub struct Filed {
     pub url: String,
 }
 
+/// `interview.connected`: the project interview `interview` made is connected to `repo`
+/// (`owner/name`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Connected {
+    pub interview: u64,
+    pub repo: String,
+}
+
 /// One interview, replayed from its events.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
@@ -207,6 +218,8 @@ pub struct Tree {
     pub made: bool,
     /// The plan's issues filed so far, by their place in the plan (from 1).
     pub filed: BTreeMap<usize, Filed>,
+    /// The GitHub repository the made project was connected to, once it was.
+    pub connected: Option<String>,
     /// What the interview's agents spent.
     pub spent: Vec<StepUsage>,
     /// The sequence number of its latest event, so a step can tell whether another went on.
@@ -251,6 +264,7 @@ impl Tree {
             notes: Vec::new(),
             made: false,
             filed: BTreeMap::new(),
+            connected: None,
             spent: Vec::new(),
             last_seq: id,
         }
@@ -264,6 +278,24 @@ impl Tree {
     /// The latest interview in `events` started for a folder `dir` says is the one, replayed.
     pub fn in_dir(events: &[Event], dir: impl Fn(&str) -> bool) -> Option<Self> {
         Self::latest(events, |s| dir(&s.dir))
+    }
+
+    /// Every interview started in `events`, in the order they were started, each replayed, in one
+    /// pass over the log.
+    pub fn all(events: &[Event]) -> Vec<Self> {
+        let mut trees: Vec<Tree> = Vec::new();
+        let mut at: BTreeMap<u64, usize> = BTreeMap::new();
+        for event in events {
+            if event.kind == EV_STARTED {
+                if let Ok(started) = serde_json::from_value::<Started>(event.data.clone()) {
+                    at.insert(event.seq, trees.len());
+                    trees.push(Tree::new(event.seq, started));
+                }
+            } else if let Some(&i) = event.data["interview"].as_u64().and_then(|id| at.get(&id)) {
+                trees[i].apply(event);
+            }
+        }
+        trees
     }
 
     /// The latest interview started in `events`, whatever its name, replayed.
@@ -349,6 +381,12 @@ impl Tree {
                     return;
                 };
                 self.filed.entry(filed.issue).or_insert(filed);
+            }
+            EV_CONNECTED => {
+                let Ok(connected) = serde_json::from_value::<Connected>(data) else {
+                    return;
+                };
+                self.connected = Some(connected.repo);
             }
             _ => return,
         }

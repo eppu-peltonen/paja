@@ -461,3 +461,23 @@ fn the_plans_markdown_says_who_made_each_decision_and_why() {
         "{text}"
     );
 }
+
+#[test]
+fn every_interview_is_replayed_once_also_one_whose_name_a_later_one_took() {
+    let mut log = Log::new();
+    log.push(EV_MADE, json!({"interview": 1}));
+    let again = log.0[0].data.clone();
+    log.push(EV_STARTED, again);
+    log.push(
+        super::tree::EV_CONNECTED,
+        json!({"interview": 1, "repo": "acme/app"}),
+    );
+    let all = Tree::all(&log.0);
+    let seen: Vec<(u64, bool, Option<&str>)> = all
+        .iter()
+        .map(|t| (t.id, t.made, t.connected.as_deref()))
+        .collect();
+    assert_eq!(seen, [(1, true, Some("acme/app")), (3, false, None)]);
+    // The name alone finds only the later one.
+    assert_eq!(Tree::named(&log.0, "app").unwrap().id, 3);
+}

@@ -525,6 +525,24 @@ function newWorkErrors(form, step) {
   return errors;
 }
 
+// How Repositories shows a project New project made that isn't one of its repositories yet
+// (`projects_unconnected`'s `{name, dir, connected}`): its tag, its button, and the line under its
+// folder that says what to do. One connected to GitHub that wasn't added only needs Add.
+function unconnectedProject(made) {
+  if (made.connected) {
+    return {
+      tag: "Not added",
+      action: "Add to Repositories",
+      line: `Connected to ${made.connected}, with the plan's first issues filed, but not added here. Add to Repositories, then Add.`,
+    };
+  }
+  return {
+    tag: "Not on GitHub",
+    action: "Connect to GitHub",
+    line: `Create an empty repository for ${made.name} on GitHub (no README, licence or .gitignore), then Connect to GitHub: Add files the plan's first issues.`,
+  };
+}
+
 // The toast a repository added from Repositories leaves: `{ title, text }`, naming the folder and
 // how many items it brought.
 function addedNotice(path, result) {
@@ -1326,7 +1344,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice,
+  projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice, unconnectedProject,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError, overlayClick,

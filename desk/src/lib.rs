@@ -369,6 +369,13 @@ async fn new_project_open() -> Value {
     off_main(new_project::open_in).await
 }
 
+/// The projects New project made that aren't connected to GitHub yet:
+/// [`new_project::unconnected_in`].
+#[tauri::command]
+async fn projects_unconnected() -> Value {
+    off_main(new_project::unconnected_in).await
+}
+
 /// Each progress line a New project call writes, sent to the window as
 /// [`new_project::PROGRESS`].
 fn progress_to(app: tauri::AppHandle) -> impl Fn(&str) + 'static {
@@ -900,6 +907,7 @@ pub fn run() {
             repo_remove,
             new_project_check,
             new_project_open,
+            projects_unconnected,
             new_project_start,
             new_project_answer,
             new_project_make,

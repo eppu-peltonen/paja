@@ -186,8 +186,8 @@ pub use events::{
 use events::{placed, unplaced, Fact, Placed};
 use queue::Queue;
 use repos::record_checkout;
+pub use repos::{checked_out_in, known_checkout, known_checkouts, remove, removed, RemoveReport};
 pub(crate) use repos::{checkout_top, same_dir};
-pub use repos::{known_checkout, known_checkouts, remove, removed, RemoveReport};
 
 /// The id this home's factory claims items under, created once: `{"id"}`.
 pub const EV_FACTORY: &str = "factory.created";

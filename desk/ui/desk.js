@@ -93,7 +93,7 @@ const ONE_REPO_VIEWS = [...POOL_VIEWS, "huolto"];
 const PAGE_TITLES = { board: "Board", factory: "Factory", runs: "Runs", events: "Events", huolto: "Huolto", repos: "Repositories", settings: "Settings" };
 // The pages that show the figure tiles under their title.
 const TILE_VIEWS = ["board", "factory"];
-let data = { repos: [], items: [], status: null, board: null, events: [] };
+let data = { repos: [], unconnected: [], items: [], status: null, board: null, events: [] };
 
 // ---- Busy buttons -----------------------------------------------------------------------------
 
@@ -433,9 +433,9 @@ function failed(result) {
 
 async function refresh() {
   const mine = ++latest;
-  const [items, repos] = await Promise.all([invoke("work_list"), invoke("repos")]);
+  const [items, repos, unconnected] = await Promise.all([invoke("work_list"), invoke("repos"), invoke("projects_unconnected")]);
   if (mine !== latest) return;
-  const bad = failed(items) || failed(repos);
+  const bad = failed(items) || failed(repos) || failed(unconnected);
   if (bad) {
     refreshError = `error: ${bad}`;
     paintNotifications();
@@ -477,7 +477,7 @@ async function refresh() {
     if (!Array.isArray(events)) events = [];
   }
   refreshError = null;
-  data = { repos, items, status, board, events, names };
+  data = { repos, unconnected, items, status, board, events, names };
   paintNotifications();
   render();
 }
@@ -1892,8 +1892,32 @@ function checkText(report) {
     .join("\n");
 }
 
+// A project New project made that isn't one of the repositories yet. Not on GitHub: Connect to
+// GitHub puts its folder in Add a repository's field and moves to the GitHub repository's, so Add
+// connects it and adds it. Connected but not added: its button puts the folder there and moves to
+// Add.
+function unconnectedRow(made) {
+  const shown = V.unconnectedProject(made);
+  const connect = el("button", { type: "button", className: "ghost", "data-focus": `project ${made.dir}` }, shown.action);
+  connect.addEventListener("click", () => {
+    const path = byId("repo-path");
+    path.value = made.dir;
+    setFieldError(path, "");
+    if (made.connected) byId("repo-remote").value = "";
+    byId(made.connected ? "repo-add" : "repo-remote").focus();
+  });
+  return el("li", {}, [
+    el("div", { className: "repo-head" }, [
+      el("div", { className: "repo-name" }, [el("strong", {}, made.name), labelTag(shown.tag)]),
+      el("div", { className: "actions" }, [connect]),
+    ]),
+    el("div", { className: "repo-path mono" }, made.dir),
+    el("div", { className: "repo-line" }, shown.line),
+  ]);
+}
+
 function renderRepoList() {
-  redraw(byId("repo-list"), ...data.repos.map(repoRow));
+  redraw(byId("repo-list"), ...(data.unconnected || []).map(unconnectedRow), ...data.repos.map(repoRow));
 }
 
 // Enter in the path field is Add, the page's primary.

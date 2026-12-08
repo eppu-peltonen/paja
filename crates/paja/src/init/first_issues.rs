@@ -2,7 +2,8 @@
 //! --connect` on the repository it just connected: in build order, each with the work label and
 //! a `Depends on` line naming the real numbers of the issues it needs. Each one is recorded as
 //! filed (`interview.filed`) before the next is filed, so a second connect after a failure files
-//! only what is missing and never one twice.
+//! only what is missing and never one twice. Once every one is filed, the project is recorded as
+//! connected (`interview.connected`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -50,9 +51,11 @@ pub(super) fn file_plan(
         crate::mestari::progress(&format!("init: filing the plan's issues on {repo}"));
     }
     let record = |place, number, url: &str| interview::filed(home, &plan, place, number, url);
-    file(forge, work, &plan.issues, &plan.filed, record).with_context(|| {
+    let issues = file(forge, work, &plan.issues, &plan.filed, record).with_context(|| {
         format!("filing the plan's issues on {repo}; run `paja init --connect {repo}` again to file the rest")
-    })
+    })?;
+    interview::connected(home, &plan, repo)?;
+    Ok(issues)
 }
 
 /// File each of `issues` that `filed` (by place in the plan, from 1: number and URL) lacks, in

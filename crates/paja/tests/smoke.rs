@@ -19538,6 +19538,7 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
              \"repo view --json\") echo '{{\"nameWithOwner\":\"acme/books\"}}' ;;\n\
              \"repo view acme/books\") printf '{{\"nameWithOwner\":\"acme/books\",\"url\":\"{d}/acme/books\",\"sshUrl\":\"{d}/acme/books.git\",\"isEmpty\":%s}}' \"$(cat {d}/empty)\" ;;\n\
              \"config get git_protocol\") echo https ;;\n\
+             \"api repos/\"*\"/issues?\"*) echo '[]' ;;\n\
              \"issue create \"*)\n\
                n=$(( $(cat {d}/count) + 1 ))\n\
                if [ -f {d}/fail ] && [ $n = 3 ]; then echo 'HTTP 502' >&2; exit 1; fi\n\
@@ -19582,10 +19583,24 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     assert!(ok, "{out}");
     let dir = tmp.path().join("books");
     let connect = ["init", "--connect", "acme/books"];
+    // Made, not connected yet: listed with its folder, so Paja Desk can offer to connect it.
+    let unconnected = || {
+        let (ok, out) = paja_with(&home, tmp.path(), &["project", "unconnected"], &env);
+        assert!(ok, "{out}");
+        out
+    };
+    let shown = dir.display().to_string();
+    let made = |connected: Value| {
+        let entry = serde_json::json!({ "name": "books", "dir": shown, "connected": connected });
+        serde_json::json!([entry])
+    };
+    assert_eq!(unconnected(), made(Value::Null));
 
     // The third issue fails: the first two are kept, and the error says how to go on.
     let (ok, out) = paja_with(&home, &dir, &connect, &env);
     assert!(!ok, "{out}");
+    // Not every issue is filed yet, so it is still one to connect.
+    assert_eq!(unconnected(), made(Value::Null));
     let error = out["error"].as_str().unwrap();
     assert!(
         error.contains("paja init --connect acme/books") && error.contains("file the rest"),
@@ -19625,6 +19640,16 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     // The plan's own `Depends on`, which counts by place in the plan, names the real number.
     assert_eq!(read(2, "body"), "Add one.\n\nDepends on #11");
     assert_eq!(read(3, "body"), "List them.\n\nDepends on #11, #12");
+    // Connected with every issue filed, not yet one of Paja's repositories: listed with its
+    // repository, until a sync there adds it. A project whose folder is gone isn't listed.
+    assert_eq!(unconnected(), made(serde_json::json!("acme/books")));
+    let away = tmp.path().join("books-away");
+    std::fs::rename(&dir, &away).unwrap();
+    assert_eq!(unconnected(), serde_json::json!([]));
+    std::fs::rename(&away, &dir).unwrap();
+    let (ok, synced) = paja_with(&home, &dir, &["work", "sync"], &env);
+    assert!(ok, "{synced}");
+    assert_eq!(unconnected(), serde_json::json!([]));
 
     // The MCP door answers the same, and files nothing twice.
     let mut mcp = Mcp::start(&home, &dir, &env);
@@ -19635,6 +19660,9 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     );
     assert!(ok, "{served}");
     assert_eq!(served["issues"], out["issues"], "{served}");
+    let (ok, served) = mcp.call("project_unconnected", serde_json::json!({}));
+    assert!(ok, "{served}");
+    assert_eq!(served, serde_json::json!([]));
     mcp.finish();
     let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
     assert_eq!(count.trim(), "3");

@@ -184,6 +184,15 @@ pub fn open_in(home: &Home) -> Value {
         .unwrap_or_else(crate::error)
 }
 
+/// The projects New project made that aren't connected to GitHub yet, as `paja --json project
+/// unconnected` prints them: `[{name, dir, connected}]`; Repositories lists them, each with Connect to
+/// GitHub.
+pub fn unconnected_in(home: &Home) -> Value {
+    paja::mestari::interview::unconnected(home)
+        .and_then(|projects| Ok(serde_json::to_value(projects)?))
+        .unwrap_or_else(crate::error)
+}
+
 /// Connect the local project at `path` to the GitHub repository the person created for it
 /// (`owner/name` or its URL), as `paja init --connect` does, which files a planned project's
 /// first issues, then add it as Repositories' Add does. Returns `{connected, added, add_error}`:
