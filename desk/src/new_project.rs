@@ -180,7 +180,7 @@ pub fn make_in(
 /// no name prints it: `{interview}`, null before any was started.
 pub fn open_in(home: &Home) -> Value {
     paja::mestari::interview::newest(home)
-        .and_then(|interview| Ok(json!({ "interview": interview })))
+        .map(|interview| json!({ "interview": interview }))
         .unwrap_or_else(crate::error)
 }
 
