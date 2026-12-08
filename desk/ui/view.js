@@ -761,12 +761,17 @@ function upSince(status) {
   return status?.state === "running" && status.started_ms != null ? status.started_ms : null;
 }
 
-// The header's workers, from `pool_board`: `up/all`, the workers a running pool keeps of all it
+// Whether a worker from `pool_board` is on an item.
+function onItem(worker) {
+  return worker.number != null;
+}
+
+// The header's workers, from `pool_board`: `working/all`, the workers on an item of all the pool
 // has; `-` before the board is read.
-function workersUp(board) {
+function workersWorking(board) {
   if (!board) return "-";
   const workers = board.workers || [];
-  return `${workers.filter((r) => r.up).length}/${workers.length}`;
+  return `${workers.filter(onItem).length}/${workers.length}`;
 }
 
 // The items that landed on `now`'s UTC day (the days the spend is counted in), from the done
@@ -921,7 +926,7 @@ function feedFrom(line) {
 // A worker's state: running while it is on an item, waiting while it is up and idle, stopped
 // while no pool keeps it.
 function workerState(worker) {
-  if (worker.number != null) return "running";
+  if (onItem(worker)) return "running";
   return worker.up ? "waiting" : "stopped";
 }
 
@@ -1228,7 +1233,7 @@ const exported = {
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
   projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, settingUpNotice, specIssue,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
-  boardColumns, upSince, workersUp, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
+  boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

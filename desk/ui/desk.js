@@ -641,7 +641,7 @@ function renderBar() {
   // How long the running pool has run, ticking with the other clocks.
   const since = V.upSince(status);
   byId("state-up").replaceChildren(...(since != null ? ["for ", clock(since), " ·"] : []));
-  byId("state-workers").textContent = V.workersUp(data.board);
+  byId("state-workers").textContent = V.workersWorking(data.board);
 
   // Stop is there for any run Desk started, a single item's included.
   const shown = V.barButtons({

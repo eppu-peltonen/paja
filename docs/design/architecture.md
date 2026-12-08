@@ -1645,7 +1645,7 @@ The navigation opens one page at a time beside the side panel: on top the views,
 the page. Each region of a view has its title above a body that scrolls inside itself, with no frame.
 
 - **Header.** The product name, the repository switcher, the pool's status (`running`, `paused` or `stopped`), and the
-  workers up of all it has (`3/4`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
+  workers on an item of all it has (`1/4 working`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
   the workers the pool keeps; or `Stop now` and `Stop after this step` while Desk's own pool runs, only `Stop now` once
   a stop after this step was asked; `Stop now` asks once, naming what it cuts off), in one row that never wraps. Which
   buttons show is `view.js`'s `barButtons`; their kinds and order are in [`desk.md`](./desk.md). Dialogs close on
