@@ -79,9 +79,10 @@ pub fn revise_prompt(tree: &Tree, plan: &Plan) -> String {
 fn plan_task(tree: &Tree) -> String {
     format!(
         "Give a `summary` (two or three sentences), its `users`, the user `stories` it serves, \
-         what is `out_of_scope`, and the `stacks` it is built with, each one plain language or \
-         framework name such as `go`, `SvelteKit` or `Ruby on Rails` (letters, digits, spaces \
-         and `-_.+#/`, no commas or brackets; an adapter or version goes in `technical`). Decide every technical \
+         what is `out_of_scope`, and the `stacks` its code is written in: the languages and \
+         frameworks only, at most four, each one plain name such as `go`, `SvelteKit` or `Ruby on \
+         Rails` (letters, digits, spaces and `-_.+#/`, no commas or brackets). Databases, \
+         libraries, hosting, adapters and versions go in `technical`. Decide every technical \
          choice yourself (languages, framework, database, test tools) in `technical`, each with \
          its `answer` and a one-line `why`. A preference or a spec that names a technology wins \
          unless it fits the product badly: then leave it out and say why in that choice's `why`. \

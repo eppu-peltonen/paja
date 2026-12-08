@@ -765,7 +765,8 @@ three more):
    Settings say otherwise) with no tools and no repository (`Access::Prompt`), given the person's words, their spec as
    fenced inert data (at most 60,000 characters) and the tree, and answering by JSON schema (`interview/prompt.rs`);
    usage limits hold as for every agent. The plan is the problem, who uses it, v1 stories, what is left out, every
-   decision with who made it, the stacks (several, comma-separated, each checked as `--stack` is) and three to eight
+   decision with who made it, the stacks (the languages and frameworks only, each made a usable `--stack` name by `init` before it is checked:
+   a character a name can't hold, such as a comma or a bracket, becomes a space) and three to eight
    first issues. The person makes it or sends it back with a note (`interview/make.rs`); `init/make.rs` then makes
    the project as `--new` does for the plan's stacks, with `docs/plan.md`, the spec unchanged as `docs/spec.md` and a
    "What this is" paragraph opening `CLAUDE.md`. The first issues stay in the log until `paja init --connect`, which
