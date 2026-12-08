@@ -537,20 +537,21 @@ function addedNotice(path, result) {
 
 // ---- New project ------------------------------------------------------------------------------
 
-// The messages under New project's fields, by field (`name`, `folder`, `building`, `stack`), for
-// `step`: `describe` (Recommend a stack) needs a name, a folder and what is being built; `stack`
-// (Create project) needs those and a stack when Another stack is picked. `form` is `{ name,
-// folder, building, other, picked }` as typed (`picked` the chosen tile's index, or `other`);
-// `checked` is `new_project_check`'s reply, whose `errors` are the core's words for a value it
-// refuses. Empty when the step can go on.
-function projectErrors(form, checked, step) {
+// New project is Mestari's planning interview (docs/setup.md, Planning it with Mestari), in four
+// steps: Start, Plan (a round of questions at a time), Review plan, Create. `interview` below is
+// the core's interview as `paja --json project show` prints it.
+
+// The messages under New project's Start fields, by field (`name`, `folder`, `about`, `spec`):
+// Start planning needs a name, a folder, and what is being built or a spec. `form` is `{ name,
+// folder, about, spec }` as typed; `checked` is `new_project_check`'s reply, whose `errors` are
+// the words for a value refused. Empty when the step can go on.
+function projectErrors(form, checked) {
   const errors = { ...(checked?.errors || {}) };
   const blank = (key) => !String(form?.[key] ?? "").trim();
   if (blank("name")) errors.name = "Give the project a name: it names its folder, and the GitHub repository you create for it.";
   if (blank("folder")) errors.folder = "Give the folder the project goes in, as a full path.";
-  if (blank("building")) errors.building = "Say what you are building: the stack is recommended from it.";
-  if (step === "stack" && form?.picked === "other" && blank("other")) errors.stack = "Type the stack to use, such as go or ruby.";
-  if (step !== "stack" || form?.picked !== "other") delete errors.stack;
+  if (blank("about") && blank("spec")) errors.about = "Say what you are building, or give your spec below.";
+  if (blank("spec")) delete errors.spec;
   return errors;
 }
 
@@ -559,37 +560,27 @@ function projectTarget(checked) {
   return checked?.target ? `The project goes in ${checked.target}.` : "The project goes in this folder, under its name.";
 }
 
-// The stack tiles New project offers from `new_project_recommend`'s reply, best first, each
-// `{ key, stack, why, tradeoffs, skeleton }`, then Another stack (`key` `other`, its stack typed).
-function stackTiles(found) {
-  const tiles = (found?.recommendations || []).map((r, i) => ({ key: String(i), stack: r.stack, why: r.why, tradeoffs: r.tradeoffs, skeleton: r.skeleton }));
-  return [...tiles, { key: "other", stack: "", why: "Type a language or framework of your own.", tradeoffs: "", skeleton: null }];
+// The step New project opens at for the interview the log holds (`new_project_open`'s): Plan
+// while a round is open or a step stopped, Review plan once the plan is written, else Start
+// (none yet, or the last one's project made: a new project starts empty).
+function projectStepOf(interview) {
+  if (interview?.state === "asking" || interview?.state === "stopped") return "plan";
+  if (interview?.state === "planned") return "review";
+  return "start";
 }
 
-// The stack New project creates with: the picked tile's (`picked` its key), or the typed `other`
-// with `skeleton` from `new_project_check`'s reply for it (the core decides it).
-function chosenStack(found, picked, other, checked) {
-  if (picked === "other") return { stack: String(other ?? "").trim(), skeleton: checked?.skeleton ?? null };
-  const tile = stackTiles(found).find((t) => t.key === picked);
-  return tile ? { stack: tile.stack, skeleton: tile.skeleton } : { stack: "", skeleton: null };
-}
-
-// The warning a generated skeleton shows before Create project (docs/setup.md, Generated
-// skeletons, shortened); empty for a built-in one.
-function generatedWarning(chosen) {
-  if (chosen?.skeleton !== "generated" || !chosen.stack) return "";
-  return `Paja has no template for ${chosen.stack}: an agent writes the skeleton and runs its checks, in three sessions that spend usage on the init model. The stack's own programs can often run any code, so use a sandbox (sbx) when you can.`;
-}
-
-// Which part of New project shows: `describe`, `stack` or `create` (the progress, then the
-// result or the failure), and its buttons, at most one primary. `state` is `{ step, running,
-// report, failure }`: `failure` is `new_project_create`'s error reply. Running, nothing can be
-// pressed but Cancel, which asks first.
+// Which buttons New project shows, at most one primary. `state` is `{ step, running, interview,
+// report, failure }`: `running` while a call to the core runs (only Cancel then, which reads
+// Close), `report` what Make project made, `failure` its error. On Plan, after a step that
+// stopped there is no round to answer, so the primary goes on (`sendLabel`).
 function projectView(state) {
-  const step = state?.step ?? "describe";
-  const shown = { step, cancel: true, recommend: false, back: false, create: false, done: false };
-  if (step === "describe") shown.recommend = true;
-  else if (step === "stack") Object.assign(shown, { back: true, create: true });
+  const step = state?.step ?? "start";
+  const shown = { step, cancel: true, start: false, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false };
+  if (state?.running) return shown;
+  if (step === "start") shown.start = true;
+  else if (step === "plan" && state?.interview?.state === "stopped") Object.assign(shown, { send: true, sendLabel: "Go on" });
+  else if (step === "plan") Object.assign(shown, { rest: true, send: true });
+  else if (step === "review") Object.assign(shown, { sendBack: true, make: true });
   else if (state?.report) Object.assign(shown, { cancel: false, done: true });
   else if (state?.failure) shown.back = true;
   return shown;
@@ -598,23 +589,101 @@ function projectView(state) {
 // The progress indicator's state of each of New project's steps for the one shown: `current`,
 // `complete` or `` (ahead).
 function projectSteps(step) {
-  const order = ["describe", "stack", "create"];
+  const order = ["start", "plan", "review", "create"];
   const at = order.indexOf(step);
   return Object.fromEntries(order.map((s, i) => [s, i === at ? "current" : i < at ? "complete" : ""]));
 }
 
-// What the result step lists of `new_project_create`'s `project` (`paja init --new`'s report),
-// and once connected, of `repo_connect`'s `connected` (`paja init --connect`'s): `[label, text,
-// url?]` rows.
+// The answers the spec gave, for Plan's folded "Answered from your spec (N)": each `{ id, title,
+// answer, quote, changed }`, the answer as it stands (the person's, once they changed it) and
+// the spec's line it came from.
+function specAnswers(interview) {
+  const decided = new Map((interview?.decisions || []).filter((d) => d.id).map((d) => [d.id, d]));
+  return (interview?.spec_answers || []).map((s) => {
+    const mine = decided.get(s.id)?.by === "person";
+    return { id: s.id, title: s.title, answer: mine ? decided.get(s.id).answer : s.answer, quote: s.quote, changed: mine };
+  });
+}
+
+// A question's options as selectable tiles, each `{ key, text, recommended }` (`key` the
+// option's number, from 0), then the person's own answer (`key` `own`). Mestari's recommended
+// option is the one picked until the person picks another.
+function questionTiles(question) {
+  const options = (question?.options || []).map((text, i) => ({ key: String(i), text, recommended: i === question.recommended }));
+  return [...options, { key: "own", text: "Your own answer", recommended: false }];
+}
+
+// What Send answers (or, with `rest`, Use your recommendations for the rest) sends for the open
+// round, as `paja project answer` takes it, and the messages that stop it, by question id (an own
+// answer picked but empty). `form` is `{ picks, own, changed }`: the tile picked per question id
+// (the recommended one when missing), the own answer typed per question id, and the spec's
+// answers changed, by id (an empty one is left as the spec said). After a step that stopped,
+// `{}` goes on. `{ answers, errors }`.
+function roundAnswers(interview, form, rest) {
+  if (interview?.state === "stopped") return { answers: {}, errors: {} };
+  const answers = {};
+  const errors = {};
+  for (const q of interview?.round?.questions || []) {
+    const key = form?.picks?.[q.id] ?? String(q.recommended);
+    const own = String(form?.own?.[q.id] ?? "").trim();
+    if (key === "own" && own) answers[q.id] = { text: own };
+    else if (key === "own") errors[q.id] = "Write your own answer, or pick one of the options.";
+    else if (key === String(q.recommended)) answers[q.id] = { accept: true };
+    else answers[q.id] = { pick: Number(key) };
+  }
+  const changed = Object.fromEntries(Object.entries(form?.changed || {})
+    .map(([id, text]) => [id, String(text ?? "").trim()])
+    .filter(([, text]) => text));
+  if (Object.keys(changed).length) answers.changed = changed;
+  if (rest) answers.rest = "recommend";
+  return { answers, errors };
+}
+
+// Who made a decision of the plan, in the person's words.
+const DECIDED_BY = { person: "You", spec: "Your spec", mestari: "Mestari" };
+
+// The plan as Review plan lists it, in sections `{ title, items: [{ text, note }] }`: what it is
+// and who uses it, the first version's stories, what is out of scope, each decision with who
+// made it and why, the stacks, and the first issues in build order with what each waits for.
+function planSections(plan) {
+  if (!plan) return [];
+  const lines = (list) => (list || []).map((text) => ({ text, note: "" }));
+  return [
+    { title: "What it is", items: [{ text: plan.summary, note: plan.users ? `For ${plan.users}` : "" }] },
+    { title: "First version", items: lines(plan.stories) },
+    { title: "Out of scope", items: lines(plan.out_of_scope) },
+    {
+      title: "Decisions",
+      items: (plan.decisions || []).map((d) => {
+        const by = DECIDED_BY[d.by] ?? d.by;
+        return { text: `${d.title}: ${d.answer}`, note: d.why ? `${by}: ${d.why}` : by };
+      }),
+    },
+    { title: "Built with", items: [{ text: (plan.stacks || []).join(", "), note: "" }] },
+    {
+      title: "First issues",
+      items: (plan.issues || []).map((issue, i) => ({
+        text: `${i + 1}. ${issue.title}`,
+        note: issue.depends_on?.length ? `After ${issue.depends_on.join(", ")}` : "",
+      })),
+    },
+  ].filter((section) => section.items.some((item) => item.text));
+}
+
+// What Create lists of what Make project made (`paja init --new`'s report), and once connected,
+// of `repo_connect`'s `connected` (`paja init --connect`'s): `[label, text, url?]` rows, the
+// plan's issues it filed last, each with its link.
 function projectResult(report, connected) {
   if (!report) return [];
-  return [
+  const rows = [
     ["Folder", report.directory],
-    ["Stack", `${report.stack} (${report.skeleton} skeleton)`],
+    ["Built with", `${report.stack} (${report.skeleton} skeleton)`],
     connected
       ? ["Repository", connected.repo, connected.url]
       : ["Repository", "None yet: create an empty one on GitHub, then connect it below."],
   ];
+  for (const issue of connected?.issues || []) rows.push([`#${issue.number}`, issue.title, issue.url]);
+  return rows;
 }
 
 // The message under a GitHub repository field (New project's Connect, Repositories' Add when
@@ -640,20 +709,6 @@ function settingUpNotice(repo, result) {
     title: "Setting Paja up first",
     text: `Paja isn't set up for ${repo} yet. The run opens Paja's setup pull request, merges it once its CI passes, then starts work; follow it in the run's output.`,
   };
-}
-
-// A first issue from a spec's `text` (typed, pasted or read from a `.md` file): the `title` as
-// typed, else the first `# ` heading's text, which then leaves the body. `{ title, body }`.
-function specIssue(text, title) {
-  const body = String(text ?? "");
-  const typed = String(title ?? "").trim();
-  if (typed) return { title: typed, body: body.trim() };
-  const lines = body.split("\n");
-  const at = lines.findIndex((l) => /^#\s+\S/.test(l));
-  if (at < 0) return { title: "", body: body.trim() };
-  const heading = lines[at].replace(/^#\s+/, "").trim();
-  lines.splice(at, 1);
-  return { title: heading, body: lines.join("\n").trim() };
 }
 
 // What Save sends: `{ key, value }` for each field whose entered text differs from what is set,
@@ -1231,7 +1286,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  projectErrors, projectTarget, stackTiles, chosenStack, generatedWarning, projectView, projectSteps, projectResult, remoteError, connectedNotice, settingUpNotice, specIssue,
+  projectErrors, projectTarget, projectStepOf, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError,

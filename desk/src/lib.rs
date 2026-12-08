@@ -356,40 +356,62 @@ pub fn repo_add_in(home: &Home, path: &Path) -> Value {
         .unwrap_or_else(error)
 }
 
-/// What New project's form would be refused for before anything runs, and the folder it
+/// What New project's Start step would be refused for before anything runs, and the folder it
 /// suggests: [`new_project::check_in`].
 #[tauri::command]
-async fn new_project_check(name: String, folder: String, stack: String) -> Value {
-    off_main(move |home| new_project::check_in(home, &name, &folder, &stack)).await
+async fn new_project_check(name: String, folder: String, spec: String) -> Value {
+    off_main(move |home| new_project::check_in(home, &name, &folder, &spec)).await
 }
 
-/// Stacks for a new project, as `paja --json init --recommend` prints them:
-/// [`new_project::recommend_in`].
+/// The interview New project reopens at, from the log: [`new_project::open_in`].
 #[tauri::command]
-async fn new_project_recommend(building: String, prefer: String) -> Value {
-    off_main(move |home| new_project::recommend_in(home, &building, &prefer)).await
+async fn new_project_open() -> Value {
+    off_main(new_project::open_in).await
 }
 
-/// Create a project as `paja init --new` does, each progress line sent to the window as
-/// [`new_project::PROGRESS`]: [`new_project::create_in`].
+/// Each progress line a New project call writes, sent to the window as
+/// [`new_project::PROGRESS`].
+fn progress_to(app: tauri::AppHandle) -> impl Fn(&str) + 'static {
+    move |line| {
+        let _ = app.emit(new_project::PROGRESS, line);
+    }
+}
+
+/// Start Mestari's planning interview as `paja project start` does: [`new_project::start_in`].
 #[tauri::command]
-async fn new_project_create(
+async fn new_project_start(
     app: tauri::AppHandle,
     name: String,
-    stack: String,
     folder: String,
+    about: String,
+    spec: String,
+    prefer: String,
 ) -> Value {
     off_main(move |home| {
-        let form = new_project::NewProject {
+        let form = new_project::Start {
             name: &name,
-            stack: &stack,
             folder: &folder,
+            about: &about,
+            spec: &spec,
+            prefer: &prefer,
         };
-        new_project::create_in(home, &form, move |line| {
-            let _ = app.emit(new_project::PROGRESS, line);
-        })
+        new_project::start_in(home, &form, progress_to(app))
     })
     .await
+}
+
+/// Answer the interview's open round as `paja project answer` does:
+/// [`new_project::answer_in`].
+#[tauri::command]
+async fn new_project_answer(app: tauri::AppHandle, name: String, answers: Value) -> Value {
+    off_main(move |home| new_project::answer_in(home, &name, &answers, progress_to(app))).await
+}
+
+/// Make the planned project, or send the plan back with a note, as `paja project make` does:
+/// [`new_project::make_in`].
+#[tauri::command]
+async fn new_project_make(app: tauri::AppHandle, name: String, note: Option<String>) -> Value {
+    off_main(move |home| new_project::make_in(home, &name, note.as_deref(), progress_to(app))).await
 }
 
 /// Connect a local project to the GitHub repository the person created for it, as `paja init
@@ -397,12 +419,6 @@ async fn new_project_create(
 #[tauri::command]
 async fn repo_connect(path: String, repository: String) -> Value {
     off_main(move |home| new_project::connect_in(home, &path, &repository)).await
-}
-
-/// The text of a `.md` spec file for a new project's first issue: [`new_project::read_spec_in`].
-#[tauri::command]
-async fn new_project_spec(path: String) -> Value {
-    off_main(move |_| new_project::read_spec_in(&path)).await
 }
 
 /// `paja run --check` for `repo`'s checkout: each part's checks a run needs, each with its fix.
@@ -883,10 +899,11 @@ pub fn run() {
             repo_add,
             repo_remove,
             new_project_check,
-            new_project_recommend,
-            new_project_create,
+            new_project_open,
+            new_project_start,
+            new_project_answer,
+            new_project_make,
             repo_connect,
-            new_project_spec,
             repo_check,
             kaava,
             huolto_status,

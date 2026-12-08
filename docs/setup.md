@@ -353,18 +353,26 @@ next steps: file an issue with `/paja:spec` (left out once the plan's issues are
 MCP tool `init` takes `connect` (and `repo`) for the same, `issues` too. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote
 is set up with plain `paja init` instead.
 
-The same from Paja Desk, with no terminal: **New project** under **Repositories** asks for the name, the folder the
-project goes in (offered from the newest checkout Desk knows; the project is `<folder>/<name>`), what you are building
-and any preferred languages or frameworks. The name, the folder and a typed stack are checked as you type with the rules
-`--new` uses, so a bad name or a folder that is already taken is caught before anything runs. **Recommend a stack**
-shows the recommendations as `paja init --recommend` makes them, the first picked, with the agent's questions above
-them; **Another stack** takes one you type, or several separated by commas (`go, typescript`), and a generated skeleton says what it spends and that a sandbox is
-recommended. **Create project** runs `paja init --new` in Desk, listing its progress lines; the result shows the folder
-and stack, and **Connect to GitHub** takes the repository you created (`owner/name` or its URL) and runs
-`paja init --connect`, then adds the project as **Add** does and picks it in the repository switcher. Once connected, it
-can file a first issue (typed, pasted, or read from a `.md` file, the title from its first `# ` heading) with the work
-label. A failure shows the core's error. A project you connect later goes through **Add** under **Repositories**: give
-its folder and, in **GitHub repository**, the repository you created, and Add connects it first.
+The same from Paja Desk, with no terminal: **New project** under **Repositories** is Mestari's planning interview, in
+four steps, each calling the core in Desk. **Start** asks for the name, the folder the project goes in (offered from
+the newest checkout Desk knows; the project is `<folder>/<name>`), what you are building (optional when you give a
+spec), your spec (the full path of a `.md` file) and any preferred languages, separated by commas. The name, the folder
+and the spec's path are checked as you type, the name and folder with the rules `--new` uses, so a bad name or a folder
+that is already taken is caught before anything runs. **Start planning** runs `paja project start`. **Plan** shows what
+your spec answered, folded under "Answered from your spec (N)", each answer with the line it came from and a field to
+put it your way; then the round's questions, each option a tile with Mestari's recommendation already picked, and a
+field for your own answer. **Send answers** runs `paja project answer`, and **Use your recommendations for the rest**
+sends the round with `"rest": "recommend"`; after a step that stopped, **Go on** sends `{}`. **Review plan** shows the
+plan as Mestari wrote it: what it is, the first version's stories, what is out of scope, each decision with who made it
+(you, your spec or Mestari) and why, the stacks and the first issues. **Send back** gives Mestari your note (`make
+--note`); **Make project** runs `paja project make`. While Mestari prepares a round or the plan, or the project is made,
+its progress lines show. **Create** then shows the folder and stacks, and **Connect to GitHub** takes the repository
+you created (`owner/name` or its URL) and runs `paja init --connect`, which files the plan's issues, listed with their
+links, then adds the project as **Add** does and picks it in the repository switcher. A failure shows the core's error.
+Closing New project, or Desk, loses nothing: it reopens at the step and round the log records (`paja project show`
+with no name), until the project is made; **Start another project** leaves that interview for a new one. A project
+you connect later goes through **Add** under **Repositories**: give its folder and, in **GitHub repository**, the
+repository you created, and Add connects it first, filing the plan's issues too.
 
 ### Generated skeletons
 

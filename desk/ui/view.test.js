@@ -466,83 +466,159 @@ test("a repository added names its folder and the items it brought", () => {
   assert.equal(v.addedNotice("/src/app", {}).text, "/src/app: 0 new items");
 });
 
-test("New project needs a name, a folder and what is built, and takes the core's refusals", () => {
-  const form = { name: "app", folder: "/src", building: "a reading list", other: "", picked: "0" };
-  assert.deepEqual(v.projectErrors(form, { errors: {} }, "describe"), {});
-  assert.deepEqual(Object.keys(v.projectErrors({}, null, "describe")), ["name", "folder", "building"]);
+// An interview as `paja project show` prints it: round 2 open, one answer taken from the spec.
+const INTERVIEW = {
+  name: "books",
+  dir: "/src/books",
+  state: "asking",
+  spec_answers: [{ id: "s1", title: "Who uses it", answer: "Readers", quote: "for readers" }],
+  decisions: [{ id: "s1", title: "Who uses it", answer: "Readers", by: "spec", why: "" }],
+  round: {
+    number: 2,
+    questions: [
+      { id: "q1", title: "Sign in?", body: "Who sees a list.", options: ["No accounts", "Accounts"], recommended: 1, kind: "product", requires: [] },
+      { id: "q2", title: "Share lists?", body: "", options: ["Private", "Shared", "Public"], recommended: 0, kind: "intent", requires: [] },
+    ],
+  },
+  plan: null,
+  cost_usd: 0.2,
+};
+
+test("Start needs a name, a folder, and what is built or a spec, and takes the core's refusals", () => {
+  const form = { name: "app", folder: "/src", about: "a reading list", spec: "" };
+  assert.deepEqual(v.projectErrors(form, { errors: {} }), {});
+  assert.deepEqual(Object.keys(v.projectErrors({}, null)), ["name", "folder", "about"]);
+  // What is built is optional when a spec is picked.
+  assert.deepEqual(v.projectErrors({ ...form, about: " ", spec: "/src/spec.md" }, { errors: {} }), {});
+  assert.match(v.projectErrors({ ...form, about: " " }, { errors: {} }).about, /or give your spec/);
   // The core's words for what it refuses stand; an empty field gets the window's.
-  const checked = { errors: { name: "\"my app\" is not a usable project name", folder: "/src/app exists and is not empty" } };
-  const errors = v.projectErrors({ ...form, name: "my app" }, checked, "describe");
+  const checked = { errors: { name: "\"my app\" is not a usable project name", folder: "/src/app exists and is not empty", spec: "spec.txt is not a Markdown file" } };
+  const errors = v.projectErrors({ ...form, name: "my app", spec: "spec.txt" }, checked);
   assert.equal(errors.name, checked.errors.name);
   assert.equal(errors.folder, checked.errors.folder);
-  // A typed stack is judged only on the stack step, with Another stack picked.
-  const typed = { errors: { stack: "\"c$\" is not a usable stack name" } };
-  assert.deepEqual(v.projectErrors({ ...form, picked: "other", other: "c$" }, typed, "describe"), {});
-  assert.equal(v.projectErrors({ ...form, picked: "other", other: "c$" }, typed, "stack").stack, typed.errors.stack);
-  assert.deepEqual(v.projectErrors({ ...form, picked: "0", other: "c$" }, typed, "stack"), {});
-  assert.equal(v.projectErrors({ ...form, picked: "other" }, { errors: {} }, "stack").stack, "Type the stack to use, such as go or ruby.");
+  assert.equal(errors.spec, checked.errors.spec);
+  assert.equal(v.projectErrors(form, checked).spec, undefined);
   assert.equal(v.projectTarget({ target: "/src/app" }), "The project goes in /src/app.");
   assert.match(v.projectTarget(null), /under its name/);
 });
 
-test("the stack tiles are the recommendations, best first, then another stack", () => {
-  const found = {
-    recommendations: [
-      { stack: "rust", why: "fast", tradeoffs: "slow builds", skeleton: "built-in" },
-      { stack: "go", why: "simple", tradeoffs: "verbose", skeleton: "generated" },
-    ],
-    questions: [],
-  };
-  const tiles = v.stackTiles(found);
-  assert.deepEqual(tiles.map((t) => t.key), ["0", "1", "other"]);
-  assert.equal(tiles[1].skeleton, "generated");
-  assert.deepEqual(v.chosenStack(found, "0", "", null), { stack: "rust", skeleton: "built-in" });
-  assert.deepEqual(v.chosenStack(found, "other", " elixir ", { skeleton: "generated" }), { stack: "elixir", skeleton: "generated" });
-  assert.deepEqual(v.chosenStack(found, "9", "", null), { stack: "", skeleton: null });
-  // Only a generated skeleton warns, naming its stack, the usage and the sandbox.
-  assert.equal(v.generatedWarning({ stack: "rust", skeleton: "built-in" }), "");
-  const warning = v.generatedWarning(v.chosenStack(found, "1", "", null));
-  assert.match(warning, /no template for go/);
-  assert.match(warning, /init model/);
-  assert.match(warning, /sandbox/);
-  assert.equal(v.generatedWarning({ stack: "", skeleton: "generated" }), "");
-  // Another stack takes several names, separated by commas; the core finds no error in them, and
-  // the warning names them all.
-  const form = { name: "app", folder: "/src", building: "a reading list", picked: "other", other: "go, typescript" };
-  assert.deepEqual(v.projectErrors(form, { errors: {}, skeleton: "generated" }, "stack"), {});
-  const several = v.chosenStack(found, "other", " go, typescript ", { skeleton: "generated" });
-  assert.deepEqual(several, { stack: "go, typescript", skeleton: "generated" });
-  assert.match(v.generatedWarning(several), /no template for go, typescript/);
+test("New project reopens at the step and round the log records", () => {
+  assert.equal(v.projectStepOf(null), "start");
+  assert.equal(v.projectStepOf(INTERVIEW), "plan");
+  assert.equal(v.projectStepOf({ ...INTERVIEW, state: "stopped", round: null }), "plan");
+  assert.equal(v.projectStepOf({ ...INTERVIEW, state: "planned", round: null }), "review");
+  // A made project is done with: the next one starts empty.
+  assert.equal(v.projectStepOf({ ...INTERVIEW, state: "made", round: null }), "start");
 });
 
 test("New project shows one step at a time with at most one primary", () => {
-  assert.deepEqual(v.projectView({ step: "describe" }), { step: "describe", cancel: true, recommend: true, back: false, create: false, done: false });
-  const stack = v.projectView({ step: "stack" });
-  assert.equal(stack.create && stack.back && !stack.recommend, true);
-  const running = v.projectView({ step: "create", running: true });
-  assert.equal(running.cancel && !running.done && !running.back, true);
-  const done = v.projectView({ step: "create", report: { directory: "/src/app" } });
-  assert.equal(done.done && !done.cancel, true);
-  // A failure goes back to the stack to try again.
-  assert.equal(v.projectView({ step: "create", failure: { error: "x" } }).back, true);
-  for (const state of [{ step: "describe" }, { step: "stack" }, { step: "create", report: {} }, { step: "create", failure: { error: "x" } }]) {
-    const shown = v.projectView(state);
-    assert.ok([shown.recommend, shown.create, shown.done].filter(Boolean).length <= 1, JSON.stringify(state));
+  const view = (state) => v.projectView(state);
+  assert.deepEqual(view({ step: "start" }), { step: "start", cancel: true, start: true, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false });
+  const plan = view({ step: "plan", interview: INTERVIEW });
+  assert.equal(plan.cancel && plan.rest && plan.send && !plan.start, true);
+  assert.equal(plan.sendLabel, "Send answers");
+  // After a step that stopped there is no round: the primary goes on, and nothing else is offered.
+  const stopped = view({ step: "plan", interview: { ...INTERVIEW, state: "stopped", round: null } });
+  assert.equal(stopped.send && !stopped.rest, true);
+  assert.equal(stopped.sendLabel, "Go on");
+  const review = view({ step: "review", interview: { ...INTERVIEW, state: "planned" } });
+  assert.equal(review.cancel && review.sendBack && review.make, true);
+  // While a call runs, only Close: a round, a revision, the project being made.
+  for (const step of ["start", "plan", "review", "create"]) {
+    const running = view({ step, running: true, interview: INTERVIEW });
+    assert.deepEqual([running.cancel, running.start, running.rest, running.send, running.sendBack, running.make, running.done], [true, false, false, false, false, false, false], step);
   }
-  assert.deepEqual(v.projectSteps("stack"), { describe: "complete", stack: "current", create: "" });
+  const done = view({ step: "create", report: { directory: "/src/books" } });
+  assert.equal(done.done && !done.cancel, true);
+  // A failure goes back to the plan to try again.
+  assert.equal(view({ step: "create", failure: { error: "x" } }).back, true);
+  const states = [{ step: "start" }, { step: "plan", interview: INTERVIEW }, { step: "review" }, { step: "create", report: {} }, { step: "create", failure: { error: "x" } }];
+  for (const state of states) {
+    const shown = view(state);
+    assert.ok([shown.start, shown.send, shown.make, shown.done].filter(Boolean).length <= 1, JSON.stringify(state));
+  }
+  assert.deepEqual(v.projectSteps("review"), { start: "complete", plan: "complete", review: "current", create: "" });
 });
 
-test("a created project lists its folder and stack, and its repository once connected", () => {
+test("the spec's answers are listed with their lines, as the person changed them", () => {
+  assert.deepEqual(v.specAnswers(INTERVIEW), [{ id: "s1", title: "Who uses it", answer: "Readers", quote: "for readers", changed: false }]);
+  const changed = { ...INTERVIEW, decisions: [{ id: "s1", title: "Who uses it", answer: "Teachers", by: "person", why: "" }] };
+  assert.deepEqual(v.specAnswers(changed)[0], { id: "s1", title: "Who uses it", answer: "Teachers", quote: "for readers", changed: true });
+  assert.deepEqual(v.specAnswers(null), []);
+});
+
+test("a question's options are tiles with Mestari's recommendation picked, then an own answer", () => {
+  const tiles = v.questionTiles(INTERVIEW.round.questions[0]);
+  assert.deepEqual(tiles, [
+    { key: "0", text: "No accounts", recommended: false },
+    { key: "1", text: "Accounts", recommended: true },
+    { key: "own", text: "Your own answer", recommended: false },
+  ]);
+});
+
+test("a round's answers accept the recommendation, pick another, or say it in the person's words", () => {
+  // Nothing touched: every question takes the recommendation picked for it.
+  assert.deepEqual(v.roundAnswers(INTERVIEW, {}, false), { answers: { q1: { accept: true }, q2: { accept: true } }, errors: {} });
+  const form = { picks: { q1: "0", q2: "own" }, own: { q2: " Shared with a class " }, changed: { s1: " Teachers ", s2: " " } };
+  assert.deepEqual(v.roundAnswers(INTERVIEW, form, false).answers, {
+    q1: { pick: 0 },
+    q2: { text: "Shared with a class" },
+    changed: { s1: "Teachers" },
+  });
+  // Use your recommendations for the rest sends the round and leaves the rest to Mestari.
+  assert.equal(v.roundAnswers(INTERVIEW, {}, true).answers.rest, "recommend");
+  // An own answer picked but not written stops the round.
+  const empty = v.roundAnswers(INTERVIEW, { picks: { q2: "own" }, own: { q2: " " } }, false);
+  assert.deepEqual(Object.keys(empty.errors), ["q2"]);
+  assert.equal(empty.answers.q2, undefined);
+  // After a step that stopped, `{}` goes on.
+  assert.deepEqual(v.roundAnswers({ ...INTERVIEW, state: "stopped", round: null }, form, false), { answers: {}, errors: {} });
+});
+
+test("the plan is reviewed with who made each decision and why, then its first issues", () => {
+  const plan = {
+    summary: "A reading list.",
+    users: "Readers",
+    stories: ["Add a book"],
+    out_of_scope: [],
+    decisions: [
+      { title: "Users", answer: "Readers", by: "spec", why: "Your spec says so." },
+      { title: "Sign in", answer: "Accounts", by: "person", why: "" },
+      { title: "Language", answer: "Rust", by: "mestari", why: "Preferred and fits." },
+    ],
+    stacks: ["rust"],
+    issues: [
+      { title: "Skeleton", body: "B", depends_on: [] },
+      { title: "Add a book", body: "B", depends_on: [1] },
+    ],
+  };
+  const sections = v.planSections(plan);
+  // A section with nothing in it is left out.
+  assert.deepEqual(sections.map((s) => s.title), ["What it is", "First version", "Decisions", "Built with", "First issues"]);
+  assert.deepEqual(sections[0].items, [{ text: "A reading list.", note: "For Readers" }]);
+  assert.deepEqual(sections[2].items.map((i) => i.note), ["Your spec: Your spec says so.", "You", "Mestari: Preferred and fits."]);
+  assert.equal(sections[2].items[2].text, "Language: Rust");
+  assert.deepEqual(sections[4].items, [{ text: "1. Skeleton", note: "" }, { text: "2. Add a book", note: "After 1" }]);
+  assert.deepEqual(v.planSections(null), []);
+});
+
+test("a made project lists its folder and stacks, then its repository and the issues it filed", () => {
   const report = { directory: "/src/app", stack: "rust", skeleton: "built-in", next_steps: ["create it on GitHub"] };
   const local = v.projectResult(report);
   assert.deepEqual(local.slice(0, 2), [
     ["Folder", "/src/app"],
-    ["Stack", "rust (built-in skeleton)"],
+    ["Built with", "rust (built-in skeleton)"],
   ]);
   assert.equal(local[2][0], "Repository");
   assert.match(local[2][1], /create an empty one on GitHub/);
-  const connected = { repo: "acme/app", url: "https://github.com/acme/app" };
-  assert.deepEqual(v.projectResult(report, connected)[2], ["Repository", "acme/app", "https://github.com/acme/app"]);
+  const connected = {
+    repo: "acme/app",
+    url: "https://github.com/acme/app",
+    issues: [{ number: 9, title: "Skeleton", url: "https://github.com/acme/app/issues/9" }],
+  };
+  const rows = v.projectResult(report, connected);
+  assert.deepEqual(rows[2], ["Repository", "acme/app", "https://github.com/acme/app"]);
+  assert.deepEqual(rows[3], ["#9", "Skeleton", "https://github.com/acme/app/issues/9"]);
   assert.deepEqual(v.projectResult(null), []);
 });
 
@@ -558,14 +634,6 @@ test("connecting needs the GitHub repository, and says where the project went", 
   const left = v.connectedNotice("/src/app", { connected: { repo: "acme/app", pushed: false, unpushed: true, next_steps: ["main has commits newer than GitHub's; push them yourself"] } });
   assert.match(left.text, /not pushed: main has commits newer than GitHub's; push them yourself/);
   assert.doesNotMatch(left.text, /pushed and added/);
-});
-
-test("a first issue takes its title from the spec's first heading when none is typed", () => {
-  const spec = "Intro\n# Add search\n\nGoal: find things.\n";
-  assert.deepEqual(v.specIssue(spec, ""), { title: "Add search", body: "Intro\n\nGoal: find things." });
-  assert.deepEqual(v.specIssue(spec, " Mine "), { title: "Mine", body: spec.trim() });
-  assert.deepEqual(v.specIssue("## Only a subheading", ""), { title: "", body: "## Only a subheading" });
-  assert.deepEqual(v.specIssue(undefined, undefined), { title: "", body: "" });
 });
 
 const MODELS = {
