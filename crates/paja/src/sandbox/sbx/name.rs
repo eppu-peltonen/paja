@@ -10,11 +10,11 @@ use super::super::{sandbox_name, script_hash, NAME};
 
 /// The sandbox for the repository whose git data is `git_dir`, which `mounts` must reach.
 /// `PAJA_SBX_NAME` decides when it is set. A scratch repository under a mount (`paja init
-/// --recommend`'s, under the environments) runs in the shared `paja` sandbox, so each one
-/// doesn't leave a sandbox behind. Otherwise `paja` too while it reaches every mount, as one made
-/// before sandboxes were per repository does for its repository: `listed` (`sbx ls --json`)
-/// says, or `probe` (which starts it) when the listing failed. Else the repository's own
-/// ([`for_repository`]).
+/// --new`'s question about a generated skeleton's programs, under the environments) runs in
+/// the shared `paja` sandbox, so each one doesn't leave a sandbox behind. Otherwise `paja` too
+/// while it reaches every mount, as one made before sandboxes were per repository does for its
+/// repository: `listed` (`sbx ls --json`) says, or `probe` (which starts it) when the listing
+/// failed. Else the repository's own ([`for_repository`]).
 pub(super) fn choose(
     listed: Option<&str>,
     mounts: &[PathBuf],
@@ -167,7 +167,7 @@ mod tests {
             assert_eq!(choose(None, &a, Path::new("/w/a/.git"), || false), a_own);
             // A scratch repository under the environments shares `paja`.
             let envs = [PathBuf::from("/home/p/.paja/envs")];
-            let scratch = Path::new("/home/p/.paja/envs/recommend-1-0/.git");
+            let scratch = Path::new("/home/p/.paja/envs/scratch-1-0/.git");
             assert_eq!(choose(Some("[]"), &envs, scratch, never), NAME);
         }
     }

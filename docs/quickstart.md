@@ -71,14 +71,14 @@ paja init --connect my-name/my-app
 
 `rust`, `node` and `python` start from a ready-made skeleton; any other stack (`--stack go`) gets one an agent writes,
 and nothing is committed unless its checks pass. Not sure which
-stack? Leave `--stack` out on a terminal and Paja asks what you are building and which language or framework you
-prefer, shows one to three recommended stacks with their trade-offs, and takes a number or a stack name:
+stack? Leave `--stack` out on a terminal and Mestari plans the project with you first: it asks what you are building,
+asks rounds of questions with a recommended answer each, then shows a plan, stacks included, and makes it on `y`:
 
 ```sh
 paja init --new my-app
 ```
 
-`paja init --recommend "a reading list web app" --prefer rust` prints the same recommendations and creates nothing.
+`paja project start my-app --about "a reading list web app"` starts the same interview one step at a time.
 
 Either way the repository gets these files:
 

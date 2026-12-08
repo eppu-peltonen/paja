@@ -119,6 +119,16 @@ pub fn start_project(home: &Home, cwd: &Path, options: ProjectOptions) -> Result
     )
 }
 
+/// The preferences in a line of text, as Paja Desk's New project takes them: split on commas,
+/// blanks dropped.
+pub fn split_preferences(line: &str) -> Vec<String> {
+    line.split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The answers `paja project answer --answers <source>` reads: a file, or stdin for `-`.
 fn read_answers(source: &str) -> Result<Value> {
     let text = if source == "-" {

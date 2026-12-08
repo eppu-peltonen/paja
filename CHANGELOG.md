@@ -17,6 +17,12 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **Breaking: stack recommendations are gone; Mestari's planning interview plans a new project.** `paja init
+  --recommend` and the MCP tool `init_recommend` were removed. `paja init --recommend` now fails and names `paja
+  project start <name> --about "<what you are building>"` (MCP `project_start`), which asks about the project and
+  chooses its stacks in the plan; on a terminal, `paja init --new <name>` without `--stack` runs the same interview.
+  `paja init --new <name> --stack <stack>` still makes a project straight away.
+
 ## 0.7.0
 
 - **Huolto checks the whole codebase along the axes you choose.** A repository can declare in `.paja/huolto`, on its

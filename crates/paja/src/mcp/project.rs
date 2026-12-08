@@ -1,37 +1,16 @@
-//! A new project's tools: the stacks it could use (`init_recommend`) and Mestari's planning
-//! interview (`project_start`, `project_answer`, `project_show`) and the project it plans
-//! (`project_make`).
+//! A new project's tools: Mestari's planning interview (`project_start`, `project_answer`,
+//! `project_show`) and the project it plans (`project_make`).
 
 use std::path::PathBuf;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 
-use super::args::{
-    ProjectAnswerArgs, ProjectMakeArgs, ProjectShowArgs, ProjectStartArgs, RecommendArgs,
-};
+use super::args::{ProjectAnswerArgs, ProjectMakeArgs, ProjectShowArgs, ProjectStartArgs};
 use super::{call, PajaMcp};
 
 #[tool_router(router = project_router, vis = "pub(super)")]
 impl PajaMcp {
-    #[tool(
-        description = "Recommend stacks for a project that doesn't exist yet (paja init --recommend): an agent on the init role, with no repository to read, takes what the person is building and the languages or frameworks they prefer (preferences win unless one is a poor fit, and then why says so) and returns {recommendations: [{stack, why, tradeoffs, skeleton}], questions}: one to three options, best first. skeleton is built-in for rust, node and python, and generated otherwise. Changes nothing; pass the chosen stack to init with new."
-    )]
-    async fn init_recommend(
-        &self,
-        Parameters(args): Parameters<RecommendArgs>,
-    ) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            Ok(serde_json::to_value(crate::init::recommend(
-                &home,
-                &args.building,
-                &args.prefer,
-            )?)?)
-        })
-        .await
-    }
-
     #[tool(
         description = "Start Mestari's planning interview for a new project (paja project start), before it is made: checks the name and folder as init with new does, records interview.started and runs the first round, an agent on the interview role with no tools and no repository. Mestari asks only product and intent questions, at most 6 a round, each with a recommended option, and settles what the spec already answers. One interview per folder and name. At least one of about and spec is needed. Returns the same JSON as project_show."
     )]

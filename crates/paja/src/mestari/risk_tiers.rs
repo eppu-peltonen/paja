@@ -46,7 +46,6 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "init/make.rs",
         // `paja init --new` without `--stack` on a terminal: the interview's steps on stdin.
         "init/terminal.rs",
-        "init/recommend.rs",
         // What `paja init` found and did, and its text; moved out of `init.rs`.
         "init/report.rs",
         // Commits the first commit of a brand-new local project; nothing reaches GitHub.

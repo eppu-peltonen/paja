@@ -212,15 +212,6 @@ pub struct ProjectMakeArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct RecommendArgs {
-    /// What the person is building, in their words.
-    pub(super) building: String,
-    /// Languages or frameworks the person prefers, if any. They win unless one is a poor fit.
-    #[serde(default)]
-    pub(super) prefer: Vec<String>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
 pub struct InitArgs {
     /// Any path inside the repository. Defaults to the directory the server runs in.
     pub(super) repo: Option<String>,
@@ -235,8 +226,8 @@ pub struct InitArgs {
     #[serde(default)]
     pub(super) no_agent: bool,
     /// Start a new project instead: the name of a local git project to make, with a walking
-    /// skeleton committed; nothing reaches GitHub. Needs `stack` (call `init_recommend` first to
-    /// choose one); `repo`, `ci`, `force` and `no_agent` are not used.
+    /// skeleton committed; nothing reaches GitHub. Needs `stack` (`project_start` plans one with
+    /// Mestari); `repo`, `ci`, `force` and `no_agent` are not used.
     pub(super) new: Option<String>,
     /// With `new`: any language or framework, or several separated by commas (`go, typescript`);
     /// a single rust, node or python has a built-in skeleton.

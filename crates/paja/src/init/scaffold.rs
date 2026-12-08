@@ -285,7 +285,7 @@ fn generated(
 /// single built-in name in lower case, any other or several as the person typed them, trimmed,
 /// or the fix when one can't be used.
 fn chosen_stacks(stack: &str) -> Result<(Vec<String>, bool)> {
-    if recommend::skeleton_of(stack) == "built-in" {
+    if STACKS.contains(&stack.trim().to_ascii_lowercase().as_str()) {
         Ok((vec![stack.trim().to_ascii_lowercase()], true))
     } else {
         Ok((generate::check_stacks(stack)?, false))
@@ -314,7 +314,7 @@ fn skeleton_programs(home: &Home, stacks: &[String], builtin: bool) -> Result<Ve
         "init: asking the init agent which programs a {} skeleton needs",
         stacks.join(", ")
     ));
-    let answer = crate::mestari::recommend_agent(
+    let answer = crate::mestari::scratch_agent(
         home,
         &generate::programs_prompt(stacks),
         &generate::programs_schema(),

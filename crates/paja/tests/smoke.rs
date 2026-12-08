@@ -18875,99 +18875,6 @@ fn init_with_agent(
 }
 
 #[test]
-fn init_recommend_returns_options_best_first_and_paja_decides_the_skeleton() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
-    let answer = serde_json::json!({
-        "recommendations": [
-            {"stack": "go", "why": "Fast to ship a small service.", "tradeoffs": "Fewer web libraries."},
-            {"stack": "rust", "why": "You prefer it.", "tradeoffs": "Slower to write."},
-            {"stack": "node", "why": "Big ecosystem.", "tradeoffs": "Many moving parts."},
-            {"stack": "python", "why": "Fourth, so dropped.", "tradeoffs": "None."}
-        ],
-        "questions": ["Will it need a database?"]
-    });
-    std::fs::write(
-        tmp.path().join("answer.json"),
-        serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": answer})
-            .to_string(),
-    )
-    .unwrap();
-    let claude = program(
-        tmp.path(),
-        "claude",
-        &format!("#!/bin/sh\ncat > {d}/prompt.txt\ncat {d}/answer.json\n"),
-    );
-    let (ok, out) = paja_with(
-        &home,
-        tmp.path(),
-        &[
-            "init",
-            "--recommend",
-            "a reading list web app",
-            "--prefer",
-            "rust",
-            "--prefer",
-            "axum",
-        ],
-        &[("PAJA_CLAUDE", claude.as_path())],
-    );
-    assert!(ok, "{out}");
-    let options = out["recommendations"].as_array().unwrap();
-    let shape: Vec<(&str, &str)> = options
-        .iter()
-        .map(|o| {
-            (
-                o["stack"].as_str().unwrap(),
-                o["skeleton"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        shape,
-        [
-            ("go", "generated"),
-            ("rust", "built-in"),
-            ("node", "built-in")
-        ]
-    );
-    assert_eq!(options[0]["why"], "Fast to ship a small service.");
-    assert_eq!(options[0]["tradeoffs"], "Fewer web libraries.");
-    assert_eq!(
-        out["questions"],
-        serde_json::json!(["Will it need a database?"])
-    );
-    let prompt = std::fs::read_to_string(tmp.path().join("prompt.txt")).unwrap();
-    assert!(
-        prompt.contains("a reading list web app") && prompt.contains("rust, axum"),
-        "{prompt}"
-    );
-
-    // Nothing is left of the agent's scratch repository.
-    let left = std::fs::read_dir(home.join("envs"))
-        .map(|dir| dir.count())
-        .unwrap_or(0);
-    assert_eq!(left, 0);
-
-    // The MCP tool returns the same JSON, twice in one server, and leaves nothing behind either.
-    let mut mcp = Mcp::start(&home, tmp.path(), &[("PAJA_CLAUDE", claude.as_path())]);
-    mcp.initialize();
-    for _ in 0..2 {
-        let (ok, via_mcp) = mcp.call(
-            "init_recommend",
-            serde_json::json!({"building": "a reading list web app", "prefer": ["rust", "axum"]}),
-        );
-        assert!(ok, "{via_mcp}");
-        assert_eq!(via_mcp, out);
-    }
-    mcp.finish();
-    let left = std::fs::read_dir(home.join("envs"))
-        .map(|dir| dir.count())
-        .unwrap_or(0);
-    assert_eq!(left, 0);
-}
-
-#[test]
 fn project_interview_asks_rounds_then_plans_and_show_matches() {
     let tmp = tempfile::tempdir().unwrap();
     let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
@@ -19522,16 +19429,28 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
 }
 
 #[test]
-fn init_new_without_a_stack_and_without_a_terminal_says_to_recommend_first() {
+fn init_new_without_a_stack_and_without_a_terminal_says_to_plan_first() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let (ok, out) = paja_with(&home, tmp.path(), &["init", "--new", "app"], &[]);
     assert!(!ok, "{out}");
     let error = out["error"].as_str().unwrap();
     assert!(
-        error.contains("--stack") && error.contains("paja init --recommend"),
+        error.contains("--stack") && error.contains("paja project start app"),
         "{error}"
     );
+}
+
+/// Stack recommendations were retired for Mestari's planning interview: the old flag says where
+/// to go, and nothing runs.
+#[test]
+fn init_recommend_is_gone_and_names_the_planning_interview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let (ok, out) = paja_with(&home, tmp.path(), &["init", "--recommend", "x"], &[]);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("paja project start"), "{error}");
 }
 
 #[test]
@@ -20578,9 +20497,12 @@ fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
         },
     );
     mcp.initialize();
-    let recommend = serde_json::json!({"building": "a todo app", "prefer": []});
-    // The fake agent's answer is no recommendation; what matters is where it ran.
-    let (_, first) = mcp.call("init_recommend", recommend.clone());
+    // A generated skeleton first asks the init agent, with no repository, which programs it
+    // needs. The fake agent's answer is no list of programs; what matters is where it ran.
+    let new = serde_json::json!({
+        "new": "todo", "stack": "go", "dir": f.tmp.path().join("todo").display().to_string()
+    });
+    let (_, first) = mcp.call("init", new.clone());
     let log = std::fs::read_to_string(bin.join("sbx.log")).unwrap();
     assert!(log.starts_with("version\nls\n"), "{log}");
     assert!(
@@ -20589,7 +20511,7 @@ fn an_sbx_that_leaves_path_stops_later_steps_instead_of_using_the_host() {
     );
     std::fs::remove_file(&sbx).unwrap();
     let calls = f.claude_calls().len();
-    let (ok, second) = mcp.call("init_recommend", recommend);
+    let (ok, second) = mcp.call("init", new);
     assert!(!ok, "{second}");
     let error = second["error"].as_str().unwrap();
     assert!(

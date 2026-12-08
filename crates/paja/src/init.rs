@@ -30,7 +30,6 @@ mod generate;
 mod make;
 mod project;
 mod pull_request;
-mod recommend;
 mod report;
 mod scaffold;
 mod shape;
@@ -43,9 +42,10 @@ pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolcha
 use files::{checks_file, commands_file, high_risk_file, protected_file};
 pub use generate::check_stacks;
 pub use make::{make_project, Made};
-pub use project::{project, start_project, Project, ProjectCommand, ProjectOptions};
+pub use project::{
+    project, split_preferences, start_project, Project, ProjectCommand, ProjectOptions,
+};
 use pull_request::prepare_and_open;
-pub use recommend::{recommend, skeleton_of, split_preferences, Recommendation, Recommendations};
 pub use report::{Detected, Report};
 pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
