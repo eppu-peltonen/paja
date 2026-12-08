@@ -25,7 +25,10 @@ colour (hex, `rgb(`, `hsl(`), no raw font size and no pixel length in a padding,
 and `desk/ui/*.js`, no `style` attribute and no write to an element's `.style`. It also holds, at the count `main`
 has, every text colour from the support or error tokens (`color: var(--cds-support-…)` or `var(--cds-text-error)`)
 outside `tokens.css`: a state shows through the status indicator or a notification (see Status), never as coloured
-text.
+text. And it holds, at the count `main` has, every pixel width or height (`width`, `height` and their `min-` and
+`max-`) and every `filter` outside `tokens.css`: a size comes from the spacing scale or a size token, and a colour
+never comes from a filter. The sizes this document sets in pixels (the 5px meter and stage bars, the 16px navigation
+icon, the visually-hidden 1px) are inherited.
 
 ## Tokens by role
 
@@ -300,6 +303,7 @@ Each component is built from the tokens as written here. Its colours are the rol
 - **Row list** (a region's `li`). Rows divided by `border-subtle-00`; a dimmed one `text-helper`.
 - **Data table** (`data-table`). Carbon's data table at its compact size; see Data table, below.
 - **Item tag** (`tag`). The item's glyph and number in mono semibold, `text-on-color` on the item's palette colour.
+  A linked tag shows a 1px `border-interactive` edge under the pointer in place of its `item-tag-edge`.
 - **Tag** (`label-tag`). Carbon's read-only tag: a pill (`border-radius` 1rem) of `layer-02` with `text-primary` in
   `label-01`, `spacing-03` each side. Neutral by default; the risk and label tags have a fixed 1px edge, below.
 - **Status indicator** (`status`). How every state shows; see Status, below.
@@ -314,7 +318,8 @@ Each component is built from the tokens as written here. Its colours are the rol
   progress or the one it stopped on, with its round ("review, round 2"). Each segment's tooltip names its stage and
   state.
 - **Activity marks** (`activity`). A worker's last hour, one mark per five minutes: a tall `support-success` mark
-  busy, a short `layer-02` one idle, so the shape says it as well as the colour.
+  busy, a short `layer-02` one idle, so the shape says it as well as the colour. Each mark is `spacing-02` wide,
+  `spacing-03` tall when busy and `spacing-01` when idle, `spacing-01` apart.
 - **Badge** (`badge`). A count that needs the person: `support-warning` fill, `text-inverse` text, semibold.
 - **Error text** (`error`). A section of the item's detail that couldn't be read (its run): `layer-01` surface with
   `text-error` text. A failed action is never this: it is an inline error notification (see Notifications).
