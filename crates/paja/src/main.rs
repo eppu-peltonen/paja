@@ -166,9 +166,10 @@ enum Command {
         /// terminal, --stack is required.
         #[arg(long, value_name = "NAME", conflicts_with_all = ["recommend", "connect"])]
         new: Option<String>,
-        /// The skeleton's stack, with --new: any language or framework. rust, node and python
-        /// have a built-in skeleton; an agent generates one for any other, and nothing is
-        /// committed unless its checks pass. For a stack to choose, see --recommend.
+        /// The skeleton's stack, with --new: any language or framework, or several separated by
+        /// commas (`go, typescript`). A single rust, node or python has a built-in skeleton; an
+        /// agent generates one for any other or several, and nothing is committed unless its
+        /// checks pass. For a stack to choose, see --recommend.
         #[arg(long, requires = "new")]
         stack: Option<String>,
         /// Recommend stacks for a project that doesn't exist yet instead of setting one up: an

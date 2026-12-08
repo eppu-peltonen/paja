@@ -32,7 +32,7 @@ pub fn check_in(home: &Home, name: &str, folder: &str, stack: &str) -> Value {
         }
     }
     if !stack.is_empty() {
-        if let Err(err) = paja::init::check_stack(stack) {
+        if let Err(err) = paja::init::check_stacks(stack) {
             refuse("stack", err);
         }
     }
@@ -208,6 +208,18 @@ mod tests {
         assert_eq!(fine["errors"], json!({}), "{fine}");
         assert_eq!(fine["skeleton"], "built-in", "{fine}");
         assert_eq!(check_in(&home, "", "", "Go")["skeleton"], "generated");
+        // Several stacks, separated by commas as the preferences are, are one generated skeleton.
+        let both = check_in(&home, "", "", "go, typescript");
+        assert_eq!(both["errors"], json!({}), "{both}");
+        assert_eq!(both["skeleton"], "generated", "{both}");
+        let gap = check_in(&home, "", "", "go,,ts");
+        assert_eq!(
+            gap["errors"]["stack"],
+            json!(format!(
+                "{:#}",
+                paja::init::check_stacks("go,,ts").unwrap_err()
+            ))
+        );
         assert_eq!(fine["target"], json!(folder.join("app")), "{fine}");
         assert_eq!(fine["suggested_folder"], Value::Null, "{fine}");
 
@@ -219,7 +231,7 @@ mod tests {
         );
         assert_eq!(
             bad["errors"]["stack"],
-            core(paja::init::check_stack("c$").unwrap_err())
+            core(paja::init::check_stacks("c$").unwrap_err())
         );
         let relative = bad["errors"]["folder"].as_str().unwrap_or_default();
         assert!(relative.contains("not a full path"), "{bad}");

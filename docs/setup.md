@@ -305,7 +305,7 @@ project goes in (offered from the newest checkout Desk knows; the project is `<f
 and any preferred languages or frameworks. The name, the folder and a typed stack are checked as you type with the rules
 `--new` uses, so a bad name or a folder that is already taken is caught before anything runs. **Recommend a stack**
 shows the recommendations as `paja init --recommend` makes them, the first picked, with the agent's questions above
-them; **Another stack** takes one you type, and a generated skeleton says what it spends and that a sandbox is
+them; **Another stack** takes one you type, or several separated by commas (`go, typescript`), and a generated skeleton says what it spends and that a sandbox is
 recommended. **Create project** runs `paja init --new` in Desk, listing its progress lines; the result shows the folder
 and stack, and **Connect to GitHub** takes the repository you created (`owner/name` or its URL) and runs
 `paja init --connect`, then adds the project as **Add** does and picks it in the repository switcher. Once connected, it
@@ -315,8 +315,13 @@ its folder and, in **GitHub repository**, the repository you created, and Add co
 
 ### Generated skeletons
 
-`--stack` takes any language or framework (`go`, `ruby`, `elixir`, `C#`, ...; letters, digits, spaces and `-_.+#/`).
-For one with no template, an agent on the `init` role writes the skeleton instead, in the fresh repository:
+`--stack` takes any language or framework (`go`, `ruby`, `elixir`, `C#`, ...; letters, digits, spaces and `-_.+#/`,
+at most 60 characters), or several separated by commas (`go, typescript`). Each is trimmed and checked by that rule; an
+empty item or a bad name is refused with an error that names it. Only a single `rust`, `node` or `python` uses its
+template. For any other stack, or several, an agent on the `init` role writes the skeleton instead, in the fresh
+repository, and is told every name: with several it makes one skeleton that holds them all, with a test, a formatter
+and a linter per language, each run by `.paja/checks`. `--json` prints `stack` as the names joined with `, ` and
+`stacks` as their list.
 
 1. A first session, with no repository and no tools, names the programs the stack's build, formatter, linter and test
    runner run. Paja keeps plain program names and drops shells, programs that run another command (`nohup`, `wsl`,
