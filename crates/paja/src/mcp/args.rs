@@ -198,9 +198,9 @@ pub struct ProjectAnswerArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub struct ProjectNameArgs {
-    /// The interview's project name.
-    pub(super) name: String,
+pub struct ProjectShowArgs {
+    /// The interview's project name; leave it out for the interview started last.
+    pub(super) name: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

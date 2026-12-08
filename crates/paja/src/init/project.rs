@@ -27,8 +27,9 @@ pub enum ProjectCommand {
         #[arg(long, value_name = "FILE|-")]
         answers: String,
     },
-    /// The interview as it stands, read from the log; no agent runs.
-    Show { name: String },
+    /// The interview as it stands, read from the log; no agent runs. Without NAME, the
+    /// interview started last.
+    Show { name: Option<String> },
     /// Make the planned project as `init --new` makes one for the plan's stacks, with
     /// `docs/plan.md`, `docs/spec.md` (the spec, unchanged) and a "What this is" paragraph at the
     /// top of `CLAUDE.md`, in one first commit on `main`. With --note, Mestari revises the plan
@@ -68,7 +69,9 @@ pub fn project(home: &Home, cwd: &Path, command: &ProjectCommand) -> Result<Proj
         ProjectCommand::Answer { name, answers } => {
             Project::Interview(interview::answer(home, name, &read_answers(answers)?)?)
         }
-        ProjectCommand::Show { name } => Project::Interview(interview::show(home, name)?),
+        ProjectCommand::Show { name } => {
+            Project::Interview(interview::show(home, name.as_deref())?)
+        }
         ProjectCommand::Make { name, note } => {
             Project::Made(make_project(home, name, note.as_deref())?)
         }

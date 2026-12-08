@@ -8,7 +8,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 
 use super::args::{
-    ProjectAnswerArgs, ProjectMakeArgs, ProjectNameArgs, ProjectStartArgs, RecommendArgs,
+    ProjectAnswerArgs, ProjectMakeArgs, ProjectShowArgs, ProjectStartArgs, RecommendArgs,
 };
 use super::{call, PajaMcp};
 
@@ -87,15 +87,15 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product or intent), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks, issues: [{title, body, depends_on}]}), cost_usd}."
+        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Without name, the interview started last. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product or intent), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks, issues: [{title, body, depends_on}]}), cost_usd}."
     )]
     async fn project_show(
         &self,
-        Parameters(args): Parameters<ProjectNameArgs>,
+        Parameters(args): Parameters<ProjectShowArgs>,
     ) -> Result<String, String> {
         let home = self.home.clone();
         call(move || {
-            let interview = crate::mestari::interview::show(&home, &args.name)?;
+            let interview = crate::mestari::interview::show(&home, args.name.as_deref())?;
             Ok(serde_json::to_value(interview)?)
         })
         .await

@@ -135,7 +135,7 @@
               <p id="repo-remote-helper" class="field-helper">Optional. Only for a local project with no GitHub remote yet, such as one New project made: the empty repository you created for it on GitHub (no README, licence or <code>.gitignore</code>), as <code>owner/name</code> or its URL. Add connects the folder to it first: it pushes the folder's branch and creates the work labels.</p>
             </div>
             <div class="actions page-actions">
-              <button id="new-project" type="button" class="ghost" title="Make a local git project with a walking skeleton; connect it to GitHub once you create the repository">New project</button>
+              <button id="new-project" type="button" class="ghost" title="Plan a new project with Mestari, then make it a local git project; connect it to GitHub once you create the repository">New project</button>
               <button id="repo-add" type="button" class="primary">Add</button>
             </div>
           </div>
@@ -287,16 +287,18 @@
       </header>
       <div class="modal-body">
         <ol class="progress" aria-label="Steps">
-          <li id="project-step-describe" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Describe it</span></li>
-          <li id="project-step-stack" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Pick a stack</span></li>
+          <li id="project-step-start" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Start</span></li>
+          <li id="project-step-plan" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Plan</span></li>
+          <li id="project-step-review" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Review plan</span></li>
           <li id="project-step-create" class="progress-step"><span class="progress-icon" aria-hidden="true"></span><span class="progress-label">Create</span></li>
         </ol>
         <div id="project-error" class="inline-errors"></div>
-        <div id="project-describe">
+        <ol id="project-lines" class="progress-list" aria-label="Progress" aria-live="polite"></ol>
+        <div id="project-start">
           <p class="muted">
-            Paja makes a new local git project in the folder and commits a walking skeleton for the stack you pick: a minimal
-            app with one test, its formatter and linter, the checks' workflow and Paja's files. Nothing reaches GitHub: create
-            the repository there yourself, then connect the project to it here, or later under Repositories.
+            Mestari asks you about the project a round at a time, each question with its recommended answer already picked,
+            then writes a plan: what it is, its first version, the stack and its first issues. Making it makes a local git
+            project in the folder with a walking skeleton and the plan. Nothing reaches GitHub until you connect it.
           </p>
           <div class="field">
             <label class="field-label" for="project-name">Name</label>
@@ -311,41 +313,54 @@
             <p id="project-folder-error" class="field-error" aria-live="polite"></p>
           </div>
           <div class="field">
-            <label class="field-label" for="project-building">What are you building</label>
-            <textarea id="project-building" rows="4" aria-describedby="project-building-helper project-building-error"></textarea>
-            <p id="project-building-helper" class="field-helper">A few sentences: who uses it and what it does. The stack is recommended from it.</p>
-            <p id="project-building-error" class="field-error" aria-live="polite"></p>
+            <label class="field-label" for="project-about">What are you building</label>
+            <textarea id="project-about" rows="4" aria-describedby="project-about-helper project-about-error"></textarea>
+            <p id="project-about-helper" class="field-helper">A few sentences: who uses it and what it does. Optional when you give your spec.</p>
+            <p id="project-about-error" class="field-error" aria-live="polite"></p>
           </div>
           <div class="field">
-            <label class="field-label" for="project-prefer">Preferred language or framework</label>
+            <label class="field-label" for="project-spec">Your spec</label>
+            <input id="project-spec" type="text" spellcheck="false" placeholder="/path/to/spec.md" aria-describedby="project-spec-helper project-spec-error" />
+            <p id="project-spec-helper" class="field-helper">Optional. The full path of a <code>.md</code> file; Mestari takes what it answers from it and asks only the rest.</p>
+            <p id="project-spec-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label class="field-label" for="project-prefer">Preferred languages</label>
             <input id="project-prefer" type="text" aria-describedby="project-prefer-helper project-prefer-error" />
-            <p id="project-prefer-helper" class="field-helper">Optional. Name more than one with commas, such as <code>rust, axum</code>.</p>
+            <p id="project-prefer-helper" class="field-helper">Optional. Name more than one with commas, such as <code>rust, axum</code>; Mestari says why when one fits badly.</p>
             <p id="project-prefer-error" class="field-error" aria-live="polite"></p>
           </div>
         </div>
-        <div id="project-stack" hidden>
+        <div id="project-plan" hidden>
+          <div id="project-spec-answers"></div>
+          <h3 id="project-round" class="form-heading"></h3>
           <div id="project-questions"></div>
-          <fieldset id="project-options" class="tile-group">
-            <legend class="field-label">Stack, best first</legend>
-          </fieldset>
+        </div>
+        <div id="project-review" hidden>
+          <div id="project-plan-sections"></div>
           <div class="field">
-            <label class="field-label" for="project-other">Another stack</label>
-            <input id="project-other" type="text" aria-describedby="project-other-helper project-other-error" />
-            <p id="project-other-helper" class="field-helper">Any language or framework, such as <code>go</code>, or several separated by commas, such as <code>go, typescript</code>; typing here picks Another stack.</p>
-            <p id="project-other-error" class="field-error" aria-live="polite"></p>
+            <label class="field-label" for="project-note">Note for Mestari</label>
+            <textarea id="project-note" rows="3" aria-describedby="project-note-helper project-note-error"></textarea>
+            <p id="project-note-helper" class="field-helper">What to change in the plan, in your words. Send back gives it to Mestari, who writes the plan again; nothing is made.</p>
+            <p id="project-note-error" class="field-error" aria-live="polite"></p>
           </div>
-          <div id="project-generated"></div>
+        </div>
+        <div id="project-another-part" hidden>
+          <p class="muted">New project goes on with this interview until its project is made.</p>
+          <div class="actions">
+            <button id="project-another" type="button" class="ghost">Start another project</button>
+          </div>
         </div>
         <div id="project-create" hidden>
-          <ol id="project-lines" class="progress-list" aria-label="Progress" aria-live="polite"></ol>
           <div id="project-result" hidden>
             <dl id="project-report" class="confirm-list"></dl>
             <div id="project-connect-part">
               <h3 class="form-heading">Connect to GitHub</h3>
               <p class="muted">
                 Create an empty repository for the project on GitHub yourself (no README, licence or <code>.gitignore</code>),
-                then give it here. Paja points the project at it, pushes the first commit, creates the work labels, and Desk adds
-                it under Repositories. You can also do this later, from Repositories' Add.
+                then give it here. Paja points the project at it, pushes the first commit, creates the work labels, files the
+                plan's first issues in build order, and Desk adds it under Repositories. You can also do this later, from
+                Repositories' Add.
               </p>
               <div id="project-connect-error" class="inline-errors"></div>
               <div class="field">
@@ -358,41 +373,18 @@
                 <button id="project-connect" type="button" class="secondary">Connect</button>
               </div>
             </div>
-            <div id="project-issue" hidden>
-              <h3 class="form-heading">File a first issue</h3>
-              <p class="muted">Optional. Paja files it with the repository's work label, and the next sync queues it.</p>
-              <div id="project-issue-error" class="inline-errors"></div>
-              <div class="field">
-                <label class="field-label" for="project-issue-title">Title</label>
-                <input id="project-issue-title" type="text" aria-describedby="project-issue-title-helper project-issue-title-error" />
-                <p id="project-issue-title-helper" class="field-helper">Left empty, the spec's first <code># </code> heading is the title.</p>
-                <p id="project-issue-title-error" class="field-error" aria-live="polite"></p>
-              </div>
-              <div class="field">
-                <label class="field-label" for="project-issue-body">Body</label>
-                <textarea id="project-issue-body" rows="8" aria-describedby="project-issue-body-helper project-issue-body-error"></textarea>
-                <p id="project-issue-body-helper" class="field-helper">Type or paste the spec, or load it from a file below.</p>
-                <p id="project-issue-body-error" class="field-error" aria-live="polite"></p>
-              </div>
-              <div class="field">
-                <label class="field-label" for="project-issue-path">Spec file</label>
-                <input id="project-issue-path" type="text" spellcheck="false" placeholder="/path/to/spec.md" aria-describedby="project-issue-path-helper project-issue-path-error" />
-                <p id="project-issue-path-helper" class="field-helper">The full path of a <code>.md</code> file; Load from file puts its text in the body.</p>
-                <p id="project-issue-path-error" class="field-error" aria-live="polite"></p>
-              </div>
-              <div class="actions">
-                <button id="project-issue-load" type="button" class="ghost">Load from file…</button>
-                <button id="project-issue-file" type="button" class="secondary">File issue</button>
-              </div>
-            </div>
+            <div id="project-added-error" class="inline-errors"></div>
           </div>
         </div>
       </div>
       <footer class="modal-footer actions dialog-actions">
         <button id="project-cancel" type="button" class="ghost">Cancel</button>
+        <button id="project-rest" type="button" class="secondary" hidden>Use your recommendations for the rest</button>
+        <button id="project-send-back" type="button" class="secondary" hidden>Send back</button>
         <button id="project-back" type="button" class="secondary" hidden>Back</button>
-        <button id="project-recommend" type="button" class="primary">Recommend a stack</button>
-        <button id="project-create-go" type="button" class="primary" hidden>Create project</button>
+        <button id="project-go" type="button" class="primary">Start planning</button>
+        <button id="project-send" type="button" class="primary" hidden>Send answers</button>
+        <button id="project-make" type="button" class="primary" hidden>Make project</button>
         <button id="project-done" type="button" class="primary" hidden>Done</button>
       </footer>
     </dialog>

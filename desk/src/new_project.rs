@@ -1,27 +1,26 @@
-//! Paja Desk's New project: `paja init --recommend`, `paja init --new` and `paja init --connect`
-//! for a person with no terminal, the checks the form makes before any runs, and a spec read from
-//! a file for the project's first issue. Each function returns the JSON the window shows; the rules are the
-//! core's (`paja::init`), and the window's `view.js` decides what to show from them.
+//! Paja Desk's New project: Mestari's planning interview (`paja project start`, `answer`, `show`
+//! and `make`) and `paja init --connect` for a person with no terminal, and the checks the form
+//! makes before any runs. Each function returns the JSON the window shows; the rules are the
+//! core's (`paja::init`, `paja::mestari::interview`), and the window's `view.js` decides what to
+//! show from them.
 
 use std::path::{Path, PathBuf};
 
 use paja::home::Home;
 use serde_json::{json, Map, Value};
 
-/// The event that carries each progress line of a project being created to the window.
+/// The event that carries each progress line of a round, a plan or a project being made to the
+/// window.
 pub const PROGRESS: &str = "paja://init-progress";
 
-/// The largest spec file [`read_spec_in`] reads.
-const SPEC_MOST_BYTES: u64 = 1024 * 1024;
-
-/// What the core would refuse in the New project form, before anything runs:
-/// `{suggested_folder, target, skeleton, errors}`; `skeleton` is the kind a typed stack gets
-/// (`built-in` or `generated`, null with none typed). `errors` maps `name`, `folder` and `stack` to the core's
-/// words for each value it refuses; a field left empty is not judged (the window says what an
-/// empty one needs). `target` is `<folder>/<name>`, where the project goes, once both are given;
-/// `suggested_folder` the folder of the newest checkout Paja remembers, null when there is none.
-pub fn check_in(home: &Home, name: &str, folder: &str, stack: &str) -> Value {
-    let (name, folder, stack) = (name.trim(), folder.trim(), stack.trim());
+/// What the core would refuse in New project's Start step, before anything runs:
+/// `{suggested_folder, target, errors}`. `errors` maps `name`, `folder` and `spec` to the words
+/// for each value refused (the core's for the name and the project's folder); a field left empty
+/// is not judged (the window says what an empty one needs). `target` is `<folder>/<name>`, where
+/// the project goes, once both are given; `suggested_folder` the folder of the newest checkout
+/// Paja remembers, null when there is none.
+pub fn check_in(home: &Home, name: &str, folder: &str, spec: &str) -> Value {
+    let (name, folder, spec) = (name.trim(), folder.trim(), spec.trim());
     let mut errors = Map::new();
     let mut refuse = |field: &str, err: anyhow::Error| {
         errors.insert(field.to_string(), json!(format!("{err:#}")));
@@ -31,22 +30,20 @@ pub fn check_in(home: &Home, name: &str, folder: &str, stack: &str) -> Value {
             refuse("name", err);
         }
     }
-    if !stack.is_empty() {
-        if let Err(err) = paja::init::check_stacks(stack) {
-            refuse("stack", err);
-        }
-    }
     let target = (!name.is_empty() && !folder.is_empty()).then(|| Path::new(folder).join(name));
     if !folder.is_empty() {
         if let Err(err) = check_folder(Path::new(folder), target.as_deref()) {
             refuse("folder", err);
         }
     }
-    let skeleton = (!stack.is_empty()).then(|| paja::init::skeleton_of(stack));
+    if !spec.is_empty() {
+        if let Err(err) = check_spec(Path::new(spec)) {
+            refuse("spec", err);
+        }
+    }
     json!({
         "suggested_folder": suggested_folder(home),
         "target": target,
-        "skeleton": skeleton,
         "errors": errors,
     })
 }
@@ -70,6 +67,28 @@ fn check_folder(folder: &Path, target: Option<&Path>) -> anyhow::Result<()> {
     }
 }
 
+/// The spec: the full path of a Markdown file, since Desk has no folder of its own to read a
+/// relative one from. The interview reads it, and refuses one it can't read, an empty one and
+/// one too long, in its own words.
+fn check_spec(spec: &Path) -> anyhow::Result<()> {
+    if !spec.is_absolute() {
+        anyhow::bail!(
+            "{} is not a full path; give the whole path of your spec's `.md` file",
+            spec.display()
+        );
+    }
+    let markdown = spec
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    if !markdown {
+        anyhow::bail!(
+            "{} is not a Markdown file; give the full path of a `.md` file",
+            spec.display()
+        );
+    }
+    Ok(())
+}
+
 /// The folder of the newest checkout Paja remembers (`paja work sync` records it), where a new
 /// project likely goes too.
 fn suggested_folder(home: &Home) -> Option<PathBuf> {
@@ -77,60 +96,100 @@ fn suggested_folder(home: &Home) -> Option<PathBuf> {
     newest.parent().map(Path::to_path_buf)
 }
 
-/// Stacks for what the person is `building`, with their `prefer`ences as typed (split on
-/// commas), as `paja --json init --recommend` prints them.
-pub fn recommend_in(home: &Home, building: &str, prefer: &str) -> Value {
-    let prefer = paja::init::split_preferences(prefer);
-    paja::init::recommend(home, building, &prefer)
-        .and_then(|found| Ok(serde_json::to_value(found)?))
-        .unwrap_or_else(crate::error)
-}
-
-/// What New project asks `paja init --new` for.
-pub struct NewProject<'a> {
+/// What New project's Start step gives `paja project start`, as typed.
+pub struct Start<'a> {
     pub name: &'a str,
-    pub stack: &'a str,
     /// The folder the project goes in, as `<folder>/<name>`.
     pub folder: &'a str,
+    /// What the person is building, in their words; may be empty when `spec` is given.
+    pub about: &'a str,
+    /// The full path of their spec's `.md` file, or empty.
+    pub spec: &'a str,
+    /// Their preferred languages or frameworks, separated by commas, or empty.
+    pub prefer: &'a str,
 }
 
-/// Create the project as `paja init --new` does, handing `on_line` each progress line: a local
-/// git project, with nothing on GitHub, so Repositories can't add it until it is connected
-/// ([`connect_in`]). Returns `{project}`, the report `paja --json init --new` prints, or
-/// `{error}`; a form the core would refuse is refused before anything runs.
-pub fn create_in(home: &Home, form: &NewProject, on_line: impl Fn(&str) + 'static) -> Value {
-    let checked = check_in(home, form.name, form.folder, form.stack);
-    let required = [
-        ("name", form.name),
-        ("folder", form.folder),
-        ("stack", form.stack),
-    ];
-    if let Some((field, _)) = required.iter().find(|(_, v)| v.trim().is_empty()) {
-        return json!({ "error": format!("New project needs a {field}; fill it in, then create the project") });
+/// Start Mestari's planning interview as `paja project start` does, handing `on_line` each
+/// progress line: its first round as `paja --json project show` prints the interview, or
+/// `{error}`. A form the core would refuse is refused before anything runs.
+pub fn start_in(home: &Home, form: &Start, on_line: impl Fn(&str) + 'static) -> Value {
+    let (name, folder) = (form.name.trim(), form.folder.trim());
+    let (about, spec) = (form.about.trim(), form.spec.trim());
+    let required = [("name", name), ("folder", folder)];
+    if let Some((field, _)) = required.iter().find(|(_, v)| v.is_empty()) {
+        return json!({ "error": format!("New project needs a {field}; fill it in, then start planning") });
     }
+    if about.is_empty() && spec.is_empty() {
+        return json!({ "error": "Say what you are building, or give your spec's .md file, then start planning" });
+    }
+    let checked = check_in(home, name, folder, spec);
     if let Some(refused) = checked["errors"]
         .as_object()
         .and_then(|e| e.values().next())
     {
         return json!({ "error": refused });
     }
-    let folder = PathBuf::from(form.folder.trim());
-    let options = paja::init::NewOptions {
-        name: form.name.trim().to_string(),
-        stack: form.stack.trim().to_string(),
-        dir: Some(folder.join(form.name.trim())),
+    let folder = PathBuf::from(folder);
+    let options = paja::init::ProjectOptions {
+        name: name.to_string(),
+        dir: Some(folder.join(name)),
+        about: (!about.is_empty()).then(|| about.to_string()),
+        spec: (!spec.is_empty()).then(|| PathBuf::from(spec)),
+        prefer: paja::init::split_preferences(form.prefer),
     };
-    match paja::mestari::listening(on_line, || paja::init::run_new(home, &folder, options)) {
-        Ok(report) => json!({ "project": report }),
-        Err(err) => json!({ "error": format!("{err:#}") }),
-    }
+    paja::mestari::listening(on_line, || {
+        paja::init::start_project(home, &folder, options)
+    })
+    .and_then(|interview| Ok(serde_json::to_value(interview)?))
+    .unwrap_or_else(crate::error)
+}
+
+/// Answer the open round of interview `name` with `answers` (`paja project answer`'s JSON),
+/// handing `on_line` each progress line: the next round, or the plan, as `paja --json project
+/// show` prints the interview, or `{error}`.
+pub fn answer_in(
+    home: &Home,
+    name: &str,
+    answers: &Value,
+    on_line: impl Fn(&str) + 'static,
+) -> Value {
+    paja::mestari::listening(on_line, || {
+        paja::mestari::interview::answer(home, name, answers)
+    })
+    .and_then(|interview| Ok(serde_json::to_value(interview)?))
+    .unwrap_or_else(crate::error)
+}
+
+/// Make interview `name`'s planned project as `paja project make` does, or with a `note` send
+/// the plan back to Mestari, handing `on_line` each progress line: `{interview, project}` as
+/// `paja --json project make` prints it (`project` null after a note), or `{error}`. An empty
+/// note is no note.
+pub fn make_in(
+    home: &Home,
+    name: &str,
+    note: Option<&str>,
+    on_line: impl Fn(&str) + 'static,
+) -> Value {
+    let note = note.map(str::trim).filter(|n| !n.is_empty());
+    paja::mestari::listening(on_line, || paja::init::make_project(home, name, note))
+        .and_then(|made| Ok(serde_json::to_value(made)?))
+        .unwrap_or_else(crate::error)
+}
+
+/// The interview New project reopens at, read from the log as `paja --json project show` with
+/// no name prints it: `{interview}`, null before any was started.
+pub fn open_in(home: &Home) -> Value {
+    paja::mestari::interview::newest(home)
+        .map(|interview| json!({ "interview": interview }))
+        .unwrap_or_else(crate::error)
 }
 
 /// Connect the local project at `path` to the GitHub repository the person created for it
-/// (`owner/name` or its URL), as `paja init --connect` does, then add it as Repositories' Add
-/// does. Returns `{connected, added, add_error}`: `connected` the report `paja --json init
-/// --connect` prints, `added` the sync's report, or `add_error` why the project couldn't be
-/// added; or `{error}` when it wasn't connected.
+/// (`owner/name` or its URL), as `paja init --connect` does, which files a planned project's
+/// first issues, then add it as Repositories' Add does. Returns `{connected, added, add_error}`:
+/// `connected` the report `paja --json init --connect` prints (its `issues` the plan's, filed),
+/// `added` the sync's report, or `add_error` why the project couldn't be added; or `{error}`
+/// when it wasn't connected.
 pub fn connect_in(home: &Home, path: &str, repository: &str) -> Value {
     let (path, repository) = (path.trim(), repository.trim());
     if path.is_empty() || repository.is_empty() {
@@ -152,38 +211,6 @@ pub fn connect_in(home: &Home, path: &str, repository: &str) -> Value {
     })
 }
 
-/// The text of the Markdown spec at `path`, for the project's first issue: `{"text": ...}`.
-pub fn read_spec_in(path: &str) -> Value {
-    read_spec(Path::new(path.trim()))
-        .map(|text| json!({ "text": text }))
-        .unwrap_or_else(crate::error)
-}
-
-fn read_spec(path: &Path) -> anyhow::Result<String> {
-    use anyhow::Context;
-    let markdown = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"));
-    if !markdown {
-        anyhow::bail!(
-            "{} is not a Markdown file; give the full path of a `.md` file",
-            path.display()
-        );
-    }
-    let size = std::fs::metadata(path)
-        .with_context(|| format!("reading {}; check the path", path.display()))?
-        .len();
-    if size > SPEC_MOST_BYTES {
-        anyhow::bail!(
-            "{} is {size} bytes, more than Desk reads for a spec (1 MiB); paste the part you \
-             want instead",
-            path.display()
-        );
-    }
-    std::fs::read_to_string(path)
-        .with_context(|| format!("reading {} as UTF-8 text", path.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,43 +225,35 @@ mod tests {
         assert!(ok.success(), "git {args:?}");
     }
 
+    fn core(err: anyhow::Error) -> Value {
+        json!(format!("{err:#}"))
+    }
+
     #[test]
-    fn the_form_is_refused_in_the_cores_words_before_anything_runs() {
+    fn the_start_step_is_refused_in_the_cores_words_before_anything_runs() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         let folder = dir.path().join("src");
         let shown = folder.display().to_string();
-        let fine = check_in(&home, "app", &shown, "rust");
+        let spec = dir.path().join("spec.MD").display().to_string();
+        let fine = check_in(&home, "app", &shown, &spec);
         assert_eq!(fine["errors"], json!({}), "{fine}");
-        assert_eq!(fine["skeleton"], "built-in", "{fine}");
-        assert_eq!(check_in(&home, "", "", "Go")["skeleton"], "generated");
-        // Several stacks, separated by commas as the preferences are, are one generated skeleton.
-        let both = check_in(&home, "", "", "go, typescript");
-        assert_eq!(both["errors"], json!({}), "{both}");
-        assert_eq!(both["skeleton"], "generated", "{both}");
-        let gap = check_in(&home, "", "", "go,,ts");
-        assert_eq!(
-            gap["errors"]["stack"],
-            json!(format!(
-                "{:#}",
-                paja::init::check_stacks("go,,ts").unwrap_err()
-            ))
-        );
         assert_eq!(fine["target"], json!(folder.join("app")), "{fine}");
         assert_eq!(fine["suggested_folder"], Value::Null, "{fine}");
 
-        let bad = check_in(&home, "my app", "src", "c$");
-        let core = |err: anyhow::Error| json!(format!("{err:#}"));
+        let bad = check_in(&home, "my app", "src", "spec.txt");
         assert_eq!(
             bad["errors"]["name"],
             core(paja::init::check_name("my app").unwrap_err())
         );
-        assert_eq!(
-            bad["errors"]["stack"],
-            core(paja::init::check_stacks("c$").unwrap_err())
-        );
         let relative = bad["errors"]["folder"].as_str().unwrap_or_default();
         assert!(relative.contains("not a full path"), "{bad}");
+        let spec_error = bad["errors"]["spec"].as_str().unwrap_or_default();
+        assert!(spec_error.contains("not a full path"), "{bad}");
+        let notes = dir.path().join("notes.txt").display().to_string();
+        let text = check_in(&home, "", "", &notes);
+        let spec_error = text["errors"]["spec"].as_str().unwrap_or_default();
+        assert!(spec_error.contains("not a Markdown file"), "{text}");
 
         // A clone folder that already holds something is the folder's error, as the core says it.
         std::fs::create_dir_all(folder.join("app")).unwrap();
@@ -244,21 +263,35 @@ mod tests {
         assert_eq!(taken["errors"]["folder"], core(target), "{taken}");
         // An empty field is the window's to judge.
         assert_eq!(check_in(&home, "", "", "")["errors"], json!({}));
-        // Nothing ran: no gh, no event.
-        assert!(home.events().read_all().unwrap().is_empty());
-        let refused = create_in(
-            &home,
-            &NewProject {
-                name: "my app",
-                stack: "rust",
-                folder: &shown,
-            },
-            |_| {},
-        );
+
+        fn start<'a>(folder: &'a str, name: &'a str, about: &'a str, spec: &'a str) -> Start<'a> {
+            Start {
+                name,
+                folder,
+                about,
+                spec,
+                prefer: "rust, axum",
+            }
+        }
+        let refused = start_in(&home, &start(&shown, "my app", "books", ""), |_| {});
         assert_eq!(
             refused,
             json!({ "error": core(paja::init::check_name("my app").unwrap_err()) })
         );
+        let nothing = start_in(&home, &start(&shown, "books", " ", ""), |_| {});
+        let error = nothing["error"].as_str().unwrap_or_default();
+        assert!(error.contains("Say what you are building"), "{nothing}");
+        // The interview reads the spec, and refuses one that isn't there in its own words.
+        let missing = dir.path().join("gone.md").display().to_string();
+        let unread = start_in(&home, &start(&shown, "books", "", &missing), |_| {});
+        let error = unread["error"].as_str().unwrap_or_default();
+        assert!(
+            error.contains("gone.md") && error.contains("check the path"),
+            "{unread}"
+        );
+        // Nothing ran: no interview, no event.
+        assert!(home.events().read_all().unwrap().is_empty());
+        assert_eq!(open_in(&home), json!({ "interview": null }));
     }
 
     #[test]
@@ -283,49 +316,77 @@ mod tests {
         assert_eq!(shown["suggested_folder"], json!(dir.path().join("new")));
     }
 
+    /// A home whose log holds interview `books`, started, then asked its first round, as
+    /// `paja project start` records them.
+    fn asked(dir: &Path) -> Home {
+        use paja::mestari::interview::{EV_ASKED, EV_STARTED};
+        let home = Home::at(dir.join("home")).unwrap();
+        let lock = home.lock().unwrap();
+        let started = json!({
+            "name": "books",
+            "dir": dir.join("src").join("books"),
+            "about": "a reading list",
+            "spec": null,
+            "prefer": [],
+        });
+        let id = home
+            .events()
+            .append(&lock, EV_STARTED, started)
+            .unwrap()
+            .seq;
+        let question = json!({
+            "id": "q1", "title": "Who reads it?", "body": "B", "options": ["Me", "Friends"],
+            "recommended": 1, "kind": "product", "requires": [],
+        });
+        let proposal = json!({ "questions": [question], "spec_answers": [] });
+        let asked = json!({ "interview": id, "proposal": proposal, "step": null });
+        home.events().append(&lock, EV_ASKED, asked).unwrap();
+        home
+    }
+
     #[test]
-    fn a_recommendation_with_nothing_to_go_on_is_the_cores_error() {
+    fn new_project_reopens_at_the_round_the_log_records() {
         let dir = tempfile::tempdir().unwrap();
-        let home = Home::at(dir.path().join("home")).unwrap();
-        let core = paja::init::recommend(&home, " ", &[]).unwrap_err();
+        let home = asked(dir.path());
+        let opened = open_in(&home);
+        let shown = paja::mestari::interview::show(&home, Some("books")).unwrap();
+        assert_eq!(opened, json!({ "interview": shown }), "{opened}");
+        assert_eq!(opened["interview"]["state"], "asking", "{opened}");
+        assert_eq!(opened["interview"]["round"]["number"], 1, "{opened}");
         assert_eq!(
-            recommend_in(&home, " ", "rust, axum"),
-            json!({ "error": format!("{core:#}") })
+            opened["interview"]["round"]["questions"][0]["recommended"],
+            1
         );
     }
 
     #[test]
-    fn a_spec_is_read_from_a_markdown_file_only() {
+    fn an_answer_or_a_make_the_core_refuses_is_its_error_and_runs_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let spec = dir.path().join("spec.MD");
-        std::fs::write(&spec, "# Add search\n\nGoal: find things.\n").unwrap();
-        let read = read_spec_in(&format!(" {} ", spec.display()));
-        assert_eq!(read["text"], "# Add search\n\nGoal: find things.\n");
-        let notes = dir.path().join("notes.txt");
-        std::fs::write(&notes, "x").unwrap();
-        let refused = read_spec_in(&notes.display().to_string());
-        let error = refused["error"].as_str().unwrap_or_default();
-        assert!(error.contains("not a Markdown file"), "{refused}");
-        let missing = read_spec_in(&dir.path().join("gone.md").display().to_string());
-        let error = missing["error"].as_str().unwrap_or_default();
-        assert!(error.contains("check the path"), "{missing}");
+        let home = asked(dir.path());
+        let before = home.events().read_all().unwrap().len();
+        let given = json!({ "q1": { "pick": 5 } });
+        let refused = answer_in(&home, "books", &given, |_| {});
+        let core_error = paja::mestari::interview::answer(&home, "books", &given).unwrap_err();
+        assert_eq!(refused, json!({ "error": core(core_error) }));
+        let early = make_in(&home, "books", Some("  "), |_| {});
+        let core_error = paja::init::make_project(&home, "books", None).unwrap_err();
+        assert_eq!(early, json!({ "error": core(core_error) }));
+        let unknown = answer_in(&home, "films", &json!({}), |_| {});
+        let error = unknown["error"].as_str().unwrap_or_default();
+        assert!(error.contains("no interview named films"), "{unknown}");
+        assert_eq!(home.events().read_all().unwrap().len(), before);
     }
 
+    /// A local project `paja init --new` made in `<folder>/app`.
     #[cfg(unix)]
-    fn create(home: &Home, folder: &Path) -> (Value, Vec<String>) {
-        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let into = heard.clone();
-        let created = create_in(
-            home,
-            &NewProject {
-                name: "app",
-                stack: "rust",
-                folder: &folder.display().to_string(),
-            },
-            move |line| into.lock().unwrap().push(line.to_string()),
-        );
-        let heard = heard.lock().unwrap().clone();
-        (created, heard)
+    fn made(home: &Home, folder: &Path) -> PathBuf {
+        let options = paja::init::NewOptions {
+            name: "app".to_string(),
+            stack: "rust".to_string(),
+            dir: Some(folder.join("app")),
+        };
+        let report = paja::init::run_new(home, folder, options).unwrap();
+        PathBuf::from(report.directory)
     }
 
     /// An empty bare repository at `<folder>/app-origin.git`, which the fake `gh repo view` run in
@@ -350,39 +411,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_new_project_is_made_locally_then_connected_added_and_takes_a_first_issue() {
+    fn a_local_project_is_connected_then_added() {
         crate::tests::fake_gh();
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         let folder = dir.path().join("src");
         std::fs::create_dir_all(&folder).unwrap();
-        let (created, heard) = create(&home, &folder);
-        let project = folder.join("app");
-        assert_eq!(
-            created["project"]["directory"],
-            project.display().to_string(),
-            "{created}"
-        );
-        assert_eq!(created["project"]["skeleton"], "built-in");
-        assert!(created["project"].get("repo").is_none(), "{created}");
-        // The window heard each stage, as `paja init --new` writes them on stderr, and nothing
-        // asked GitHub.
-        assert_eq!(
-            heard.first().map(String::as_str),
-            Some(format!("init: making {} a git repository", project.display()).as_str())
-        );
-        assert_eq!(
-            heard.last().map(String::as_str),
-            Some("init: committing the skeleton on main")
-        );
-        assert!(!project.join("gh.log").exists() && !folder.join("gh.log").exists());
+        let project = made(&home, &folder);
 
         // Connected to the repository the person made, it is added as Repositories' Add adds a
-        // checkout: Desk knows where acme/app is now.
+        // checkout: Desk knows where acme/app is now. No interview made it, so no issue is filed.
         let bare = github_repository(&folder, &project);
         let connected = connect_in(&home, &format!(" {} ", project.display()), " acme/app ");
         assert_eq!(connected["connected"]["repo"], "acme/app", "{connected}");
         assert_eq!(connected["connected"]["pushed"], true, "{connected}");
+        assert_eq!(connected["connected"]["issues"], json!([]), "{connected}");
         assert_eq!(connected["add_error"], Value::Null, "{connected}");
         assert_eq!(connected["added"]["repo"], "acme/app", "{connected}");
         let pushed = std::process::Command::new("git")
@@ -395,17 +438,9 @@ mod tests {
             paja::jono::known_checkouts(&home, "acme/app").unwrap(),
             std::slice::from_ref(&project)
         );
-        let filed = crate::work_file_in(&home, "acme/app", "Add search", "Goal: ...", dir.path());
-        assert_eq!(
-            filed["url"], "https://github.com/acme/app/issues/9",
-            "{filed}"
-        );
         let log = std::fs::read_to_string(project.join("gh.log")).unwrap();
         assert!(log.contains("label create paja "), "{log}");
-        assert!(
-            log.contains("issue create --label paja --title Add search"),
-            "{log}"
-        );
+        assert!(!log.contains("issue create"), "{log}");
         assert!(!log.contains("repo create"), "{log}");
     }
 
@@ -417,9 +452,7 @@ mod tests {
         let home = Home::at(dir.path().join("home")).unwrap();
         let folder = dir.path().join("src");
         std::fs::create_dir_all(&folder).unwrap();
-        let (created, _) = create(&home, &folder);
-        assert!(created.get("error").is_none(), "{created}");
-        let project = folder.join("app");
+        let project = made(&home, &folder);
         std::fs::write(project.join("gh-down"), "").unwrap();
         let failed = connect_in(&home, &project.display().to_string(), "acme/app");
         let error = failed["error"].as_str().unwrap_or_default();
@@ -439,9 +472,5 @@ mod tests {
             .as_str()
             .unwrap_or_default()
             .contains("not a full path"));
-        // A project folder already there is refused before anything is written.
-        let (again, _) = create(&home, &folder);
-        let error = again["error"].as_str().unwrap_or_default();
-        assert!(error.contains("is not empty"), "{again}");
     }
 }
