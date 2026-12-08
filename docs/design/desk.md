@@ -147,7 +147,7 @@ serves, and nowhere else.
      they are; with two or more it also offers `all repositories`;
   3. the pool's state: its status indicator (`running`, `paused`, `stopping` or `stopped`, see Status; `view.js`'s
      `barState`), how long a running pool has run (`for 3h 12m ·`, from the pool's `started_ms`, ticking each second)
-     and the workers up of all it has;
+     and the workers on an item of all it has (`1/4 working`);
   4. on the right, the actions on the whole factory: New work, then the pool's run buttons (`barButtons`: Stop now,
      then the primary, last).
 
