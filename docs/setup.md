@@ -285,19 +285,20 @@ paja project make my-app [--note "<what to change>"]
 
 `start` checks the name and the folder as `init --new` does (the folder must be empty or missing), needs `--about`,
 `--spec` or both, and prints the first round. A spec file over 60,000 characters is refused. Each round has at most six
-product, intent and preference questions, `{id, title, body, options, recommended, kind}`, asked only once the
-questions they rest on (`requires`) are settled; `spec_answers` lists what your spec already answers, each with its
-quote. A `preference` question names one part the product needs (its storage, backend or frontend, say) and offers
-the technologies that fit it, Mestari's choice recommended and `No preference` last. Every other technical choice
-is Mestari's own, each with a one-line reason; a preference that fits badly is left out and the reason says why. Answer with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, "q3": {"text": "..."}}`
-(options count from 0), plus `"rest": "recommend"` to take Mestari's recommendations for the rest and `"changed":
-{"s1": "..."}` to change an answer taken from the spec. After round eight the rest take the recommendations. When
-nothing is left open, `answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer,
-by, why}], stacks, issues: [{title, body, depends_on}]}`, three to eight issues in build order. `show` reads the log
-only; without a name it shows the interview started last, as Paja Desk's New project reopens at it. If a step's agent fails (`state` is `stopped`), `paja project answer my-app` with the answers `{}` goes on. Each
-round and the plan are one session on the `interview` role, with no tools and no repository, on the host; one refused
-while a usage window is nearly used records nothing. The MCP tools `project_start`, `project_answer` and `project_show`
-return the same JSON.
+product, intent and preference questions, `{id, title, body, options, recommended, kind}`, asked only once the questions
+they rest on (`requires`) are settled; `spec_answers` lists what your spec already answers, each with its quote. A
+`preference` question names one part the product needs (its storage, backend or frontend, say) and offers the
+technologies that fit it, Mestari's choice recommended and `No preference` last. Every other technical choice is
+Mestari's own, each with a one-line reason; a preference that fits badly is left out and the reason says why. Answer
+with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, "q3": {"text": "..."}}` (options count
+from 0), plus `"rest": "recommend"` to take Mestari's recommendations for the rest and `"changed": {"s1": "..."}` to
+change an answer taken from the spec. After round eight the rest take the recommendations. When nothing is left open,
+`answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer, by, why}], stacks,
+issues: [{title, body, depends_on}]}`, three to eight issues in build order. `show` reads the log only; without a name
+it shows the interview started last, as Paja Desk's New project reopens at it. If a step's agent fails (`state` is
+`stopped`), `paja project answer my-app` with the answers `{}` goes on. Each round and the plan are one session on the
+`interview` role, with no tools and no repository, on the host; one refused while a usage window is nearly used records
+nothing. The MCP tools `project_start`, `project_answer` and `project_show` return the same JSON.
 
 `make` makes the planned project, recording `interview.made`: the folder becomes what `init --new` makes for the plan's
 stacks (the built-in skeleton, or a generated one, whose agent is given the plan's summary so its one page, command or

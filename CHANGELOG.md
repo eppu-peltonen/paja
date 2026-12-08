@@ -23,6 +23,15 @@ release given the wrong number keeps it, and the next one is numbered from it by
   chooses its stacks in the plan; on a terminal, `paja init --new <name>` without `--stack` runs the same interview.
   `paja init --new <name> --stack <stack>` still makes a project straight away.
 
+- **The interview asks your preference for each part of the project.** Mestari works out the parts a new project
+  needs (where its data is kept, a backend API, a frontend, how it runs) and asks for each whether you prefer a
+  technology, recommending its own choice and saying why it is a mainstream one; your spec answers it where it can.
+  Questions can have the kind `preference`. Mestari weighs each dependency in the plan and says what it saves,
+  rather than reaching for little-known libraries.
+
+- **Make project no longer fails on a stack name with brackets or commas.** The plan's stacks are made usable names
+  when the project is made, and the plan names at most four, the languages and frameworks only.
+
 ## 0.7.0
 
 - **Huolto checks the whole codebase along the axes you choose.** A repository can declare in `.paja/huolto`, on its

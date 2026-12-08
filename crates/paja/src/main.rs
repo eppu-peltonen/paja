@@ -189,9 +189,9 @@ enum Command {
         )]
         connect: Option<String>,
     },
-    /// Plan a new project with Mestari before it is made: rounds of product, intent and
-    /// preference questions, each with a recommended answer, then a plan (its decisions, stacks and first issues),
-    /// which `make` makes.
+    /// Plan a new project with Mestari before it is made: rounds of product, intent and preference
+    /// questions, each with a recommended answer, then a plan (its decisions, stacks and first
+    /// issues), which `make` makes.
     Project {
         #[command(subcommand)]
         command: paja::init::ProjectCommand,
