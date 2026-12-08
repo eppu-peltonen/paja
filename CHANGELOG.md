@@ -17,6 +17,39 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.8.0
+
+- **New project is Mestari's planning interview.** Paja Desk's New project, and `paja project start|answer|show` (MCP
+  `project_start`, `project_answer`, `project_show`), take what you are building and an optional spec file, then
+  Mestari asks rounds of product and intent questions, each with its recommended answer, settles what the spec
+  already answers, and ends with a plan of three to eight issues in build order and its technical choices. Review
+  the plan, send it back with a note or make the project (`paja project make`); New project reopens at the step the
+  log records. The interview runs on the new `interview` model role (opus unless you choose another), with no tools.
+
+- **Connect to GitHub files the plan's first issues.** `paja init --connect` on a project the interview made files
+  the plan's issues in build order, each with the work label and a `Depends on #N` line naming the real issue
+  numbers. A second connect after a failure files only what is missing. `--json` and the MCP tool `init` gain
+  `issues`.
+
+- **A new project can be made from several stacks.** `paja init --new --stack` and Desk's Another stack take names
+  separated by commas; `--json` keeps `stack` (the names joined) and adds `stacks`.
+
+- **New projects use the `factory` work label.** A project New project makes now gets the same default labels
+  (`factory`, `factory-follow-up`) as every other way of setting a repository up, instead of `paja`. Existing
+  repositories keep the labels their `.paja/labels` names.
+
+- **Huolto runs each axis at most once a week.** A landed fix for one of its proposals no longer makes the axis due
+  at once; it waits for the weekly run, where it still waives the ten-landings minimum.
+
+- **New project shows that Mestari is working.** While a step runs, the pressed button gives its place to a spinner
+  and a notification says what Mestari is doing and for how long.
+
+- **A dialog no longer closes when a text selection ends outside it.** Every Desk dialog closes on its overlay only
+  when both the press and the release fall outside it.
+
+- **Desk's header counts workers on an item** (`0/2 working`), not workers that are up. Reviewer verdicts and other
+  states show through the status indicator, and labels are in sentence case.
+
 - **A project made without GitHub waits under Repositories.** Closing New project after Make project without connecting
   no longer loses track of the project: Paja Desk's Repositories lists it, marked Not on GitHub, with Connect to GitHub,
   which fills in Add a repository so Add connects it and files the plan's first issues. One connected whose add failed
