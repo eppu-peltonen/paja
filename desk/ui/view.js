@@ -79,10 +79,13 @@ const STATUSES = {
   stopped: { word: "stopped", icon: "■", tone: "gray" },
   paused: { word: "paused", icon: "‖", tone: "warning" },
   stopping: { word: "stopping", icon: "◧", tone: "warning" },
+  passed: { word: "passed", icon: "✓", tone: "success" },
+  refused: { word: "refused", icon: "✕", tone: "error" },
 };
 // The core's names for those states: an item's status, a board column, a worker's outcome, a
-// stage's state.
+// stage's state, a reviewer's verdict.
 const STATUS_OF = {
+  pass: "passed", block: "refused", pending: "waiting",
   active: "running", now: "running",
   queued: "waiting", backlog: "waiting", ready: "waiting", blocked: "waiting", idle: "waiting", todo: "waiting",
   escalated: "needs-you", held: "needs-you", needs_you: "needs-you",
@@ -132,12 +135,6 @@ function labelTags(card, item) {
 // `first`, `rework 1`, `rework 2`: the review round (1 up) as the person reads it.
 function roundLabel(round) {
   return !round || round <= 1 ? "first" : `rework ${round - 1}`;
-}
-
-// One mark per reviewer: pending, pass or block.
-const MARKS = { pending: "…", pass: "✓", block: "✗" };
-function verdictMark(verdict) {
-  return MARKS[verdict] ?? "?";
 }
 
 // The first line of a question, for one-line lists.
@@ -1294,7 +1291,7 @@ function closeNoteError(note) {
 }
 
 const exported = {
-  MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, verdictMark, firstLine, short,
+  MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, firstLine, short,
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,

@@ -72,6 +72,10 @@ forbid crates/paja/src/init*/** crate::mcp\b -- init is below the MCP server; mo
 forbid desk/ui/*.css !desk/ui/tokens.css #[0-9a-fA-F]{3,8}([^\w-]|$)|\b(rgba?|hsla?)\( -- use a colour token from desk/ui/tokens.css by its role (docs/design/desk.md, Colour); an item's own colour is a class from the item-tag palette
 forbid desk/ui/*.css !desk/ui/tokens.css \bfont(-size)?\s*:[^;}]*\d(px|r?em|pt|%|vw|vh)|\bfont-size\s*:\s*(\.?\d|x*-?small|medium|x*-?large|larger|smaller) -- use a type style's tokens from desk/ui/tokens.css (docs/design/desk.md, Type)
 forbid desk/ui/*.css !desk/ui/tokens.css \b(padding|margin|gap|row-gap|column-gap)(-[a-z-]+)?\s*:[^;}]*\d(\.\d+)?px -- use a spacing token from desk/ui/tokens.css (docs/design/desk.md, Spacing)
+# A state shows through the status indicator or a notification, never as text in a support or
+# error colour. Counted as a ratchet: the status tones, the field error, `.error`, the meter's
+# near-limit figure, the recommended option and the needs-you action line are inherited.
+forbid desk/ui/*.css !desk/ui/tokens.css (^|[;{\s])color\s*:\s*var\(--cds-(support-[a-z]+|text-error)\) -- show a state with the status indicator (view.js's status) or a notification (docs/design/desk.md, Status)
 forbid desk/ui/*.html \sstyle\s*=|<style\b -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
 forbid desk/ui/*.js \.style\b|setAttribute\(\s*["']style|\bstyle\s*:\s*["'`] -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
 

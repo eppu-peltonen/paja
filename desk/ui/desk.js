@@ -842,15 +842,15 @@ function workerRow(card) {
   }
   const worker = card.worker;
   const reviews = worker.stage === "review" && (worker.reviews || []).length
-    ? worker.reviews.map((v) => el("span", { className: `mark-${v}`, title: v }, V.verdictMark(v)))
+    ? worker.reviews.flatMap((v, i) => (i ? [" ", statusEl(v)] : [statusEl(v)]))
     : "-";
   return openRow(worker.number, ui.repo, [
     titleCell(worker.title, V.files(worker.paths).text || "files unknown, runs alone"),
     el("td", {}, statusEl("running")),
     el("td", { className: "part" }, V.partOf(worker)),
     el("td", {}, V.doing(worker)),
-    el("td", {}, [card.merging ? el("span", { className: "flag" }, "merging ") : "", V.roundLabel(worker.round)]),
-    el("td", { className: "marks" }, reviews),
+    el("td", {}, card.merging ? `merging · ${V.roundLabel(worker.round)}` : V.roundLabel(worker.round)),
+    el("td", {}, reviews),
     numCell(clock(worker.since_ms)),
     numCell(clock(worker.admitted_ms)),
     numCell(V.tokens(worker.tokens)),
@@ -878,7 +878,7 @@ function renderWorkers() {
   // pool's, not a row's.
   const shrink = V.shrinkBy(data.status);
   const note = shrink > 0
-    ? [el("p", { className: "flag shrink-note" }, `Pool shrinking by ${shrink}: busy workers finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
+    ? [el("p", { className: "shrink-note" }, `Pool shrinking by ${shrink}: busy workers finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
     : [];
   const table = cards.length
     ? dataTable("Workers", WORKER_COLUMNS, cards.map(workerRow))
@@ -1552,7 +1552,7 @@ function runParts(run) {
   if (!run) return [el("p", { className: "muted" }, "No run has started this item yet.")];
   const parts = [];
   if (run.state === "interrupted") {
-    parts.push(el("p", { className: "warning-inline" }, "Interrupted: no paja run is working on it now. Start paja run in its checkout to go on from here."));
+    parts.push(el("p", {}, [statusEl("stopped"), " Interrupted: no paja run is working on it now. Start paja run in its checkout to go on from here."]));
   }
   if (run.state === "claimed") {
     parts.push(el("p", { className: "muted" }, "Claimed by hand since its last run, so paja run leaves it alone. Set it back to queued for a run to take it."));
