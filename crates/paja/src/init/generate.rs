@@ -207,16 +207,63 @@ fn named(stacks: &[String]) -> String {
     }
 }
 
+/// The longest stack name, in characters.
+const MAX_STACK_CHARS: usize = 60;
+
+/// Whether a stack name may hold `c`.
+fn stack_char(c: char) -> bool {
+    c.is_alphanumeric() || " -_.+#/".contains(c)
+}
+
+/// The stacks a plan names, as [`check_stacks`] takes them: separated by commas, each made a
+/// usable name. A character a name can't hold, a comma or a bracket among them, becomes a space,
+/// so `SvelteKit (adapter-node)` is `SvelteKit adapter-node`; spaces are collapsed, what comes
+/// before the first letter or digit is dropped, and a name over the limit is cut after its last
+/// whole word that fits. A name left empty, and one named twice, is dropped; none left is empty.
+pub fn plan_stacks(stacks: &[String]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for stack in stacks {
+        let name = usable_name(stack);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names.join(", ")
+}
+
+/// `stack` made a name [`check_stack`] takes, or empty when nothing in it can be one.
+fn usable_name(stack: &str) -> String {
+    let plain: String = stack
+        .chars()
+        .map(|c| if stack_char(c) { c } else { ' ' })
+        .collect();
+    let plain = plain.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let mut name = String::new();
+    for word in plain.split_whitespace() {
+        let with = if name.is_empty() {
+            word.to_string()
+        } else {
+            format!("{name} {word}")
+        };
+        if with.chars().count() > MAX_STACK_CHARS {
+            if name.is_empty() {
+                name = word.chars().take(MAX_STACK_CHARS).collect();
+            }
+            break;
+        }
+        name = with;
+    }
+    name
+}
+
 /// A stack name as the person typed it, trimmed, or the fix when it can't be used. It goes into
 /// prompts, so it is a short plain name: `go`, `Ruby on Rails`, `C#`, `c++`.
 fn check_stack(stack: &str) -> Result<String> {
     let stack = stack.trim();
     let ok = !stack.is_empty()
-        && stack.chars().count() <= 60
+        && stack.chars().count() <= MAX_STACK_CHARS
         && stack.starts_with(|c: char| c.is_alphanumeric())
-        && stack
-            .chars()
-            .all(|c| c.is_alphanumeric() || " -_.+#/".contains(c));
+        && stack.chars().all(stack_char);
     if !ok {
         bail!(
             "{stack:?} is not a usable stack name; use a language or framework name such as `go`, \
@@ -374,6 +421,37 @@ mod tests {
         for nothing in ["", "  "] {
             let error = check_stacks(nothing).unwrap_err().to_string();
             assert!(error.contains("no stack named"), "{nothing:?}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_plans_stacks_always_make_a_list_check_stacks_takes() {
+        let plan = |names: &[&str]| -> String {
+            plan_stacks(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            plan(&["SvelteKit (adapter-node)"]),
+            "SvelteKit adapter-node"
+        );
+        assert_eq!(
+            plan(&["go", "C#", "Ruby on Rails"]),
+            "go, C#, Ruby on Rails"
+        );
+        assert_eq!(plan(&["Node.js, TypeScript"]), "Node.js TypeScript");
+        assert_eq!(plan(&["(Postgres)", "go", " go "]), "Postgres, go");
+        assert_eq!(plan(&["()", "  "]), "");
+        let long = format!("{} tail", "word ".repeat(12));
+        let cut = plan(&[&long]);
+        assert_eq!(cut, "word ".repeat(12).trim());
+        let one_word = plan(&[&"x".repeat(70)]);
+        assert_eq!(one_word, "x".repeat(60));
+        for names in [
+            &["SvelteKit (adapter-node)", "SQLite [better-sqlite3]"][..],
+            &["-go", "a\nb", "Python 3.12 (FastAPI); uv", &long],
+            &["ÄÖ-kit", "c++ / CMake"],
+        ] {
+            let list = plan(names);
+            assert!(check_stacks(&list).is_ok(), "{names:?} gave {list:?}");
         }
     }
 

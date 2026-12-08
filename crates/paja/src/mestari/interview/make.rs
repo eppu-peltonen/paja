@@ -22,8 +22,8 @@ pub struct Ready {
     pub name: String,
     /// The project's folder, absolute.
     pub dir: PathBuf,
-    /// The plan's stacks, as `--stack` takes them: separated by commas.
-    pub stacks: String,
+    /// The plan's stacks as Mestari named them; `init` makes each a usable stack name.
+    pub stacks: Vec<String>,
     /// The plan's summary, redacted.
     pub summary: String,
     /// The plan as Markdown ([`plan_markdown`]), redacted.
@@ -55,7 +55,7 @@ pub fn ready(home: &Home, name: &str) -> Result<Ready> {
     let public = public(home, &dir);
     Ok(Ready {
         name: name.to_string(),
-        stacks: plan.stacks.join(", "),
+        stacks: plan.stacks.clone(),
         summary: public.redact(&plan.summary),
         plan: public.redact(&plan_markdown(name, plan)),
         spec: tree.started.spec.as_ref().map(|s| s.text.clone()),

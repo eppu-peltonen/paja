@@ -4,9 +4,10 @@
 //! commit. With a note, the plan goes back to Mestari instead and nothing is made. The plan's
 //! shape and Markdown are `mestari::interview`'s; the files and their places are this module's.
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use serde::Serialize;
 
+use super::generate::plan_stacks;
 use super::scaffold::{make, NewReport, Planned};
 use crate::home::Home;
 use crate::mestari::interview::{self, Interview};
@@ -44,6 +45,14 @@ pub fn make_project(home: &Home, name: &str, note: Option<&str>) -> Result<Made>
         });
     }
     let ready = interview::ready(home, name)?;
+    let stacks = plan_stacks(&ready.stacks);
+    if stacks.is_empty() {
+        bail!(
+            "the plan of {name} names no language or framework by name (it names {}); revise it \
+             with `paja project make {name} --note \"<the language or framework to use>\"`",
+            ready.stacks.join(", ")
+        );
+    }
     let brief = ready.brief();
     let mut files = vec![(PLAN_FILE, ready.plan.as_str())];
     if let Some(spec) = &ready.spec {
@@ -55,7 +64,7 @@ pub fn make_project(home: &Home, name: &str, note: Option<&str>) -> Result<Made>
         plan_file: PLAN_FILE,
         files,
     };
-    let project = make(home, &ready.name, &ready.dir, &ready.stacks, Some(&planned))?;
+    let project = make(home, &ready.name, &ready.dir, &stacks, Some(&planned))?;
     let interview = interview::made(home, &ready)?;
     Ok(Made {
         interview,
