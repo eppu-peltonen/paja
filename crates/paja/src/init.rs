@@ -26,6 +26,7 @@ mod connect;
 mod detect;
 mod files;
 mod generate;
+mod make;
 mod project;
 mod pull_request;
 mod recommend;
@@ -34,21 +35,22 @@ mod scaffold;
 mod shape;
 mod start;
 mod table;
-use claude::{new_claude_file, CLAUDE_FILE};
+mod terminal;
+use claude::{new_claude_file, planned_claude_file, CLAUDE_FILE};
 pub use connect::{run_connect, ConnectReport};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
 use files::{checks_file, commands_file, high_risk_file, protected_file};
 pub use generate::check_stacks;
-pub use project::{read_answers, start_project, ProjectOptions};
+pub use make::{make_project, Made};
+pub use project::{project, start_project, Project, ProjectCommand, ProjectOptions};
 use pull_request::prepare_and_open;
-pub use recommend::{
-    choose_stack, recommend, skeleton_of, split_preferences, Recommendation, Recommendations,
-};
+pub use recommend::{recommend, skeleton_of, split_preferences, Recommendation, Recommendations};
 pub use report::{Detected, Report};
 pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
 pub use start::before_run;
 use table::{detect_stacks, Stack};
+pub use terminal::plan_on_terminal;
 
 // The branch the pull request comes from (Mestari's init agent works on it too).
 use crate::mestari::INIT_BRANCH as BRANCH;

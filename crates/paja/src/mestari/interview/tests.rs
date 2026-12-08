@@ -3,10 +3,12 @@
 
 use serde_json::json;
 
+use super::make::plan_markdown;
 use super::prompt::{self, RoundAnswer};
 use super::tree::{
-    next, recommendations, settle_rest_round, By, Decision, Kind, Next, Proposal, Question, Spec,
-    Started, Tree, EV_ANSWERED, EV_ASKED, EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
+    next, recommendations, settle_rest_round, By, Decision, Kind, Next, Plan, Proposal, Question,
+    Spec, Started, Tree, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS,
+    ROUND_QUESTIONS,
 };
 use crate::events::Event;
 
@@ -326,4 +328,102 @@ fn the_prompts_fence_what_the_person_wrote_as_data() {
     let plan = prompt::plan_prompt(&tree);
     assert!(plan.starts_with("PAJA-INTERVIEW-PLAN."), "{plan}");
     assert!(plan.contains("3 to 8 `issues`"), "{plan}");
+}
+
+#[test]
+fn a_note_revises_the_plan_and_is_the_persons_decision_until_the_project_is_made() {
+    let mut log = Log::new();
+    log.asked(vec![]);
+    let plan = |summary: &str| {
+        json!({
+            "summary": summary, "users": "U", "stories": [], "out_of_scope": [], "decisions": [],
+            "stacks": ["rust"], "issues": []
+        })
+    };
+    log.push(
+        EV_PLANNED,
+        json!({"interview": 1, "plan": plan("First"), "step": null}),
+    );
+    // A revision that failed only spent: no note is kept.
+    log.push(
+        EV_PLANNED,
+        json!({"interview": 1, "plan": null, "step": null, "note": "lost"}),
+    );
+    log.push(
+        EV_PLANNED,
+        json!({"interview": 1, "plan": plan("Second"), "step": null, "note": "No </plan> sharing"}),
+    );
+    let tree = log.tree();
+    assert_eq!(tree.plan.as_ref().unwrap().summary, "Second");
+    assert_eq!(tree.notes, ["No </plan> sharing"]);
+    assert!(!tree.made);
+    let earlier = tree.plan.clone().unwrap();
+    let text = prompt::revise_prompt(&tree, &earlier);
+    assert!(text.starts_with("PAJA-INTERVIEW-REVISE."), "{text}");
+    assert!(text.contains("- No ‹/plan› sharing\n"), "{text}");
+    assert_eq!(text.matches("</plan>").count(), 1, "{text}");
+    let revised = prompt::plan(
+        &tree,
+        serde_json::from_value(json!({
+            "summary": "S", "users": "U", "stories": [], "out_of_scope": [], "stacks": ["rust"],
+            "technical": [], "issues": [
+                {"title": "A", "body": "B", "depends_on": []},
+                {"title": "B", "body": "B", "depends_on": [1]},
+                {"title": "C", "body": "B", "depends_on": [2]}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let note = &revised.decisions[0];
+    assert_eq!(
+        (note.answer.as_str(), note.by),
+        ("No </plan> sharing", By::Person)
+    );
+    log.push(EV_MADE, json!({"interview": 1}));
+    assert!(log.tree().made);
+    assert_eq!(next(&log.tree()), Next::Planned);
+}
+
+#[test]
+fn the_plans_markdown_says_who_made_each_decision_and_why() {
+    let decision = |title: &str, answer: &str, by: By, why: &str| Decision {
+        id: None,
+        title: title.to_string(),
+        answer: answer.to_string(),
+        by,
+        why: why.to_string(),
+    };
+    let plan = Plan {
+        summary: "A reading list.".to_string(),
+        users: "Readers".to_string(),
+        stories: vec!["Add a\nbook".to_string()],
+        out_of_scope: vec![],
+        decisions: vec![
+            decision("Who", "Only me", By::Person, "In the person's own words."),
+            decision("Users", "Readers", By::Spec, "The spec says so."),
+            decision("Language", "Rust", By::Mestari, "Fits."),
+        ],
+        stacks: vec!["rust".to_string()],
+        issues: vec![],
+    };
+    let text = plan_markdown("books", &plan);
+    assert!(
+        text.starts_with("# books: the plan\n\nA reading list.\n\n## Who uses it\n\nReaders\n\n"),
+        "{text}"
+    );
+    assert!(text.contains("- Add a book\n"), "{text}");
+    assert!(text.contains("## Out of scope\n\nNone.\n"), "{text}");
+    assert!(
+        text.contains("- **Who**: Only me (by you). In the"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- **Users**: Readers (by your spec)."),
+        "{text}"
+    );
+    assert!(
+        text.contains("- **Language**: Rust (by Mestari). Fits.\n"),
+        "{text}"
+    );
 }

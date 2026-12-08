@@ -1,12 +1,15 @@
 //! A new project's tools: the stacks it could use (`init_recommend`) and Mestari's planning
-//! interview (`project_start`, `project_answer`, `project_show`).
+//! interview (`project_start`, `project_answer`, `project_show`) and the project it plans
+//! (`project_make`).
 
 use std::path::PathBuf;
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 
-use super::args::{ProjectAnswerArgs, ProjectNameArgs, ProjectStartArgs, RecommendArgs};
+use super::args::{
+    ProjectAnswerArgs, ProjectMakeArgs, ProjectNameArgs, ProjectStartArgs, RecommendArgs,
+};
 use super::{call, PajaMcp};
 
 #[tool_router(router = project_router, vis = "pub(super)")]
@@ -69,7 +72,22 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Returns {name, dir, state (asking, stopped or planned; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product or intent), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks, issues: [{title, body, depends_on}]}), cost_usd}."
+        description = "Make the project a new project's interview planned (paja project make): without note, records interview.made and makes the folder as init with new does for the plan's stacks (a built-in or generated skeleton), plus docs/plan.md (summary, users, stories, out of scope, decisions with who made each and why), docs/spec.md (the spec, unchanged) and a What this is paragraph at the top of CLAUDE.md, in one first commit on main. With note, Mestari revises the plan as the note asks (interview.planned again) and nothing is made. Refused before the plan exists and once made. Returns {interview (as project_show), project (as init with new returns it; null when only revised)}."
+    )]
+    async fn project_make(
+        &self,
+        Parameters(args): Parameters<ProjectMakeArgs>,
+    ) -> Result<String, String> {
+        let home = self.home.clone();
+        call(move || {
+            let made = crate::init::make_project(&home, &args.name, args.note.as_deref())?;
+            Ok(serde_json::to_value(made)?)
+        })
+        .await
+    }
+
+    #[tool(
+        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product or intent), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks, issues: [{title, body, depends_on}]}), cost_usd}."
     )]
     async fn project_show(
         &self,

@@ -3,10 +3,8 @@
 //! One agent on the `init` role, with no repository to read, is told what the person is building
 //! and which languages or frameworks they prefer, and answers with one to three options, best
 //! first. Paja decides which options have a built-in skeleton (`rust`, `node`, `python`); the rest
-//! are `generated` (an agent writes the skeleton). `paja init --new` without `--stack` asks the
-//! person on a terminal, shows the options and takes a number or a stack name.
-
-use std::io::{BufRead, Write};
+//! are `generated` (an agent writes the skeleton). Paja Desk offers them for a new project;
+//! `paja init --new` without `--stack` plans the project with Mestari instead (see `terminal`).
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -199,77 +197,6 @@ pub fn split_preferences(line: &str) -> Vec<String> {
         .collect()
 }
 
-fn ask(input: &mut dyn BufRead, out: &mut dyn Write, question: &str) -> Result<String> {
-    write!(out, "{question}")?;
-    out.flush()?;
-    let mut line = String::new();
-    if input.read_line(&mut line)? == 0 {
-        bail!(
-            "the input ended before every question was answered; pass --stack rust, node or python, \
-             or run `paja init --recommend \"<what you are building>\"` first"
-        );
-    }
-    Ok(line.trim().to_string())
-}
-
-/// The stack named by `answer` among `options`: a 1-based number, or a stack name.
-fn pick(answer: &str, options: &[Recommendation]) -> Result<String> {
-    if let Ok(n) = answer.parse::<usize>() {
-        return match n.checked_sub(1).and_then(|i| options.get(i)) {
-            Some(option) => Ok(option.stack.clone()),
-            None => bail!(
-                "{n} is not one of the options; run again and type a number from 1 to {}, or a stack name",
-                options.len()
-            ),
-        };
-    }
-    if answer.is_empty() {
-        bail!(
-            "no stack chosen; run again and type a number from 1 to {}, or a stack name",
-            options.len()
-        );
-    }
-    Ok(options
-        .iter()
-        .find(|o| o.stack.eq_ignore_ascii_case(answer))
-        .map_or_else(|| answer.to_string(), |o| o.stack.clone()))
-}
-
-/// The prompt flow of `paja init --new` without `--stack`: ask what is being built and the
-/// preferences on `input`, get options from `ask_agent`, show them on `out`, and take a number or a
-/// stack name. Returns the stack to scaffold, built-in or generated.
-pub fn choose_stack(
-    input: &mut dyn BufRead,
-    out: &mut dyn Write,
-    ask_agent: &mut dyn FnMut(&str, &[String]) -> Result<Recommendations>,
-) -> Result<String> {
-    let building = ask(input, out, "What are you building? ")?;
-    if building.is_empty() {
-        bail!("say what you are building; run again, or pass --stack rust, node or python");
-    }
-    let prefer = split_preferences(&ask(
-        input,
-        out,
-        "Preferred language or framework (comma-separated, Enter for none): ",
-    )?);
-    let found = ask_agent(&building, &prefer)?;
-    writeln!(out, "\nRecommended, best first:")?;
-    for (i, o) in found.recommendations.iter().enumerate() {
-        writeln!(out, "  {}. {} ({} skeleton)", i + 1, o.stack, o.skeleton)?;
-        writeln!(out, "     Why: {}", o.why)?;
-        writeln!(out, "     Trade-offs: {}", o.tradeoffs)?;
-    }
-    for q in &found.questions {
-        writeln!(out, "  ? {q}")?;
-    }
-    let answer = ask(input, out, "\nPick a number or type a stack name: ")?;
-    let stack = pick(&answer, &found.recommendations)?;
-    if skeleton_of(&stack) == "generated" {
-        return Ok(stack.trim().to_string());
-    }
-    Ok(stack.trim().to_ascii_lowercase())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,41 +228,5 @@ mod tests {
         assert_eq!(found.questions, ["Who uses it?"]);
         assert!(parse(json!({"recommendations": []})).is_err());
         assert!(parse(json!({"stacks": []})).is_err());
-    }
-
-    fn fake(found: &'static str) -> impl FnMut(&str, &[String]) -> Result<Recommendations> {
-        move |building, prefer| {
-            assert_eq!(building, "a reading list");
-            assert_eq!(prefer, ["rust", "axum"]);
-            parse(json!({"recommendations": [option(found), option("go")], "questions": []}))
-        }
-    }
-
-    fn run(script: &str, found: &'static str) -> (Result<String>, String) {
-        let mut out = Vec::new();
-        let result = choose_stack(&mut script.as_bytes(), &mut out, &mut fake(found));
-        (result, String::from_utf8(out).unwrap())
-    }
-
-    #[test]
-    fn a_number_or_a_stack_name_picks_the_stack() {
-        let (result, shown) = run("a reading list\nrust, axum\n1\n", "rust");
-        assert_eq!(result.unwrap(), "rust");
-        assert!(shown.contains("1. rust (built-in skeleton)"), "{shown}");
-        assert!(shown.contains("2. go (generated skeleton)"), "{shown}");
-        let (result, _) = run("a reading list\nrust, axum\n  PYTHON \n", "rust");
-        assert_eq!(result.unwrap(), "python");
-    }
-
-    #[test]
-    fn a_generated_skeleton_is_picked_as_it_is_and_a_bad_answer_stops_with_the_fix() {
-        let (result, _) = run("a reading list\nrust, axum\n2\n", "rust");
-        assert_eq!(result.unwrap(), "go");
-        let (result, _) = run("a reading list\nrust, axum\n Ruby on Rails \n", "rust");
-        assert_eq!(result.unwrap(), "Ruby on Rails");
-        let (result, _) = run("a reading list\nrust, axum\n9\n", "rust");
-        assert!(format!("{:#}", result.unwrap_err()).contains("1 to 2"));
-        let (result, _) = run("a reading list\n", "rust");
-        assert!(format!("{:#}", result.unwrap_err()).contains("--stack"));
     }
 }

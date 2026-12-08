@@ -38,6 +38,11 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "init/connect.rs",
         // Checks a new project's name and folder, then starts its interview in `mestari`.
         "init/project.rs",
+        // Makes a planned project as `scaffold.rs` makes a new one, with its plan's files;
+        // nothing reaches GitHub.
+        "init/make.rs",
+        // `paja init --new` without `--stack` on a terminal: the interview's steps on stdin.
+        "init/terminal.rs",
         "init/recommend.rs",
         // What `paja init` found and did, and its text; moved out of `init.rs`.
         "init/report.rs",
@@ -84,6 +89,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // what it answers is checked and recorded; nothing lands, nothing reaches GitHub.
         "mestari/interview.rs",
         "mestari/interview/answers.rs",
+        "mestari/interview/make.rs",
         "mestari/interview/prompt.rs",
         "mestari/interview/tests.rs",
         "mestari/interview/tree.rs",

@@ -15,8 +15,11 @@ pub const EV_STARTED: &str = "interview.started";
 pub const EV_ASKED: &str = "interview.asked";
 /// Questions were settled, by the person or with Mestari's recommendations: an [`Answered`].
 pub const EV_ANSWERED: &str = "interview.answered";
-/// Mestari wrote the plan, or its agent failed and only spent: a [`Planned`].
+/// Mestari wrote the plan, or revised it after the person's note, or its agent failed and only
+/// spent: a [`Planned`].
 pub const EV_PLANNED: &str = "interview.planned";
+/// The planned project was made: a [`Made`].
+pub const EV_MADE: &str = "interview.made";
 
 /// The most questions one round asks.
 pub const ROUND_QUESTIONS: usize = 6;
@@ -143,12 +146,20 @@ pub struct Answered {
 }
 
 /// `interview.planned`: the plan, or none when the agent failed and the event records only what
-/// it spent.
+/// it spent. `note` is the person's note a revised plan follows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Planned {
     pub interview: u64,
     pub plan: Option<Plan>,
     pub step: Option<StepUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// `interview.made`: the project the plan of interview `interview` describes was made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Made {
+    pub interview: u64,
 }
 
 /// One interview, replayed from its events.
@@ -169,6 +180,10 @@ pub struct Tree {
     pub rounds: u32,
     pub rest: bool,
     pub plan: Option<Plan>,
+    /// The person's notes on the plan, in the order its revisions followed them.
+    pub notes: Vec<String>,
+    /// Whether the planned project was made.
+    pub made: bool,
     /// What the interview's agents spent.
     pub spent: Vec<StepUsage>,
     /// The sequence number of its latest event, so a step can tell whether another went on.
@@ -210,6 +225,8 @@ impl Tree {
             rounds: 0,
             rest: false,
             plan: None,
+            notes: Vec::new(),
+            made: false,
             spent: Vec::new(),
             last_seq: id,
         }
@@ -281,8 +298,10 @@ impl Tree {
                 self.spent.extend(planned.step);
                 if planned.plan.is_some() {
                     self.plan = planned.plan;
+                    self.notes.extend(planned.note);
                 }
             }
+            EV_MADE => self.made = true,
             _ => return,
         }
         self.last_seq = event.seq;

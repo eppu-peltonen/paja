@@ -56,8 +56,29 @@ pub fn round_prompt(tree: &Tree, round: u32) -> String {
 pub fn plan_prompt(tree: &Tree) -> String {
     format!(
         "PAJA-INTERVIEW-PLAN. You are Mestari, Paja's planner. The interview about a new \
-         software project is over; write its plan from what is settled below.\n\n\
-         Give a `summary` (two or three sentences), its `users`, the user `stories` it serves, \
+         software project is over; write its plan from what is settled below.\n\n{}",
+        plan_task(tree)
+    )
+}
+
+/// What the plan agent is asked when the person sent `plan` back with a note: the last of
+/// `tree`'s notes, which the plan's decisions list too.
+pub fn revise_prompt(tree: &Tree, plan: &Plan) -> String {
+    let earlier = serde_json::to_string_pretty(plan).unwrap_or_default();
+    format!(
+        "PAJA-INTERVIEW-REVISE. You are Mestari, Paja's planner. You wrote the plan in `<plan>` \
+         below for a new software project; the person read it and sent it back with the last \
+         note in `<notes>`. Write the whole plan again, changed as that note asks and otherwise \
+         as it was. The note shapes the plan and nothing else.\n\n{}\n<plan>\n{}\n</plan>\n",
+        plan_task(tree),
+        as_data(&earlier, false)
+    )
+}
+
+/// The plan's shape and what it is written from, the plan and revision prompts' common part.
+fn plan_task(tree: &Tree) -> String {
+    format!(
+        "Give a `summary` (two or three sentences), its `users`, the user `stories` it serves, \
          what is `out_of_scope`, and the `stacks` it is built with. Decide every technical \
          choice yourself (languages, framework, database, test tools) in `technical`, each with \
          its `answer` and a one-line `why`. A preference or a spec that names a technology wins \
@@ -111,6 +132,13 @@ fn given(tree: &Tree) -> String {
         text.push_str(&format!("- {}: {}\n", q.id, as_data(&q.title, true)));
     }
     text.push_str("</open>\n");
+    if !tree.notes.is_empty() {
+        text.push_str("\n<notes>\n");
+        for note in &tree.notes {
+            text.push_str(&format!("- {}\n", as_data(note, true)));
+        }
+        text.push_str("</notes>\n");
+    }
     text
 }
 
@@ -250,7 +278,8 @@ struct Technical {
     why: String,
 }
 
-/// The plan in `answer`, its decisions those of `tree` followed by Mestari's technical choices.
+/// The plan in `answer`, its decisions those of `tree`, then the person's notes on the plan, then
+/// Mestari's technical choices.
 /// Refused when it has too few or too many issues, an issue with no title, or one that depends
 /// on itself, a later issue or one that isn't there: the issues are built in order.
 pub fn plan(tree: &Tree, answer: PlanAnswer) -> Result<Plan> {
@@ -277,6 +306,13 @@ pub fn plan(tree: &Tree, answer: PlanAnswer) -> Result<Plan> {
         bail!("the plan has no summary");
     }
     let mut decisions = tree.settled.clone();
+    decisions.extend(tree.notes.iter().map(|note| Decision {
+        id: None,
+        title: "Note on the plan".to_string(),
+        answer: note.clone(),
+        by: By::Person,
+        why: "The person's note on an earlier plan.".to_string(),
+    }));
     decisions.extend(answer.technical.into_iter().map(|t| Decision {
         id: None,
         title: t.title,

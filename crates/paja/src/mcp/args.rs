@@ -204,6 +204,14 @@ pub struct ProjectNameArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProjectMakeArgs {
+    /// The interview's project name.
+    pub(super) name: String,
+    /// What to change in the plan, in the person's words: Mestari revises it and nothing is made.
+    pub(super) note: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct RecommendArgs {
     /// What the person is building, in their words.
     pub(super) building: String,
