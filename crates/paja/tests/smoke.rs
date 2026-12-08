@@ -19231,7 +19231,7 @@ fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_
             "#!/bin/sh\np=$(cat)\ncase \"$p\" in\n\
              *'PAJA-INTERVIEW-ROUND 1.'*) cat {d}/r1.json ;;\n\
              *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
-             *'PAJA-INTERVIEW-REVISE.'*) printf '%s' \"$p\" > {d}/revise-prompt; cat {d}/revised.json ;;\n\
+             *'PAJA-INTERVIEW-REVISE.'*'Keep it private'*'A reading list for readers.'*) cat {d}/revised.json ;;\n\
              *) cat {d}/r2.json ;;\nesac\n"
         ),
     );
@@ -19289,12 +19289,9 @@ fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_
         .unwrap()
         .iter()
         .any(|d| d["answer"] == "Keep it private" && d["by"] == "person");
+    // The fake answers a revision only when its prompt holds the note, then the earlier plan;
+    // any other prompt gets a round's answer, which is no plan.
     assert!(noted, "{out}");
-    let asked = std::fs::read_to_string(tmp.path().join("revise-prompt")).unwrap();
-    assert!(
-        asked.contains("Keep it private") && asked.contains("A reading list for readers."),
-        "{asked}"
-    );
     let dir = tmp.path().join("books");
     assert!(!dir.exists(), "a note made nothing");
 
@@ -19302,7 +19299,11 @@ fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_
     let (ok, out) = paja_with(&home, tmp.path(), &make, &env);
     assert!(ok, "{out}");
     assert_eq!(out["interview"]["state"], "made", "{out}");
-    assert_eq!(out["project"]["directory"], dir.display().to_string());
+    let directory = Path::new(out["project"]["directory"].as_str().unwrap());
+    assert_eq!(
+        directory.canonicalize().unwrap(),
+        dir.canonicalize().unwrap()
+    );
     assert_eq!(out["project"]["skeleton"], "built-in", "{out}");
     let (files, commits) = first_commit(&dir);
     assert_eq!(commits, "1");
