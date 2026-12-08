@@ -76,5 +76,6 @@ mod tests {
             text.contains("`$HOME/.local/bin`") && text.contains("no `sudo`"),
             "{text}"
         );
+        assert!(text.contains("blocks most project websites"), "{text}");
     }
 }
