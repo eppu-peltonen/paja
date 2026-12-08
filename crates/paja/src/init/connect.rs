@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
+use super::first_issues::{file_plan, FiledIssue};
 use super::{create_labels, git, git_succeeds, with_next_steps};
 use crate::ahjo;
 use crate::forge::{Forge, FoundRepository, GhForge};
@@ -37,6 +38,9 @@ pub struct ConnectReport {
     pub unpushed: bool,
     /// The labels created; one the repository already had is not listed.
     pub labels_created: Vec<String>,
+    /// The plan's issues, for a project `paja project make` made: every one, in build order,
+    /// those an earlier connect filed included. Empty for any other project.
+    pub issues: Vec<FiledIssue>,
     pub next_steps: Vec<String>,
 }
 
@@ -52,10 +56,19 @@ impl ConnectReport {
         } else {
             "already pushed"
         };
-        let text = format!(
+        let mut text = format!(
             "connected {} to {} ({})\n{pushed} {}\nlabels created: {labels}",
             self.directory, self.repo, self.url, self.default_branch
         );
+        if !self.issues.is_empty() {
+            text.push_str("\nthe plan's issues:");
+            for issue in &self.issues {
+                text.push_str(&format!(
+                    "\n  #{} {} ({})",
+                    issue.number, issue.title, issue.url
+                ));
+            }
+        }
         with_next_steps(text, &self.next_steps)
     }
 }
@@ -205,8 +218,8 @@ fn project(path: &Path) -> Result<Project> {
 }
 
 /// What to do after connecting the project in `dir`, whose work label is `work`; `behind` when
-/// it has commits newer than GitHub's branch.
-fn next_steps(dir: &Path, work: &str, branch: &str, behind: bool) -> Vec<String> {
+/// it has commits newer than GitHub's branch, `planned` when its plan's issues are filed.
+fn next_steps(dir: &Path, work: &str, branch: &str, behind: bool, planned: bool) -> Vec<String> {
     let mut steps = Vec::new();
     if behind {
         steps.push(format!(
@@ -214,10 +227,12 @@ fn next_steps(dir: &Path, work: &str, branch: &str, behind: bool) -> Vec<String>
              through a pull request: Paja pushes only a project's first commits"
         ));
     }
-    steps.push(format!(
-        "file an issue with /paja:spec in {} (it gets the `{work}` label)",
-        dir.display()
-    ));
+    if !planned {
+        steps.push(format!(
+            "file an issue with /paja:spec in {} (it gets the `{work}` label)",
+            dir.display()
+        ));
+    }
     steps.push("run `paja run --once`".into());
     steps
 }
@@ -293,6 +308,14 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
     crate::mestari::progress("init: creating the work labels");
     let labels = project_labels(&dir)?;
     let labels_created = create_labels(&forge, Some(&repo), &labels)?;
+    let issues = file_plan(home, &forge, &dir, &repo, &labels.work)?;
+    let next_steps = next_steps(
+        &dir,
+        &labels.work,
+        &branch,
+        plan == Plan::Behind,
+        !issues.is_empty(),
+    );
 
     Ok(ConnectReport {
         url: remote.url,
@@ -300,8 +323,9 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
         directory: dir.display().to_string(),
         pushed,
         labels_created,
+        issues,
         unpushed: plan == Plan::Behind,
-        next_steps: next_steps(&dir, &labels.work, &branch, plan == Plan::Behind),
+        next_steps,
         repo,
     })
 }

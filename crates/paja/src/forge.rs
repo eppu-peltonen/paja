@@ -190,6 +190,16 @@ pub fn comment_id(url: &str) -> Option<u64> {
         .and_then(|(_, id)| id.parse().ok())
 }
 
+/// The number of the issue at `url` (`…/issues/<number>`), or None when the URL names none.
+pub fn issue_number(url: &str) -> Option<u64> {
+    url.trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()?
+        .parse()
+        .ok()
+}
+
 /// Whether an issue or pull request is open. A merged pull request is closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssueState {
@@ -344,5 +354,12 @@ mod tests {
         );
         assert_eq!(comment_id("https://github.com/a/b/issues/5"), None);
         assert_eq!(comment_id(""), None);
+    }
+
+    #[test]
+    fn an_issue_number_is_the_end_of_its_url() {
+        assert_eq!(issue_number("https://github.com/a/b/issues/12\n"), Some(12));
+        assert_eq!(issue_number("https://github.com/a/b/issues/"), None);
+        assert_eq!(issue_number(""), None);
     }
 }

@@ -318,7 +318,7 @@ back to Mestari with your note, and the revised plan is printed (`interview.plan
 plan's decisions list as yours). `make` before the plan is written, or once the project is made, is refused with what
 to do instead. `--json` prints `{interview, project}`: the interview as `show` prints it (`state` is `made` once made),
 and what was made as `init --new` reports it, `null` after a note. The plan's issues stay in the log, in
-`interview.planned`; `make` files nothing on GitHub.
+`interview.planned`; `make` files nothing on GitHub: `init --connect` files them.
 The MCP tool `project_make` (`name`, `note`) returns the same JSON.
 
 ### Connecting it to GitHub
@@ -336,11 +336,21 @@ by its `git_protocol`, or the URL you gave), pushes the current branch, and crea
 `.paja/labels` names. It pushes only to an empty repository. Running it again after a failure goes on where it stopped:
 an `origin` already at the repository is kept, and a branch already pushed is left. Commits made after that go
 through a pull request or your own `git push`, never `--connect`, which says so. A repository with commits of its own,
-or an `origin` at another repository, is refused. `--json` prints
-the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether newer commits
-were left for you to push (`unpushed`), the labels created and the next
-steps: file an issue with `/paja:spec`, then `paja run --once`. The MCP tool `init` takes `connect` (and `repo`) for the
-same. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote
+or an `origin` at another repository, is refused.
+
+A project `paja project make` made starts with its plan's first issues queued: after the push, `--connect` files them
+on the repository just connected (it checks that `gh` in the folder names that repository first), in build order,
+each with the work label from `.paja/labels`, its text redacted, and a `Depends on #N` line naming the real numbers of
+the issues it needs (a `Depends on` line of the plan's own, which counts by place in the plan, is dropped). Each one
+filed is recorded as `interview.filed`, with its place in the plan, its number and its URL, before the next is filed,
+so running it again after a failure files only what is missing and never one twice. Start in Desk or `paja run` then
+builds them in order. A project with no interview behind it files nothing.
+
+`--json` prints the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether
+newer commits were left for you to push (`unpushed`), the labels created, the plan's issues (`issues`: `[{number,
+title, url}]`, every one in build order, those an earlier run filed included; empty for a project with no plan) and the
+next steps: file an issue with `/paja:spec` (left out once the plan's issues are filed), then `paja run --once`. The
+MCP tool `init` takes `connect` (and `repo`) for the same, `issues` too. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote
 is set up with plain `paja init` instead.
 
 The same from Paja Desk, with no terminal: **New project** under **Repositories** asks for the name, the folder the

@@ -19364,6 +19364,149 @@ fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_
 }
 
 #[test]
+fn init_connect_files_a_made_projects_plan_in_order_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
+    let result = |output: Value| {
+        serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": output})
+            .to_string()
+    };
+    let plan = serde_json::json!({
+        "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
+        "out_of_scope": [], "stacks": ["rust"],
+        "technical": [{"title": "Language", "answer": "Rust", "why": "Fits."}],
+        "issues": [
+            {"title": "Skeleton", "body": "Set it up.", "depends_on": []},
+            {"title": "Add a book", "body": "Add one.\nDepends on #1", "depends_on": [1]},
+            {"title": "List books", "body": "List them.", "depends_on": [1, 2]}
+        ]
+    });
+    let round = serde_json::json!({"spec_answers": [], "questions": []});
+    std::fs::write(tmp.path().join("plan.json"), result(plan)).unwrap();
+    std::fs::write(tmp.path().join("round.json"), result(round)).unwrap();
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\ncase \"$p\" in\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *) cat {d}/round.json ;;\nesac\n"
+        ),
+    );
+    // `gh` names a local bare repository as acme/books; `issue create` keeps each issue's label,
+    // title and body as `issue-<n>`, answers a URL numbered from 11, and fails the third while
+    // the file `fail` is there.
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> {d}/gh.log\ncase \"$1 $2 $3\" in\n\
+             \"repo view --json\") echo '{{\"nameWithOwner\":\"acme/books\"}}' ;;\n\
+             \"repo view acme/books\") printf '{{\"nameWithOwner\":\"acme/books\",\"url\":\"{d}/acme/books\",\"sshUrl\":\"{d}/acme/books.git\",\"isEmpty\":%s}}' \"$(cat {d}/empty)\" ;;\n\
+             \"config get git_protocol\") echo https ;;\n\
+             \"issue create \"*)\n\
+               n=$(( $(cat {d}/count) + 1 ))\n\
+               if [ -f {d}/fail ] && [ $n = 3 ]; then echo 'HTTP 502' >&2; exit 1; fi\n\
+               echo $n > {d}/count\n\
+               shift 2\n\
+               while [ $# -gt 1 ]; do case \"$1\" in\n\
+                 --label) echo \"$2\" > {d}/issue-$n.label ;;\n\
+                 --title) echo \"$2\" > {d}/issue-$n.title ;;\n\
+                 --body) printf '%s' \"$2\" > {d}/issue-$n.body ;;\n\
+                 --body-file) cat \"$2\" > {d}/issue-$n.body ;;\n\
+               esac; shift 2; done\n\
+               echo \"https://github.com/acme/books/issues/$(( n + 10 ))\" ;;\n\
+             *) ;;\nesac\n"
+        ),
+    );
+    std::fs::write(tmp.path().join("count"), "0").unwrap();
+    std::fs::write(tmp.path().join("empty"), "true").unwrap();
+    std::fs::write(tmp.path().join("fail"), "").unwrap();
+    let origin = tmp.path().join("acme").join("books.git");
+    std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
+    let bare = [
+        "init",
+        "-q",
+        "--bare",
+        "-b",
+        "main",
+        origin.to_str().unwrap(),
+    ];
+    git(tmp.path(), &bare);
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let start = ["project", "start", "books", "--about", "a reading list"];
+    let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+    assert!(ok && out["state"] == "planned", "{out}");
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "books"], &env);
+    assert!(ok, "{out}");
+    let dir = tmp.path().join("books");
+    let connect = ["init", "--connect", "acme/books"];
+
+    // The third issue fails: the first two are kept, and the error says how to go on.
+    let (ok, out) = paja_with(&home, &dir, &connect, &env);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("paja init --connect acme/books") && error.contains("file the rest"),
+        "{error}"
+    );
+    std::fs::remove_file(tmp.path().join("fail")).unwrap();
+    std::fs::write(tmp.path().join("empty"), "false").unwrap();
+
+    // Again: only the third is filed, and every one is listed, in build order.
+    let (ok, out) = paja_with(&home, &dir, &connect, &env);
+    assert!(ok, "{out}");
+    let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
+    assert_eq!(count.trim(), "3");
+    let listed: Vec<(u64, &str)> = out["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["number"].as_u64().unwrap(), i["title"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        listed,
+        [(11, "Skeleton"), (12, "Add a book"), (13, "List books")]
+    );
+    assert_eq!(
+        out["issues"][2]["url"],
+        "https://github.com/acme/books/issues/13"
+    );
+    let work = out["labels_created"][0].as_str().unwrap_or("paja");
+    let read = |n: u32, part: &str| {
+        std::fs::read_to_string(tmp.path().join(format!("issue-{n}.{part}"))).unwrap()
+    };
+    for n in 1..=3 {
+        assert_eq!(read(n, "label").trim(), work);
+    }
+    assert_eq!(read(1, "title").trim(), "Skeleton");
+    assert_eq!(read(1, "body"), "Set it up.");
+    // The plan's own `Depends on`, which counts by place in the plan, names the real number.
+    assert_eq!(read(2, "body"), "Add one.\n\nDepends on #11");
+    assert_eq!(read(3, "body"), "List them.\n\nDepends on #11, #12");
+
+    // The MCP door answers the same, and files nothing twice.
+    let mut mcp = Mcp::start(&home, &dir, &env);
+    mcp.initialize();
+    let (ok, served) = mcp.call(
+        "init",
+        serde_json::json!({ "repo": dir.display().to_string(), "connect": "acme/books" }),
+    );
+    assert!(ok, "{served}");
+    assert_eq!(served["issues"], out["issues"], "{served}");
+    mcp.finish();
+    let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
+    assert_eq!(count.trim(), "3");
+}
+
+#[test]
 fn init_new_without_a_stack_and_without_a_terminal_says_to_recommend_first() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

@@ -3,7 +3,7 @@
 //! plan's Markdown and summary redacted, the spec as it was read. Writing the project is
 //! `init`'s; [`made`] records `interview.made` once it is.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
@@ -52,14 +52,12 @@ pub fn ready(home: &Home, name: &str) -> Result<Ready> {
         );
     }
     let dir = PathBuf::from(&tree.started.dir);
-    let homes = user_homes();
-    let places = public_places(home.root(), &dir, &homes);
-    let public = |text: &str| redact(text, &places);
+    let public = public(home, &dir);
     Ok(Ready {
         name: name.to_string(),
         stacks: plan.stacks.join(", "),
-        summary: public(&plan.summary),
-        plan: public(&plan_markdown(name, plan)),
+        summary: public.redact(&plan.summary),
+        plan: public.redact(&plan_markdown(name, plan)),
         spec: tree.started.spec.as_ref().map(|s| s.text.clone()),
         dir,
         tree,
@@ -174,4 +172,31 @@ fn bullets(text: &mut String, items: &[String]) {
 /// `text` on one line, so it stays one list item.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What a plan's text is redacted against before it leaves the machine: the factory home, the
+/// project's folder and the user's home folders.
+pub(super) struct Public {
+    factory_home: PathBuf,
+    dir: PathBuf,
+    homes: Vec<PathBuf>,
+}
+
+/// The places a plan of the project in `dir` names instead of showing.
+pub(super) fn public(home: &Home, dir: &Path) -> Public {
+    Public {
+        factory_home: home.root().to_path_buf(),
+        dir: dir.to_path_buf(),
+        homes: user_homes(),
+    }
+}
+
+impl Public {
+    /// `text` with tokens and those places redacted.
+    pub(super) fn redact(&self, text: &str) -> String {
+        redact(
+            text,
+            &public_places(&self.factory_home, &self.dir, &self.homes),
+        )
+    }
 }
