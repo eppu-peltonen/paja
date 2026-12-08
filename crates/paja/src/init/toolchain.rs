@@ -32,10 +32,10 @@ pub fn prompt() -> String {
          `static.rust-lang.org`) but blocks most project websites (`go.dev` among them), so \
          download from those hosts only, a GitHub release through \
          `https://github.com/<owner>/<repo>/releases/download/...` with `curl -fL`, and pin a \
-         stable release you know exists rather than asking a website for the latest one. Start with `set -e`, skip a program that is \
-         already on `PATH`, and install only what the stacks need. Leave `setup` empty when Rust alone is needed: \
-         without a script the sandbox gets Rust, with one it gets only what the script \
-         installs.\n"
+         stable release you know exists rather than asking a website for the latest one. Start \
+         with `set -e`, skip a program that is already on `PATH`, and install only what the \
+         stacks need. Leave `setup` empty when Rust alone is needed: without a script the \
+         sandbox gets Rust, with one it gets only what the script installs.\n"
     )
 }
 
