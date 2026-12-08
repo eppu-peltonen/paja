@@ -2196,21 +2196,6 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_with_no_tools_defines_none_and_allows_none() {
-        let args = claude_args(
-            None,
-            ["--append-system-prompt".to_string(), String::new()],
-            "",
-            &[],
-            &[],
-            None,
-        );
-        let at = args.iter().position(|a| a == "--tools").unwrap();
-        assert_eq!(args[at + 1], "", "{args:?}");
-        assert!(!args.iter().any(|a| a == "--allowedTools"), "{args:?}");
-    }
-
-    #[test]
     fn a_broken_hook_command_fails_the_self_test_and_is_named() {
         let tmp = tempfile::tempdir().unwrap();
         // The command Claude Code would run, pointing at a hook binary that isn't there.

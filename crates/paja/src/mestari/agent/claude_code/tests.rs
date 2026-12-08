@@ -133,4 +133,10 @@ fn an_agent_that_answers_from_its_prompt_has_no_tools_at_all() {
         defined_tools(Access::Build(&[])),
         "Read,Edit,Write,Glob,Grep,Bash"
     );
+    // On the command line: `--tools ""`, and no `--allowedTools`, which takes at least one.
+    let harness = ["--append-system-prompt".to_string(), String::new()];
+    let args = crate::mestari::agent::claude_args(None, harness, "", &[], &[], None);
+    let at = args.iter().position(|a| a == "--tools").unwrap();
+    assert_eq!(args[at + 1], "", "{args:?}");
+    assert!(!args.iter().any(|a| a == "--allowedTools"), "{args:?}");
 }
