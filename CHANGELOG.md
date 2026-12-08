@@ -19,12 +19,18 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## 0.8.0
 
+- **Breaking: stack recommendations are gone; Mestari's planning interview plans a new project.** `paja init
+  --recommend` and the MCP tool `init_recommend` were removed. `paja init --recommend` now fails and names `paja
+  project start <name> --about "<what you are building>"` (MCP `project_start`), which asks about the project and
+  chooses its stacks in the plan; on a terminal, `paja init --new <name>` without `--stack` runs the same interview.
+  `paja init --new <name> --stack <stack>` still makes a project straight away.
+
 - **New project is Mestari's planning interview.** Paja Desk's New project, and `paja project start|answer|show` (MCP
-  `project_start`, `project_answer`, `project_show`), take what you are building and an optional spec file, then
-  Mestari asks rounds of product and intent questions, each with its recommended answer, settles what the spec
-  already answers, and ends with a plan of three to eight issues in build order and its technical choices. Review
-  the plan, send it back with a note or make the project (`paja project make`); New project reopens at the step the
-  log records. The interview runs on the new `interview` model role (opus unless you choose another), with no tools.
+  `project_start`, `project_answer`, `project_show`), take what you are building, a spec file, or both, then Mestari
+  asks rounds of product and intent questions, each with its recommended answer, settles what the spec already answers,
+  and ends with a plan of three to eight issues in build order and its technical choices. Review the plan, send it back
+  with a note or make the project (`paja project make`, MCP `project_make`); New project reopens at the step the log
+  records. The interview runs on the new `interview` model role (opus unless you choose another), with no tools.
 
 - **Connect to GitHub files the plan's first issues.** `paja init --connect` on a project the interview made files
   the plan's issues in build order, each with the work label and a `Depends on #N` line naming the real issue
@@ -34,9 +40,9 @@ release given the wrong number keeps it, and the next one is numbered from it by
 - **A new project can be made from several stacks.** `paja init --new --stack` and Desk's Another stack take names
   separated by commas; `--json` keeps `stack` (the names joined) and adds `stacks`.
 
-- **New projects use the `factory` work label.** A project New project makes now gets the same default labels
-  (`factory`, `factory-follow-up`) as every other way of setting a repository up, instead of `paja`. Existing
-  repositories keep the labels their `.paja/labels` names.
+- **New projects use the `factory` work label.** A project New project or `paja init --new` makes now gets the same
+  default labels (`factory`, `factory-follow-up`) as every other way of setting a repository up, instead of `paja`.
+  Existing repositories keep the labels their `.paja/labels` names.
 
 - **Huolto runs each axis at most once a week.** A landed fix for one of its proposals no longer makes the axis due
   at once; it waits for the weekly run, where it still waives the ten-landings minimum.
@@ -70,12 +76,6 @@ release given the wrong number keeps it, and the next one is numbered from it by
   and checked, and commits it as the project's `.paja/setup`, so later runs have the same tools. Every command in a
   sandbox now has `~/.local/bin` on `PATH`, where such a script links what it installs. When Make project fails, Paja
   empties the folder it wrote in, so you can press Make project again.
-
-- **Breaking: stack recommendations are gone; Mestari's planning interview plans a new project.** `paja init
-  --recommend` and the MCP tool `init_recommend` were removed. `paja init --recommend` now fails and names `paja
-  project start <name> --about "<what you are building>"` (MCP `project_start`), which asks about the project and
-  chooses its stacks in the plan; on a terminal, `paja init --new <name>` without `--stack` runs the same interview.
-  `paja init --new <name> --stack <stack>` still makes a project straight away.
 
 - **The interview asks your preference for each part of the project.** Mestari works out the parts a new project
   needs (where its data is kept, a backend API, a frontend, how it runs) and asks for each whether you prefer a
