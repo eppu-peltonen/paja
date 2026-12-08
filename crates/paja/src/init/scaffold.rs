@@ -5,7 +5,8 @@
 //! for the stack. For rust, node and python the templates are in the binary; any other stack gets
 //! a skeleton an agent writes (see `generate`), and the first commit waits until its checks pass
 //! here. Nothing reaches GitHub: the person creates the repository there and connects the project
-//! to it with `paja init --connect` (see `connect`).
+//! to it with `paja init --connect` (see `connect`). `paja project make` makes a planned project
+//! the same way, with the files its plan adds (see `make`).
 
 use std::path::{Path, PathBuf};
 
@@ -62,6 +63,18 @@ impl NewReport {
         );
         with_next_steps(text, &self.next_steps)
     }
+}
+
+/// What a planned project's first commit holds besides its skeleton (`paja project make`).
+pub(super) struct Planned<'a> {
+    /// The plan's summary, for `CLAUDE.md`'s "What this is".
+    pub summary: &'a str,
+    /// The summary fenced as inert data, for a generated skeleton's agent.
+    pub brief: &'a str,
+    /// The plan's file, which `CLAUDE.md` points to.
+    pub plan_file: &'a str,
+    /// The files the plan adds, its own among them: path in the repository and text.
+    pub files: Vec<(&'a str, &'a str)>,
 }
 
 /// A skeleton file: its path in the repository, and its template (`{{name}}` and `{{crate}}`
@@ -220,21 +233,16 @@ fn write_new(target: &Path, text: &str) -> Result<()> {
 fn generated(
     home: &Home,
     dir: &Path,
-    name: &str,
     chosen: &[String],
     programs: &[String],
+    prompt: &str,
     default_branch: &str,
 ) -> Result<(Vec<Stack>, Detected)> {
     let stack = chosen.join(", ");
     crate::mestari::progress(&format!(
         "init: asking the init agent to write a {stack} skeleton"
     ));
-    crate::mestari::skeleton_agent(
-        home,
-        dir,
-        programs,
-        &generate::skeleton_prompt(name, chosen, programs),
-    )?;
+    crate::mestari::skeleton_agent(home, dir, programs, prompt)?;
     if git(dir, &["status", "--porcelain"])?.is_empty() {
         bail!(
             "the init agent wrote no files for the {stack} skeleton; to avoid it, use a stack with \
@@ -328,14 +336,20 @@ fn builtin_detected(dir: &Path, stack: &str) -> (Vec<Stack>, Detected) {
     (stacks, d)
 }
 
-/// Write the `.paja/` files, `CLAUDE.md` and the workflow in `dir`; the paths written.
+/// Write the `.paja/` files, `CLAUDE.md`, the workflow and a planned project's files in `dir`;
+/// the paths written.
 fn write_paja_files(
     dir: &Path,
     stacks: &[Stack],
     d: &Detected,
     labels: &Labels,
+    planned: Option<&Planned>,
 ) -> Result<Vec<String>> {
-    let files: Vec<(String, String)> = vec![
+    let claude = match planned {
+        Some(p) => planned_claude_file(dir, d, labels, p.summary, p.plan_file),
+        None => new_claude_file(dir, d, labels),
+    };
+    let mut files: Vec<(String, String)> = vec![
         (CHECKS_FILE.into(), checks_file(d)),
         (COMMANDS_FILE.into(), commands_file(d)),
         (MODELS_FILE.into(), MODELS.into()),
@@ -343,9 +357,11 @@ fn write_paja_files(
         (crate::hook::PROTECTED_FILE.into(), protected_file(stacks)),
         (LABELS_FILE.into(), LABELS.into()),
         (STRUCTURE_FILE.into(), structure_file(stacks)),
-        (CLAUDE_FILE.into(), new_claude_file(dir, d, labels)),
+        (CLAUDE_FILE.into(), claude),
         (WORKFLOW_FILE.into(), workflow_file(stacks, d)),
     ];
+    let added = planned.map_or(&[][..], |p| &p.files[..]);
+    files.extend(added.iter().map(|(p, t)| (p.to_string(), t.to_string())));
     for (path, text) in &files {
         write_new(&dir.join(path), text)?;
     }
@@ -421,55 +437,69 @@ fn next_steps(dir: &Path, name: &str, labels: &Labels) -> Vec<String> {
 pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport> {
     let NewOptions { name, stack, dir } = options;
     check_name(&name)?;
-    let (chosen, builtin) = chosen_stacks(&stack)?;
-    let stack = chosen.join(", ");
-    let templates: &[Template] = if builtin { skeleton(&stack)? } else { &[] };
     let dir = match dir {
         Some(dir) => std::path::absolute(cwd.join(dir))?,
         None => cwd.join(&name),
     };
-    check_target(&dir)?;
+    make(home, &name, &dir, &stack, None)
+}
+
+/// Make the folder `dir` the git repository of project `name` (its name already checked), write
+/// the skeleton for `stack` and what a `planned` project adds, and commit it.
+pub(super) fn make(
+    home: &Home,
+    name: &str,
+    dir: &Path,
+    stack: &str,
+    planned: Option<&Planned>,
+) -> Result<NewReport> {
+    let (chosen, builtin) = chosen_stacks(stack)?;
+    let stack = chosen.join(", ");
+    let templates: &[Template] = if builtin { skeleton(&stack)? } else { &[] };
+    check_target(dir)?;
 
     // Before anything is written: no programs to allow means no skeleton, and nothing to clean up.
     let programs = skeleton_programs(home, &chosen, builtin)?;
 
     crate::mestari::progress(&format!("init: making {} a git repository", dir.display()));
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    let after = left_behind(&dir);
-    git(&dir, &["init", "-q", "-b", DEFAULT_BRANCH]).map_err(&after)?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let after = left_behind(dir);
+    git(dir, &["init", "-q", "-b", DEFAULT_BRANCH]).map_err(&after)?;
     if builtin {
         crate::mestari::progress(&format!("init: writing the {stack} skeleton"));
     }
     for (path, template) in templates {
-        write_new(&dir.join(path), &render(template, &name)).map_err(&after)?;
+        write_new(&dir.join(path), &render(template, name)).map_err(&after)?;
     }
     let (stacks, d) = if builtin {
-        builtin_detected(&dir, &stack)
+        builtin_detected(dir, &stack)
     } else {
-        generated(home, &dir, &name, &chosen, &programs, DEFAULT_BRANCH).map_err(&after)?
+        let brief = planned.map(|p| p.brief);
+        let prompt = generate::skeleton_prompt(name, &chosen, &programs, brief);
+        generated(home, dir, &chosen, &programs, &prompt, DEFAULT_BRANCH).map_err(&after)?
     };
     let labels = Labels::parse(LABELS)?;
 
-    let written = write_paja_files(&dir, &stacks, &d, &labels).map_err(&after)?;
-    git(&dir, &["add", "-A"]).map_err(&after)?;
+    let written = write_paja_files(dir, &stacks, &d, &labels, planned).map_err(&after)?;
+    git(dir, &["add", "-A"]).map_err(&after)?;
     let mut names: Vec<String> = if builtin {
         let templates = templates.iter().map(|(p, _)| p.to_string());
         templates.chain(written).collect()
     } else {
-        let listed = git(&dir, &["ls-files"]).map_err(&after)?;
+        let listed = git(dir, &["ls-files"]).map_err(&after)?;
         listed.lines().map(str::to_string).collect()
     };
     names.sort();
 
     // The commit takes what is staged now, so what the checks write is never committed.
     if !builtin {
-        check_generated(home, &dir, &stack, &d).map_err(&after)?;
+        check_generated(home, dir, &stack, &d).map_err(&after)?;
     }
 
     crate::mestari::progress(&format!(
         "init: committing the skeleton on {DEFAULT_BRANCH}"
     ));
-    commit(&dir).map_err(&after)?;
+    commit(dir).map_err(&after)?;
 
     Ok(NewReport {
         directory: dir.display().to_string(),
@@ -479,7 +509,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
         default_branch: DEFAULT_BRANCH.to_string(),
         files: names,
         checks: d.checks.into_iter().map(|c| c.command).collect(),
-        next_steps: next_steps(&dir, &name, &labels),
+        next_steps: next_steps(dir, name, &labels),
     })
 }
 

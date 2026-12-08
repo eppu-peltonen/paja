@@ -246,10 +246,13 @@ For a project that doesn't exist yet:
 paja init --new my-app --stack rust     # or node, python, or any other stack
 ```
 
-Without `--stack`, on a terminal, `paja init --new my-app` asks on stdin what you are building and whether you prefer a
-language or framework, shows the recommendations (why, trade-offs and the kind of skeleton) and takes a number or a
-stack name. With `--json`, or with no terminal, `--stack` is required and the error says to run
-`paja init --recommend` first:
+Without `--stack`, on a terminal, `paja init --new my-app` plans the project with Mestari first (see Planning it with
+Mestari below): it asks on stdin what you are building and for an optional spec file, shows each round with its
+recommended answers (Enter accepts them all; anything else asks question by question, where Enter takes the
+recommendation, an option's number picks it, and other text is your own answer), then shows the plan and makes the
+project on `y`. Any other text is a note on the plan, which Mestari revises and shows again; Enter stops with the plan
+kept, to make later with `paja project make my-app`. `--stack` skips planning. With `--json`, or with no terminal,
+`--stack` is required and the error says to run `paja init --recommend` or `paja project start` first:
 
 ```sh
 paja init --recommend "a reading list web app" [--prefer rust]...
@@ -286,6 +289,7 @@ Before a project is made, Mestari can interview you about it and write its plan:
 paja project start my-app [--dir <folder>] [--about "<a few words>"] [--spec <file.md>] [--prefer rust]...
 paja project answer my-app --answers <file.json>     # or --answers - for stdin
 paja project show my-app
+paja project make my-app [--note "<what to change>"]
 ```
 
 `start` checks the name and the folder as `init --new` does (the folder must be empty or missing), needs `--about`,
@@ -302,6 +306,20 @@ only. If a step's agent fails (`state` is `stopped`), `paja project answer my-ap
 round and the plan are one session on the `interview` role, with no tools and no repository, on the host; one refused
 while a usage window is nearly used records nothing. The MCP tools `project_start`, `project_answer` and `project_show`
 return the same JSON.
+
+`make` makes the planned project, recording `interview.made`: the folder becomes what `init --new` makes for the plan's
+stacks (the built-in skeleton, or a generated one, whose agent is given the plan's summary so its one page, command or
+endpoint fits the kind of app planned), plus `docs/plan.md` (the summary, who uses it, the first version's user stories,
+what is out of scope, the stacks, and each decision with who made it, you, your spec or Mestari, and why),
+`docs/spec.md` (your spec file as it was read, unchanged, when you gave one) and a "What this is" paragraph at the top
+of `CLAUDE.md` that points to `docs/plan.md`, all in the project's one first commit on `main`. The plan's text is
+redacted (tokens, and local paths named, not shown) before it is written. With `--note`, nothing is made: the plan goes
+back to Mestari with your note, and the revised plan is printed (`interview.planned` again, with the note, which the
+plan's decisions list as yours). `make` before the plan is written, or once the project is made, is refused with what
+to do instead. `--json` prints `{interview, project}`: the interview as `show` prints it (`state` is `made` once made),
+and what was made as `init --new` reports it, `null` after a note. The plan's issues stay in the log, in
+`interview.planned`; `make` files nothing on GitHub.
+The MCP tool `project_make` (`name`, `note`) returns the same JSON.
 
 ### Connecting it to GitHub
 

@@ -22,4 +22,5 @@ Other terms:
 - **Harness**: everything an agent works from besides the code: `CLAUDE.md`, skills, hooks, commands and rules.
 - **Event log**: the append-only record of everything Paja does, and the core's only source of truth.
 - **Interview**: Mestari's planning talk with the person before a new project is made (`paja project`): rounds of
-  product and intent questions, each with a recommended answer, ending with a plan. It lives only in the event log.
+  product and intent questions, each with a recommended answer, ending with a plan the person makes into the project
+  or sends back with a note. It lives only in the event log.

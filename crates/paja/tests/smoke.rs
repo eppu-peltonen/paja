@@ -19164,6 +19164,205 @@ fn project_start_names_a_missing_or_too_long_spec_and_the_fix() {
     );
 }
 
+/// The files of `dir`'s `HEAD` commit, and how many commits `main` has.
+fn first_commit(dir: &Path) -> (Vec<String>, String) {
+    let git_out = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let files = git_out(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    (
+        files.lines().map(str::to_string).collect(),
+        git_out(&["rev-list", "--count", "main"]).trim().to_string(),
+    )
+}
+
+#[test]
+fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_the_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
+    let result = |output: Value| {
+        serde_json::json!({"is_error": false, "num_turns": 1, "total_cost_usd": 0.01, "structured_output": output})
+            .to_string()
+    };
+    let plan = |summary: &str| {
+        serde_json::json!({
+            "summary": summary, "users": "Readers", "stories": ["Add a book"],
+            "out_of_scope": ["Sharing"], "stacks": ["rust"],
+            "technical": [{"title": "Language", "answer": "Rust", "why": "Fits a small tool."}],
+            "issues": [
+                {"title": "Skeleton", "body": "B", "depends_on": []},
+                {"title": "Add a book", "body": "B", "depends_on": [1]},
+                {"title": "List books", "body": "B", "depends_on": [2]}
+            ]
+        })
+    };
+    let question = serde_json::json!({
+        "id": "q1", "title": "Who keeps the list", "body": "Why.", "options": ["Me", "A club"],
+        "recommended": 0, "kind": "intent", "requires": []
+    });
+    for (file, output) in [
+        (
+            "r1.json",
+            serde_json::json!({
+                "spec_answers": [{"id": "s1", "title": "Users", "answer": "Readers", "quote": "for readers"}],
+                "questions": [question]
+            }),
+        ),
+        (
+            "r2.json",
+            serde_json::json!({"spec_answers": [], "questions": []}),
+        ),
+        ("plan.json", plan("A reading list for readers.")),
+        ("revised.json", plan("A private reading list.")),
+    ] {
+        std::fs::write(tmp.path().join(file), result(output)).unwrap();
+    }
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\ncase \"$p\" in\n\
+             *'PAJA-INTERVIEW-ROUND 1.'*) cat {d}/r1.json ;;\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *'PAJA-INTERVIEW-REVISE.'*'Keep it private'*'A reading list for readers.'*) cat {d}/revised.json ;;\n\
+             *) cat {d}/r2.json ;;\nesac\n"
+        ),
+    );
+    // Paja never asks GitHub anything for a new project: `gh` fails.
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let spec = "# Books\n\nA list for readers.\n";
+    std::fs::write(tmp.path().join("spec.md"), spec).unwrap();
+    let start = ["project", "start", "books", "--spec", "spec.md"];
+    let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+    assert!(ok && out["state"] == "asking", "{out}");
+
+    // Before the plan: what to do instead.
+    let make = ["project", "make", "books"];
+    let (ok, out) = paja_with(&home, tmp.path(), &make, &env);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("no plan yet") && error.contains("paja project answer books"),
+        "{error}"
+    );
+
+    let answers = tmp.path().join("answers.json");
+    std::fs::write(&answers, r#"{"q1": {"accept": true}}"#).unwrap();
+    let answer = [
+        "project",
+        "answer",
+        "books",
+        "--answers",
+        answers.to_str().unwrap(),
+    ];
+    let (ok, out) = paja_with(&home, tmp.path(), &answer, &env);
+    assert!(ok && out["state"] == "planned", "{out}");
+
+    // A note: the plan goes back to Mestari, and nothing is made.
+    let note = ["project", "make", "books", "--note", "Keep it private"];
+    let (ok, out) = paja_with(&home, tmp.path(), &note, &env);
+    assert!(ok, "{out}");
+    assert!(out["project"].is_null(), "{out}");
+    let interview = &out["interview"];
+    assert_eq!(interview["state"], "planned", "{out}");
+    assert_eq!(
+        interview["plan"]["summary"], "A private reading list.",
+        "{out}"
+    );
+    let noted = interview["plan"]["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["answer"] == "Keep it private" && d["by"] == "person");
+    // The fake answers a revision only when its prompt holds the note, then the earlier plan;
+    // any other prompt gets a round's answer, which is no plan.
+    assert!(noted, "{out}");
+    let dir = tmp.path().join("books");
+    assert!(!dir.exists(), "a note made nothing");
+
+    // Made: the skeleton, the plan, the spec and what it is, in one commit on main.
+    let (ok, out) = paja_with(&home, tmp.path(), &make, &env);
+    assert!(ok, "{out}");
+    assert_eq!(out["interview"]["state"], "made", "{out}");
+    let directory = Path::new(out["project"]["directory"].as_str().unwrap());
+    assert_eq!(
+        directory.canonicalize().unwrap(),
+        dir.canonicalize().unwrap()
+    );
+    assert_eq!(out["project"]["skeleton"], "built-in", "{out}");
+    let (files, commits) = first_commit(&dir);
+    assert_eq!(commits, "1");
+    for file in [
+        "Cargo.toml",
+        "CLAUDE.md",
+        ".paja/checks",
+        "docs/plan.md",
+        "docs/spec.md",
+    ] {
+        assert!(files.iter().any(|f| f == file), "{file} not in {files:?}");
+    }
+    let listed: Vec<&str> = out["project"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    assert!(listed.contains(&"docs/plan.md"), "{listed:?}");
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+    assert_eq!(read("docs/spec.md"), spec);
+    let plan_md = read("docs/plan.md");
+    for says in [
+        "# books: the plan\n\nA private reading list.",
+        "## Who uses it\n\nReaders",
+        "- Add a book",
+        "## Out of scope\n\n- Sharing",
+        "- **Users**: Readers (by your spec).",
+        "- **Who keeps the list**: Me (by you).",
+        "- **Note on the plan**: Keep it private (by you).",
+        "- **Language**: Rust (by Mestari). Fits a small tool.",
+    ] {
+        assert!(plan_md.contains(says), "{says:?} not in {plan_md}");
+    }
+    let claude_md = read("CLAUDE.md");
+    assert!(
+        claude_md.starts_with("# books\n\n## What this is\n\nA private reading list. "),
+        "{claude_md}"
+    );
+    assert!(claude_md.contains("(docs/plan.md)"), "{claude_md}");
+
+    // Twice: what to do instead, through either door.
+    let (ok, out) = paja_with(&home, tmp.path(), &make, &env);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("already made") && error.contains("paja init --connect"),
+        "{error}"
+    );
+    let mut mcp = Mcp::start(&home, tmp.path(), &[]);
+    mcp.initialize();
+    let (ok, via_mcp) = mcp.call("project_make", serde_json::json!({"name": "books"}));
+    assert!(!ok, "{via_mcp}");
+    assert_eq!(via_mcp, out);
+    mcp.finish();
+    let (_, commits) = first_commit(&dir);
+    assert_eq!(commits, "1");
+}
+
 #[test]
 fn init_new_without_a_stack_and_without_a_terminal_says_to_recommend_first() {
     let tmp = tempfile::tempdir().unwrap();

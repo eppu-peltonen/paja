@@ -60,6 +60,25 @@ pub(super) fn new_claude_file(root: &Path, d: &Detected, labels: &Labels) -> Str
     format!("# {}\n\n{}", project_name(root), section(d, labels))
 }
 
+/// A new `CLAUDE.md` for a planned project: a "What this is" paragraph with the plan's `summary`
+/// first, pointing to the plan in `plan_file`, then the section.
+pub(super) fn planned_claude_file(
+    root: &Path,
+    d: &Detected,
+    labels: &Labels,
+    summary: &str,
+    plan_file: &str,
+) -> String {
+    format!(
+        "# {}\n\n## What this is\n\n{} Who uses it, what the first version does, what is out of \
+         scope and each decision, with who made it and why, are in [`{plan_file}`]({plan_file}).\
+         \n\n{}",
+        project_name(root),
+        summary.split_whitespace().collect::<Vec<_>>().join(" "),
+        section(d, labels)
+    )
+}
+
 /// `CLAUDE.md` for the project checked out at `root`: with the section added when it lacks one,
 /// or with the rules an older `paja init` wrote into its section taken out. None when there is
 /// nothing to change, so it is left alone.
@@ -170,6 +189,25 @@ mod tests {
         for gone in ["Rules for agents", "Design rules", "One owner per decision"] {
             assert!(!text.contains(gone), "{gone} in {text}");
         }
+    }
+
+    #[test]
+    fn a_planned_project_says_what_it_is_first_and_points_to_its_plan() {
+        let text = planned_claude_file(
+            Path::new("/home/me/books"),
+            &Detected::default(),
+            &Labels::default(),
+            "A reading list\nfor readers.",
+            "docs/plan.md",
+        );
+        assert!(
+            text.starts_with(
+                "# books\n\n## What this is\n\nA reading list for readers. Who uses it"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("[`docs/plan.md`](docs/plan.md)."), "{text}");
+        assert!(text.contains("\n\n## Working with Paja\n\n"), "{text}");
     }
 
     #[test]

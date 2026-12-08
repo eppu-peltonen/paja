@@ -1,0 +1,177 @@
+//! After the plan (`paja project make`): the person sends it back with a note, and Mestari
+//! revises it, or the project is made from it. What a project is made from is a [`Ready`]: the
+//! plan's Markdown and summary redacted, the spec as it was read. Writing the project is
+//! `init`'s; [`made`] records `interview.made` once it is.
+
+use std::path::PathBuf;
+
+use anyhow::{bail, Result};
+
+use super::tree::{next, By, Made, Next, Plan, Tree, EV_MADE};
+use super::{after_a_stop, load, plan_step, prompt, record, show, Interview};
+use crate::home::Home;
+use crate::mestari::triage::as_data;
+use crate::redact::{public_places, redact, user_homes};
+
+/// The longest note on a plan, in characters.
+const MAX_NOTE_CHARS: usize = 4_000;
+
+/// A planned project, ready to be made.
+#[derive(Debug, Clone)]
+pub struct Ready {
+    pub name: String,
+    /// The project's folder, absolute.
+    pub dir: PathBuf,
+    /// The plan's stacks, as `--stack` takes them: separated by commas.
+    pub stacks: String,
+    /// The plan's summary, redacted.
+    pub summary: String,
+    /// The plan as Markdown ([`plan_markdown`]), redacted.
+    pub plan: String,
+    /// The person's spec file as it was read when the interview started, unchanged.
+    pub spec: Option<String>,
+    tree: Tree,
+}
+
+impl Ready {
+    /// The summary as a prompt holds it: inert data on one line.
+    pub fn brief(&self) -> String {
+        as_data(&self.summary, true)
+    }
+}
+
+/// Interview `name`'s project, ready to be made: refused before the plan is written, after the
+/// project was made, and when the plan names no stack, each naming what to do instead.
+pub fn ready(home: &Home, name: &str) -> Result<Ready> {
+    let tree = load(home, name)?;
+    let plan = plan_of(&tree)?;
+    if plan.stacks.is_empty() {
+        bail!(
+            "the plan of {name} names no stack to build it with; revise it with `paja project \
+             make {name} --note \"<the language or framework to use>\"`"
+        );
+    }
+    let dir = PathBuf::from(&tree.started.dir);
+    let homes = user_homes();
+    let places = public_places(home.root(), &dir, &homes);
+    let public = |text: &str| redact(text, &places);
+    Ok(Ready {
+        name: name.to_string(),
+        stacks: plan.stacks.join(", "),
+        summary: public(&plan.summary),
+        plan: public(&plan_markdown(name, plan)),
+        spec: tree.started.spec.as_ref().map(|s| s.text.clone()),
+        dir,
+        tree,
+    })
+}
+
+/// Record that `ready`'s project was made: `interview.made`, refused when the interview went on
+/// since it was read.
+pub fn made(home: &Home, ready: &Ready) -> Result<Interview> {
+    let made = Made {
+        interview: ready.tree.id,
+    };
+    record(home, &ready.tree, EV_MADE, &made)?;
+    show(home, &ready.name)
+}
+
+/// Send interview `name`'s plan back to Mestari with the person's `note`: Mestari writes it again
+/// as the note asks, recorded as `interview.planned` with the note; nothing is made.
+pub fn revise(home: &Home, name: &str, note: &str) -> Result<Interview> {
+    let note = note.trim();
+    if note.is_empty() {
+        bail!(
+            "the note is empty; say what to change in the plan, or leave --note out to make the \
+             project as planned"
+        );
+    }
+    if note.chars().count() > MAX_NOTE_CHARS {
+        bail!("the note is longer than {MAX_NOTE_CHARS} characters; say what to change in fewer words");
+    }
+    let mut tree = load(home, name)?;
+    let plan = plan_of(&tree)?.clone();
+    tree.notes.push(note.to_string());
+    plan_step(
+        home,
+        &tree,
+        &prompt::revise_prompt(&tree, &plan),
+        Some(note),
+    )?;
+    show(home, name)
+}
+
+/// The plan of `tree`, while it is written and its project not made yet.
+fn plan_of(tree: &Tree) -> Result<&Plan> {
+    let name = &tree.started.name;
+    if tree.made {
+        bail!(
+            "the project {name} was already made in {}; connect it to GitHub with `paja init \
+             --connect <owner>/{name}` in that folder, and file what to change as issues",
+            tree.started.dir
+        );
+    }
+    match (&tree.plan, next(tree)) {
+        (Some(plan), _) => Ok(plan),
+        (None, Next::Ask(round)) => bail!(
+            "interview {name} has no plan yet: round {} waits for your answers; answer it with \
+             `paja project answer {name} --answers <file.json>`",
+            round.number
+        ),
+        (None, _) => bail!(
+            "interview {name} has no plan yet: its last step stopped; {}",
+            after_a_stop(name)
+        ),
+    }
+}
+
+/// The plan of project `name` as `docs/plan.md` holds it: the summary, who uses it, the first
+/// version's user stories, what is out of scope, the stacks, and each decision with who made it
+/// and why.
+pub fn plan_markdown(name: &str, plan: &Plan) -> String {
+    let mut text = format!(
+        "# {name}: the plan\n\n{}\n\n## Who uses it\n\n{}\n\n## User stories for the first \
+         version\n\n",
+        plan.summary.trim(),
+        plan.users.trim()
+    );
+    bullets(&mut text, &plan.stories);
+    text.push_str("## Out of scope\n\n");
+    bullets(&mut text, &plan.out_of_scope);
+    text.push_str("## Built with\n\n");
+    bullets(&mut text, &plan.stacks);
+    text.push_str(
+        "## Decisions\n\nEach with who made it (you, the person who asked for the project; your \
+         spec; or Mestari, Paja's planner) and why.\n\n",
+    );
+    for d in &plan.decisions {
+        let by = match d.by {
+            By::Person => "you",
+            By::Spec => "your spec",
+            By::Mestari => "Mestari",
+        };
+        text.push_str(&format!(
+            "- **{}**: {} (by {by}). {}\n",
+            one_line(&d.title),
+            one_line(&d.answer),
+            one_line(&d.why)
+        ));
+    }
+    text
+}
+
+/// `items` as a Markdown list, or `None.`, then a blank line.
+fn bullets(text: &mut String, items: &[String]) {
+    if items.is_empty() {
+        text.push_str("None.\n");
+    }
+    for item in items {
+        text.push_str(&format!("- {}\n", one_line(item)));
+    }
+    text.push('\n');
+}
+
+/// `text` on one line, so it stays one list item.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}

@@ -1,14 +1,79 @@
-//! `paja project start`: a new project's planning interview starts with the name and folder
-//! checked by the rules `paja init --new` uses, so the project it plans can be made there.
+//! `paja project`: a new project's planning interview starts with the name and folder checked by
+//! the rules `paja init --new` uses, so the project it plans can be made there; the commands go
+//! to `mestari::interview`, and `make` to `init/make.rs`.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 use serde_json::Value;
 
+use super::make::{make_project, Made};
 use super::scaffold::{check_name, check_target};
 use crate::home::Home;
 use crate::mestari::interview::{self, Interview};
+
+/// `paja project`'s commands.
+#[derive(Debug, Clone, clap::Subcommand)]
+pub enum ProjectCommand {
+    /// Start the interview for project NAME (checked as `init --new` checks it) and print its
+    /// first round, with what the spec already answers. Needs --about, --spec or both.
+    Start(ProjectOptions),
+    /// Answer the open round with a JSON object from a file (or `-` for stdin): {"q1": {"accept":
+    /// true}, "q2": {"pick": 1}, "q3": {"text": "..."}}, plus "rest": "recommend" and "changed":
+    /// {"s1": "..."}. Prints the next round, or the plan when nothing is left open.
+    Answer {
+        name: String,
+        #[arg(long, value_name = "FILE|-")]
+        answers: String,
+    },
+    /// The interview as it stands, read from the log; no agent runs.
+    Show { name: String },
+    /// Make the planned project as `init --new` makes one for the plan's stacks, with
+    /// `docs/plan.md`, `docs/spec.md` (the spec, unchanged) and a "What this is" paragraph at the
+    /// top of `CLAUDE.md`, in one first commit on `main`. With --note, Mestari revises the plan
+    /// as the note asks instead, and nothing is made.
+    Make {
+        name: String,
+        /// What to change in the plan, in your words.
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+/// What a `paja project` command prints: the interview, or what `make` did.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum Project {
+    Interview(Interview),
+    Made(Made),
+}
+
+impl Project {
+    /// The text printed without `--json`.
+    pub fn text(&self) -> String {
+        match self {
+            Project::Interview(interview) => interview.text(),
+            Project::Made(made) => made.text(),
+        }
+    }
+}
+
+/// Run `paja project`'s `command`, its paths relative to `cwd`.
+pub fn project(home: &Home, cwd: &Path, command: &ProjectCommand) -> Result<Project> {
+    Ok(match command {
+        ProjectCommand::Start(options) => {
+            Project::Interview(start_project(home, cwd, options.clone())?)
+        }
+        ProjectCommand::Answer { name, answers } => {
+            Project::Interview(interview::answer(home, name, &read_answers(answers)?)?)
+        }
+        ProjectCommand::Show { name } => Project::Interview(interview::show(home, name)?),
+        ProjectCommand::Make { name, note } => {
+            Project::Made(make_project(home, name, note.as_deref())?)
+        }
+    })
+}
 
 /// What `paja project start` and the `project_start` tool take.
 #[derive(Debug, Clone, Default, clap::Args)]
@@ -52,7 +117,7 @@ pub fn start_project(home: &Home, cwd: &Path, options: ProjectOptions) -> Result
 }
 
 /// The answers `paja project answer --answers <source>` reads: a file, or stdin for `-`.
-pub fn read_answers(source: &str) -> Result<Value> {
+fn read_answers(source: &str) -> Result<Value> {
     let text = if source == "-" {
         std::io::read_to_string(std::io::stdin()).context("reading the answers on stdin")?
     } else {

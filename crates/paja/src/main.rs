@@ -161,9 +161,9 @@ enum Command {
         /// commit a walking skeleton (a minimal app with a passing test, a formatter, a linter, a
         /// CI workflow, and the `.paja/` files and `CLAUDE.md`) on `main`. Nothing reaches
         /// GitHub: create the repository there yourself, then run --connect. Without --stack, on a
-        /// terminal, it asks what you are building and which language or framework you prefer,
-        /// shows recommended stacks, and takes a number or a stack name. With --json or no
-        /// terminal, --stack is required.
+        /// terminal, Mestari plans it with you first (as `paja project start` and `make` do): what
+        /// you are building, an optional spec file, rounds of questions, then the plan, made on
+        /// `y`. With --json or no terminal, --stack is required.
         #[arg(long, value_name = "NAME", conflicts_with_all = ["recommend", "connect"])]
         new: Option<String>,
         /// The skeleton's stack, with --new: any language or framework, or several separated by
@@ -200,10 +200,11 @@ enum Command {
         connect: Option<String>,
     },
     /// Plan a new project with Mestari before it is made: rounds of product and intent questions,
-    /// each with a recommended answer, then a plan (its decisions, stacks and first issues).
+    /// each with a recommended answer, then a plan (its decisions, stacks and first issues),
+    /// which `make` makes.
     Project {
         #[command(subcommand)]
-        command: ProjectCommand,
+        command: paja::init::ProjectCommand,
     },
     /// The old name of `paja run --check`, kept so scripts that call it keep working.
     #[command(hide = true)]
@@ -524,23 +525,6 @@ enum RepoCommand {
 }
 
 #[derive(Subcommand)]
-enum ProjectCommand {
-    /// Start the interview for project NAME (checked as `init --new` checks it) and print its
-    /// first round, with what the spec already answers. Needs --about, --spec or both.
-    Start(paja::init::ProjectOptions),
-    /// Answer the open round with a JSON object from a file (or `-` for stdin): {"q1": {"accept":
-    /// true}, "q2": {"pick": 1}, "q3": {"text": "..."}}, plus "rest": "recommend" and "changed":
-    /// {"s1": "..."}. Prints the next round, or the plan when nothing is left open.
-    Answer {
-        name: String,
-        #[arg(long, value_name = "FILE|-")]
-        answers: String,
-    },
-    /// The interview as it stands, read from the log; no agent runs.
-    Show { name: String },
-}
-
-#[derive(Subcommand)]
 enum EnvCommand {
     /// Create an environment on branch `paja/<name>` (resumed if an earlier one kept it).
     Create {
@@ -655,34 +639,34 @@ fn run(cli: &Cli) -> Result<()> {
             dir,
             ..
         } => {
-            let stack = match stack {
-                Some(stack) => stack.clone(),
-                None => {
-                    let stdin = std::io::stdin();
-                    if cli.json || !std::io::IsTerminal::is_terminal(&stdin) {
-                        anyhow::bail!(
-                            "`paja init --new {name}` needs --stack (a language or framework, such as \
-                             rust, node, python or go) here; run \
-                             `paja init --recommend \"<what you are building>\"` first to get \
-                             options, then pass the one you pick as --stack"
-                        );
-                    }
-                    paja::init::choose_stack(
-                        &mut stdin.lock(),
-                        &mut std::io::stderr(),
-                        &mut |building, prefer| paja::init::recommend(&home, building, prefer),
-                    )?
+            let cwd = std::env::current_dir()?;
+            let Some(stack) = stack.clone() else {
+                let stdin = std::io::stdin();
+                if cli.json || !std::io::IsTerminal::is_terminal(&stdin) {
+                    anyhow::bail!(
+                        "`paja init --new {name}` needs --stack (a language or framework, such as \
+                         rust, node, python or go) here; run `paja init --recommend \"<what you \
+                         are building>\"` to get options and pass the one you pick as --stack, \
+                         or plan it with `paja project start {name} --about \"<what it is>\"`"
+                    );
                 }
+                let made = paja::init::plan_on_terminal(
+                    &home,
+                    &cwd,
+                    name,
+                    dir.as_deref(),
+                    &mut stdin.lock(),
+                    &mut std::io::stderr(),
+                )?;
+                emit(cli, serde_json::to_value(&made)?, || made.text());
+                return Ok(());
             };
-            let report = paja::init::run_new(
-                &home,
-                &std::env::current_dir()?,
-                paja::init::NewOptions {
-                    name: name.clone(),
-                    stack,
-                    dir: dir.clone(),
-                },
-            )?;
+            let options = paja::init::NewOptions {
+                name: name.clone(),
+                stack,
+                dir: dir.clone(),
+            };
+            let report = paja::init::run_new(&home, &cwd, options)?;
             emit(cli, serde_json::to_value(&report)?, || report.text());
         }
         Command::Init {
@@ -703,7 +687,10 @@ fn run(cli: &Cli) -> Result<()> {
             )?;
             emit(cli, serde_json::to_value(&report)?, || report.text());
         }
-        Command::Project { command } => project(cli, &home, command)?,
+        Command::Project { command } => {
+            let done = paja::init::project(&home, &std::env::current_dir()?, command)?;
+            emit(cli, serde_json::to_value(&done)?, || done.text());
+        }
         Command::Triage { repo } => {
             paja::platform::catch_interrupts()?;
             let report = mestari::triage(&home, repo)?;
@@ -1288,22 +1275,6 @@ fn survey(cli: &Cli, home: &Home, repo: &std::path::Path, axis: &str) -> Result<
     emit(cli, serde_json::to_value(&survey)?, || {
         paja::describe::survey(&survey)
     });
-    Ok(())
-}
-
-/// `paja project`: a new project's planning interview.
-fn project(cli: &Cli, home: &Home, command: &ProjectCommand) -> Result<()> {
-    let interview = match command {
-        ProjectCommand::Start(options) => {
-            paja::init::start_project(home, &std::env::current_dir()?, options.clone())?
-        }
-        ProjectCommand::Answer { name, answers } => {
-            let answers = paja::init::read_answers(answers)?;
-            mestari::interview::answer(home, name, &answers)?
-        }
-        ProjectCommand::Show { name } => mestari::interview::show(home, name)?,
-    };
-    emit(cli, serde_json::to_value(&interview)?, || interview.text());
     Ok(())
 }
 

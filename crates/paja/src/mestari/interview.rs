@@ -1,16 +1,18 @@
-//! Owns Mestari's planning interview for a new project (`paja project start`, `answer` and
-//! `show`): before a project is made, Mestari asks the person rounds of product and intent
+//! Owns Mestari's planning interview for a new project (`paja project start`, `answer`, `show`
+//! and `make`): before a project is made, Mestari asks the person rounds of product and intent
 //! questions, each with a recommended answer, settles what their spec file already answers, and
-//! ends with a plan. Technical choices are Mestari's own, made in the plan.
+//! ends with a plan, which the person makes or sends back with a note. Technical choices are
+//! Mestari's own, made in the plan.
 //!
 //! The interview lives only in the event log (`interview.started`, `interview.asked`,
-//! `interview.answered`, `interview.planned`), replayed into a [`tree::Tree`]; the pure
-//! [`tree::next`] decides each step. Each round and the plan are one fresh agent session on the
-//! `interview` role, with no tools and no repository, on the host without credentials. A step
-//! whose agent fails or is refused records nothing but what it spent.
+//! `interview.answered`, `interview.planned`, `interview.made`), replayed into a [`tree::Tree`];
+//! the pure [`tree::next`] decides each step. Each round and the plan are one fresh agent
+//! session on the `interview` role, with no tools and no repository, on the host without
+//! credentials. A step whose agent fails or is refused records nothing but what it spent. The
+//! plan's shape and its Markdown are this module's; writing the project is `init`'s.
 //!
-//! Used by: `init`, which checks the project's name and folder before [`start`]; `main` and
-//! `mcp` for [`answer`] and [`show`].
+//! Used by: `init`, which checks the project's name and folder before [`start`] and makes the
+//! project from [`ready`]; `main` and `mcp` for [`answer`] and [`show`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -34,14 +36,16 @@ use prompt::{PlanAnswer, RoundAnswer};
 use tree::{next, recommendations, Answered, Asked, Next, Planned, Spec, Started, Tree};
 
 mod answers;
+mod make;
 mod prompt;
 #[cfg(test)]
 mod tests;
 mod tree;
 
+pub use make::{made, plan_markdown, ready, revise, Ready};
 pub use tree::{
     By, Decision, Kind, Plan, PlannedIssue, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED,
-    EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
+    EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
 };
 
 /// The `.paja/models` role the interview's agent runs as.
@@ -78,6 +82,8 @@ pub enum State {
     Stopped,
     /// The plan is written.
     Planned,
+    /// The planned project was made.
+    Made,
 }
 
 /// An interview as `paja project start`, `answer` and `show` print it.
@@ -308,7 +314,7 @@ fn propose(home: &Home, tree: &Tree, round: u32) -> Result<()> {
         record_spent(home, tree::EV_ASKED, &asked);
     };
     let (answer, step) = run::<RoundAnswer>(home, &prompt::round_prompt(tree, round), &schema)
-        .map_err(|stop| stop.recorded(failed, name, "ask the next round"))?;
+        .map_err(|stop| stop.recorded(failed, name, "ask the next round", &after_a_stop(name)))?;
     let asked = Asked {
         interview: tree.id,
         proposal: Some(prompt::proposal(tree, answer)),
@@ -318,19 +324,36 @@ fn propose(home: &Home, tree: &Tree, round: u32) -> Result<()> {
 }
 
 fn write_plan(home: &Home, tree: &Tree) -> Result<()> {
+    plan_step(home, tree, &prompt::plan_prompt(tree), None)
+}
+
+/// Have Mestari write the plan from `tree` as `prompt` asks, and record it: the plan, or a
+/// revision of it that follows the person's `note`, the last of `tree`'s notes.
+fn plan_step(home: &Home, tree: &Tree, prompt: &str, note: Option<&str>) -> Result<()> {
     let name = &tree.started.name;
-    progress(&format!("project {name}: Mestari writes the plan"));
+    let (doing, what, again) = match note {
+        None => ("writes", "write the plan", after_a_stop(name)),
+        Some(_) => (
+            "revises",
+            "revise the plan",
+            format!(
+                "send the note again with `paja project make {name} --note \"<what to change>\"`"
+            ),
+        ),
+    };
+    progress(&format!("project {name}: Mestari {doing} the plan"));
     let failed = |spent: Option<StepUsage>| {
         let planned = Planned {
             interview: tree.id,
             plan: None,
             step: spent,
+            note: None,
         };
         record_spent(home, tree::EV_PLANNED, &planned);
     };
     let schema = prompt::plan_schema();
-    let (answer, step) = run::<PlanAnswer>(home, &prompt::plan_prompt(tree), &schema)
-        .map_err(|stop| stop.recorded(failed, name, "write the plan"))?;
+    let (answer, step) = run::<PlanAnswer>(home, prompt, &schema)
+        .map_err(|stop| stop.recorded(failed, name, what, &again))?;
     let plan = match prompt::plan(tree, answer) {
         Ok(plan) => plan,
         Err(err) => {
@@ -338,15 +361,21 @@ fn write_plan(home: &Home, tree: &Tree) -> Result<()> {
                 spent: Some(Box::new(step)),
                 why: format!("{err:#}"),
             };
-            return Err(stop.recorded(failed, name, "write the plan"));
+            return Err(stop.recorded(failed, name, what, &again));
         }
     };
     let planned = Planned {
         interview: tree.id,
         plan: Some(plan),
         step: Some(step),
+        note: note.map(str::to_string),
     };
     record(home, tree, tree::EV_PLANNED, &planned)
+}
+
+/// What the person does after a step of interview `name` stopped.
+fn after_a_stop(name: &str) -> String {
+    format!("go on with `paja project answer {name}` and the answers `{{}}`")
 }
 
 /// A step whose agent was refused or failed: what it spent, if it ran, and why it stopped.
@@ -356,14 +385,19 @@ struct Stop {
 }
 
 impl Stop {
-    /// The step's error, after `record` kept what it spent, if anything.
-    fn recorded(self, record: impl Fn(Option<StepUsage>), name: &str, what: &str) -> anyhow::Error {
+    /// The step's error, saying to do `again`, after `record` kept what it spent, if anything.
+    fn recorded(
+        self,
+        record: impl Fn(Option<StepUsage>),
+        name: &str,
+        what: &str,
+        again: &str,
+    ) -> anyhow::Error {
         if let Some(spent) = self.spent {
             record(Some(*spent));
         }
         anyhow!(
-            "Mestari couldn't {what} of interview {name}: {}; go on with `paja project answer \
-             {name}` and the answers `{{}}`",
+            "Mestari couldn't {what} of interview {name}: {}; {again}",
             self.why
         )
     }
@@ -435,6 +469,7 @@ fn models(events: &[crate::events::Event]) -> Models {
 fn view(tree: &Tree) -> Interview {
     let (state, round) = match next(tree) {
         Next::Ask(round) => (State::Asking, Some(round)),
+        Next::Planned if tree.made => (State::Made, None),
         Next::Planned => (State::Planned, None),
         _ => (State::Stopped, None),
     };
@@ -486,6 +521,15 @@ impl Interview {
             for (i, issue) in plan.issues.iter().enumerate() {
                 lines.push(format!("  {}. {}", i + 1, issue.title));
             }
+        }
+        match self.state {
+            State::Planned => lines.push(format!(
+                "make it: paja project make {name}, or revise the plan: paja project make {name} \
+                 --note \"<what to change>\"",
+                name = self.name
+            )),
+            State::Made => lines.push(format!("made in {}", self.dir)),
+            _ => {}
         }
         if self.state == State::Stopped {
             lines.push(format!(
