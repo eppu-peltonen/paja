@@ -1169,3 +1169,26 @@ test("a finished Huolto run says what it found, and closing asks once for why", 
   assert.equal(v.closeNoteError(undefined), "Say why you close it.");
   assert.equal(v.closeNoteError("kept on purpose"), "");
 });
+
+// The page's scripts share one global scope: a `const` in one and a `function` of the same name in
+// another, or any other syntax error, stops the later script before it runs, so none of its
+// buttons do anything. Running each in one context, in the page's order, finds that; the
+// ReferenceErrors they throw for want of a DOM come after their names are declared and don't
+// matter here.
+test("the page's scripts load without a syntax or redeclaration error", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(scripts, ["view.js", "desk.js", "project.js", "huolto.js"]);
+  const context = vm.createContext({});
+  for (const name of scripts) {
+    const code = fs.readFileSync(path.join(__dirname, name), "utf8");
+    try {
+      new vm.Script(code, { filename: name }).runInContext(context);
+    } catch (err) {
+      assert.equal(err && err.name, "ReferenceError", `${name}: ${err && err.message}`);
+    }
+  }
+});

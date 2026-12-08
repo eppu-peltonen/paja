@@ -94,7 +94,7 @@ function showInterview(interview) {
 
 // Run `call`, a call to the core, listing the progress lines it sends as they come: while it
 // runs only Close shows. Its reply, or `{error}`.
-async function working(call) {
+async function runStep(call) {
   project.running = true;
   byId("project-lines").replaceChildren();
   showProject();
@@ -168,7 +168,7 @@ byId("project-go").addEventListener("click", async () => {
   const errors = V.projectErrors(form, checked);
   if (!checkFields(PROJECT_FIELDS.map((key) => [byId(`project-${key}`), errors[key] ?? ""]))) return;
   inlineError(byId("project-error"), "");
-  const result = await working(() => invoke("new_project_start", { name: form.name, folder: form.folder, about: form.about, spec: form.spec, prefer: form.prefer }));
+  const result = await runStep(() => invoke("new_project_start", { name: form.name, folder: form.folder, about: form.about, spec: form.spec, prefer: form.prefer }));
   if (!result.error) project.left = null;
   await answered(result, `Planning ${form.name.trim()} didn't start`, form.name.trim());
 });
@@ -271,7 +271,7 @@ async function sendAnswers(rest) {
   const questions = interview?.round?.questions || [];
   if (!checkFields(questions.map((q, i) => [byId(`project-own-${i}`), errors[q.id] ?? ""]))) return;
   inlineError(byId("project-error"), "");
-  const result = await working(() => invoke("new_project_answer", { name: interview.name, answers }));
+  const result = await runStep(() => invoke("new_project_answer", { name: interview.name, answers }));
   await answered(result, "Mestari didn't take the answers", interview.name);
 }
 
@@ -298,7 +298,7 @@ byId("project-send-back").addEventListener("click", async () => {
   if (!checkFields([[note, note.value.trim() ? "" : "Say what to change in the plan, then send it back."]])) return;
   inlineError(byId("project-error"), "");
   const name = project.interview.name;
-  const result = await working(() => invoke("new_project_make", { name, note: note.value }));
+  const result = await runStep(() => invoke("new_project_make", { name, note: note.value }));
   await answered(result.error ? result : result.interview, "Mestari didn't revise the plan", name);
 });
 
@@ -320,7 +320,7 @@ byId("project-make").addEventListener("click", async () => {
   const name = project.interview.name;
   inlineError(byId("project-error"), "");
   Object.assign(project, { step: "create", report: null, failure: null, connected: null });
-  const result = await working(() => invoke("new_project_make", { name, note: null }));
+  const result = await runStep(() => invoke("new_project_make", { name, note: null }));
   const open = byId("project").open;
   if (result.error) {
     project.failure = result;
