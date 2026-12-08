@@ -19098,6 +19098,10 @@ fn project_interview_asks_rounds_then_plans_and_show_matches() {
     let (ok, shown) = paja_with(&home, tmp.path(), &["project", "show", "books"], &[]);
     assert!(ok, "{shown}");
     assert_eq!(shown, out);
+    // With no name, the interview started last, which Paja Desk reopens at.
+    let (ok, newest) = paja_with(&home, tmp.path(), &["project", "show"], &[]);
+    assert!(ok, "{newest}");
+    assert_eq!(newest, out);
 
     // A second interview for the same folder, and an answer after the plan, are refused.
     let (ok, again) = paja_with(
@@ -19119,6 +19123,9 @@ fn project_interview_asks_rounds_then_plans_and_show_matches() {
     let mut mcp = Mcp::start(&home, tmp.path(), &[]);
     mcp.initialize();
     let (ok, via_mcp) = mcp.call("project_show", serde_json::json!({"name": "books"}));
+    assert!(ok, "{via_mcp}");
+    assert_eq!(via_mcp, out);
+    let (ok, via_mcp) = mcp.call("project_show", serde_json::json!({}));
     assert!(ok, "{via_mcp}");
     assert_eq!(via_mcp, out);
     mcp.finish();
@@ -19160,6 +19167,14 @@ fn project_start_names_a_missing_or_too_long_spec_and_the_fix() {
     let (ok, out) = paja_with(&home, tmp.path(), &["project", "show", "books"], &[]);
     assert!(
         !ok && out["error"].as_str().unwrap().contains("no interview"),
+        "{out}"
+    );
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "show"], &[]);
+    assert!(
+        !ok && out["error"]
+            .as_str()
+            .unwrap()
+            .contains("paja project start <name>"),
         "{out}"
     );
 }

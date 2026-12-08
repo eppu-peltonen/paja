@@ -156,9 +156,24 @@ pub fn answer(home: &Home, name: &str, answers: &Value) -> Result<Interview> {
     go_on(home, load(home, name)?)
 }
 
-/// Interview `name` as it stands, read from the log only; no agent runs.
-pub fn show(home: &Home, name: &str) -> Result<Interview> {
-    Ok(view(&load(home, name)?))
+/// Interview `name` as it stands, or with no name the one started last, read from the log only;
+/// no agent runs.
+pub fn show(home: &Home, name: Option<&str>) -> Result<Interview> {
+    match name {
+        Some(name) => Ok(view(&load(home, name)?)),
+        None => newest(home)?.ok_or_else(|| {
+            anyhow!(
+                "no interview was started yet; start one with `paja project start <name> \
+                 --about \"<what it is>\"`"
+            )
+        }),
+    }
+}
+
+/// The interview started last, whatever its name, as it stands; None before any was started.
+/// Paja Desk's New project reopens at it.
+pub fn newest(home: &Home) -> Result<Option<Interview>> {
+    Ok(Tree::newest(&home.events().read_all()?).map(|tree| view(&tree)))
 }
 
 fn answer_round(home: &Home, tree: &Tree, round: &Round, given: &Given) -> Result<()> {

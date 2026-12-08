@@ -71,7 +71,7 @@ pub fn made(home: &Home, ready: &Ready) -> Result<Interview> {
         interview: ready.tree.id,
     };
     record(home, &ready.tree, EV_MADE, &made)?;
-    show(home, &ready.name)
+    show(home, Some(&ready.name))
 }
 
 /// Send interview `name`'s plan back to Mestari with the person's `note`: Mestari writes it again
@@ -96,7 +96,7 @@ pub fn revise(home: &Home, name: &str, note: &str) -> Result<Interview> {
         &prompt::revise_prompt(&tree, &plan),
         Some(note),
     )?;
-    show(home, name)
+    show(home, Some(name))
 }
 
 /// The plan of `tree`, while it is written and its project not made yet.

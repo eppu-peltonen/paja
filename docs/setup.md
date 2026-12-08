@@ -288,7 +288,7 @@ Before a project is made, Mestari can interview you about it and write its plan:
 ```sh
 paja project start my-app [--dir <folder>] [--about "<a few words>"] [--spec <file.md>] [--prefer rust]...
 paja project answer my-app --answers <file.json>     # or --answers - for stdin
-paja project show my-app
+paja project show [my-app]
 paja project make my-app [--note "<what to change>"]
 ```
 
@@ -302,7 +302,7 @@ why. Answer with a JSON object by question id: `{"q1": {"accept": true}, "q2": {
 {"s1": "..."}` to change an answer taken from the spec. After round eight the rest take the recommendations. When
 nothing is left open, `answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer,
 by, why}], stacks, issues: [{title, body, depends_on}]}`, three to eight issues in build order. `show` reads the log
-only. If a step's agent fails (`state` is `stopped`), `paja project answer my-app` with the answers `{}` goes on. Each
+only; without a name it shows the interview started last, as Paja Desk's New project reopens at it. If a step's agent fails (`state` is `stopped`), `paja project answer my-app` with the answers `{}` goes on. Each
 round and the plan are one session on the `interview` role, with no tools and no repository, on the host; one refused
 while a usage window is nearly used records nothing. The MCP tools `project_start`, `project_answer` and `project_show`
 return the same JSON.

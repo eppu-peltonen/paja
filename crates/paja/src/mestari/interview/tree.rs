@@ -258,6 +258,11 @@ impl Tree {
         Self::latest(events, |s| dir(&s.dir))
     }
 
+    /// The latest interview started in `events`, whatever its name, replayed.
+    pub fn newest(events: &[Event]) -> Option<Self> {
+        Self::latest(events, |_| true)
+    }
+
     /// The latest interview in `events` whose start `wanted`, replayed.
     fn latest(events: &[Event], wanted: impl Fn(&Started) -> bool) -> Option<Self> {
         let (id, started) = events
