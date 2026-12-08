@@ -262,7 +262,7 @@ repository and commits one first commit on `main`, holding a walking skeleton:
   limits on function length, parameter count and complexity;
 - a workflow in `.github/workflows/paja.yml` that runs the checks on pull requests;
 - the `.paja/` files and `CLAUDE.md` that `paja init` writes for the stack, and `.paja/labels` naming the work label
-  `paja` and the follow-up label `paja-follow-up`.
+  `factory` and the follow-up label `factory-follow-up`, the defaults a repository without the file has.
 
 Nothing reaches GitHub, and Paja never creates a repository there: that is yours to do. The rust, node and python
 skeletons are templates in the binary (`crates/paja/templates/`), the fast path, so for them the command needs no

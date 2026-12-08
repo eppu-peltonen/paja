@@ -448,7 +448,7 @@ mod tests {
             std::slice::from_ref(&project)
         );
         let log = std::fs::read_to_string(project.join("gh.log")).unwrap();
-        assert!(log.contains("label create paja "), "{log}");
+        assert!(log.contains("label create factory "), "{log}");
         assert!(!log.contains("issue create"), "{log}");
         assert!(!log.contains("repo create"), "{log}");
     }

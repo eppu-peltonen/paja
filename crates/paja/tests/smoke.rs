@@ -18322,7 +18322,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     assert_eq!(out["pushed"], true);
     assert_eq!(
         out["labels_created"],
-        serde_json::json!(["paja", "paja-follow-up"])
+        serde_json::json!(["factory", "factory-follow-up"])
     );
     assert!(
         out["next_steps"].to_string().contains("paja run --once"),
@@ -18346,7 +18346,7 @@ fn init_connect_pushes_a_new_project_to_the_empty_repository_and_creates_its_lab
     let log = std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
     // The labels go to the repository connected, whatever other remotes the project has.
     assert!(
-        log.contains("label create paja ") && log.contains("--repo acme/app"),
+        log.contains("label create factory ") && log.contains("--repo acme/app"),
         "{log}"
     );
     assert!(!log.contains("repo create"), "{log}");
