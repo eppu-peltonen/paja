@@ -823,7 +823,7 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
 /* Inline loading: Carbon's, a spinner and what runs ("Sending…") in the place of the button that
    started it, and the spinner at the start of a working notification. The spinner is a
    spacing-05 ring in border-subtle-01 whose arc in the interactive colour turns, slower when
-   the person asks for less motion. */
+   the person asks for less motion. A working notification's elapsed time stays on one line. */
 .inline-loading { display: inline-flex; flex: none; align-items: center; gap: var(--cds-spacing-03); min-height: var(--cds-size-small); padding: 0 var(--cds-spacing-05); color: var(--cds-text-primary); }
 .inline-loading-spinner {
   flex: none;

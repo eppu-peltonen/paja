@@ -127,8 +127,8 @@ function showInterview(interview) {
 
 // Run `call`, a call to the core started by the button for `busy` (`projectView`'s
 // `PROJECT_BUSY` keys), listing the progress lines it sends as they come: while it runs the
-// button stays, disabled and saying it works, the step's fields are locked, Close shows, and
-// a notification says what Mestari is doing and for how long. Its reply, or `{error}`.
+// button gives its place to the inline loading (`#project-loading`), the step's fields are
+// locked, Close shows, and a notification says what Mestari is doing and for how long. Its reply, or `{error}`.
 async function runStep(busy, call) {
   Object.assign(project, { running: true, busy, since: Date.now() });
   byId("project-lines").replaceChildren();

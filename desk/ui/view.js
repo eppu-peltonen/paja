@@ -591,9 +591,9 @@ const PROJECT_BUSY = {
 
 // Which buttons New project shows, at most one primary. `state` is `{ step, running, busy,
 // interview, report, failure }`: `running` while a call to the core runs, `busy` which call
-// (`PROJECT_BUSY`'s keys); then Cancel reads Close and only the pressed button stays, disabled
-// and saying it is working (`busyButton`, `busyLabel`), with `working` the notification that
-// says what Mestari is doing. `report` is what Make project made, `failure` its error. On Plan,
+// (`PROJECT_BUSY`'s keys); then Cancel reads Close, `busyButton` names the pressed button, in
+// whose place Desk shows the inline loading saying `busyLabel`, and `working` is the
+// notification that says what Mestari is doing. `report` is what Make project made, `failure` its error. On Plan,
 // after a step that stopped there is no round to answer, so the primary goes on (`sendLabel`).
 function projectView(state) {
   const step = state?.step ?? "start";
