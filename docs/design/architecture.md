@@ -379,7 +379,8 @@ planning agent's read-only tools, its sandbox and its checkout of the default br
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run), `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
-(`pool.rs`) and the rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
+(`pool.rs`), a new project's planning interview (`interview.rs`, with `interview/`; see below `paja init`) and the
+rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
 named as normal risk on purpose.
 
@@ -748,6 +749,28 @@ three more):
    existing project the pull request names those limits and changes no linter configuration. `--force` on a project
    already set up adds only the files and the section parts the default branch lacks. `paja run --check` warns under
    Vasara (`structure`) when the default branch has no `.paja/structure`.
+
+   A new project is planned before it is made, by Mestari's planning interview (`mestari/interview.rs`): `paja
+   project start | answer | show | make` and the MCP tools `project_start`, `project_answer`, `project_show` and
+   `project_make`, which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a loop,
+   and Desk's New project steps through them. The interview is a tree of open decisions, kept only in the event log
+   (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
+   `interview.filed`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project folder and name,
+   each written under the home lock. What happens next (ask a round, settle the rest by Mestari's recommendations,
+   write the plan) is the pure `tree::next`, tested without an agent. A round asks at most six product and intent
+   questions that can be asked now, each with Mestari's recommended answer; what the person's spec answers is settled
+   from it, with the line used; after round eight, or when the person asks, the rest take the recommendations, marked
+   as Mestari's. Each round and the plan is one fresh session on the `interview` role (opus unless `.paja/models` or
+   Settings say otherwise) with no tools and no repository (`Access::Prompt`), given the person's words, their spec as
+   fenced inert data (at most 60,000 characters) and the tree, and answering by JSON schema (`interview/prompt.rs`);
+   usage limits hold as for every agent. The plan is the problem, who uses it, v1 stories, what is left out, every
+   decision with who made it, the stacks (several, comma-separated, each checked as `--stack` is) and three to eight
+   first issues. The person makes it or sends it back with a note (`interview/make.rs`); `init/make.rs` then makes
+   the project as `--new` does for the plan's stacks, with `docs/plan.md`, the spec unchanged as `docs/spec.md` and a
+   "What this is" paragraph opening `CLAUDE.md`. The first issues stay in the log until `paja init --connect`, which
+   files them redacted, with the work label, to the connected repository only (`init/first_issues.rs`), recording
+   each as `interview.filed` so a second connect files only what is missing. Nothing reaches GitHub before Connect,
+   and Paja never creates the repository. `paja init --new <name> --stack <stack>` still skips planning.
 
    `paja run` (and Desk's Start, which starts it) on a repository whose default branch has no `.paja/checks` sets it
    up first (`init/start.rs`, called from `main.rs` before the pass or the pool, never by a pool's worker): it opens
