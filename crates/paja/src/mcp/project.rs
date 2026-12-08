@@ -12,7 +12,7 @@ use super::{call, PajaMcp};
 #[tool_router(router = project_router, vis = "pub(super)")]
 impl PajaMcp {
     #[tool(
-        description = "Start Mestari's planning interview for a new project (paja project start), before it is made: checks the name and folder as init with new does, records interview.started and runs the first round, an agent on the interview role with no tools and no repository. Mestari asks only product and intent questions, at most 6 a round, each with a recommended option, and settles what the spec already answers. One interview per folder and name. At least one of about and spec is needed. Returns the same JSON as project_show."
+        description = "Start Mestari's planning interview for a new project (paja project start), before it is made: checks the name and folder as init with new does, records interview.started and runs the first round, an agent on the interview role with no tools and no repository. Mestari asks product and intent questions, and for each part the product needs (storage, backend, frontend) whether the person prefers a technology, at most 6 a round, each with a recommended option, and settles what the spec already answers. One interview per folder and name. At least one of about and spec is needed. Returns the same JSON as project_show."
     )]
     async fn project_start(
         &self,
@@ -66,7 +66,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Without name, the interview started last. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product or intent), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks, issues: [{title, body, depends_on}]}), cost_usd}."
+        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Without name, the interview started last. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product, intent or preference), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks, issues: [{title, body, depends_on}]}), cost_usd}."
     )]
     async fn project_show(
         &self,

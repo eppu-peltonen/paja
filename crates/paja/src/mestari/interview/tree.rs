@@ -29,9 +29,9 @@ pub const ROUND_QUESTIONS: usize = 6;
 /// The rounds the person answers before the rest take Mestari's recommendations.
 pub const MAX_ROUNDS: u32 = 8;
 
-/// One question Mestari asks: product or intent only. `recommended` is the index of the option
-/// Mestari recommends, counted from 0; `requires` the ids of the questions that must be settled
-/// before it is asked.
+/// One question Mestari asks: about the product, the intent, or a preference for a part.
+/// `recommended` is the index of the option Mestari recommends, counted from 0; `requires` the ids
+/// of the questions that must be settled before it is asked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Question {
     pub id: String,
@@ -52,6 +52,9 @@ pub enum Kind {
     Product,
     /// Why and for whom: its users, its scope, what matters most.
     Intent,
+    /// Whether the person prefers a technology for one part the product needs (its storage, its
+    /// backend, its frontend), with Mestari's own choice as the recommendation.
+    Preference,
 }
 
 /// A question the person's spec file already answers, with the words it answers it in.
