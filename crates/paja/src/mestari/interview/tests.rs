@@ -162,6 +162,20 @@ fn with_everything_settled_the_plan_is_written_and_then_the_interview_is_over() 
         json!({"interview": 1, "plan": plan, "step": null}),
     );
     assert_eq!(next(&log.tree()), Next::Planned);
+    // A plan from before plans named their technologies reads with its stacks as them.
+    let tree = log.tree();
+    let read = tree.plan.as_ref().unwrap();
+    assert_eq!(read.technologies, ["rust"]);
+    assert!(plan_markdown("books", read).contains("## Technologies\n\n- rust\n"));
+    let named = json!({
+        "summary": "S", "users": "U", "stories": [], "out_of_scope": [], "decisions": [],
+        "stacks": ["go"], "technologies": ["Go", "SQLite"], "issues": []
+    });
+    log.push(
+        EV_PLANNED,
+        json!({"interview": 1, "plan": named, "step": null}),
+    );
+    assert_eq!(log.tree().plan.unwrap().technologies, ["Go", "SQLite"]);
 }
 
 #[test]
@@ -428,13 +442,6 @@ fn the_plans_markdown_says_who_made_each_decision_and_why() {
         text.contains("## Technologies\n\n- Rust\n- SQLite\n"),
         "{text}"
     );
-    // A plan written before it named its technologies shows its stacks.
-    let older = Plan {
-        technologies: vec![],
-        ..plan.clone()
-    };
-    let shown = plan_markdown("books", &older);
-    assert!(shown.contains("## Technologies\n\n- rust\n"), "{shown}");
     assert!(
         text.starts_with("# books: the plan\n\nA reading list.\n\n## Who uses it\n\nReaders\n\n"),
         "{text}"

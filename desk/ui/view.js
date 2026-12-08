@@ -672,7 +672,7 @@ const DECIDED_BY = { person: "You", spec: "Your spec", mestari: "Mestari" };
 
 // The plan as Review plan lists it, in sections `{ title, items: [{ text, note }] }`: what it is
 // and who uses it, the first version's stories, what is out of scope, each decision with who
-// made it and why, the technologies (the stacks in a plan written before it had one), and the
+// made it and why, the technologies, and the
 // first issues in build order with what each waits for.
 function planSections(plan) {
   if (!plan) return [];
@@ -690,7 +690,7 @@ function planSections(plan) {
     },
     {
       title: "Technologies",
-      items: [{ text: (plan.technologies?.length ? plan.technologies : plan.stacks || []).join(", "), note: "" }],
+      items: [{ text: (plan.technologies || []).join(", "), note: "" }],
     },
     {
       title: "First issues",

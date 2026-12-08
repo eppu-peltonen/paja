@@ -27,11 +27,12 @@ pub fn prompt() -> String {
          toolchain's official release into `$HOME/.local` and link its programs into \
          `{SETUP_BIN}`, which is on `PATH`; install Rust, when it is needed, with rustup into \
          `$HOME/.cargo`. The sandbox's network lets through package registries, code hosts and \
-         official download hosts (such as `dl.google.com`, `proxy.golang.org`, `github.com`, \
-         `objects.githubusercontent.com`, `registry.npmjs.org`, `pypi.org` and \
+         official download hosts (such as `dl.google.com`, `proxy.golang.org`, `github.com` \
+         with `release-assets.githubusercontent.com`, `registry.npmjs.org`, `pypi.org` and \
          `static.rust-lang.org`) but blocks most project websites (`go.dev` among them), so \
-         download from those hosts only and pin a stable release you know exists rather than \
-         asking a website for the latest one. Start with `set -e`, skip a program that is \
+         download from those hosts only, a GitHub release through \
+         `https://github.com/<owner>/<repo>/releases/download/...` with `curl -fL`, and pin a \
+         stable release you know exists rather than asking a website for the latest one. Start with `set -e`, skip a program that is \
          already on `PATH`, and install only what the stacks need. Leave `setup` empty when Rust alone is needed: \
          without a script the sandbox gets Rust, with one it gets only what the script \
          installs.\n"
@@ -77,5 +78,9 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("blocks most project websites"), "{text}");
+        assert!(
+            text.contains("`release-assets.githubusercontent.com`"),
+            "{text}"
+        );
     }
 }

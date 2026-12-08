@@ -629,6 +629,7 @@ test("the plan is reviewed with who made each decision and why, then its first i
       { title: "Language", answer: "Rust", by: "mestari", why: "Preferred and fits." },
     ],
     stacks: ["rust"],
+    technologies: ["Rust", "SQLite"],
     issues: [
       { title: "Skeleton", body: "B", depends_on: [] },
       { title: "Add a book", body: "B", depends_on: [1] },
@@ -640,6 +641,7 @@ test("the plan is reviewed with who made each decision and why, then its first i
   assert.deepEqual(sections[0].items, [{ text: "A reading list.", note: "For Readers" }]);
   assert.deepEqual(sections[2].items.map((i) => i.note), ["Your spec: Your spec says so.", "You", "Mestari: Preferred and fits."]);
   assert.equal(sections[2].items[2].text, "Language: Rust");
+  assert.deepEqual(sections[3].items, [{ text: "Rust, SQLite", note: "" }]);
   assert.deepEqual(sections[4].items, [{ text: "1. Skeleton", note: "" }, { text: "2. Add a book", note: "After 1" }]);
   assert.deepEqual(v.planSections(null), []);
 });

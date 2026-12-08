@@ -100,7 +100,7 @@ fn plan_task(tree: &Tree) -> String {
          what is `out_of_scope`, and the `stacks` its code is written in: the languages and \
          frameworks only, at most {MAX_STACKS}, each one plain name such as `go`, `SvelteKit` or \
          `Ruby on Rails`, with no commas or brackets. Databases, libraries, hosting, adapters \
-         and versions go in `technical`. In `technologies` give a short name, with its version \
+         and versions go in `technical`, and in `technologies` too. In `technologies` give a short name, with its version \
          where it matters, for every technology the plan uses, languages, frameworks, database, \
          libraries, test tools and hosting alike, such as `Go`, `SQLite` or `htmx 2`: the \
          person reads it as the plan's overview. Give every technical choice (languages, framework, \

@@ -137,7 +137,7 @@ pub fn plan_markdown(name: &str, plan: &Plan) -> String {
     text.push_str("## Out of scope\n\n");
     bullets(&mut text, &plan.out_of_scope);
     text.push_str("## Technologies\n\n");
-    bullets(&mut text, plan.technologies());
+    bullets(&mut text, &plan.technologies);
     text.push_str(
         "## Decisions\n\nEach with who made it (you, the person who asked for the project; your \
          spec; or Mestari, Paja's planner) and why.\n\n",
