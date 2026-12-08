@@ -678,9 +678,7 @@ fn run(cli: &Cli) -> Result<()> {
                     no_agent: *no_agent,
                 },
             )?;
-            emit(cli, serde_json::to_value(&report)?, || {
-                describe_init(&report)
-            });
+            emit(cli, serde_json::to_value(&report)?, || report.text());
         }
         Command::Triage { repo } => {
             paja::platform::catch_interrupts()?;
@@ -1323,59 +1321,6 @@ fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
-}
-
-fn describe_init(report: &paja::init::Report) -> String {
-    let found = if report.detected.stacks.is_empty() {
-        "no stack Paja knows".to_string()
-    } else {
-        report
-            .detected
-            .environment
-            .stacks
-            .iter()
-            .map(|s| {
-                if s.dir == "." {
-                    s.name.clone()
-                } else {
-                    format!("{} ({})", s.name, s.dir)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let mut text = format!(
-        "detected: {found}\nchecks: {}\nwrote: {}\nci: {}\n",
-        if report.detected.checks.is_empty() {
-            "none".to_string()
-        } else {
-            report
-                .detected
-                .checks
-                .iter()
-                .map(|c| c.command.as_str())
-                .collect::<Vec<_>>()
-                .join("; ")
-        },
-        report.files.join(", "),
-        report.ci
-    );
-    for item in &report.detected.dropped {
-        text.push_str(&format!("dropped: {}: {}\n", item.item, item.reason));
-    }
-    if report.ci == "none" {
-        text.push_str(
-            "  the repository has no CI; `.paja/ci` says `none` (use --ci to add a workflow)\n",
-        );
-    }
-    if let Some(note) = &report.note {
-        text.push_str(&format!("note: {note}\n"));
-    }
-    text.push_str(&format!(
-        "pull request: {}\nPaja starts working once it is merged into {}.",
-        report.pull_request, report.default_branch
-    ));
-    text
 }
 
 fn describe(env: &Env) -> String {

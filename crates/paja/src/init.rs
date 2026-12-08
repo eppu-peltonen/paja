@@ -14,7 +14,6 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde::Serialize;
 
 use crate::ahjo::{self, git_command};
 use crate::home::Home;
@@ -29,6 +28,7 @@ mod files;
 mod generate;
 mod pull_request;
 mod recommend;
+mod report;
 mod scaffold;
 mod shape;
 mod start;
@@ -42,6 +42,7 @@ use pull_request::prepare_and_open;
 pub use recommend::{
     choose_stack, recommend, skeleton_of, split_preferences, Recommendation, Recommendations,
 };
+pub use report::{Detected, Report};
 pub use scaffold::{check_name, check_target, run_new, NewOptions, NewReport, STACKS};
 pub use shape::Debt;
 pub use start::before_run;
@@ -95,47 +96,6 @@ pub struct Options {
     pub force: bool,
     /// Don't run the detection agent: use the built-in table of known files.
     pub no_agent: bool,
-}
-
-/// What was found in the repository.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Detected {
-    /// The stacks, such as `rust` or `node (pnpm)`. Empty when none is known.
-    pub stacks: Vec<String>,
-    /// The commands proposed for `.paja/checks`, each with where it came from.
-    pub checks: Vec<Check>,
-    /// The programs proposed for `.paja/commands`.
-    pub commands: Vec<String>,
-    /// Where each stack lives, and the toolchains and services the checks need.
-    pub environment: Environment,
-    /// What the agent proposed that Paja could not back up, and why.
-    pub dropped: Vec<Dropped>,
-    /// Why the built-in table was used instead of the agent, when it was because the agent could
-    /// not run or answered badly (not when `--no-agent` was given).
-    pub fallback: Option<String>,
-}
-
-/// What `paja init` did.
-#[derive(Debug, Clone, Serialize)]
-pub struct Report {
-    pub repo: String,
-    pub default_branch: String,
-    pub branch: String,
-    pub detected: Detected,
-    /// The files the pull request adds or changes, relative to the repository.
-    pub files: Vec<String>,
-    /// How the repository is set up for CI, not what this run wrote (`files` says that; with
-    /// `--force` a file already on the default branch is left out): `workflow` (a workflow that
-    /// runs the checks), `existing` (the repository has workflows) or `none` (`.paja/ci`).
-    pub ci: String,
-    /// The labels created; one the repository already had is not listed.
-    pub labels_created: Vec<String>,
-    pub pull_request: String,
-    /// What is already over the `.paja/structure` rules written; null when the default branch
-    /// had the file, which is left alone.
-    pub structure: Option<Debt>,
-    /// Said to the person when the checks need filling in.
-    pub note: Option<String>,
 }
 
 /// The text of `.paja/structure` for `stacks`, each judged by its shape where it lives.
