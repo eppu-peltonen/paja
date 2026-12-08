@@ -19590,7 +19590,10 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
         out
     };
     let shown = dir.display().to_string();
-    let made = |connected: Value| serde_json::json!([{ "name": "books", "dir": shown, "connected": connected }]);
+    let made = |connected: Value| {
+        let entry = serde_json::json!({ "name": "books", "dir": shown, "connected": connected });
+        serde_json::json!([entry])
+    };
     assert_eq!(unconnected(), made(Value::Null));
 
     // The third issue fails: the first two are kept, and the error says how to go on.

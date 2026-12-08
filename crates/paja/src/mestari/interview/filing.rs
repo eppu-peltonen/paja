@@ -122,7 +122,9 @@ pub fn filed(home: &Home, plan: &PlanIssues, place: usize, number: u64, url: &st
 pub fn connected(home: &Home, plan: &PlanIssues, repo: &str) -> Result<()> {
     let lock = home.lock()?;
     let events = home.events().read_all()?;
-    let tree = Tree::named(&events, &plan.name).filter(|tree| tree.id == plan.interview);
+    let tree = Tree::all(&events)
+        .into_iter()
+        .find(|tree| tree.id == plan.interview);
     if tree.is_none_or(|tree| tree.connected.is_some()) {
         return Ok(());
     }

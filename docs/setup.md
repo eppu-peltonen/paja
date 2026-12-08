@@ -345,8 +345,9 @@ project with no interview behind it files nothing.
 Until it is added to Paja's repositories (a sync in its folder, which Desk's Add runs after connecting), `paja project
 unconnected` lists a made project, newest first, with its folder and the repository it was connected to (`[{name, dir,
 connected}]`, `connected` null before; one whose folder is gone is left out); the MCP tool `project_unconnected`
-returns the same. Paja Desk's Repositories lists them, marked Not on GitHub, each
-with Connect to GitHub, which puts its folder in Add a repository so Add connects it.
+returns the same. Paja Desk's Repositories lists them: one not on GitHub yet marked Not on GitHub, with Connect to
+GitHub, which puts its folder in Add a repository so Add connects it; one connected but not added marked Not added,
+with Add to Repositories, which puts its folder there for Add.
 
 `--json` prints the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether
 newer commits were left for you to push (`unpushed`), the labels created, the plan's issues (`issues`: `[{number,
