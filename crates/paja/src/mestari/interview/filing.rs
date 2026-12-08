@@ -28,7 +28,9 @@ pub struct PlanIssues {
 /// interview made a project there.
 pub fn of_project(home: &Home, dir: &Path) -> Result<Option<PlanIssues>> {
     let events = home.events().read_all()?;
-    let Some(tree) = Tree::in_dir(&events, |started| same_dir(Path::new(started), dir)) else {
+    let Some(tree) = Tree::in_dir(&events, |started| {
+        crate::jono::same_dir(Path::new(started), dir)
+    }) else {
         return Ok(None);
     };
     let Some(plan) = tree.plan.as_ref().filter(|_| tree.made) else {
@@ -84,12 +86,4 @@ fn filed_of(tree: &Tree) -> BTreeMap<usize, (u64, String)> {
         .iter()
         .map(|(place, f)| (*place, (f.number, f.url.clone())))
         .collect()
-}
-
-/// Whether `a` and `b` are the same folder, however each is spelled.
-fn same_dir(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
