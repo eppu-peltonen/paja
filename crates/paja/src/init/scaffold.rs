@@ -151,7 +151,7 @@ const PYTHON: &[Template] = &[
     ),
 ];
 
-/// The `.paja/labels` a new project starts with: Jono's default labels, written out.
+/// The `.paja/labels` text naming `labels`; a new project gets Jono's defaults.
 fn labels_file(labels: &Labels) -> String {
     format!(
         "# The labels Paja's queue uses: `work` puts an issue in the queue, `follow-up` marks the\n\
