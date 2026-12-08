@@ -83,7 +83,10 @@ the real repository, to the smoke tests.
   pushed under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent),
   `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs`
   (`paja run --workers`: workers, each a `paja run --item` of its own; `pool/admit.rs`, the pool's choice of which
-  items to admit and plan), `live.rs` (where a run is, read from the log),
+  items to admit and plan), `interview.rs` (`paja project`: Mestari's planning interview for a new project, its
+  prompt, schema and agent call on the `interview` role with no tools; `interview/tree.rs`, the `interview.*` events
+  replayed into the tree of decisions and the pure rule of what comes next), `live.rs` (where a run is, read from the
+  log),
   `record.rs` (`paja work record`: an item's run record, read from the log), `board.rs` (`paja pool board`: each item as
   a card in the column of its state, with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is
   ready for a run) are normal risk. Outside `mestari/`, `init/generate.rs` (the programs a generated skeleton's agent
