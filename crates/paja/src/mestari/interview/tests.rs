@@ -336,10 +336,13 @@ fn the_prompts_fence_what_the_person_wrote_as_data() {
             && text.contains("`No preference` last"),
         "{text}"
     );
+    let few = "Keep dependencies to a minimum: use the language's standard library first";
+    assert!(text.contains(few), "{text}");
     assert!(text.contains("- q1: Title q1"), "{text}");
     let plan = prompt::plan_prompt(&tree);
     assert!(plan.starts_with("PAJA-INTERVIEW-PLAN."), "{plan}");
     assert!(plan.contains("3 to 8 `issues`"), "{plan}");
+    assert!(plan.contains(few), "{plan}");
 }
 
 #[test]
