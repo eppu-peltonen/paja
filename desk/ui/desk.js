@@ -1021,8 +1021,8 @@ function renderSide() {
   });
   redraw(
     spend,
-    day("today", board.spend.today),
-    day("yesterday", board.spend.yesterday),
+    day("Today", board.spend.today),
+    day("Yesterday", board.spend.yesterday),
     el("h3", {}, "Usage windows"),
     ...(windows.length ? windows : [emptyLine("The usage windows a step reports appear here.")]),
   );
@@ -1226,7 +1226,7 @@ function questionPanel(item) {
   if (brief) {
     for (const s of brief.sections) parts.push(el("h3", {}, s.head), el("div", { className: "question" }, s.text));
     if (item.note) {
-      parts.push(fold(`raw-${itemKey(item)}`, "show the raw question", [el("div", { className: "question" }, item.note)]));
+      parts.push(fold(`raw-${itemKey(item)}`, "Show the raw question", [el("div", { className: "question" }, item.note)]));
     }
     if (brief.options.length) parts.push(optionsField(item, brief));
   } else if (item.note) {
@@ -1876,7 +1876,7 @@ function repoRow(repo) {
 // One line per check: its outcome, part, name and detail, with its fix.
 function checkText(report) {
   return report.checks
-    .map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "FAIL"} ${(c.part ?? "").padEnd(7)} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`)
+    .map((c) => `${c.status === "ok" ? "ok  " : c.status === "warning" ? "warn" : "fail"} ${(c.part ?? "").padEnd(7)} ${c.name}: ${c.detail}${c.fix ? ` (${c.fix})` : ""}`)
     .join("\n");
 }
 

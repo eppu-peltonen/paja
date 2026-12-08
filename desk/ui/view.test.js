@@ -846,8 +846,8 @@ test("usage windows read against the limit Paja stops at", () => {
   ];
   // The limits a run judges by (a `.paja/models` line may set the weekly one to 80).
   assert.deepEqual(v.windowRows(windows, { session: 90, weekly: 80 }, 0), [
-    { label: "session (five_hour)", used: 40, limit: 90, near: false, resets: "resets in 1h 0m" },
-    { label: "weekly (seven_day)", used: 85, limit: 80, near: true, resets: "at the limit, resets in 2h 0m" },
+    { label: "Session (five_hour)", used: 40, limit: 90, near: false, resets: "resets in 1h 0m" },
+    { label: "Weekly (seven_day)", used: 85, limit: 80, near: true, resets: "at the limit, resets in 2h 0m" },
   ]);
   // No limit known: none is shown and nothing is marked near.
   const unknown = v.windowRows(windows, null, 0);

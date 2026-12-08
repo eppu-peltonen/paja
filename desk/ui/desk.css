@@ -522,7 +522,8 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
   gap: var(--cds-spacing-03);
   align-items: baseline;
   font-size: var(--cds-label-01-font-size);
-  line-height: var(--cds-body-01-line-height);
+  line-height: var(--cds-label-01-line-height);
+  letter-spacing: var(--cds-label-01-letter-spacing);
 }
 .feed .when { color: var(--cds-text-helper); }
 
@@ -887,7 +888,7 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
 
 /* New work's confirm step: the issue as it will be filed. */
 .confirm-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--cds-spacing-03) var(--cds-spacing-05); margin: 0; }
-.confirm-list dt { color: var(--cds-text-secondary); font-size: var(--cds-label-01-font-size); line-height: var(--cds-body-01-line-height); }
+.confirm-list dt { color: var(--cds-text-secondary); font-size: var(--cds-label-01-font-size); line-height: var(--cds-label-01-line-height); letter-spacing: var(--cds-label-01-letter-spacing); }
 .confirm-list dd { margin: 0; overflow-wrap: anywhere; }
 .confirm-list pre { margin: 0; }
 

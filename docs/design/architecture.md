@@ -1745,7 +1745,7 @@ the page. Each region of a view has its title above a body that scrolls inside i
   their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
   what they wait for (from `pool status`; they never show under needs you).
 - **Needs you**, in an escalated card's detail, on its Question tab under a line that says Paja needs the person's
-  decision: the brief (what the item is, what happened, the decision), the raw question behind `show the raw
+  decision: the brief (what the item is, what happened, the decision), the raw question behind `Show the raw
   question`, the options as a radio group with the recommended one marked with why, and the answer field, which a
   picked option fills and the person may edit (the text survives refreshes); Send answer and requeue sends it. The
   talk with Mestari is the Talk with Mestari tab; its Use this answer fills the answer field. An item with no brief
