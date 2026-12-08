@@ -115,7 +115,7 @@ async function answered(result, failed, name) {
   const open = byId("project").open;
   if (result.error) {
     const opened = await invoke("new_project_open").catch((err) => ({ error: String(err) }));
-    const now = V.projectAfterFailure(opened, name);
+    const now = V.projectAfterFailure(opened, name, project.interview);
     // On Start the interview left for this one is left for good: this one is the log's newest.
     if (now) {
       showInterview(now);

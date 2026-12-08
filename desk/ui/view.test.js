@@ -523,6 +523,14 @@ test("after a failed step the core recorded, New project shows that interview wi
   assert.equal(v.projectAfterFailure({ interview: stopped }, "films"), null);
   assert.equal(v.projectAfterFailure({ interview: null }, "books"), null);
   assert.equal(v.projectAfterFailure({ error: "x" }, "books"), null);
+  // Still at the step and round on screen: not redrawn, so what the person typed stays.
+  const planned = { ...INTERVIEW, state: "planned", round: null };
+  assert.equal(v.projectAfterFailure({ interview: planned }, "books", planned), null);
+  assert.equal(v.projectAfterFailure({ interview: { ...planned, cost_usd: 0.9 } }, "books", planned), null);
+  assert.equal(v.projectAfterFailure({ interview: { ...INTERVIEW } }, "books", INTERVIEW), null);
+  // Moved on: shown as it now is.
+  assert.equal(v.projectAfterFailure({ interview: stopped }, "books", INTERVIEW), stopped);
+  assert.equal(v.projectAfterFailure({ interview: stopped }, "books", null), stopped);
 });
 
 test("New project shows one step at a time with at most one primary", () => {

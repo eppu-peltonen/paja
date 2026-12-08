@@ -571,9 +571,14 @@ function projectStepOf(interview) {
 
 // The interview to show after a step of interview `name` failed, from `new_project_open`'s reply
 // (`opened`): the one the log holds when it is that one (the core recorded the step, which
-// stopped), else null, so a refusal that recorded nothing never jumps to an older interview.
-function projectAfterFailure(opened, name) {
-  return opened?.interview?.name === name ? opened.interview : null;
+// stopped), else null, so a refusal that recorded nothing never jumps to an older interview. One
+// still at the step and round `shown` (the interview on screen) is not redrawn either, so what
+// the person typed stays.
+function projectAfterFailure(opened, name, shown) {
+  const now = opened?.interview;
+  if (now?.name !== name) return null;
+  const same = shown?.name === now.name && shown?.state === now.state && shown?.round?.number === now.round?.number;
+  return same ? null : now;
 }
 
 // Which buttons New project shows, at most one primary. `state` is `{ step, running, interview,
