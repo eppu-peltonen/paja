@@ -36,7 +36,11 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Pushes a local project's branch to the empty repository the person created for it,
         // and creates its labels; not a landing.
         "init/connect.rs",
+        // Checks a new project's name and folder, then starts its interview in `mestari`.
+        "init/project.rs",
         "init/recommend.rs",
+        // What `paja init` found and did, and its text; moved out of `init.rs`.
+        "init/report.rs",
         // Commits the first commit of a brand-new local project; nothing reaches GitHub.
         "init/scaffold.rs",
         "jono.rs",
@@ -66,6 +70,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mcp/args.rs",
         // Huolto's tools, as `mcp.rs` holds the rest; the work is `mestari`'s.
         "mcp/huolto.rs",
+        // A new project's tools, as `mcp.rs` holds the rest; the work is `init`'s and `mestari`'s.
+        "mcp/project.rs",
         // The repositories' tools, as `mcp.rs` holds the rest; the work is `jono`'s.
         "mcp/repos.rs",
         // Reads the log only: the board Desk and `paja pool board` show.
@@ -74,6 +80,13 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/follow_ups.rs",
         // Which of triage and the survey an idle pass runs; each runs in its own module.
         "mestari/idle.rs",
+        // A new project's planning interview: its agent has no tools and no repository, and
+        // what it answers is checked and recorded; nothing lands, nothing reaches GitHub.
+        "mestari/interview.rs",
+        "mestari/interview/answers.rs",
+        "mestari/interview/prompt.rs",
+        "mestari/interview/tests.rs",
+        "mestari/interview/tree.rs",
         "mestari/live.rs",
         "mestari/pool.rs",
         // The pool's admission choice: which items to admit and plan, from data alone.

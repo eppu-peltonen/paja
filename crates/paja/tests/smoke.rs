@@ -18968,6 +18968,203 @@ fn init_recommend_returns_options_best_first_and_paja_decides_the_skeleton() {
 }
 
 #[test]
+fn project_interview_asks_rounds_then_plans_and_show_matches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
+    let question = |id: &str, requires: &[&str]| {
+        serde_json::json!({
+            "id": id, "title": format!("Title {id}"), "body": "Why.", "options": ["A", "B"],
+            "recommended": 1, "kind": "product", "requires": requires
+        })
+    };
+    let result = |output: Value| {
+        serde_json::json!({"is_error": false, "num_turns": 1, "total_cost_usd": 0.01, "structured_output": output})
+            .to_string()
+    };
+    let rounds = [
+        (
+            "r1.json",
+            serde_json::json!({
+                "spec_answers": [{"id": "s1", "title": "Users", "answer": "Readers", "quote": "for readers"}],
+                "questions": [question("q1", &[]), question("q2", &["q1"])]
+            }),
+        ),
+        (
+            "r2.json",
+            serde_json::json!({"spec_answers": [], "questions": [question("q2", &["q1"])]}),
+        ),
+        (
+            "r3.json",
+            serde_json::json!({"spec_answers": [], "questions": []}),
+        ),
+        (
+            "plan.json",
+            serde_json::json!({
+                "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
+                "out_of_scope": ["Sharing"], "stacks": ["rust"],
+                "technical": [{"title": "Language", "answer": "Rust", "why": "Preferred and fits."}],
+                "issues": [
+                    {"title": "Skeleton", "body": "B", "depends_on": []},
+                    {"title": "Add a book", "body": "B", "depends_on": [1]},
+                    {"title": "List books", "body": "B", "depends_on": [2]}
+                ]
+            }),
+        ),
+    ];
+    for (file, output) in &rounds {
+        std::fs::write(tmp.path().join(file), result(output.clone())).unwrap();
+    }
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\nprintf '%s\\n' \"$@\" > {d}/claude-args\ncase \"$p\" in\n\
+             *'PAJA-INTERVIEW-ROUND 1.'*) cat {d}/r1.json ;;\n\
+             *'PAJA-INTERVIEW-ROUND 2.'*) cat {d}/r2.json ;;\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *) cat {d}/r3.json ;;\nesac\n"
+        ),
+    );
+    let env = [("PAJA_CLAUDE", claude.as_path())];
+    std::fs::write(
+        tmp.path().join("spec.md"),
+        "# Books\n\nA list for readers.\n",
+    )
+    .unwrap();
+    let (ok, out) = paja_with(
+        &home,
+        tmp.path(),
+        &[
+            "project", "start", "books", "--spec", "spec.md", "--prefer", "rust",
+        ],
+        &env,
+    );
+    assert!(ok, "{out}");
+    assert_eq!(out["state"], "asking", "{out}");
+    assert_eq!(out["spec_answers"][0]["quote"], "for readers", "{out}");
+    assert_eq!(out["decisions"][0]["by"], "spec", "{out}");
+    let round = &out["round"];
+    assert_eq!(round["number"], 1, "{out}");
+    let ids: Vec<&str> = round["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["q1"], "q2 waits for q1: {out}");
+    // No tools at all: none defined, none allowed.
+    let args = std::fs::read_to_string(tmp.path().join("claude-args")).unwrap();
+    assert!(args.contains("--tools\n\n"), "{args}");
+    assert!(!args.contains("--allowedTools"), "{args}");
+
+    let answers = tmp.path().join("answers.json");
+    std::fs::write(&answers, r#"{"q1": {"pick": 0}}"#).unwrap();
+    let answer = [
+        "project",
+        "answer",
+        "books",
+        "--answers",
+        answers.to_str().unwrap(),
+    ];
+    let (ok, out) = paja_with(&home, tmp.path(), &answer, &env);
+    assert!(ok, "{out}");
+    assert_eq!(out["round"]["number"], 2, "{out}");
+    assert_eq!(out["round"]["questions"][0]["id"], "q2", "{out}");
+
+    std::fs::write(&answers, r#"{"q2": {"accept": true}}"#).unwrap();
+    let (ok, out) = paja_with(&home, tmp.path(), &answer, &env);
+    assert!(ok, "{out}");
+    assert_eq!(out["state"], "planned", "{out}");
+    assert!(out["round"].is_null(), "{out}");
+    let plan = &out["plan"];
+    assert_eq!(plan["issues"].as_array().unwrap().len(), 3, "{out}");
+    let by: Vec<(&str, &str)> = plan["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| (d["title"].as_str().unwrap(), d["by"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        by,
+        [
+            ("Users", "spec"),
+            ("Title q1", "person"),
+            ("Title q2", "person"),
+            ("Language", "mestari")
+        ],
+        "{out}"
+    );
+
+    let (ok, shown) = paja_with(&home, tmp.path(), &["project", "show", "books"], &[]);
+    assert!(ok, "{shown}");
+    assert_eq!(shown, out);
+
+    // A second interview for the same folder, and an answer after the plan, are refused.
+    let (ok, again) = paja_with(
+        &home,
+        tmp.path(),
+        &["project", "start", "books", "--about", "x"],
+        &env,
+    );
+    assert!(!ok, "{again}");
+    assert!(
+        again["error"]
+            .as_str()
+            .unwrap()
+            .contains("paja project show books"),
+        "{again}"
+    );
+
+    // The MCP tool shows the same JSON.
+    let mut mcp = Mcp::start(&home, tmp.path(), &[]);
+    mcp.initialize();
+    let (ok, via_mcp) = mcp.call("project_show", serde_json::json!({"name": "books"}));
+    assert!(ok, "{via_mcp}");
+    assert_eq!(via_mcp, out);
+    mcp.finish();
+}
+
+#[test]
+fn project_start_names_a_missing_or_too_long_spec_and_the_fix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let (ok, out) = paja_with(
+        &home,
+        tmp.path(),
+        &["project", "start", "books", "--spec", "nope.md"],
+        &[],
+    );
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("nope.md") && error.contains("--about"),
+        "{error}"
+    );
+    std::fs::write(tmp.path().join("long.md"), "x".repeat(60_001)).unwrap();
+    let (ok, out) = paja_with(
+        &home,
+        tmp.path(),
+        &["project", "start", "books", "--spec", "long.md"],
+        &[],
+    );
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("long.md") && error.contains("60000") && error.contains("cut it"),
+        "{error}"
+    );
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "start", "books"], &[]);
+    assert!(!ok, "{out}");
+    assert!(out["error"].as_str().unwrap().contains("--about"), "{out}");
+    // Nothing was recorded.
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "show", "books"], &[]);
+    assert!(
+        !ok && out["error"].as_str().unwrap().contains("no interview"),
+        "{out}"
+    );
+}
+
+#[test]
 fn init_new_without_a_stack_and_without_a_terminal_says_to_recommend_first() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
