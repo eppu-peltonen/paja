@@ -443,6 +443,8 @@ The one exception is New project while it makes the project: closing would hide 
 Escape, the close button, Close and a click on the overlay ask once (`Close New project?`, with Close anyway as the
 danger button, see Danger asks once); making it goes on either way, and what it ends with is a toast, or the
 core's error above the page. A click on the overlay closes a modal too, except the closing question.
+A click on the overlay is a press and a release both outside the modal: a text selection that starts
+inside and is let go outside keeps the modal open.
 
 The modals:
 

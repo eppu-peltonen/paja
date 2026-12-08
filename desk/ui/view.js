@@ -1309,6 +1309,14 @@ function closeNoteError(note) {
   return (note ?? "").trim() ? "" : "Say why you close it.";
 }
 
+// Whether a click closes a modal as a click on its overlay: the press and the release both fell
+// outside the modal's box (`{ left, right, top, bottom }`). A press inside, as when selecting
+// text and letting go past the edge, keeps it open.
+function overlayClick(box, down, up) {
+  const outside = (point) => point != null && (point.x < box.left || point.x > box.right || point.y < box.top || point.y > box.bottom);
+  return outside(down) && outside(up);
+}
+
 const exported = {
   MAX_WORKERS, busy, duration, tokens, usd, spend, spendTitle, files, colourTag, glyph, roundLabel, firstLine, short,
   status, stageTitle, stageBar, labelTags,
@@ -1317,7 +1325,7 @@ const exported = {
   projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
-  TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError,
+  TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError, overlayClick,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
 else window.View = exported;
