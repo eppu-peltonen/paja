@@ -151,13 +151,15 @@ const PYTHON: &[Template] = &[
     ),
 ];
 
-/// The labels a new project names for its queue.
-const LABELS: &str = "\
-# The labels Paja's queue uses: `work` puts an issue in the queue, `follow-up` marks the
-# non-blocking findings Paja files. Read from the default branch.
-work paja
-follow-up paja-follow-up
-";
+/// The `.paja/labels` a new project starts with: Jono's default labels, written out.
+fn labels_file(labels: &Labels) -> String {
+    format!(
+        "# The labels Paja's queue uses: `work` puts an issue in the queue, `follow-up` marks the\n\
+         # non-blocking findings Paja files. Read from the default branch.\n\
+         work {}\nfollow-up {}\n",
+        labels.work, labels.follow_up
+    )
+}
 
 fn skeleton(stack: &str) -> Result<&'static [Template]> {
     match stack {
@@ -374,7 +376,7 @@ fn write_paja_files(
         (MODELS_FILE.into(), MODELS.into()),
         (HIGH_RISK_FILE.into(), high_risk_file(stacks)),
         (crate::hook::PROTECTED_FILE.into(), protected_file(stacks)),
-        (LABELS_FILE.into(), LABELS.into()),
+        (LABELS_FILE.into(), labels_file(labels)),
         (STRUCTURE_FILE.into(), structure_file(stacks)),
         (CLAUDE_FILE.into(), claude),
         (WORKFLOW_FILE.into(), workflow_file(stacks, d)),
@@ -542,7 +544,7 @@ pub(super) fn make(
         let prompt = generate::skeleton_prompt(name, &chosen, &toolchain.programs, brief);
         generated(home, dir, &chosen, &toolchain, &prompt, DEFAULT_BRANCH).map_err(&after)?
     };
-    let labels = Labels::parse(LABELS)?;
+    let labels = Labels::default();
 
     let setup = toolchain.setup.as_deref();
     let written = write_paja_files(dir, &stacks, &d, &labels, planned, setup).map_err(&after)?;
@@ -580,7 +582,14 @@ pub(super) fn make(
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{labels_file, render, Labels};
+
+    #[test]
+    fn a_new_project_names_the_default_labels() {
+        let text = labels_file(&Labels::default());
+        assert_eq!(Labels::parse(&text).unwrap(), Labels::default(), "{text}");
+        assert!(text.contains("work factory\n"), "{text}");
+    }
 
     #[test]
     fn render_gives_lf_endings_even_from_a_crlf_template() {
