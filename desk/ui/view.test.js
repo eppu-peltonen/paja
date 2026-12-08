@@ -646,7 +646,7 @@ test("the plan is reviewed with who made each decision and why, then its first i
   assert.deepEqual(v.planSections(null), []);
 });
 
-test("a made project lists its folder and stacks, then its repository and the issues it filed", () => {
+test("a made project lists its folder and skeleton, then its repository and the issues it filed", () => {
   const report = { directory: "/src/app", stack: "rust", skeleton: "built-in", next_steps: ["create it on GitHub"] };
   const local = v.projectResult(report);
   assert.deepEqual(local.slice(0, 2), [
