@@ -17,6 +17,9 @@ use crate::mestari::triage::as_data;
 /// The fewest and most issues a plan holds.
 const PLAN_ISSUES: std::ops::RangeInclusive<usize> = 3..=8;
 
+/// The most stacks a plan names.
+const MAX_STACKS: usize = 4;
+
 /// The most options a question offers.
 const MAX_OPTIONS: usize = 6;
 
@@ -79,7 +82,10 @@ pub fn revise_prompt(tree: &Tree, plan: &Plan) -> String {
 fn plan_task(tree: &Tree) -> String {
     format!(
         "Give a `summary` (two or three sentences), its `users`, the user `stories` it serves, \
-         what is `out_of_scope`, and the `stacks` it is built with. Decide every technical \
+         what is `out_of_scope`, and the `stacks` its code is written in: the languages and \
+         frameworks only, at most {MAX_STACKS}, each one plain name such as `go`, `SvelteKit` or \
+         `Ruby on Rails`, with no commas or brackets. Databases, \
+         libraries, hosting, adapters and versions go in `technical`. Decide every technical \
          choice yourself (languages, framework, database, test tools) in `technical`, each with \
          its `answer` and a one-line `why`. A preference or a spec that names a technology wins \
          unless it fits the product badly: then leave it out and say why in that choice's `why`. \
@@ -183,7 +189,7 @@ pub fn plan_schema() -> Value {
                 "properties": {"title": text, "answer": text, "why": text},
                 "required": ["title", "answer", "why"]
             }},
-            "stacks": texts,
+            "stacks": {"type": "array", "minItems": 1, "maxItems": MAX_STACKS, "items": text},
             "issues": {"type": "array", "minItems": PLAN_ISSUES.start(), "maxItems": PLAN_ISSUES.end(), "items": {
                 "type": "object",
                 "properties": {

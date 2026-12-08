@@ -19286,6 +19286,77 @@ fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_
 }
 
 #[test]
+fn project_make_makes_any_stack_mestari_names_usable_and_says_what_to_do_with_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let d = slash(tmp.path());
+    let result = |stacks: Value| {
+        let plan = serde_json::json!({
+            "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
+            "out_of_scope": [], "stacks": stacks,
+            "technical": [{"title": "Language", "answer": "Rust", "why": "Fits."}],
+            "issues": [
+                {"title": "Skeleton", "body": "B", "depends_on": []},
+                {"title": "Add a book", "body": "B", "depends_on": [1]},
+                {"title": "List books", "body": "B", "depends_on": [2]}
+            ]
+        });
+        serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": plan})
+            .to_string()
+    };
+    let round = serde_json::json!({"is_error": false, "num_turns": 1,
+        "structured_output": {"spec_answers": [], "questions": []}});
+    std::fs::write(tmp.path().join("round.json"), round.to_string()).unwrap();
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\ncase \"$p\" in\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/$(cat {d}/which) ;;\n\
+             *) cat {d}/round.json ;;\nesac\n"
+        ),
+    );
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let planned = |name: &str, stacks: Value| {
+        std::fs::write(tmp.path().join(format!("{name}.json")), result(stacks)).unwrap();
+        std::fs::write(tmp.path().join("which"), format!("{name}.json")).unwrap();
+        let start = ["project", "start", name, "--about", "a reading list"];
+        let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+        assert!(ok && out["state"] == "planned", "{out}");
+    };
+
+    // A stack named with what a stack name can't hold is made from its plain name.
+    planned("books", serde_json::json!(["[rust]"]));
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "books"], &env);
+    assert!(ok, "{out}");
+    assert_eq!(
+        out["project"]["stacks"],
+        serde_json::json!(["rust"]),
+        "{out}"
+    );
+
+    // No name left: what to do instead, and nothing is made.
+    planned("films", serde_json::json!(["()"]));
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "films"], &env);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("names no language or framework by name")
+            && error.contains("paja project make films --note"),
+        "{error}"
+    );
+    assert!(!tmp.path().join("films").exists());
+}
+
+#[test]
 fn init_connect_files_a_made_projects_plan_in_order_once() {
     let tmp = tempfile::tempdir().unwrap();
     let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
