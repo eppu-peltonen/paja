@@ -219,12 +219,16 @@ fn stack_char(c: char) -> bool {
 /// usable name. A character a name can't hold, a comma or a bracket among them, becomes a space,
 /// so `SvelteKit (adapter-node)` is `SvelteKit adapter-node`; spaces are collapsed, what comes
 /// before the first letter or digit is dropped, and a name over the limit is cut after its last
-/// whole word that fits. A name left empty, and one named twice, is dropped; none left is empty.
+/// whole word that fits. A name left empty, and one named twice in any case, is dropped; none left
+/// is empty.
 pub fn plan_stacks(stacks: &[String]) -> String {
     let mut names: Vec<String> = Vec::new();
     for stack in stacks {
         let name = usable_name(stack);
-        if !name.is_empty() && !names.contains(&name) {
+        let named = names
+            .iter()
+            .any(|n| n.to_lowercase() == name.to_lowercase());
+        if !name.is_empty() && !named {
             names.push(name);
         }
     }
@@ -438,7 +442,7 @@ mod tests {
             "go, C#, Ruby on Rails"
         );
         assert_eq!(plan(&["Node.js, TypeScript"]), "Node.js TypeScript");
-        assert_eq!(plan(&["(Postgres)", "go", " go "]), "Postgres, go");
+        assert_eq!(plan(&["(Postgres)", "go", " go ", "Go"]), "Postgres, go");
         assert_eq!(plan(&["()", "  "]), "");
         let long = format!("{} tail", "word ".repeat(12));
         let cut = plan(&[&long]);
@@ -448,7 +452,8 @@ mod tests {
         for names in [
             &["SvelteKit (adapter-node)", "SQLite [better-sqlite3]"][..],
             &["-go", "a\nb", "Python 3.12 (FastAPI); uv", &long],
-            &["ÄÖ-kit", "c++ / CMake"],
+            &["ÄÖ-kit", "c++ / CMake", &format!("--{}", "x".repeat(61))],
+            &[&format!("(({})", "y".repeat(60))],
         ] {
             let list = plan(names);
             assert!(check_stacks(&list).is_ok(), "{names:?} gave {list:?}");

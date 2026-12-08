@@ -48,9 +48,8 @@ pub fn make_project(home: &Home, name: &str, note: Option<&str>) -> Result<Made>
     let stacks = plan_stacks(&ready.stacks);
     if stacks.is_empty() {
         bail!(
-            "the plan of {name} names no language or framework by name (it names {}); revise it \
-             with `paja project make {name} --note \"<the language or framework to use>\"`",
-            ready.stacks.join(", ")
+            "the plan of {name} names no language or framework by name; revise it with `paja \
+             project make {name} --note \"<the language or framework to use>\"`"
         );
     }
     let brief = ready.brief();
