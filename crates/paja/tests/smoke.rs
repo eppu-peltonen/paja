@@ -17892,10 +17892,10 @@ fn init_new_generated_with(
     init_new_generated_on("zig", check, skeleton)
 }
 
-/// `paja init --new zippy --stack <stack>`, as [`init_new_generated_with`] runs it.
 /// The setup script the fake init agent gives with a generated skeleton's programs.
 const SKELETON_SETUP: &str = "set -e\necho zig >> \"$HOME/setup-ran\"\n";
 
+/// `paja init --new zippy --stack <stack>`, as [`init_new_generated_with`] runs it.
 fn init_new_generated_on(
     stack: &str,
     check: &str,
@@ -19405,7 +19405,7 @@ fn project_make_makes_any_stack_mestari_names_usable_and_says_what_to_do_with_no
 }
 
 #[test]
-fn project_make_removes_the_folder_it_made_when_the_skeleton_fails_so_it_can_be_made_again() {
+fn project_make_empties_the_folder_it_wrote_in_when_the_skeleton_fails_so_it_can_be_made_again() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let d = slash(tmp.path());

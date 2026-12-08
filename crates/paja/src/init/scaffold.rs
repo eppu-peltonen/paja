@@ -404,8 +404,9 @@ fn check_generated(
     if let Some(failure) = crate::mestari::skeleton_checks(home, dir, &commands, setup)? {
         bail!(
             "the generated {stack} skeleton fails its own check: {failure}\n\nNothing was \
-             committed. A program its checks can't find has to be installed where they run: this \
-             computer when Paja runs without a sandbox"
+             committed. A program its checks can't find has to be installed where they run: in a \
+             sandbox by the init agent's setup script (`.paja/setup`), without one on this \
+             computer"
         );
     }
     Ok(())
@@ -452,7 +453,7 @@ fn left_behind(dir: &Path, planned: bool) -> impl Fn(anyhow::Error) -> anyhow::E
         }
         err.context(format!(
             "the project was not finished in {shown}; finish it by hand there (fix what failed, \
-             then commit), or remove {shown} before running `paja init --new` again with the same \
+             then commit), or empty or remove {shown} before running `paja init --new` again with the same \
              name"
         ))
     }
