@@ -17,6 +17,13 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **A generated project gets its toolchain in the sandbox.** Making a new project on a stack with no built-in skeleton
+  (Go, say) failed in a sandbox, which held Rust only: its checks ended with `go: not found`. The init agent now also
+  writes the script that installs the stack's programs; Paja sets up the sandbox with it before the skeleton is written
+  and checked, and commits it as the project's `.paja/setup`, so later runs have the same tools. Every command in a
+  sandbox now has `~/.local/bin` on `PATH`, where such a script links what it installs. When Make project fails, Paja
+  empties the folder it wrote in, so you can press Make project again.
+
 - **Breaking: stack recommendations are gone; Mestari's planning interview plans a new project.** `paja init
   --recommend` and the MCP tool `init_recommend` were removed. `paja init --recommend` now fails and names `paja
   project start <name> --about "<what you are building>"` (MCP `project_start`), which asks about the project and

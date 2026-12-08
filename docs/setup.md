@@ -380,23 +380,27 @@ and a linter per language, each run by `.paja/checks`. `--json` prints `stack` a
 1. A first session, with no repository and no tools, names the programs the stack's build, formatter, linter and test
    runner run. Paja keeps plain program names and drops shells, programs that run another command (`nohup`, `wsl`,
    `busybox`), network tools and the like, in any case and with or without an extension or version (`bash.exe`,
-   `cmd.bat` and `perl5.36.0` are dropped too).
+   `cmd.bat` and `perl5.36.0` are dropped too). It also writes `setup`, a POSIX shell script that installs those
+   programs in the sandbox as its ordinary user (official releases under `~/.local`, linked into `~/.local/bin`,
+   which is on `PATH` there); it may leave it empty when Rust alone is needed, which the sandbox gets without one.
 2. A second session writes a minimal app, one passing test, the formatter's and linter's configuration and a
    `.gitignore`, and runs the formatter, linter and test until they pass. It runs under the deny-list hook, and the
    only programs it may run besides local git are the ones from step 1. It can't write `.github/` (the hook refuses CI
    configuration), and it doesn't commit: if it commits or switches branches anyway, Paja stops and commits nothing.
-3. Paja detects the stacks and checks of the result with the same `init` agent that `paja init` uses, writes `.paja/`,
-   `CLAUDE.md` and the workflow in `.github/workflows/paja.yml` from that, and runs every line of `.paja/checks`
-   locally.
+3. Paja detects the stacks and checks of the result with the same `init` agent that `paja init` uses, writes `.paja/`
+   (with the script from step 1 as `.paja/setup`, so later runs get the same toolchain), `CLAUDE.md` and the workflow in
+   `.github/workflows/paja.yml` from that, and runs every line of `.paja/checks` locally.
 4. Only when every check passes does it make the first commit, as it does for a built-in skeleton.
 
 When a check fails, or the detection finds no check, nothing is committed: the folder stays with the files, the error
-names the check that failed (with its output) and says so, and you fix it there and commit by hand, or remove the folder.
-The three agent sessions each spend usage on the `init` model of `.paja/models` (the account's default here, as the new
-project has no such file yet). With a sandbox (`sbx` installed, or `PAJA_SBX`) the agent and the checks run in it, with
-the project's folder mounted. Use one for a generated skeleton
-when you can: the stack's own programs are often interpreters or runners (`python`, `node`, `npx`, `ruby`) that run any
-code they are given, so without a sandbox the hook can't keep the agent from running arbitrary code as you.
+names the check that failed (with its output) and says so, and you fix it there and commit by hand, or empty or remove
+the folder. A project made from a plan (`paja project make`, Desk's Make project) is different: its folder was empty or
+missing before, so Paja empties it again (the folder stays) and the error says so; make it again, or send the plan back
+with a note first. The three agent sessions each spend usage on the `init` model of `.paja/models` (the account's
+default here, as the new project has no such file yet). With a sandbox (`sbx` installed, or `PAJA_SBX`) the agent and
+the checks run in it, with the project's folder mounted, set up by the script from step 1. Use one for a generated
+skeleton when you can: the stack's own programs are often interpreters or runners (`python`, `node`, `npx`, `ruby`) that
+run any code they are given, so without a sandbox the hook can't keep the agent from running arbitrary code as you.
 
 ## Check the setup
 

@@ -17892,11 +17892,25 @@ fn init_new_generated_with(
     init_new_generated_on("zig", check, skeleton)
 }
 
+/// The setup script the fake init agent gives with a generated skeleton's programs.
+const SKELETON_SETUP: &str = "set -e\necho zig >> \"$HOME/setup-ran\"\n";
+
 /// `paja init --new zippy --stack <stack>`, as [`init_new_generated_with`] runs it.
 fn init_new_generated_on(
     stack: &str,
     check: &str,
     skeleton: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, bool, Value) {
+    init_new_generated_in(stack, check, skeleton, false)
+}
+
+/// [`init_new_generated_on`], in the fake sandbox ([`fake_sbx`]) when `sandboxed`. The init
+/// agent's setup script appends a line to `setup-ran` in the sandbox's home.
+fn init_new_generated_in(
+    stack: &str,
+    check: &str,
+    skeleton: &str,
+    sandboxed: bool,
 ) -> (tempfile::TempDir, std::path::PathBuf, bool, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let d = slash(tmp.path());
@@ -17910,7 +17924,7 @@ fn init_new_generated_on(
     };
     reply(
         "programs.json",
-        serde_json::json!({"programs": ["zig", "bash"]}),
+        serde_json::json!({"programs": ["zig", "bash"], "setup": SKELETON_SETUP.replace('\n', "\r\n")}),
     );
     reply(
         "detect.json",
@@ -17946,17 +17960,22 @@ fn init_new_generated_on(
     );
     let work = tmp.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
+    let sbx = fake_sbx(tmp.path());
+    let mut env = vec![
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+        ("PAJA_CLAUDE", claude.as_path()),
+    ];
+    if sandboxed {
+        env.push(("PAJA_SBX", sbx.as_path()));
+    }
     let (ok, out) = paja_with(
         &tmp.path().join("home"),
         &work,
         &["init", "--new", "zippy", "--stack", stack],
-        &[
-            ("GIT_AUTHOR_NAME", Path::new("test")),
-            ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
-            ("GIT_COMMITTER_NAME", Path::new("test")),
-            ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
-            ("PAJA_CLAUDE", claude.as_path()),
-        ],
+        &env,
     );
     let dir = work.join("zippy");
     (tmp, dir, ok, out)
@@ -17979,6 +17998,7 @@ fn init_new_commits_a_generated_skeleton_whose_checks_pass() {
         ".gitignore",
         ".paja/checks",
         ".paja/commands",
+        ".paja/setup",
         "CLAUDE.md",
         ".github/workflows/paja.yml",
     ] {
@@ -17990,6 +18010,8 @@ fn init_new_commits_a_generated_skeleton_whose_checks_pass() {
     assert!(show(&dir, "main", ".paja/commands").contains("test\nreview test\n"));
     assert!(show(&dir, "main", "CLAUDE.md").contains("## Working with Paja"));
     assert!(show(&dir, "main", ".github/workflows/paja.yml").contains("run: test -f build.zig"));
+    // The init agent's script that installs the stack's programs in the sandbox, for later runs.
+    assert_eq!(show(&dir, "main", ".paja/setup"), SKELETON_SETUP);
     let count = Command::new("git")
         .arg("-C")
         .arg(&dir)
@@ -18103,6 +18125,32 @@ fn init_new_refuses_a_skeleton_the_agent_committed() {
         "{error}"
     );
     assert_names_the_cleanup(error, &dir);
+}
+
+#[test]
+fn init_new_sets_the_sandbox_up_with_the_init_agents_script_before_the_skeleton_is_written() {
+    let (tmp, dir, ok, out) = init_new_generated_in(
+        "zig",
+        "test -f build.zig",
+        "echo 'const std = @import(\"std\");' > build.zig",
+        true,
+    );
+    assert!(ok, "{out}");
+    // Once, before the skeleton's agent ran in the sandbox; its checks found it done there.
+    let ran = std::fs::read_to_string(tmp.path().join("sbx-home/setup-ran")).unwrap();
+    assert_eq!(ran, "zig\n");
+    let log = std::fs::read_to_string(tmp.path().join("sbx.log")).unwrap();
+    // The programs session comes first, in a scratch sandbox; then the project's own sandbox is
+    // set up, and only then do the skeleton's agent and its checks run in it.
+    let setup = log.find("setup-ran").unwrap_or_else(|| panic!("{log}"));
+    let after = &log[setup..];
+    let agent = after.find("--output-format stream-json");
+    let check = after.rfind("test -f build.zig");
+    assert!(
+        matches!((agent, check), (Some(a), Some(c)) if a < c),
+        "{log}"
+    );
+    assert_eq!(show(&dir, "main", ".paja/setup"), SKELETON_SETUP);
 }
 
 #[test]
@@ -19354,6 +19402,99 @@ fn project_make_makes_any_stack_mestari_names_usable_and_says_what_to_do_with_no
         "{error}"
     );
     assert!(!tmp.path().join("films").exists());
+}
+
+#[test]
+fn project_make_empties_the_folder_it_wrote_in_when_the_skeleton_fails_so_it_can_be_made_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let d = slash(tmp.path());
+    let reply = |name: &str, value: Value| {
+        let text =
+            serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": value});
+        std::fs::write(tmp.path().join(name), text.to_string()).unwrap();
+    };
+    reply(
+        "round.json",
+        serde_json::json!({"spec_answers": [], "questions": []}),
+    );
+    reply(
+        "plan.json",
+        serde_json::json!({
+            "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
+            "out_of_scope": [], "stacks": ["zig"],
+            "technical": [{"title": "Language", "answer": "Zig", "why": "Fits."}],
+            "issues": [
+                {"title": "Skeleton", "body": "B", "depends_on": []},
+                {"title": "Add a book", "body": "B", "depends_on": [1]},
+                {"title": "List books", "body": "B", "depends_on": [2]}
+            ]
+        }),
+    );
+    reply(
+        "programs.json",
+        serde_json::json!({"programs": ["zig"], "setup": ""}),
+    );
+    let detect = |check: &str| {
+        serde_json::json!({"stacks": [{
+            "name": "zig", "dir": ".", "file": "build.zig",
+            "checks": [{"command": check, "file": "build.zig"}], "commands": ["test"]
+        }]})
+    };
+    reply("detect.json", detect("test -f nothing-here.txt"));
+    std::fs::write(
+        tmp.path().join("skeleton.json"),
+        r#"{"is_error": false, "num_turns": 3, "result": "done"}"#,
+    )
+    .unwrap();
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\n\
+             stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\")\n\
+             if [ -n \"$stamp\" ]; then : > \"$stamp\"; fi\n\
+             case \"$p\" in\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *'PAJA-INTERVIEW-ROUND'*) cat {d}/round.json ;;\n\
+             *'Name the bare program names'*) cat {d}/programs.json ;;\n\
+             *'Write its walking skeleton here'*) echo 'const std = 1;' > build.zig; cat {d}/skeleton.json ;;\n\
+             *) cat {d}/detect.json ;;\nesac\n"
+        ),
+    );
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let start = ["project", "start", "books", "--about", "a reading list"];
+    let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+    assert!(ok && out["state"] == "planned", "{out}");
+    let make = ["project", "make", "books"];
+    let dir = tmp.path().join("books");
+
+    // The skeleton fails its check: what failed, and the folder Paja made is empty again.
+    let (ok, out) = paja_with(&home, tmp.path(), &make, &env);
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains("Paja emptied")
+            && error.contains("make it once more")
+            && error.contains("test -f nothing-here.txt"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "{error}");
+
+    // The plan is still there: making it again works, with nothing to clean up by hand.
+    reply("detect.json", detect("test -f build.zig"));
+    let (ok, out) = paja_with(&home, tmp.path(), &make, &env);
+    assert!(ok, "{out}");
+    assert_eq!(out["interview"]["state"], "made", "{out}");
+    assert!(dir.join("build.zig").is_file());
 }
 
 #[test]
