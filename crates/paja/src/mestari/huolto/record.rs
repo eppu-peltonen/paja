@@ -11,8 +11,8 @@
 //! id, base}`). The person closes a problem by hand with `huolto.closed` (`{repo, axis, id,
 //! note}`); a later `huolto.seen` reopens it. Each run's `huolto.ran` carries its [`Tally`] and
 //! its proposals, each with what it cites (`cites.rs`). A problem cited by a declined proposal
-//! isn't proposed again; one whose proposal's item landed is checked by the axis's next run,
-//! which is due at once, and recorded regressed when it is still there.
+//! isn't proposed again; one whose proposal's item landed is checked by the axis's next weekly
+//! run, and recorded regressed when it is still there.
 
 use std::collections::{HashMap, HashSet};
 
