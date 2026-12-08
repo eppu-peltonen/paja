@@ -616,9 +616,7 @@ fn run(cli: &Cli) -> Result<()> {
             ..
         } => {
             let found = paja::init::recommend(&home, building, prefer)?;
-            emit(cli, serde_json::to_value(&found)?, || {
-                describe_recommendations(&found)
-            });
+            emit(cli, serde_json::to_value(&found)?, || found.text());
         }
         Command::Init {
             connect: Some(target),
@@ -1325,28 +1323,6 @@ fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
-}
-
-fn describe_recommendations(found: &paja::init::Recommendations) -> String {
-    let mut text = String::from("Recommended stacks, best first:\n");
-    for (i, o) in found.recommendations.iter().enumerate() {
-        text.push_str(&format!(
-            "\n{}. {} ({} skeleton)\n   Why: {}\n   Trade-offs: {}\n",
-            i + 1,
-            o.stack,
-            o.skeleton,
-            o.why,
-            o.tradeoffs
-        ));
-    }
-    if !found.questions.is_empty() {
-        text.push_str("\nQuestions that could change this:\n");
-        for q in &found.questions {
-            text.push_str(&format!("  {q}\n"));
-        }
-    }
-    text.push_str("\nThen: paja init --new NAME --stack <rust|node|python>");
-    text
 }
 
 fn describe_init(report: &paja::init::Report) -> String {
