@@ -1218,3 +1218,10 @@ test("a modal closes on its overlay only when pressed and released outside it", 
   assert.equal(v.overlayClick(box, null, { x: 20, y: 20 }), false);
   assert.equal(v.overlayClick(box, { x: 100, y: 50 }, { x: 500, y: 400 }), false);
 });
+
+test("a made project not on GitHub says how to connect it", () => {
+  const shown = v.unconnectedProject({ name: "books", dir: "/src/books" });
+  assert.equal(shown.tag, "Not on GitHub");
+  assert.match(shown.line, /empty repository for books/);
+  assert.match(shown.line, /files the plan's first issues/);
+});

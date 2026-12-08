@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::make::{make_project, Made};
 use super::scaffold::{check_name, check_target};
 use crate::home::Home;
-use crate::mestari::interview::{self, Interview};
+use crate::mestari::interview::{self, Interview, Unconnected};
 
 /// `paja project`'s commands.
 #[derive(Debug, Clone, clap::Subcommand)]
@@ -40,6 +40,9 @@ pub enum ProjectCommand {
         #[arg(long)]
         note: Option<String>,
     },
+    /// The projects made here that aren't connected to GitHub and added yet, newest first, each
+    /// with its folder; connect one with `paja init --connect <owner/name> --repo <folder>`.
+    Unconnected,
 }
 
 /// What a `paja project` command prints: the interview, or what `make` did.
@@ -48,6 +51,7 @@ pub enum ProjectCommand {
 pub enum Project {
     Interview(Interview),
     Made(Made),
+    Unconnected(Vec<Unconnected>),
 }
 
 impl Project {
@@ -56,6 +60,19 @@ impl Project {
         match self {
             Project::Interview(interview) => interview.text(),
             Project::Made(made) => made.text(),
+            Project::Unconnected(projects) if projects.is_empty() => {
+                "every project made is connected to GitHub".to_string()
+            }
+            Project::Unconnected(projects) => projects
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{} in {}: connect it with `paja init --connect <owner/name> --repo {}`",
+                        p.name, p.dir, p.dir
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
         }
     }
 }
@@ -75,6 +92,7 @@ pub fn project(home: &Home, cwd: &Path, command: &ProjectCommand) -> Result<Proj
         ProjectCommand::Make { name, note } => {
             Project::Made(make_project(home, name, note.as_deref())?)
         }
+        ProjectCommand::Unconnected => Project::Unconnected(interview::unconnected(home)?),
     })
 }
 

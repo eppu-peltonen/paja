@@ -232,6 +232,12 @@ pub fn known_checkouts(home: &Home, repo: &str) -> Result<Vec<std::path::PathBuf
         .collect())
 }
 
+/// Whether a sync recorded a checkout in `dir`, of any repository: a project made in `dir` was
+/// added to Paja's repositories, connected to GitHub first.
+pub fn checked_out_in(events: &[Event], dir: &Path) -> bool {
+    checkouts(events).any(|checkout| same_dir(Path::new(&checkout.path), dir))
+}
+
 /// Whether `a` and `b` name the same directory: as resolved by the file system (symlinks,
 /// Windows short names and letter case where it is ignored), or spelled alike when either
 /// can't be resolved.

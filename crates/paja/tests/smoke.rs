@@ -19582,10 +19582,20 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     assert!(ok, "{out}");
     let dir = tmp.path().join("books");
     let connect = ["init", "--connect", "acme/books"];
+    // Made, not connected yet: listed with its folder, so Paja Desk can offer to connect it.
+    let unconnected = || {
+        let (ok, out) = paja_with(&home, tmp.path(), &["project", "unconnected"], &env);
+        assert!(ok, "{out}");
+        out
+    };
+    let listed = serde_json::json!([{"name": "books", "dir": dir.display().to_string()}]);
+    assert_eq!(unconnected(), listed);
 
     // The third issue fails: the first two are kept, and the error says how to go on.
     let (ok, out) = paja_with(&home, &dir, &connect, &env);
     assert!(!ok, "{out}");
+    // Not every issue is filed yet, so it is still one to connect.
+    assert_eq!(unconnected(), listed);
     let error = out["error"].as_str().unwrap();
     assert!(
         error.contains("paja init --connect acme/books") && error.contains("file the rest"),
@@ -19625,6 +19635,8 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     // The plan's own `Depends on`, which counts by place in the plan, names the real number.
     assert_eq!(read(2, "body"), "Add one.\n\nDepends on #11");
     assert_eq!(read(3, "body"), "List them.\n\nDepends on #11, #12");
+    // Connected with every issue filed: off the list.
+    assert_eq!(unconnected(), serde_json::json!([]));
 
     // The MCP door answers the same, and files nothing twice.
     let mut mcp = Mcp::start(&home, &dir, &env);
@@ -19635,6 +19647,9 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     );
     assert!(ok, "{served}");
     assert_eq!(served["issues"], out["issues"], "{served}");
+    let (ok, served) = mcp.call("project_unconnected", serde_json::json!({}));
+    assert!(ok, "{served}");
+    assert_eq!(served, serde_json::json!([]));
     mcp.finish();
     let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
     assert_eq!(count.trim(), "3");

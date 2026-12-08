@@ -338,8 +338,14 @@ on the repository just connected (it checks that `gh` in the folder names that r
 each with the work label from `.paja/labels`, its text redacted, and a `Depends on #N` line naming the real numbers of
 the issues it needs (a `Depends on` line of the plan's own, which counts by place in the plan, is dropped). Each one
 filed is recorded as `interview.filed`, with its place in the plan, its number and its URL, before the next is filed,
-so running it again after a failure files only what is missing and never one twice. Start in Desk or `paja run` then
-builds them in order. A project with no interview behind it files nothing.
+so running it again after a failure files only what is missing and never one twice. Once every one is filed, the
+project is recorded as connected (`interview.connected`). Start in Desk or `paja run` then builds them in order. A
+project with no interview behind it files nothing.
+
+Until then, `paja project unconnected` lists the projects made that aren't connected yet, newest first, each with its
+folder (`[{name, dir}]`; one whose folder is gone is left out, and so is one added to Paja's repositories another way);
+the MCP tool `project_unconnected` returns the same. Paja Desk's Repositories lists them, marked Not on GitHub, each
+with Connect to GitHub, which puts its folder in Add a repository so Add connects it.
 
 `--json` prints the repository, its URL, the directory, the branch, whether it was pushed this time (`pushed`), whether
 newer commits were left for you to push (`unpushed`), the labels created, the plan's issues (`issues`: `[{number,

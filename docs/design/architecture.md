@@ -752,11 +752,11 @@ three more):
    Vasara (`structure`) when the default branch has no `.paja/structure`.
 
    A new project is planned before it is made, by Mestari's planning interview (`mestari/interview.rs`): `paja project
-   start | answer | show | make` and the MCP tools `project_start`, `project_answer`, `project_show` and `project_make`,
-   which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a loop, and Desk's New
+   start | answer | show | make` and the MCP tools `project_start`, `project_answer`, `project_show`, `project_make` and
+   `project_unconnected`, which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a loop, and Desk's New
    project steps through them. The interview is a tree of open decisions, kept only in the event log
    (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
-   `interview.filed`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project folder and name, each
+   `interview.filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project folder and name, each
    written under the home lock. What happens next (ask a round, settle the rest by Mestari's recommendations, write the
    plan) is the pure `tree::next`, tested without an agent. A round asks at most six product, intent and preference
    questions that can be asked now (a preference question names one part the product needs, such as its storage, backend
@@ -778,7 +778,9 @@ three more):
    does for the plan's stacks, with `docs/plan.md`, the spec unchanged as `docs/spec.md` and a "What this is" paragraph
    opening `CLAUDE.md`. The first issues stay in the log until `paja init --connect`, which files them redacted, with
    the work label, to the connected repository only (`init/first_issues.rs`), recording each as `interview.filed` so a
-   second connect files only what is missing. Nothing reaches GitHub before Connect, and Paja never creates the
+   second connect files only what is missing, then `interview.connected`. A made project with no `interview.connected`
+   and no checkout recorded in its folder is unconnected (`interview/filing.rs`'s `unconnected`, `paja project
+   unconnected`), and Desk's Repositories lists it until it is connected. Nothing reaches GitHub before Connect, and Paja never creates the
    repository. `paja init --new <name> --stack <stack>` still skips planning.
 
    `paja run` (and Desk's Start, which starts it) on a repository whose default branch has no `.paja/checks` sets it

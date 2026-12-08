@@ -525,6 +525,15 @@ function newWorkErrors(form, step) {
   return errors;
 }
 
+// How Repositories shows a project New project made that isn't on GitHub yet (`projects_unconnected`'s
+// `{name, dir}`): its tag, and the line under its folder that says how to connect it.
+function unconnectedProject(made) {
+  return {
+    tag: "Not on GitHub",
+    line: `Made by New project, not on GitHub yet. Create an empty repository for ${made.name} there (no README, licence or .gitignore), then Connect to GitHub, give it as owner/name and Add: that files the plan's first issues.`,
+  };
+}
+
 // The toast a repository added from Repositories leaves: `{ title, text }`, naming the folder and
 // how many items it brought.
 function addedNotice(path, result) {
@@ -1326,7 +1335,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice,
+  projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice, unconnectedProject,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError, overlayClick,

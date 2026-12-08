@@ -6,16 +6,17 @@
 //! person's preference wins in the plan, and every other technical choice is Mestari's own.
 //!
 //! The interview lives only in the event log (`interview.started`, `interview.asked`,
-//! `interview.answered`, `interview.planned`, `interview.made`, `interview.filed`), replayed
-//! into a [`tree::Tree`]; the pure [`tree::next`] decides each step. Each round and the plan are
-//! one fresh agent session on the `interview` role, with no tools and no repository, on the host
-//! without credentials. A step whose agent fails or is refused records nothing but what it
-//! spent. The plan's shape and its Markdown are this module's; writing the project and filing
-//! its issues are `init`'s.
+//! `interview.answered`, `interview.planned`, `interview.made`, `interview.filed`,
+//! `interview.connected`), replayed into a [`tree::Tree`]; the pure [`tree::next`] decides each
+//! step. Each round and the plan are one fresh agent session on the `interview` role, with no
+//! tools and no repository, on the host without credentials. A step whose agent fails or is
+//! refused records nothing but what it spent. The plan's shape and its Markdown are this
+//! module's; writing the project and filing its issues are `init`'s.
 //!
 //! Used by: `init`, which checks the project's name and folder before [`start`], makes the
-//! project from [`ready`] and files the plan's issues from [`of_project`] on connect; `main` and
-//! `mcp` for [`answer`] and [`show`].
+//! project from [`ready`] and files the plan's issues from [`of_project`] on connect, and lists
+//! the made projects still to connect from [`unconnected`]; `main` and `mcp` for [`answer`] and
+//! [`show`].
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -46,7 +47,7 @@ mod prompt;
 mod tests;
 mod tree;
 
-pub use filing::{filed, of_project, PlanIssues};
+pub use filing::{connected, filed, of_project, unconnected, PlanIssues, Unconnected};
 pub use make::{made, plan_markdown, ready, revise, Ready};
 pub use tree::{
     By, Decision, Kind, Plan, PlannedIssue, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED,
