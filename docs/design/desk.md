@@ -465,7 +465,8 @@ checked, each refused one shows its message, and the first takes the focus; noth
 no name, folder or description, no stack typed for Another stack) and `remoteError` (Connect with no GitHub
 repository); an answer, a message to Mestari, a repository's folder and a Huolto close's Why (`closeNoteError`) must not be empty. New project's name and folder are also checked as the person types, by the core
 (`new_project_check`: the name rule `paja init --new` uses, a full path, a project folder that is free), and a stack
-typed for Another stack by the core's stack rule; those messages are the core's words, in the field. What Paja itself
+typed for Another stack (one name, or several separated by commas, its helper text says) by the core's stack list
+rule, the one `--stack` uses; those messages are the core's words, in the field. What Paja itself
 refuses on submit is an inline error notification, not a field's message.
 
 **Settings** groups its fields under a heading each (`form-heading`), as `view.js`'s `settingGroups` orders them:

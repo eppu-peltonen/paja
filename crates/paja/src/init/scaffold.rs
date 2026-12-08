@@ -34,7 +34,10 @@ pub struct NewOptions {
 pub struct NewReport {
     /// The project's folder, an absolute path.
     pub directory: String,
+    /// The stacks as given, joined with `, `.
     pub stack: String,
+    /// Each stack, in the order given.
+    pub stacks: Vec<String>,
     /// `built-in` (Paja's template for rust, node or python) or `generated` (an agent wrote it).
     pub skeleton: String,
     pub default_branch: String,
@@ -218,10 +221,11 @@ fn generated(
     home: &Home,
     dir: &Path,
     name: &str,
-    stack: &str,
+    chosen: &[String],
     programs: &[String],
     default_branch: &str,
 ) -> Result<(Vec<Stack>, Detected)> {
+    let stack = chosen.join(", ");
     crate::mestari::progress(&format!(
         "init: asking the init agent to write a {stack} skeleton"
     ));
@@ -229,7 +233,7 @@ fn generated(
         home,
         dir,
         programs,
-        &generate::skeleton_prompt(name, stack, programs),
+        &generate::skeleton_prompt(name, chosen, programs),
     )?;
     if git(dir, &["status", "--porcelain"])?.is_empty() {
         bail!(
@@ -269,13 +273,14 @@ fn generated(
     Ok((stacks, d))
 }
 
-/// The stack `--new` scaffolds, as it will be named: a built-in one in lower case, any other as
-/// the person typed it, trimmed, or the fix when it can't be used.
-fn chosen_stack(stack: &str) -> Result<(String, bool)> {
+/// The stacks `--new` scaffolds, as they will be named, and whether they are one built-in one: a
+/// single built-in name in lower case, any other or several as the person typed them, trimmed,
+/// or the fix when one can't be used.
+fn chosen_stacks(stack: &str) -> Result<(Vec<String>, bool)> {
     if recommend::skeleton_of(stack) == "built-in" {
-        Ok((stack.trim().to_ascii_lowercase(), true))
+        Ok((vec![stack.trim().to_ascii_lowercase()], true))
     } else {
-        Ok((generate::check_stack(stack)?, false))
+        Ok((generate::check_stacks(stack)?, false))
     }
 }
 
@@ -291,20 +296,22 @@ pub fn check_target(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ask the init agent which programs a generated `stack` skeleton needs; none for a built-in one.
-fn skeleton_programs(home: &Home, stack: &str, builtin: bool) -> Result<Vec<String>> {
+/// Ask the init agent which programs a generated skeleton for `stacks` needs; none for a built-in
+/// one.
+fn skeleton_programs(home: &Home, stacks: &[String], builtin: bool) -> Result<Vec<String>> {
     if builtin {
         return Ok(Vec::new());
     }
     crate::mestari::progress(&format!(
-        "init: asking the init agent which programs a {stack} skeleton needs"
+        "init: asking the init agent which programs a {} skeleton needs",
+        stacks.join(", ")
     ));
     let answer = crate::mestari::recommend_agent(
         home,
-        &generate::programs_prompt(stack),
+        &generate::programs_prompt(stacks),
         &generate::programs_schema(),
     )?;
-    generate::parse_programs(answer, stack)
+    generate::parse_programs(answer, stacks)
 }
 
 /// The stacks and checks of a built-in skeleton just written in `dir`.
@@ -414,7 +421,8 @@ fn next_steps(dir: &Path, name: &str, labels: &Labels) -> Vec<String> {
 pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport> {
     let NewOptions { name, stack, dir } = options;
     check_name(&name)?;
-    let (stack, builtin) = chosen_stack(&stack)?;
+    let (chosen, builtin) = chosen_stacks(&stack)?;
+    let stack = chosen.join(", ");
     let templates: &[Template] = if builtin { skeleton(&stack)? } else { &[] };
     let dir = match dir {
         Some(dir) => std::path::absolute(cwd.join(dir))?,
@@ -423,7 +431,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
     check_target(&dir)?;
 
     // Before anything is written: no programs to allow means no skeleton, and nothing to clean up.
-    let programs = skeleton_programs(home, &stack, builtin)?;
+    let programs = skeleton_programs(home, &chosen, builtin)?;
 
     crate::mestari::progress(&format!("init: making {} a git repository", dir.display()));
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -438,7 +446,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
     let (stacks, d) = if builtin {
         builtin_detected(&dir, &stack)
     } else {
-        generated(home, &dir, &name, &stack, &programs, DEFAULT_BRANCH).map_err(&after)?
+        generated(home, &dir, &name, &chosen, &programs, DEFAULT_BRANCH).map_err(&after)?
     };
     let labels = Labels::parse(LABELS)?;
 
@@ -466,6 +474,7 @@ pub fn run_new(home: &Home, cwd: &Path, options: NewOptions) -> Result<NewReport
     Ok(NewReport {
         directory: dir.display().to_string(),
         stack,
+        stacks: chosen,
         skeleton: if builtin { "built-in" } else { "generated" }.to_string(),
         default_branch: DEFAULT_BRANCH.to_string(),
         files: names,

@@ -166,9 +166,10 @@ enum Command {
         /// terminal, --stack is required.
         #[arg(long, value_name = "NAME", conflicts_with_all = ["recommend", "connect"])]
         new: Option<String>,
-        /// The skeleton's stack, with --new: any language or framework. rust, node and python
-        /// have a built-in skeleton; an agent generates one for any other, and nothing is
-        /// committed unless its checks pass. For a stack to choose, see --recommend.
+        /// The skeleton's stack, with --new: any language or framework, or several separated by
+        /// commas (`go, typescript`). A single rust, node or python has a built-in skeleton; an
+        /// agent generates one for any other or several, and nothing is committed unless its
+        /// checks pass. For a stack to choose, see --recommend.
         #[arg(long, requires = "new")]
         stack: Option<String>,
         /// Recommend stacks for a project that doesn't exist yet instead of setting one up: an
@@ -615,9 +616,7 @@ fn run(cli: &Cli) -> Result<()> {
             ..
         } => {
             let found = paja::init::recommend(&home, building, prefer)?;
-            emit(cli, serde_json::to_value(&found)?, || {
-                describe_recommendations(&found)
-            });
+            emit(cli, serde_json::to_value(&found)?, || found.text());
         }
         Command::Init {
             connect: Some(target),
@@ -1324,28 +1323,6 @@ fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
-}
-
-fn describe_recommendations(found: &paja::init::Recommendations) -> String {
-    let mut text = String::from("Recommended stacks, best first:\n");
-    for (i, o) in found.recommendations.iter().enumerate() {
-        text.push_str(&format!(
-            "\n{}. {} ({} skeleton)\n   Why: {}\n   Trade-offs: {}\n",
-            i + 1,
-            o.stack,
-            o.skeleton,
-            o.why,
-            o.tradeoffs
-        ));
-    }
-    if !found.questions.is_empty() {
-        text.push_str("\nQuestions that could change this:\n");
-        for q in &found.questions {
-            text.push_str(&format!("  {q}\n"));
-        }
-    }
-    text.push_str("\nThen: paja init --new NAME --stack <rust|node|python>");
-    text
 }
 
 fn describe_init(report: &paja::init::Report) -> String {

@@ -506,6 +506,13 @@ test("the stack tiles are the recommendations, best first, then another stack", 
   assert.match(warning, /init model/);
   assert.match(warning, /sandbox/);
   assert.equal(v.generatedWarning({ stack: "", skeleton: "generated" }), "");
+  // Another stack takes several names, separated by commas; the core finds no error in them, and
+  // the warning names them all.
+  const form = { name: "app", folder: "/src", building: "a reading list", picked: "other", other: "go, typescript" };
+  assert.deepEqual(v.projectErrors(form, { errors: {}, skeleton: "generated" }, "stack"), {});
+  const several = v.chosenStack(found, "other", " go, typescript ", { skeleton: "generated" });
+  assert.deepEqual(several, { stack: "go, typescript", skeleton: "generated" });
+  assert.match(v.generatedWarning(several), /no template for go, typescript/);
 });
 
 test("New project shows one step at a time with at most one primary", () => {

@@ -199,7 +199,8 @@ pub struct InitArgs {
     /// skeleton committed; nothing reaches GitHub. Needs `stack` (call `init_recommend` first to
     /// choose one); `repo`, `ci`, `force` and `no_agent` are not used.
     pub(super) new: Option<String>,
-    /// With `new`: any language or framework; rust, node and python have a built-in skeleton.
+    /// With `new`: any language or framework, or several separated by commas (`go, typescript`);
+    /// a single rust, node or python has a built-in skeleton.
     pub(super) stack: Option<String>,
     /// With `new`: the directory to create it in (default: the name, in the server's directory).
     pub(super) dir: Option<String>,

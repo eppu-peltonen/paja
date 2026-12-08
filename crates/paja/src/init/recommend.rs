@@ -37,6 +37,31 @@ pub struct Recommendations {
     pub questions: Vec<String>,
 }
 
+impl Recommendations {
+    /// What `paja init --recommend` prints without `--json`.
+    pub fn text(&self) -> String {
+        let mut text = String::from("Recommended stacks, best first:\n");
+        for (i, o) in self.recommendations.iter().enumerate() {
+            text.push_str(&format!(
+                "\n{}. {} ({} skeleton)\n   Why: {}\n   Trade-offs: {}\n",
+                i + 1,
+                o.stack,
+                o.skeleton,
+                o.why,
+                o.tradeoffs
+            ));
+        }
+        if !self.questions.is_empty() {
+            text.push_str("\nQuestions that could change this:\n");
+            for q in &self.questions {
+                text.push_str(&format!("  {q}\n"));
+            }
+        }
+        text.push_str("\nThen: paja init --new NAME --stack <rust|node|python>");
+        text
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Raw {
     recommendations: Vec<RawOption>,

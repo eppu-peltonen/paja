@@ -17889,6 +17889,15 @@ fn init_new_generated_with(
     check: &str,
     skeleton: &str,
 ) -> (tempfile::TempDir, std::path::PathBuf, bool, Value) {
+    init_new_generated_on("zig", check, skeleton)
+}
+
+/// `paja init --new zippy --stack <stack>`, as [`init_new_generated_with`] runs it.
+fn init_new_generated_on(
+    stack: &str,
+    check: &str,
+    skeleton: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, bool, Value) {
     let tmp = tempfile::tempdir().unwrap();
     let d = slash(tmp.path());
     let reply = |name: &str, value: Value| {
@@ -17940,7 +17949,7 @@ fn init_new_generated_with(
     let (ok, out) = paja_with(
         &tmp.path().join("home"),
         &work,
-        &["init", "--new", "zippy", "--stack", "zig"],
+        &["init", "--new", "zippy", "--stack", stack],
         &[
             ("GIT_AUTHOR_NAME", Path::new("test")),
             ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
@@ -17996,6 +18005,35 @@ fn init_new_commits_a_generated_skeleton_whose_checks_pass() {
         prompts.contains("`zig`") && !prompts.contains("`bash`"),
         "{prompts}"
     );
+}
+
+#[test]
+fn init_new_takes_several_stacks_as_one_generated_skeleton_for_them_all() {
+    let (tmp, _dir, ok, out) = init_new_generated_on(" go, typescript ", "test -f build.zig", {
+        "echo 'const std = @import(\"std\");' > build.zig\necho 'zig-out/' > .gitignore"
+    });
+    assert!(ok, "{out}");
+    assert_eq!(out["skeleton"], "generated");
+    assert_eq!(out["stack"], "go, typescript");
+    assert_eq!(out["stacks"], serde_json::json!(["go", "typescript"]));
+    // Both sessions that write for the stacks are told every name, and the skeleton's agent
+    // to hold them all.
+    let prompts = std::fs::read_to_string(tmp.path().join("prompts.txt")).unwrap();
+    assert_eq!(
+        prompts
+            .matches("the stacks \"go\" and \"typescript\"")
+            .count(),
+        2,
+        "{prompts}"
+    );
+    assert!(prompts.contains("per language"), "{prompts}");
+
+    // An empty item is refused, naming it, before any agent runs.
+    let (tmp, _dir, ok, out) = init_new_generated_on("go,,ts", "test -f build.zig", "true");
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(error.contains("item 2 of \"go,,ts\" is empty"), "{error}");
+    assert!(!tmp.path().join("claude-calls").exists());
 }
 
 /// A failed generated skeleton's error says once what to do with the folder it leaves: finish it
