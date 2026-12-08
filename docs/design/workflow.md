@@ -139,33 +139,33 @@ each proposal with its `kind`, `title`, `problems`, `issue` and, when this run f
 its look, a run asks GitHub about each proposal of the axis it filed earlier that the person hasn't answered: one no
 longer open, closed without the work label, is recorded as `huolto.declined` (`{repo, axis, number, ids}`), and its
 problems are never proposed again (one found anew after being gone has a new id). A labelled one leaves its problems
-open and cited until its item lands: after `run.landed` of that item the axis's next weekly run is due even with
-fewer than ten landings, and its compare is told which problems that change should have fixed. `paja huolto status [--axis <slug>]` (the MCP tool `huolto_status`)
-replays these into each axis's open problems, regressed first, each with when it was found, the unanswered proposal
-citing it, its `introduced` commit and the `run` (`{number, pr, rounds}`) that landed it when known, and its last
-twenty measures, newest last, for every axis the default branch declares and any other with a record; Paja Desk's
-Huolto page shows the same, with Run now and a problem's Close. The person
-closes a problem by hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as
-`huolto.closed`; a later run that finds it again reopens it with `huolto.seen`.
+open and cited until its item lands: after `run.landed` of that item the axis's next weekly run is due even with fewer
+than ten landings, and its compare is told which problems that change should have fixed. `paja huolto status [--axis
+<slug>]` (the MCP tool `huolto_status`) replays these into each axis's open problems, regressed first, each with when it
+was found, the unanswered proposal citing it, its `introduced` commit and the `run` (`{number, pr, rounds}`) that landed
+it when known, and its last twenty measures, newest last, for every axis the default branch declares and any other with
+a record; Paja Desk's Huolto page shows the same, with Run now and a problem's Close. The person closes a problem by
+hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as `huolto.closed`; a later run
+that finds it again reopens it with `huolto.seen`.
 
-Code drifts between the changes anyone looks at, so a Paja kept running checks each axis without being asked. Each
-axis is due on its own: when its own last run is at least a week old and at least ten changes that touched its paths
-have landed on the default branch since (`run.landed` events of the repository, each with the files its last
-`run.changed` named; a landing whose files the log doesn't have counts for every axis): code that hasn't changed has
-nothing new to say. A landed proposal's item makes an axis due without the ten landings, never before the week is
-up, so the person hears from each axis at most once a week. Paja reads `huolto.ran` and `huolto.failed` (recorded when a due run fails, so a broken axis isn't
-retried every few minutes) to know when an axis last ran; a `survey.ran` or `survey.failed` from before Huolto had axes
-counts as a run of `design`. `paja huolto` without `--axis` (the MCP tool without `axis`) runs every due axis, one after
-the other in the file's order, and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. A `paja run --every` pass,
-or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below) runs the first due axis.
-When triage and Huolto are both due, triage goes first and Huolto waits for the next idle pass. It takes Huolto's lock,
-so a run already going (started by hand) is this week's and the pass skips it without recording anything; the due
-check is asked under the lock. It doesn't start while a usage window holds builds back, and Ctrl-C or a `stop` line
-stops it like any agent step. The loop prints one more JSON line, `{"outcome": "survey", "survey": {...}}`, and a pool
-tags a failed run's error line too (`{"outcome": "survey", "error": "..."}`). It files its findings as issues like a
-run by hand, and Posti's one notice goes out only when it filed or failed to file any. `survey = off` in `.paja/queue`
-on the default branch turns all of this off (`weekly` is the default); `paja huolto` and `paja survey` by hand work
-either way.
+Code drifts between the changes anyone looks at, so a Paja kept running checks each axis without being asked. Each axis
+is due on its own: when its own last run is at least a week old and at least ten changes that touched its paths have
+landed on the default branch since (`run.landed` events of the repository, each with the files its last `run.changed`
+named; a landing whose files the log doesn't have counts for every axis): code that hasn't changed has nothing new to
+say. A landed proposal's item makes an axis due without the ten landings, never before the week is up, so the person
+hears from each axis at most once a week. Paja reads `huolto.ran` and `huolto.failed` (recorded when a due run fails, so
+a broken axis isn't retried every few minutes) to know when an axis last ran; a `survey.ran` or `survey.failed` from
+before Huolto had axes counts as a run of `design`. `paja huolto` without `--axis` (the MCP tool without `axis`) runs
+every due axis, one after the other in the file's order, and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. A
+`paja run --every` pass, or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below)
+runs the first due axis. When triage and Huolto are both due, triage goes first and Huolto waits for the next idle pass.
+It takes Huolto's lock, so a run already going (started by hand) is this week's and the pass skips it without recording
+anything; the due check is asked under the lock. It doesn't start while a usage window holds builds back, and Ctrl-C or
+a `stop` line stops it like any agent step. The loop prints one more JSON line, `{"outcome": "survey", "survey":
+{...}}`, and a pool tags a failed run's error line too (`{"outcome": "survey", "error": "..."}`). It files its findings
+as issues like a run by hand, and Posti's one notice goes out only when it filed or failed to file any. `survey = off`
+in `.paja/queue` on the default branch turns all of this off (`weekly` is the default); `paja huolto` and `paja survey`
+by hand work either way.
 
 ## Triage of follow-ups
 

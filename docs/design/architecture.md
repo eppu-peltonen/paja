@@ -326,7 +326,7 @@ writes and reads back from open issues so a cited problem isn't proposed again. 
 by title, or one filed earlier in the same run, isn't filed again. `huolto/record/cites.rs` replays what each filed
 proposal cites: one closed without the work label is recorded as `huolto.declined` (`{repo, axis, number, ids}`,
 asked through `Forge::state` and `Forge::thread`), and on `run.landed` of its item its problems wait for the axis's
-next weekly run, which `survey/due.rs` makes due then without ten landings. Each run is recorded as `huolto.ran` (`{repo, axis, base,
+next weekly run (`survey/due.rs`). Each run is recorded as `huolto.ran` (`{repo, axis, base,
 proposals: [{kind, title, problems, number, issue}], refused, model, steps, measure, new, seen, gone}`, with `too_big`
 when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
 events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
