@@ -12,7 +12,7 @@
 // project show` prints it), the last `new_project_check` reply, what Make project made and its
 // failure, the connected repository (`repo_connect`'s `connected`), and the interview the person
 // left with Start another project (its name), which reopening then doesn't go back to.
-const project = { step: "start", running: false, interview: null, checked: { errors: {} }, report: null, failure: null, connected: null, left: null };
+const project = { step: "start", running: false, busy: null, since: 0, interview: null, checked: { errors: {} }, report: null, failure: null, connected: null, left: null };
 
 // The Start step's fields, checked when left and on Start planning.
 const PROJECT_FIELDS = ["name", "folder", "about", "spec"];
@@ -31,6 +31,30 @@ async function checkProject() {
   return project.checked;
 }
 
+// The footer's buttons a call to the core runs from, by `projectView`'s keys.
+const PROJECT_BUTTONS = { start: "project-go", rest: "project-rest", send: "project-send", sendBack: "project-send-back", make: "project-make" };
+
+// While a call runs, an info notification says what Mestari is doing and, every second, how long
+// it has run; the time is left out of what a screen reader announces.
+function drawWorking(working) {
+  const box = byId("project-working");
+  if (!working) {
+    box.replaceChildren();
+    return;
+  }
+  const elapsed = ` · ${V.duration(Date.now() - project.since)}`;
+  const shown = box.querySelector(".notification-elapsed");
+  if (shown && box.dataset.title === working.title) {
+    shown.textContent = elapsed;
+    return;
+  }
+  box.dataset.title = working.title;
+  box.replaceChildren(el("div", { className: "notification notification-info", role: "status" }, [
+    el("span", { className: "notification-title" }, working.title),
+    el("span", { className: "notification-text" }, [working.text, el("span", { className: "notification-elapsed", "aria-hidden": "true" }, elapsed)]),
+  ]));
+}
+
 // Show the step New project is at: its part of the body, the progress indicator, and its buttons.
 function showProject() {
   const shown = V.projectView(project);
@@ -45,12 +69,17 @@ function showProject() {
   byId("project-another-part").hidden = project.running || !["plan", "review"].includes(shown.step);
   byId("project-cancel").hidden = !shown.cancel;
   byId("project-cancel").textContent = project.running ? "Close" : "Cancel";
-  byId("project-go").hidden = !shown.start;
-  byId("project-rest").hidden = !shown.rest;
-  byId("project-send").hidden = !shown.send;
-  byId("project-send").textContent = shown.sendLabel;
-  byId("project-send-back").hidden = !shown.sendBack;
-  byId("project-make").hidden = !shown.make;
+  for (const [key, id] of Object.entries(PROJECT_BUTTONS)) {
+    const button = byId(id);
+    button.dataset.idle ??= button.textContent;
+    button.hidden = !shown[key];
+    button.disabled = project.running;
+    button.textContent = shown.busyButton === key ? shown.busyLabel : key === "send" ? shown.sendLabel : button.dataset.idle;
+  }
+  for (const part of ["project-start", "project-plan", "project-review"]) {
+    for (const control of byId(part).querySelectorAll("input, textarea, select, button")) control.disabled = project.running;
+  }
+  drawWorking(shown.working);
   byId("project-back").hidden = !shown.back;
   byId("project-done").hidden = !shown.done;
   byId("project-result").hidden = !project.report;
@@ -92,19 +121,23 @@ function showInterview(interview) {
   showProject();
 }
 
-// Run `call`, a call to the core, listing the progress lines it sends as they come: while it
-// runs only Close shows. Its reply, or `{error}`.
-async function runStep(call) {
-  project.running = true;
+// Run `call`, a call to the core started by the button for `busy` (`projectView`'s
+// `PROJECT_BUSY` keys), listing the progress lines it sends as they come: while it runs the
+// button stays, disabled and saying it works, the step's fields are locked, Close shows, and
+// a notification says what Mestari is doing and for how long. Its reply, or `{error}`.
+async function runStep(busy, call) {
+  Object.assign(project, { running: true, busy, since: Date.now() });
   byId("project-lines").replaceChildren();
   showProject();
+  const tick = setInterval(() => drawWorking(V.projectView(project).working), 1000);
   const stop = await listen("paja://init-progress", (event) =>
     byId("project-lines").append(el("li", {}, String(event.payload))));
   try {
     return await call().catch((err) => ({ error: String(err) }));
   } finally {
+    clearInterval(tick);
     stop();
-    project.running = false;
+    Object.assign(project, { running: false, busy: null });
   }
 }
 
@@ -168,7 +201,7 @@ byId("project-go").addEventListener("click", async () => {
   const errors = V.projectErrors(form, checked);
   if (!checkFields(PROJECT_FIELDS.map((key) => [byId(`project-${key}`), errors[key] ?? ""]))) return;
   inlineError(byId("project-error"), "");
-  const result = await runStep(() => invoke("new_project_start", { name: form.name, folder: form.folder, about: form.about, spec: form.spec, prefer: form.prefer }));
+  const result = await runStep("start", () => invoke("new_project_start", { name: form.name, folder: form.folder, about: form.about, spec: form.spec, prefer: form.prefer }));
   if (!result.error) project.left = null;
   await answered(result, `Planning ${form.name.trim()} didn't start`, form.name.trim());
 });
@@ -271,7 +304,8 @@ async function sendAnswers(rest) {
   const questions = interview?.round?.questions || [];
   if (!checkFields(questions.map((q, i) => [byId(`project-own-${i}`), errors[q.id] ?? ""]))) return;
   inlineError(byId("project-error"), "");
-  const result = await runStep(() => invoke("new_project_answer", { name: interview.name, answers }));
+  const busy = interview?.state === "stopped" ? "goOn" : rest ? "rest" : "send";
+  const result = await runStep(busy, () => invoke("new_project_answer", { name: interview.name, answers }));
   await answered(result, "Mestari didn't take the answers", interview.name);
 }
 
@@ -298,7 +332,7 @@ byId("project-send-back").addEventListener("click", async () => {
   if (!checkFields([[note, note.value.trim() ? "" : "Say what to change in the plan, then send it back."]])) return;
   inlineError(byId("project-error"), "");
   const name = project.interview.name;
-  const result = await runStep(() => invoke("new_project_make", { name, note: note.value }));
+  const result = await runStep("sendBack", () => invoke("new_project_make", { name, note: note.value }));
   await answered(result.error ? result : result.interview, "Mestari didn't revise the plan", name);
 });
 
@@ -320,7 +354,7 @@ byId("project-make").addEventListener("click", async () => {
   const name = project.interview.name;
   inlineError(byId("project-error"), "");
   Object.assign(project, { step: "create", report: null, failure: null, connected: null });
-  const result = await runStep(() => invoke("new_project_make", { name, note: null }));
+  const result = await runStep("make", () => invoke("new_project_make", { name, note: null }));
   const open = byId("project").open;
   if (result.error) {
     project.failure = result;

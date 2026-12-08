@@ -578,16 +578,35 @@ function projectAfterFailure(opened, name, shown) {
   return same ? null : now;
 }
 
-// Which buttons New project shows, at most one primary. `state` is `{ step, running, interview,
-// report, failure }`: `running` while a call to the core runs (only Cancel then, which reads
-// Close), `report` what Make project made, `failure` its error. On Plan, after a step that
-// stopped there is no round to answer, so the primary goes on (`sendLabel`).
+// What New project shows while a call to the core runs, by the call (`busy`): the label its
+// button carries, disabled, and the info notification's title and text above the step.
+const PROJECT_BUSY = {
+  start: { button: "start", label: "Starting…", title: "Mestari is working", text: "Reading what you gave and preparing the first round" },
+  send: { button: "send", label: "Sending…", title: "Mestari is working", text: "Reading your answers and preparing the next round or the plan" },
+  rest: { button: "rest", label: "Sending…", title: "Mestari is working", text: "Taking its recommendations for the rest and preparing the plan" },
+  goOn: { button: "send", label: "Going on…", title: "Mestari is working", text: "Running the step that stopped again" },
+  sendBack: { button: "sendBack", label: "Sending back…", title: "Mestari is working", text: "Writing the plan again from your note" },
+  make: { button: "make", label: "Making…", title: "Making the project", text: "Its steps appear below as they finish" },
+};
+
+// Which buttons New project shows, at most one primary. `state` is `{ step, running, busy,
+// interview, report, failure }`: `running` while a call to the core runs, `busy` which call
+// (`PROJECT_BUSY`'s keys); then Cancel reads Close and only the pressed button stays, disabled
+// and saying it is working (`busyButton`, `busyLabel`), with `working` the notification that
+// says what Mestari is doing. `report` is what Make project made, `failure` its error. On Plan,
+// after a step that stopped there is no round to answer, so the primary goes on (`sendLabel`).
 function projectView(state) {
   const step = state?.step ?? "start";
-  const shown = { step, cancel: true, start: false, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false };
-  if (state?.running) return shown;
+  const shown = { step, cancel: true, start: false, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false, busyButton: null, busyLabel: "", working: null };
+  const stopped = step === "plan" && state?.interview?.state === "stopped";
+  if (stopped) shown.sendLabel = "Go on";
+  if (state?.running) {
+    const busy = PROJECT_BUSY[state.busy];
+    if (busy) Object.assign(shown, { [busy.button]: true, busyButton: busy.button, busyLabel: busy.label, working: { title: busy.title, text: busy.text } });
+    return shown;
+  }
   if (step === "start") shown.start = true;
-  else if (step === "plan" && state?.interview?.state === "stopped") Object.assign(shown, { send: true, sendLabel: "Go on" });
+  else if (stopped) shown.send = true;
   else if (step === "plan") Object.assign(shown, { rest: true, send: true });
   else if (step === "review") Object.assign(shown, { sendBack: true, make: true });
   else if (state?.report) Object.assign(shown, { cancel: false, done: true });

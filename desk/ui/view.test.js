@@ -541,7 +541,7 @@ test("after a failed step the core recorded, New project shows that interview wi
 
 test("New project shows one step at a time with at most one primary", () => {
   const view = (state) => v.projectView(state);
-  assert.deepEqual(view({ step: "start" }), { step: "start", cancel: true, start: true, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false });
+  assert.deepEqual(view({ step: "start" }), { step: "start", cancel: true, start: true, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false, busyButton: null, busyLabel: "", working: null });
   const plan = view({ step: "plan", interview: INTERVIEW });
   assert.equal(plan.cancel && plan.rest && plan.send && !plan.start, true);
   assert.equal(plan.sendLabel, "Send answers");
@@ -551,11 +551,25 @@ test("New project shows one step at a time with at most one primary", () => {
   assert.equal(stopped.sendLabel, "Go on");
   const review = view({ step: "review", interview: { ...INTERVIEW, state: "planned" } });
   assert.equal(review.cancel && review.sendBack && review.make, true);
-  // While a call runs, only Close: a round, a revision, the project being made.
-  for (const step of ["start", "plan", "review", "create"]) {
-    const running = view({ step, running: true, interview: INTERVIEW });
-    assert.deepEqual([running.cancel, running.start, running.rest, running.send, running.sendBack, running.make, running.done], [true, false, false, false, false, false, false], step);
+  // While a call runs, Close and the pressed button, which says it is working, with a
+  // notification of what Mestari does: a round, a revision, the project being made.
+  const pressed = [
+    ["start", "start", "start", "Starting…"], ["plan", "send", "send", "Sending…"], ["plan", "rest", "rest", "Sending…"],
+    ["plan", "goOn", "send", "Going on…"], ["review", "sendBack", "sendBack", "Sending back…"], ["create", "make", "make", "Making…"],
+  ];
+  const buttons = ["start", "rest", "send", "sendBack", "make", "back", "done"];
+  for (const [step, busy, button, label] of pressed) {
+    const running = view({ step, running: true, busy, interview: INTERVIEW });
+    assert.equal(running.cancel, true, busy);
+    assert.deepEqual(buttons.filter((b) => running[b]), [button], busy);
+    assert.equal(running.busyButton, button, busy);
+    assert.equal(running.busyLabel, label, busy);
+    assert.ok(running.working.title && running.working.text, busy);
   }
+  assert.equal(view({ step: "plan", running: true, busy: "send", interview: INTERVIEW }).working.text, "Reading your answers and preparing the next round or the plan");
+  // A call this view doesn't know shows only Close, with nothing said about it.
+  const unknown = view({ step: "plan", running: true, interview: INTERVIEW });
+  assert.deepEqual([unknown.cancel, ...buttons.map((b) => unknown[b]), unknown.working], [true, false, false, false, false, false, false, false, null]);
   const done = view({ step: "create", report: { directory: "/src/books" } });
   assert.equal(done.done && !done.cancel, true);
   // A failure goes back to the plan to try again.
