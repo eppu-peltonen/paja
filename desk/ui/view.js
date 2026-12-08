@@ -569,6 +569,13 @@ function projectStepOf(interview) {
   return "start";
 }
 
+// The interview to show after a step of interview `name` failed, from `new_project_open`'s reply
+// (`opened`): the one the log holds when it is that one (the core recorded the step, which
+// stopped), else null, so a refusal that recorded nothing never jumps to an older interview.
+function projectAfterFailure(opened, name) {
+  return opened?.interview?.name === name ? opened.interview : null;
+}
+
 // Which buttons New project shows, at most one primary. `state` is `{ step, running, interview,
 // report, failure }`: `running` while a call to the core runs (only Cancel then, which reads
 // Close), `report` what Make project made, `failure` its error. On Plan, after a step that
@@ -1286,7 +1293,7 @@ const exported = {
   status, stageTitle, stageBar, labelTags,
   workersAfter, workerCards, shrinkBy, splitWaiting, heldItems, partOf, doing, stations, kaavaView, eventPart, outcomeState, activityLine, activityLines,
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
-  projectErrors, projectTarget, projectStepOf, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice,
+  projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
   boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError,

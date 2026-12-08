@@ -511,6 +511,20 @@ test("New project reopens at the step and round the log records", () => {
   assert.equal(v.projectStepOf({ ...INTERVIEW, state: "made", round: null }), "start");
 });
 
+test("after a failed step the core recorded, New project shows that interview with Go on", () => {
+  const stopped = { ...INTERVIEW, name: "books", state: "stopped", round: null };
+  const now = v.projectAfterFailure({ interview: stopped }, "books");
+  assert.equal(now, stopped);
+  assert.equal(v.projectStepOf(now), "plan");
+  const shown = v.projectView({ step: v.projectStepOf(now), interview: now });
+  assert.equal(shown.send && !shown.rest, true);
+  assert.equal(shown.sendLabel, "Go on");
+  // A refusal that recorded nothing never shows another interview.
+  assert.equal(v.projectAfterFailure({ interview: stopped }, "films"), null);
+  assert.equal(v.projectAfterFailure({ interview: null }, "books"), null);
+  assert.equal(v.projectAfterFailure({ error: "x" }, "books"), null);
+});
+
 test("New project shows one step at a time with at most one primary", () => {
   const view = (state) => v.projectView(state);
   assert.deepEqual(view({ step: "start" }), { step: "start", cancel: true, start: true, rest: false, send: false, sendLabel: "Send answers", sendBack: false, make: false, back: false, done: false });

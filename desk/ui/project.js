@@ -108,11 +108,19 @@ async function working(call) {
   }
 }
 
-// What an interview call answered: the next step drawn, or the core's error above it. Closed
-// while it ran, a toast says it.
-function answered(result, failed) {
+// What a call for interview `name` answered: the next step drawn, or the core's error above it.
+// A failed step the core recorded anyway (the interview stopped) shows the interview as the log
+// now holds it, so Go on is there. Closed while it ran, a toast says it.
+async function answered(result, failed, name) {
   const open = byId("project").open;
   if (result.error) {
+    const opened = await invoke("new_project_open").catch((err) => ({ error: String(err) }));
+    const now = V.projectAfterFailure(opened, name);
+    // On Start the interview left for this one is left for good: this one is the log's newest.
+    if (now) {
+      showInterview(now);
+      project.left = null;
+    }
     inlineError(byId("project-error"), `${failed}: ${result.error}`);
     if (!open) showError(`${failed}: ${result.error}`);
     showProject();
@@ -162,7 +170,7 @@ byId("project-go").addEventListener("click", async () => {
   inlineError(byId("project-error"), "");
   const result = await working(() => invoke("new_project_start", { name: form.name, folder: form.folder, about: form.about, spec: form.spec, prefer: form.prefer }));
   if (!result.error) project.left = null;
-  answered(result, `Planning ${form.name.trim()} didn't start`);
+  await answered(result, `Planning ${form.name.trim()} didn't start`, form.name.trim());
 });
 
 // ---- Plan -------------------------------------------------------------------------------------
@@ -264,7 +272,7 @@ async function sendAnswers(rest) {
   if (!checkFields(questions.map((q, i) => [byId(`project-own-${i}`), errors[q.id] ?? ""]))) return;
   inlineError(byId("project-error"), "");
   const result = await working(() => invoke("new_project_answer", { name: interview.name, answers }));
-  answered(result, "Mestari didn't take the answers");
+  await answered(result, "Mestari didn't take the answers", interview.name);
 }
 
 byId("project-send").addEventListener("click", () => sendAnswers(false));
@@ -291,7 +299,7 @@ byId("project-send-back").addEventListener("click", async () => {
   inlineError(byId("project-error"), "");
   const name = project.interview.name;
   const result = await working(() => invoke("new_project_make", { name, note: note.value }));
-  answered(result.error ? result : result.interview, "Mestari didn't revise the plan");
+  await answered(result.error ? result : result.interview, "Mestari didn't revise the plan", name);
 });
 
 // Start another project: New project goes back to an empty Start, and reopening doesn't return
