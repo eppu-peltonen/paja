@@ -245,7 +245,9 @@ fn paja_keeps_only_questions_it_can_ask_and_spec_answers_quoted_from_the_spec() 
     let mut log = Log::new();
     log.asked(vec![question("q1", &[])])
         .answered(1, &["q1"], false);
-    let tree = log.tree();
+    let mut tree = log.tree();
+    let spec = tree.started.spec.as_mut().unwrap();
+    spec.text.push_str("\nTeams of <5 people.");
     let mut bad_options = question("q3", &[]);
     bad_options.options.truncate(1);
     let mut bad_pick = question("q4", &[]);
@@ -253,7 +255,9 @@ fn paja_keeps_only_questions_it_can_ask_and_spec_answers_quoted_from_the_spec() 
     let answer: RoundAnswer = serde_json::from_value(json!({
         "spec_answers": [
             {"id": "s1", "title": "Users", "answer": "Readers", "quote": "They share it with\nfriends."},
-            {"id": "s2", "title": "Made up", "answer": "X", "quote": "not in the spec"}
+            {"id": "s2", "title": "Made up", "answer": "X", "quote": "not in the spec"},
+            // Quoted as the agent saw it, its angle bracket made inert.
+            {"id": "s3", "title": "Size", "answer": "Small teams", "quote": "Teams of ‹5 people"}
         ],
         "questions": [question("q1", &[]), question("q2", &[]), bad_options, bad_pick, question("bad id", &[]), question("q2", &[])]
     }))
@@ -266,7 +270,9 @@ fn paja_keeps_only_questions_it_can_ask_and_spec_answers_quoted_from_the_spec() 
         .iter()
         .map(|a| a.id.as_str())
         .collect();
-    assert_eq!(spec, ["s1"]);
+    assert_eq!(spec, ["s1", "s3"]);
+    // Kept as the agent gave it.
+    assert_eq!(proposal.spec_answers[1].quote, "Teams of ‹5 people");
 }
 
 #[test]

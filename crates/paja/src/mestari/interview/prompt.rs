@@ -181,11 +181,16 @@ pub struct RoundAnswer {
 /// a spec answer whose quote isn't in the spec's text, word for word.
 pub fn proposal(tree: &Tree, answer: RoundAnswer) -> Proposal {
     let mut used: BTreeSet<String> = tree.settled_ids().into_iter().map(String::from).collect();
-    let spec = tree.started.spec.as_ref().map(|s| words(&s.text));
+    // Both sides as the agent saw the spec: through `as_data`.
+    let spec = tree
+        .started
+        .spec
+        .as_ref()
+        .map(|s| words(&as_data(&s.text, false)));
     let mut spec_answers = Vec::new();
     for a in answer.spec_answers {
         let quoted = spec.as_deref().is_some_and(|text| {
-            let quote = words(&a.quote);
+            let quote = words(&as_data(&a.quote, false));
             !quote.is_empty() && text.contains(&quote)
         });
         let usable = plain_id(&a.id) && !a.answer.trim().is_empty() && !a.title.trim().is_empty();
