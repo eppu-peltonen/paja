@@ -26,8 +26,8 @@ use args::checkout;
 pub use args::{
     AnswerArgs, CreateArgs, DiscussArgs, DraftArgs, FileArgs, HuoltoArgs, HuoltoCloseArgs,
     HuoltoStatusArgs, InitArgs, ListArgs, LogArgs, ModelSetArgs, NameArgs, NumberArgs,
-    OldWorkersArgs, RecommendArgs, RemoveArgs, RepoArgs, SetArgs, SettingsSetArgs, StructureArgs,
-    UsageArgs, WorkersArgs,
+    OldWorkersArgs, RemoveArgs, RepoArgs, SetArgs, SettingsSetArgs, StructureArgs, UsageArgs,
+    WorkersArgs,
 };
 
 #[derive(Clone)]
@@ -406,8 +406,7 @@ impl PajaMcp {
                 let Some(stack) = args.stack else {
                     anyhow::bail!(
                         "`new` needs `stack` (a language or framework, such as rust, node, python \
-                         or go); call `init_recommend` first \
-                         to get options"
+                         or go), or plan the project with Mestari first: call `project_start`"
                     );
                 };
                 let report = crate::init::run_new(

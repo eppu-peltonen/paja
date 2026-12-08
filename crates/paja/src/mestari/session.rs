@@ -31,7 +31,7 @@ pub(super) enum Access<'a> {
     /// planner, triage, the spec writer, the survey and `paja init`'s detection agent.
     Read,
     /// Answer from the prompt alone: no file to read and no command but printing the folder
-    /// (`paja init --recommend`).
+    /// (`paja init --new`'s question about a generated skeleton's programs).
     Nothing,
     /// Answer from the prompt alone, with no tools at all: Mestari's planning interview.
     Prompt,

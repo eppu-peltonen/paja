@@ -2100,7 +2100,7 @@ mod tests {
     fn git_data_under_the_environments_gets_no_mount_of_its_own() {
         let dir = tempfile::tempdir().unwrap();
         let (envs, repo) = (dir.path().join("envs"), dir.path().join("repo"));
-        let scratch = envs.join("recommend-1-0").join(".git");
+        let scratch = envs.join("scratch-1-0").join(".git");
         std::fs::create_dir_all(&scratch).unwrap();
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         assert_eq!(sandbox_mounts(envs.clone(), scratch), vec![envs.clone()]);

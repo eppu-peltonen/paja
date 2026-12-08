@@ -1432,8 +1432,8 @@ every agent session and every check command of Vasara inside a long-lived sandbo
 `paja-<folder>-<hash of its git directory>`, which every run of that repository reuses: a sandbox's mounts are fixed
 when it is made, so one shared by every repository could reach only the first one's git data. A sandbox named `paja`
 (one per machine, before this) is still used while `sbx ls --json` shows it mounts every directory the run needs
-(when the listing fails, Paja asks the sandbox itself), and a scratch repository under the environments (`paja init
---recommend`'s) uses it too, so none leaves a sandbox behind; `PAJA_SBX_NAME` names one outright. A run reuses its sandbox only when the directories it needs are mounted in it;
+(when the listing fails, Paja asks the sandbox itself), and a scratch repository under the environments (the one
+where `paja init --new` asks which programs a generated skeleton needs) uses it too, so none leaves a sandbox behind; `PAJA_SBX_NAME` names one outright. A run reuses its sandbox only when the directories it needs are mounted in it;
 otherwise it stops and says to remove the sandbox (`sbx rm <name>`) so the next run creates it again. Toolchain setup waits (about five minutes) for apt's
 locks, which a new sandbox holds while it starts.
 

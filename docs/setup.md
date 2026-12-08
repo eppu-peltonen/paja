@@ -252,16 +252,7 @@ recommended answers (Enter accepts them all; anything else asks question by ques
 recommendation, an option's number picks it, and other text is your own answer), then shows the plan and makes the
 project on `y`. Any other text is a note on the plan, which Mestari revises and shows again; Enter stops with the plan
 kept, to make later with `paja project make my-app`. `--stack` skips planning. With `--json`, or with no terminal,
-`--stack` is required and the error says to run `paja init --recommend` or `paja project start` first:
-
-```sh
-paja init --recommend "a reading list web app" [--prefer rust]...
-```
-
-An agent on the `init` role, with no repository to read, answers `{recommendations: [{stack, why, tradeoffs,
-skeleton}], questions}`: one to three options, best first. Stated preferences win unless one is a poor fit for what you
-are building, and then `why` says so. `skeleton` is `built-in` for `rust`, `node` and `python`, and `generated`
-otherwise (see below). The MCP tool `init_recommend` (`building`, `prefer`) returns the same JSON.
+`--stack` is required and the error says to plan the project with `paja project start` first.
 
 `--new` makes the folder `my-app` in the current directory (`--dir <path>` to put it elsewhere) a local git
 repository and commits one first commit on `main`, holding a walking skeleton:

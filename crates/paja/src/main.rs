@@ -164,28 +164,18 @@ enum Command {
         /// terminal, Mestari plans it with you first (as `paja project start` and `make` do): what
         /// you are building, an optional spec file, rounds of questions, then the plan, made on
         /// `y`. With --json or no terminal, --stack is required.
-        #[arg(long, value_name = "NAME", conflicts_with_all = ["recommend", "connect"])]
+        #[arg(long, value_name = "NAME", conflicts_with = "connect")]
         new: Option<String>,
         /// The skeleton's stack, with --new: any language or framework, or several separated by
         /// commas (`go, typescript`). A single rust, node or python has a built-in skeleton; an
         /// agent generates one for any other or several, and nothing is committed unless its
-        /// checks pass. For a stack to choose, see --recommend.
+        /// checks pass. To choose one with Mestari, see `paja project start`.
         #[arg(long, requires = "new")]
         stack: Option<String>,
-        /// Recommend stacks for a project that doesn't exist yet instead of setting one up: an
-        /// agent reads this description (and any --prefer) and answers with one to three options,
-        /// best first, each with why, trade-offs and whether its skeleton is `built-in` (rust,
-        /// node, python) or `generated`. Changes nothing.
-        #[arg(
-            long,
-            value_name = "WHAT YOU ARE BUILDING",
-            conflicts_with_all = ["ci", "force", "no_agent"]
-        )]
+        /// Removed: Mestari's planning interview chooses a new project's stacks. Kept only to
+        /// say so.
+        #[arg(long, hide = true, value_name = "WHAT YOU ARE BUILDING")]
         recommend: Option<String>,
-        /// With --recommend: a language or framework you prefer; repeat it for several. It wins
-        /// unless it is a poor fit for what you are building.
-        #[arg(long, requires = "recommend")]
-        prefer: Vec<String>,
         /// With --new: create the project in this directory instead of `<name>` here.
         #[arg(long, requires = "new")]
         dir: Option<PathBuf>,
@@ -195,7 +185,7 @@ enum Command {
         #[arg(
             long,
             value_name = "OWNER/NAME",
-            conflicts_with_all = ["recommend", "ci", "force", "no_agent"]
+            conflicts_with_all = ["ci", "force", "no_agent"]
         )]
         connect: Option<String>,
     },
@@ -618,13 +608,12 @@ fn run(cli: &Cli) -> Result<()> {
             }
         }
         Command::Init {
-            recommend: Some(building),
-            prefer,
-            ..
-        } => {
-            let found = paja::init::recommend(&home, building, prefer)?;
-            emit(cli, serde_json::to_value(&found)?, || found.text());
-        }
+            recommend: Some(_), ..
+        } => anyhow::bail!(
+            "`paja init --recommend` was removed; plan a new project with Mestari instead: `paja \
+             project start <name> --about \"<what you are building>\"` (or `paja init --new \
+             <name>` on a terminal)"
+        ),
         Command::Init {
             connect: Some(target),
             repo,
@@ -645,9 +634,8 @@ fn run(cli: &Cli) -> Result<()> {
                 if cli.json || !std::io::IsTerminal::is_terminal(&stdin) {
                     anyhow::bail!(
                         "`paja init --new {name}` needs --stack (a language or framework, such as \
-                         rust, node, python or go) here; run `paja init --recommend \"<what you \
-                         are building>\"` to get options and pass the one you pick as --stack, \
-                         or plan it with `paja project start {name} --about \"<what it is>\"`"
+                         rust, node, python or go) here, or plan it with Mestari: `paja project \
+                         start {name} --about \"<what it is>\"`"
                     );
                 }
                 let made = paja::init::plan_on_terminal(
