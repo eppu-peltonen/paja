@@ -262,6 +262,21 @@ function openModal(dialog, focus) {
   (focus ?? firstFocusable(dialog))?.focus();
 }
 
+// Call `then` on a click on `dialog`'s overlay: pressed and released outside its box, so letting
+// go of a text selection past the edge doesn't count.
+function onOverlayClick(dialog, then) {
+  let down = null;
+  dialog.addEventListener("pointerdown", (event) => {
+    down = { x: event.clientX, y: event.clientY };
+  });
+  dialog.addEventListener("click", (event) => {
+    const pressed = down;
+    down = null;
+    if (event.target !== dialog) return;
+    if (V.overlayClick(dialog.getBoundingClientRect(), pressed, { x: event.clientX, y: event.clientY })) then(event);
+  });
+}
+
 const FOCUSABLE = "a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])";
 
 function focusables(dialog) {
@@ -1664,12 +1679,9 @@ for (const dialog of document.querySelectorAll("dialog")) {
 // Escape or its Cancel.
 for (const id of ["filing", "card", "ask"]) {
   const dialog = byId(id);
-  dialog.addEventListener("click", (event) => {
-    if (event.target !== dialog) return;
+  onOverlayClick(dialog, () => {
     if (id === "filing" && drafting) return;
-    const box = dialog.getBoundingClientRect();
-    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-    if (!inside) dialog.close();
+    dialog.close();
   });
 }
 

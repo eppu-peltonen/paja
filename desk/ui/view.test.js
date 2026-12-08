@@ -1206,3 +1206,13 @@ test("the page's scripts load without a syntax or redeclaration error", () => {
     }
   }
 });
+
+test("a modal closes on its overlay only when pressed and released outside it", () => {
+  const box = { left: 100, right: 500, top: 50, bottom: 400 };
+  assert.equal(v.overlayClick(box, { x: 20, y: 20 }, { x: 30, y: 600 }), true);
+  // A text selection started inside and let go outside keeps it open.
+  assert.equal(v.overlayClick(box, { x: 200, y: 200 }, { x: 20, y: 20 }), false);
+  assert.equal(v.overlayClick(box, { x: 20, y: 20 }, { x: 200, y: 200 }), false);
+  assert.equal(v.overlayClick(box, null, { x: 20, y: 20 }), false);
+  assert.equal(v.overlayClick(box, { x: 100, y: 50 }, { x: 500, y: 400 }), false);
+});
