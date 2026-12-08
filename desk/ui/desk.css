@@ -638,13 +638,15 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .data-table tr.idle td { color: var(--cds-text-helper); }
 .data-table a.tag:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: 1px; }
 .data-table tr[tabindex]:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: -2px; }
-.flag { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
 .add-worker { margin-top: var(--cds-spacing-03); }
-.shrink-note { margin: 0 0 var(--cds-spacing-02); }
-.marks { letter-spacing: var(--cds-spacing-01); }
-.mark-pass { color: var(--cds-support-success); }
-.mark-block { color: var(--cds-text-error); }
-.mark-pending { color: var(--cds-text-helper); }
+/* The pool's shrinking note: helper text under the region title, not a state. */
+.shrink-note {
+  margin: 0 0 var(--cds-spacing-02);
+  color: var(--cds-text-helper);
+  font-size: var(--cds-helper-text-01-font-size);
+  line-height: var(--cds-helper-text-01-line-height);
+  letter-spacing: var(--cds-helper-text-01-letter-spacing);
+}
 /* An item's tag: its glyph and number on the item's own colour from the palette in tokens.css. */
 .tag {
   display: inline-block;
@@ -739,7 +741,6 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .run p { margin: var(--cds-spacing-02) 0; }
 .run .round { margin-top: var(--cds-spacing-03); }
 .run .round ul { margin: var(--cds-spacing-01) 0 0; padding-left: var(--cds-spacing-05); list-style: disc; }
-.warning-inline { color: var(--cds-text-error); }
 /* The run record as published: plain text, read-only. */
 pre.record { max-height: 360px; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); font-size: var(--cds-code-01-font-size); }
 pre.record.error { color: var(--cds-text-error); }

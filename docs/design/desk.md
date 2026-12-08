@@ -22,7 +22,10 @@ each component from the tokens as this file describes it.
 
 `.paja/structure` holds the mechanical part as a ratchet at zero: in `desk/ui/*.css` other than `tokens.css`, no raw
 colour (hex, `rgb(`, `hsl(`), no raw font size and no pixel length in a padding, margin or gap; in `desk/ui/*.html`
-and `desk/ui/*.js`, no `style` attribute and no write to an element's `.style`.
+and `desk/ui/*.js`, no `style` attribute and no write to an element's `.style`. It also holds, at the count `main`
+has, every text colour from the support or error tokens (`color: var(--cds-support-…)` or `var(--cds-text-error)`)
+outside `tokens.css`: a state shows through the status indicator or a notification (see Status), never as coloured
+text.
 
 ## Tokens by role
 
@@ -322,19 +325,24 @@ One status vocabulary, used everywhere a state is shown: a card, a worker (in th
 panel), a run that left a worker, an event, the activity feed and the pool's state in the header. Each state has a
 fixed colour from the support tokens, an icon and a word, and is never told by colour alone. The mapping is one
 function, `view.js`'s `status`, which every view calls; it also reads the core's names for a state (`active`,
-`queued`, `escalated`, `held`, `error`, a board column, a stage's state). No other code maps a state to a colour or a
-word.
+`queued`, `escalated`, `held`, `error`, a board column, a stage's state, a reviewer's verdict: `pass`, `block`,
+`pending`). No other code maps a state to a colour or a word. The factory's workers table shows each reviewer's verdict
+in its Review column as one status indicator (`passed`, `refused` or `waiting`); a worker that is merging reads
+`merging · first` in its Round column's own neutral text, and the pool's shrinking note is helper text, since neither
+is a state of its own. A run the Run tab finds interrupted starts its line with `stopped`.
 
 | State | Word | Icon | Colour | For |
 | --- | --- | --- | --- | --- |
 | running | running | `◐` | `support-info` | An item a run works on; a busy worker; a pool that runs; a stage in progress. |
-| waiting | waiting | `○` | `status-gray` | An item queued, or blocked by another item or its plan; an idle worker. |
+| waiting | waiting | `○` | `status-gray` | An item queued, or blocked by another item or its plan; an idle worker; a reviewer that hasn't answered (the core's `pending`). |
 | needs you | needs you | `!` | `support-warning` | An item Paja stopped on until the person answers. |
 | landed | landed | `✓` | `support-success` | An item on the default branch; a stage done. |
 | failed | failed | `✕` | `support-error` | A run or worker that failed; a stage that failed; a repository whose last Check failed. |
 | stopped | stopped | `■` | `status-gray` | A pool or repository that runs nothing; a worker no pool keeps; an escalated item whose issue closed. |
 | paused | paused | `‖` | `support-warning` | A pool a usage window holds back. |
 | stopping | stopping | `◧` | `support-warning` | A run Desk asked to stop (after this step, or now) that hasn't ended yet: the launcher's `runs.stopping`, kept across a reload. |
+| passed | passed | `✓` | `support-success` | A reviewer that passed the change (the core's `pass`). |
+| refused | refused | `✕` | `support-error` | A reviewer that blocked the change (the core's `block`). |
 
 A state the vocabulary doesn't know shows its own word, with `?` in `status-gray`.
 

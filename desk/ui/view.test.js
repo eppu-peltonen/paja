@@ -33,9 +33,15 @@ test("an item's colour follows its number and differs between neighbours", () =>
   assert.notEqual(v.colourTag(484), v.colourTag(485));
 });
 
-test("rounds, marks and first lines", () => {
+test("a reviewer's verdict is a state of the one status vocabulary", () => {
+  assert.deepEqual(v.status("pass"), { key: "passed", word: "passed", icon: "✓", tone: "success" });
+  assert.deepEqual(v.status("block"), { key: "refused", word: "refused", icon: "✕", tone: "error" });
+  assert.deepEqual(v.status("pending"), { key: "waiting", word: "waiting", icon: "○", tone: "gray" });
+  assert.equal(v.verdictMark, undefined);
+});
+
+test("rounds and first lines", () => {
   assert.deepEqual([1, 2, 3].map(v.roundLabel), ["first", "rework 1", "rework 2"]);
-  assert.deepEqual(["pending", "pass", "block"].map(v.verdictMark), ["…", "✓", "✗"]);
   assert.equal(v.firstLine("\n  Which one?\nmore"), "Which one?");
   assert.equal(v.firstLine(null), "");
 });
