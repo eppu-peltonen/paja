@@ -489,9 +489,10 @@ byId("project").addEventListener("cancel", (event) => {
   event.preventDefault();
   leaveProject();
 });
-onOverlayClick(byId("project"), () => {
+const projectDialog = byId("project");
+onOverlayClick(projectDialog, () => {
   if (making()) leaveProject();
-  else byId("project").close();
+  else projectDialog.close();
 });
 // Closed once a project was made: it is done with, so the next New project starts empty (one
 // not connected yet is connected from Repositories' Add).

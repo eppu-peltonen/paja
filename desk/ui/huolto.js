@@ -219,4 +219,5 @@ byId("huolto-close-note").addEventListener("blur", (event) => {
   if (event.target.value) setFieldError(event.target, V.closeNoteError(event.target.value));
 });
 // A click on the overlay closes it, as Cancel does.
-onOverlayClick(byId("huolto-close"), () => byId("huolto-close").close());
+const closeDialog = byId("huolto-close");
+onOverlayClick(closeDialog, () => closeDialog.close());

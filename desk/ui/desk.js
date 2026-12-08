@@ -273,7 +273,7 @@ function onOverlayClick(dialog, then) {
     const pressed = down;
     down = null;
     if (event.target !== dialog) return;
-    if (V.overlayClick(dialog.getBoundingClientRect(), pressed, { x: event.clientX, y: event.clientY })) then(event);
+    if (V.overlayClick(dialog.getBoundingClientRect(), pressed, { x: event.clientX, y: event.clientY })) then();
   });
 }
 
