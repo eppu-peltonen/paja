@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::prompt::{self, RoundAnswer};
 use super::tree::{
-    next, recommendations, By, Decision, Kind, Next, Proposal, Question, Spec, Started, Tree,
-    EV_ANSWERED, EV_ASKED, EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
+    next, recommendations, settle_rest_round, By, Decision, Kind, Next, Proposal, Question, Spec,
+    Started, Tree, EV_ANSWERED, EV_ASKED, EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
 };
 use crate::events::Event;
 
@@ -184,6 +184,34 @@ fn after_round_eight_the_rest_take_mestaris_recommendations() {
         json!({"interview": 1, "round": 8, "settled": settled, "rest": true}),
     );
     assert_eq!(next(&log.tree()), Next::WritePlan);
+}
+
+#[test]
+fn settling_questions_held_for_a_prerequisite_never_settled_counts_towards_the_cap() {
+    let mut log = Log::new();
+    let mut proposals = 0;
+    loop {
+        match next(&log.tree()) {
+            Next::Propose(_) => {
+                proposals += 1;
+                assert!(proposals <= MAX_ROUNDS, "a proposal past the cap");
+                log.asked(vec![question(&format!("q{proposals}0"), &["q9"])]);
+            }
+            Next::SettleRest => {
+                let tree = log.tree();
+                let (round, settled) = (settle_rest_round(&tree), recommendations(&tree));
+                // Recorded without `rest`, so only the round count can end the interview.
+                log.push(
+                    EV_ANSWERED,
+                    json!({"interview": 1, "round": round, "settled": settled, "rest": false}),
+                );
+            }
+            Next::WritePlan => break,
+            other => panic!("unexpected step: {other:?}"),
+        }
+    }
+    assert_eq!(proposals, MAX_ROUNDS);
+    assert_eq!(log.tree().rounds, MAX_ROUNDS);
 }
 
 #[test]

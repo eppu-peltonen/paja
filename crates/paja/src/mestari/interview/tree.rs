@@ -375,6 +375,17 @@ pub fn next(tree: &Tree) -> Next {
     }
 }
 
+/// The round Mestari's settling of the open questions is recorded as: the rounds so far when the
+/// rest was left to Mestari or the cap is reached, else the next round, so settling questions
+/// held back for a prerequisite counts towards [`MAX_ROUNDS`].
+pub fn settle_rest_round(tree: &Tree) -> u32 {
+    if tree.rest || tree.rounds >= MAX_ROUNDS {
+        tree.rounds
+    } else {
+        tree.rounds + 1
+    }
+}
+
 /// The open questions of `tree` settled with Mestari's recommendations.
 pub fn recommendations(tree: &Tree) -> Vec<Decision> {
     let why = if tree.rest {

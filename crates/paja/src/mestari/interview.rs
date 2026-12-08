@@ -282,7 +282,7 @@ fn go_on(home: &Home, mut tree: Tree) -> Result<Interview> {
             Next::SettleRest => {
                 let answered = Answered {
                     interview: tree.id,
-                    round: tree.rounds,
+                    round: tree::settle_rest_round(&tree),
                     settled: recommendations(&tree),
                     rest: true,
                 };
