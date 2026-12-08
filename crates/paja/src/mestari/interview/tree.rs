@@ -103,8 +103,25 @@ pub struct Plan {
     pub stories: Vec<String>,
     pub out_of_scope: Vec<String>,
     pub decisions: Vec<Decision>,
+    /// The languages and frameworks the code is written in, which its skeleton is made for.
     pub stacks: Vec<String>,
+    /// A short name for every technology the plan uses, for the person; none in a plan written
+    /// before it was asked for.
+    #[serde(default)]
+    pub technologies: Vec<String>,
     pub issues: Vec<PlannedIssue>,
+}
+
+impl Plan {
+    /// The technologies the plan uses as the person reads them: its stacks in a plan written
+    /// before it named them all.
+    pub fn technologies(&self) -> &[String] {
+        if self.technologies.is_empty() {
+            &self.stacks
+        } else {
+            &self.technologies
+        }
+    }
 }
 
 /// The person's spec file, as it was read when the interview started.

@@ -537,7 +537,10 @@ impl Interview {
         }
         if let Some(plan) = &self.plan {
             lines.push(format!("plan: {}", plan.summary));
-            lines.push(format!("  built with: {}", plan.stacks.join(", ")));
+            lines.push(format!(
+                "  technologies: {}",
+                plan.technologies().join(", ")
+            ));
             for (i, issue) in plan.issues.iter().enumerate() {
                 lines.push(format!("  {}. {}", i + 1, issue.title));
             }

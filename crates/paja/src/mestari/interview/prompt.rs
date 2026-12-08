@@ -100,7 +100,10 @@ fn plan_task(tree: &Tree) -> String {
          what is `out_of_scope`, and the `stacks` its code is written in: the languages and \
          frameworks only, at most {MAX_STACKS}, each one plain name such as `go`, `SvelteKit` or \
          `Ruby on Rails`, with no commas or brackets. Databases, libraries, hosting, adapters \
-         and versions go in `technical`. Give every technical choice (languages, framework, \
+         and versions go in `technical`. In `technologies` give a short name, with its version \
+         where it matters, for every technology the plan uses, languages, frameworks, database, \
+         libraries, test tools and hosting alike, such as `Go`, `SQLite` or `htmx 2`: the \
+         person reads it as the plan's overview. Give every technical choice (languages, framework, \
          database, test tools) in `technical`, each with its `answer` and a one-line `why`. A \
          preference the person gave for a part, in `<prefer>`, in an answer or in the spec, wins unless it fits \
          the product badly: then leave it out and say why in that choice's `why`. Where they \
@@ -206,6 +209,7 @@ pub fn plan_schema() -> Value {
                 "required": ["title", "answer", "why"]
             }},
             "stacks": {"type": "array", "minItems": 1, "maxItems": MAX_STACKS, "items": text},
+            "technologies": texts,
             "issues": {"type": "array", "minItems": PLAN_ISSUES.start(), "maxItems": PLAN_ISSUES.end(), "items": {
                 "type": "object",
                 "properties": {
@@ -215,7 +219,7 @@ pub fn plan_schema() -> Value {
                 "required": ["title", "body", "depends_on"]
             }}
         },
-        "required": ["summary", "users", "stories", "out_of_scope", "technical", "stacks", "issues"]
+        "required": ["summary", "users", "stories", "out_of_scope", "technical", "stacks", "technologies", "issues"]
     })
 }
 
@@ -289,6 +293,8 @@ pub struct PlanAnswer {
     out_of_scope: Vec<String>,
     technical: Vec<Technical>,
     stacks: Vec<String>,
+    #[serde(default)]
+    technologies: Vec<String>,
     issues: Vec<PlannedIssue>,
 }
 
@@ -356,6 +362,7 @@ pub fn plan(tree: &Tree, answer: PlanAnswer) -> Result<Plan> {
         out_of_scope: trimmed(answer.out_of_scope),
         decisions,
         stacks: trimmed(answer.stacks),
+        technologies: trimmed(answer.technologies),
         issues: answer.issues,
     })
 }

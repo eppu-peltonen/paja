@@ -636,7 +636,7 @@ test("the plan is reviewed with who made each decision and why, then its first i
   };
   const sections = v.planSections(plan);
   // A section with nothing in it is left out.
-  assert.deepEqual(sections.map((s) => s.title), ["What it is", "First version", "Decisions", "Built with", "First issues"]);
+  assert.deepEqual(sections.map((s) => s.title), ["What it is", "First version", "Decisions", "Technologies", "First issues"]);
   assert.deepEqual(sections[0].items, [{ text: "A reading list.", note: "For Readers" }]);
   assert.deepEqual(sections[2].items.map((i) => i.note), ["Your spec: Your spec says so.", "You", "Mestari: Preferred and fits."]);
   assert.equal(sections[2].items[2].text, "Language: Rust");
@@ -649,7 +649,7 @@ test("a made project lists its folder and stacks, then its repository and the is
   const local = v.projectResult(report);
   assert.deepEqual(local.slice(0, 2), [
     ["Folder", "/src/app"],
-    ["Built with", "rust (built-in skeleton)"],
+    ["Skeleton", "rust (built-in)"],
   ]);
   assert.equal(local[2][0], "Repository");
   assert.match(local[2][1], /create an empty one on GitHub/);

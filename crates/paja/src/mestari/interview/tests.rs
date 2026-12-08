@@ -420,9 +420,21 @@ fn the_plans_markdown_says_who_made_each_decision_and_why() {
             decision("Language", "Rust", By::Mestari, "Fits."),
         ],
         stacks: vec!["rust".to_string()],
+        technologies: vec!["Rust".to_string(), "SQLite".to_string()],
         issues: vec![],
     };
     let text = plan_markdown("books", &plan);
+    assert!(
+        text.contains("## Technologies\n\n- Rust\n- SQLite\n"),
+        "{text}"
+    );
+    // A plan written before it named its technologies shows its stacks.
+    let older = Plan {
+        technologies: vec![],
+        ..plan.clone()
+    };
+    let shown = plan_markdown("books", &older);
+    assert!(shown.contains("## Technologies\n\n- rust\n"), "{shown}");
     assert!(
         text.starts_with("# books: the plan\n\nA reading list.\n\n## Who uses it\n\nReaders\n\n"),
         "{text}"

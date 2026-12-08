@@ -770,8 +770,10 @@ three more):
    person's words, their spec as fenced inert data (at most 60,000 characters) and the tree, and answering by JSON
    schema (`interview/prompt.rs`); usage limits hold as for every agent. The plan is the problem, who uses it, v1
    stories, what is left out, every decision with who made it, the stacks (the languages and frameworks only, at most
-   four; the plan shows them as Mestari wrote them, and `init` makes each a usable `--stack` name before it is checked,
-   a character a name can't hold, such as a comma or a bracket, becoming a space) and three to eight first issues. The
+   four, which the skeleton is made for; `init` makes each a usable `--stack` name before it is checked, a character a
+   name can't hold, such as a comma or a bracket, becoming a space), the technologies (a short name for every one the
+   plan uses, which Desk's Review plan and `docs/plan.md` show; a plan written before them shows its stacks) and three
+   to eight first issues. The
    person makes it or sends it back with a note (`interview/make.rs`); `init/make.rs` then makes the project as `--new`
    does for the plan's stacks, with `docs/plan.md`, the spec unchanged as `docs/spec.md` and a "What this is" paragraph
    opening `CLAUDE.md`. The first issues stay in the log until `paja init --connect`, which files them redacted, with
