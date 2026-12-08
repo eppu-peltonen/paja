@@ -286,9 +286,10 @@ pub fn programs_schema() -> Value {
                 "maxItems": MAX_PROGRAMS,
                 "items": {"type": "string"},
                 "description": "Bare program names: no path, no arguments"
-            }
+            },
+            "setup": super::toolchain::schema_property()
         },
-        "required": ["programs"]
+        "required": ["programs", "setup"]
     })
 }
 
@@ -301,7 +302,8 @@ pub fn programs_prompt(stacks: &[String]) -> String {
          Name the bare program names (no path, no arguments) that each stack's build, package \
          manager, formatter, linter and test runner are run with, for example `cargo` for Rust \
          or `go` and `gofmt` for Go. Name only what is needed, never a shell or a network \
-         tool.\n"
+         tool.\n\n{}",
+        super::toolchain::prompt()
     )
 }
 

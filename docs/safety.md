@@ -70,7 +70,9 @@ checks run on your machine as described above, and a run nobody confirms starts 
    `sbx exec -it <sandbox> claude`, then `/login`. (The first run creates the sandbox; a run whose agent finds it isn't
    signed in parks the item with this command in the question.)
 3. If the project's checks need tools, put a POSIX shell script in `.paja/setup` on the default branch. Paja runs it in
-   the sandbox once, and again when it changes.
+   the sandbox once, and again when it changes. It runs as the sandbox's ordinary user: install under `~/.local` and
+   link the programs into `~/.local/bin`, which is on `PATH` for every command there. A project `paja init --new` or
+   Make project generated has one already, written for its stack.
 
 `PAJA_SBX` overrides the choice. `PAJA_SBX=off` (or an empty value) always runs on your machine, without asking `sbx`
 anything. `PAJA_SBX=<program>` names the `sbx` program to use, as a path or a name on `PATH`; then a sandbox that can't

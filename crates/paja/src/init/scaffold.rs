@@ -234,7 +234,7 @@ fn generated(
     home: &Home,
     dir: &Path,
     chosen: &[String],
-    programs: &[String],
+    toolchain: &Toolchain,
     prompt: &str,
     default_branch: &str,
 ) -> Result<(Vec<Stack>, Detected)> {
@@ -242,7 +242,8 @@ fn generated(
     crate::mestari::progress(&format!(
         "init: asking the init agent to write a {stack} skeleton"
     ));
-    crate::mestari::skeleton_agent(home, dir, programs, prompt)?;
+    let setup = toolchain.setup.as_deref();
+    crate::mestari::skeleton_agent(home, dir, &toolchain.programs, setup, prompt)?;
     if git(dir, &["status", "--porcelain"])?.is_empty() {
         bail!(
             "the init agent wrote no files for the {stack} skeleton; to avoid it, use a stack with \
@@ -304,11 +305,19 @@ pub fn check_target(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Ask the init agent which programs a generated skeleton for `stacks` needs; none for a built-in
-/// one.
-fn skeleton_programs(home: &Home, stacks: &[String], builtin: bool) -> Result<Vec<String>> {
+/// What a generated skeleton is written and checked with: the programs its agent may run, and the
+/// script that installs them in a sandbox, when the init agent gave one.
+#[derive(Default)]
+struct Toolchain {
+    programs: Vec<String>,
+    setup: Option<String>,
+}
+
+/// Ask the init agent which programs a generated skeleton for `stacks` needs and how to install
+/// them; none for a built-in one.
+fn skeleton_toolchain(home: &Home, stacks: &[String], builtin: bool) -> Result<Toolchain> {
     if builtin {
-        return Ok(Vec::new());
+        return Ok(Toolchain::default());
     }
     crate::mestari::progress(&format!(
         "init: asking the init agent which programs a {} skeleton needs",
@@ -319,7 +328,10 @@ fn skeleton_programs(home: &Home, stacks: &[String], builtin: bool) -> Result<Ve
         &generate::programs_prompt(stacks),
         &generate::programs_schema(),
     )?;
-    generate::parse_programs(answer, stacks)
+    Ok(Toolchain {
+        setup: super::toolchain::parse(&answer),
+        programs: generate::parse_programs(answer, stacks)?,
+    })
 }
 
 /// The stacks and checks of a built-in skeleton just written in `dir`.
@@ -344,6 +356,7 @@ fn write_paja_files(
     d: &Detected,
     labels: &Labels,
     planned: Option<&Planned>,
+    setup: Option<&str>,
 ) -> Result<Vec<String>> {
     let claude = match planned {
         Some(p) => planned_claude_file(dir, d, labels, p.summary, p.plan_file),
@@ -360,6 +373,9 @@ fn write_paja_files(
         (CLAUDE_FILE.into(), claude),
         (WORKFLOW_FILE.into(), workflow_file(stacks, d)),
     ];
+    if let Some(script) = setup {
+        files.push((crate::sandbox::SETUP_FILE.into(), script.into()));
+    }
     let added = planned.map_or(&[][..], |p| &p.files[..]);
     files.extend(added.iter().map(|(p, t)| (p.to_string(), t.to_string())));
     for (path, text) in &files {
@@ -368,15 +384,19 @@ fn write_paja_files(
     Ok(files.into_iter().map(|(path, _)| path).collect())
 }
 
-/// Run a generated skeleton's checks in `dir`; an error names the one that failed.
-fn check_generated(home: &Home, dir: &Path, stack: &str, d: &Detected) -> Result<()> {
+/// Run a generated skeleton's checks in `dir`, set up by `setup`; an error names the one that
+/// failed.
+fn check_generated(
+    home: &Home,
+    dir: &Path,
+    stack: &str,
+    d: &Detected,
+    setup: Option<&str>,
+) -> Result<()> {
     let commands: Vec<String> = d.checks.iter().map(|c| c.command.clone()).collect();
     crate::mestari::progress("init: running the checks on the generated skeleton");
-    if let Some(failure) = crate::mestari::skeleton_checks(home, dir, &commands)? {
-        bail!(
-            "the generated {stack} skeleton fails its own check: {failure}\n\nNothing was \
-             committed; fix it in the folder, then commit by hand"
-        );
+    if let Some(failure) = crate::mestari::skeleton_checks(home, dir, &commands, setup)? {
+        bail!("the generated {stack} skeleton fails its own check: {failure}\n\nNothing was committed");
     }
     Ok(())
 }
@@ -401,12 +421,22 @@ fn commit(dir: &Path) -> Result<()> {
 }
 
 /// The context of an error once the project's folder holds a git repository: what to do with it.
-fn left_behind(dir: &Path) -> impl Fn(anyhow::Error) -> anyhow::Error + '_ {
+/// A `planned` project's folder, which Paja made empty, is removed again, so the plan can be made
+/// once more as it is.
+fn left_behind(dir: &Path, planned: bool) -> impl Fn(anyhow::Error) -> anyhow::Error + '_ {
     move |err| {
+        let shown = dir.display();
+        if planned && std::fs::remove_dir_all(dir).is_ok() {
+            return err.context(format!(
+                "the project was not made, and Paja removed {shown} again; make it once more \
+                 (Make project in Paja Desk, or `paja project make`), or send the plan back with a \
+                 note first if the plan needs a change"
+            ));
+        }
         err.context(format!(
-            "the project was not finished in {dir}; finish it by hand there, or remove {dir} \
-             before running `paja init --new` again with the same name",
-            dir = dir.display()
+            "the project was not finished in {shown}; finish it by hand there (fix what failed, \
+             then commit), or remove {shown} before running `paja init --new` again with the same \
+             name"
         ))
     }
 }
@@ -459,11 +489,11 @@ pub(super) fn make(
     check_target(dir)?;
 
     // Before anything is written: no programs to allow means no skeleton, and nothing to clean up.
-    let programs = skeleton_programs(home, &chosen, builtin)?;
+    let toolchain = skeleton_toolchain(home, &chosen, builtin)?;
 
     crate::mestari::progress(&format!("init: making {} a git repository", dir.display()));
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let after = left_behind(dir);
+    let after = left_behind(dir, planned.is_some());
     git(dir, &["init", "-q", "-b", DEFAULT_BRANCH]).map_err(&after)?;
     if builtin {
         crate::mestari::progress(&format!("init: writing the {stack} skeleton"));
@@ -475,12 +505,13 @@ pub(super) fn make(
         builtin_detected(dir, &stack)
     } else {
         let brief = planned.map(|p| p.brief);
-        let prompt = generate::skeleton_prompt(name, &chosen, &programs, brief);
-        generated(home, dir, &chosen, &programs, &prompt, DEFAULT_BRANCH).map_err(&after)?
+        let prompt = generate::skeleton_prompt(name, &chosen, &toolchain.programs, brief);
+        generated(home, dir, &chosen, &toolchain, &prompt, DEFAULT_BRANCH).map_err(&after)?
     };
     let labels = Labels::parse(LABELS)?;
 
-    let written = write_paja_files(dir, &stacks, &d, &labels, planned).map_err(&after)?;
+    let setup = toolchain.setup.as_deref();
+    let written = write_paja_files(dir, &stacks, &d, &labels, planned, setup).map_err(&after)?;
     git(dir, &["add", "-A"]).map_err(&after)?;
     let mut names: Vec<String> = if builtin {
         let templates = templates.iter().map(|(p, _)| p.to_string());
@@ -493,7 +524,7 @@ pub(super) fn make(
 
     // The commit takes what is staged now, so what the checks write is never committed.
     if !builtin {
-        check_generated(home, dir, &stack, &d).map_err(&after)?;
+        check_generated(home, dir, &stack, &d, setup).map_err(&after)?;
     }
 
     crate::mestari::progress(&format!(

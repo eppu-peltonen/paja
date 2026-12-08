@@ -36,6 +36,7 @@ mod shape;
 mod start;
 mod table;
 mod terminal;
+mod toolchain;
 use claude::{new_claude_file, planned_claude_file, CLAUDE_FILE};
 pub use connect::{run_connect, ConnectReport};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};

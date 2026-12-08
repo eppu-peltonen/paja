@@ -82,7 +82,7 @@ fn answer_of(agent: &dyn Agent, request: &Request) -> Result<Value> {
 
 /// A sandbox, when one is available or `PAJA_SBX` names one, that can reach the fresh repository
 /// `dir`, which is not under the home's `envs` folder; else the host.
-fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
+fn clone_sandbox(home: &Home, dir: &Path, setup: Option<&str>) -> Result<Arc<dyn Sandbox>> {
     let choice = choose_backend()?;
     // The host has nothing to mount.
     if let Some(host) = choice.host() {
@@ -96,14 +96,21 @@ fn clone_sandbox(home: &Home, dir: &Path) -> Result<Arc<dyn Sandbox>> {
         .map(|c| c.builder)
         .unwrap_or_else(|_| vec!["cargo".to_string()]);
     let mounts = [envs, dir.to_path_buf()];
-    crate::sandbox::start(&choice, &mounts, None, &programs, &dir.join(".git"))
+    crate::sandbox::start(&choice, &mounts, setup, &programs, &dir.join(".git"))
 }
 
 /// Run the skeleton agent in `dir`, a fresh repository with no commit, and wait for it to finish: it
 /// writes the files and leaves them uncommitted. Nothing in it is on a default branch yet,
 /// so the agent's harness and `.paja/commands` come from an empty commit made for it (no branch
-/// points at it), and `programs`, the stack's tools, are what it may run besides local git.
-pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str) -> Result<()> {
+/// points at it), and `programs`, the stack's tools, are what it may run besides local git. In a
+/// sandbox, `setup` installs them (the skeleton's `.paja/setup`; Rust without one).
+pub fn skeleton_agent(
+    home: &Home,
+    dir: &Path,
+    programs: &[String],
+    setup: Option<&str>,
+    prompt: &str,
+) -> Result<()> {
     let tree = git(dir, &["write-tree"])?;
     let base = git(
         dir,
@@ -128,7 +135,7 @@ pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str
         port_count: 0,
         created_ms: 0,
     };
-    let sandbox = crate::sandbox::enter(clone_sandbox(home, dir)?);
+    let sandbox = crate::sandbox::enter(clone_sandbox(home, dir, setup)?);
     let models = Models::default();
     let request = Request::new(
         &env,
@@ -159,11 +166,16 @@ pub fn skeleton_agent(home: &Home, dir: &Path, programs: &[String], prompt: &str
     Ok(())
 }
 
-/// Run `checks` in `dir` the way Vasara runs them, and return the first failure's command and
-/// output, or None when they all pass.
-pub fn skeleton_checks(home: &Home, dir: &Path, checks: &[String]) -> Result<Option<String>> {
+/// Run `checks` in `dir` the way Vasara runs them, in a sandbox set up by `setup` as the skeleton's
+/// agent was, and return the first failure's command and output, or None when they all pass.
+pub fn skeleton_checks(
+    home: &Home,
+    dir: &Path,
+    checks: &[String],
+    setup: Option<&str>,
+) -> Result<Option<String>> {
     let guard = GitGuard::new(dir)?;
-    let sandbox = crate::sandbox::enter(clone_sandbox(home, dir)?);
+    let sandbox = crate::sandbox::enter(clone_sandbox(home, dir, setup)?);
     let result = run_checks(dir, checks);
     drop(sandbox);
     guard.check("Vasara's checks")?;

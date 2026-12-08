@@ -183,12 +183,13 @@ exec "$PAJA_REAL_GIT" "$@""#;
 /// `git` on `PATH` is a shim and not the real git.
 const SHIM_LAST: &str = r#"exec "$PAJA_REAL_GIT" "$@""#;
 
-/// Puts rustup's directory on `PATH`, points `CARGO_TARGET_DIR` at the build directory
+/// Puts `~/.local/bin`, where a `.paja/setup` links the programs it installs, and rustup's
+/// directory on `PATH`, points `CARGO_TARGET_DIR` at the build directory
 /// [`TARGET_VAR`] names, installs the git shim when the worktree needs one, then runs the
 /// command it is given.
 fn wrap() -> String {
     format!(
-        r#"PATH="$HOME/.cargo/bin:$PATH"; export PATH
+        r#"PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH
 if [ -n "${{{TARGET_VAR}:-}}" ]; then
   CARGO_TARGET_DIR="{TARGETS}/${{{TARGET_VAR}}}"; export CARGO_TARGET_DIR
   mkdir -p "$CARGO_TARGET_DIR" && pwd > "$CARGO_TARGET_DIR/{TARGET_DIR_FILE}" || true
