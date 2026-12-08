@@ -1575,10 +1575,11 @@ locks, which a new sandbox holds while it starts.
   `.paja/setup` on the default branch; agents never run in a half-set-up sandbox. Without `.paja/setup`, Paja checks
   for `cc`, `cargo` and `rustfmt` and installs what is missing (Rust through rustup, minimal profile with `rustfmt`
   and `clippy`); this repository's own `.paja/setup` does that, so the default is only a fallback. Every command
-  run in the sandbox has `~/.local/bin` and `~/.cargo/bin` on `PATH` before the system's, so a script installs a toolchain as the
-  sandbox user under `~/.local` and links its programs there. `paja init --new` and `paja project make` ask the init
-  agent for such a script with a generated skeleton's programs (`init/toolchain.rs`), set up the sandbox the skeleton's
-  agent and checks run in with it (`skeleton_agent`, `skeleton_checks`), and commit it as the project's `.paja/setup`.
+  run in the sandbox has `~/.local/bin` and `~/.cargo/bin` on `PATH` before the system's, so a script installs a
+  toolchain as the sandbox user under `~/.local` and links its programs there. `paja init --new` and `paja project
+  make` ask the init agent for such a script with a generated skeleton's programs (`init/toolchain.rs`), set up the
+  sandbox the skeleton's agent and checks run in with it (`skeleton_agent`, `skeleton_checks`), and commit it as the
+  project's `.paja/setup`.
 - **Builds.** Every command Paja runs in the sandbox through `Sbx::command` (agents and checks, in whatever directory
   they run) gets `CARGO_TARGET_DIR` set to a directory of its own on the sandbox's disk,
   `~/.cache/paja-target/<directory name>-<hash of its path>`, never the mounted worktree's `target/`. On a Windows host
