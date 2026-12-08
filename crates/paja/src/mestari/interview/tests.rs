@@ -336,7 +336,7 @@ fn the_prompts_fence_what_the_person_wrote_as_data() {
             && text.contains("`No preference` last"),
         "{text}"
     );
-    let few = "Keep dependencies to a minimum: use the language's standard library first";
+    let few = "Weigh each dependency: add one only where it saves more than it costs to keep";
     assert!(text.contains(few), "{text}");
     assert!(text.contains("- q1: Title q1"), "{text}");
     let plan = prompt::plan_prompt(&tree);

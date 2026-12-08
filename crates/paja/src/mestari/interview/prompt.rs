@@ -20,12 +20,11 @@ const PLAN_ISSUES: std::ops::RangeInclusive<usize> = 3..=8;
 /// The most stacks a plan names.
 const MAX_STACKS: usize = 4;
 
-/// How Mestari chooses technologies, in the round prompt and the plan prompt alike.
-const FEW_DEPENDENCIES: &str = "Keep dependencies to a minimum: use the language's standard \
-     library first, and past it only packages that are widely used and well known for the job. \
-     Never choose a little-known library; for a user interface write plain CSS that follows the \
-     design system rather than adding a CSS framework, and plain code for small behaviour such \
-     as dragging rather than a library.";
+/// How Mestari weighs a dependency, in the round prompt and the plan prompt alike.
+const DEPENDENCIES: &str = "Weigh each dependency: add one only where it saves more than it \
+     costs to keep (updates, size, risk), and use the standard library or a few lines of plain \
+     code where they do the job well. When a package earns its place, choose a widely used, \
+     maintained one, never a little-known one, and say in its `why` what it saves.";
 
 /// The most options a question offers.
 const MAX_OPTIONS: usize = 6;
@@ -51,7 +50,7 @@ pub fn round_prompt(tree: &Tree, round: u32) -> String {
          `title` names the part, its `body` says what the part does in this product and, in a \
          sentence, why the one you `recommend` is a mainstream choice for it, and its `options` \
          are the technologies that fit it, that one among them, and `No preference` last. \
-         {FEW_DEPENDENCIES} Ask about the parts only once what the product does is \
+         {DEPENDENCIES} Ask about the parts only once what the product does is \
          clear enough to tell what it needs (`requires` the questions that decide it), and \
          never about the rest (test tools, libraries, versions): you decide those yourself when \
          you write the plan. A preference the person or the spec already gave settles its part. \
@@ -104,7 +103,7 @@ fn plan_task(tree: &Tree) -> String {
          database, test tools) in `technical`, each with its `answer` and a one-line `why`. A \
          preference the person gave for a part, in an answer or in the spec, wins unless it fits \
          the product badly: then leave it out and say why in that choice's `why`. Where they \
-         have no preference, choose yourself. {FEW_DEPENDENCIES} \
+         have no preference, choose yourself. {DEPENDENCIES} \
          Then split the work into {} to {} `issues`, thin slices each worth building on its \
          own, in the order they are built: the first is the smallest end-to-end piece. Each has \
          a `title`, a `body` (what to build and how to tell it is done) and `depends_on`, the \
