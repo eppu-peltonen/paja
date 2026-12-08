@@ -659,10 +659,15 @@ test("the board has five columns in the order work moves, needs you hot while it
 const DAY = 24 * 60 * 60 * 1000;
 const tileValues = (tiles) => tiles.map((t) => [t.label, t.value, t.note]);
 
-test("the header shows how long the pool has run and the workers up of all, and the tiles count the columns, today's landings and the spend", () => {
-  assert.equal(v.workersUp(BOARD), "2/3");
-  assert.equal(v.workersUp({ workers: [] }), "0/0");
-  assert.equal(v.workersUp(null), "-");
+test("the header shows how long the pool has run and the workers on an item of all, and the tiles count the columns, today's landings and the spend", () => {
+  // Idle workers count as not working, even while the pool keeps them up.
+  assert.equal(v.workersWorking(BOARD), "0/3");
+  assert.equal(
+    v.workersWorking({ workers: [{ worker: 1, up: true, number: 5 }, { worker: 2, up: true }, { worker: 3, up: false }] }),
+    "1/3",
+  );
+  assert.equal(v.workersWorking({ workers: [] }), "0/0");
+  assert.equal(v.workersWorking(null), "-");
   assert.equal(v.upSince({ state: "running", started_ms: 2000 }), 2000);
   assert.equal(v.upSince({ state: "running", started_ms: null }), null);
   assert.equal(v.upSince({ state: "stopped", started_ms: null }), null);
@@ -764,7 +769,7 @@ test("the boards of several repositories merge into one with every card keeping 
   const a = {
     backlog: [], ready: [{ number: 1 }], needs_you: [{ number: 2 }], needs_you_closed: [], running: [],
     done: [{ number: 3, landed_ms: 10 }], done_total: 5,
-    workers: [{ worker: 1, up: true }],
+    workers: [{ worker: 1, up: true, number: 1 }],
     spend: { today: { date: "d", cost_usd: 1, input_tokens: 10, output_tokens: 1, steps: 1 }, yesterday: {} },
     windows: [{ name: "five_hour" }], feed: [{ ts_ms: 5, number: 3 }],
   };
@@ -787,7 +792,7 @@ test("the boards of several repositories merge into one with every card keeping 
   assert.deepEqual(m.feed.map((l) => [l.repo, l.ts_ms]), [["z/b", 9], ["a/a", 5]]);
   assert.equal(m.windows.length, 1);
   // The header, the tiles and the columns read the merged board like any other.
-  assert.equal(v.workersUp(m), "1/2");
+  assert.equal(v.workersWorking(m), "1/2");
   assert.deepEqual(v.figureTiles(m, 5 * DAY).map((t) => t.value), ["1", "1", "1", "0", "$1.50"]);
   assert.equal(v.needsNotice(m, [], "z/b").repo, "a/a");
   assert.deepEqual(v.boardColumns(m).map((c) => c.count), [1, 1, 1, 1, 7]);
