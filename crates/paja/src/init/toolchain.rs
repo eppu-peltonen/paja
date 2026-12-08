@@ -5,6 +5,8 @@
 
 use serde_json::{json, Value};
 
+use crate::sandbox::{SETUP_BIN, SETUP_SYSTEM};
+
 /// The longest setup script, in characters.
 const MAX_SETUP_CHARS: usize = 6_000;
 
@@ -18,16 +20,17 @@ pub fn schema_property() -> Value {
 }
 
 /// What the init agent is asked about `setup`.
-pub fn prompt() -> &'static str {
-    "Also give `setup`: a POSIX sh script that installs those programs in the sandbox the \
-     skeleton is written and checked in. The sandbox is Ubuntu Linux (`uname -m` says `x86_64` \
-     or `aarch64`) with `curl`, `git`, a C compiler and CA certificates, and the script runs as an \
-     ordinary user with no root and no `sudo`. Download each toolchain's official release into \
-     `$HOME/.local` and link its programs into `$HOME/.local/bin`, which is on `PATH`; install \
-     Rust, when it is needed, with rustup into `$HOME/.cargo`. Start with `set -e`, skip a \
-     program that is already on `PATH`, and install only what the stacks need. Leave `setup` \
-     empty when Rust alone is needed: without a script the sandbox gets Rust, with one it gets \
-     only what the script installs.\n"
+pub fn prompt() -> String {
+    format!(
+        "Also give `setup`: a POSIX sh script that installs those programs in the sandbox the \
+         skeleton is written and checked in. The sandbox is {SETUP_SYSTEM}. Download each \
+         toolchain's official release into `$HOME/.local` and link its programs into \
+         `{SETUP_BIN}`, which is on `PATH`; install Rust, when it is needed, with rustup into \
+         `$HOME/.cargo`. Start with `set -e`, skip a program that is already on `PATH`, and \
+         install only what the stacks need. Leave `setup` empty when Rust alone is needed: \
+         without a script the sandbox gets Rust, with one it gets only what the script \
+         installs.\n"
+    )
 }
 
 /// The setup script in the init agent's `answer`: none when it is missing or blank, and none

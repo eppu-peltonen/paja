@@ -234,7 +234,7 @@ fn generated(
     home: &Home,
     dir: &Path,
     chosen: &[String],
-    toolchain: &Toolchain,
+    toolchain: &SkeletonTools,
     prompt: &str,
     default_branch: &str,
 ) -> Result<(Vec<Stack>, Detected)> {
@@ -308,16 +308,16 @@ pub fn check_target(dir: &Path) -> Result<()> {
 /// What a generated skeleton is written and checked with: the programs its agent may run, and the
 /// script that installs them in a sandbox, when the init agent gave one.
 #[derive(Default)]
-struct Toolchain {
+struct SkeletonTools {
     programs: Vec<String>,
     setup: Option<String>,
 }
 
 /// Ask the init agent which programs a generated skeleton for `stacks` needs and how to install
 /// them; none for a built-in one.
-fn skeleton_toolchain(home: &Home, stacks: &[String], builtin: bool) -> Result<Toolchain> {
+fn skeleton_toolchain(home: &Home, stacks: &[String], builtin: bool) -> Result<SkeletonTools> {
     if builtin {
-        return Ok(Toolchain::default());
+        return Ok(SkeletonTools::default());
     }
     crate::mestari::progress(&format!(
         "init: asking the init agent which programs a {} skeleton needs",
@@ -328,8 +328,14 @@ fn skeleton_toolchain(home: &Home, stacks: &[String], builtin: bool) -> Result<T
         &generate::programs_prompt(stacks),
         &generate::programs_schema(),
     )?;
-    Ok(Toolchain {
-        setup: super::toolchain::parse(&answer),
+    let setup = super::toolchain::parse(&answer);
+    if setup.is_none() {
+        crate::mestari::progress(
+            "init: the init agent gave no setup script, so a sandbox has only Rust's tools",
+        );
+    }
+    Ok(SkeletonTools {
+        setup,
         programs: generate::parse_programs(answer, stacks)?,
     })
 }
@@ -396,7 +402,11 @@ fn check_generated(
     let commands: Vec<String> = d.checks.iter().map(|c| c.command.clone()).collect();
     crate::mestari::progress("init: running the checks on the generated skeleton");
     if let Some(failure) = crate::mestari::skeleton_checks(home, dir, &commands, setup)? {
-        bail!("the generated {stack} skeleton fails its own check: {failure}\n\nNothing was committed");
+        bail!(
+            "the generated {stack} skeleton fails its own check: {failure}\n\nNothing was \
+             committed. A program its checks can't find has to be installed where they run: this \
+             computer when Paja runs without a sandbox"
+        );
     }
     Ok(())
 }
@@ -421,17 +431,24 @@ fn commit(dir: &Path) -> Result<()> {
 }
 
 /// The context of an error once the project's folder holds a git repository: what to do with it.
-/// A `planned` project's folder, which Paja made empty, is removed again, so the plan can be made
-/// once more as it is.
+/// A `planned` project's folder, empty or missing before Paja wrote in it, is emptied again (the
+/// folder itself stays, so a sandbox that mounts it still sees it), and the plan can be made once
+/// more as it is.
 fn left_behind(dir: &Path, planned: bool) -> impl Fn(anyhow::Error) -> anyhow::Error + '_ {
     move |err| {
         let shown = dir.display();
-        if planned && std::fs::remove_dir_all(dir).is_ok() {
-            return err.context(format!(
-                "the project was not made, and Paja removed {shown} again; make it once more \
-                 (Make project in Paja Desk, or `paja project make`), or send the plan back with a \
-                 note first if the plan needs a change"
-            ));
+        if planned {
+            let again = "make it once more (Make project in Paja Desk, or `paja project make`)";
+            return match empty_out(dir) {
+                Ok(()) => err.context(format!(
+                    "the project was not made, and Paja emptied {shown} again; {again}, or send \
+                     the plan back with a note first if the plan needs a change"
+                )),
+                Err(e) => err.context(format!(
+                    "the project was not made, and emptying {shown} again failed ({e}); empty or \
+                     remove {shown} by hand, then {again}"
+                )),
+            };
         }
         err.context(format!(
             "the project was not finished in {shown}; finish it by hand there (fix what failed, \
@@ -439,6 +456,19 @@ fn left_behind(dir: &Path, planned: bool) -> impl Fn(anyhow::Error) -> anyhow::E
              name"
         ))
     }
+}
+
+/// Remove everything in `dir`, keeping `dir`.
+fn empty_out(dir: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
 }
 
 /// The next steps of a project made in `dir`: create its repository on GitHub, connect it, then
@@ -492,6 +522,9 @@ pub(super) fn make(
     let toolchain = skeleton_toolchain(home, &chosen, builtin)?;
 
     crate::mestari::progress(&format!("init: making {} a git repository", dir.display()));
+    // Again, right before writing: the toolchain's session took a while, and only a folder that
+    // is still empty or missing is one Paja may empty again if making it fails.
+    check_target(dir)?;
     std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let after = left_behind(dir, planned.is_some());
     git(dir, &["init", "-q", "-b", DEFAULT_BRANCH]).map_err(&after)?;

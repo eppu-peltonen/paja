@@ -96,7 +96,15 @@ fn clone_sandbox(home: &Home, dir: &Path, setup: Option<&str>) -> Result<Arc<dyn
         .map(|c| c.builder)
         .unwrap_or_else(|_| vec!["cargo".to_string()]);
     let mounts = [envs, dir.to_path_buf()];
-    crate::sandbox::start(&choice, &mounts, setup, &programs, &dir.join(".git"))
+    crate::sandbox::start(&choice, &mounts, setup, &programs, &dir.join(".git")).with_context(
+        || match setup {
+            Some(_) => {
+                "setting up the sandbox with the init agent's script that installs the \
+                        stack's programs (the new project's `.paja/setup`, not yet committed)"
+            }
+            None => "setting up the sandbox for the new project",
+        },
+    )
 }
 
 /// Run the skeleton agent in `dir`, a fresh repository with no commit, and wait for it to finish: it

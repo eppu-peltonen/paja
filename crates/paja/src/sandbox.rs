@@ -189,7 +189,7 @@ const SHIM_LAST: &str = r#"exec "$PAJA_REAL_GIT" "$@""#;
 /// command it is given.
 fn wrap() -> String {
     format!(
-        r#"PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH
+        r#"PATH="{SETUP_BIN}:$HOME/.cargo/bin:$PATH"; export PATH
 if [ -n "${{{TARGET_VAR}:-}}" ]; then
   CARGO_TARGET_DIR="{TARGETS}/${{{TARGET_VAR}}}"; export CARGO_TARGET_DIR
   mkdir -p "$CARGO_TARGET_DIR" && pwd > "$CARGO_TARGET_DIR/{TARGET_DIR_FILE}" || true
@@ -541,6 +541,16 @@ pub fn sandbox_name() -> String {
 
 /// The project's setup script, read from the default branch.
 pub const SETUP_FILE: &str = ".paja/setup";
+
+/// Where a `.paja/setup` links the programs it installs: on `PATH` for every command in the
+/// sandbox ([`wrap`]).
+pub const SETUP_BIN: &str = "$HOME/.local/bin";
+
+/// What a `.paja/setup` runs in, for whoever writes one: the sandbox's system, what it already
+/// holds (Paja installs the C toolchain and `curl` first when they are missing) and its user.
+pub const SETUP_SYSTEM: &str = "Ubuntu Linux (`uname -m` says `x86_64` or `aarch64`) with \
+    `curl`, `git`, a C compiler and CA certificates, and the script runs as an ordinary user with \
+    no root and no `sudo`";
 
 /// Where the sandbox keeps the hash of the `.paja/setup` script that last succeeded in it, so
 /// the script runs again only when it changes. It lives in the sandbox's home: it describes the

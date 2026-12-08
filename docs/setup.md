@@ -394,8 +394,9 @@ and a linter per language, each run by `.paja/checks`. `--json` prints `stack` a
 
 When a check fails, or the detection finds no check, nothing is committed: the folder stays with the files, the error
 names the check that failed (with its output) and says so, and you fix it there and commit by hand, or remove the
-folder. A project made from a plan (`paja project make`, Desk's Make project) is different: Paja made its folder empty,
-so it removes it again and the error says so; make it again, or send the plan back with a note first. The three agent
+folder. A project made from a plan (`paja project make`, Desk's Make project) is different: its folder was empty or missing
+before, so Paja empties it again (the folder stays) and the error says so; make it again, or send the plan back with a
+note first. The three agent
 sessions each spend usage on the `init` model of `.paja/models` (the account's default here, as the new project has no
 such file yet). With a sandbox (`sbx` installed, or `PAJA_SBX`) the agent and the checks run in it, with the project's
 folder mounted, set up by the script from step 1. Use one for a generated skeleton when you can: the stack's own

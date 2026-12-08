@@ -22,7 +22,7 @@ release given the wrong number keeps it, and the next one is numbered from it by
   writes the script that installs the stack's programs; Paja sets up the sandbox with it before the skeleton is written
   and checked, and commits it as the project's `.paja/setup`, so later runs have the same tools. Every command in a
   sandbox now has `~/.local/bin` on `PATH`, where such a script links what it installs. When Make project fails, Paja
-  removes the folder it made, so you can press Make project again.
+  empties the folder it wrote in, so you can press Make project again.
 
 - **Breaking: stack recommendations are gone; Mestari's planning interview plans a new project.** `paja init
   --recommend` and the MCP tool `init_recommend` were removed. `paja init --recommend` now fails and names `paja
