@@ -49,7 +49,7 @@ function drawWorking(working) {
     return;
   }
   box.dataset.title = working.title;
-  box.replaceChildren(el("div", { className: "notification notification-info", role: "status" }, [
+  box.replaceChildren(el("div", { className: "notification notification-info" }, [
     el("span", { className: "notification-title" }, working.title),
     el("span", { className: "notification-text" }, [working.text, el("span", { className: "notification-elapsed", "aria-hidden": "true" }, elapsed)]),
   ]));
@@ -128,15 +128,21 @@ function showInterview(interview) {
 async function runStep(busy, call) {
   Object.assign(project, { running: true, busy, since: Date.now() });
   byId("project-lines").replaceChildren();
+  const pressed = document.activeElement;
   showProject();
+  // The pressed button is disabled now; the focus waits on Close instead of the page.
+  if (pressed?.disabled) byId("project-cancel").focus();
   const tick = setInterval(() => drawWorking(V.projectView(project).working), 1000);
-  const stop = await listen("paja://init-progress", (event) =>
-    byId("project-lines").append(el("li", {}, String(event.payload))));
+  let stop = null;
   try {
+    stop = await listen("paja://init-progress", (event) =>
+      byId("project-lines").append(el("li", {}, String(event.payload))));
     return await call().catch((err) => ({ error: String(err) }));
+  } catch (err) {
+    return { error: String(err) };
   } finally {
     clearInterval(tick);
-    stop();
+    stop?.();
     Object.assign(project, { running: false, busy: null });
   }
 }
