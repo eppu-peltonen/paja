@@ -1,0 +1,397 @@
+//! The interview as the event log has it: the four `interview.*` events' payloads, the tree they
+//! replay into, and the pure rule [`next`] that decides the interview's next step from it. No
+//! process, file or clock: the caller reads the log and runs the step.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::events::Event;
+use crate::run::StepUsage;
+
+/// An interview started: a [`Started`].
+pub const EV_STARTED: &str = "interview.started";
+/// Mestari proposed the next round's questions, or its agent failed and only spent: an [`Asked`].
+pub const EV_ASKED: &str = "interview.asked";
+/// Questions were settled, by the person or with Mestari's recommendations: an [`Answered`].
+pub const EV_ANSWERED: &str = "interview.answered";
+/// Mestari wrote the plan, or its agent failed and only spent: a [`Planned`].
+pub const EV_PLANNED: &str = "interview.planned";
+
+/// The most questions one round asks.
+pub const ROUND_QUESTIONS: usize = 6;
+/// The rounds the person answers before the rest take Mestari's recommendations.
+pub const MAX_ROUNDS: u32 = 8;
+
+/// One question Mestari asks: product or intent only. `recommended` is the index of the option
+/// Mestari recommends, counted from 0; `requires` the ids of the questions that must be settled
+/// before it is asked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Question {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub options: Vec<String>,
+    pub recommended: usize,
+    pub kind: Kind,
+    #[serde(default)]
+    pub requires: Vec<String>,
+}
+
+/// What a question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// What the product does: its features, its screens, its data.
+    Product,
+    /// Why and for whom: its users, its scope, what matters most.
+    Intent,
+}
+
+/// A question the person's spec file already answers, with the words it answers it in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SpecAnswer {
+    pub id: String,
+    pub title: String,
+    pub answer: String,
+    pub quote: String,
+}
+
+/// Who settled a decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    Person,
+    Spec,
+    Mestari,
+}
+
+/// A settled decision: the question's id (none for a technical choice in the plan), what was
+/// decided, who decided it and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub title: String,
+    pub answer: String,
+    pub by: By,
+    pub why: String,
+}
+
+/// One issue of the plan; `depends_on` names earlier issues by their place in the plan, from 1.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedIssue {
+    pub title: String,
+    pub body: String,
+    pub depends_on: Vec<usize>,
+}
+
+/// The plan an interview ends with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Plan {
+    pub summary: String,
+    pub users: String,
+    pub stories: Vec<String>,
+    pub out_of_scope: Vec<String>,
+    pub decisions: Vec<Decision>,
+    pub stacks: Vec<String>,
+    pub issues: Vec<PlannedIssue>,
+}
+
+/// The person's spec file, as it was read when the interview started.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spec {
+    pub file: String,
+    pub text: String,
+}
+
+/// `interview.started`: the new project's name and folder, and what the person gave.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Started {
+    pub name: String,
+    pub dir: String,
+    pub about: Option<String>,
+    pub spec: Option<Spec>,
+    pub prefer: Vec<String>,
+}
+
+/// What one round's agent proposed: every question still worth asking, and the questions the
+/// spec answers that weren't listed before.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub questions: Vec<Question>,
+    pub spec_answers: Vec<SpecAnswer>,
+}
+
+/// `interview.asked`: the proposal of interview `interview` (its `interview.started` event's
+/// sequence number), or none when the agent failed and the event records only what it spent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Asked {
+    pub interview: u64,
+    pub proposal: Option<Proposal>,
+    pub step: Option<StepUsage>,
+}
+
+/// `interview.answered`: what round `round` settled. `rest` says the open questions take
+/// Mestari's recommendations from now on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Answered {
+    pub interview: u64,
+    pub round: u32,
+    pub settled: Vec<Decision>,
+    pub rest: bool,
+}
+
+/// `interview.planned`: the plan, or none when the agent failed and the event records only what
+/// it spent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Planned {
+    pub interview: u64,
+    pub plan: Option<Plan>,
+    pub step: Option<StepUsage>,
+}
+
+/// One interview, replayed from its events.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree {
+    /// The sequence number of its `interview.started` event, which its other events name.
+    pub id: u64,
+    pub started: Started,
+    /// The settled decisions in the order they were settled; a later one for the same id
+    /// replaces the earlier.
+    pub settled: Vec<Decision>,
+    pub spec_answers: Vec<SpecAnswer>,
+    /// The questions of the latest proposal.
+    pub proposed: Vec<Question>,
+    /// Whether the latest proposal came after the latest answers.
+    pub proposed_since_answered: bool,
+    /// The rounds answered so far.
+    pub rounds: u32,
+    pub rest: bool,
+    pub plan: Option<Plan>,
+    /// What the interview's agents spent.
+    pub spent: Vec<StepUsage>,
+    /// The sequence number of its latest event, so a step can tell whether another went on.
+    pub last_seq: u64,
+}
+
+/// A round the person answers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Round {
+    pub number: u32,
+    pub questions: Vec<Question>,
+}
+
+/// The interview's next step.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Next {
+    /// The person answers this round.
+    Ask(Round),
+    /// Mestari's agent proposes the questions of round `.0`.
+    Propose(u32),
+    /// The open questions take Mestari's recommendations.
+    SettleRest,
+    /// Everything is settled: Mestari's agent writes the plan.
+    WritePlan,
+    /// The plan is written.
+    Planned,
+}
+
+impl Tree {
+    /// The interview `started`, recorded as event `id`, before anything else happened.
+    pub fn new(id: u64, started: Started) -> Self {
+        Tree {
+            id,
+            started,
+            settled: Vec::new(),
+            spec_answers: Vec::new(),
+            proposed: Vec::new(),
+            proposed_since_answered: false,
+            rounds: 0,
+            rest: false,
+            plan: None,
+            spent: Vec::new(),
+            last_seq: id,
+        }
+    }
+
+    /// The interview `name` in `events`: the latest one started under that name, replayed.
+    pub fn named(events: &[Event], name: &str) -> Option<Self> {
+        let (id, started) = events
+            .iter()
+            .rev()
+            .filter(|e| e.kind == EV_STARTED)
+            .filter_map(|e| {
+                Some((
+                    e.seq,
+                    serde_json::from_value::<Started>(e.data.clone()).ok()?,
+                ))
+            })
+            .find(|(_, s)| s.name == name)?;
+        let mut tree = Tree::new(id, started);
+        for event in events.iter().filter(|e| e.seq > id) {
+            tree.apply(event);
+        }
+        Some(tree)
+    }
+
+    /// The name of an interview started for folder `dir` in `events`, if one was.
+    pub fn name_for_dir(events: &[Event], dir: &str) -> Option<String> {
+        events
+            .iter()
+            .filter(|e| e.kind == EV_STARTED)
+            .filter_map(|e| serde_json::from_value::<Started>(e.data.clone()).ok())
+            .find(|s| s.dir == dir)
+            .map(|s| s.name)
+    }
+
+    /// The tree after `event`; an event of another interview, or one Paja can't read, changes
+    /// nothing.
+    pub fn apply(&mut self, event: &Event) {
+        let ours = event.data["interview"].as_u64() == Some(self.id);
+        if !ours {
+            return;
+        }
+        let data = event.data.clone();
+        match event.kind.as_str() {
+            EV_ASKED => {
+                let Ok(asked) = serde_json::from_value::<Asked>(data) else {
+                    return;
+                };
+                self.spent.extend(asked.step);
+                if let Some(proposal) = asked.proposal {
+                    self.propose(proposal);
+                }
+            }
+            EV_ANSWERED => {
+                let Ok(answered) = serde_json::from_value::<Answered>(data) else {
+                    return;
+                };
+                for decision in answered.settled {
+                    self.settle(decision);
+                }
+                self.rounds = self.rounds.max(answered.round);
+                self.rest |= answered.rest;
+                self.proposed_since_answered = false;
+            }
+            EV_PLANNED => {
+                let Ok(planned) = serde_json::from_value::<Planned>(data) else {
+                    return;
+                };
+                self.spent.extend(planned.step);
+                if planned.plan.is_some() {
+                    self.plan = planned.plan;
+                }
+            }
+            _ => return,
+        }
+        self.last_seq = event.seq;
+    }
+
+    fn propose(&mut self, proposal: Proposal) {
+        for answer in proposal.spec_answers {
+            if !self.spec_answers.iter().any(|a| a.id == answer.id) {
+                self.settle(Decision {
+                    id: Some(answer.id.clone()),
+                    title: answer.title.clone(),
+                    answer: answer.answer.clone(),
+                    by: By::Spec,
+                    why: format!("The spec says: \"{}\"", answer.quote),
+                });
+                self.spec_answers.push(answer);
+            }
+        }
+        self.proposed = proposal.questions;
+        self.proposed_since_answered = true;
+    }
+
+    fn settle(&mut self, decision: Decision) {
+        self.settled
+            .retain(|d| d.id.is_none() || d.id != decision.id);
+        self.settled.push(decision);
+    }
+
+    /// The ids of the settled decisions.
+    pub fn settled_ids(&self) -> BTreeSet<&str> {
+        self.settled
+            .iter()
+            .filter_map(|d| d.id.as_deref())
+            .collect()
+    }
+
+    /// The proposed questions not settled yet.
+    pub fn open(&self) -> Vec<&Question> {
+        let settled = self.settled_ids();
+        self.proposed
+            .iter()
+            .filter(|q| !settled.contains(q.id.as_str()))
+            .collect()
+    }
+
+    /// What the interview's agents spent, when every step said.
+    pub fn cost_usd(&self) -> Option<f64> {
+        self.spent.iter().map(|s| s.cost_usd).sum()
+    }
+}
+
+/// The interview's next step: the plan once written; with the rest left to Mestari or after
+/// [`MAX_ROUNDS`] rounds, the open questions settled by recommendation and then the plan; a new
+/// proposal after each round's answers; else the next round, at most [`ROUND_QUESTIONS`] open
+/// questions whose prerequisites are settled, in the order proposed. Open questions whose
+/// prerequisites can never be settled take Mestari's recommendations, and with nothing open the
+/// plan is written.
+pub fn next(tree: &Tree) -> Next {
+    if tree.plan.is_some() {
+        return Next::Planned;
+    }
+    let open = tree.open();
+    if tree.rest || tree.rounds >= MAX_ROUNDS {
+        return if open.is_empty() {
+            Next::WritePlan
+        } else {
+            Next::SettleRest
+        };
+    }
+    if !tree.proposed_since_answered {
+        return Next::Propose(tree.rounds + 1);
+    }
+    let settled = tree.settled_ids();
+    let questions: Vec<Question> = open
+        .iter()
+        .filter(|q| q.requires.iter().all(|r| settled.contains(r.as_str())))
+        .take(ROUND_QUESTIONS)
+        .map(|q| (*q).clone())
+        .collect();
+    if !questions.is_empty() {
+        return Next::Ask(Round {
+            number: tree.rounds + 1,
+            questions,
+        });
+    }
+    if open.is_empty() {
+        Next::WritePlan
+    } else {
+        Next::SettleRest
+    }
+}
+
+/// The open questions of `tree` settled with Mestari's recommendations.
+pub fn recommendations(tree: &Tree) -> Vec<Decision> {
+    let why = if tree.rest {
+        "Mestari's recommendation, taken for the rest.".to_string()
+    } else if tree.rounds >= MAX_ROUNDS {
+        format!("Mestari's recommendation, taken after round {MAX_ROUNDS}.")
+    } else {
+        "Mestari's recommendation: what it rests on was never asked.".to_string()
+    };
+    tree.open()
+        .into_iter()
+        .map(|q| Decision {
+            id: Some(q.id.clone()),
+            title: q.title.clone(),
+            answer: q.options.get(q.recommended).cloned().unwrap_or_default(),
+            by: By::Mestari,
+            why: why.clone(),
+        })
+        .collect()
+}

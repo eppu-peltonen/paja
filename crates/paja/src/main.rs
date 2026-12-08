@@ -199,6 +199,12 @@ enum Command {
         )]
         connect: Option<String>,
     },
+    /// Plan a new project with Mestari before it is made: rounds of product and intent questions,
+    /// each with a recommended answer, then a plan (its decisions, stacks and first issues).
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
     /// The old name of `paja run --check`, kept so scripts that call it keep working.
     #[command(hide = true)]
     Doctor {
@@ -518,6 +524,23 @@ enum RepoCommand {
 }
 
 #[derive(Subcommand)]
+enum ProjectCommand {
+    /// Start the interview for project NAME (checked as `init --new` checks it) and print its
+    /// first round, with what the spec already answers. Needs --about, --spec or both.
+    Start(paja::init::ProjectOptions),
+    /// Answer the open round with a JSON object from a file (or `-` for stdin): {"q1": {"accept":
+    /// true}, "q2": {"pick": 1}, "q3": {"text": "..."}}, plus "rest": "recommend" and "changed":
+    /// {"s1": "..."}. Prints the next round, or the plan when nothing is left open.
+    Answer {
+        name: String,
+        #[arg(long, value_name = "FILE|-")]
+        answers: String,
+    },
+    /// The interview as it stands, read from the log; no agent runs.
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
 enum EnvCommand {
     /// Create an environment on branch `paja/<name>` (resumed if an earlier one kept it).
     Create {
@@ -680,6 +703,7 @@ fn run(cli: &Cli) -> Result<()> {
             )?;
             emit(cli, serde_json::to_value(&report)?, || report.text());
         }
+        Command::Project { command } => project(cli, &home, command)?,
         Command::Triage { repo } => {
             paja::platform::catch_interrupts()?;
             let report = mestari::triage(&home, repo)?;
@@ -1264,6 +1288,22 @@ fn survey(cli: &Cli, home: &Home, repo: &std::path::Path, axis: &str) -> Result<
     emit(cli, serde_json::to_value(&survey)?, || {
         paja::describe::survey(&survey)
     });
+    Ok(())
+}
+
+/// `paja project`: a new project's planning interview.
+fn project(cli: &Cli, home: &Home, command: &ProjectCommand) -> Result<()> {
+    let interview = match command {
+        ProjectCommand::Start(options) => {
+            paja::init::start_project(home, &std::env::current_dir()?, options.clone())?
+        }
+        ProjectCommand::Answer { name, answers } => {
+            let answers = paja::init::read_answers(answers)?;
+            mestari::interview::answer(home, name, &answers)?
+        }
+        ProjectCommand::Show { name } => mestari::interview::show(home, name)?,
+    };
+    emit(cli, serde_json::to_value(&interview)?, || interview.text());
     Ok(())
 }
 

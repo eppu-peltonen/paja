@@ -26,6 +26,7 @@ mod connect;
 mod detect;
 mod files;
 mod generate;
+mod project;
 mod pull_request;
 mod recommend;
 mod report;
@@ -38,6 +39,7 @@ pub use connect::{run_connect, ConnectReport};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
 use files::{checks_file, commands_file, high_risk_file, protected_file};
 pub use generate::check_stacks;
+pub use project::{read_answers, start_project, ProjectOptions};
 use pull_request::prepare_and_open;
 pub use recommend::{
     choose_stack, recommend, skeleton_of, split_preferences, Recommendation, Recommendations,

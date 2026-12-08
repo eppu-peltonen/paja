@@ -38,8 +38,8 @@ use crate::sandbox::UnattendedHost;
 
 mod models;
 pub use models::{
-    describe_models, model_choices, plain_word, set_model, show_models, ModelChoice, ModelsReport,
-    RoleModel, EFFORTS, MODEL_ROLES, ROLES,
+    describe_models, latest_choice, model_choices, plain_word, set_model, show_models, ModelChoice,
+    ModelsReport, RoleModel, EFFORTS, MODEL_ROLES, ROLES,
 };
 
 /// A setting changed: `{key, value}`, with `value` null for back to the default.

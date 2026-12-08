@@ -173,6 +173,37 @@ pub struct FileArgs {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProjectStartArgs {
+    /// The new project's name, checked as `init` with `new` checks it.
+    pub(super) name: String,
+    /// The project's folder; the name in the server's directory when missing. Empty or missing.
+    pub(super) dir: Option<String>,
+    /// What the project is, in a few words. At least one of `about` and `spec` is needed.
+    pub(super) about: Option<String>,
+    /// A spec file (Markdown, at most 60,000 characters) the interview reads.
+    pub(super) spec: Option<String>,
+    /// Languages or frameworks the person prefers, if any.
+    #[serde(default)]
+    pub(super) prefer: Vec<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProjectAnswerArgs {
+    /// The interview's project name.
+    pub(super) name: String,
+    /// The answers by question id: {"q1": {"accept": true}, "q2": {"pick": 1}, "q3": {"text":
+    /// "..."}}, with optional "rest": "recommend" and "changed": {"s1": "..."}; `{}` goes on
+    /// after a step that stopped.
+    pub(super) answers: serde_json::Value,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct ProjectNameArgs {
+    /// The interview's project name.
+    pub(super) name: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct RecommendArgs {
     /// What the person is building, in their words.
     pub(super) building: String,

@@ -131,7 +131,8 @@ pub(super) fn window_is_session(name: &str, resets_at: u64, recorded_at: u64) ->
 }
 
 /// The steps that may report the window, oldest first, each with when it was recorded: the
-/// agent steps of `run.round` events and the usage checks of `usage.checked` events.
+/// agent steps of `run.round` events, the usage checks of `usage.checked` events and the steps
+/// of a new project's interview.
 pub(super) fn window_steps(
     events: &[crate::events::Event],
 ) -> impl Iterator<Item = (u64, StepUsage)> + '_ {
@@ -140,6 +141,7 @@ pub(super) fn window_steps(
             EV_ROUND => e.data["steps"].as_array().into_iter().flatten().collect(),
             // A failed check's step (a refusal without a reset time) is no reading.
             EV_USAGE_CHECKED if e.data["error"].is_null() => vec![&e.data["step"]],
+            super::interview::EV_ASKED | super::interview::EV_PLANNED => vec![&e.data["step"]],
             _ => Vec::new(),
         };
         steps

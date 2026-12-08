@@ -32,6 +32,7 @@ mod detect;
 mod follow_ups;
 mod huolto;
 mod idle;
+pub mod interview;
 mod item_env;
 mod land;
 pub mod live;
@@ -61,21 +62,6 @@ mod usage;
 mod vcs;
 mod world;
 
-pub use arbiter::{discuss, Discussion};
-pub use boundary::EscalationReason;
-pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
-pub use idle::{idle_work, IdleFailed, IdleWork};
-pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
-pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
-pub use started::{is_mistake, Declined, HostRefused, Mistake};
-pub use survey::{huolto, huolto_due, survey, AxisRun, FiledProposal, Filing, Huolto, Ran};
-pub use survey::{
-    huolto_close, huolto_status, Kind, Proposal, Refused, Survey, EV_HUOLTO_RAN, EV_SURVEYED,
-};
-pub use survey::{AxisRecord, Closed, HuoltoStatus, Listed, Measured, OpenProblem, Problem, Tally};
-pub use sync::{sync, sync_queue, sync_queue_on};
-pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
-
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 #[cfg(test)]
 use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT_MAX};
@@ -85,24 +71,38 @@ use agent::{
     keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
 use arbiter::{ask_person, settle};
+pub use arbiter::{discuss, Discussion};
+pub use boundary::EscalationReason;
 use builder::{account_of, builder_prompt, deviations, question_in};
 pub(crate) use decide::boundary_list;
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
     Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
+pub use detect::{init_agent, recommend_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
 use follow_ups::FindingKind;
 use follow_ups::{record_follow_up, unsettled, Finding, ROUND_LIMIT};
+pub use idle::{idle_work, IdleFailed, IdleWork};
 #[cfg(test)]
 use item_env::existing_environment;
 use item_env::{environment, free_after_error};
+pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 use land::{comment, land_turn, parked_line, tell, Landing};
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
 use session::carried::{carried_session, new_session_id, Carried};
 use session::{printed_result, stopped, Access, Agent, Answer, Ended, Request, Start, UsageLimit};
+pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
+pub use started::{is_mistake, Declined, HostRefused, Mistake};
+pub use survey::{huolto, huolto_due, survey, AxisRun, FiledProposal, Filing, Huolto, Ran};
+pub use survey::{
+    huolto_close, huolto_status, Kind, Proposal, Refused, Survey, EV_HUOLTO_RAN, EV_SURVEYED,
+};
+pub use survey::{AxisRecord, Closed, HuoltoStatus, Listed, Measured, OpenProblem, Problem, Tally};
+pub use sync::{sync, sync_queue, sync_queue_on};
+pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
 use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
