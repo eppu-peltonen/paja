@@ -170,16 +170,6 @@ fn usage_sign_in_hint(hint: &str) -> String {
     format!("{head}, then check again with `paja pool check-usage` (or Desk's Check usage now)")
 }
 
-/// The built-in tools an agent gets: reviewers read and run commands, builders also edit.
-/// `--allowedTools` and the deny-list hook still decide what each call may do.
-fn agent_tools(read_only: bool) -> &'static str {
-    if read_only {
-        "Read,Glob,Grep,Bash"
-    } else {
-        "Read,Edit,Write,Glob,Grep,Bash"
-    }
-}
-
 /// A session stopped at its `--max-turns` limit. Carries Claude Code's result, which still
 /// reports what the session spent and its session id.
 #[derive(Debug)]
@@ -294,7 +284,7 @@ fn not_retried(out: &Value) -> Option<&'static str> {
 fn claude_args(
     settings: Option<String>,
     harness: [String; 2],
-    read_only: bool,
+    defined: &str,
     model_args: &[String],
     tools: &[&str],
     schema: Option<&Value>,
@@ -327,9 +317,10 @@ fn claude_args(
     args.extend(harness);
     // No MCP servers from anyone's configuration: agents get only Claude Code's own tools.
     args.push("--strict-mcp-config".to_string());
-    // Only the built-in tools the role uses are defined at all, so no other tool (subagents,
-    // web tools) reaches the agent or spends prompt tokens on its definition.
-    args.extend(["--tools".to_string(), agent_tools(read_only).to_string()]);
+    // Only the built-in tools the role uses are defined at all (`defined`, none for an agent
+    // that answers from its prompt alone), so no other tool (subagents, web tools) reaches the
+    // agent or spends prompt tokens on its definition.
+    args.extend(["--tools".to_string(), defined.to_string()]);
     // Per-machine details (the worktree's path, its git status) go in the first message
     // instead of the system prompt, so sessions in different environments share a cached
     // prompt prefix.
@@ -337,8 +328,11 @@ fn claude_args(
     // The model and effort come from `.paja/models` on main, so a change can't pick the models
     // that judge it.
     args.extend(model_args.iter().cloned());
-    args.push("--allowedTools".to_string());
-    args.extend(tools.iter().map(|t| t.to_string()));
+    // A session with no tool to allow gets no `--allowedTools`, which takes at least one.
+    if !tools.is_empty() {
+        args.push("--allowedTools".to_string());
+        args.extend(tools.iter().map(|t| t.to_string()));
+    }
     if let Some(schema) = schema {
         args.extend(["--json-schema".to_string(), schema.to_string()]);
     }
@@ -493,11 +487,13 @@ fn keep_stream(stdout: &[u8], scratch: Option<&Path>) {
 /// the harness (`CLAUDE.md`), the hook settings and the schema all travel on it.
 const COMMAND_LINE_BUDGET: usize = 30_000;
 
-/// How a `claude -p` session starts: what it is asked, the tools it may use without asking, the
-/// schema its answer is held to (if any), whether it only reads, and its model's arguments.
+/// How a `claude -p` session starts: what it is asked, the built-in tools defined for it at all
+/// and those it may use without asking, the schema its answer is held to (if any), whether it
+/// only reads, and its model's arguments.
 #[derive(Clone, Copy)]
 struct Session<'a> {
     prompt: &'a str,
+    defined: &'a str,
     tools: &'a [&'a str],
     schema: Option<&'a Value>,
     read_only: bool,
@@ -573,6 +569,7 @@ fn claude_with(
 ) -> Result<Value> {
     let Session {
         prompt,
+        defined,
         tools,
         schema,
         read_only,
@@ -622,7 +619,7 @@ fn claude_with(
         let args = claude_args(
             needs_hook.then(|| settings.clone()),
             harness,
-            read_only,
+            defined,
             model_args,
             tools,
             schema,
@@ -2176,11 +2173,11 @@ mod tests {
     #[test]
     fn agents_always_run_in_auto_mode_and_never_bypass_permissions() {
         for settings in [None, Some("{}".to_string())] {
-            for read_only in [false, true] {
+            for defined in ["Read,Edit,Write,Glob,Grep,Bash", "Read,Glob,Grep,Bash", ""] {
                 let args = claude_args(
                     settings.clone(),
                     ["--append-system-prompt".to_string(), String::new()],
-                    read_only,
+                    defined,
                     &[],
                     &["Read"],
                     None,

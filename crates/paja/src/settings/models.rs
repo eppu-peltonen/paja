@@ -11,7 +11,7 @@ use crate::events::Event;
 use crate::home::Home;
 
 /// The roles `.paja/models` may name, besides `fallback`.
-pub const ROLES: [&str; 12] = [
+pub const ROLES: [&str; 13] = [
     "build",
     "fix",
     "review",
@@ -24,6 +24,7 @@ pub const ROLES: [&str; 12] = [
     "spec",
     "survey",
     "huolto-compare",
+    "interview",
 ];
 /// The effort levels Claude Code takes.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -46,8 +47,9 @@ pub fn plain_word(word: &str) -> bool {
 }
 
 /// The roles whose model can be chosen per repository: every `.paja/models` role but `init`,
-/// which runs before Paja knows the repository by name.
-pub const MODEL_ROLES: [&str; 11] = [
+/// which runs before Paja knows the repository by name. `interview` runs before there is a
+/// repository at all, so the latest choice for it in any repository holds ([`latest_choice`]).
+pub const MODEL_ROLES: [&str; 12] = [
     "build",
     "fix",
     "review",
@@ -59,6 +61,7 @@ pub const MODEL_ROLES: [&str; 11] = [
     "spec",
     "survey",
     "huolto-compare",
+    "interview",
 ];
 /// The longest model name a choice may hold.
 const MAX_MODEL_LEN: usize = 100;
@@ -79,8 +82,22 @@ fn role_about(role: &str) -> &'static str {
         "huolto-compare" => {
             "`paja huolto`: matches a run's problems to the record, checks the rest."
         }
+        "interview" => {
+            "`paja project`: a new project's questions and plan; your latest choice in any repository holds."
+        }
         _ => "",
     }
+}
+
+/// The person's latest choice for `role` in any repository, when it still fits: for a role that
+/// runs before there is a repository (`interview`).
+pub fn latest_choice(events: &[Event], role: &str) -> Option<RoleModel> {
+    let repo = events
+        .iter()
+        .rev()
+        .filter(|e| e.kind == EV_MODEL && e.data["role"].as_str() == Some(role))
+        .find_map(|e| e.data["repo"].as_str())?;
+    model_choices(events, repo).remove(role)
 }
 
 /// The model the person chose for a role in a repository, or None for the repository's
@@ -292,6 +309,31 @@ mod tests {
         assert_eq!(models.chosen_in_settings, ["build", "plan"]);
         // Aligned to the longest role, `huolto-compare`.
         assert!(describe_models(&report).contains("build           fable"));
+    }
+
+    #[test]
+    fn the_latest_fitting_choice_for_a_role_in_any_repository_holds() {
+        let events = [
+            model_event(1, "acme/app", "interview", json!("sonnet"), Value::Null),
+            model_event(2, "acme/lib", "interview", json!("fable"), json!("high")),
+            model_event(3, "acme/app", "build", json!("haiku"), Value::Null),
+        ];
+        let chosen = latest_choice(&events, "interview").unwrap();
+        assert_eq!(
+            (chosen.model.as_str(), chosen.effort.as_deref()),
+            ("fable", Some("high"))
+        );
+        // Set back to the file in that repository: no choice holds.
+        let mut events = events.to_vec();
+        events.push(model_event(
+            4,
+            "acme/lib",
+            "interview",
+            Value::Null,
+            Value::Null,
+        ));
+        assert_eq!(latest_choice(&events, "interview"), None);
+        assert_eq!(latest_choice(&[], "interview"), None);
     }
 
     #[test]

@@ -33,6 +33,8 @@ pub(super) enum Access<'a> {
     /// Answer from the prompt alone: no file to read and no command but printing the folder
     /// (`paja init --recommend`).
     Nothing,
+    /// Answer from the prompt alone, with no tools at all: Mestari's planning interview.
+    Prompt,
     /// Review a change: read, run read-only local git and the reviewer's programs.
     Review(&'a [String]),
     /// Build a change: edit files, commit with local git and run the builder's programs.
@@ -45,7 +47,10 @@ pub(super) enum Access<'a> {
 impl Access<'_> {
     /// Whether the session may change nothing.
     pub(super) fn read_only(&self) -> bool {
-        matches!(self, Access::Read | Access::Nothing | Access::Review(_))
+        matches!(
+            self,
+            Access::Read | Access::Nothing | Access::Prompt | Access::Review(_)
+        )
     }
 }
 

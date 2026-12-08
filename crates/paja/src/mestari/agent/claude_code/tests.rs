@@ -1,7 +1,7 @@
 use anyhow::anyhow;
 use serde_json::{json, Value};
 
-use super::{allowed_tools, answer_of, model_args, ClaudeFailed, TurnLimit};
+use super::{allowed_tools, answer_of, defined_tools, model_args, ClaudeFailed, TurnLimit};
 use crate::ahjo::Env;
 use crate::mestari::agent::fold_stream;
 use crate::mestari::session::{Access, Ended, Request};
@@ -121,4 +121,22 @@ fn each_kind_of_session_gets_the_tools_it_had() {
         model_args(&Models::default(), "build"),
         ["--max-turns", "80"]
     );
+}
+
+#[test]
+fn an_agent_that_answers_from_its_prompt_has_no_tools_at_all() {
+    assert!(allowed_tools(Access::Prompt).is_empty());
+    assert_eq!(defined_tools(Access::Prompt), "");
+    assert_eq!(defined_tools(Access::Nothing), "Read,Glob,Grep,Bash");
+    assert_eq!(defined_tools(Access::Read), "Read,Glob,Grep,Bash");
+    assert_eq!(
+        defined_tools(Access::Build(&[])),
+        "Read,Edit,Write,Glob,Grep,Bash"
+    );
+    // On the command line: `--tools ""`, and no `--allowedTools`, which takes at least one.
+    let harness = ["--append-system-prompt".to_string(), String::new()];
+    let args = crate::mestari::agent::claude_args(None, harness, "", &[], &[], None);
+    let at = args.iter().position(|a| a == "--tools").unwrap();
+    assert_eq!(args[at + 1], "", "{args:?}");
+    assert!(!args.iter().any(|a| a == "--allowedTools"), "{args:?}");
 }

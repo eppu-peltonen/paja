@@ -48,6 +48,7 @@ impl Agent for ClaudeCode<'_> {
         };
         let session = Session {
             prompt: request.prompt,
+            defined: defined_tools(request.access),
             tools: &tools,
             schema: request.schema,
             read_only: request.access.read_only(),
@@ -84,11 +85,23 @@ pub(in crate::mestari) fn program_tools(programs: &[String]) -> Vec<String> {
     programs.iter().map(|p| format!("Bash({p} *)")).collect()
 }
 
+/// The built-in tools a session has at all, for what it may do: reviewers read and run commands,
+/// builders also edit, and an agent that answers from its prompt alone has none.
+/// `--allowedTools` and the deny-list hook still decide what each call may do.
+fn defined_tools(access: Access) -> &'static str {
+    match access {
+        Access::Prompt => "",
+        access if access.read_only() => "Read,Glob,Grep,Bash",
+        _ => "Read,Edit,Write,Glob,Grep,Bash",
+    }
+}
+
 /// What a session may use without asking, for what it may do. The deny-list hook still decides
 /// each call.
 fn allowed_tools(access: Access) -> Vec<String> {
     const EDIT: [&str; 5] = ["Read", "Edit", "Write", "Glob", "Grep"];
     let (lead, programs, rest): (&[&str], &[String], &[&str]) = match access {
+        Access::Prompt => (&[], &[], &[]),
         Access::Read => (&READ_ONLY_TOOLS, &[], &[]),
         // Nothing is pre-approved but a command that prints the folder.
         Access::Nothing => (&["Bash(pwd)"], &[], &[]),

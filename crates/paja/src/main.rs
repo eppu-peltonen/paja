@@ -199,6 +199,12 @@ enum Command {
         )]
         connect: Option<String>,
     },
+    /// Plan a new project with Mestari before it is made: rounds of product and intent questions,
+    /// each with a recommended answer, then a plan (its decisions, stacks and first issues).
+    Project {
+        #[command(subcommand)]
+        command: ProjectCommand,
+    },
     /// The old name of `paja run --check`, kept so scripts that call it keep working.
     #[command(hide = true)]
     Doctor {
@@ -518,6 +524,23 @@ enum RepoCommand {
 }
 
 #[derive(Subcommand)]
+enum ProjectCommand {
+    /// Start the interview for project NAME (checked as `init --new` checks it) and print its
+    /// first round, with what the spec already answers. Needs --about, --spec or both.
+    Start(paja::init::ProjectOptions),
+    /// Answer the open round with a JSON object from a file (or `-` for stdin): {"q1": {"accept":
+    /// true}, "q2": {"pick": 1}, "q3": {"text": "..."}}, plus "rest": "recommend" and "changed":
+    /// {"s1": "..."}. Prints the next round, or the plan when nothing is left open.
+    Answer {
+        name: String,
+        #[arg(long, value_name = "FILE|-")]
+        answers: String,
+    },
+    /// The interview as it stands, read from the log; no agent runs.
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
 enum EnvCommand {
     /// Create an environment on branch `paja/<name>` (resumed if an earlier one kept it).
     Create {
@@ -678,10 +701,9 @@ fn run(cli: &Cli) -> Result<()> {
                     no_agent: *no_agent,
                 },
             )?;
-            emit(cli, serde_json::to_value(&report)?, || {
-                describe_init(&report)
-            });
+            emit(cli, serde_json::to_value(&report)?, || report.text());
         }
+        Command::Project { command } => project(cli, &home, command)?,
         Command::Triage { repo } => {
             paja::platform::catch_interrupts()?;
             let report = mestari::triage(&home, repo)?;
@@ -1269,6 +1291,22 @@ fn survey(cli: &Cli, home: &Home, repo: &std::path::Path, axis: &str) -> Result<
     Ok(())
 }
 
+/// `paja project`: a new project's planning interview.
+fn project(cli: &Cli, home: &Home, command: &ProjectCommand) -> Result<()> {
+    let interview = match command {
+        ProjectCommand::Start(options) => {
+            paja::init::start_project(home, &std::env::current_dir()?, options.clone())?
+        }
+        ProjectCommand::Answer { name, answers } => {
+            let answers = paja::init::read_answers(answers)?;
+            mestari::interview::answer(home, name, &answers)?
+        }
+        ProjectCommand::Show { name } => mestari::interview::show(home, name)?,
+    };
+    emit(cli, serde_json::to_value(&interview)?, || interview.text());
+    Ok(())
+}
+
 /// `paja huolto status` and `paja huolto close`: the record of the problems Huolto's runs found.
 fn huolto_record(cli: &Cli, home: &Home, command: &HuoltoCommand) -> Result<()> {
     match command {
@@ -1323,59 +1361,6 @@ fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
         std::process::exit(1);
     }
     Ok(())
-}
-
-fn describe_init(report: &paja::init::Report) -> String {
-    let found = if report.detected.stacks.is_empty() {
-        "no stack Paja knows".to_string()
-    } else {
-        report
-            .detected
-            .environment
-            .stacks
-            .iter()
-            .map(|s| {
-                if s.dir == "." {
-                    s.name.clone()
-                } else {
-                    format!("{} ({})", s.name, s.dir)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let mut text = format!(
-        "detected: {found}\nchecks: {}\nwrote: {}\nci: {}\n",
-        if report.detected.checks.is_empty() {
-            "none".to_string()
-        } else {
-            report
-                .detected
-                .checks
-                .iter()
-                .map(|c| c.command.as_str())
-                .collect::<Vec<_>>()
-                .join("; ")
-        },
-        report.files.join(", "),
-        report.ci
-    );
-    for item in &report.detected.dropped {
-        text.push_str(&format!("dropped: {}: {}\n", item.item, item.reason));
-    }
-    if report.ci == "none" {
-        text.push_str(
-            "  the repository has no CI; `.paja/ci` says `none` (use --ci to add a workflow)\n",
-        );
-    }
-    if let Some(note) = &report.note {
-        text.push_str(&format!("note: {note}\n"));
-    }
-    text.push_str(&format!(
-        "pull request: {}\nPaja starts working once it is merged into {}.",
-        report.pull_request, report.default_branch
-    ));
-    text
 }
 
 fn describe(env: &Env) -> String {

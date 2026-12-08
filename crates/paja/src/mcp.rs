@@ -7,6 +7,7 @@
 
 mod args;
 mod huolto;
+mod project;
 mod repos;
 
 use std::path::PathBuf;
@@ -71,7 +72,10 @@ impl PajaMcp {
     pub fn new(home: Home) -> Self {
         Self {
             home,
-            tool_router: Self::tool_router() + Self::huolto_router() + Self::repos_router(),
+            tool_router: Self::tool_router()
+                + Self::huolto_router()
+                + Self::repos_router()
+                + Self::project_router(),
         }
     }
 
@@ -427,24 +431,6 @@ impl PajaMcp {
                 },
             )?;
             Ok(serde_json::to_value(report)?)
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Recommend stacks for a project that doesn't exist yet (paja init --recommend): an agent on the init role, with no repository to read, takes what the person is building and the languages or frameworks they prefer (preferences win unless one is a poor fit, and then why says so) and returns {recommendations: [{stack, why, tradeoffs, skeleton}], questions}: one to three options, best first. skeleton is built-in for rust, node and python, and generated otherwise. Changes nothing; pass the chosen stack to init with new."
-    )]
-    async fn init_recommend(
-        &self,
-        Parameters(args): Parameters<RecommendArgs>,
-    ) -> Result<String, String> {
-        let home = self.home.clone();
-        call(move || {
-            Ok(serde_json::to_value(crate::init::recommend(
-                &home,
-                &args.building,
-                &args.prefer,
-            )?)?)
         })
         .await
     }

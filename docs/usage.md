@@ -35,7 +35,9 @@ The `.paja/models` that `paja init` writes, and Paja's own, are the default to c
 change or stands in for the person runs on opus: build (which decides how a change is made) and fix (which carries the
 change on through later rounds), the first review, the second high-risk review, the arbiter, which stands in for the
 person, plan (whose guess of the files an item touches keeps workers apart), spec (which drafts the issue the builder
-and reviewers work from) and survey (which judges the whole codebase). The normal-risk re-review, which checks a fix
+and reviewers work from), survey (which judges the whole codebase) and interview (`paja project`, a new project's
+questions and plan). Interview runs before there is a repository, so no `.paja/models` reaches it: it runs on opus
+unless you choose another model for it in Settings, where your latest choice in any repository holds. The normal-risk re-review, which checks a fix
 against the earlier findings, runs on sonnet, and so does triage, which only sorts follow-ups. Init, which runs once per
 repository and whose findings Paja checks against the default branch's files, runs on haiku in Paja's own file and on
 the account's default model where `paja init` wrote the file. Builds and claims hold at 90% of the session window and

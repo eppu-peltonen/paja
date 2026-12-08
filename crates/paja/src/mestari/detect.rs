@@ -179,9 +179,24 @@ fn recommend_scratch_name() -> String {
 }
 
 /// Run the init agent for `paja init --recommend`: no repository to read, so it starts in an empty
-/// scratch repository (made under the home's `envs` folder, which the sandbox can reach, and
-/// removed afterwards) with no file or command it may use, and answers from the prompt alone.
+/// scratch repository ([`in_scratch`]) with no file or command it may use, and answers from the
+/// prompt alone.
 pub fn recommend_agent(home: &Home, prompt: &str, schema: &Value) -> Result<Value> {
+    in_scratch(home, |env, base| {
+        let sandbox = crate::sandbox::enter(start_sandbox(home, &env.repo, base)?);
+        let models = Models::default();
+        // No file to read and no command but one that prints the folder.
+        let request = Request::new(env, base, &models, "init", prompt, Access::Nothing);
+        let out = answer_of(&ClaudeCode::new(home), &request.schema(schema));
+        drop(sandbox);
+        out
+    })
+}
+
+/// Call `run` with an environment for an agent that has no repository to read: an empty scratch
+/// repository with one empty commit (`base`), made under the home's `envs` folder, which a
+/// sandbox can reach, and removed afterwards.
+pub(super) fn in_scratch<T>(home: &Home, run: impl FnOnce(&Env, &str) -> Result<T>) -> Result<T> {
     let envs = home.envs_dir();
     let dir = envs.join(recommend_scratch_name());
     if dir.exists() {
@@ -220,13 +235,7 @@ pub fn recommend_agent(home: &Home, prompt: &str, schema: &Value) -> Result<Valu
             port_count: 0,
             created_ms: 0,
         };
-        let sandbox = crate::sandbox::enter(start_sandbox(home, &dir, &base)?);
-        let models = Models::default();
-        // No file to read and no command but one that prints the folder.
-        let request = Request::new(&env, &base, &models, "init", prompt, Access::Nothing);
-        let out = answer_of(&ClaudeCode::new(home), &request.schema(schema));
-        drop(sandbox);
-        out
+        run(&env, &base)
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result
