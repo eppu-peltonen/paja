@@ -326,7 +326,7 @@ writes and reads back from open issues so a cited problem isn't proposed again. 
 by title, or one filed earlier in the same run, isn't filed again. `huolto/record/cites.rs` replays what each filed
 proposal cites: one closed without the work label is recorded as `huolto.declined` (`{repo, axis, number, ids}`,
 asked through `Forge::state` and `Forge::thread`), and on `run.landed` of its item its problems wait for the axis's
-next run, which `survey/due.rs` makes due at once. Each run is recorded as `huolto.ran` (`{repo, axis, base,
+next weekly run, which `survey/due.rs` makes due then without ten landings. Each run is recorded as `huolto.ran` (`{repo, axis, base,
 proposals: [{kind, title, problems, number, issue}], refused, model, steps, measure, new, seen, gone}`, with `too_big`
 when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
 events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
@@ -337,7 +337,8 @@ to file any. `--json` with `--axis` prints `{repo, base, findings, measure, new,
 "already_open", url}` or `{state: "failed", error}`. Each axis is due on its own (`mestari/survey/due.rs`): when its
 last `huolto.ran` or `huolto.failed` (`{repo, axis, error}`, recorded when a due run fails; an old `survey.ran` or
 `survey.failed` is `design`'s) is a week old, at least ten `run.landed` events of the repository came after it whose
-item's last `run.changed` named a file the axis covers (or named none the log has), no usage hold is in force and
+item's last `run.changed` named a file the axis covers (or named none the log has) or the item of a proposal citing
+one of its problems landed since, no usage hold is in force and
 `.paja/queue` doesn't say `survey = off`, asked under Huolto's lock. `paja huolto` without `--axis` runs every due axis
 in turn and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. An idle `paja run --every` pass or pool runs the
 first due axis (through `mestari::idle_work`, which runs the daily triage first when it is due); a run already going is
