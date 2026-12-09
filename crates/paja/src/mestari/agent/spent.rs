@@ -138,6 +138,7 @@ impl StepUsage {
             cache_creation_input_tokens: usage["cache_creation_input_tokens"].as_u64(),
             cost_usd: result["total_cost_usd"].as_f64(),
             num_turns: result["num_turns"].as_u64(),
+            max_turns: Some(chosen.max_turns(role).into()),
             duration_ms: result["duration_ms"].as_u64(),
             session_id: result["session_id"].as_str().map(str::to_string),
             resumed: false,

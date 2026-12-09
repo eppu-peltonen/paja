@@ -11,6 +11,7 @@ use anyhow::Result;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use super::turns::limit;
 use super::Models;
 use crate::ahjo::Env;
 use crate::run::StepUsage;
@@ -151,6 +152,24 @@ impl<'a> Request<'a> {
         Request {
             harness: Harness::Omitted,
             ..self
+        }
+    }
+
+    /// The most turns the session may take: its role's cap in `.paja/models`.
+    pub(super) fn max_turns(&self) -> u32 {
+        self.models.max_turns(self.role)
+    }
+
+    /// What the agent is told: the prompt, and how many turns the session has ([`limit`], from
+    /// the same cap as `--max-turns`). An agent with no tools answers in one turn and isn't told.
+    pub(super) fn told(&self) -> String {
+        match self.access {
+            Access::Prompt => self.prompt.to_string(),
+            _ => format!(
+                "{}\n\n{}\n",
+                self.prompt.trim_end(),
+                limit(self.max_turns())
+            ),
         }
     }
 }
@@ -305,6 +324,7 @@ pub(super) fn printed_result(err: &anyhow::Error) -> Option<Value> {
 }
 
 pub(super) mod carried;
+pub(super) mod models;
 #[cfg(test)]
 pub(super) mod scripted;
 #[cfg(test)]

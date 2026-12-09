@@ -8,6 +8,7 @@ use super::{
     Reviewed, RoundEnd, RunState, Then, CI_WAITS, MERGE_ROUNDS,
 };
 use crate::mestari::follow_ups::{Finding, FindingKind};
+use crate::mestari::turns::HandOver;
 use crate::mestari::{Review, ReviewVerdict, RoundVerdict, RunReport, MAX_ROUNDS};
 
 fn state() -> RunState {
@@ -145,16 +146,17 @@ fn at_most_five_rounds_a_turn_limit_counts_without_a_verdict() {
     let limit = Build::TurnLimit {
         note: "the builder hit the turn limit of 50".into(),
         merge: Some("The merge of main isn't finished".into()),
+        handed: HandOver::new(vec!["c1".into()], "Left: wire the CLI"),
     };
     let (then, state) = decide(state(), MAX_ROUNDS, Happened::Build(limit));
     let back = back(then);
     assert_eq!(back.verdict, RoundVerdict::TurnLimit);
     assert!(back.last);
-    assert!(
-        state.feedback.contains("Finish smaller"),
-        "{}",
-        state.feedback
-    );
+    // The next session carries on from what the cut-off one committed and said is left.
+    for part in ["- c1", "- wire the CLI", "Carry on from there"] {
+        assert!(state.feedback.contains(part), "{part}: {}", state.feedback);
+    }
+    assert!(!state.feedback.contains("Finish smaller"));
     assert!(
         state.feedback.contains("isn't finished"),
         "{}",
@@ -167,11 +169,19 @@ fn at_most_five_rounds_a_second_builder_turn_limit_escalates() {
     let limit = || Build::TurnLimit {
         note: "the builder hit the turn limit of 50".into(),
         merge: None,
+        handed: HandOver::new(Vec::new(), "Left: wire the CLI\nLeft: docs"),
     };
     let (_, state) = decide(state(), 1, Happened::Build(limit()));
     let (then, _) = decide(state, 2, Happened::Build(limit()));
     let esc = escalation(then);
     assert!(esc.question.contains("max-turns"), "{}", esc.question);
+    // The person sees what is left, to judge whether the issue or the cap is the trouble.
+    assert!(
+        esc.question
+            .contains("It said this is left:\n\n- wire the CLI\n- docs"),
+        "{}",
+        esc.question
+    );
     assert!(matches!(
         esc.end,
         RoundEnd::Ended {
@@ -196,6 +206,7 @@ fn at_most_five_rounds_builder_and_reviewer_limits_are_counted_separately() {
     let builder = Build::TurnLimit {
         note: "the builder hit the turn limit of 50".into(),
         merge: None,
+        handed: HandOver::default(),
     };
     let (_, state) = decide(state(), 1, Happened::Build(builder));
     let reviewer = Reviewed::TurnLimit("reviewer 1 hit the turn limit".into());

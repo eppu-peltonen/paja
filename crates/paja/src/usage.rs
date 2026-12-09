@@ -20,6 +20,10 @@ use crate::home::Home;
 use crate::jono;
 use crate::run::{RoundVerdict, StepUsage, EV_ARBITRATED, EV_ESCALATED, EV_LANDED, EV_ROUND};
 
+mod limits;
+pub use limits::TurnLimitUse;
+use limits::{turn_limits_line, CapTally};
+
 const DAY_MS: u64 = 86_400_000;
 
 /// What a set of steps spent. Unknown steps are counted, never added.
@@ -54,6 +58,18 @@ impl Spend {
         self.cache_creation_input_tokens += c;
         self.turns += step.num_turns.unwrap_or(0);
         self.wall_ms += step.duration_ms.unwrap_or(0);
+    }
+
+    /// Add what `other` spent, its unknown steps included.
+    fn absorb(&mut self, other: &Spend) {
+        self.steps += other.steps;
+        self.unknown_steps += other.unknown_steps;
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_input_tokens += other.cache_read_input_tokens;
+        self.cache_creation_input_tokens += other.cache_creation_input_tokens;
+        self.turns += other.turns;
+        self.wall_ms += other.wall_ms;
     }
 
     /// Every token kind added up.
@@ -122,6 +138,8 @@ pub struct UsageReport {
     pub days: Vec<DayUsage>,
     pub total: Spend,
     pub landed: LandedStats,
+    /// Per role, how many steps of the period ended near their turn limit and how many hit it.
+    pub turn_limits: Vec<TurnLimitUse>,
 }
 
 /// Days since 1970-01-01 of a civil date (proleptic Gregorian).
@@ -205,7 +223,7 @@ pub fn summarise(
     }
     let legacy = jono::legacy_repo(events, repo);
     let mut items: BTreeMap<u64, Acc> = BTreeMap::new();
-    let mut days: BTreeMap<String, Spend> = BTreeMap::new();
+    let (mut days, mut caps) = (BTreeMap::<String, Spend>::new(), CapTally::default());
     for event in events {
         if !matches!(
             event.kind.as_str(),
@@ -241,6 +259,7 @@ pub fn summarise(
                         continue;
                     };
                     acc.spend.add(&step);
+                    caps.add(&step);
                     days.entry(date_of(event.ts_ms)).or_default().add(&step);
                     let slot = acc
                         .roles
@@ -279,14 +298,7 @@ pub fn summarise(
             continue;
         }
         let outcome = acc.outcome.unwrap_or("active");
-        total.steps += acc.spend.steps;
-        total.unknown_steps += acc.spend.unknown_steps;
-        total.input_tokens += acc.spend.input_tokens;
-        total.output_tokens += acc.spend.output_tokens;
-        total.cache_read_input_tokens += acc.spend.cache_read_input_tokens;
-        total.cache_creation_input_tokens += acc.spend.cache_creation_input_tokens;
-        total.turns += acc.spend.turns;
-        total.wall_ms += acc.spend.wall_ms;
+        total.absorb(&acc.spend);
         if outcome == "landed" {
             landed += 1;
             rounds.push(acc.rounds);
@@ -331,6 +343,7 @@ pub fn summarise(
             wall_ms: percentiles(wall),
             left_out_unknown: left_out,
         },
+        turn_limits: caps.into_list(),
     }
 }
 
@@ -406,6 +419,9 @@ pub fn describe(report: &UsageReport) -> String {
         lines.push(format!("{}: {}", day.date, figure(&day.spend)));
     }
     lines.push(format!("total: {}", figure(&report.total)));
+    if let Some(line) = turn_limits_line(&report.turn_limits) {
+        lines.push(line);
+    }
     let landed = &report.landed;
     if let (Some(rounds), Some(tokens)) = (&landed.rounds, &landed.tokens) {
         let (wall_median, wall_p90) = landed
@@ -456,6 +472,46 @@ mod tests {
         let p = percentiles(vec![5, 1, 3, 2, 4, 6, 7, 8, 9, 10]).unwrap();
         assert_eq!((p.median, p.p90), (5, 9));
         assert_eq!(percentiles(vec![]), None);
+    }
+
+    #[test]
+    fn steps_near_and_at_their_turn_limit_are_counted_per_role() {
+        let step = |role: &str, turns: u64, cap: Option<u64>| serde_json::json!({"step": "build", "role": role, "num_turns": turns, "max_turns": cap});
+        let steps = [
+            step("build", 72, Some(80)),
+            step("build", 73, Some(80)),
+            step("build", 80, Some(80)),
+            step("fix", 81, Some(80)),
+            step("review", 10, Some(30)),
+            // Recorded before the limit was kept: not counted.
+            step("review-2", 30, None),
+        ];
+        let data = serde_json::json!({"repo": "acme/app", "number": 7, "round": 1,
+            "verdict": "turn_limit", "steps": steps});
+        let events = [Event {
+            v: 1,
+            seq: 1,
+            ts_ms: 1_000,
+            kind: EV_ROUND.to_string(),
+            data,
+        }];
+        let report = summarise(&events, "acme/app", &BTreeMap::new(), None, None);
+        let uses: Vec<(&str, u64, u64)> = report
+            .turn_limits
+            .iter()
+            .map(|u| (u.role.as_str(), u.near, u.hit))
+            .collect();
+        // 72 of 80 is a tenth below the limit, not within it; 73 is.
+        assert_eq!(uses, [("build", 1, 1), ("fix", 0, 1), ("review", 0, 0)]);
+        let json = to_json(&report).unwrap();
+        assert_eq!(json["turn_limits"][0]["near"], 1, "{json}");
+        let text = describe(&report);
+        assert!(
+            text.contains("turn limits: build 1 near, 1 hit; fix 0 near, 1 hit"),
+            "{text}"
+        );
+        // No line when no step came near.
+        assert_eq!(turn_limits_line(&report.turn_limits[2..]), None);
     }
 
     #[test]

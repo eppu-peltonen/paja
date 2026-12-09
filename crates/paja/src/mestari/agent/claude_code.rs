@@ -46,13 +46,15 @@ impl Agent for ClaudeCode<'_> {
             Access::Skeleton(programs) => Some(programs),
             _ => None,
         };
+        let told = request.told();
         let session = Session {
-            prompt: request.prompt,
+            prompt: &told,
             defined: defined_tools(request.access),
             tools: &tools,
             schema: request.schema,
             read_only: request.access.read_only(),
             model_args: &args,
+            max_turns: request.max_turns(),
         };
         let (env, base) = (request.env, request.base);
         let ran = claude_with(self.home, env, base, &session, programs, request.harness);

@@ -99,6 +99,10 @@ pub struct StepUsage {
     /// Claude Code's estimate of the step's cost in US dollars.
     pub cost_usd: Option<f64>,
     pub num_turns: Option<u64>,
+    /// The turn limit the step ran under (`--max-turns`); unknown in steps recorded before it
+    /// was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<u64>,
     pub duration_ms: Option<u64>,
     pub session_id: Option<String>,
     /// The step resumed an earlier session of the same run (a builder's fix round).

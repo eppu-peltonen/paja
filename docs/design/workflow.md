@@ -62,6 +62,23 @@ command the hook refuses that the task needs) says so: every agent, in an item's
 one of a run reaches the person through Posti. Three or more hook refusals in one step are reported by Mestari itself.
 The same problem reported by two runs in a week makes `paja run --check` warn, so it is fixed once.
 
+## The turn limit, as an agent sees it
+
+Every session runs under a turn cap (`max-turns` in `.paja/models`), a backstop against a session going in circles.
+Each agent's prompt says how many turns it has, from the same value passed as `--max-turns`, that the cap is a backstop
+and not a target, and that the work should be done properly within it; an agent with no tools (the planning interview)
+answers in one turn and isn't told. Under the host's deny-list hook a progress hook runs after each tool call and adds
+a line to the agent's context at half, three quarters and nine tenths of the cap ("60 of 80 turns used."), counting the
+turns from the session's transcript; in a sandbox, where no host hook runs, there are no progress lines.
+
+The builder is also told how to end near the limit: it doesn't cut the work down to fit, but commits what works (the
+checks need not pass) and ends its messages with a line `Left: <what remains>` for each piece. A build stopped at its
+limit hands over: the next session's feedback names the commits made since the round began and the `Left:` lines of
+what the stopped session said last, when there are any, and asks it to carry on from there. A second builder limit in
+a run escalates as before, with the `Left:` lines in the question, so the person can see whether the issue is too big
+or the cap too small. A reviewer that reaches its limit gets no hand-over: its review runs again whole.
+`paja usage` counts, per role, the steps that ended within a tenth of their cap and those that reached it.
+
 ## Survey of the codebase (Huolto)
 
 Every agent in the loop sees one change; none sees the codebase, so code that drifts one reasonable diff at a time

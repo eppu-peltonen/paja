@@ -6,6 +6,7 @@
 use super::problems::{problems_in, report_problems, Reports};
 use super::programs_prose;
 use super::session::Answer;
+use super::turns::near_the_limit;
 use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::{self, WorkItem};
 use crate::run::StepUsage;
@@ -42,9 +43,10 @@ pub(super) fn builder_prompt(
          not how to build it), don't put the question in code, tests or commits: commit nothing, \
          and end your final message with a line that starts with `{ASK}` followed by the \
          question, the options and your recommendation. Paja then asks the person on the \
-         issue. {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
+         issue. {near} {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
         report = report_problems(Reports::Line),
         design = design_step(structure),
+        near = near_the_limit(),
         number = item.number,
         programs = programs_prose(programs),
         title = item.title,
@@ -305,6 +307,15 @@ mod tests {
             )),
             "{prompt}"
         );
+    }
+
+    #[test]
+    fn the_builder_is_told_how_to_end_near_its_turn_limit() {
+        let prompt = prompt(true);
+        let near = prompt
+            .find(&near_the_limit())
+            .expect("told how to end near the limit");
+        assert!(near < prompt.find("Issue #9").unwrap(), "{prompt}");
     }
 
     #[test]

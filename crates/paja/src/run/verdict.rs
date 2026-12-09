@@ -138,7 +138,7 @@ pub enum RoundVerdict {
     NoChange,
     /// `index_flags`: the commit hides files from git with index flags; the builder clears them.
     IndexFlags,
-    /// `turn_limit`: a step hit its turn limit. The builder is asked to finish smaller once; a
+    /// `turn_limit`: a step hit its turn limit. The builder hands its work to the next session once; a
     /// second time, or a reviewer, escalates.
     TurnLimit,
     /// `usage_limit`: a step stopped at Claude Code's usage window, or Mestari held the build
