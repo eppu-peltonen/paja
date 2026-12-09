@@ -493,7 +493,6 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 #feed-box .region-body { max-height: none; }
 #side .label { color: var(--cds-text-secondary); width: 9ch; flex: none; }
 .window { margin: var(--cds-spacing-02) 0; }
-.window.near .num { color: var(--cds-support-warning); font-weight: var(--cds-font-weight-semibold); }
 /* A usage window's meter: a <progress> bar, its track and its fill. */
 .meter {
   display: block;
@@ -718,7 +717,6 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px var(--cds-borde
 .region-body .line .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .region-body .explain { color: var(--cds-text-helper); margin: var(--cds-spacing-01) 0 var(--cds-spacing-03); }
 .region-body .preview { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: var(--cds-spacing-01); }
-.region-body .action { color: var(--cds-support-warning); margin-top: var(--cds-spacing-01); }
 .region-body .sub { color: var(--cds-text-helper); font-size: var(--cds-helper-text-01-font-size); overflow-wrap: anywhere; }
 .region-body summary { cursor: pointer; color: var(--cds-text-helper); padding: var(--cds-spacing-03) 0; }
 .region-body .question { white-space: pre-wrap; margin: var(--cds-spacing-03) 0; }
@@ -745,8 +743,6 @@ a.tag:hover { text-decoration: none; box-shadow: inset 0 0 0 1px var(--cds-borde
 .run .round ul { margin: var(--cds-spacing-01) 0 0; padding-left: var(--cds-spacing-05); list-style: disc; }
 /* The run record as published: plain text, read-only. */
 pre.record { max-height: 22.5rem; overflow: auto; background: var(--cds-background); padding: var(--cds-spacing-03); font-size: var(--cds-code-01-font-size); }
-pre.record.error { color: var(--cds-text-error); }
-
 /* Modal (docs/design/desk.md, Modal): Carbon's modal on layer-01 over the overlay. The header
    (title, close button) and the button row stay in view; the body between them scrolls. */
 dialog.modal {

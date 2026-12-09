@@ -1522,7 +1522,8 @@ function recordPanel(number, repo) {
   const show = (shown) => {
     if (ui.card !== number || (ui.cardRepo ?? ui.repo) !== repo) return;
     const { text, kind } = V.recordText(shown);
-    box.className = `record ${kind}`;
+    // A failed read is the Error text component, not the record's own box.
+    box.className = kind === "error" ? "error" : `record ${kind}`;
     if (box.textContent !== text && !selectedIn(box)) box.textContent = text;
   };
   invoke("work_record", { repo, number })
@@ -1590,7 +1591,7 @@ function runParts(run) {
   for (const round of run.rounds) {
     const steps = round.steps.map((s) => el("li", {}, `${stepName({ ...s, role: s.role ?? s.step })}: ${spent(s)}`));
     parts.push(el("div", { className: "round" }, [
-      el("div", {}, [el("strong", {}, `Round ${round.round}: ${round.verdict}`), round.detail ? ` - ${round.detail}` : ""]),
+      el("div", {}, [el("strong", {}, `Round ${round.round}`), " ", statusEl(V.roundState(round.verdict)), round.detail ? ` - ${round.detail}` : ""]),
       el("ul", {}, steps),
     ]));
   }

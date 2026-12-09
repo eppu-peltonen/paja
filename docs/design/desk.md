@@ -352,7 +352,12 @@ function, `view.js`'s `status`, which every view calls; it also reads the core's
 `pending`). No other code maps a state to a colour or a word. The factory's workers table shows each reviewer's verdict
 in its Review column as one status indicator (`passed`, `refused` or `waiting`); a worker that is merging reads
 `merging · first` in its Round column's own neutral text, and the pool's shrinking note is helper text, since neither
-is a state of its own. A run the Run tab finds interrupted starts its line with `stopped`.
+is a state of its own. A run the Run tab finds interrupted starts its line with `stopped`. The Run tab shows each
+round's verdict as a status indicator after `Round N`: `land` reads `passed` and `changes` `refused`; `escalate` and
+`question` `needs you`; a round that went back to the builder for a failed check, CI, a conflict, no change, index
+flags or the turn limit, and `error`, `failed`; `usage_limit` `paused`; `stopped` `stopped`. A round's reviewers'
+verdicts (`land,changes`) read as one: `passed` when every one is `land`, else `needs you` for an `escalate`, else
+`refused`; `view.js`'s `roundState` reads them.
 
 | State | Word | Icon | Colour | For |
 | --- | --- | --- | --- | --- |
