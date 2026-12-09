@@ -24,7 +24,7 @@ pub enum FindingKind {
 }
 
 /// One review finding, and the step of the fix plan it hands the builder: where, what is wrong,
-/// the exact change and how to see it is done. A plain string, as reviewers wrote them before
+/// how to see it is settled and a suggested change. A plain string, as reviewers wrote them before
 /// findings were marked, reads as a `risk`, so it is still fixed rather than lost; a finding
 /// written before findings were plan steps reads with no place, fix or check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -35,10 +35,11 @@ pub struct Finding {
     /// The repository-relative path, with a line or the function name when there is one.
     #[serde(rename = "where", skip_serializing_if = "String::is_empty")]
     pub place: String,
-    /// The exact change the builder makes.
+    /// The reviewer's suggested change, which the builder makes unless it sees a better one
+    /// that meets the same check.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub fix: String,
-    /// How the builder and the re-review see it is done.
+    /// How the builder and the re-review see it is settled: what binds the builder.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub check: String,
 }

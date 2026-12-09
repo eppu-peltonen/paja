@@ -69,22 +69,27 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   `ReviewVerdict::Land`; the change lands when a round has nothing left to fix, CI is green and, for a high-risk
   change, both reviewers agree. A re-review reads the fix and checks the earlier findings are settled (high risk: the
   whole change). Mestari files no follow-up issue.
-- **Reviews hand the fixer a plan.** The reviewer, which read the whole change, decides how each finding is fixed, so
-  the fix step carries it out rather than choosing. Each finding is one step of a fix plan: `finding` (a title
-  line and the problem), `where` (the path, with a line or function), `fix` (the exact change; where the reviewer sees
-  more than one, it picks one and says why) and `check` (a test to add or run, or behaviour to observe). The schema
-  requires `where`, `fix` and `check`, except `fix` on an `outside` finding, and a `changes` verdict names at least
-  one `blocker`. Mestari renders the steps as one numbered plan (`1. [blocker] path:line: problem. Fix: … Check: …`);
-  with two reviewers each step is marked with its reviewer, and two steps at the same place are both shown, the
-  builder following the one whose fix meets both checks. The builder follows the plan step by step and makes no other
-  change; a step that is wrong or can't be done as written gets the nearest change that meets its check and a
-  `Deviated: <step> — <reason>` line at the end of the builder's final message. The re-review gets the same plan
-  (`Prior.blockers`) and those `Deviated:` lines, and checks each step was done as written, or that its deviation is
-  sound, and that each check holds. With no `Deviated:` line to pass on (the builder wrote none, or the run stopped
-  and resumed, since the lines are kept only for the run that wrote them), the re-review is only told that none were
-  passed on. A high-risk change is reviewed whole by both reviewers every round, so its reviews don't receive the
-  plan or the `Deviated:` lines. A `changes` verdict with no `blocker` item, as reviews before plans were, is one
-  step made from its `comments` (or its summary). Findings keep `where`, `fix` and `check` in the log, left out when
+- **Reviews hand the fixer a plan, bound by each finding's check.** Each finding is one step of a fix plan:
+  `finding` (a title line and the problem), `where` (the path, with a line or function), `check` (a test to add or
+  run, or behaviour to observe: how anyone sees the finding is settled) and `fix` (the reviewer's suggested change,
+  concrete, but a suggestion). The check is what binds the builder; the fix does not, since the builder has worked in
+  the code for a whole session and may see a better change than the reviewer, which read a diff. The schema requires
+  `where`, `fix` and `check`, except `fix` on an `outside` finding, and a `changes` verdict names at least one
+  `blocker`; a design blocker names the rule broken and the place, and its `fix` is a suggestion like any other.
+  Mestari renders the steps as one numbered plan (`1. [blocker] path:line: problem. Check: … Suggested fix: …`); with
+  two reviewers each step is marked with its reviewer, and two steps at the same place are both shown, the builder
+  making the one change that meets both checks and saying so. The builder settles every finding so that its check
+  holds, uses the suggested fix unless it sees a better change that meets the same check, and changes nothing the
+  findings don't need, since the re-review reads only the fix. For each step settled another way than suggested, the
+  builder's final message ends with a line `Settled: <step> — <what was done and why>` (a `Deviated:` line, which
+  builders wrote before, is still read). The re-review gets the same plan (`Prior.blockers`), each step with its
+  check, and those `Settled:` lines, and decides per step whether its check holds, not whether the suggested fix was
+  made: a step settled another way is not a new finding by that fact alone. It also checks the fix changes nothing
+  the findings don't need and adds no problem. With no `Settled:` line to pass on (the builder wrote none, or the run
+  stopped and resumed, since the lines are kept only for the run that wrote them), the re-review is only told that
+  none were passed on. A high-risk change is reviewed whole by both reviewers every round, so its reviews don't
+  receive the plan or the `Settled:` lines. A `changes` verdict with no `blocker` item, as reviews before plans were,
+  is one step made from its `comments` (or its summary). Findings keep `where`, `fix` and `check` in the log, left out when
   empty, so older logs still read and resume; the pull request's list of findings shows each with its place and fix.
 - **A broken design rule is a blocker.** The rules are Paja's ten design rules (`design.rs`, the rules of
   [`canon.md`](./canon.md) in words that fit any project), which the review prompt carries, and any design rules the

@@ -1,11 +1,13 @@
 //! Owns what the builder is told: its prompt, how it asks the person a question, and the
-//! person's answers it is given.
+//! person's answers it is given; and what a build step gave, read from its final message.
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
 use super::programs_prose;
+use super::session::Answer;
 use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::{self, WorkItem};
+use crate::run::StepUsage;
 
 /// How the builder asks the person for a decision: a line of its final message starting with
 /// this, followed by the question.
@@ -92,8 +94,36 @@ pub(super) fn names_a_design_rule(blockers: &str) -> bool {
     blockers.to_lowercase().contains("design rule")
 }
 
+/// What one build step gave.
+pub(super) struct Built {
+    /// Its usage this round.
+    pub(super) step: StepUsage,
+    /// Its session's running totals, for a later resume.
+    pub(super) totals: StepUsage,
+    /// The question it asked instead of building, if any.
+    pub(super) question: Option<String>,
+    /// Its own account ([`account_of`]).
+    pub(super) account: Option<String>,
+    /// The steps of the fix plan it said it settled another way than suggested
+    /// ([`settled_lines`]).
+    pub(super) settled: Vec<String>,
+}
+
+impl Built {
+    /// The build that spent `step`, at `totals`, and gave `answer`.
+    pub(super) fn of(step: StepUsage, totals: StepUsage, answer: &Answer) -> Self {
+        Built {
+            step,
+            totals,
+            question: question_in(&answer.text),
+            account: account_of(&answer.text),
+            settled: settled_lines(&answer.text),
+        }
+    }
+}
+
 /// The question the builder asked in its final message `text`, if it asked one.
-pub(super) fn question_in(text: &str) -> Option<String> {
+fn question_in(text: &str) -> Option<String> {
     let start = text
         .match_indices(ASK)
         .find(|(at, _)| *at == 0 || text[..*at].ends_with('\n'))?
@@ -102,19 +132,20 @@ pub(super) fn question_in(text: &str) -> Option<String> {
     (!question.is_empty()).then(|| question.to_string())
 }
 
-/// The lines of the builder's final message `text` that say it left a step of the fix plan:
-/// each starts with `Deviated:` (`Deviated: <step> — <reason>`), as the fix plan asks.
-pub(super) fn deviations(text: &str) -> Vec<String> {
+/// The lines of the builder's final message `text` that say it settled a step of the fix plan
+/// another way than suggested: each starts with `Settled:` (`Settled: <step> — <what was done
+/// and why>`), as the fix plan asks, or with `Deviated:`, as builders before that wrote it.
+fn settled_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
-        .filter(|line| line.starts_with("Deviated:"))
+        .filter(|line| line.starts_with("Settled:") || line.starts_with("Deviated:"))
         .map(str::to_string)
         .collect()
 }
 
 /// The builder's own account of its session: its final message `text`, and the question it
 /// asked when it asked one, each under a heading. None when the session said nothing.
-pub(super) fn account_of(text: &str) -> Option<String> {
+fn account_of(text: &str) -> Option<String> {
     let question = question_in(text);
     // The result before the question's line, so the question isn't shown twice.
     let result = match &question {
@@ -279,17 +310,30 @@ mod tests {
     }
 
     #[test]
-    fn a_left_step_of_the_plan_is_read_from_the_final_message() {
+    fn a_step_settled_another_way_is_read_from_the_final_message() {
+        let text = "Fixed steps 1 and 3.\n  Settled: 2 — moved the check to lex.rs, where split \
+                    lives now\nNot Settled: here\nSettled: 3 — kept the test name";
+        assert_eq!(
+            settled_lines(text),
+            [
+                "Settled: 2 — moved the check to lex.rs, where split lives now",
+                "Settled: 3 — kept the test name"
+            ]
+        );
+        assert!(settled_lines("All steps done.").is_empty());
+    }
+
+    #[test]
+    fn a_deviated_line_from_an_older_builder_is_still_read() {
         let text = "Fixed steps 1 and 3.\n  Deviated: 2 — the function moved to lex.rs\n\
                     Not Deviated: here\nDeviated: 3 — kept the test name";
         assert_eq!(
-            deviations(text),
+            settled_lines(text),
             [
                 "Deviated: 2 — the function moved to lex.rs",
                 "Deviated: 3 — kept the test name"
             ]
         );
-        assert!(deviations("All steps done.").is_empty());
     }
 
     #[test]

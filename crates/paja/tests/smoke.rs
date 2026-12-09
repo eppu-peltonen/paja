@@ -6239,17 +6239,66 @@ fn a_blocker_reaches_the_fixer_as_a_plan_step_and_its_deviation_reaches_the_re_r
     let (reviews, builds): (Vec<&String>, Vec<&String>) =
         calls.iter().partition(|c| c.contains("--json-schema"));
     assert_eq!(builds.len(), 2, "{calls:?}");
-    let step = "1. [blocker] src/parse.rs:12: The parser drops the last line. Fix: Keep the \
-                remainder in split. Check: A test parses two lines";
+    let step = "1. [blocker] src/parse.rs:12: The parser drops the last line. Check: A test \
+                parses two lines. Suggested fix: Keep the remainder in split";
     assert!(builds[1].contains(step), "{}", builds[1]);
     assert!(
-        builds[1].contains("Follow this fix plan step by step and make no other change"),
+        builds[1].contains("Settle every finding below so that its check holds"),
         "{}",
         builds[1]
     );
     let rereview = reviews.get(1).unwrap_or_else(|| panic!("{calls:#?}"));
     assert!(rereview.contains(step), "{rereview}");
     assert!(rereview.contains(deviated), "{rereview}");
+}
+
+#[test]
+fn a_finding_settled_another_way_is_judged_by_its_check_and_lands_in_that_round() {
+    // The first review would land once its one finding is settled; the re-review is clean.
+    let f = Factory::new("true\n", "land");
+    f.reviewer_finds(
+        serde_json::json!([{
+            "kind": "bug",
+            "finding": "The parser drops the last line",
+            "where": "src/parse.rs:12",
+            "fix": "Keep the remainder in split",
+            "check": "A test parses two lines"
+        }]),
+        true,
+    );
+    let settled = "Settled: 1 — split now ends on the input's end, so no remainder is left; \
+                   a test parses two lines";
+    std::fs::write(
+        f.tmp.path().join("fix-answer.json"),
+        serde_json::json!({"is_error": false, "result": format!("Fixed.\n{settled}")}).to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert_eq!(report["rounds"], 2, "{report}");
+    let calls = f.claude_calls();
+    let (reviews, builds): (Vec<&String>, Vec<&String>) =
+        calls.iter().partition(|c| c.contains("--json-schema"));
+    assert_eq!(builds.len(), 2, "{calls:?}");
+    assert_eq!(reviews.len(), 2, "{calls:?}");
+    let step = "1. [bug] src/parse.rs:12: The parser drops the last line. Check: A test parses \
+                two lines. Suggested fix: Keep the remainder in split";
+    assert!(builds[1].contains(step), "{}", builds[1]);
+    assert!(
+        builds[1].contains("use it unless you see a better change that meets the same check"),
+        "{}",
+        builds[1]
+    );
+    // The re-review gets the finding with its check and the builder's `Settled:` line, and
+    // judges by the check.
+    let rereview = reviews[1];
+    assert!(rereview.contains(step), "{rereview}");
+    assert!(rereview.contains(settled), "{rereview}");
+    assert!(
+        rereview.contains("decide whether its check holds, not whether its suggested fix was made"),
+        "{rereview}"
+    );
 }
 
 #[test]
@@ -6274,7 +6323,7 @@ fn a_fix_round_hands_the_builder_the_findings() {
     assert_eq!(builds.len(), 2, "{calls:?}");
     assert!(!builds[0].contains("Rename the variable"), "{}", builds[0]);
     assert!(
-        builds[1].contains("Follow this fix plan")
+        builds[1].contains("Settle every finding below")
             && builds[1].contains("Rename the variable")
             && builds[1].contains("Tidy the helper"),
         "{}",

@@ -68,14 +68,15 @@ pub(super) fn review_prompt(
          function already too long, adds a caller to a leak).\n\n{departure}\
          Paja's design rules:\n\n{rules}\n\n\
          Paja's rules for agents:\n{agent_rules}\n\n\
-         Your `follow_ups` are the fix plan the builder follows, one step per finding: the \
-         builder makes the change each step names and no other, so decide how each finding is \
-         fixed. Each item has `finding` (a short title line, then the problem), `where` (the \
-         repository-relative path, with a line or the function name when there is one), `fix` \
-         (the exact change: what to edit, in which function, and how, concrete enough that the \
-         builder doesn't choose between approaches; where you see more than one fix, pick one \
-         and say why) and `check` (how the builder and the re-review see it is done: a test to \
-         add or run, or the behaviour to observe); `fix` is optional only for `outside`. Besides \
+         Your `follow_ups` are the fix plan the builder settles, one step per finding: the \
+         builder is held to each finding's check and changes nothing the findings don't need, \
+         and chooses how. Each item has `finding` (a short title line, then the problem), \
+         `where` (the repository-relative path, with a line or the function name when there is \
+         one), `check` (how the builder and the re-review see the finding is settled: a test to \
+         add or run, or the behaviour to observe; this is what binds the builder, so make it \
+         concrete) and `fix` (your suggested change: what to edit, in which function, and how; \
+         the builder makes it unless it sees a better change that meets the same check); `fix` \
+         is optional only for `outside`. Besides \
          the blockers, anything else goes in \
          `follow_ups` too, at most five, each \
          marked with its `kind`: `bug` for a wrong result in the change, `risk` for a security \
@@ -121,8 +122,9 @@ pub(super) fn review_prompt(
 }
 
 /// What the review reads: a first review the whole change, and the interface around it; a later
-/// one only the fix for the plan an earlier review handed the builder, with where the builder
-/// said it left a step, so review rounds converge instead of starting over.
+/// one only the fix for the plan an earlier review handed the builder, judged by each step's
+/// check, with where the builder said it settled a step another way, so review rounds converge
+/// instead of starting over.
 fn scope(base: &str, reviewing: &Reviewing) -> String {
     let full = format!(
         "The change is the diff above (`git diff {base}...HEAD`). Read it cold against the \
@@ -146,22 +148,23 @@ fn scope(base: &str, reviewing: &Reviewing) -> String {
             shown(reviewing.noted)
         );
     };
-    let deviated = if reviewing.deviated.is_empty() {
-        "No `Deviated:` lines were passed on; judge each step as written.".to_string()
+    let settled = if reviewing.settled.is_empty() {
+        "No `Settled:` lines were passed on.".to_string()
     } else {
         format!(
-            "The builder's final message said it left these steps, each with its reason:\n\n{}",
-            reviewing.deviated.join("\n")
+            "The builder's final message said it settled these steps another way than \
+             suggested, each with what it did and why:\n\n{}",
+            reviewing.settled.join("\n")
         )
     };
     format!(
         "An earlier review of this change (at {reviewed}) handed the builder this fix \
-         plan:\n\n{blockers}\n\n{deviated}\n\n\
-         Judge only the fix, the diff above (`git diff {reviewed}..HEAD`). Check that each \
-         step was done as written, or, where the builder said with a `Deviated:` line that \
-         it left one, that its reason is sound and its change is the nearest one that meets \
-         the step's check; that each step's check holds; and that the fix adds no problem. \
-         That review read the whole change \
+         plan:\n\n{blockers}\n\n{settled}\n\n\
+         Judge only the fix, the diff above (`git diff {reviewed}..HEAD`). For each step, \
+         decide whether its check holds, not whether its suggested fix was made: a step \
+         settled another way than suggested is settled when its check holds, and is not a new \
+         finding by that fact alone. Check too that the fix changes nothing the findings don't \
+         need and adds no problem. That review read the whole change \
          and named every finding it had, so don't reopen the rest. It also noted these \
          findings outside the change; repeat in your `follow_ups` the ones that still apply:\n\n{follow_ups}\n",
         reviewed = prior.reviewed,
@@ -246,7 +249,7 @@ mod tests {
             checked,
             prior,
             noted: &[],
-            deviated: &[],
+            settled: &[],
         }
     }
 
@@ -388,40 +391,59 @@ mod tests {
         );
         let prompt = first_review();
         for point in [
-            "Your `follow_ups` are the fix plan the builder follows, one step per finding",
-            "where you see more than one fix, pick one and say why",
+            "Your `follow_ups` are the fix plan the builder settles, one step per finding",
+            "the builder is held to each finding's check",
+            "this is what binds the builder",
+            "`fix` (your suggested change",
+            "unless it sees a better change that meets the same check",
             "with every blocker in the whole diff as a `blocker` item in `follow_ups`",
             "`comments` is an optional overview, not where blockers go.",
             "listed in the public pull request, so never copy secrets",
         ] {
             assert!(prompt.contains(point), "{point}\n\n{prompt}");
         }
+        // The fix is a suggestion: nothing says it must leave the builder no choice.
+        for gone in [
+            "doesn't choose between approaches",
+            "pick one and say why",
+            "the exact change",
+            "makes the change each step names and no other",
+        ] {
+            assert!(!prompt.contains(gone), "{gone}\n\n{prompt}");
+        }
     }
 
     #[test]
-    fn a_re_review_checks_each_step_and_each_deviation() {
+    fn a_re_review_judges_each_step_by_its_check_and_reads_each_settled_line() {
         let prior = Prior {
             reviewed: "old456".into(),
-            blockers: "1. [blocker] a.rs:3: Wrong sum. Fix: Add y. Check: Test z".into(),
+            blockers: "1. [blocker] a.rs:3: Wrong sum. Check: Test z. Suggested fix: Add y.".into(),
             follow_ups: Vec::new(),
         };
-        let deviated = ["Deviated: 1 — y lives in b.rs now".to_string()];
+        let settled = ["Settled: 1 — y lives in b.rs now, so the sum adds it there".to_string()];
         let reviewing = Reviewing {
             checked: "c",
             prior: Some(&prior),
             noted: &[],
-            deviated: &deviated,
+            settled: &settled,
         };
         let prompt = review_prompt(&item(), "b", &reviewing, "D", &[], &[]);
         assert!(prompt.contains(&prior.blockers), "{prompt}");
-        assert!(prompt.contains(&deviated[0]), "{prompt}");
-        assert!(prompt.contains("Check that each step was done as written"));
+        assert!(prompt.contains("Check: Test z"), "{prompt}");
+        assert!(prompt.contains(&settled[0]), "{prompt}");
+        for point in [
+            "decide whether its check holds, not whether its suggested fix was made",
+            "is not a new finding by that fact alone",
+            "changes nothing the findings don't need",
+        ] {
+            assert!(prompt.contains(point), "{point}\n\n{prompt}");
+        }
+        assert!(!prompt.contains("done as written"), "{prompt}");
         let none = review_prompt(&item(), "b", &judging("c", Some(&prior)), "D", &[], &[]);
         assert!(
-            none.contains("No `Deviated:` lines were passed on; judge each step as written."),
+            none.contains("No `Settled:` lines were passed on."),
             "{none}"
         );
-        assert!(!none.contains("said it left none of the steps"), "{none}");
     }
 
     #[test]
@@ -451,18 +473,27 @@ mod tests {
             1,
             Happened::Review(Reviewed::Verdicts(vec![first, second])),
         );
-        let plan = "1. (reviewer 1) [blocker] src/parse.rs:12: Drops the last line. Fix: Keep \
-             the remainder in `split`. Check: A test parses `a\\nb`.\n\n\
-             2. (reviewer 2) [blocker] src/parse.rs:12: No test for the end. Fix: Add \
-             `parses_the_last_line`. Check: `cargo test parses` passes.\n\n\
-             Steps 1 and 2 name the same place (src/parse.rs:12): follow the one whose fix \
-             meets both checks, and if you drop the other, say so with a `Deviated:` line.";
-        // The fix round's feedback is the plan, with how to follow it.
+        let plan = "1. (reviewer 1) [blocker] src/parse.rs:12: Drops the last line. Check: A \
+             test parses `a\\nb`. Suggested fix: Keep the remainder in `split`.\n\n\
+             2. (reviewer 2) [blocker] src/parse.rs:12: No test for the end. Check: `cargo test \
+             parses` passes. Suggested fix: Add `parses_the_last_line`.\n\n\
+             Steps 1 and 2 name the same place (src/parse.rs:12): make the one change that \
+             meets both checks, and say what it was with a `Settled:` line.";
+        // The fix round's feedback is the plan, each step with its check and its fix marked as
+        // a suggestion, with how to settle it.
         assert!(state.feedback.contains(plan), "{}", state.feedback);
         assert!(state.feedback.contains(
-            "If a step is wrong or can't be done as written, make the nearest change that meets \
-             its check, and end your final message with a line `Deviated: <step> — <reason>`"
+            "Settle every finding below so that its check holds. Each suggested fix is the \
+             reviewer's proposal: use it unless you see a better change that meets the same \
+             check. Change nothing the findings don't need. For each finding you settle another \
+             way than suggested, end your final message with a line \
+             `Settled: <step> — <what was done and why>`."
         ));
+        assert!(
+            !state.feedback.contains("step by step"),
+            "{}",
+            state.feedback
+        );
         assert!(!state.feedback.contains("Old bug"), "{}", state.feedback);
         // The re-review is handed the same plan.
         let prior = state.prior.expect("a prior");
