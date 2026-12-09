@@ -87,6 +87,56 @@ pub struct RoleSpend {
     pub unknown_steps: u64,
 }
 
+/// How close one role's steps came to their turn limit: how many ended within a tenth below
+/// it (`near`) and how many reached it (`hit`). Steps recorded without their limit don't count.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct TurnLimitUse {
+    pub role: String,
+    pub near: u64,
+    pub hit: u64,
+}
+
+/// Where a step ended against its turn limit.
+#[derive(Debug, PartialEq, Eq)]
+enum AgainstCap {
+    /// It reached the limit.
+    Hit,
+    /// It ended less than a tenth of the limit below it.
+    Near,
+    /// Further from it, or either figure is unknown.
+    Clear,
+}
+
+fn against_cap(step: &StepUsage) -> AgainstCap {
+    match (step.num_turns, step.max_turns) {
+        (Some(turns), Some(cap)) if turns >= cap => AgainstCap::Hit,
+        (Some(turns), Some(cap)) if 10 * (cap - turns) < cap => AgainstCap::Near,
+        _ => AgainstCap::Clear,
+    }
+}
+
+/// Each role's [`TurnLimitUse`], counted step by step.
+#[derive(Default)]
+struct CapTally(BTreeMap<String, TurnLimitUse>);
+
+impl CapTally {
+    fn add(&mut self, step: &StepUsage) {
+        if step.max_turns.is_none() {
+            return;
+        }
+        let role = step.role.clone().unwrap_or(step.step.clone());
+        let slot = self.0.entry(role.clone()).or_insert_with(|| TurnLimitUse {
+            role,
+            ..TurnLimitUse::default()
+        });
+        match against_cap(step) {
+            AgainstCap::Hit => slot.hit += 1,
+            AgainstCap::Near => slot.near += 1,
+            AgainstCap::Clear => {}
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ItemUsage {
     pub number: u64,
@@ -134,6 +184,8 @@ pub struct UsageReport {
     pub days: Vec<DayUsage>,
     pub total: Spend,
     pub landed: LandedStats,
+    /// Per role, how many steps of the period ended near their turn limit and how many hit it.
+    pub turn_limits: Vec<TurnLimitUse>,
 }
 
 /// Days since 1970-01-01 of a civil date (proleptic Gregorian).
@@ -217,7 +269,7 @@ pub fn summarise(
     }
     let legacy = jono::legacy_repo(events, repo);
     let mut items: BTreeMap<u64, Acc> = BTreeMap::new();
-    let mut days: BTreeMap<String, Spend> = BTreeMap::new();
+    let (mut days, mut caps) = (BTreeMap::<String, Spend>::new(), CapTally::default());
     for event in events {
         if !matches!(
             event.kind.as_str(),
@@ -253,6 +305,7 @@ pub fn summarise(
                         continue;
                     };
                     acc.spend.add(&step);
+                    caps.add(&step);
                     days.entry(date_of(event.ts_ms)).or_default().add(&step);
                     let slot = acc
                         .roles
@@ -336,6 +389,7 @@ pub fn summarise(
             wall_ms: percentiles(wall),
             left_out_unknown: left_out,
         },
+        turn_limits: caps.0.into_values().collect(),
     }
 }
 
@@ -411,6 +465,9 @@ pub fn describe(report: &UsageReport) -> String {
         lines.push(format!("{}: {}", day.date, figure(&day.spend)));
     }
     lines.push(format!("total: {}", figure(&report.total)));
+    if let Some(line) = turn_limits_line(&report.turn_limits) {
+        lines.push(line);
+    }
     let landed = &report.landed;
     if let (Some(rounds), Some(tokens)) = (&landed.rounds, &landed.tokens) {
         let (wall_median, wall_p90) = landed
@@ -439,6 +496,16 @@ pub fn describe(report: &UsageReport) -> String {
     lines.join("\n")
 }
 
+/// One line naming each role whose steps ended near or at their turn limit; None when none did.
+fn turn_limits_line(uses: &[TurnLimitUse]) -> Option<String> {
+    let roles: Vec<String> = uses
+        .iter()
+        .filter(|u| u.near > 0 || u.hit > 0)
+        .map(|u| format!("{} {} near, {} hit", u.role, u.near, u.hit))
+        .collect();
+    (!roles.is_empty()).then(|| format!("turn limits: {}", roles.join("; ")))
+}
+
 /// The JSON `paja usage --json` and the MCP tool `usage` print.
 pub fn to_json(report: &UsageReport) -> Result<Value> {
     Ok(serde_json::to_value(report)?)
@@ -461,6 +528,46 @@ mod tests {
         let p = percentiles(vec![5, 1, 3, 2, 4, 6, 7, 8, 9, 10]).unwrap();
         assert_eq!((p.median, p.p90), (5, 9));
         assert_eq!(percentiles(vec![]), None);
+    }
+
+    #[test]
+    fn steps_near_and_at_their_turn_limit_are_counted_per_role() {
+        let step = |role: &str, turns: u64, cap: Option<u64>| serde_json::json!({"step": "build", "role": role, "num_turns": turns, "max_turns": cap});
+        let steps = [
+            step("build", 72, Some(80)),
+            step("build", 73, Some(80)),
+            step("build", 80, Some(80)),
+            step("fix", 81, Some(80)),
+            step("review", 10, Some(30)),
+            // Recorded before the limit was kept: not counted.
+            step("review-2", 30, None),
+        ];
+        let data = serde_json::json!({"repo": "acme/app", "number": 7, "round": 1,
+            "verdict": "turn_limit", "steps": steps});
+        let events = [Event {
+            v: 1,
+            seq: 1,
+            ts_ms: 1_000,
+            kind: EV_ROUND.to_string(),
+            data,
+        }];
+        let report = summarise(&events, "acme/app", &BTreeMap::new(), None, None);
+        let uses: Vec<(&str, u64, u64)> = report
+            .turn_limits
+            .iter()
+            .map(|u| (u.role.as_str(), u.near, u.hit))
+            .collect();
+        // 72 of 80 is a tenth below the limit, not within it; 73 is.
+        assert_eq!(uses, [("build", 1, 1), ("fix", 0, 1), ("review", 0, 0)]);
+        let json = to_json(&report).unwrap();
+        assert_eq!(json["turn_limits"][0]["near"], 1, "{json}");
+        let text = describe(&report);
+        assert!(
+            text.contains("turn limits: build 1 near, 1 hit; fix 0 near, 1 hit"),
+            "{text}"
+        );
+        // No line when no step came near.
+        assert_eq!(turn_limits_line(&report.turn_limits[2..]), None);
     }
 
     #[test]
