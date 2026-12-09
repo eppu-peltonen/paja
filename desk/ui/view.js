@@ -83,14 +83,18 @@ const STATUSES = {
   refused: { word: "refused", icon: "✕", tone: "error" },
 };
 // The core's names for those states: an item's status, a board column, a worker's outcome, a
-// stage's state, a reviewer's verdict.
+// stage's state, a reviewer's verdict, a round's verdict (`run.round`, run/verdict.rs).
 const STATUS_OF = {
   pass: "passed", block: "refused", pending: "waiting",
+  land: "passed", changes: "refused",
   active: "running", now: "running",
   queued: "waiting", backlog: "waiting", ready: "waiting", blocked: "waiting", idle: "waiting", todo: "waiting",
-  escalated: "needs-you", held: "needs-you", needs_you: "needs-you",
+  escalated: "needs-you", held: "needs-you", needs_you: "needs-you", escalate: "needs-you", question: "needs-you",
   done: "landed",
   error: "failed",
+  checks_failed: "failed", structure: "failed", ci_failed: "failed", conflict: "failed",
+  no_change: "failed", index_flags: "failed", turn_limit: "failed",
+  usage_limit: "paused",
   down: "stopped", closed: "stopped",
 };
 // `{ key, word, icon, tone }` for `state`, one of the keys above or a core name for one. A state
@@ -99,6 +103,18 @@ function status(state) {
   const key = STATUSES[state] ? state : STATUS_OF[state];
   if (!key) return { key: "unknown", word: String(state ?? "unknown"), icon: "?", tone: "gray" };
   return { key, ...STATUSES[key] };
+}
+
+// A round's verdict as one state for `status`. A round its reviewers ended writes each one's
+// verdict joined by commas (`land,changes`): every one `land` passed it, one `escalate` needs the
+// person, else one `changes` sent it back. Any other word, or a list with a word no reviewer
+// gives, is kept as written.
+const REVIEW_VERDICTS = ["land", "changes", "escalate"];
+function roundState(verdict) {
+  const reviews = String(verdict ?? "").split(",");
+  if (reviews.length < 2 || !reviews.every((v) => REVIEW_VERDICTS.includes(v))) return verdict;
+  if (reviews.every((v) => v === "land")) return "land";
+  return ["escalate", "changes"].find((v) => reviews.includes(v)) ?? verdict;
 }
 
 // How a stage's state reads, for its segment's tooltip; its colour is the status it maps to.
@@ -1346,7 +1362,7 @@ const exported = {
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
   projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice, unconnectedProject,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
-  boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState,
+  boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState, roundState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError, overlayClick,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;
