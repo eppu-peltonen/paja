@@ -4,9 +4,9 @@
 //!
 //! It judges nothing (the deny-list hook before each call does) and never blocks: whatever goes
 //! wrong, it says nothing and exits 0. The turn a call was made in is counted from the session's
-//! transcript, whose path Claude Code passes: one turn per message of the agent's, as
-//! `--max-turns` counts them. Only the first call of a turn speaks, so a turn of parallel calls
-//! gets one line.
+//! transcript, whose path Claude Code passes: one turn per message of the agent's since the most
+//! recent prompt, as `--max-turns` counts a run (a resumed session's transcript still holds its
+//! earlier runs). Only the first call of a turn speaks, so a turn of parallel calls gets one line.
 
 use std::process::ExitCode;
 
@@ -48,7 +48,8 @@ enum Turn {
 }
 
 /// The turn the tool call `call` was made in, read from `transcript` (Claude Code's JSONL): the
-/// agent's messages, a subagent's left out, each one turn however many lines it takes.
+/// agent's messages since the most recent prompt, as `--max-turns` counts a resumed run, a
+/// subagent's left out, each one turn however many lines it takes.
 fn turn_of(transcript: &str, call: &str) -> Option<Turn> {
     let mut turns = 0;
     let mut message: Option<String> = None;
@@ -57,6 +58,10 @@ fn turn_of(transcript: &str, call: &str) -> Option<Turn> {
         let Ok(entry) = serde_json::from_str::<Value>(entry) else {
             continue;
         };
+        if is_prompt(&entry) {
+            (turns, message, called) = (0, None, false);
+            continue;
+        }
         if entry["type"] != "assistant" || entry["isSidechain"] == true {
             continue;
         }
@@ -84,6 +89,23 @@ fn turn_of(transcript: &str, call: &str) -> Option<Turn> {
     None
 }
 
+/// Whether a transcript entry is a prompt that starts a run: the person's (Mestari's) own message,
+/// not a tool's result, Claude Code's meta note or a compaction summary, nor a subagent's.
+fn is_prompt(entry: &Value) -> bool {
+    if entry["type"] != "user"
+        || entry["isSidechain"] == true
+        || entry["isMeta"] == true
+        || entry["isCompactSummary"] == true
+    {
+        return false;
+    }
+    let content = &entry["message"]["content"];
+    content.is_string()
+        || content
+            .as_array()
+            .is_some_and(|blocks| !blocks.iter().any(|b| b["type"] == "tool_result"))
+}
+
 /// The line for turn `turn` of a session capped at `cap`: at the first turn at half, three
 /// quarters and nine tenths of it, and nowhere else.
 fn line(turn: u32, cap: u32) -> Option<String> {
@@ -106,6 +128,76 @@ mod tests {
         json!({"type": "assistant", "isSidechain": sidechain,
                "message": {"id": id, "role": "assistant", "content": content}})
         .to_string()
+    }
+
+    /// A user entry of the transcript with `content`, and `flag` set to true when given.
+    fn user(content: serde_json::Value, flag: Option<&str>) -> String {
+        let mut entry = json!({"type": "user", "message": {"role": "user", "content": content}});
+        if let Some(flag) = flag {
+            entry[flag] = json!(true);
+        }
+        entry.to_string()
+    }
+
+    /// The tool's result for the call `call`.
+    fn result(call: &str) -> String {
+        user(
+            json!([{"type": "tool_result", "tool_use_id": call, "content": "ok"}]),
+            None,
+        )
+    }
+
+    /// `line_for_call` for `call` in `transcript`, written to a file as Claude Code keeps it.
+    fn line_in(transcript: &str, call: &str, cap: u32) -> Option<String> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        std::fs::write(&path, transcript).unwrap();
+        let input = json!({"tool_use_id": call, "transcript_path": path.to_str().unwrap()});
+        line_for_call(&input.to_string(), cap)
+    }
+
+    #[test]
+    fn a_resumed_session_counts_only_turns_since_its_latest_prompt() {
+        let mut lines = vec![user(json!("Build it."), None)];
+        lines.extend((1..=5).map(|n| said(&format!("m{n}"), &[&format!("t{n}")], false)));
+        lines.extend([
+            result("t5"),
+            user(json!("Caveat: a note."), Some("isMeta")),
+            user(json!("Summary of the session."), Some("isCompactSummary")),
+            user(json!("Fix it."), None),
+            said("m6", &["t6"], false),
+            said("m7", &["t7"], false),
+        ]);
+        let transcript = lines.join("\n");
+        assert_eq!(turn_of(&transcript, "t6"), Some(Turn::First(1)));
+        assert_eq!(turn_of(&transcript, "t7"), Some(Turn::First(2)));
+        assert_eq!(turn_of(&transcript, "t3"), Some(Turn::First(3)));
+        assert_eq!(
+            line_in(&transcript, "t7", 4).as_deref(),
+            Some("2 of 4 turns used.")
+        );
+        // Counting the earlier run's turns too, t7 would be turn 7: past every mark of 6.
+        assert_eq!(line_in(&transcript, "t7", 6), None);
+    }
+
+    #[test]
+    fn a_second_prompt_restarts_the_count_and_results_and_notes_do_not() {
+        let transcript = [
+            user(json!([{"type": "text", "text": "Build it."}]), None),
+            said("m1", &["t1"], false),
+            said("m2", &["t2"], false),
+            said("m3", &["t3"], false),
+            user(json!("Carry on."), None),
+            said("n1", &["u1"], false),
+            result("u1"),
+            user(json!("Caveat: a note."), Some("isMeta")),
+            said("n2", &["u2"], false),
+        ]
+        .join("\n");
+        assert_eq!(turn_of(&transcript, "u1"), Some(Turn::First(1)));
+        assert_eq!(turn_of(&transcript, "u2"), Some(Turn::First(2)));
+        // The old count put u1 at turn 4, a mark of 8; this run's first turn is none.
+        assert_eq!(line_in(&transcript, "u1", 8), None);
     }
 
     #[test]

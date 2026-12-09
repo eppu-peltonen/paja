@@ -145,6 +145,7 @@ impl Vcs for FakeVcs {
         Ok(!self.branch.borrow().since(base)?.is_empty())
     }
 
+    // A merge is already one commit of the branch here, as `--first-parent` gives.
     fn commits_since(&self, from: &str) -> Result<Vec<String>> {
         let branch = self.branch.borrow();
         Ok(branch.since(from)?.iter().map(|c| c.id.clone()).collect())

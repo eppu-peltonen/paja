@@ -73,9 +73,7 @@ impl Vcs for GitVcs<'_> {
     }
 
     fn commits_since(&self, from: &str) -> Result<Vec<String>> {
-        let range = format!("{from}..HEAD");
-        let out = self.git(&["log", "--reverse", "--format=%h %s", &range])?;
-        Ok(out.lines().map(str::to_string).collect())
+        commits_since(&self.env.path, from)
     }
 
     fn plain_since(&self, from: &str) -> Result<bool> {
@@ -404,6 +402,24 @@ pub(in crate::mestari) fn checked_out_in_a_worktree(repo: &Path, branch: &str) -
     Ok(worktrees.lines().any(|line| line.trim() == wanted))
 }
 
+/// The commits the branch checked out in `dir` made since `from` along its own line (first
+/// parent only: a merge is one entry, never the commits it brought in), oldest first, each as
+/// `<short id> <subject>`.
+fn commits_since(dir: &Path, from: &str) -> Result<Vec<String>> {
+    let range = format!("{from}..HEAD");
+    let out = git(
+        dir,
+        &[
+            "log",
+            "--first-parent",
+            "--reverse",
+            "--format=%h %s",
+            &range,
+        ],
+    )?;
+    Ok(out.lines().map(str::to_string).collect())
+}
+
 /// Whether the default branch's `tip` has moved past `judged` in a way `judged` can't merge
 /// with (`git merge-tree --write-tree`). A git too old for `--write-tree` counts any move.
 fn conflicts_past(repo: &Path, tip: &str, judged: &str) -> bool {
@@ -462,5 +478,51 @@ mod tests {
         assert!(!super::conflicts_past(repo, &clean, &judged));
         let conflicting = commit("a.txt", "conflicting\n");
         assert!(super::conflicts_past(repo, &conflicting, &judged));
+    }
+
+    /// A merge of the default branch the builder committed is one of its commits; the commits
+    /// the merge brought in are not, so the next session is never told it made them.
+    #[test]
+    fn the_commits_since_a_round_began_follow_the_branchs_own_line() {
+        use std::process::Command;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let commit = |subject: &str| {
+            std::fs::write(repo.join(format!("{subject}.txt")), subject).unwrap();
+            run(&["add", "."]);
+            run(&["commit", "-qm", subject]);
+            run(&["rev-parse", "HEAD"])
+        };
+        run(&["init", "-q", "-b", "main"]);
+        let base = commit("base");
+        run(&["checkout", "-q", "-b", "work"]);
+        commit("b1");
+        run(&["checkout", "-q", "main"]);
+        commit("m1");
+        commit("m2");
+        run(&["checkout", "-q", "work"]);
+        run(&["merge", "-q", "--no-ff", "main", "-m", "merge"]);
+        commit("b2");
+        let commits = super::commits_since(repo, &base).unwrap();
+        let subjects: Vec<&str> = commits
+            .iter()
+            .map(|c| c.split_once(' ').unwrap().1)
+            .collect();
+        assert_eq!(subjects, ["b1", "merge", "b2"], "{commits:?}");
+        assert!(
+            !commits.iter().any(|c| c.contains("m1") || c.contains("m2")),
+            "{commits:?}"
+        );
     }
 }
