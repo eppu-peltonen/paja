@@ -305,6 +305,7 @@ pub(super) fn printed_result(err: &anyhow::Error) -> Option<Value> {
 }
 
 pub(super) mod carried;
+pub(super) mod models;
 #[cfg(test)]
 pub(super) mod scripted;
 #[cfg(test)]
