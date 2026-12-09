@@ -7,7 +7,7 @@
 //! turn to land moved to, the builder's session); every choice of what follows is made here.
 
 use super::builder::{end_with_shape, names_a_design_rule};
-use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, FOLLOW_THE_PLAN};
+use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, SETTLE_THE_FINDINGS};
 use super::{is_high_risk, lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
 mod state;
@@ -369,7 +369,7 @@ fn verdicts(state: &mut RunState, round: u32, reviews: &[Review]) -> Then {
         let plan = plan_of(&steps);
         state.tell("review left findings; sending them back to the builder");
         state.feedback = format!(
-            "The reviewers would land this once these findings are fixed. {FOLLOW_THE_PLAN} \
+            "The reviewers would land this once these findings are settled. {SETTLE_THE_FINDINGS} \
              Commit the fix.\n\n{plan}"
         );
         state.prior = Some(Prior {
@@ -474,7 +474,7 @@ fn changes_asked(
     steps: &[(Option<usize>, Finding)],
 ) -> Then {
     let plan = plan_of(steps);
-    state.feedback = format!("A reviewer asked for changes. {FOLLOW_THE_PLAN}\n\n{plan}");
+    state.feedback = format!("A reviewer asked for changes. {SETTLE_THE_FINDINGS}\n\n{plan}");
     end_with_shape(&mut state.feedback, names_a_design_rule(&plan));
     // Without a plan there is nothing to narrow the next review to. Only the findings outside
     // the change are left for it to keep or drop.

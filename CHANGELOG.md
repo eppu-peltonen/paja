@@ -17,6 +17,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **A review finding binds the builder to its check, not to the reviewer's fix.** In a fix round the builder settles
+  every finding so that its check holds, takes the reviewer's fix as a suggestion it may improve on, and changes
+  nothing else; a finding settled another way is named in a `Settled:` line (an older `Deviated:` line is still
+  read). The re-review judges each finding by whether its check holds, not by whether the suggested edit was made.
+
 ## 0.8.0
 
 - **Breaking: stack recommendations are gone; Mestari's planning interview plans a new project.** `paja init
