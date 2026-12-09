@@ -139,6 +139,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "settings.rs",
         "settings/models.rs",
         "usage.rs",
+        // How close each role's steps came to their turn limit, read from the log, as `usage.rs`.
+        "usage/limits.rs",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let prefixes = super::lines(&std::fs::read_to_string(root.join(".paja/high-risk")).unwrap());

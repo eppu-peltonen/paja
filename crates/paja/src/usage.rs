@@ -20,6 +20,10 @@ use crate::home::Home;
 use crate::jono;
 use crate::run::{RoundVerdict, StepUsage, EV_ARBITRATED, EV_ESCALATED, EV_LANDED, EV_ROUND};
 
+mod limits;
+pub use limits::TurnLimitUse;
+use limits::{turn_limits_line, CapTally};
+
 const DAY_MS: u64 = 86_400_000;
 
 /// What a set of steps spent. Unknown steps are counted, never added.
@@ -85,56 +89,6 @@ pub struct RoleSpend {
     pub model: Option<String>,
     pub steps: u64,
     pub unknown_steps: u64,
-}
-
-/// How close one role's steps came to their turn limit: how many ended within a tenth below
-/// it (`near`) and how many reached it (`hit`). Steps recorded without their limit don't count.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-pub struct TurnLimitUse {
-    pub role: String,
-    pub near: u64,
-    pub hit: u64,
-}
-
-/// Where a step ended against its turn limit.
-#[derive(Debug, PartialEq, Eq)]
-enum AgainstCap {
-    /// It reached the limit.
-    Hit,
-    /// It ended less than a tenth of the limit below it.
-    Near,
-    /// Further from it, or either figure is unknown.
-    Clear,
-}
-
-fn against_cap(step: &StepUsage) -> AgainstCap {
-    match (step.num_turns, step.max_turns) {
-        (Some(turns), Some(cap)) if turns >= cap => AgainstCap::Hit,
-        (Some(turns), Some(cap)) if 10 * (cap - turns) < cap => AgainstCap::Near,
-        _ => AgainstCap::Clear,
-    }
-}
-
-/// Each role's [`TurnLimitUse`], counted step by step.
-#[derive(Default)]
-struct CapTally(BTreeMap<String, TurnLimitUse>);
-
-impl CapTally {
-    fn add(&mut self, step: &StepUsage) {
-        if step.max_turns.is_none() {
-            return;
-        }
-        let role = step.role.clone().unwrap_or(step.step.clone());
-        let slot = self.0.entry(role.clone()).or_insert_with(|| TurnLimitUse {
-            role,
-            ..TurnLimitUse::default()
-        });
-        match against_cap(step) {
-            AgainstCap::Hit => slot.hit += 1,
-            AgainstCap::Near => slot.near += 1,
-            AgainstCap::Clear => {}
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -389,7 +343,7 @@ pub fn summarise(
             wall_ms: percentiles(wall),
             left_out_unknown: left_out,
         },
-        turn_limits: caps.0.into_values().collect(),
+        turn_limits: caps.into_list(),
     }
 }
 
@@ -494,16 +448,6 @@ pub fn describe(report: &UsageReport) -> String {
         ));
     }
     lines.join("\n")
-}
-
-/// One line naming each role whose steps ended near or at their turn limit; None when none did.
-fn turn_limits_line(uses: &[TurnLimitUse]) -> Option<String> {
-    let roles: Vec<String> = uses
-        .iter()
-        .filter(|u| u.near > 0 || u.hit > 0)
-        .map(|u| format!("{} {} near, {} hit", u.role, u.near, u.hit))
-        .collect();
-    (!roles.is_empty()).then(|| format!("turn limits: {}", roles.join("; ")))
 }
 
 /// The JSON `paja usage --json` and the MCP tool `usage` print.

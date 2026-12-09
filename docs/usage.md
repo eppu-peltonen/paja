@@ -28,7 +28,13 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
   request: for example Fable for build and review while a new project's design is young, then `.paja/models` again to
   follow the file.
 - **`max-turns`.** Caps the turns of one session of a role (80 for build and fix, 30 for reviews when no line says
-  otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round.
+  otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round. Every agent is
+  told its cap in its prompt, as a backstop rather than a target, and, under the host's hook, how many turns it has
+  used at half, three quarters and nine tenths of it. A builder that sees it won't finish commits what works and names
+  what is left in `Left:` lines; a build stopped at its cap hands its commits and those lines to the next session.
+  `paja usage` shows how close sessions come: per role, the steps that ended within a tenth of their cap (`near`)
+  and those that reached it (`hit`), in `turn_limits` with `--json` and as one `turn limits:` line when either is
+  above zero. Raise a cap that sessions keep reaching; lower one they never come near.
 - **Workers.** `paja run --workers N` runs N items at once, so a window is used up N times as fast.
 
 The `.paja/models` that `paja init` writes, and Paja's own, are the default to compare with. Every role that shapes a
