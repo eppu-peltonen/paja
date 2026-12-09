@@ -21,7 +21,8 @@ pub fn run(cap: u32) -> ExitCode {
             let added = json!({
                 "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": line}
             });
-            println!("{added}");
+            // Not `println!`, which panics on a closed stdout: the hook must exit 0 whatever.
+            crate::platform::print_line(added);
         }
     }
     ExitCode::SUCCESS
