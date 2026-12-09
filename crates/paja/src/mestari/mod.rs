@@ -58,6 +58,7 @@ mod started;
 mod survey;
 mod sync;
 mod triage;
+mod turns;
 mod usage;
 mod vcs;
 mod world;
@@ -104,6 +105,7 @@ pub use survey::{
 pub use survey::{AxisRecord, Closed, HuoltoStatus, Listed, Measured, OpenProblem, Problem, Tally};
 pub use sync::{sync, sync_queue, sync_queue_on};
 pub use triage::{triage, TriageReport, Triaged, Verdict, EV_TRIAGE_FAILED, EV_TRIAGE_RAN};
+use turns::HandOver;
 use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
@@ -1488,6 +1490,8 @@ fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<O
         last: state.builder.as_ref(),
         carried: earlier.as_ref(),
     };
+    // Where the round began, so a session cut off at its turn limit hands over its commits.
+    let began = ctx.vcs.head()?;
     let built = build(
         &scene,
         round,
@@ -1501,7 +1505,9 @@ fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<O
     publish(ctx, round, role, None, tampered);
     match built {
         Ok(built) => builder_done(ctx, state, now, role, built),
-        Err(err) => builder_stopped(ctx, state, now, role, (err, earlier.as_ref())).map(Some),
+        Err(err) => {
+            builder_stopped(ctx, state, now, role, (err, earlier.as_ref(), &began)).map(Some)
+        }
     }
 }
 
@@ -1529,22 +1535,23 @@ fn builder_done(
     Ok(None)
 }
 
-/// The builder stopped short (`failed`, with the earlier run's session it may have resumed):
-/// at the usage window or at its turn limit, whose spend is kept.
+/// The builder stopped short (`failed`, with the earlier run's session it may have resumed and
+/// the commit the round began at): at the usage window, or at its turn limit, whose spend is
+/// kept and whose commits and `Left:` lines go to the next session.
 fn builder_stopped(
     ctx: &ItemRun,
     state: &mut RunState,
     now: &mut Round,
     role: &str,
-    failed: (anyhow::Error, Option<&Carried>),
+    failed: (anyhow::Error, Option<&Carried>, &str),
 ) -> Result<Build> {
-    let models = &ctx.config.models;
-    let (err, earlier) = failed;
-    let raw = match stopped(&err).map(|answer| (&answer.ended, &answer.spent)) {
-        Some((Ended::UsageLimit(limit), _)) => return Ok(Build::UsageLimit(limit.clone())),
-        Some((Ended::TurnLimit, spent)) => spent.clone().unwrap_or_default(),
+    let (err, earlier, began) = failed;
+    let (raw, said) = match stopped(&err).map(|a| (&a.ended, &a.spent, &a.text)) {
+        Some((Ended::UsageLimit(limit), _, _)) => return Ok(Build::UsageLimit(limit.clone())),
+        Some((Ended::TurnLimit, spent, said)) => (spent.clone().unwrap_or_default(), said),
         _ => return Err(err),
     };
+    let handed = HandOver::new(ctx.vcs.commits_since(began)?, said);
     // A resumed session's totals include its earlier rounds.
     let basis = state
         .builder
@@ -1557,16 +1564,18 @@ fn builder_stopped(
         _ => raw.clone(),
     };
     state.builder = Some(raw);
-    let note = format!(
-        "the builder hit the turn limit of {}",
-        models.max_turns(role)
-    );
+    let cap = ctx.config.models.max_turns(role);
+    let note = format!("the builder hit the turn limit of {cap}");
     now.steps.push(step);
     // A merge it was finishing still has conflicts: name them, or the next round starts
     // without knowing. One resolved but not committed is committed with the next round's
     // leftovers.
     let merge = unfinished_merge(ctx.vcs, &ctx.config.target.branch)?;
-    Ok(Build::TurnLimit { note, merge })
+    Ok(Build::TurnLimit {
+        note,
+        merge,
+        handed,
+    })
 }
 
 /// What the round left: a merge Paja handed over still unfinished, no commits, or the branch's

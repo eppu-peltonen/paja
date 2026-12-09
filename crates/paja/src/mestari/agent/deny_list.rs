@@ -1,5 +1,6 @@
 //! The deny-list hook as Claude Code runs it: the settings that put every tool call through
-//! `paja hook`, the hook's command line, and the self-test it passes before any agent starts.
+//! `paja hook`, the hook's command line, and the self-test it passes before any agent starts;
+//! and the progress hook after each call, which tells the agent how many turns it has used.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::hook_binary;
 use crate::home::Home;
+use crate::mestari::read_from_base;
 
 /// Keeps stamp directory names unique within one process.
 static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -20,7 +22,42 @@ pub(in crate::mestari) struct Allowed<'a> {
     pub(in crate::mestari) protected: &'a [String],
 }
 
-/// Claude Code settings that run every tool call through `paja hook`, bounded to `root`.
+/// The agent a session's hooks are for: the programs it may run when given (for a repository
+/// with no `.paja/commands` yet), whether it only reads, and its turn limit.
+pub(super) struct HookedAgent<'a> {
+    pub(super) programs: Option<&'a [String]>,
+    pub(super) read_only: bool,
+    pub(super) max_turns: u32,
+}
+
+/// [`hook_settings`] for `agent` in `root`, with the programs `.paja/commands` on `base` lists
+/// for its role unless it was given its own, and the names `.paja/protected` on `base` protects.
+/// A file that can't be read or parsed stops the agent before it starts.
+pub(super) fn settings_on(
+    home: &Home,
+    root: &Path,
+    base: &str,
+    agent: &HookedAgent,
+) -> Result<(String, PathBuf, PathBuf)> {
+    let read_only = agent.read_only;
+    let programs = match agent.programs {
+        Some(given) => Ok(given.to_vec()),
+        None => read_from_base(root, base, crate::hook::COMMANDS_FILE)
+            .and_then(|text| crate::hook::Commands::parse(text.as_deref()))
+            .map(|c| if read_only { c.reviewer } else { c.builder }),
+    }?;
+    let protected = read_from_base(root, base, crate::hook::PROTECTED_FILE)
+        .and_then(|text| crate::hook::parse_protected(text.as_deref()))?;
+    let allowed = Allowed {
+        programs: &programs,
+        protected: &protected,
+    };
+    hook_settings(root, home, read_only, &allowed, Some(agent.max_turns))
+}
+
+/// Claude Code settings that run every tool call through `paja hook`, bounded to `root`, and
+/// with `progress` (the session's turn limit) the progress hook after each call
+/// ([`progress_command`]).
 /// Before handing them out, check that the hook really blocks a push and a write to a protected
 /// name and allows `git status`; an agent never starts under a hook that doesn't.
 pub(in crate::mestari) fn hook_settings(
@@ -28,6 +65,7 @@ pub(in crate::mestari) fn hook_settings(
     home: &Home,
     read_only: bool,
     allowed: &Allowed,
+    progress: Option<u32>,
 ) -> Result<(String, PathBuf, PathBuf)> {
     refuse_hook_policies()?;
     let exe = hook_binary(home)?;
@@ -70,16 +108,41 @@ pub(in crate::mestari) fn hook_settings(
     }
     // Claude Code's timeout also counts as "allow", so leave the hook's own deadline room.
     let timeout = crate::hook::HOOK_DEADLINE_SECS * 3;
-    let settings = json!({
-        "hooks": {
-            "PreToolUse": [{
-                "matcher": "*",
-                "hooks": [{"type": "command", "command": command, "timeout": timeout}]
-            }]
-        }
-    })
-    .to_string();
+    let mut hooks = json!({
+        "PreToolUse": [{
+            "matcher": "*",
+            "hooks": [{"type": "command", "command": command, "timeout": timeout}]
+        }]
+    });
+    if let Some(cap) = progress {
+        let command = match progress_command(&exe, cap) {
+            Ok(command) => command,
+            Err(err) => {
+                let _ = std::fs::remove_dir(&private);
+                return Err(err);
+            }
+        };
+        hooks["PostToolUse"] = json!([{
+            "matcher": "*",
+            "hooks": [{"type": "command", "command": command, "timeout": PROGRESS_TIMEOUT_SECS}]
+        }]);
+    }
+    let settings = json!({ "hooks": hooks }).to_string();
     Ok((settings, stamp, exe))
+}
+
+/// How long Claude Code waits for the progress hook. It only adds a line, so a slow one is cut
+/// off and the session goes on without it.
+const PROGRESS_TIMEOUT_SECS: u64 = 10;
+
+/// The shell command Claude Code runs after each tool call: `paja hook --turns <cap>`, which
+/// tells the agent how many of its `cap` turns it has used ([`crate::hook::progress`]). It
+/// judges nothing; the deny-list hook before the call does.
+fn progress_command(exe: &Path, cap: u32) -> Result<String> {
+    Ok(format!(
+        "{} hook --turns {cap}",
+        crate::platform::quote_hook_word(exe)?
+    ))
 }
 
 /// For `paja run --check`: the deny-list hook a builder would run under passes its self-test in
@@ -96,7 +159,7 @@ pub(in crate::mestari) fn check_hook(home: &Home, root: &Path) -> Result<String>
         programs: &[],
         protected: &protected,
     };
-    let (_, stamp, _) = hook_settings(root, home, false, &allowed)?;
+    let (_, stamp, _) = hook_settings(root, home, false, &allowed, None)?;
     if let Some(dir) = stamp.parent() {
         let _ = std::fs::remove_dir(dir);
     }

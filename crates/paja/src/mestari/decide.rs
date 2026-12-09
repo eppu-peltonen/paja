@@ -98,7 +98,7 @@ fn back(round: u32, verdict: RoundVerdict, detail: String, state: &mut RunState)
 
 /// What the round leaves must be a finished change: a merge Paja handed over is finished, the
 /// round committed something, and after a review it committed a fix. A question goes to the
-/// person at once; a turn limit sends the builder back to finish smaller once and escalates the
+/// person at once; a turn limit hands the work to the next session once and escalates the
 /// second time.
 fn built(state: &mut RunState, round: u32, build: Build) -> Then {
     match build {
@@ -151,17 +151,17 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 detail: asked,
             },
         }),
-        Build::TurnLimit { note, merge } => {
+        Build::TurnLimit {
+            note,
+            merge,
+            handed,
+        } => {
             state.builder_limits += 1;
             if state.builder_limits > 1 {
-                return turn_limit_twice(note);
+                return turn_limit_twice(note, handed.left());
             }
-            state.tell(format!("{note}; asking it to finish smaller"));
-            state.feedback = format!(
-                "Your last session stopped because {note}. Finish smaller: do only what the \
-                 issue needs, avoid long explorations, commit what works, and keep outputs \
-                 short (pipe long ones through `tail` or `grep`)."
-            );
+            state.tell(format!("{note}; handing its work to the next session"));
+            state.feedback = handed.feedback(&note);
             // A merge it was finishing still has conflicts: name them, or the next round
             // starts without knowing.
             if let Some(merge) = merge {
@@ -175,14 +175,15 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
 }
 
 /// The same kind of step hit its turn limit a second time in this run: ask a person rather
-/// than spend another round.
-fn turn_limit_twice(note: String) -> Then {
+/// than spend another round, with what the step said is `left` when it said.
+fn turn_limit_twice(note: String, left: Option<String>) -> Then {
+    let left = left.map(|left| format!("\n\n{left}")).unwrap_or_default();
     Then::Escalate(Escalation {
         question: format!(
-            "In this run {note}, the second time that step stopped at its turn limit. The issue \
-             may be too big for one change: split it into smaller issues, or raise the limit \
-             with a `max-turns` line in `{MODELS_FILE}` on the default branch, then answer with \
-             what you changed."
+            "In this run {note}, the second time that step stopped at its turn limit.{left}\n\n\
+             The issue may be too big for one change: split it into smaller issues, or raise \
+             the limit with a `max-turns` line in `{MODELS_FILE}` on the default branch, then \
+             answer with what you changed."
         ),
         quoted: String::new(),
         context: String::new(),
@@ -331,7 +332,7 @@ fn judged(state: &mut RunState, round: u32, reviewed: Reviewed) -> Then {
         Reviewed::TurnLimit(note) => {
             state.review_limits += 1;
             if state.review_limits > 1 {
-                return turn_limit_twice(note);
+                return turn_limit_twice(note, None);
             }
             state.tell(format!(
                 "{note}; asking the builder to make the change easier to review"

@@ -145,6 +145,11 @@ impl Vcs for FakeVcs {
         Ok(!self.branch.borrow().since(base)?.is_empty())
     }
 
+    fn commits_since(&self, from: &str) -> Result<Vec<String>> {
+        let branch = self.branch.borrow();
+        Ok(branch.since(from)?.iter().map(|c| c.id.clone()).collect())
+    }
+
     fn plain_since(&self, from: &str) -> Result<bool> {
         let branch = self.branch.borrow();
         Ok(branch.at(from).is_some() && branch.since(from)?.iter().all(|c| c.merged.is_none()))

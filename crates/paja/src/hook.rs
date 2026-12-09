@@ -32,6 +32,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 mod commands;
+pub mod progress;
 mod protected;
 use commands::{decode_programs, valid_program};
 pub use commands::{encode_programs, Commands, COMMANDS_FILE};
@@ -124,6 +125,10 @@ pub struct Args {
     /// default branch, comma-terminated as `--programs`. Without it: the Rust names.
     #[arg(long)]
     pub protected: Option<String>,
+    /// Run as the progress hook after a tool call instead, for a session of this many turns: it
+    /// judges nothing and only tells the agent how many it has used (`progress.rs`).
+    #[arg(long, conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected"])]
+    pub turns: Option<u32>,
 }
 
 /// The boundary `args` describe. No `--programs` means no way to tell what is allowed, so it
@@ -149,8 +154,11 @@ fn bounds_for(args: Args) -> Result<Bounds> {
 
 /// `paja hook`: read one tool call on stdin and answer with an exit code Claude Code
 /// understands. 0 allows; 2 blocks, with the reason on stderr. Anything but a clear "allow"
-/// blocks, a panic included.
+/// blocks, a panic included. With `--turns` it is the progress hook instead, which never blocks.
 pub fn run(args: Args) -> ExitCode {
+    if let Some(cap) = args.turns {
+        return progress::run(cap);
+    }
     // A hook that runs past Claude Code's timeout counts as "allow"; block well before it.
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(HOOK_DEADLINE_SECS));

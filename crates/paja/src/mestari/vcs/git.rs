@@ -72,6 +72,12 @@ impl Vcs for GitVcs<'_> {
         Ok(self.git(&["rev-list", "--count", &format!("{base}..HEAD")])? != "0")
     }
 
+    fn commits_since(&self, from: &str) -> Result<Vec<String>> {
+        let range = format!("{from}..HEAD");
+        let out = self.git(&["log", "--reverse", "--format=%h %s", &range])?;
+        Ok(out.lines().map(str::to_string).collect())
+    }
+
     fn plain_since(&self, from: &str) -> Result<bool> {
         Ok(self.is_ancestor(from, "HEAD")
             && self

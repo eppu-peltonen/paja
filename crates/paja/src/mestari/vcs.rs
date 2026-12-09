@@ -34,6 +34,8 @@ pub(super) trait Vcs {
     fn head(&self) -> Result<String>;
     /// Whether the branch has commits of its own since `base`.
     fn has_commits_since(&self, base: &str) -> Result<bool>;
+    /// The branch's commits since `from`, oldest first, each as `<short id> <subject>`.
+    fn commits_since(&self, from: &str) -> Result<Vec<String>>;
     /// Whether the branch went on from `from` by plain commits: `from` is in its history and
     /// no merge commit came after it.
     fn plain_since(&self, from: &str) -> Result<bool>;

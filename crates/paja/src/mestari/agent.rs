@@ -27,7 +27,10 @@ mod deny_list;
 pub(super) mod spent;
 mod stream;
 pub(super) use claude_code::{usage_check, ClaudeCode};
-pub(super) use deny_list::{check_hook, hook_settings, Allowed};
+pub(super) use deny_list::check_hook;
+#[cfg(test)]
+use deny_list::{hook_settings, Allowed};
+use deny_list::{settings_on, HookedAgent};
 pub(super) use stream::fold_stream;
 
 /// `claude`, or the program named by `PAJA_CLAUDE` (tests point it at a fake).
@@ -459,7 +462,7 @@ const COMMAND_LINE_BUDGET: usize = 30_000;
 
 /// How a `claude -p` session starts: what it is asked, the built-in tools defined for it at all
 /// and those it may use without asking, the schema its answer is held to (if any), whether it
-/// only reads, and its model's arguments.
+/// only reads, its model's arguments and its turn limit (for the progress hook).
 #[derive(Clone, Copy)]
 struct Session<'a> {
     prompt: &'a str,
@@ -468,6 +471,7 @@ struct Session<'a> {
     schema: Option<&'a Value>,
     read_only: bool,
     model_args: &'a [String],
+    max_turns: u32,
 }
 
 /// The length of `cmd`'s command line as Windows quotes it for an `.exe`, with the sandbox's
@@ -544,6 +548,7 @@ fn claude_with(
         schema,
         read_only,
         model_args,
+        max_turns,
     } = *session;
     let program = claude_program();
     let harness = match (harness == Harness::DefaultBranch)
@@ -567,21 +572,12 @@ fn claude_with(
     let (settings, stamp, exe) = if !needs_hook {
         (String::new(), PathBuf::new(), PathBuf::new())
     } else {
-        // The programs the project allows and the names it protects, as main has them; a file
-        // that can't be read or parsed stops the agent before it starts.
-        let programs = match programs {
-            Some(given) => Ok(given.to_vec()),
-            None => read_from_base(&env.path, base, crate::hook::COMMANDS_FILE)
-                .and_then(|text| crate::hook::Commands::parse(text.as_deref()))
-                .map(|c| if read_only { c.reviewer } else { c.builder }),
-        }?;
-        let protected = read_from_base(&env.path, base, crate::hook::PROTECTED_FILE)
-            .and_then(|text| crate::hook::parse_protected(text.as_deref()))?;
-        let allowed = Allowed {
-            programs: &programs,
-            protected: &protected,
+        let agent = HookedAgent {
+            programs,
+            read_only,
+            max_turns,
         };
-        hook_settings(&env.path, home, read_only, &allowed)?
+        settings_on(home, &env.path, base, &agent)?
     };
     // The prompt goes on stdin, not the command line: a review prompt holds the diff, and
     // Windows refuses a command line over 32,767 characters (os error 206).
@@ -2429,7 +2425,7 @@ mod tests {
             programs: &[],
             protected: &[],
         };
-        let err = hook_settings(&root, &home, false, &none).unwrap_err();
+        let err = hook_settings(&root, &home, false, &none, None).unwrap_err();
         assert!(format!("{err:#}").contains("is not valid UTF-8"), "{err:#}");
     }
 
