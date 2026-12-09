@@ -26,7 +26,9 @@ and `desk/ui/*.js`, no `style` attribute and no write to an element's `.style`. 
 has, every text colour from the support or error tokens (`color: var(--cds-support-…)` or `var(--cds-text-error)`)
 outside `tokens.css`: a state shows through the status indicator or a notification (see Status), never as coloured
 text. And it holds, at the count `main` has, every pixel width or height (`width`, `height` and their `min-` and
-`max-`) and every `filter` outside `tokens.css`: a size comes from the spacing scale or a size token, and a colour
+`max-`), every pixel grid track (`grid-template-rows`, `grid-template-columns`, `grid-auto-rows`,
+`grid-auto-columns`), every pixel offset (`top`, `right`, `bottom`, `left`, `inset`) and every `filter` outside
+`tokens.css`: a size comes from the spacing scale or a size token, and a colour
 never comes from a filter. The sizes this document sets in pixels (the 5px meter and stage bars, the 16px navigation
 icon, the visually-hidden 1px) are inherited.
 
@@ -113,6 +115,12 @@ a rule takes the ones it needs from one style:
 
 `size-small` (32px), `size-medium` (40px) and `size-large` (48px) are the heights of controls: buttons, fields and
 selects. `header-height` (48px) is the header's. A control picks one size for its kind and keeps it everywhere.
+
+Grid tracks, position offsets and height caps take the scale too: a fixed row or column is a spacing or size token, an
+offset is a token or a percentage (a line centred in its row sits at `top: 50%` with a translate), and a box that
+scrolls past a height is capped in rem on the 8px grid (the progress list's 14rem, the run record's 22.5rem). The
+structure check holds every pixel value in them, so a raw size there needs no one's eye. Borders, outlines and the
+inherited pixel sizes above stay as they are.
 
 ## Rules
 

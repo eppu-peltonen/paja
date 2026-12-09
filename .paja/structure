@@ -72,10 +72,10 @@ forbid crates/paja/src/init*/** crate::mcp\b -- init is below the MCP server; mo
 forbid desk/ui/*.css !desk/ui/tokens.css #[0-9a-fA-F]{3,8}([^\w-]|$)|\b(rgba?|hsla?)\( -- use a colour token from desk/ui/tokens.css by its role (docs/design/desk.md, Colour); an item's own colour is a class from the item-tag palette
 forbid desk/ui/*.css !desk/ui/tokens.css \bfont(-size)?\s*:[^;}]*\d(px|r?em|pt|%|vw|vh)|\bfont-size\s*:\s*(\.?\d|x*-?small|medium|x*-?large|larger|smaller) -- use a type style's tokens from desk/ui/tokens.css (docs/design/desk.md, Type)
 forbid desk/ui/*.css !desk/ui/tokens.css \b(padding|margin|gap|row-gap|column-gap)(-[a-z-]+)?\s*:[^;}]*\d(\.\d+)?px -- use a spacing token from desk/ui/tokens.css (docs/design/desk.md, Spacing)
-# Widths and heights come from the spacing scale or a size token, and no colour comes from a
-# `filter`. Counted as a ratchet: the 5px meter and stage bars, the 16px navigation icon, the
-# visually-hidden 1px and the narrow-window breakpoint are inherited.
-forbid desk/ui/*.css !desk/ui/tokens.css \b(min-|max-)?(width|height)\s*:[^;}]*\d(\.\d+)?px|\bfilter\s*: -- take the size from a spacing or size token in desk/ui/tokens.css (docs/design/desk.md, Spacing and Sizes); no filter on a colour
+# Widths, heights, grid tracks and position offsets come from the spacing scale or a size token,
+# and no colour comes from a `filter`. Counted as a ratchet: the 5px meter and stage bars, the 16px
+# navigation icon, the visually-hidden 1px and the narrow-window breakpoint are inherited.
+forbid desk/ui/*.css !desk/ui/tokens.css \b(min-|max-)?(width|height)\s*:[^;}]*\d(\.\d+)?px|(^|[;{\s])(top|right|bottom|left|inset(-[a-z-]+)?|grid-template-(rows|columns)|grid-auto-(rows|columns))\s*:[^;}]*\d(\.\d+)?px|\bfilter\s*: -- take the size from a spacing or size token in desk/ui/tokens.css (docs/design/desk.md, Spacing and Sizes); no filter on a colour
 # A state shows through the status indicator or a notification, never as text in a support or
 # error colour. Counted as a ratchet: the status tones, the field error, `.error`, the meter's
 # near-limit figure, the recommended option and the needs-you action line are inherited.
