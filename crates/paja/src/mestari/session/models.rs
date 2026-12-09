@@ -85,116 +85,122 @@ impl Models {
     }
 
     /// [`Models::parse`], with errors naming the default branch the file was read from.
-    #[expect(clippy::too_many_lines, reason = "split: one fn per kind of line")]
     pub fn parse_on(text: &str, branch: &str) -> Result<Self> {
         let mut models = Models::default();
-        let plain = plain_word;
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let at = || format!("{MODELS_FILE} on {branch}, line {}: {line:?}", i + 1);
+            let at = format!("{MODELS_FILE} on {branch}, line {}: {line:?}", i + 1);
             let words: Vec<&str> = line.split_whitespace().collect();
             let (role, rest) = (words[0], &words[1..]);
-            if let Some(bad) = rest.iter().find(|w| !plain(w)) {
+            if let Some(bad) = rest.iter().find(|w| !plain_word(w)) {
                 bail!(
-                    "{}: {bad:?} is not a plain model or effort name; use names such as `sonnet` \
-                     or `claude-opus-4-1` (letters, digits, `.`, `-`, `_`, `[`, `]`)",
-                    at()
+                    "{at}: {bad:?} is not a plain model or effort name; use names such as \
+                     `sonnet` or `claude-opus-4-1` (letters, digits, `.`, `-`, `_`, `[`, `]`)"
                 );
             }
-            if role == "max-turns" {
-                let (Some(named), Some(Ok(limit)), 2) = (
-                    rest.first(),
-                    rest.get(1).map(|n| n.parse::<u32>()),
-                    rest.len(),
-                ) else {
-                    bail!("{}: write it as `max-turns <role> <turns>`", at());
-                };
-                if !ROLES.contains(named) {
-                    unknown_role(&at(), named);
-                    models.skip(named);
-                    continue;
-                }
-                if limit == 0 {
-                    bail!("{}: a turn limit must be at least 1", at());
-                }
-                if models.max_turns.insert(named.to_string(), limit).is_some() {
-                    bail!(
-                        "{}: `max-turns {named}` is named twice; keep one line",
-                        at()
-                    );
-                }
-                continue;
-            }
-            if role == "window" {
-                let (weekly, number) = match rest {
-                    [number] => (false, number),
-                    ["weekly", number] => (true, number),
-                    _ => bail!(
-                        "{}: write it as `window <percent>` (the session window) or `window \
-                         weekly <percent>`",
-                        at()
-                    ),
-                };
-                let Ok(percent) = number.parse::<u32>() else {
-                    bail!(
-                        "{}: write it as `window <percent>` (the session window) or `window \
-                         weekly <percent>`",
-                        at()
-                    );
-                };
-                if !(1..=100).contains(&percent) {
-                    bail!("{}: the window share must be from 1 to 100 percent", at());
-                }
-                let (slot, line) = if weekly {
-                    (&mut models.window_weekly, "window weekly")
-                } else {
-                    (&mut models.window, "window")
-                };
-                if slot.replace(percent).is_some() {
-                    bail!("{}: `{line}` is named twice; keep one line", at());
-                }
-                continue;
-            }
-            if role == "fallback" {
-                let [model] = rest else {
-                    bail!("{}: write it as `fallback <model>`", at());
-                };
-                if models.fallback.replace(model.to_string()).is_some() {
-                    bail!("{}: `fallback` is named twice; keep one line", at());
-                }
-                continue;
-            }
-            if !ROLES.contains(&role) {
-                unknown_role(&at(), role);
-                models.skip(role);
-                continue;
-            }
-            let (model, effort) = match rest {
-                [model] => (model, None),
-                [model, effort] => (model, Some(effort.to_string())),
-                _ => bail!("{}: write it as `{role} <model> [effort]`", at()),
-            };
-            if let Some(effort) = &effort {
-                if !EFFORTS.contains(&effort.as_str()) {
-                    bail!(
-                        "{}: unknown effort {effort:?}; use one of {}",
-                        at(),
-                        EFFORTS.join(", ")
-                    );
-                }
-            }
-            let chosen = RoleModel {
-                model: model.to_string(),
-                effort,
-            };
-            if models.roles.insert(role.to_string(), chosen).is_some() {
-                bail!("{}: the role {role} is named twice; keep one line", at());
+            match role {
+                "max-turns" => models.max_turns_line(rest, &at)?,
+                "window" => models.window_line(rest, &at)?,
+                "fallback" => models.fallback_line(rest, &at)?,
+                _ => models.role_line(role, rest, &at)?,
             }
         }
         Ok(models)
+    }
+
+    /// A `max-turns <role> <turns>` line (`rest`, the words after `max-turns`), at `at`.
+    fn max_turns_line(&mut self, rest: &[&str], at: &str) -> Result<()> {
+        let (Some(named), Some(Ok(limit)), 2) = (
+            rest.first(),
+            rest.get(1).map(|n| n.parse::<u32>()),
+            rest.len(),
+        ) else {
+            bail!("{at}: write it as `max-turns <role> <turns>`");
+        };
+        if !ROLES.contains(named) {
+            unknown_role(at, named);
+            self.skip(named);
+            return Ok(());
+        }
+        if limit == 0 {
+            bail!("{at}: a turn limit must be at least 1");
+        }
+        if self.max_turns.insert(named.to_string(), limit).is_some() {
+            bail!("{at}: `max-turns {named}` is named twice; keep one line");
+        }
+        Ok(())
+    }
+
+    /// A `window <percent>` or `window weekly <percent>` line (`rest`, the words after
+    /// `window`), at `at`.
+    fn window_line(&mut self, rest: &[&str], at: &str) -> Result<()> {
+        let shape = || {
+            anyhow::anyhow!(
+                "{at}: write it as `window <percent>` (the session window) or `window weekly \
+                 <percent>`"
+            )
+        };
+        let (weekly, number) = match rest {
+            [number] => (false, number),
+            ["weekly", number] => (true, number),
+            _ => return Err(shape()),
+        };
+        let percent = number.parse::<u32>().map_err(|_| shape())?;
+        if !(1..=100).contains(&percent) {
+            bail!("{at}: the window share must be from 1 to 100 percent");
+        }
+        let (slot, line) = if weekly {
+            (&mut self.window_weekly, "window weekly")
+        } else {
+            (&mut self.window, "window")
+        };
+        if slot.replace(percent).is_some() {
+            bail!("{at}: `{line}` is named twice; keep one line");
+        }
+        Ok(())
+    }
+
+    /// A `fallback <model>` line (`rest`, the words after `fallback`), at `at`.
+    fn fallback_line(&mut self, rest: &[&str], at: &str) -> Result<()> {
+        let [model] = rest else {
+            bail!("{at}: write it as `fallback <model>`");
+        };
+        if self.fallback.replace(model.to_string()).is_some() {
+            bail!("{at}: `fallback` is named twice; keep one line");
+        }
+        Ok(())
+    }
+
+    /// A `<role> <model> [effort]` line, at `at`; one naming a role this Paja doesn't know is
+    /// skipped with a warning.
+    fn role_line(&mut self, role: &str, rest: &[&str], at: &str) -> Result<()> {
+        if !ROLES.contains(&role) {
+            unknown_role(at, role);
+            self.skip(role);
+            return Ok(());
+        }
+        let (model, effort) = match rest {
+            [model] => (model, None),
+            [model, effort] => (model, Some(effort.to_string())),
+            _ => bail!("{at}: write it as `{role} <model> [effort]`"),
+        };
+        if let Some(effort) = effort.as_deref().filter(|e| !EFFORTS.contains(e)) {
+            bail!(
+                "{at}: unknown effort {effort:?}; use one of {}",
+                EFFORTS.join(", ")
+            );
+        }
+        let chosen = RoleModel {
+            model: model.to_string(),
+            effort,
+        };
+        if self.roles.insert(role.to_string(), chosen).is_some() {
+            bail!("{at}: the role {role} is named twice; keep one line");
+        }
+        Ok(())
     }
 
     /// These models with the person's `choices` (role to model) over the file's lines.

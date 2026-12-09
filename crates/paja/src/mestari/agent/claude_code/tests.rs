@@ -124,6 +124,18 @@ fn each_kind_of_session_gets_the_tools_it_had() {
 }
 
 #[test]
+fn the_turn_limit_flag_is_the_cap_the_prompt_states() {
+    let models = Models::parse("max-turns review-2 12\n").unwrap();
+    for role in ["build", "review-2", "triage"] {
+        let cap = models.max_turns(role);
+        assert_eq!(
+            model_args(&models, role)[..2],
+            ["--max-turns".to_string(), cap.to_string()]
+        );
+    }
+}
+
+#[test]
 fn an_agent_that_answers_from_its_prompt_has_no_tools_at_all() {
     assert!(allowed_tools(Access::Prompt).is_empty());
     assert_eq!(defined_tools(Access::Prompt), "");

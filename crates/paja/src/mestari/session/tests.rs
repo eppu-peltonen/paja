@@ -144,12 +144,8 @@ fn every_roles_prompt_states_that_roles_turn_limit() {
         let told = request.told();
         assert!(told.starts_with("Do it."), "{role}: {told}");
         assert!(told.contains(&limit(cap)), "{role}: {told}");
-        // The same value Claude Code gets as `--max-turns`.
+        // The role's cap, which Claude Code's implementation passes on as its turn limit.
         assert_eq!(request.max_turns(), cap, "{role}");
-        assert_eq!(
-            models.args(role)[..2],
-            ["--max-turns".to_string(), cap.to_string()]
-        );
     }
     // An agent with no tools answers in one turn and isn't told a limit.
     let interview = Request::new(
