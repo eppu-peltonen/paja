@@ -219,16 +219,34 @@ fn to_record(at: &At, problems: &[String], told: bool) -> (Vec<RunEvent>, Option
     (events, notice)
 }
 
-/// Whether item `number` of `repo` reported a problem since its latest `run.started`.
+/// Whether item `number` of `repo` reported a problem in its latest run ([`latest_run_start`]).
 fn reported_in_run(events: &[Event], repo: &str, number: u64) -> bool {
-    let mine = |e: &&Event| e.data["repo"] == repo && e.data["number"] == number;
-    let start = events
+    let mine: Vec<&Event> = events
         .iter()
-        .rposition(|e| e.kind == EV_STARTED && mine(&e))
-        .unwrap_or(0);
-    events[start..]
+        .filter(|e| e.data["repo"] == repo && e.data["number"] == number)
+        .collect();
+    mine[latest_run_start(&mine)..]
         .iter()
-        .any(|e| e.kind == EV_PROBLEM && mine(&e))
+        .any(|e| e.kind == EV_PROBLEM)
+}
+
+/// Where the latest run of an item begins among its events `mine`, oldest first: at its latest
+/// `run.started`, or earlier at the first problem the planning agent reported after the run
+/// before it, since the pool plans an item before its run starts. 0 when it never started.
+pub(super) fn latest_run_start(mine: &[&Event]) -> usize {
+    let mut starts = mine
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == EV_STARTED)
+        .map(|(at, _)| at)
+        .rev();
+    let Some(latest) = starts.next() else {
+        return 0;
+    };
+    let after = starts.next().map_or(0, |before| before + 1);
+    (after..latest)
+        .find(|&at| mine[at].kind == EV_PROBLEM && mine[at].data["role"] == "plan")
+        .unwrap_or(latest)
 }
 
 /// One problem's latest wording, and the runs that reported it: `(repo, number, run)`, the run

@@ -301,6 +301,9 @@ pub(super) fn markdown(record: &Record) -> String {
             if let Some(error) = &plan.error {
                 out.push(format!("- Planning failed: {}", inline(error)));
             }
+            for problem in &plan.problems {
+                out.push(format!("- Problem reported by plan: {}", inline(problem)));
+            }
             if let Some(account) = &plan.account {
                 account_lines(&mut out, "###", account);
                 out.push(String::new());

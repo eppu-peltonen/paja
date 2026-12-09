@@ -155,6 +155,14 @@ fn three_refusals_in_a_step_are_reported_naming_the_programs() {
 
 #[test]
 fn a_run_has_reported_once_it_records_a_problem_after_it_started() {
+    // The planning agent's report, made before the run started, is the run's.
+    let mut planned = event(1, 0, EV_PROBLEM, Some(5), "jq is missing");
+    planned.data["role"] = json!("plan");
+    assert!(reported_in_run(
+        &[planned, event(2, 0, EV_STARTED, Some(5), "")],
+        "acme/app",
+        5
+    ));
     let events = vec![
         event(1, 0, EV_PROBLEM, Some(5), "old"),
         event(2, 0, EV_STARTED, Some(5), ""),

@@ -14,6 +14,7 @@ use super::plan::EV_POOL_PLANNED;
 use super::pool::{
     self, PoolStatus, EV_POOL_PLANNING, EV_POOL_STARTED, EV_POOL_STOPPED, EV_POOL_WORKER,
 };
+use super::problems::latest_run_start;
 use super::usage::{window_is_session, window_steps};
 use super::{RoundVerdict, StepUsage, EV_ARBITRATED, EV_LANDED, EV_ROUND, EV_STARTED, EV_STEP};
 use crate::events::Event;
@@ -307,9 +308,8 @@ fn card_of(item: &WorkItem, mine: &[&Event]) -> Card {
         started_ms,
         landed_ms,
         took_ms: started_ms.zip(landed_ms).map(|(s, l)| l.saturating_sub(s)),
-        problem: mine
+        problem: mine[latest_run_start(mine)..]
             .iter()
-            .skip(mine.iter().rposition(|e| e.kind == EV_STARTED).unwrap_or(0))
             .any(|e| e.kind == EV_PROBLEM),
     }
 }
@@ -933,5 +933,24 @@ mod tests {
                 ("seven_day".to_string(), "weekly".to_string(), 70.0)
             ]
         );
+    }
+
+    #[test]
+    fn a_card_is_marked_while_its_latest_run_reported_a_problem_its_plan_included() {
+        let problem = |seq: u64, role: &str| {
+            event(
+                seq,
+                EV_PROBLEM,
+                json!({"number": 1, "role": role, "text": "jq is missing"}),
+            )
+        };
+        let started = |seq: u64| event(seq, EV_STARTED, json!({"number": 1}));
+        let card = |events: &[Event]| {
+            let mine: Vec<&Event> = events.iter().collect();
+            card_of(&item(1, "active", true), &mine).problem
+        };
+        // The pool plans the item before its run starts.
+        assert!(card(&[problem(1, "plan"), started(2)]));
+        assert!(!card(&[started(1), problem(2, "build"), started(3)]));
     }
 }

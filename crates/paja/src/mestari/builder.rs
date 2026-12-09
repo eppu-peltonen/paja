@@ -128,6 +128,8 @@ impl Built {
 }
 
 /// The question the builder asked in its final message `text`, if it asked one.
+/// Its sibling for `PAJA-PROBLEM:` lines is [`problems::problems_in`](super::problems::problems_in),
+/// kept with the problems module, which owns that format.
 fn question_in(text: &str) -> Option<String> {
     let start = text
         .match_indices(ASK)

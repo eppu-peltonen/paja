@@ -79,6 +79,9 @@ pub struct PlanPart {
     /// The planning agent's own account (`run.account`, role `plan`); None when the plan came
     /// from a `Touches:` line, `.paja/open` said `off`, or the log is older.
     pub account: Option<Account>,
+    /// The problems with its environment the planning agent reported (`run.problem`, role
+    /// `plan`), as it said them: a report, never acted on.
+    pub problems: Vec<String>,
 }
 
 /// A step's own final account, as `.paja/open` published it (`run.account`), redacted.
@@ -468,18 +471,11 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     let mut landed_pr: Option<String> = None;
     // The arbiter's account is recorded just before its `run.arbitrated`.
     let mut arbiter_account: Option<Account> = None;
+    let mut plan_problems: Vec<String> = Vec::new();
     for event in &mine {
         let data = &event.data;
         match event.kind.as_str() {
-            EV_POOL_PLANNED => {
-                record.plan = Some(PlanPart {
-                    paths: strings(&data["paths"]),
-                    source: text(&data["source"]),
-                    high_risk: data["high_risk"].as_bool(),
-                    error: text(&data["error"]),
-                    account: None,
-                })
-            }
+            EV_POOL_PLANNED => record.plan = Some(plan_of(data, &mut plan_problems)),
             EV_ACCOUNT => {
                 let Some(account) = account_of(data) else {
                     continue;
@@ -503,28 +499,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     }
                 }
             }
-            EV_TRANSCRIPT => {
-                let round = small(&data["round"]).unwrap_or(0);
-                let path = text(&data["path"]);
-                let commit = text(&data["commit"]);
-                let published = data["published"] == true;
-                let link = match (&path, &commit) {
-                    (Some(path), Some(commit)) if published => blob_link(&item.url, commit, path),
-                    _ => None,
-                };
-                round_of(&mut record.runs, round)
-                    .transcripts
-                    .push(Transcript {
-                        round,
-                        role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
-                        reviewer: small(&data["reviewer"]),
-                        published,
-                        path,
-                        commit,
-                        reason: text(&data["reason"]),
-                        link,
-                    });
-            }
+            EV_TRANSCRIPT => transcript_of(&mut record.runs, data, &item.url),
             EV_POOL_ADMITTED => record.admitted.push(Admission {
                 worker: data["worker"].as_u64(),
                 paths: strings(&data["paths"]),
@@ -589,6 +564,8 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     }
                 }
             }
+            // The planning agent reports before the plan it makes is recorded.
+            EV_PROBLEM if data["role"] == "plan" => plan_problems.extend(said(data)),
             EV_PROBLEM => problem_of(&mut record.runs, data),
             EV_STEP_DISCARDED => record.discarded.push(Discarded {
                 run: record.runs.len().max(1),
@@ -690,6 +667,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
             _ => {}
         }
     }
+    plan_problems_left(&mut record.plan, plan_problems);
     settle(&mut record.runs);
     record.spent = Spent {
         by_role: spend
@@ -702,6 +680,58 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     record
 }
 
+/// The plan a `pool.planned` records, with the problems its planning agent reported before it
+/// (`pending`, taken).
+fn plan_of(data: &Value, pending: &mut Vec<String>) -> PlanPart {
+    PlanPart {
+        paths: strings(&data["paths"]),
+        source: text(&data["source"]),
+        high_risk: data["high_risk"].as_bool(),
+        error: text(&data["error"]),
+        account: None,
+        problems: std::mem::take(pending),
+    }
+}
+
+/// Problems a planning agent reported that no later `pool.planned` took: the latest plan's,
+/// or, in a log with no plan, a plan of their own.
+fn plan_problems_left(plan: &mut Option<PlanPart>, left: Vec<String>) {
+    if left.is_empty() {
+        return;
+    }
+    let plan = plan.get_or_insert_with(|| plan_of(&Value::Null, &mut Vec::new()));
+    plan.problems.extend(left);
+}
+
+/// A `run.transcript`, under its round.
+fn transcript_of(runs: &mut Vec<Run>, data: &Value, url: &str) {
+    let round = small(&data["round"]).unwrap_or(0);
+    let path = text(&data["path"]);
+    let commit = text(&data["commit"]);
+    let published = data["published"] == true;
+    let link = match (&path, &commit) {
+        (Some(path), Some(commit)) if published => blob_link(url, commit, path),
+        _ => None,
+    };
+    round_of(runs, round).transcripts.push(Transcript {
+        round,
+        role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
+        reviewer: small(&data["reviewer"]),
+        published,
+        path,
+        commit,
+        reason: text(&data["reason"]),
+        link,
+    });
+}
+
+/// A `run.problem`'s text, trimmed; none when it is empty.
+fn said(data: &Value) -> Option<String> {
+    text(&data["text"])
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// A `run.problem`, under the latest step of its round with its role and reviewer (one of its
 /// own when the log has no such step).
 fn problem_of(runs: &mut Vec<Run>, data: &Value) {
@@ -710,7 +740,7 @@ fn problem_of(runs: &mut Vec<Run>, data: &Value) {
         text(&data["role"]).unwrap_or_default(),
         small(&data["reviewer"]),
     );
-    let Some(said) = text(&data["text"]).filter(|t| !t.trim().is_empty()) else {
+    let Some(said) = said(data) else {
         return;
     };
     let at = round
@@ -1392,5 +1422,45 @@ mod tests {
         assert!(record.spec.drafted);
         assert!(record.markdown.contains("Drafted with `paja work draft`."));
         assert!(record.markdown.contains("- Worker 2 error: it broke"));
+    }
+
+    #[test]
+    fn a_problem_the_planning_agent_reports_goes_under_the_plan_not_a_run() {
+        let problem = json!({"round": 0, "role": "plan", "text": " jq is missing "});
+        let planned = json!({"paths": ["a.rs"], "source": "plan"});
+        let started = json!({"env": "work-7"});
+        let build = json!({"round": 1, "role": "build"});
+        // The planning agent reports before its plan is recorded, and a test log after it.
+        for (first, second) in [(&problem, &planned), (&planned, &problem)] {
+            let kind = |d: &Value| {
+                if d == &problem {
+                    EV_PROBLEM
+                } else {
+                    EV_POOL_PLANNED
+                }
+            };
+            let events = [
+                event(1, kind(first), first.clone()),
+                event(2, kind(second), second.clone()),
+                event(3, EV_STARTED, started.clone()),
+                event(4, EV_STEP, build.clone()),
+            ];
+            let record = from_events(&events, &item(Status::Active));
+            assert_eq!(record.plan.clone().unwrap().problems, ["jq is missing"]);
+            assert_eq!(record.runs.len(), 1, "{:?}", record.runs);
+            let steps = record
+                .runs
+                .iter()
+                .flat_map(|r| &r.rounds)
+                .flat_map(|r| &r.steps);
+            assert!(steps.clone().all(|s| s.role != "plan"), "{:?}", record.runs);
+            assert!(
+                record
+                    .markdown
+                    .contains("- Problem reported by plan: jq is missing"),
+                "{}",
+                record.markdown
+            );
+        }
     }
 }
