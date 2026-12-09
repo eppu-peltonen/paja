@@ -4,10 +4,11 @@
 use serde_json::json;
 
 use super::scripted::Scripted;
-use super::{Answer, Ended};
+use super::{Access, Answer, Ended, Request};
 use crate::ahjo::Env;
 use crate::home::Home;
 use crate::jono::WorkItem;
+use crate::mestari::turns::limit;
 use crate::mestari::{
     ask_reviewer, build, decide, read_change, Allowed, Build, Gate, Happened, Models, Resumable,
     Reviewed, Round, RunState, Scene, Sessions, Then,
@@ -118,6 +119,48 @@ fn built(
     let mut spent = Vec::new();
     let built = build(scene, 1, role, feedback, &resumable, &mut spent, &allowed);
     (built, spent)
+}
+
+#[test]
+fn every_roles_prompt_states_that_roles_turn_limit() {
+    let world = world();
+    // Caps set in `.paja/models` for some roles; the rest take the defaults.
+    let models =
+        Models::parse("max-turns build 50\nmax-turns review-2 12\nmax-turns plan 15\n").unwrap();
+    let caps = [
+        ("build", 50),
+        ("fix", 80),
+        ("review", 30),
+        ("re-review", 30),
+        ("review-2", 12),
+        ("arbiter", 30),
+        ("plan", 15),
+        ("spec", 30),
+        ("survey", 30),
+        ("triage", 30),
+    ];
+    for (role, cap) in caps {
+        let request = Request::new(&world.env, "base1", &models, role, "Do it.", Access::Read);
+        let told = request.told();
+        assert!(told.starts_with("Do it."), "{role}: {told}");
+        assert!(told.contains(&limit(cap)), "{role}: {told}");
+        // The same value Claude Code gets as `--max-turns`.
+        assert_eq!(request.max_turns(), cap, "{role}");
+        assert_eq!(
+            models.args(role)[..2],
+            ["--max-turns".to_string(), cap.to_string()]
+        );
+    }
+    // An agent with no tools answers in one turn and isn't told a limit.
+    let interview = Request::new(
+        &world.env,
+        "base1",
+        &models,
+        "interview",
+        "Ask.",
+        Access::Prompt,
+    );
+    assert_eq!(interview.told(), "Ask.");
 }
 
 #[test]
