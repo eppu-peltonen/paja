@@ -56,6 +56,18 @@ impl Spend {
         self.wall_ms += step.duration_ms.unwrap_or(0);
     }
 
+    /// Add what `other` spent, its unknown steps included.
+    fn absorb(&mut self, other: &Spend) {
+        self.steps += other.steps;
+        self.unknown_steps += other.unknown_steps;
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_input_tokens += other.cache_read_input_tokens;
+        self.cache_creation_input_tokens += other.cache_creation_input_tokens;
+        self.turns += other.turns;
+        self.wall_ms += other.wall_ms;
+    }
+
     /// Every token kind added up.
     pub fn tokens(&self) -> u64 {
         self.input_tokens
@@ -279,14 +291,7 @@ pub fn summarise(
             continue;
         }
         let outcome = acc.outcome.unwrap_or("active");
-        total.steps += acc.spend.steps;
-        total.unknown_steps += acc.spend.unknown_steps;
-        total.input_tokens += acc.spend.input_tokens;
-        total.output_tokens += acc.spend.output_tokens;
-        total.cache_read_input_tokens += acc.spend.cache_read_input_tokens;
-        total.cache_creation_input_tokens += acc.spend.cache_creation_input_tokens;
-        total.turns += acc.spend.turns;
-        total.wall_ms += acc.spend.wall_ms;
+        total.absorb(&acc.spend);
         if outcome == "landed" {
             landed += 1;
             rounds.push(acc.rounds);
