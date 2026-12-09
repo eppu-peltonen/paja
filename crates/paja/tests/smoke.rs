@@ -15860,7 +15860,9 @@ fn harness_went_in_a_file(f: &Factory) -> bool {
 #[test]
 fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrapping_counts() {
     // On its own, `claude`'s command line fits: the harness goes with --append-system-prompt.
-    let f = with_harness(27_600);
+    // The line also carries both hooks' commands (the deny-list's and the progress hook's), each
+    // naming the hook binary, whose path is longest on Windows; the size leaves room for them.
+    let f = with_harness(26_800);
     let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
     let calls = f.claude_calls();
@@ -15872,8 +15874,8 @@ fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrappi
     );
     // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
     // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The
-    // excess is about 1,800 characters, so this needs a new size if that wrapping shrinks.
-    let f = with_harness(27_600);
+    // excess is about 1,000 characters, so this needs a new size if that wrapping shrinks.
+    let f = with_harness(26_800);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
         &f.home,
