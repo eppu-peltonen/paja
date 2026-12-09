@@ -29,7 +29,7 @@ mod stream;
 pub(super) use claude_code::{usage_check, ClaudeCode};
 pub(super) use deny_list::check_hook;
 #[cfg(test)]
-use deny_list::{hook_settings, Allowed};
+use deny_list::Allowed;
 use deny_list::{settings_on, HookedAgent};
 pub(super) use stream::fold_stream;
 
@@ -2413,6 +2413,7 @@ mod tests {
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn hook_settings_refuses_a_worktree_whose_path_is_not_utf8() {
+        use super::deny_list::hook_settings;
         // Claude Code's hook command is a string: a worktree it can't name gets no agent, not
         // one without its hook. Environments live under the home, whose own path the run
         // refuses first, so only this test reaches the hook's refusal.

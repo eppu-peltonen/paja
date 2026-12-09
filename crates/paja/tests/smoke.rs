@@ -15874,7 +15874,7 @@ fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrappi
     );
     // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
     // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The
-    // excess is about 1,000 characters, so this needs a new size if that wrapping shrinks.
+    // excess is about 3,000 characters, so this needs a new size if that wrapping shrinks.
     let f = with_harness(26_800);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
