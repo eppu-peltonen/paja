@@ -680,13 +680,16 @@ three more):
    dropped. Every escalation question, the builder's and a reviewer's alike, is redacted, has its mentions, code
    fences and comment markers made inert, and has its middle cut (marked "(cut short)") if it runs past 20,000
    characters (`QUOTED_CHARS`), before it goes on the issue.
-   **Problems with the environment.** The builder and the reviewers are told, in one sentence, how to report
-   something in their environment that is broken or missing and stands in their way (a tool, a file, a permission, a
-   check): the builder with a line of its final message starting `PAJA-PROBLEM:` (`builder.rs`'s `problems_in` reads
-   them, one per line; the word mid-sentence is no report), a reviewer in the optional `problems` list of its schema.
-   It is not for questions about the issue nor findings about the change, and it changes no verdict: the round goes on
+   **Problems with the environment.** Every agent (builder, reviewers, planner, arbiters and the talk with Mestari,
+   spec writer, triage, Huolto's look, compare and propose, the interview and `init`'s agents) is told, in one sentence
+   (`problems.rs`'s `report_problems`), how to report something in its environment that is broken or missing and
+   stands in its way (a tool, a file, a permission, a check): a free-text agent with a line of its final message
+   starting `PAJA-PROBLEM:` (`problems_in` reads them, one per line; the word mid-sentence is no report), one that
+   answers in a schema in an optional list of strings, `problems` (`environment_problems` for Huolto, whose
+   `problems` are design problems).   It is not for questions about the issue nor findings about the change, and it changes no verdict: the round goes on
    as it would have. Mestari (`problems.rs`) records each report as `run.problem` (`repo`, `number`, `round`, `role`,
-   `reviewer`, `text`, cut at 2,000 characters). Each step's spend (`run.round`'s `steps`) also carries `refused`, the
+   `reviewer`, `text`, cut at 2,000 characters); `number` and `round` are left out for an agent outside an item's
+   run (`repo` too for the interview and a new project), and Posti sends one notice per such session. Each step's spend (`run.round`'s `steps`) also carries `refused`, the
    program (or tool) of each call the deny-list hook refused in that session, read from the stream where the hook's
    `Blocked by Paja's deny-list` result reaches it (`agent/stream.rs`); three or more in one step are recorded as a
    `run.problem` of Mestari's own naming the programs. The first `run.problem` of a run sends one Posti notice

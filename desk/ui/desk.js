@@ -1056,7 +1056,7 @@ function renderSide() {
     const shown = V.feedLine(line);
     return el("div", { className: "feed" }, [
       el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
-      tagText(line.number),
+      line.number == null ? "" : tagText(line.number),
       el("span", {}, shown.lead),
       statusEl(shown.state),
       shown.text ? el("span", { title: line.problem }, shown.text) : "",

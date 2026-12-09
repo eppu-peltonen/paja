@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::agent::{choose_backend, start_sandbox, ClaudeCode, GitGuard};
 use super::checks::run_checks;
+use super::problems::{self, Reports};
 use super::session::{Access, Agent, Request};
 use super::vcs::{git, read_from_base};
 use super::{Models, MODELS_FILE};
@@ -68,12 +69,15 @@ pub fn init_agent(
     let request = Request::new(&env, base, &models, "init", prompt, Access::Read)
         .schema(schema)
         .without_harness();
-    answer_of(&ClaudeCode::new(home), &request)
+    answer_of(home, &ClaudeCode::new(home), &request)
 }
 
 /// The structured answer an init agent gives `request`.
-fn answer_of(agent: &dyn Agent, request: &Request) -> Result<Value> {
+fn answer_of(home: &Home, agent: &dyn Agent, request: &Request) -> Result<Value> {
     let answer = agent.run(request)?.finished()?;
+    let said = problems::said(&answer, Reports::Schema("problems"));
+    let checkout = &request.env.repo;
+    problems::report_outside(home, checkout, None, "init", &said, answer.spent.as_ref());
     answer
         .output()
         .context("the init agent returned no answer")?
@@ -156,6 +160,10 @@ pub fn skeleton_agent(
     let result = ClaudeCode::new(home)
         .run(&request)
         .and_then(|a| a.finished());
+    if let Ok(answer) = &result {
+        let said = problems::said(answer, Reports::Line);
+        problems::report_outside(home, dir, None, "init", &said, answer.spent.as_ref());
+    }
     drop(sandbox);
     result?;
     // The agent may run local git, but the skeleton must stay uncommitted on the new branch:
@@ -207,7 +215,7 @@ pub fn scratch_agent(home: &Home, prompt: &str, schema: &Value) -> Result<Value>
         let models = Models::default();
         // No file to read and no command but one that prints the folder.
         let request = Request::new(env, base, &models, "init", prompt, Access::Nothing);
-        let out = answer_of(&ClaudeCode::new(home), &request.schema(schema));
+        let out = answer_of(home, &ClaudeCode::new(home), &request.schema(schema));
         drop(sandbox);
         out
     })

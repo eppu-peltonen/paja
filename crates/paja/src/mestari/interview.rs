@@ -466,6 +466,15 @@ fn run<T: DeserializeOwned>(
             return Err(stop(spent, format!("{err:#}")));
         }
     };
+    let said = crate::mestari::problems::said(&answer, prompt::HOW);
+    crate::mestari::problems::report_outside(
+        home,
+        home.root(),
+        None,
+        ROLE,
+        &said,
+        answer.spent.as_ref(),
+    );
     let spent = answer.spent.clone().unwrap_or_default();
     match answer.output::<T>() {
         Some(Ok(output)) => Ok((output, spent)),

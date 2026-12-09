@@ -17,6 +17,7 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::builder::answers;
 use super::decide::Ask;
 use super::land::escalated;
+use super::problems::{self, property, report_problems, Reports};
 use super::progress::progress;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::vcs::{fetch_tip, git};
@@ -184,7 +185,8 @@ fn arbiter_prompt(case: &str) -> String {
          whatever words, and to false only when it leaves every one as it is: with true, or \
          with an answer that names weakening a check in any way, a second arbiter reads your \
          answer before it stands.\n\n\
-         Verdict `escalate` only for what is the person's, as above. {FOR_THE_PERSON}\n"
+         Verdict `escalate` only for what is the person's, as above. {FOR_THE_PERSON}\n\n{report}\n",
+        report = report_problems(Reports::Schema("problems"))
     )
 }
 
@@ -243,7 +245,8 @@ fn consult(
             "recommended": {"type": "integer", "minimum": 1},
             "about": {"type": "string"},
             "happened": {"type": "string"},
-            "weakens_a_check": {"type": "boolean"}
+            "weakens_a_check": {"type": "boolean"},
+            "problems": property()
         },
         "required": ["verdict", "weakens_a_check"]
     });
@@ -282,6 +285,8 @@ fn consult(
     };
     // Its spend counts as the `arbiter` role in `paja usage`, kept in `run.arbitrated`.
     let used = out.spent.clone().unwrap_or_default();
+    let said = problems::said(&out, Reports::Schema("problems"));
+    problems::report(scene, (round, "arbiter", seat), &said, &used);
     let ruling = out.output::<Ruling>().and_then(Result::ok);
     if ruling.is_none() {
         progress("the arbiter gave no usable verdict; asking the person directly");
@@ -726,7 +731,8 @@ fn talk_prompt(
          should do, also write that in `answer`, as the answer to the question, an instruction \
          to the builder that the person confirms before it is sent; leave `answer` empty when \
          they only ask. Never decide for them, and never copy secrets or run output into either \
-         field.\n"
+         field.\n\n{report}\n",
+        report = report_problems(Reports::Schema("problems"))
     ));
     text
 }
@@ -769,14 +775,27 @@ fn talk_session(
             "type": "object",
             "properties": {
                 "reply": {"type": "string"},
-                "answer": {"type": "string"}
+                "answer": {"type": "string"},
+                "problems": property()
             },
             "required": ["reply"]
         });
         let request = Request::new(&env, base, models, "arbiter", prompt, Access::Read)
             .step("discuss", None)
             .schema(&schema);
-        agent.run(&request)?.finished()
+        let answer = agent.run(&request)?.finished()?;
+        let at = problems::At {
+            home,
+            checkout: repo,
+            repo: Some(&item.repo),
+            item: Some(item),
+            round: None,
+            role: "discuss",
+            reviewer: None,
+        };
+        let said = problems::said(&answer, Reports::Schema("problems"));
+        problems::report_at(&at, &said, &answer.spent.clone().unwrap_or_default());
+        Ok(answer)
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The talk's checkout holds nothing: removed, so the next message starts fresh.
@@ -945,6 +964,30 @@ mod tests {
             "{}",
             b.happened
         );
+    }
+
+    #[test]
+    fn the_arbiter_and_the_talk_are_told_how_to_report_a_problem() {
+        let report = report_problems(Reports::Schema("problems"));
+        assert!(arbiter_prompt("CASE\n").contains(&report));
+        let item = WorkItem {
+            repo: "acme/app".into(),
+            number: 9,
+            title: "T".into(),
+            body: "B".into(),
+            url: String::new(),
+            open: true,
+            status: Status::Escalated,
+            note: None,
+            usage: None,
+            answers: Vec::new(),
+            waiting_on: Vec::new(),
+            priority: Default::default(),
+            claim: None,
+            brief: None,
+            talk: Vec::new(),
+        };
+        assert!(talk_prompt(&item, &[], None, "base", "Why?").contains(&report));
     }
 
     #[test]

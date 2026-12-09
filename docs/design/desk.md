@@ -219,7 +219,8 @@ serves, and nowhere else.
      opens the close modal. With none open, its empty line says whether the axis hasn't run yet (`problemsEmpty`).
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. A feed line
   is an item's status change (`<before> →` and its new state), or a problem an agent reported: `reported`, the
-  `problem` status indicator and the report's first line, the whole report in its tooltip (`view.js`'s `feedLine`). Its button
+  `problem` status indicator and the report's first line, the whole report in its tooltip (`view.js`'s `feedLine`). A
+  report from an agent outside an item's run has no item tag and names its agent (`the triage agent reported`). Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
   the window's height, and the two scroll together: nothing overlaps and nothing is cut.

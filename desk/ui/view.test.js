@@ -245,6 +245,8 @@ test("a reported problem is a warning line in the feed and a mark on its card", 
   assert.deepEqual(line, { lead: "reported", state: "problem", text: "`jq` is missing; tried `jq --version`" });
   assert.deepEqual(v.feedLine({ ts_ms: 1, number: 5, from: "queued", to: "active" }), { lead: "waiting →", state: "active", text: "" });
   assert.deepEqual(v.feedLine({ ts_ms: 1, number: 5, from: null, to: "queued" }).lead, "new →");
+  // A problem from an agent outside an item's run has no number: it names the agent's role.
+  assert.deepEqual(v.feedLine({ ts_ms: 1, number: null, role: "triage", from: null, to: "problem", problem: "gh is signed out" }), { lead: "the triage agent reported", state: "problem", text: "gh is signed out" });
   assert.deepEqual(v.cardMarks({ problem: true }), ["problem"]);
   assert.deepEqual(v.cardMarks({ problem: false }), []);
   assert.deepEqual(v.cardMarks(undefined), []);

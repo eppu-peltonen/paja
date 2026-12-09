@@ -161,7 +161,8 @@ impl Notice {
 
     /// An agent of an item's run reported a problem with its environment: the first of the
     /// run. The report itself stays in the log, since a push leaves the machine.
-    pub fn problem(repo: &str, number: u64, title: &str, round: u32) -> Self {
+    pub fn problem(repo: &str, number: u64, title: &str, round: Option<u32>) -> Self {
+        let round = round.map_or(String::new(), |r| format!(" in round {r}"));
         Self {
             repo: Some(repo.to_string()),
             number: Some(number),
@@ -169,9 +170,25 @@ impl Notice {
             subject: None,
             title: format!("Paja: {repo}#{number} reported a problem with its environment"),
             text: format!(
-                "{title}. An agent reported something broken or missing in round {round}; the run \
-                 goes on. paja work record {number} has the report."
+                "{title}. An agent reported something broken or missing{round}; the run goes \
+                 on. paja work record {number} has the report."
             ),
+        }
+    }
+
+    /// An agent outside an item's run (of `role`) reported a problem with its environment: one
+    /// notice per agent session. The report stays in the log.
+    pub fn problem_outside(repo: Option<&str>, role: &str) -> Self {
+        let place = repo.unwrap_or("a new project");
+        Self {
+            repo: repo.map(str::to_string),
+            number: None,
+            kind: "problem",
+            subject: None,
+            title: format!("Paja: the {role} agent in {place} reported a problem"),
+            text: "It found something in its environment broken or missing; Paja Desk's feed and \
+                   the event log (run.problem) have the report."
+                .to_string(),
         }
     }
 

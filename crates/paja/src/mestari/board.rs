@@ -837,12 +837,18 @@ mod tests {
             (board.done[0].took_ms, board.done[1].took_ms),
             (Some(3000), Some(4000))
         );
-        let feed: Vec<(u64, Option<&str>, &str)> = board
+        let feed: Vec<(Option<u64>, Option<&str>, &str)> = board
             .feed
             .iter()
             .map(|l| (l.number, l.from.as_deref(), l.to.as_str()))
             .collect();
-        assert_eq!(feed, [(1, Some("queued"), "active"), (1, None, "queued")]);
+        assert_eq!(
+            feed,
+            [
+                (Some(1), Some("queued"), "active"),
+                (Some(1), None, "queued")
+            ]
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@ use super::record::{self, At, Compared, Decided, Listed, Looked, Record};
 use super::run::Run;
 use super::{problems, schema, Surveyed, ROLE};
 use crate::ahjo::Env;
+use crate::mestari::problems as reports;
 use crate::mestari::session::{stopped, Access, Agent, Answer, Request, Start};
 use crate::mestari::{is_tampered, Models, StepUsage};
 
@@ -93,6 +94,15 @@ struct Settled {
 struct Holder {
     role: &'static str,
     id: Option<String>,
+}
+
+impl Run<'_> {
+    /// Record what the session of `step` reported with its environment, outside any item.
+    fn report(&self, answer: &Answer, step: &str) {
+        let said = reports::said(answer, super::HOW);
+        let spent = answer.spent.as_ref();
+        reports::report_outside(self.home, self.repo, Some(self.name), step, &said, spent);
+    }
 }
 
 /// Run `request`'s session to its end, adding what it spent to `spent`, a stopped one's too.
@@ -200,6 +210,7 @@ impl Run<'_> {
         )
         .schema(&schema);
         let answer = ask(sessions.agent, &request, spent)?;
+        self.report(&answer, request.step);
         let Some(Ok(Surveyed { problems })) = answer.output::<Surveyed>() else {
             return Err(anyhow!("the agent gave no list of problems"));
         };
@@ -259,6 +270,7 @@ impl Run<'_> {
         )
         .schema(&schema);
         let answer = ask(sessions.agent, &request, spent)?;
+        self.report(&answer, request.step);
         let decided = match answer.output::<Compared>() {
             None => Err("it gave no answer".to_string()),
             Some(Err(err)) => Err(format!("its answer has another shape: {err}")),
@@ -345,6 +357,7 @@ impl Run<'_> {
         .schema(&schema)
         .start(start);
         let answer = ask(sessions.agent, &request, spent)?;
+        self.report(&answer, request.step);
         let Some(Ok(Proposed { proposals })) = answer.output::<Proposed>() else {
             return Err(anyhow!("the propose step gave no list of proposals"));
         };

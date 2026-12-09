@@ -1047,9 +1047,13 @@ function feedFrom(line) {
 
 // A feed line as Desk draws it: `{ lead, state, text }`. A status change reads `<before> →` and
 // its new state; a problem an agent reported (`to: "problem"`) reads `reported`, the `problem`
-// warning state and what the agent said, cut to one line.
+// warning state and what the agent said, cut to one line. A problem from an agent outside an item's
+// run has no number, so it names the agent's role instead.
 function feedLine(line) {
-  if (line.to === "problem") return { lead: "reported", state: "problem", text: short(firstLine(line.problem), 120) };
+  if (line.to === "problem") {
+    const by = line.number == null && line.role ? `the ${line.role} agent ` : "";
+    return { lead: `${by}reported`, state: "problem", text: short(firstLine(line.problem), 120) };
+  }
   return { lead: `${feedFrom(line)} →`, state: line.to, text: "" };
 }
 

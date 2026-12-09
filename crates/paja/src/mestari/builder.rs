@@ -3,6 +3,7 @@
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
+use super::problems::{problems_in, report_problems, Reports};
 use super::programs_prose;
 use super::session::Answer;
 use crate::design::{AGENT_RULES, DESIGN_RULES};
@@ -12,41 +13,6 @@ use crate::run::StepUsage;
 /// How the builder asks the person for a decision: a line of its final message starting with
 /// this, followed by the question.
 const ASK: &str = "PAJA-QUESTION:";
-
-/// How an agent reports a problem with its environment: a line of its final message starting
-/// with this, followed by what is broken and what it tried. An agent that answers in a schema
-/// lists the same texts in its optional `problems`.
-const PROBLEM: &str = "PAJA-PROBLEM:";
-
-/// The sentence every agent of an item's run is told about reporting a problem; `schema` for
-/// one that answers in a schema.
-pub(super) fn report_problems(schema: bool) -> String {
-    let how = if schema {
-        "list it in `problems`, one string per problem saying what is broken and what you tried"
-            .to_string()
-    } else {
-        format!(
-            "put a line in your final message that starts with `{PROBLEM}` followed by what is \
-             broken and what you tried, one line per problem"
-        )
-    };
-    format!(
-        "When something in your environment (a tool, a file, a permission, a check) is broken or \
-         missing and stands in your way, {how}, and carry on with what can still be done; this is \
-         not for questions about the issue and not for findings about the change."
-    )
-}
-
-/// The problems an agent's final message `text` reports: each line that starts with
-/// [`PROBLEM`], its text after it, trimmed; a line with nothing after it reports nothing.
-pub(super) fn problems_in(text: &str) -> Vec<String> {
-    text.lines()
-        .filter_map(|line| line.trim_start().strip_prefix(PROBLEM))
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map(str::to_string)
-        .collect()
-}
 
 /// What the builder is asked. `programs` are the ones `.paja/commands` lets it run; `structure`
 /// is whether the default branch has structure rules (`.paja/structure`).
@@ -77,7 +43,7 @@ pub(super) fn builder_prompt(
          and end your final message with a line that starts with `{ASK}` followed by the \
          question, the options and your recommendation. Paja then asks the person on the \
          issue. {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
-        report = report_problems(false),
+        report = report_problems(Reports::Line),
         design = design_step(structure),
         number = item.number,
         programs = programs_prose(programs),
@@ -399,26 +365,9 @@ mod tests {
     }
 
     #[test]
-    fn problems_are_read_from_lines_of_their_own() {
-        assert!(problems_in("Done.").is_empty());
-        assert_eq!(
-            problems_in("Done.\nPAJA-PROBLEM: `jq` isn't installed; tried `jq --version`"),
-            ["`jq` isn't installed; tried `jq --version`"]
-        );
-        assert_eq!(
-            problems_in("PAJA-PROBLEM: a\n  PAJA-PROBLEM: b \nPAJA-PROBLEM:\nok"),
-            ["a", "b"]
-        );
-        // The word mid-sentence is no report.
-        assert!(problems_in("I could have written PAJA-PROBLEM: x but didn't.").is_empty());
-    }
-
-    #[test]
     fn the_builders_prompt_says_how_to_report_a_problem() {
         let prompt = prompt(true);
-        assert!(prompt.contains(&report_problems(false)), "{prompt}");
-        assert!(prompt.contains("`PAJA-PROBLEM:`"), "{prompt}");
-        assert!(report_problems(true).contains("`problems`"));
+        assert!(prompt.contains(&report_problems(Reports::Line)), "{prompt}");
     }
 
     #[test]

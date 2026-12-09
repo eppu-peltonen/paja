@@ -1,13 +1,20 @@
-//! Owns what becomes of a problem an agent reports with its environment: each is recorded as
-//! `run.problem` for the step that reported it, Mestari adds one when the hook refused several
-//! of a step's commands, and Posti tells the person once per run. A report changes no verdict.
-//! Also which reported problems keep coming back, for `paja run --check`.
+//! Owns how an agent reports a problem with its environment, and what becomes of the report.
+//! Every agent's prompt carries [`report_problems`]: a free-text agent writes `PAJA-PROBLEM:`
+//! lines ([`problems_in`]), one that answers in a schema lists them under a key of it. Each
+//! report is recorded as `run.problem` for the step that made it (with its item and round when
+//! it has them), Mestari adds one when the hook refused several of a step's commands, and Posti
+//! tells the person once per item's run, or once per session outside one. A report changes no
+//! verdict. Also which reported problems keep coming back, for `paja run --check`.
 //!
-//! Used by: `mod`, `ready`.
+//! Used by: `mod`, `arbiter`, `detect`, `huolto`, `interview`, `plan`, `ready`, `review`,
+//! `spec`, `survey`, `triage`, and `init` for its agents' prompts.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use serde_json::{json, Value};
+
+use super::session::Answer;
 use super::Scene;
 use crate::events::Event;
 use crate::home::Home;
@@ -15,6 +22,9 @@ use crate::jono::WorkItem;
 use crate::posti::Notice;
 use crate::run::{Problem, RunEvent, StepUsage, EV_PROBLEM, EV_STARTED};
 
+/// How a free-text agent reports a problem: a line of its final message starting with this,
+/// followed by what is broken and what it tried.
+const PROBLEM: &str = "PAJA-PROBLEM:";
 /// How many commands the hook refuses in one step before Mestari reports it itself.
 const REFUSALS: usize = 3;
 /// The most characters of one report kept in the log.
@@ -22,34 +32,141 @@ const KEPT_CHARS: usize = 2_000;
 /// How far back `paja run --check` looks for a problem reported again.
 const WEEK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-/// The step a report is of.
-struct Reporter<'a> {
-    home: &'a Home,
-    /// The checkout, for Posti's push URL.
-    repo: &'a Path,
-    item: &'a WorkItem,
-    round: u32,
-    role: &'a str,
-    reviewer: Option<u32>,
+/// How an agent reports: in its final message, or under a key of its schema.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reports {
+    /// `PAJA-PROBLEM:` lines in its final message.
+    Line,
+    /// A list of strings under this key of its answer.
+    Schema(&'static str),
 }
 
-/// Record what the step of `role` (`reviewer`, for a review) in `round` reported: the problems
-/// it `said`, and its hook refusals in `spent` ([`reported`]).
+/// The sentence every agent is told about reporting a problem with its environment.
+pub(crate) fn report_problems(how: Reports) -> String {
+    let how = match how {
+        Reports::Line => format!(
+            "put a line in your final message that starts with `{PROBLEM}` followed by what is \
+             broken and what you tried, one line per problem"
+        ),
+        Reports::Schema(key) => format!(
+            "list it in `{key}`, one string per problem saying what is broken and what you tried"
+        ),
+    };
+    format!(
+        "When something in your environment (a tool, a file, a permission, a check) is broken or \
+         missing and stands in your way, {how}, and carry on with what can still be done; this is \
+         not for questions about the issue and not for findings about the change."
+    )
+}
+
+/// The optional schema property a schema agent lists its problems in.
+pub(crate) fn property() -> Value {
+    json!({"type": "array", "items": {"type": "string"}})
+}
+
+/// The problems an agent's final message `text` reports: each line that starts with
+/// [`PROBLEM`], its text after it, trimmed; a line with nothing after it reports nothing.
+pub(crate) fn problems_in(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| line.trim_start().strip_prefix(PROBLEM))
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The problems `answer` reports, as `how` says it reports them.
+pub(super) fn said(answer: &Answer, how: Reports) -> Vec<String> {
+    match how {
+        Reports::Line => problems_in(&answer.text),
+        Reports::Schema(key) => {
+            let output = answer.output::<Value>().and_then(Result::ok);
+            let listed = output.as_ref().and_then(|o| o[key].as_array());
+            let texts = listed.into_iter().flatten().filter_map(Value::as_str);
+            texts.map(str::to_string).collect()
+        }
+    }
+}
+
+/// The step a report is of: its item and round when it has them.
+pub(super) struct At<'a> {
+    pub(super) home: &'a Home,
+    /// The checkout, for Posti's push URL.
+    pub(super) checkout: &'a Path,
+    /// The repository as `owner/name`, when known.
+    pub(super) repo: Option<&'a str>,
+    pub(super) item: Option<&'a WorkItem>,
+    pub(super) round: Option<u32>,
+    pub(super) role: &'a str,
+    pub(super) reviewer: Option<u32>,
+}
+
+/// Record what the step of `role` (`reviewer`, for a review) in `round` of the scene's item
+/// reported: the problems it `said`, and its hook refusals in `spent`.
 pub(super) fn report(
     scene: &Scene,
     (round, role, reviewer): (u32, &str, Option<u32>),
     said: &[String],
     spent: &StepUsage,
 ) {
-    let at = Reporter {
+    let at = At {
         home: scene.home,
-        repo: scene.repo,
-        item: scene.item,
-        round,
+        checkout: scene.repo,
+        repo: Some(&scene.item.repo),
+        item: Some(scene.item),
+        round: Some(round),
         role,
         reviewer,
     };
-    record(&at, &reported(said, spent));
+    report_at(&at, said, spent);
+}
+
+/// Record what an agent session of `role` outside an item reported, in the repository `repo`
+/// (none for a project not yet on GitHub), and tell the person once for the session.
+pub(super) fn report_outside(
+    home: &Home,
+    checkout: &Path,
+    repo: Option<&str>,
+    role: &str,
+    said: &[String],
+    spent: Option<&StepUsage>,
+) {
+    let at = At {
+        home,
+        checkout,
+        repo,
+        item: None,
+        round: None,
+        role,
+        reviewer: None,
+    };
+    report_at(&at, said, spent.unwrap_or(&StepUsage::default()));
+}
+
+/// Record what the step `at` reported. Never fails the step: a write that fails says so on
+/// stderr.
+pub(super) fn report_at(at: &At, said: &[String], spent: &StepUsage) {
+    let problems = reported(said, spent);
+    if problems.is_empty() {
+        return;
+    }
+    let told = match at.item {
+        Some(item) => at
+            .home
+            .events()
+            .read_all()
+            .is_ok_and(|events| reported_in_run(&events, &item.repo, item.number)),
+        None => false,
+    };
+    let (events, notice) = to_record(at, &problems, told);
+    for event in events {
+        if let Err(err) = event.record(at.home) {
+            super::progress(&format!("recording a reported problem failed: {err:#}"));
+        }
+    }
+    if let Some(notice) = notice {
+        crate::posti::send(at.home, at.checkout, &notice);
+    }
 }
 
 /// What the step reports: the problems it `said`, and one for the hook's refusals in `spent`
@@ -72,38 +189,34 @@ fn reported(said: &[String], spent: &StepUsage) -> Vec<String> {
     all
 }
 
-/// Record each of `problems` as `run.problem`, and tell the person when it is the first of the
-/// item's run. Never fails the run: a write that fails says so on stderr.
-fn record(at: &Reporter, problems: &[String]) {
-    if problems.is_empty() {
-        return;
-    }
-    let first = at
-        .home
-        .events()
-        .read_all()
-        .map(|events| !reported_in_run(&events, &at.item.repo, at.item.number))
-        .unwrap_or(true);
-    for text in problems {
-        if let Err(err) = event(at, text).record(at.home) {
-            super::progress(&format!("recording a reported problem failed: {err:#}"));
-        }
-    }
-    if first {
-        let notice = Notice::problem(&at.item.repo, at.item.number, &at.item.title, at.round);
-        crate::posti::send(at.home, at.repo, &notice);
-    }
-}
-
-fn event(at: &Reporter, text: &str) -> RunEvent {
-    RunEvent::Problem(Problem {
-        repo: Some(at.item.repo.clone()),
-        number: at.item.number,
-        round: at.round,
-        role: at.role.to_string(),
-        reviewer: at.reviewer,
-        text: text.to_string(),
-    })
+/// The `run.problem` events for `problems` reported at `at`, and the notice to send: one for
+/// the first report of an item's run (`told`: the run reported one already), one for every
+/// session outside an item.
+fn to_record(at: &At, problems: &[String], told: bool) -> (Vec<RunEvent>, Option<Notice>) {
+    let events = problems
+        .iter()
+        .map(|text| {
+            RunEvent::Problem(Problem {
+                repo: at.repo.map(str::to_string),
+                number: at.item.map(|i| i.number),
+                round: at.round,
+                role: at.role.to_string(),
+                reviewer: at.reviewer,
+                text: text.clone(),
+            })
+        })
+        .collect();
+    let notice = match at.item {
+        Some(_) if told => None,
+        Some(item) => Some(Notice::problem(
+            &item.repo,
+            item.number,
+            &item.title,
+            at.round,
+        )),
+        None => Some(Notice::problem_outside(at.repo, at.role)),
+    };
+    (events, notice)
 }
 
 /// Whether item `number` of `repo` reported a problem since its latest `run.started`.
@@ -118,23 +231,22 @@ fn reported_in_run(events: &[Event], repo: &str, number: u64) -> bool {
         .any(|e| e.kind == EV_PROBLEM && mine(&e))
 }
 
-/// One problem's latest wording, and the runs that reported it: `(repo, number, run.started seq)`.
-type Reports = (String, BTreeSet<(String, u64, u64)>);
+/// One problem's latest wording, and the runs that reported it: `(repo, number, run)`, the run
+/// the `run.started` of the item's run by its sequence number, or for a report with no item
+/// the report's own (its session is its run).
+type Runs = (String, BTreeSet<(String, Option<u64>, u64)>);
 
 /// The problems two or more runs reported within the week before `now_ms`, as the latest
 /// report worded them, with how many runs did. The same problem is the same text after
 /// trimming and lower-casing.
 pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
-    // The `run.started` each item's events since belong to, by its sequence number.
     let mut run_of: BTreeMap<(String, u64), u64> = BTreeMap::new();
-    let mut runs: BTreeMap<String, Reports> = BTreeMap::new();
+    let mut runs: BTreeMap<String, Runs> = BTreeMap::new();
     for event in events {
-        let key = |e: &Event| {
-            let repo = e.data["repo"].as_str().unwrap_or_default().to_string();
-            (repo, e.data["number"].as_u64().unwrap_or(0))
-        };
+        let repo = event.data["repo"].as_str().unwrap_or_default().to_string();
         if event.kind == EV_STARTED {
-            run_of.insert(key(event), event.seq);
+            let number = event.data["number"].as_u64().unwrap_or(0);
+            run_of.insert((repo, number), event.seq);
             continue;
         }
         let Some(RunEvent::Problem(problem)) = RunEvent::read(event) else {
@@ -143,12 +255,13 @@ pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
         if event.ts_ms + WEEK_MS < now_ms {
             continue;
         }
-        let (repo, number) = key(event);
-        let run = run_of.get(&(repo.clone(), number)).copied().unwrap_or(0);
-        let same = problem.text.trim().to_lowercase();
-        let entry = runs.entry(same).or_default();
+        let run = match problem.number {
+            Some(number) => run_of.get(&(repo.clone(), number)).copied().unwrap_or(0),
+            None => event.seq,
+        };
+        let entry = runs.entry(problem.text.trim().to_lowercase()).or_default();
         entry.0 = problem.text.trim().to_string();
-        entry.1.insert((repo, number, run));
+        entry.1.insert((repo, problem.number, run));
     }
     runs.into_values()
         .filter(|(_, by)| by.len() >= 2)
@@ -157,79 +270,4 @@ pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn event(seq: u64, ts_ms: u64, kind: &str, number: u64, text: &str) -> Event {
-        Event {
-            v: 1,
-            seq,
-            ts_ms,
-            kind: kind.to_string(),
-            data: json!({"repo": "acme/app", "number": number, "round": 1, "role": "build",
-                "text": text}),
-        }
-    }
-
-    const DAY: u64 = 24 * 60 * 60 * 1000;
-
-    #[test]
-    fn a_problem_two_runs_reported_within_a_week_is_repeated() {
-        let now = 30 * DAY;
-        let one = vec![
-            event(1, now - DAY, EV_STARTED, 5, ""),
-            event(2, now - DAY, EV_PROBLEM, 5, "jq is missing"),
-            event(3, now - DAY, EV_PROBLEM, 5, "jq is missing"),
-        ];
-        assert!(repeated(&one, now).is_empty());
-        let mut two = one.clone();
-        two.push(event(4, now - DAY, EV_STARTED, 6, ""));
-        two.push(event(5, now - DAY, EV_PROBLEM, 6, "  JQ is missing "));
-        assert_eq!(repeated(&two, now), [("JQ is missing".to_string(), 2)]);
-        // A second run of the same item counts too.
-        let mut again = one.clone();
-        again.push(event(4, now - DAY, EV_STARTED, 5, ""));
-        again.push(event(5, now - DAY, EV_PROBLEM, 5, "jq is missing"));
-        assert_eq!(repeated(&again, now).len(), 1);
-        // Eight days apart, only one of them is in the week.
-        let apart = vec![
-            event(1, now - 8 * DAY, EV_STARTED, 5, ""),
-            event(2, now - 8 * DAY, EV_PROBLEM, 5, "jq is missing"),
-            event(3, now, EV_STARTED, 6, ""),
-            event(4, now, EV_PROBLEM, 6, "jq is missing"),
-        ];
-        assert!(repeated(&apart, now).is_empty());
-    }
-
-    #[test]
-    fn three_refusals_in_a_step_are_reported_naming_the_programs() {
-        let spent = |refused: &[&str]| StepUsage {
-            refused: refused.iter().map(|r| r.to_string()).collect(),
-            ..StepUsage::default()
-        };
-        assert!(reported(&[], &spent(&["curl", "rm"])).is_empty());
-        let three = reported(&["a".into(), " ".into()], &spent(&["rm", "curl", "rm"]));
-        assert_eq!(
-            three,
-            [
-                "a".to_string(),
-                "Paja's deny-list hook refused 3 commands in this session: `curl`, `rm`"
-                    .to_string()
-            ]
-        );
-    }
-
-    #[test]
-    fn a_run_has_reported_once_it_records_a_problem_after_it_started() {
-        let events = vec![
-            event(1, 0, EV_PROBLEM, 5, "old"),
-            event(2, 0, EV_STARTED, 5, ""),
-        ];
-        assert!(!reported_in_run(&events, "acme/app", 5));
-        let mut later = events.clone();
-        later.push(event(3, 0, EV_PROBLEM, 5, "new"));
-        assert!(reported_in_run(&later, "acme/app", 5));
-        assert!(!reported_in_run(&later, "acme/app", 6));
-    }
-}
+mod tests;

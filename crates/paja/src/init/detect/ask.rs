@@ -2,6 +2,8 @@
 
 use serde_json::{json, Value};
 
+use crate::mestari::problems::{property, report_problems, Reports};
+
 /// The JSON Schema the agent's answer must follow.
 pub fn schema() -> Value {
     let file = json!({"type": "string", "description": "A file on the default branch that backs this item"});
@@ -55,7 +57,8 @@ pub fn schema() -> Value {
                 "type": "object",
                 "properties": {"name": {"type": "string"}, "image": {"type": "string"}, "file": file},
                 "required": ["name", "file"]
-            }}
+            }},
+            "problems": property()
         },
         "required": ["stacks"]
     })
@@ -101,6 +104,7 @@ pub fn prompt(base: &str) -> String {
          image and the file.\n\n\
          Paja drops every item whose file isn't on the default branch, and every check whose first \
          word is not in the proposal's `commands`, so propose only what you read in a file. If a \
-         stack has no checks you can back up, give it none."
+         stack has no checks you can back up, give it none.\n\n{report}",
+        report = report_problems(Reports::Schema("problems"))
     )
 }

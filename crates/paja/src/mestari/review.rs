@@ -3,8 +3,9 @@
 
 use serde_json::{json, Value};
 
-use super::builder::{answers, report_problems};
+use super::builder::answers;
 use super::follow_ups::Finding;
+use super::problems::{property, report_problems, Reports};
 use super::{programs_prose, ReviewVerdict, Reviewing};
 use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::WorkItem;
@@ -92,7 +93,7 @@ pub(super) fn review_prompt(
          Vasara's checks (every command in `.paja/checks` on the default branch: {checks}) already passed at \
          {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
          is fine; you can't change files.\n\n{report}\n",
-        report = report_problems(true),
+        report = report_problems(Reports::Schema("problems")),
         rules = DESIGN_RULES,
         agent_rules = AGENT_RULES,
         desk = DESK_BLOCKER,
@@ -205,7 +206,7 @@ pub(super) fn review_schema() -> Value {
             "summary": {"type": "string"},
             "comments": {"type": "string"},
             "question": {"type": "string"},
-            "problems": {"type": "array", "items": {"type": "string"}},
+            "problems": property(),
             "follow_ups": {
                 "type": "array",
                 "items": {
@@ -262,7 +263,10 @@ mod tests {
     #[test]
     fn the_reviewers_prompt_says_how_to_report_a_problem() {
         let prompt = first_review();
-        assert!(prompt.contains(&report_problems(true)), "{prompt}");
+        assert!(
+            prompt.contains(&report_problems(Reports::Schema("problems"))),
+            "{prompt}"
+        );
         assert!(review_schema()["properties"]["problems"].is_object());
     }
 

@@ -39,7 +39,7 @@ pub mod live;
 pub mod plan;
 pub mod pool;
 mod pool_events;
-mod problems;
+pub(crate) mod problems;
 mod progress;
 pub mod publish;
 pub mod ready;

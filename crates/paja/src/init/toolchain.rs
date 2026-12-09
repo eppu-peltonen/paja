@@ -5,6 +5,7 @@
 
 use serde_json::{json, Value};
 
+use crate::mestari::problems::{report_problems, Reports};
 use crate::sandbox::{SETUP_BIN, SETUP_SYSTEM};
 
 /// The longest setup script, in characters.
@@ -35,7 +36,8 @@ pub fn prompt() -> String {
          stable release you know exists rather than asking a website for the latest one. Start \
          with `set -e`, skip a program that is already on `PATH`, and install only what the \
          stacks need. Leave `setup` empty when Rust alone is needed: without a script the \
-         sandbox gets Rust, with one it gets only what the script installs.\n"
+         sandbox gets Rust, with one it gets only what the script installs.\n\n{}\n",
+        report_problems(Reports::Schema("problems"))
     )
 }
 
@@ -68,6 +70,21 @@ mod tests {
         ] {
             assert_eq!(parse(&none), None, "{none}");
         }
+    }
+
+    #[test]
+    fn the_init_agents_are_told_how_to_report_a_problem() {
+        let schema = report_problems(Reports::Schema("problems"));
+        assert!(prompt().contains(&schema));
+        assert!(crate::init::detect::prompt("abc").contains(&schema));
+        assert!(crate::init::detect::schema()["properties"]["problems"].is_object());
+        let programs = crate::init::generate::programs_prompt(&["rust".to_string()]);
+        assert!(programs.contains(&schema));
+        let listed = crate::init::generate::programs_schema();
+        assert!(listed["properties"]["problems"].is_object());
+        let skeleton =
+            crate::init::generate::skeleton_prompt("app", &["rust".to_string()], &[], None);
+        assert!(skeleton.contains(&report_problems(Reports::Line)));
     }
 
     #[test]
