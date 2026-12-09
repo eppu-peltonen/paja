@@ -180,6 +180,24 @@ test("the core's names for a state read as the state they are", () => {
   assert.equal(v.status(undefined).word, "unknown");
 });
 
+test("a round's verdict reads as a state, its reviewers' verdicts as one", () => {
+  const key = (verdict) => v.status(v.roundState(verdict)).key;
+  assert.deepEqual(["land", "changes", "escalate", "question"].map(key), ["passed", "refused", "needs-you", "needs-you"]);
+  const back = ["checks_failed", "structure", "ci_failed", "conflict", "no_change", "index_flags", "turn_limit", "error"];
+  assert.deepEqual(back.map(key), Array(back.length).fill("failed"));
+  assert.equal(key("usage_limit"), "paused");
+  assert.equal(key("stopped"), "stopped");
+  // Every reviewer `land` passed it; one `escalate` needs the person; else one `changes` sent it back.
+  assert.equal(key("land,land"), "passed");
+  assert.deepEqual(["land,changes", "changes,land", "changes,changes"].map(key), Array(3).fill("refused"));
+  assert.equal(key("changes,escalate"), "needs-you");
+  // A word a newer Paja wrote, alone or among reviewers' verdicts, shows as written.
+  assert.deepEqual(v.status(v.roundState("a_newer_verdict")), { key: "unknown", word: "a_newer_verdict", icon: "?", tone: "gray" });
+  assert.equal(v.status(v.roundState("land,maybe")).word, "land,maybe");
+  assert.equal(v.status(v.roundState("land, land")).word, "land, land");
+  assert.equal(v.status(v.roundState(undefined)).word, "unknown");
+});
+
 test("a run that left a worker ends in a state", () => {
   assert.equal(v.outcomeState("held"), "needs-you");
   assert.equal(v.outcomeState("landed"), "landed");
