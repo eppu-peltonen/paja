@@ -20,6 +20,10 @@ use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 
+mod feed;
+use feed::feed;
+pub use feed::FeedLine;
+
 /// How many landed items the done column shows, newest first; `done_total` counts them all.
 pub const DONE_SHOWN: usize = 30;
 /// How many status changes the feed shows, newest first.
@@ -146,16 +150,6 @@ pub struct Window {
     pub used_percent: f64,
     /// When it resets, in milliseconds since the Unix epoch.
     pub resets_at: u64,
-}
-
-/// One status change of an item.
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct FeedLine {
-    pub ts_ms: u64,
-    pub number: u64,
-    /// The status before; None when the item was imported.
-    pub from: Option<String>,
-    pub to: String,
 }
 
 /// The board of `repo`, rebuilt from the log.
@@ -588,43 +582,6 @@ fn workers(events: &[Event], repo: &str, status: &PoolStatus, now_ms: u64) -> Ve
             }
         })
         .collect()
-}
-
-/// The repository's latest status changes, newest first.
-fn feed(events: &[Event], repo: &str, legacy: &str) -> Vec<FeedLine> {
-    let mut now: BTreeMap<u64, String> = BTreeMap::new();
-    let mut lines = Vec::new();
-    for event in events {
-        if !matches!(event.kind.as_str(), jono::EV_IMPORTED | jono::EV_STATUS)
-            || jono::event_repo(event, legacy) != repo
-        {
-            continue;
-        }
-        let Some(number) = event.data["number"].as_u64() else {
-            continue;
-        };
-        let to = if event.kind == jono::EV_IMPORTED {
-            if now.contains_key(&number) {
-                continue;
-            }
-            "queued".to_string()
-        } else {
-            match event.data["status"].as_str() {
-                Some(status) => status.to_string(),
-                None => continue,
-            }
-        };
-        let from = now.insert(number, to.clone());
-        lines.push(FeedLine {
-            ts_ms: event.ts_ms,
-            number,
-            from,
-            to,
-        });
-    }
-    lines.reverse();
-    lines.truncate(FEED_SHOWN);
-    lines
 }
 
 /// `paja pool board` as text: a line per column, then the spend.

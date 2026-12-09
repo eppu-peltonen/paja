@@ -74,6 +74,7 @@ use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 use builder::{builder_prompt, Built};
+use checks::hidden_index_flags;
 pub(crate) use decide::boundary_list;
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
@@ -2659,39 +2660,6 @@ fn names_part(prefix: &str, part: &str) -> bool {
         part.to_lowercase(),
     );
     !name.contains('/') && (part == name || part.starts_with(&format!("{name}.")))
-}
-
-/// Before the checks: rebuild the index when the branch left files hidden behind
-/// assume-unchanged or skip-worktree flags that sparse checkout doesn't set. The feedback for
-/// the builder when it did (the rebuild dropped any uncommitted edits behind them), and the
-/// index as it is now, every flag in it one sparse checkout gives, so [`vasara`] needn't
-/// rebuild it again.
-fn hidden_index_flags(vcs: &dyn Vcs, checked: &str) -> Result<(Option<String>, Index)> {
-    let flags = vcs.index()?;
-    if !flags.has_flags() {
-        return Ok((None, flags));
-    }
-    vcs.put_back(checked)?;
-    let rebuilt = vcs.index()?;
-    let hidden = flags.hidden_beside(&rebuilt);
-    if hidden.is_empty() {
-        return Ok((None, rebuilt));
-    }
-    let hidden = shown_paths(&hidden);
-    progress(&format!(
-        "the branch hid {hidden} behind index flags; rebuilt the index, which dropped any \
-         uncommitted edits to them"
-    ));
-    Ok((
-        Some(format!(
-            "The branch left {hidden} marked assume-unchanged or skip-worktree, which hides files \
-         from `git status`, so they were never committed. Before Vasara's checks the index was \
-         rebuilt from the last commit, which dropped any uncommitted edits behind those flags. \
-         Make those edits again, commit every change, and don't set index flags (`git \
-         update-index --assume-unchanged` or `--skip-worktree`)."
-        )),
-        rebuilt,
-    ))
 }
 
 /// The most paths a progress line or the builder's feedback names; the rest are counted.

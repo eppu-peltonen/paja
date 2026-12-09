@@ -83,6 +83,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mcp/repos.rs",
         // Reads the log only: the board Desk and `paja pool board` show.
         "mestari/board.rs",
+        // The board's feed, moved out of `board.rs`; reads the log only.
+        "mestari/board/feed.rs",
         "mestari/builder.rs",
         "mestari/follow_ups.rs",
         // Which of triage and the survey an idle pass runs; each runs in its own module.
@@ -110,6 +112,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/progress.rs",
         "mestari/ready.rs",
         "mestari/ready/claude.rs",
+        // Left-over environments, moved out of `ready.rs`; warns, changes nothing.
+        "mestari/ready/environments.rs",
         "mestari/ready/fetch.rs",
         "mestari/ready/label.rs",
         // Reads the forge's branch and tag rules for `paja run --check`; warns, changes nothing.
@@ -123,6 +127,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/started.rs",
         // Reads the log only, as `live.rs` does, and starts no process.
         "mestari/record.rs",
+        // The record's Markdown, moved out of `record.rs`; renders data only.
+        "mestari/record/markdown.rs",
         // When an idle pass surveys, read from the log and `.paja/queue`; the survey's agent,
         // sandbox and checkout are `survey.rs`'s.
         "mestari/survey/due.rs",
@@ -132,6 +138,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/sync.rs",
         "mestari/usage.rs",
         "posti.rs",
+        // The notice of unknown roles, moved out of `posti.rs`.
+        "posti/roles.rs",
         "run/verdict.rs",
         "settings.rs",
         "settings/models.rs",
