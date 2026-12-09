@@ -73,7 +73,7 @@ use agent::{
 use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
-use builder::{account_of, builder_prompt, question_in, settled_lines};
+use builder::{builder_prompt, Built};
 pub(crate) use decide::boundary_list;
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
@@ -93,7 +93,7 @@ use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
 use session::carried::{carried_session, new_session_id, Carried};
-use session::{printed_result, stopped, Access, Agent, Answer, Ended, Request, Start, UsageLimit};
+use session::{printed_result, stopped, Access, Agent, Ended, Request, Start, UsageLimit};
 pub use spec::{draft, draft_from, Draft, EV_DRAFTED};
 pub use started::{is_mistake, Declined, HostRefused, Mistake};
 pub use survey::{huolto, huolto_due, survey, AxisRun, FiledProposal, Filing, Huolto, Ran};
@@ -2419,34 +2419,6 @@ fn programs_prose(programs: &[String]) -> String {
         None => "local git".to_string(),
         Some((last, [])) => format!("local git and {last}"),
         Some((last, rest)) => format!("local git, {} and {last}", rest.join(", ")),
-    }
-}
-
-/// What one build step gave.
-struct Built {
-    /// Its usage this round.
-    step: StepUsage,
-    /// Its session's running totals, for a later resume.
-    totals: StepUsage,
-    /// The question it asked instead of building, if any.
-    question: Option<String>,
-    /// Its own account ([`account_of`]).
-    account: Option<String>,
-    /// The steps of the fix plan it said it settled another way than suggested
-    /// ([`settled_lines`]).
-    settled: Vec<String>,
-}
-
-impl Built {
-    /// The build that spent `step`, at `totals`, and gave `answer`.
-    fn of(step: StepUsage, totals: StepUsage, answer: &Answer) -> Self {
-        Built {
-            step,
-            totals,
-            question: question_in(&answer.text),
-            account: account_of(&answer.text),
-            settled: settled_lines(&answer.text),
-        }
     }
 }
 

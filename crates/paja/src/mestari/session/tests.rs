@@ -100,7 +100,10 @@ fn built(
     role: &str,
     feedback: &str,
     last: Option<&StepUsage>,
-) -> (anyhow::Result<crate::mestari::Built>, Vec<StepUsage>) {
+) -> (
+    anyhow::Result<crate::mestari::builder::Built>,
+    Vec<StepUsage>,
+) {
     let checks = ["cargo test".to_string()];
     let gate = Gate {
         checks: &checks,
