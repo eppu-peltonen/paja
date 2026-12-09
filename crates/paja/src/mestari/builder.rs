@@ -102,12 +102,13 @@ pub(super) fn question_in(text: &str) -> Option<String> {
     (!question.is_empty()).then(|| question.to_string())
 }
 
-/// The lines of the builder's final message `text` that say it left a step of the fix plan:
-/// each starts with `Deviated:` (`Deviated: <step> — <reason>`), as the fix plan asks.
-pub(super) fn deviations(text: &str) -> Vec<String> {
+/// The lines of the builder's final message `text` that say it settled a step of the fix plan
+/// another way than suggested: each starts with `Settled:` (`Settled: <step> — <what was done
+/// and why>`), as the fix plan asks, or with `Deviated:`, as builders before that wrote it.
+pub(super) fn settled_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
-        .filter(|line| line.starts_with("Deviated:"))
+        .filter(|line| line.starts_with("Settled:") || line.starts_with("Deviated:"))
         .map(str::to_string)
         .collect()
 }
@@ -279,17 +280,30 @@ mod tests {
     }
 
     #[test]
-    fn a_left_step_of_the_plan_is_read_from_the_final_message() {
+    fn a_step_settled_another_way_is_read_from_the_final_message() {
+        let text = "Fixed steps 1 and 3.\n  Settled: 2 — moved the check to lex.rs, where split \
+                    lives now\nNot Settled: here\nSettled: 3 — kept the test name";
+        assert_eq!(
+            settled_lines(text),
+            [
+                "Settled: 2 — moved the check to lex.rs, where split lives now",
+                "Settled: 3 — kept the test name"
+            ]
+        );
+        assert!(settled_lines("All steps done.").is_empty());
+    }
+
+    #[test]
+    fn a_deviated_line_from_an_older_builder_is_still_read() {
         let text = "Fixed steps 1 and 3.\n  Deviated: 2 — the function moved to lex.rs\n\
                     Not Deviated: here\nDeviated: 3 — kept the test name";
         assert_eq!(
-            deviations(text),
+            settled_lines(text),
             [
                 "Deviated: 2 — the function moved to lex.rs",
                 "Deviated: 3 — kept the test name"
             ]
         );
-        assert!(deviations("All steps done.").is_empty());
     }
 
     #[test]

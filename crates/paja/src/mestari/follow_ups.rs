@@ -21,13 +21,7 @@ impl Finding {
     /// The finding with its kind, its place and its fix, as a reviewer, the log or a pull
     /// request sees it.
     pub fn shown(&self) -> String {
-        // Named as serde names it, so the log, the schema and this text agree.
-        let kind = serde_json::to_value(self.kind).expect("a unit variant serialises");
-        let mut shown = format!("[{}] ", kind.as_str().unwrap_or_default());
-        let place = self.place.trim();
-        if !place.is_empty() {
-            shown.push_str(&format!("{place}: "));
-        }
+        let mut shown = self.head();
         let fix = self.fix.trim();
         if fix.is_empty() {
             shown.push_str(self.text.trim());
@@ -37,14 +31,29 @@ impl Finding {
         shown
     }
 
-    /// The finding as a step of the fix plan: [`Finding::shown`] and its check.
+    /// The finding as a step of the fix plan: its kind, place and problem, then its check,
+    /// which is what the builder is held to, then its fix, marked as the reviewer's suggestion.
     fn step(&self) -> String {
-        let check = self.check.trim();
-        if check.is_empty() {
-            self.shown()
-        } else {
-            format!("{} Check: {check}", sentence(&self.shown()))
+        let mut step = format!("{}{}", self.head(), self.text.trim());
+        for (label, part) in [("Check", &self.check), ("Suggested fix", &self.fix)] {
+            let part = part.trim();
+            if !part.is_empty() {
+                step = format!("{} {label}: {part}", sentence(&step));
+            }
         }
+        step
+    }
+
+    /// The start of the finding's text: its kind, and its place when it names one.
+    fn head(&self) -> String {
+        // Named as serde names it, so the log, the schema and this text agree.
+        let kind = serde_json::to_value(self.kind).expect("a unit variant serialises");
+        let mut head = format!("[{}] ", kind.as_str().unwrap_or_default());
+        let place = self.place.trim();
+        if !place.is_empty() {
+            head.push_str(&format!("{place}: "));
+        }
+        head
     }
 }
 
@@ -65,16 +74,17 @@ pub(super) struct Step<'a> {
     pub(super) reviewer: Option<usize>,
 }
 
-/// What the builder is told of a fix plan: follow it and change nothing else, and how to say
-/// it left a step.
-pub(super) const FOLLOW_THE_PLAN: &str = "Follow this fix plan step by step and make no other \
-     change. If a step is wrong or can't be done as written, make the nearest change that meets \
-     its check, and end your final message with a line `Deviated: <step> — <reason>` for each \
-     such step.";
+/// What the builder is told of a fix plan: each finding's check binds it, each suggested fix is
+/// the reviewer's proposal, nothing else changes, and how to say it settled a step another way.
+pub(super) const SETTLE_THE_FINDINGS: &str = "Settle every finding below so that its check \
+     holds. Each suggested fix is the reviewer's proposal: use it unless you see a better change \
+     that meets the same check. Change nothing the findings don't need. For each finding you \
+     settle another way than suggested, end your final message with a line \
+     `Settled: <step> — <what was done and why>`.";
 
-/// The fix plan the builder follows: one numbered step per finding, in order, each marked with
+/// The fix plan the builder settles: one numbered step per finding, in order, each marked with
 /// its reviewer when there are two. Where two steps name the same place, both are shown, and
-/// the builder is told to follow the one whose fix meets both checks. Empty for no steps.
+/// the builder is told to make the one change that meets both checks. Empty for no steps.
 pub(super) fn plan(steps: &[Step]) -> String {
     let mut lines: Vec<String> = steps
         .iter()
@@ -95,8 +105,8 @@ pub(super) fn plan(steps: &[Step]) -> String {
             .position(|other| other.finding.place.trim() == place)
         {
             lines.push(format!(
-                "Steps {} and {} name the same place ({place}): follow the one whose fix meets \
-                 both checks, and if you drop the other, say so with a `Deviated:` line.",
+                "Steps {} and {} name the same place ({place}): make the one change that meets \
+                 both checks, and say what it was with a `Settled:` line.",
                 i + 1,
                 i + j + 2
             ));
@@ -263,11 +273,11 @@ mod tests {
         ]);
         assert_eq!(
             plan,
-            "1. (reviewer 1) [blocker] a.rs:3: Wrong sum. Fix: Add y. Check: Test z\n\n\
+            "1. (reviewer 1) [blocker] a.rs:3: Wrong sum. Check: Test z. Suggested fix: Add y.\n\n\
              2. (reviewer 1) [nit] Rename x\n\n\
-             3. (reviewer 2) [bug] a.rs:3: Off by one. Fix: Use <=. Check: Test w\n\n\
-             Steps 1 and 3 name the same place (a.rs:3): follow the one whose fix meets both \
-             checks, and if you drop the other, say so with a `Deviated:` line."
+             3. (reviewer 2) [bug] a.rs:3: Off by one. Check: Test w. Suggested fix: Use <=.\n\n\
+             Steps 1 and 3 name the same place (a.rs:3): make the one change that meets both \
+             checks, and say what it was with a `Settled:` line."
         );
         assert_eq!(super::plan(&[]), "");
     }

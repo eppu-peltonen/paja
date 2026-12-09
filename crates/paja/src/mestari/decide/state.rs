@@ -29,9 +29,9 @@ pub(in crate::mestari) struct RunState {
     /// running totals come off the next step's. Not kept across runs: an earlier run's session
     /// comes from the event log instead (`carried`).
     pub(in crate::mestari) builder: Option<StepUsage>,
-    /// The `Deviated:` lines of the builder's last final message in this run: where it left a
-    /// step of the fix plan, and why, for the re-review to judge.
-    pub(in crate::mestari) deviated: Vec<String>,
+    /// The `Settled:` lines of the builder's last final message in this run: where it settled a
+    /// step of the fix plan another way than suggested, and why, for the re-review to judge.
+    pub(in crate::mestari) settled: Vec<String>,
     /// How often each kind of step hit its turn limit in this run: a second hit escalates.
     pub(in crate::mestari) builder_limits: u32,
     pub(in crate::mestari) review_limits: u32,
@@ -73,7 +73,7 @@ impl RunState {
             approved: None,
             carried: None,
             builder: None,
-            deviated: Vec::new(),
+            settled: Vec::new(),
             builder_limits: 0,
             review_limits: 0,
             ci_red: false,

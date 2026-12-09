@@ -73,7 +73,7 @@ use agent::{
 use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
-use builder::{account_of, builder_prompt, deviations, question_in};
+use builder::{account_of, builder_prompt, question_in, settled_lines};
 pub(crate) use decide::boundary_list;
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
@@ -688,8 +688,9 @@ struct Reviewing<'a> {
     checked: &'a str,
     prior: Option<&'a Prior>,
     noted: &'a [Finding],
-    /// The `Deviated:` lines of the fix's builder, where it left a step of `prior`'s plan.
-    deviated: &'a [String],
+    /// The `Settled:` lines of the fix's builder, where it settled a step of `prior`'s plan
+    /// another way than suggested.
+    settled: &'a [String],
 }
 
 pub struct RunOptions<'a> {
@@ -1713,7 +1714,7 @@ fn run_builder(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<O
     // An earlier run's session is offered to the first build only.
     let earlier = state.carried.take();
     // What an earlier build said it left is not about this one's fix.
-    state.deviated.clear();
+    state.settled.clear();
     let scene = ctx.scene(&state.base);
     record_step(&scene, round, role, None, None)?;
     let resumable = Resumable {
@@ -1748,7 +1749,7 @@ fn builder_done(
 ) -> Result<Option<Build>> {
     let round = now.number;
     state.builder = Some(built.totals);
-    state.deviated = built.deviated;
+    state.settled = built.settled;
     now.steps.push(built.step);
     let scene = ctx.scene(&state.base);
     if let Some(text) = &built.account {
@@ -1909,7 +1910,7 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
         checked: &state.checked,
         prior: state.fix_only(),
         noted: &noted,
-        deviated: &state.deviated,
+        settled: &state.settled,
     };
     // Each review, its transcript published however it ended.
     let mut one = |reviewer: u32, role: &'static str, retried: bool| {
@@ -2431,8 +2432,9 @@ struct Built {
     question: Option<String>,
     /// Its own account ([`account_of`]).
     account: Option<String>,
-    /// The steps of the fix plan it said it left ([`deviations`]).
-    deviated: Vec<String>,
+    /// The steps of the fix plan it said it settled another way than suggested
+    /// ([`settled_lines`]).
+    settled: Vec<String>,
 }
 
 impl Built {
@@ -2443,7 +2445,7 @@ impl Built {
             totals,
             question: question_in(&answer.text),
             account: account_of(&answer.text),
-            deviated: deviations(&answer.text),
+            settled: settled_lines(&answer.text),
         }
     }
 }
@@ -3017,7 +3019,7 @@ mod tests {
             checked: "abc123",
             prior,
             noted,
-            deviated: &[],
+            settled: &[],
         }
     }
 
