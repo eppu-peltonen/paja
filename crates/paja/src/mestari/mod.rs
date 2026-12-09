@@ -39,6 +39,7 @@ pub mod live;
 pub mod plan;
 pub mod pool;
 mod pool_events;
+mod problems;
 mod progress;
 pub mod publish;
 pub mod ready;
@@ -242,6 +243,9 @@ pub struct Review {
     /// listed in the pull request. No issue is filed.
     #[serde(default)]
     pub follow_ups: Vec<Finding>,
+    /// Problems with its environment the reviewer reported; they change no verdict.
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
 /// How much of each agent session behind a change is published: `.paja/open`'s `sessions`, as
@@ -1751,8 +1755,9 @@ fn builder_done(
     let round = now.number;
     state.builder = Some(built.totals);
     state.settled = built.settled;
-    now.steps.push(built.step);
     let scene = ctx.scene(&state.base);
+    problems::report(&scene, (round, role, None), &built.problems, &built.step);
+    now.steps.push(built.step);
     if let Some(text) = &built.account {
         record_account(&scene, &Account::of(round, role, text))?;
     }
@@ -1970,6 +1975,12 @@ fn read_change(
         record_step(scene, round, role, Some(reviewer), Some(of.1))?;
         let err = match one(reviewer, role, retried) {
             Ok((review, used)) => {
+                problems::report(
+                    scene,
+                    (round, role, Some(reviewer)),
+                    &review.problems,
+                    &used,
+                );
                 now.steps.push(used);
                 record_reviewed(scene, round, reviewer, &review)?;
                 let text = review_account(&review);
@@ -3114,6 +3125,7 @@ mod tests {
             comments: "Keep the last line.".into(),
             question: "It drops a line.".into(),
             follow_ups: vec![super::Finding::new(super::FindingKind::Nit, "Rename x")],
+            problems: Vec::new(),
         };
         let text = super::review_account(&review);
         assert_eq!(

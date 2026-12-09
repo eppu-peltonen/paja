@@ -7,7 +7,7 @@ mod finding;
 mod verdict;
 pub use events::{
     Approval, Arbitrated, Changed, Checked, Counts, Escalated, FollowUp, Held, Landed, Next, Prior,
-    Pushed, Reviewed, Round, RunEvent, Started, Step, StepDiscarded, StepOn, StepStarted,
+    Problem, Pushed, Reviewed, Round, RunEvent, Started, Step, StepDiscarded, StepOn, StepStarted,
     TamperChecked, Tampered, Turn,
 };
 pub use finding::{Finding, FindingKind};
@@ -54,6 +54,8 @@ pub const EV_LANDING: &str = "run.landing";
 pub const OLD_MERGING: &str = "pool.merging";
 /// The name [`EV_LANDING`] had in logs written before the rename, read as it.
 pub const OLD_LANDING: &str = "pool.landing";
+/// [`Problem`].
+pub const EV_PROBLEM: &str = "run.problem";
 /// [`Tampered`].
 pub const EV_TAMPERED: &str = "run.tampered";
 /// [`TamperChecked`].
@@ -124,6 +126,10 @@ pub struct StepUsage {
     /// kept.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub windows: std::collections::BTreeMap<String, WindowUse>,
+    /// The program (or tool) of each command the deny-list hook refused in the session, one
+    /// entry per refusal, so its length is how many were refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<String>,
 }
 
 /// One usage window's state as a step recorded it.

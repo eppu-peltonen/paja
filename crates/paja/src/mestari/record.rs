@@ -25,6 +25,7 @@ use super::{
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Brief, Talk, WorkItem};
+use crate::run::EV_PROBLEM;
 
 mod markdown;
 use markdown::{inline, markdown, short};
@@ -200,6 +201,9 @@ pub struct Step {
     pub role: String,
     pub model: Option<String>,
     pub reviewer: Option<u32>,
+    /// The problems with its environment the step reported (`run.problem`), as the agent said
+    /// them: a report, never acted on.
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -553,6 +557,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                             role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
                             model: text(&data["model"]),
                             reviewer: small(&data["reviewer"]),
+                            problems: Vec::new(),
                         });
                         if let Some(pr) = text(&data["pr"]) {
                             record.landing.pr = Some(pr);
@@ -584,6 +589,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     }
                 }
             }
+            EV_PROBLEM => problem_of(&mut record.runs, data),
             EV_STEP_DISCARDED => record.discarded.push(Discarded {
                 run: record.runs.len().max(1),
                 session_id: text(&data["session_id"]),
@@ -694,6 +700,32 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     };
     record.markdown = markdown(&record);
     record
+}
+
+/// A `run.problem`, under the latest step of its round with its role and reviewer (one of its
+/// own when the log has no such step).
+fn problem_of(runs: &mut Vec<Run>, data: &Value) {
+    let round = round_of(runs, small(&data["round"]).unwrap_or(0));
+    let (role, reviewer) = (
+        text(&data["role"]).unwrap_or_default(),
+        small(&data["reviewer"]),
+    );
+    let Some(said) = text(&data["text"]).filter(|t| !t.trim().is_empty()) else {
+        return;
+    };
+    let at = round
+        .steps
+        .iter()
+        .rposition(|s| s.role == role && s.reviewer == reviewer);
+    match at {
+        Some(at) => round.steps[at].problems.push(said),
+        None => round.steps.push(Step {
+            role,
+            model: None,
+            reviewer,
+            problems: vec![said],
+        }),
+    }
 }
 
 /// What a `run.round` of `round` says of how it ended: its verdict, detail and findings, set

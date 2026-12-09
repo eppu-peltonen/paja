@@ -217,7 +217,9 @@ serves, and nowhere else.
      that brought its locus in, in mono, then the item tag of the Paja run that landed it, if one did; `-` when
      unknown), the `Huolto:` issue citing it as a link, and at the row's end Close, a ghost button that
      opens the close modal. With none open, its empty line says whether the axis hasn't run yet (`problemsEmpty`).
-- **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. Its button
+- **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. A feed line
+  is an item's status change (`<before> →` and its new state), or a problem an agent reported: `reported`, the
+  `problem` status indicator and the report's first line, the whole report in its tooltip (`view.js`'s `feedLine`). Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
   the window's height, and the two scroll together: nothing overlaps and nothing is cut.
@@ -371,6 +373,7 @@ verdicts (`land,changes`) read as one: `passed` when every one is `land`, else `
 | stopping | stopping | `◧` | `support-warning` | A run Desk asked to stop (after this step, or now) that hasn't ended yet: the launcher's `runs.stopping`, kept across a reload. |
 | passed | passed | `✓` | `support-success` | A reviewer that passed the change (the core's `pass`). |
 | refused | refused | `✕` | `support-error` | A reviewer that blocked the change (the core's `block`). |
+| problem | problem | `⚠` | `support-warning` | An agent reported a problem with its environment (`run.problem`): a feed line, and a mark on the card while its latest run has one. |
 
 A state the vocabulary doesn't know shows its own word, with `?` in `status-gray`.
 
@@ -386,7 +389,8 @@ edge. A click anywhere but a link, or Enter while it has the focus, opens the it
 this order:
 
 1. **First line** (`card-head`): the item tag (the issue number, linking to the issue), the risk and label tags that
-   apply, and at its end the item's status indicator.
+   apply, and at its end the item's status indicator, after the `problem` status indicator while an agent of its
+   latest run reported a problem with its environment (`view.js`'s `cardMarks`).
 2. **Title** (`card-title`): `heading-compact-01`, `text-primary`, at most three lines, cut with an ellipsis; the
    whole title in its tooltip and the detail.
 3. **Facts line** (`card-facts`): `label-01`, `text-secondary`, what applies of, in order: the repository (with all

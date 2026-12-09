@@ -16,15 +16,17 @@ use serde_json::Value;
 
 use super::{
     Finding, ReviewVerdict, RoundVerdict, RulingVerdict, StepUsage, EV_ARBITRATED, EV_CHANGED,
-    EV_CHECKED, EV_ESCALATED, EV_FOLLOW_UP, EV_LANDED, EV_LANDING, EV_MERGING, EV_PUSHED,
-    EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP, EV_STEP_DISCARDED, EV_STEP_STARTED, EV_TAMPERED,
-    EV_TAMPER_CHECKED, OLD_LANDING, OLD_MERGING,
+    EV_CHECKED, EV_ESCALATED, EV_FOLLOW_UP, EV_LANDED, EV_LANDING, EV_MERGING, EV_PROBLEM,
+    EV_PUSHED, EV_REVIEWED, EV_ROUND, EV_STARTED, EV_STEP, EV_STEP_DISCARDED, EV_STEP_STARTED,
+    EV_TAMPERED, EV_TAMPER_CHECKED, OLD_LANDING, OLD_MERGING,
 };
 use crate::events::Event;
 use crate::home::{Home, HomeLock};
 
 mod escalated;
 pub use escalated::{Escalated, Held};
+mod problem;
+pub use problem::Problem;
 
 /// A run of an item started: `{repo, number, env, base, backend, backend_why}`, with
 /// `unattended` when nobody confirmed it. `backend` is the sandbox it runs in, `backend_why` why.
@@ -476,6 +478,7 @@ pub enum RunEvent {
     FollowUp(FollowUp),
     Tampered(Tampered),
     TamperChecked(TamperChecked),
+    Problem(Problem),
 }
 
 impl RunEvent {
@@ -501,6 +504,7 @@ impl RunEvent {
             EV_FOLLOW_UP => Deserialize::deserialize(data).map(RunEvent::FollowUp),
             EV_TAMPERED => Deserialize::deserialize(data).map(RunEvent::Tampered),
             EV_TAMPER_CHECKED => Deserialize::deserialize(data).map(RunEvent::TamperChecked),
+            EV_PROBLEM => Deserialize::deserialize(data).map(RunEvent::Problem),
             _ => return None,
         };
         read.ok()
@@ -526,6 +530,7 @@ impl RunEvent {
             RunEvent::FollowUp(e) => (EV_FOLLOW_UP, serde_json::to_value(e)),
             RunEvent::Tampered(e) => (EV_TAMPERED, serde_json::to_value(e)),
             RunEvent::TamperChecked(e) => (EV_TAMPER_CHECKED, serde_json::to_value(e)),
+            RunEvent::Problem(e) => (EV_PROBLEM, serde_json::to_value(e)),
         };
         Ok((kind, data?))
     }

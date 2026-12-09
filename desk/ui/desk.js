@@ -940,7 +940,7 @@ function boardCard(card, column, state) {
   const tags = V.labelTags(card, item).map((t) => labelTag(t.text, t.key));
   const facts = V.cardFacts(card, column);
   const tile = el("div", { className: "card", tabindex: "0", "data-opens": `${repo}#${card.number}` }, [
-    el("div", { className: "card-head" }, [tagLink(card.number, card.url), ...tags, el("span", { className: "grow" }), statusEl(state)]),
+    el("div", { className: "card-head" }, [tagLink(card.number, card.url), ...tags, el("span", { className: "grow" }), ...V.cardMarks(card).map((mark) => statusEl(mark)), statusEl(state)]),
     el("h3", { className: "card-title", title: card.title }, card.title),
     el("div", { className: "card-facts" }, ui.all && card.repo ? `${card.repo} · ${facts}` : facts),
     column === "running" ? stageBar(card.stages) : "",
@@ -1052,13 +1052,17 @@ function renderSide() {
       r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
   ])) : [emptyLine("A pool's workers appear here once it runs.")]));
 
-  redraw(feed, ...(board.feed.length ? board.feed.map((line) => el("div", { className: "feed" }, [
-    el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
-    tagText(line.number),
-    el("span", {}, `${V.feedFrom(line)} →`),
-    statusEl(line.to),
-    ui.all ? el("span", { className: "feed-repo" }, line.repo) : "",
-  ])) : [emptyLine("Items' status changes appear here.")]));
+  redraw(feed, ...(board.feed.length ? board.feed.map((line) => {
+    const shown = V.feedLine(line);
+    return el("div", { className: "feed" }, [
+      el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
+      tagText(line.number),
+      el("span", {}, shown.lead),
+      statusEl(shown.state),
+      shown.text ? el("span", { title: line.problem }, shown.text) : "",
+      ui.all ? el("span", { className: "feed-repo" }, line.repo) : "",
+    ]);
+  }) : [emptyLine("Items' status changes appear here.")]));
 }
 
 // ---- Factory view: what runs next -------------------------------------------------------------

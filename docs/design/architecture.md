@@ -680,6 +680,20 @@ three more):
    dropped. Every escalation question, the builder's and a reviewer's alike, is redacted, has its mentions, code
    fences and comment markers made inert, and has its middle cut (marked "(cut short)") if it runs past 20,000
    characters (`QUOTED_CHARS`), before it goes on the issue.
+   **Problems with the environment.** The builder and the reviewers are told, in one sentence, how to report
+   something in their environment that is broken or missing and stands in their way (a tool, a file, a permission, a
+   check): the builder with a line of its final message starting `PAJA-PROBLEM:` (`builder.rs`'s `problems_in` reads
+   them, one per line; the word mid-sentence is no report), a reviewer in the optional `problems` list of its schema.
+   It is not for questions about the issue nor findings about the change, and it changes no verdict: the round goes on
+   as it would have. Mestari (`problems.rs`) records each report as `run.problem` (`repo`, `number`, `round`, `role`,
+   `reviewer`, `text`, cut at 2,000 characters). Each step's spend (`run.round`'s `steps`) also carries `refused`, the
+   program (or tool) of each call the deny-list hook refused in that session, read from the stream where the hook's
+   `Blocked by Paja's deny-list` result reaches it (`agent/stream.rs`); three or more in one step are recorded as a
+   `run.problem` of Mestari's own naming the programs. The first `run.problem` of a run sends one Posti notice
+   (`problem`), which names the item and round but not the report, since a push leaves the machine. The run record
+   lists each report under its step, the board marks the item's card while its latest run has one and its feed shows
+   it, and `paja run --check` warns (Mestari `reported problems`) when the same text, trimmed and lower-cased, was
+   reported by two or more runs in the last week. A report is the agent's words: Paja shows it and never acts on it.
 2. Vasara runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, and so
    does a check run that changed the worktree, its index or its commits, which are put back first. The checks start from
    a fresh index, so the only assume-unchanged or skip-worktree flags left are the ones git itself puts back (sparse
@@ -1021,7 +1035,8 @@ queue every five minutes.
   work draft` drafted it;
 - the plan: the latest `pool.planned`, each `pool.admitted` and `pool.drift`, or "no plan" for an item that ran without
   a pool, with the planning agent's `account` when one was published;
-- every run (`run.started`) with its rounds. A round lists its `run.step` roles and models, its `run.checked` commits
+- every run (`run.started`) with its rounds. A round lists its `run.step` roles and models, each step with the
+  `problems` its `run.problem` events reported, its `run.checked` commits
   and checks passed, the files `run.changed` names and each `run.reviewed` verdict. From `run.round` it takes the
   verdict, the detail, the findings (`next.feedback`, `next.prior.blockers` and `follow_ups`, `noted`, `approved`) and
   each step's spend, from `run.account` each agent step's own account (`accounts: [{round, role, reviewer, text,

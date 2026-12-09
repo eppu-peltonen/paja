@@ -19,6 +19,7 @@ use super::{RoundVerdict, StepUsage, EV_ARBITRATED, EV_LANDED, EV_ROUND, EV_STAR
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
+use crate::run::EV_PROBLEM;
 
 mod feed;
 use feed::feed;
@@ -93,6 +94,8 @@ pub struct Card {
     pub landed_ms: Option<u64>,
     /// From its first run's start to its landing.
     pub took_ms: Option<u64>,
+    /// An agent of its latest run reported a problem with its environment (`run.problem`).
+    pub problem: bool,
 }
 
 /// One step of Mestari's loop on a card: `plan`, then per review round `build` (or `fix`),
@@ -304,6 +307,10 @@ fn card_of(item: &WorkItem, mine: &[&Event]) -> Card {
         started_ms,
         landed_ms,
         took_ms: started_ms.zip(landed_ms).map(|(s, l)| l.saturating_sub(s)),
+        problem: mine
+            .iter()
+            .skip(mine.iter().rposition(|e| e.kind == EV_STARTED).unwrap_or(0))
+            .any(|e| e.kind == EV_PROBLEM),
     }
 }
 

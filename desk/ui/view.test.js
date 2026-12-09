@@ -239,6 +239,17 @@ test("a stage bar colours each stage by its status and says where the run is", (
   assert.equal(v.stageBar([{ name: "plan", round: null, state: "now" }]).label, "plan");
 });
 
+test("a reported problem is a warning line in the feed and a mark on its card", () => {
+  assert.deepEqual(v.status("problem"), { key: "problem", word: "problem", icon: "⚠", tone: "warning" });
+  const line = v.feedLine({ ts_ms: 1, number: 5, from: null, to: "problem", problem: "`jq` is missing; tried `jq --version`\nmore" });
+  assert.deepEqual(line, { lead: "reported", state: "problem", text: "`jq` is missing; tried `jq --version`" });
+  assert.deepEqual(v.feedLine({ ts_ms: 1, number: 5, from: "queued", to: "active" }), { lead: "waiting →", state: "active", text: "" });
+  assert.deepEqual(v.feedLine({ ts_ms: 1, number: 5, from: null, to: "queued" }).lead, "new →");
+  assert.deepEqual(v.cardMarks({ problem: true }), ["problem"]);
+  assert.deepEqual(v.cardMarks({ problem: false }), []);
+  assert.deepEqual(v.cardMarks(undefined), []);
+});
+
 test("risk and labels are tags in a fixed order", () => {
   assert.deepEqual(v.labelTags({ high_risk: true, blocked: "waits on #12" }, { priority: "follow-up" }), [
     { key: "high-risk", text: "high risk" },

@@ -26,6 +26,7 @@ fn review(verdict: ReviewVerdict, findings: &[(FindingKind, &str)]) -> Review {
             .iter()
             .map(|(kind, text)| Finding::new(*kind, *text))
             .collect(),
+        problems: Vec::new(),
     }
 }
 

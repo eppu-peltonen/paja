@@ -54,6 +54,14 @@ the follow-up label instead (issues people filed; Mestari files none), and it go
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any
 follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default branch turns this off.
 
+Agents run with nobody watching, so an agent whose surroundings are broken (a program on the allowed list that
+isn't installed, a check that fails before the change touches anything, a file the issue names that isn't there, a
+command the hook refuses that the task needs) says so: the builder with a `PAJA-PROBLEM:` line in its final message,
+a reviewer in its answer's `problems`. The report doesn't stop the round or change its verdict; it is recorded as
+`run.problem`, shown under its step in the run record and in Paja Desk's feed and on the item's card, and the first
+one of a run reaches the person through Posti. Three or more hook refusals in one step are reported by Mestari itself.
+The same problem reported by two runs in a week makes `paja run --check` warn, so it is fixed once.
+
 ## Survey of the codebase (Huolto)
 
 Every agent in the loop sees one change; none sees the codebase, so code that drifts one reasonable diff at a time

@@ -143,6 +143,16 @@ fn round_lines(out: &mut Vec<String>, round: &Round) {
             .collect();
         out.push(format!("- Steps: {}", steps.join("; ")));
     }
+    for step in &round.steps {
+        let reviewer = step.reviewer.map(|n| format!(" {n}")).unwrap_or_default();
+        for problem in &step.problems {
+            out.push(format!(
+                "- Problem reported by {}{reviewer}: {}",
+                step.role,
+                inline(problem)
+            ));
+        }
+    }
     for check in &round.checks {
         let passed = check
             .checks_passed

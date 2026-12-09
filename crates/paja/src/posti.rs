@@ -31,8 +31,8 @@ pub struct Notice {
     pub repo: Option<String>,
     /// The work item, when the notice is about one.
     pub number: Option<u64>,
-    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role`, `surveyed` or
-    /// `not_trusted`.
+    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role`, `surveyed`,
+    /// `not_trusted` or `problem`.
     pub kind: &'static str,
     /// What the notice is about beyond the item, recorded with it: the roles a `skipped_role`
     /// notice names, so each role is told once.
@@ -155,6 +155,22 @@ impl Notice {
                  it was labelled, so Paja doesn't build it. If you trust it, run {fix} and file \
                  the spec it drafts. A private repository whose every reader is trusted can set \
                  authors = anyone in .paja/queue."
+            ),
+        }
+    }
+
+    /// An agent of an item's run reported a problem with its environment: the first of the
+    /// run. The report itself stays in the log, since a push leaves the machine.
+    pub fn problem(repo: &str, number: u64, title: &str, round: u32) -> Self {
+        Self {
+            repo: Some(repo.to_string()),
+            number: Some(number),
+            kind: "problem",
+            subject: None,
+            title: format!("Paja: {repo}#{number} reported a problem with its environment"),
+            text: format!(
+                "{title}. An agent reported something broken or missing in round {round}; the run \
+                 goes on. paja work record {number} has the report."
             ),
         }
     }

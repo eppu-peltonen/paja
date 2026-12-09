@@ -17,6 +17,7 @@ mod claude;
 mod environments;
 mod fetch;
 mod label;
+mod problems;
 mod protection;
 mod sandbox;
 mod vasara;
@@ -180,6 +181,7 @@ pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     machine(home, &repo, &mut checks);
     repository(home, &repo, &mut checks);
     checks.push(environments::left_over_environments(home, &repo));
+    checks.push(problems::repeated_problems(home));
     let unattended = crate::settings::Settings::read(home)
         .unwrap_or_default()
         .unattended_host();
