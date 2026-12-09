@@ -36,7 +36,10 @@ pub(in crate::mestari) fn fold_stream(stdout: &[u8]) -> Vec<u8> {
             map.entry("rate_limit_info").or_insert(info);
         }
         // A session stopped at its turn limit has no `result` text: what it said last stands in.
-        if !map.get("result").is_some_and(Value::is_string) {
+        // Any other result is folded as it is, so the agent's words never pass for Claude Code's.
+        if map.get("subtype").and_then(Value::as_str) == Some("error_max_turns")
+            && !map.get("result").is_some_and(Value::is_string)
+        {
             if let Some(said) = said {
                 map.insert("result".to_string(), Value::String(said));
             }
@@ -103,6 +106,14 @@ mod tests {
         let folded: Value = serde_json::from_slice(&fold_stream(stream.as_bytes())).unwrap();
         assert_eq!(folded["result"], "Committed it.\nLeft: wire the CLI");
         assert_eq!(folded["subtype"], "error_max_turns");
+        // Another error without text of its own gets none: only a turn-limit stop is filled in.
+        let failed = format!(
+            "{}\n{}",
+            said("Retrying."),
+            r#"{"type":"result","is_error":true,"subtype":"error_during_execution"}"#
+        );
+        let folded: Value = serde_json::from_slice(&fold_stream(failed.as_bytes())).unwrap();
+        assert!(folded["result"].is_null(), "{folded}");
         // A result's own text wins.
         let own = format!(
             "{}\n{}",
