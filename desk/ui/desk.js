@@ -1122,7 +1122,7 @@ function applyFactoryBoxes() {
   if (factoryRule !== null) sheet.deleteRule(factoryRule);
   factoryRule = null;
   if (!factoryBoxes) return;
-  const rows = factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" 16px ");
+  const rows = factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" var(--cds-spacing-05) ");
   factoryRule = sheet.insertRule(`#factory-boxes { grid-template-rows: ${rows}; }`, sheet.cssRules.length);
 }
 
