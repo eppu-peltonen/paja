@@ -3,6 +3,7 @@
 
 use super::state::Approval;
 use crate::mestari::follow_ups::Finding;
+use crate::mestari::turns::HandOver;
 use crate::mestari::{Review, RoundVerdict, RunReport, UsageLimit};
 
 /// The phases of a round before the landing, which [`Then::Land`] names.
@@ -38,8 +39,13 @@ pub(in crate::mestari) enum Build {
     Unfinished(CatchUp),
     /// The builder asked for a decision.
     Asked(String),
-    /// The builder hit its turn limit (`note` says which), with a merge it left unfinished.
-    TurnLimit { note: String, merge: Option<String> },
+    /// The builder hit its turn limit (`note` says which), with a merge it left unfinished and
+    /// what it hands the next session.
+    TurnLimit {
+        note: String,
+        merge: Option<String>,
+        handed: HandOver,
+    },
     /// The usage window stopped the build, or held it back.
     UsageLimit(UsageLimit),
 }

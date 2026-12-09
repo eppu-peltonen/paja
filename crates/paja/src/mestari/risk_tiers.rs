@@ -130,12 +130,17 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/survey/given.rs",
         // Jono's sync and Posti's notice, called in turn; the decisions are theirs.
         "mestari/sync.rs",
+        // What an agent is told about its turn limit and the builder's hand-over feedback:
+        // text from data, as `builder.rs`'s prompt is; the cap is `.paja/models`'.
+        "mestari/turns.rs",
         "mestari/usage.rs",
         "posti.rs",
         "run/verdict.rs",
         "settings.rs",
         "settings/models.rs",
         "usage.rs",
+        // How close each role's steps came to their turn limit, read from the log, as `usage.rs`.
+        "usage/limits.rs",
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let prefixes = super::lines(&std::fs::read_to_string(root.join(".paja/high-risk")).unwrap());

@@ -14,6 +14,7 @@ pub(in crate::mestari) struct Asked {
     pub(in crate::mestari) role: String,
     pub(in crate::mestari) step: String,
     pub(in crate::mestari) reviewer: Option<u32>,
+    /// What the agent was told ([`Request::told`]).
     pub(in crate::mestari) prompt: String,
     pub(in crate::mestari) read_only: bool,
     pub(in crate::mestari) schema: bool,
@@ -53,7 +54,7 @@ impl Agent for Scripted {
             role: request.role.to_string(),
             step: request.step.to_string(),
             reviewer: request.reviewer,
-            prompt: request.prompt.to_string(),
+            prompt: request.told(),
             read_only: request.access.read_only(),
             schema: request.schema.is_some(),
             start,

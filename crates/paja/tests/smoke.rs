@@ -2841,6 +2841,7 @@ impl Factory {
                  git add $file\n\
                  if [ -f {d}/build-extra.sh ]; then sh {d}/build-extra.sh; rm {d}/build-extra.sh; if [ -f {d}/build-next.sh ]; then mv {d}/build-next.sh {d}/build-extra.sh; fi; fi\n\
                  git -c user.name=t -c user.email=t@example.com commit -qm built >/dev/null\n\
+                 if [ -f {d}/limit-left-once ] || [ -f {d}/limit-left ]; then rm -f {d}/limit-left-once; printf '%s\\n' '{{\"type\":\"assistant\",\"message\":{{\"id\":\"m1\",\"content\":[{{\"type\":\"text\",\"text\":\"Committed the parser.\\nLeft: wire the CLI\"}}]}}}}' '{{\"type\":\"result\",\"is_error\":true,\"subtype\":\"error_max_turns\",\"num_turns\":81,\"session_id\":\"s-1\",\"total_cost_usd\":0.1}}'; exit 1; fi\n\
                  case \"$*\" in *\"another round\"*) if [ -f {d}/fix-answer.json ]; then cat {d}/fix-answer.json; exit 0; fi ;; esac\n\
                  if [ -f {d}/stream.jsonl ]; then cat {d}/stream.jsonl; exit 0; fi\n\
                  if [ -f {d}/window-warning ]; then echo \"{{\\\"is_error\\\": false, \\\"result\\\": \\\"done\\\", \\\"session_id\\\": \\\"s-1\\\", \\\"total_cost_usd\\\": 0.25, \\\"rate_limit_info\\\": {{\\\"status\\\": \\\"allowed_warning\\\", \\\"utilization\\\": 0.93, \\\"resetsAt\\\": $(cat {d}/reset-at)}}}}\"; exit 0; fi\n\
@@ -14813,8 +14814,8 @@ fn a_builder_without_a_session_gets_a_fresh_one_next_round() {
 }
 
 #[test]
-fn a_builder_at_its_turn_limit_is_asked_to_finish_smaller_then_escalates() {
-    // Once: the round fails with a note, and the next round is told to finish smaller.
+fn a_builder_at_its_turn_limit_hands_over_then_escalates() {
+    // Once: the round fails with a note, and the next session carries on from the first.
     let f = Factory::new("true\n", "land");
     std::fs::write(f.tmp.path().join("build-limit-once"), "").unwrap();
     let (ok, report) = f.run();
@@ -14823,13 +14824,17 @@ fn a_builder_at_its_turn_limit_is_asked_to_finish_smaller_then_escalates() {
     assert_eq!(report["rounds"], 2, "{report}");
     let calls = f.claude_calls();
     assert!(calls[0].contains("--max-turns 80"), "{}", calls[0]);
+    // Each agent is told its limit, from the same value.
+    assert!(calls[0].contains("at most 80 turns"), "{}", calls[0]);
     assert!(
-        calls[1].contains("the builder hit the turn limit of 80. Finish smaller"),
+        calls[1].contains("the builder hit the turn limit of 80, before it finished"),
         "{}",
         calls[1]
     );
+    assert!(!calls[1].contains("Finish smaller"), "{}", calls[1]);
     let reviewer = calls.iter().find(|c| c.contains("--json-schema")).unwrap();
     assert!(reviewer.contains("--max-turns 30"), "{reviewer}");
+    assert!(reviewer.contains("at most 30 turns"), "{reviewer}");
     let (_, log) = paja(&f.home, &f.repo, &["log"]);
     let first = log
         .as_array()
@@ -14861,6 +14866,84 @@ fn a_builder_at_its_turn_limit_is_asked_to_finish_smaller_then_escalates() {
         "{question}"
     );
     assert!(f.claude_calls()[0].contains("--max-turns 5"));
+    assert!(f.claude_calls()[0].contains("at most 5 turns"));
+}
+
+#[test]
+fn a_build_cut_off_after_a_commit_hands_its_commit_and_left_work_to_the_next() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("limit-left-once"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert_eq!(report["rounds"], 2, "{report}");
+    let calls = f.claude_calls();
+    // The next session is told what the first committed and what it said is left.
+    let next = &calls[1];
+    assert!(next.contains("It committed:\n\n- "), "{next}");
+    assert!(next.contains(" built\n"), "{next}");
+    assert!(
+        next.contains("It said this is left:\n\n- wire the CLI"),
+        "{next}"
+    );
+    assert!(next.contains("Carry on from there"), "{next}");
+}
+
+#[test]
+fn a_second_build_turn_limit_escalates_with_the_left_work() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("limit-left"), "").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(question.contains("the second time"), "{question}");
+    assert!(
+        question.contains("It said this is left:\n\n- wire the CLI"),
+        "{question}"
+    );
+}
+
+#[test]
+fn the_progress_hook_tells_the_agent_its_turns_at_the_marks_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("session.jsonl");
+    let turn = |n: u32| {
+        json!({"type": "assistant", "message": {"id": format!("m{n}"),
+            "content": [{"type": "tool_use", "id": format!("t{n}"), "name": "Bash", "input": {}}]}})
+        .to_string()
+    };
+    let lines: Vec<String> = (1..=3).map(turn).collect();
+    std::fs::write(&transcript, lines.join("\n")).unwrap();
+    let hook = |call: &str| {
+        let input = json!({"hook_event_name": "PostToolUse", "tool_use_id": call,
+            "transcript_path": transcript.to_str().unwrap()});
+        let mut child = paja_command()
+            .args(["hook", "--turns", "4"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(child.stdin.as_mut().unwrap(), input.to_string().as_bytes())
+            .unwrap();
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    let said: Value = serde_json::from_str(&hook("t2")).unwrap();
+    assert_eq!(
+        said["hookSpecificOutput"]["additionalContext"],
+        "2 of 4 turns used."
+    );
+    assert_eq!(said["hookSpecificOutput"]["hookEventName"], "PostToolUse");
+    assert_eq!(hook("t1"), "");
+    // It never judges a call: the deny-list's flags can't come with it.
+    let both = paja_command()
+        .args(["hook", "--turns", "4", "--read-only"])
+        .output()
+        .unwrap();
+    assert!(!both.status.success());
 }
 
 #[test]
@@ -15826,7 +15909,9 @@ fn harness_went_in_a_file(f: &Factory) -> bool {
 #[test]
 fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrapping_counts() {
     // On its own, `claude`'s command line fits: the harness goes with --append-system-prompt.
-    let f = with_harness(27_600);
+    // The line also carries both hooks' commands (the deny-list's and the progress hook's), each
+    // naming the hook binary, whose path is longest on Windows; the size leaves room for them.
+    let f = with_harness(26_800);
     let (_, report) = f.run();
     assert_eq!(report["outcome"], "landed", "{report}");
     let calls = f.claude_calls();
@@ -15838,8 +15923,8 @@ fn a_harness_too_long_for_the_command_line_goes_in_a_file_and_the_sandbox_wrappi
     );
     // Wrapped for the sandbox, it doesn't fit: the budget counts the sandbox's shell wrapping
     // (`Sbx::command`'s git shim), so the harness goes in a file and the item still lands. The
-    // excess is about 1,800 characters, so this needs a new size if that wrapping shrinks.
-    let f = with_harness(27_600);
+    // excess is about 3,000 characters, so this needs a new size if that wrapping shrinks.
+    let f = with_harness(26_800);
     let sbx = fake_sbx_that_hangs_on_unread_stdin(f.tmp.path());
     let (_, report) = paja_with(
         &f.home,
@@ -18650,7 +18735,7 @@ fn a_turn_limit_in_an_unfinished_merge_names_the_merge_next_round() {
         after.contains("isn't finished: these files still have conflicts: feature.txt"),
         "{after}"
     );
-    assert!(after.contains("Finish smaller"), "{after}");
+    assert!(after.contains("Carry on from there"), "{after}");
 }
 
 #[test]
