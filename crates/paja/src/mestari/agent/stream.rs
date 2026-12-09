@@ -6,6 +6,9 @@ use serde_json::Value;
 /// What `paja hook` prints when it blocks a tool call, which reaches the stream as the call's
 /// result.
 pub(in crate::mestari) const BLOCKED: &str = "Blocked by Paja's deny-list";
+/// What `paja hook` prints when it fails closed (it timed out, crashed or couldn't decide): the
+/// call is refused all the same.
+const FAILED_CLOSED: &str = "Blocked: Paja's deny-list hook";
 
 /// The key Paja adds to a folded result: the program (or tool) of each call the hook refused,
 /// in order. Never one of Claude Code's own.
@@ -62,7 +65,7 @@ fn read_calls(message: &Value, calls: &mut Vec<(String, String)>, refused: &mut 
                 let id = block["id"].as_str().unwrap_or_default().to_string();
                 calls.push((id, program_of(block)));
             }
-            Some("tool_result") if result_text(&block["content"]).contains(BLOCKED) => {
+            Some("tool_result") if refused_text(&result_text(&block["content"])) => {
                 let id = block["tool_use_id"].as_str().unwrap_or_default();
                 let program = calls.iter().find(|(c, _)| c == id).map(|(_, p)| p.clone());
                 refused.push(program.unwrap_or_else(|| "unknown".to_string()));
@@ -70,6 +73,11 @@ fn read_calls(message: &Value, calls: &mut Vec<(String, String)>, refused: &mut 
             _ => {}
         }
     }
+}
+
+/// Whether a tool result is the hook's refusal, a fail-closed one included.
+fn refused_text(text: &str) -> bool {
+    text.contains(BLOCKED) || text.contains(FAILED_CLOSED)
 }
 
 /// What a tool call runs: a shell command's program, else the tool's name.
@@ -118,6 +126,11 @@ mod tests {
             result("1", &format!("{BLOCKED}: curl")),
             call("2", json!({"command": "git status"})),
             result("2", "clean"),
+            call("4", json!({"command": "cargo test"})),
+            result(
+                "4",
+                "Blocked: Paja's deny-list hook took too long to decide, so it fails closed",
+            ),
             json!({"type": "assistant", "message": {"content": [
                 {"type": "tool_use", "id": "3", "name": "Write", "input": {"file_path": "a"}}]}}),
             json!({"type": "user", "message": {"content": [{"type": "tool_result",
@@ -128,7 +141,7 @@ mod tests {
         .map(|m| format!("{m}\n"))
         .collect::<String>();
         let folded: Value = serde_json::from_slice(&fold_stream(stream.as_bytes())).unwrap();
-        assert_eq!(folded[REFUSED], json!(["curl", "Write"]));
+        assert_eq!(folded[REFUSED], json!(["curl", "cargo", "Write"]));
         let none = format!("{}\n", json!({"type": "result", "result": "done"}));
         let folded: Value = serde_json::from_slice(&fold_stream(none.as_bytes())).unwrap();
         assert!(folded.get(REFUSED).is_none());
