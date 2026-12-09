@@ -73,6 +73,18 @@ fn a_problem_two_runs_reported_within_a_week_is_repeated() {
         event(4, now, EV_PROBLEM, Some(6), "jq is missing"),
     ];
     assert!(repeated(&apart, now).is_empty());
+    // A plan reports before its run starts: with a later step's report it is one run.
+    let mut plan = event(1, now - DAY, EV_PROBLEM, Some(5), "jq is missing");
+    plan.data["role"] = json!("plan");
+    let mut one_run = vec![
+        plan,
+        event(2, now - DAY, EV_STARTED, Some(5), ""),
+        event(3, now - DAY, EV_PROBLEM, Some(5), "jq is missing"),
+    ];
+    assert!(repeated(&one_run, now).is_empty());
+    one_run.push(event(4, now - DAY, EV_STARTED, Some(6), ""));
+    one_run.push(event(5, now - DAY, EV_PROBLEM, Some(6), "jq is missing"));
+    assert_eq!(repeated(&one_run, now), [("jq is missing".to_string(), 2)]);
 }
 
 #[test]
@@ -154,6 +166,21 @@ fn three_refusals_in_a_step_are_reported_naming_the_programs() {
 }
 
 #[test]
+fn a_plan_reporting_before_its_run_starts_is_told_once_for_that_run() {
+    let mut events = vec![
+        event(1, 0, EV_STARTED, Some(5), ""),
+        event(2, 0, EV_PROBLEM, Some(5), "old"),
+    ];
+    // The previous run reported; the plan of the next one hasn't yet.
+    assert!(!reported_in_run(&events, "acme/app", 5, true));
+    assert!(reported_in_run(&events, "acme/app", 5, false));
+    let mut planned = event(3, 0, EV_PROBLEM, Some(5), "jq is missing");
+    planned.data["role"] = json!("plan");
+    events.push(planned);
+    assert!(reported_in_run(&events, "acme/app", 5, true));
+}
+
+#[test]
 fn a_run_has_reported_once_it_records_a_problem_after_it_started() {
     // The planning agent's report, made before the run started, is the run's.
     let mut planned = event(1, 0, EV_PROBLEM, Some(5), "jq is missing");
@@ -161,15 +188,16 @@ fn a_run_has_reported_once_it_records_a_problem_after_it_started() {
     assert!(reported_in_run(
         &[planned, event(2, 0, EV_STARTED, Some(5), "")],
         "acme/app",
-        5
+        5,
+        false
     ));
     let events = vec![
         event(1, 0, EV_PROBLEM, Some(5), "old"),
         event(2, 0, EV_STARTED, Some(5), ""),
     ];
-    assert!(!reported_in_run(&events, "acme/app", 5));
+    assert!(!reported_in_run(&events, "acme/app", 5, false));
     let mut later = events.clone();
     later.push(event(3, 0, EV_PROBLEM, Some(5), "new"));
-    assert!(reported_in_run(&later, "acme/app", 5));
-    assert!(!reported_in_run(&later, "acme/app", 6));
+    assert!(reported_in_run(&later, "acme/app", 5, false));
+    assert!(!reported_in_run(&later, "acme/app", 6, false));
 }

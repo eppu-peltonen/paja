@@ -151,11 +151,9 @@ pub(super) fn report_at(at: &At, said: &[String], spent: &StepUsage) {
         return;
     }
     let told = match at.item {
-        Some(item) => at
-            .home
-            .events()
-            .read_all()
-            .is_ok_and(|events| reported_in_run(&events, &item.repo, item.number)),
+        Some(item) => at.home.events().read_all().is_ok_and(|events| {
+            reported_in_run(&events, &item.repo, item.number, at.role == "plan")
+        }),
         None => false,
     };
     let (events, notice) = to_record(at, &problems, told);
@@ -220,11 +218,22 @@ fn to_record(at: &At, problems: &[String], told: bool) -> (Vec<RunEvent>, Option
 }
 
 /// Whether item `number` of `repo` reported a problem in its latest run ([`latest_run_start`]).
-fn reported_in_run(events: &[Event], repo: &str, number: u64) -> bool {
+/// `planning`: the report is the planning agent's, made before the run it plans starts, so
+/// that run has reported only when its plan did since the latest `run.started`.
+fn reported_in_run(events: &[Event], repo: &str, number: u64, planning: bool) -> bool {
     let mine: Vec<&Event> = events
         .iter()
         .filter(|e| e.data["repo"] == repo && e.data["number"] == number)
         .collect();
+    if planning {
+        let after = mine
+            .iter()
+            .rposition(|e| e.kind == EV_STARTED)
+            .map_or(0, |at| at + 1);
+        return mine[after..]
+            .iter()
+            .any(|e| e.kind == EV_PROBLEM && e.data["role"] == "plan");
+    }
     mine[latest_run_start(&mine)..]
         .iter()
         .any(|e| e.kind == EV_PROBLEM)
@@ -254,17 +263,30 @@ pub(super) fn latest_run_start(mine: &[&Event]) -> usize {
 /// the report's own (its session is its run).
 type Runs = (String, BTreeSet<(String, Option<u64>, u64)>);
 
+/// A plan's reports waiting for the run it plans, by item: `(key, text, the report's seq)`.
+type Pending = BTreeMap<(String, u64), Vec<(String, String, u64)>>;
+
 /// The problems two or more runs reported within the week before `now_ms`, as the latest
 /// report worded them, with how many runs did. The same problem is the same text after
 /// trimming and lower-casing.
 pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
     let mut run_of: BTreeMap<(String, u64), u64> = BTreeMap::new();
     let mut runs: BTreeMap<String, Runs> = BTreeMap::new();
+    // The pool plans an item before its run starts: a plan's reports wait for that run.
+    let mut pending: Pending = BTreeMap::new();
+    let mut add = |key: String, text: String, by: (String, Option<u64>, u64)| {
+        let entry = runs.entry(key).or_default();
+        entry.0 = text;
+        entry.1.insert(by);
+    };
     for event in events {
         let repo = event.data["repo"].as_str().unwrap_or_default().to_string();
         if event.kind == EV_STARTED {
             let number = event.data["number"].as_u64().unwrap_or(0);
-            run_of.insert((repo, number), event.seq);
+            run_of.insert((repo.clone(), number), event.seq);
+            for (key, text, _) in pending.remove(&(repo.clone(), number)).unwrap_or_default() {
+                add(key, text, (repo.clone(), Some(number), event.seq));
+            }
             continue;
         }
         let Some(RunEvent::Problem(problem)) = RunEvent::read(event) else {
@@ -273,13 +295,26 @@ pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
         if event.ts_ms + WEEK_MS < now_ms {
             continue;
         }
+        let (key, text) = (
+            problem.text.trim().to_lowercase(),
+            problem.text.trim().to_string(),
+        );
         let run = match problem.number {
+            Some(number) if problem.role == "plan" => {
+                let waiting = pending.entry((repo, number)).or_default();
+                waiting.push((key, text, event.seq));
+                continue;
+            }
             Some(number) => run_of.get(&(repo.clone(), number)).copied().unwrap_or(0),
             None => event.seq,
         };
-        let entry = runs.entry(problem.text.trim().to_lowercase()).or_default();
-        entry.0 = problem.text.trim().to_string();
-        entry.1.insert((repo, problem.number, run));
+        add(key, text, (repo, problem.number, run));
+    }
+    // A plan whose run never started is a run of its own.
+    for ((repo, number), waiting) in pending {
+        for (key, text, seq) in waiting {
+            add(key, text, (repo.clone(), Some(number), seq));
+        }
     }
     runs.into_values()
         .filter(|(_, by)| by.len() >= 2)
