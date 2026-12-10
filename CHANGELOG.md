@@ -17,11 +17,13 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.9.1
+
 - **A new project whose skeleton's checks fail in the sandbox gets its setup fixed instead of failing.** When a
-  generated skeleton's check fails in the sandbox (as a C# skeleton's `dotnet test` did, with no ICU there), the init
-  agent sees its setup script and the failure and may fix the script, at most twice, before Paja gives up and empties
-  the folder. The setup script it writes now runs .NET without ICU, and a Unity project's checks run on a plain .NET
-  library and test project, since the Unity editor can't run in the sandbox.
+  generated skeleton's check fails in the Docker sandbox (as a C# skeleton's `dotnet test` did, with no ICU there), the
+  init agent sees its setup script and the failure and may fix the script, at most twice, before Paja gives up and
+  empties the folder. The setup script it writes now runs .NET without ICU, and a Unity project's checks run on a plain
+  .NET library and test project, since the Unity editor can't run in the sandbox.
 
 ## 0.9.0
 
