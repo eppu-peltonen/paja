@@ -182,20 +182,31 @@ pub fn skeleton_agent(
     Ok(())
 }
 
+/// A skeleton check that failed: its command and output, and whether it ran in a sandbox that
+/// the setup script sets up, so a fixed script could change the result.
+#[derive(Debug)]
+pub struct SkeletonFailure {
+    pub output: String,
+    pub set_up: bool,
+}
+
 /// Run `checks` in `dir` the way Vasara runs them, in a sandbox set up by `setup` as the skeleton's
-/// agent was, and return the first failure's command and output, or None when they all pass.
+/// agent was, and return the first failure, or None when they all pass.
 pub fn skeleton_checks(
     home: &Home,
     dir: &Path,
     checks: &[String],
     setup: Option<&str>,
-) -> Result<Option<String>> {
+) -> Result<Option<SkeletonFailure>> {
     let guard = GitGuard::new(dir)?;
-    let sandbox = crate::sandbox::enter(clone_sandbox(home, dir, setup)?);
+    let started = clone_sandbox(home, dir, setup)?;
+    // Only the sandbox runs a setup script; the host and `bwrap` use the computer's programs.
+    let set_up = started.backend() == crate::sandbox::Backend::Sandbox;
+    let sandbox = crate::sandbox::enter(started);
     let result = run_checks(dir, checks);
     drop(sandbox);
     guard.check("Vasara's checks")?;
-    result
+    Ok(result?.map(|output| SkeletonFailure { output, set_up }))
 }
 
 /// The scratch repository's folder name for one `scratch_agent` call: the process id and a

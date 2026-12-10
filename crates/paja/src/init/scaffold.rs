@@ -392,26 +392,66 @@ fn write_paja_files(
     Ok(files.into_iter().map(|(path, _)| path).collect())
 }
 
-/// Run a generated skeleton's checks in `dir`, set up by `setup`; an error names the one that
-/// failed.
+/// Run a generated skeleton's checks in `dir`, set up by `toolchain`'s script. When one fails,
+/// the init agent may fix the script, at most [`toolchain::MAX_REPAIRS`] times; a fixed script
+/// replaces the staged `.paja/setup` and the checks run again. An error names the check that
+/// still failed.
 fn check_generated(
     home: &Home,
     dir: &Path,
-    stack: &str,
+    chosen: &[String],
     d: &Detected,
-    setup: Option<&str>,
+    toolchain: &mut SkeletonTools,
 ) -> Result<()> {
     let commands: Vec<String> = d.checks.iter().map(|c| c.command.clone()).collect();
-    crate::mestari::progress("init: running the checks on the generated skeleton");
-    if let Some(failure) = crate::mestari::skeleton_checks(home, dir, &commands, setup)? {
-        bail!(
-            "the generated {stack} skeleton fails its own check: {failure}\n\nNothing was \
-             committed. A program its checks can't find has to be installed where they run: in a \
-             sandbox by the init agent's setup script (`.paja/setup`), without one on this \
-             computer"
-        );
+    let mut repairs = 0;
+    loop {
+        crate::mestari::progress("init: running the checks on the generated skeleton");
+        let setup = toolchain.setup.as_deref();
+        let Some(failed) = crate::mestari::skeleton_checks(home, dir, &commands, setup)? else {
+            return Ok(());
+        };
+        let failure = failed.output;
+        let fixed = if failed.set_up && repairs < super::toolchain::MAX_REPAIRS {
+            repaired_setup(home, chosen, toolchain, &failure)?
+        } else {
+            None
+        };
+        let Some(script) = fixed else {
+            bail!(
+                "the generated {} skeleton fails its own check: {failure}\n\nNothing was \
+                 committed. A program its checks can't find has to be installed where they run: \
+                 in a sandbox by the init agent's setup script (`.paja/setup`), without one on \
+                 this computer",
+                chosen.join(", ")
+            );
+        };
+        repairs += 1;
+        write_new(&dir.join(crate::sandbox::SETUP_FILE), &script)?;
+        // Only the script: what the checks wrote is never committed.
+        git(dir, &["add", "--", crate::sandbox::SETUP_FILE])?;
+        toolchain.setup = Some(script);
     }
-    Ok(())
+}
+
+/// The init agent's fix of `toolchain`'s setup script for a check that failed with `failure`;
+/// none when it gave none or the same one, as when the failure is not the toolchain's.
+fn repaired_setup(
+    home: &Home,
+    chosen: &[String],
+    toolchain: &SkeletonTools,
+    failure: &str,
+) -> Result<Option<String>> {
+    crate::mestari::progress("init: a check failed; asking the init agent to fix its setup script");
+    let prompt = super::toolchain::repair_prompt(
+        &generate::named(chosen),
+        &toolchain.programs,
+        toolchain.setup.as_deref(),
+        failure,
+    );
+    let answer = crate::mestari::scratch_agent(home, &prompt, &super::toolchain::repair_schema())?;
+    let fixed = super::toolchain::parse(&answer);
+    Ok(fixed.filter(|script| Some(script) != toolchain.setup.as_ref()))
 }
 
 /// Commit what is staged in `dir` as the project's first commit.
@@ -522,7 +562,7 @@ pub(super) fn make(
     check_target(dir)?;
 
     // Before anything is written: no programs to allow means no skeleton, and nothing to clean up.
-    let toolchain = skeleton_toolchain(home, &chosen, builtin)?;
+    let mut toolchain = skeleton_toolchain(home, &chosen, builtin)?;
 
     crate::mestari::progress(&format!("init: making {} a git repository", dir.display()));
     // Again, right before writing: the toolchain's session took a while, and only a folder that
@@ -549,6 +589,11 @@ pub(super) fn make(
     let setup = toolchain.setup.as_deref();
     let written = write_paja_files(dir, &stacks, &d, &labels, planned, setup).map_err(&after)?;
     git(dir, &["add", "-A"]).map_err(&after)?;
+
+    // The commit takes what is staged now, so what the checks write is never committed.
+    if !builtin {
+        check_generated(home, dir, &chosen, &d, &mut toolchain).map_err(&after)?;
+    }
     let mut names: Vec<String> = if builtin {
         let templates = templates.iter().map(|(p, _)| p.to_string());
         templates.chain(written).collect()
@@ -557,11 +602,6 @@ pub(super) fn make(
         listed.lines().map(str::to_string).collect()
     };
     names.sort();
-
-    // The commit takes what is staged now, so what the checks write is never committed.
-    if !builtin {
-        check_generated(home, dir, &stack, &d, setup).map_err(&after)?;
-    }
 
     crate::mestari::progress(&format!(
         "init: committing the skeleton on {DEFAULT_BRANCH}"

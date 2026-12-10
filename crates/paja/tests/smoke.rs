@@ -18209,6 +18209,12 @@ fn init_new_generated_in(
         "programs.json",
         serde_json::json!({"programs": ["zig", "bash"], "setup": SKELETON_SETUP.replace('\n', "\r\n")}),
     );
+    // Asked to fix its setup script after a check failed, the init agent gives one that makes
+    // `fixed` in the temp dir.
+    reply(
+        "repair.json",
+        serde_json::json!({"setup": format!("{SKELETON_SETUP}: > {d}/fixed\n")}),
+    );
     reply(
         "detect.json",
         serde_json::json!({"stacks": [{
@@ -18234,7 +18240,8 @@ fn init_new_generated_in(
              echo x >> {d}/claude-calls\n\
              stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\")\n\
              if [ -n \"$stamp\" ]; then : > \"$stamp\"; fi\n\
-             if grep -q 'Name the bare program names' {d}/prompt.txt; then cat {d}/programs.json\n\
+             if grep -q 'One of its checks failed' {d}/prompt.txt; then cat {d}/repair.json\n\
+             elif grep -q 'Name the bare program names' {d}/prompt.txt; then cat {d}/programs.json\n\
              elif grep -q 'Write its walking skeleton here' {d}/prompt.txt; then\n\
                {skeleton}\n\
                cat {d}/skeleton.json\n\
@@ -18434,6 +18441,60 @@ fn init_new_sets_the_sandbox_up_with_the_init_agents_script_before_the_skeleton_
         "{log}"
     );
     assert_eq!(show(&dir, "main", ".paja/setup"), SKELETON_SETUP);
+}
+
+#[test]
+fn init_new_has_the_init_agent_fix_its_setup_script_when_a_check_fails_in_the_sandbox() {
+    // The project is `work/zippy` in the temp dir, where the repaired script makes `fixed`.
+    let (tmp, dir, ok, out) = init_new_generated_in(
+        "zig",
+        "test -f ../../fixed",
+        "echo 'const std = @import(\"std\");' > build.zig",
+        true,
+    );
+    assert!(ok, "{out}");
+    assert!(tmp.path().join("fixed").exists());
+    // The programs, the skeleton, the detection, and one repair.
+    let calls = std::fs::read_to_string(tmp.path().join("claude-calls")).unwrap();
+    assert_eq!(calls.lines().count(), 4);
+    let prompts = std::fs::read_to_string(tmp.path().join("prompts.txt")).unwrap();
+    assert!(
+        prompts.contains("One of its checks failed")
+            && prompts.contains("<output>`test -f")
+            && prompts.contains(&format!("```sh\n{SKELETON_SETUP}```")),
+        "{prompts}"
+    );
+    // The fixed script ran in the sandbox and is the one committed.
+    let ran = std::fs::read_to_string(tmp.path().join("sbx-home/setup-ran")).unwrap();
+    assert_eq!(ran, "zig\nzig\n");
+    let fixed = show(&dir, "main", ".paja/setup");
+    assert!(
+        fixed.starts_with(SKELETON_SETUP) && fixed.contains("/fixed\n"),
+        "{fixed}"
+    );
+    assert!(!show(&dir, "main", ".paja/checks").is_empty());
+}
+
+#[test]
+fn init_new_asks_for_no_setup_fix_when_its_checks_ran_without_a_sandbox() {
+    let (tmp, dir, ok, out) = init_new_generated_in(
+        "zig",
+        "test -f build.zig.missing",
+        "echo 'const std = @import(\"std\");' > build.zig",
+        false,
+    );
+    assert!(!ok, "{out}");
+    let error = out["error"].as_str().unwrap();
+    assert!(
+        error.contains(
+            "the generated zig skeleton fails its own check: `test -f build.zig.missing` failed"
+        ),
+        "{error}"
+    );
+    // No sandbox ran the setup script, so a fixed one would change nothing.
+    let calls = std::fs::read_to_string(tmp.path().join("claude-calls")).unwrap();
+    assert_eq!(calls.lines().count(), 3);
+    assert!(!committed(&dir));
 }
 
 #[test]

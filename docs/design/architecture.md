@@ -1602,7 +1602,11 @@ locks, which a new sandbox holds while it starts.
   toolchain as the sandbox user under `~/.local` and links its programs there. `paja init --new` and `paja project
   make` ask the init agent for such a script with a generated skeleton's programs (`init/toolchain.rs`), set up the
   sandbox the skeleton's agent and checks run in with it (`skeleton_agent`, `skeleton_checks`), and commit it as the
-  project's `.paja/setup`.
+  project's `.paja/setup`. When a check fails in the sandbox, the init agent is shown the script and the failure and
+  may fix the script, at most `toolchain::MAX_REPAIRS` times; a changed script runs in the sandbox (its hash
+  changed), replaces the staged `.paja/setup`, and the checks run again. Without a sandbox the script doesn't run, so
+  no fix is asked for. The sandbox has no system libraries a script could add, so a variable a program needs (.NET's
+  `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`, as there is no ICU) comes from a wrapper script in `~/.local/bin`.
 - **Builds.** Every command Paja runs in the sandbox through `Sbx::command` (agents and checks, in whatever directory
   they run) gets `CARGO_TARGET_DIR` set to a directory of its own on the sandbox's disk,
   `~/.cache/paja-target/<directory name>-<hash of its path>`, never the mounted worktree's `target/`. On a Windows host
