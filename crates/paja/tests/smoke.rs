@@ -18527,6 +18527,8 @@ fn init_new_asks_again_when_the_init_agents_fixed_setup_script_fails() {
     assert_eq!(calls.lines().count(), 5);
     let prompts = std::fs::read_to_string(tmp.path().join("prompts.txt")).unwrap();
     assert!(prompts.contains("broken-install"), "{prompts}");
+    // A new project has no default branch to fix the script on.
+    assert!(!error.contains("on the default branch"), "{error}");
     assert!(!committed(&dir));
 }
 

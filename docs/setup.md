@@ -407,8 +407,9 @@ and a linter per language, each run by `.paja/checks`. `--json` prints `stack` a
    `.github/workflows/paja.yml` from that, and runs every line of `.paja/checks` locally. When a check fails in a
    sandbox, or a fixed script fails to run there, the init agent is shown, in a new session, the script and that
    output, and may give a fixed script, at most twice: the sandbox runs the new script, it replaces `.paja/setup`, and
-   the checks run again. An unchanged script (the failure is the skeleton's own) or a run without a sandbox, where the
-   script doesn't run, ends there.
+   the checks run again, in the sandbox the old script set up (so the fixed script must also work on its own). An
+   unchanged script (the failure is the skeleton's own) or a run without the `sbx` sandbox (on the host, or under
+   `bwrap`), where the script doesn't run, ends there.
 4. Only when every check passes does it make the first commit, as it does for a built-in skeleton.
 
 When a check fails, or the detection finds no check, nothing is committed: the folder stays with the files, the error

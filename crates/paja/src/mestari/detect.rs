@@ -216,10 +216,11 @@ pub fn skeleton_checks(
         Err(err) => {
             // The script ran with the folder mounted, so its git data is checked either way.
             guard.check("the init agent's setup script")?;
-            if err.downcast_ref::<crate::sandbox::SetupFailed>().is_none() {
+            // A new project has no default branch to fix it on: only what the script printed.
+            let Some(failed) = err.downcast_ref::<crate::sandbox::SetupFailed>() else {
                 return Err(err);
-            }
-            let output = format!("the setup script failed: {err:#}");
+            };
+            let output = format!("the setup script failed: {}", failed.output);
             return Ok(Some(SkeletonFailure { output, set_up }));
         }
     };
