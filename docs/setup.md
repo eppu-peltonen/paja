@@ -405,20 +405,22 @@ and a linter per language, each run by `.paja/checks`. `--json` prints `stack` a
 3. Paja detects the stacks and checks of the result with the same `init` agent that `paja init` uses, writes `.paja/`
    (with the script from step 1 as `.paja/setup`, so later runs get the same toolchain), `CLAUDE.md` and the workflow in
    `.github/workflows/paja.yml` from that, and runs every line of `.paja/checks` locally. When a check fails in a
-   sandbox, the first session's agent is shown the script and the failed check's output and may give a fixed script,
-   at most twice: the sandbox runs the new script, it replaces `.paja/setup`, and the checks run again. An unchanged
-   script (the failure is the skeleton's own) or a run without a sandbox, where the script doesn't run, ends there.
+   sandbox, or a fixed script fails to run there, the init agent is shown, in a new session, the script and that
+   output, and may give a fixed script, at most twice: the sandbox runs the new script, it replaces `.paja/setup`, and
+   the checks run again. An unchanged script (the failure is the skeleton's own) or a run without a sandbox, where the
+   script doesn't run, ends there.
 4. Only when every check passes does it make the first commit, as it does for a built-in skeleton.
 
 When a check fails, or the detection finds no check, nothing is committed: the folder stays with the files, the error
 names the check that failed (with its output) and says so, and you fix it there and commit by hand, or empty or remove
 the folder. A project made from a plan (`paja project make`, Desk's Make project) is different: its folder was empty or
 missing before, so Paja empties it again (the folder stays) and the error says so; make it again, or send the plan back
-with a note first. The agent sessions (three, and one more for each fix of the script) each spend usage on the `init` model of `.paja/models` (the account's
-default here, as the new project has no such file yet). With a sandbox (`sbx` installed, or `PAJA_SBX`) the agent and
-the checks run in it, with the project's folder mounted, set up by the script from step 1. Use one for a generated
-skeleton when you can: the stack's own programs are often interpreters or runners (`python`, `node`, `npx`, `ruby`) that
-run any code they are given, so without a sandbox the hook can't keep the agent from running arbitrary code as you.
+with a note first. The agent sessions (three, and one more for each fix asked for) each spend usage on the `init`
+model of `.paja/models` (the account's default here, as the new project has no such file yet). With a sandbox (`sbx`
+installed, or `PAJA_SBX`) the agent and the checks run in it, with the project's folder mounted, set up by the script
+from step 1. Use one for a generated skeleton when you can: the stack's own programs are often interpreters or runners
+(`python`, `node`, `npx`, `ruby`) that run any code they are given, so without a sandbox the hook can't keep the agent
+from running arbitrary code as you.
 
 ## Check the setup
 
