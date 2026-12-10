@@ -8,6 +8,22 @@ use serde_json::{json, Value};
 use crate::mestari::problems::{report_problems, Reports};
 use crate::sandbox::{SETUP_BIN, SETUP_SYSTEM};
 
+/// What a generated skeleton is written and checked with: the programs its agent may run, and the
+/// script that installs them in a sandbox, when the init agent gave one.
+#[derive(Default)]
+pub struct SkeletonTools {
+    pub programs: Vec<String>,
+    pub setup: Option<String>,
+}
+
+/// What the skeleton's agent is told about a stack whose own build the sandbox can't run.
+pub const EDITOR_BOUND: &str = "The checks run in a Linux sandbox and in CI, where a build that \
+    needs a desktop editor or a licence (a game engine's editor, such as Unity's, or Xcode) can't \
+    run. For such a stack, put the code the checks cover in a plain project of its language, \
+    built and tested by the language's own toolchain (for Unity, a .NET class library and a test \
+    project run with `dotnet test`, which the engine's project can use later), and leave the \
+    engine's own project to the person's editor.";
+
 /// The longest setup script, in characters.
 const MAX_SETUP_CHARS: usize = 6_000;
 
@@ -194,6 +210,10 @@ mod tests {
             text.contains("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1") && text.contains("Unity"),
             "{text}"
         );
+        // The skeleton's agent keeps an editor-bound stack's checked code in a plain project.
+        let skeleton =
+            crate::init::generate::skeleton_prompt("app", &["C#, Unity".into()], &[], None);
+        assert!(skeleton.contains(EDITOR_BOUND), "{skeleton}");
         // A wrapper that can't run itself or write through a link left at its path.
         assert!(
             text.contains("by its absolute path") && text.contains("never by its bare name"),

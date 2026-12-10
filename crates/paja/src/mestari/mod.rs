@@ -82,9 +82,7 @@ use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
     Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
-pub use detect::{
-    init_agent, scratch_agent, skeleton_agent, skeleton_checks, SkeletonFailure, INIT_BRANCH,
-};
+pub use detect::{init_agent, scratch_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
 use follow_ups::FindingKind;
 use follow_ups::{record_follow_up, unsettled, Finding, ROUND_LIMIT};

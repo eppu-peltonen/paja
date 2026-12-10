@@ -395,12 +395,7 @@ pub fn skeleton_prompt(
          configuration (a formatter's check mode and the linter must fail on problems), and a \
          `.gitignore` that covers build output and dependencies. Write the `.gitignore` first. \
          Keep it as small as it can be and use the stack's usual layout and tools.{all}{planned}\n\n\
-         The checks run in a Linux sandbox and in CI, where a build that needs a desktop editor \
-         or a licence (a game engine's editor, such as Unity's, or Xcode) can't run. For such a \
-         stack, put the code the checks cover in a plain project of its language, built and \
-         tested by the language's own toolchain (for Unity, a .NET class library and a test \
-         project run with `dotnet test`, which the engine's project can use later), and leave \
-         the engine's own project to the person's editor.\n\n\
+         {}\n\n\
          Run the formatter in check mode, the linter and the test with the programs you may run \
          ({programs}, and local git for reading) and fix what they report, until all three \
          pass. Bash is only for those programs, and Paja's deny-list hook blocks anything else \
@@ -409,6 +404,7 @@ pub fn skeleton_prompt(
          Do not write `.github/`, `.paja/` or `CLAUDE.md`: the hook refuses CI configuration, and \
          Paja writes those from what it finds here. Do not commit, push or switch branches; leave \
          the files uncommitted. {}\n",
+        super::toolchain::EDITOR_BOUND,
         report_problems(Reports::Line)
     )
 }
@@ -589,7 +585,6 @@ mod tests {
         assert!(text.contains("Do not write `.github/`"), "{text}");
         assert!(text.contains("Do not commit, push"), "{text}");
         assert!(!text.contains("<plan>"), "{text}");
-        assert!(text.contains("for Unity, a .NET class library"), "{text}");
     }
 
     #[test]
