@@ -18442,6 +18442,21 @@ fn init_new_sets_the_sandbox_up_with_the_init_agents_script_before_the_skeleton_
     let log = std::fs::read_to_string(tmp.path().join("sbx.log")).unwrap();
     // The programs session comes first, in a scratch sandbox; then the project's own sandbox is
     // set up, and only then do the skeleton's agent and its checks run in it.
+    // The package registries `sbx`'s own list leaves out are allowed for each sandbox alone,
+    // the project's among them, and once each: its home records it.
+    let allowed: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("policy allow network --sandbox "))
+        .collect();
+    let project = allowed
+        .iter()
+        .filter(|l| l.starts_with("paja-zippy-"))
+        .count();
+    assert_eq!(project, 1, "{log}");
+    assert!(
+        allowed.iter().all(|l| l.contains(" api.nuget.org,")),
+        "{log}"
+    );
     let setup = log.find("setup-ran").unwrap_or_else(|| panic!("{log}"));
     let after = &log[setup..];
     let agent = after.find("--output-format stream-json");

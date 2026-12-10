@@ -17,6 +17,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- **A .NET, Java, Ruby or Elixir project can restore its packages in the sandbox.** Docker Sandboxes' own allow list
+  blocked NuGet (`api.nuget.org`), the .NET SDK download, Maven Central's `repo1.maven.org`, Adoptium, the RubyGems
+  index and Hex's repository, so a C# skeleton's `dotnet build` failed with NU1301. Paja now allows those hosts for
+  each of its sandboxes only, once per sandbox; other sandboxes are not changed.
+
 ## 0.9.1
 
 - **A new project whose skeleton's checks fail in the sandbox gets its setup fixed instead of failing.** When a
