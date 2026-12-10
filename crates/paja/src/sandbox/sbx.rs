@@ -87,7 +87,7 @@ mod name;
 /// (it names `nuget.org`, `dot.net`, `maven.org`, `rubygems.org` and `hex.pm` without their
 /// subdomains), so .NET, Java, Ruby and Elixir projects can restore and install in the
 /// sandbox. Allowed for each of Paja's sandboxes only, never for every sandbox on the machine.
-pub const REGISTRIES: &[&str] = &[
+pub(crate) const REGISTRIES: &[&str] = &[
     "api.nuget.org",
     "globalcdn.nuget.org",
     "builds.dotnet.microsoft.com",
