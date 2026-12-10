@@ -87,7 +87,7 @@ mod name;
 /// (it names `nuget.org`, `dot.net`, `maven.org`, `rubygems.org` and `hex.pm` without their
 /// subdomains), so .NET, Java, Ruby and Elixir projects can restore and install in the
 /// sandbox. Allowed for each of Paja's sandboxes only, never for every sandbox on the machine.
-const REGISTRIES: &[&str] = &[
+pub const REGISTRIES: &[&str] = &[
     "api.nuget.org",
     "globalcdn.nuget.org",
     "builds.dotnet.microsoft.com",
@@ -217,26 +217,14 @@ impl Sbx {
             Ok(out) if out.status.success() => {}
             failed => {
                 let why = match failed {
-                    Ok(out) => {
-                        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                        let said = if said.is_empty() {
-                            String::from_utf8_lossy(&out.stdout).trim().to_string()
-                        } else {
-                            said
-                        };
-                        if said.is_empty() {
-                            out.status.to_string()
-                        } else {
-                            said
-                        }
-                    }
+                    Ok(out) => said(&out),
                     Err(err) => err.to_string(),
                 };
                 eprintln!(
                     "paja: allowing package registries in the sandbox `{name}` failed ({why}); \
                      a project that restores from them (NuGet, Maven Central, RubyGems, Hex) \
-                     can't there until you run `{program} policy allow network --sandbox {name} \
-                     {hosts}`",
+                     can't restore there until you run `{program} policy allow network --sandbox \
+                     {name} {hosts}`",
                     name = self.name,
                     program = self.program
                 );
@@ -428,6 +416,15 @@ impl Sbx {
             .with_context(|| self.unavailable())?;
         Ok(out)
     }
+}
+
+/// What a finished `sbx` command said: its stderr, else its stdout, else its exit status.
+fn said(out: &std::process::Output) -> String {
+    [&out.stderr, &out.stdout]
+        .iter()
+        .map(|text| String::from_utf8_lossy(text).trim().to_string())
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| out.status.to_string())
 }
 
 #[cfg(test)]

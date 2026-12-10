@@ -26,9 +26,10 @@ pub use choice::{
     pass_to, pin, probe, probe_fix, take_passed, unattended_host_fix, Choice, UnattendedHost, Why,
     PASSED_VAR, PROBE_LIMIT, PROGRAM_VAR,
 };
+pub use host::without_credentials;
 pub use native::{bwrap_hint, probe as probe_bwrap, unreadable_checks, PROGRAM_VAR as BWRAP_VAR};
 pub use probe::probe_within;
-pub use {host::without_credentials, sbx::SetupFailed};
+pub use sbx::{SetupFailed, REGISTRIES};
 
 use anyhow::{bail, Result};
 use host::Host;
@@ -37,8 +38,7 @@ use sbx::Sbx;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
+use std::{process::Command, sync::Arc};
 
 /// The shared sandbox's name, and the start of each repository's own (`sbx/name.rs`).
 const NAME: &str = "paja";

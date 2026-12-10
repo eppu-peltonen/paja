@@ -238,6 +238,11 @@ mod tests {
             text.contains("`api.nuget.org`") && text.contains("run with bash, not sh"),
             "{text}"
         );
+        // The .NET hosts it names are ones the sandbox allows.
+        for host in ["api.nuget.org", "builds.dotnet.microsoft.com"] {
+            assert!(text.contains(&format!("`{host}`")), "{text}");
+            assert!(crate::sandbox::REGISTRIES.contains(&host), "{host}");
+        }
     }
 
     #[test]

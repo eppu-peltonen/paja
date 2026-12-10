@@ -16849,8 +16849,25 @@ fn a_sandbox_whose_registries_cant_be_allowed_still_runs_and_tries_again() {
     std::fs::write(f.tmp.path().join("policy-fails"), "").unwrap();
     let (ok, report) = run_with_setup_sbx(&f, &sbx);
     assert!(ok, "{report}");
-    let (ok, report) = run_with_setup_sbx(&f, &sbx);
-    assert!(ok, "{report}");
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_SBX", &sbx)
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    // The person is told, with the command that allows them by hand.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("allowing package registries in the sandbox")
+            && stderr.contains("(policy refused)")
+            && stderr.contains("policy allow network --sandbox "),
+        "{stderr}"
+    );
     // The setup still ran, and each start asked for the rule again.
     assert!(std::fs::read_to_string(&runs).unwrap().contains("ran"));
     let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
