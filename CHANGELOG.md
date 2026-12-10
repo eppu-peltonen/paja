@@ -17,10 +17,36 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.9.0
+
+- **An agent can report a problem with its environment, and you see it.** When an agent finds something it needs broken
+  or missing (a program, a file, a permission, a check), it says so: the builder with a `PAJA-PROBLEM:` line, a reviewer
+  in its answer, and every other role (planner, arbiters, spec writer, triage, Huolto, the interview, init's agents) the
+  same way. A report changes no verdict. It is recorded as `run.problem`, listed under its step in `paja work record`
+  and the published run record, shown in the board feed (in `paja pool board --json`, a feed line with `to: "problem"`,
+  its `problem` text and `role`; `number` is null for a report from outside an item's run) and as a mark on the item's
+  card in Paja Desk, and the first one of a run sends a Posti notice. Three or more commands refused by the deny-list
+  hook in one step are recorded as a problem naming the programs, and `paja run --check` warns when two runs reported
+  the same problem within a week.
+
+- **An agent is told its turn limit, and a build that reaches it hands over.** Every agent that uses tools is told its
+  turn cap in its prompt, and under the host's hook the agent hears how many turns it has used at half, three quarters
+  and nine tenths of it (`paja hook --turns <cap>`). A builder that won't finish commits what works and names what is
+  left in `Left:` lines; a build stopped at its cap hands its commits and those lines to the next session instead of
+  starting again, and a second stop escalates with them. `paja usage` shows, per role, the steps that ended near
+  (`near`) or at (`hit`) their cap, in `turn_limits` with `--json`.
+
 - **A review finding binds the builder to its check, not to the reviewer's fix.** In a fix round the builder settles
-  every finding so that its check holds, takes the reviewer's fix as a suggestion it may improve on, and changes
-  nothing else; a finding settled another way is named in a `Settled:` line (an older `Deviated:` line is still
-  read). The re-review judges each finding by whether its check holds, not by whether the suggested edit was made.
+  every finding so that its check holds, takes the reviewer's fix as a suggestion it may improve on, and changes nothing
+  else; a finding settled another way is named in a `Settled:` line (an older `Deviated:` line is still read). The
+  re-review judges each finding by whether its check holds, not by whether the suggested edit was made.
+
+- **Desk's Run tab shows each round's verdict as a status indicator.** After Round N, the round's verdict (its
+  reviewers' verdicts read as one) shows as a status indicator, a run record that can't be read shows as an error, and
+  the near-limit usage figure no longer turns the warning colour.
+
+- **Desk's factory view takes its sizes from the design scale.** The handle rows between regions, and the heights of the
+  run record and the check log, use the scale's steps.
 
 ## 0.8.0
 
