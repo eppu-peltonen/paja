@@ -1592,6 +1592,13 @@ locks, which a new sandbox holds while it starts.
   fails closed with an error that says to update Claude Code and shows the CLI's own message; Paja never falls back to
   another mode. The deny-list hook is a host program and does not run in the sandbox, so there the sandbox is the
   guard; `--allowedTools`, GitGuard and the reset after a review still apply.
+- **Registries.** `sbx`'s own allow list names some package registries without their subdomains (`nuget.org`,
+  `maven.org`, `rubygems.org`, `hex.pm`, `dot.net`), so NuGet, Maven Central, RubyGems and Hex restores and the .NET
+  SDK's download are blocked by default. `REGISTRIES` in `sandbox/sbx.rs` lists the hosts that leaves out (a test
+  holds `docs/safety.md` to it); every start of one of Paja's sandboxes allows them for that sandbox alone (`sbx policy
+  allow network --sandbox <name>`), before `.paja/setup` runs. `sbx` reports a host already allowed as covered and adds
+  nothing, applies the rule to a running sandbox at once and removes it with the sandbox, so its policy is the only
+  record. A failure is printed and the start goes on.
 - **Toolchain.** The project installs what its checks need in `.paja/setup`, read from the default branch (never from
   the branch under review): a POSIX shell script that Paja runs inside the sandbox as the sandbox user, before any
   agent starts. If the sandbox has no `cc` or `curl`, Paja first installs `build-essential`, `curl`, `ca-certificates`

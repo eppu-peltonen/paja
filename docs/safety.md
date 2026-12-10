@@ -74,6 +74,16 @@ checks run on your machine as described above, and a run nobody confirms starts 
    link the programs into `~/.local/bin`, which is on `PATH` for every command there. A project `paja init --new` or
    Make project generated has one already, written for its stack.
 
+The sandbox's network follows `sbx`'s own policy (`sbx policy ls`), which lets through package registries, code hosts
+and official download hosts but names some registries without their subdomains. So that .NET, Java, Ruby and Elixir
+projects can restore and install there, every start of the sandbox Paja runs in (its own, or the one `PAJA_SBX_NAME`
+names) allows, for that sandbox only, the hosts that list leaves out: `api.nuget.org` and `globalcdn.nuget.org` (NuGet),
+`builds.dotnet.microsoft.com` and `ci.dot.net` (the .NET SDK), `repo1.maven.org` (Maven Central), `api.adoptium.net`
+(Java), `index.rubygems.org` (RubyGems), and `repo.hex.pm` and `builds.hex.pm` (Hex), with `sbx policy allow network
+--sandbox <name> ...`. `sbx` adds nothing for a host already allowed, applies the rule to a running sandbox at once and
+removes it with the sandbox; `sbx policy ls <name>` shows it. Other sandboxes on the machine are not changed. If adding
+the rule fails, Paja says so and goes on; the next start tries again.
+
 `PAJA_SBX` overrides the choice. `PAJA_SBX=off` (or an empty value) always runs on your machine, without asking `sbx`
 anything. `PAJA_SBX=<program>` names the `sbx` program to use, as a path or a name on `PATH`; then a sandbox that can't
 start stops the run in the same way. On Windows, PowerShell: `$env:PAJA_SBX = "off"`.

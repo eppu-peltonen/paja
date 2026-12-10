@@ -46,7 +46,8 @@ pub fn prompt() -> String {
          `$HOME/.cargo`. The sandbox's network lets through package registries, code hosts and \
          official download hosts (such as `dl.google.com`, `proxy.golang.org`, `github.com` \
          with `release-assets.githubusercontent.com`, `registry.npmjs.org`, `pypi.org` and \
-         `static.rust-lang.org`) but blocks most project websites (`go.dev` among them), so \
+         `static.rust-lang.org`, and for .NET `dot.net`, `builds.dotnet.microsoft.com` and \
+         `api.nuget.org`) but blocks most project websites (`go.dev` among them), so \
          download from those hosts only, a GitHub release through \
          `https://github.com/<owner>/<repo>/releases/download/...` with `curl -fL`, and pin a \
          stable release you know exists rather than asking a website for the latest one. Start \
@@ -68,7 +69,8 @@ pub fn prompt() -> String {
          `rm -f` of what is at its path, so a link left there is replaced and not written \
          through. A program whose build needs a desktop editor or a licence (a game engine's \
          editor, such as Unity's, or Xcode) can't run in the sandbox: install the language's \
-         own toolchain instead (for C#, the .NET SDK), which the skeleton's checks run.\n\n{}\n",
+         own toolchain instead (for C#, the .NET SDK, through `dot.net/v1/dotnet-install.sh`, run \
+         with bash, not sh), which the skeleton's checks run.\n\n{}\n",
         report_problems(Reports::Schema("problems"))
     )
 }
@@ -232,6 +234,15 @@ mod tests {
             text.contains("not when its name is on `PATH`") && text.contains("`DOTNET_ROOT`"),
             "{text}"
         );
+        assert!(
+            text.contains("`api.nuget.org`") && text.contains("run with bash, not sh"),
+            "{text}"
+        );
+        // The .NET hosts it names are ones the sandbox allows.
+        for host in ["api.nuget.org", "builds.dotnet.microsoft.com"] {
+            assert!(text.contains(&format!("`{host}`")), "{text}");
+            assert!(crate::sandbox::REGISTRIES.contains(&host), "{host}");
+        }
     }
 
     #[test]

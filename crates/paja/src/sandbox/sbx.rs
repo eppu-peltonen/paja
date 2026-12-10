@@ -83,6 +83,22 @@ impl Sandbox for Sbx {
 
 mod name;
 
+/// Package registries and toolchain download hosts that `sbx`'s own allow list leaves out
+/// (it names `nuget.org`, `dot.net`, `maven.org`, `rubygems.org` and `hex.pm` without their
+/// subdomains), so .NET, Java, Ruby and Elixir projects can restore and install in the
+/// sandbox. Allowed for each of Paja's sandboxes only, never for every sandbox on the machine.
+pub(crate) const REGISTRIES: &[&str] = &[
+    "api.nuget.org",
+    "globalcdn.nuget.org",
+    "builds.dotnet.microsoft.com",
+    "ci.dot.net",
+    "repo1.maven.org",
+    "api.adoptium.net",
+    "index.rubygems.org",
+    "repo.hex.pm",
+    "builds.hex.pm",
+];
+
 /// A `.paja/setup` that ran in the sandbox and exited non-zero. Other errors starting a sandbox
 /// (it won't create, a mount is missing) are not this.
 #[derive(Debug)]
@@ -153,6 +169,8 @@ pub(super) fn start(
     }
     // Build directories of removed worktrees would otherwise fill the sandbox's disk.
     let _ = sbx.exec_ok(PRUNE_TARGETS);
+    // Before the setup, which downloads from them.
+    sbx.allow_registries();
     if let Some(script) = setup {
         sbx.run_setup(script)?;
     } else if sbx.exec_ok(TOOLCHAIN_CHECK).is_err() {
@@ -177,6 +195,43 @@ pub(super) fn start(
 }
 
 impl Sbx {
+    /// Allow [`REGISTRIES`] for this sandbox alone (`sbx policy allow network --sandbox`), on
+    /// every start: `sbx` says a host already allowed is covered and adds nothing, applies a new
+    /// rule to a running sandbox at once, and removes the rules with the sandbox, so its policy
+    /// is the only record. A failure is only said: the projects that need none of them still
+    /// run, and the next start tries again.
+    fn allow_registries(&self) {
+        let hosts = REGISTRIES.join(",");
+        let allowed = crate::platform::command(&self.program)
+            .args([
+                "policy",
+                "allow",
+                "network",
+                "--sandbox",
+                &self.name,
+                &hosts,
+            ])
+            .stdin(Stdio::null())
+            .output();
+        match allowed {
+            Ok(out) if out.status.success() => {}
+            failed => {
+                let why = match failed {
+                    Ok(out) => said(&out),
+                    Err(err) => err.to_string(),
+                };
+                eprintln!(
+                    "paja: allowing package registries in the sandbox `{name}` failed ({why}); \
+                     a project that restores from them (NuGet, Maven Central, RubyGems, Hex) \
+                     can't restore there until you run `{program} policy allow network --sandbox \
+                     {name} {hosts}`",
+                    name = self.name,
+                    program = self.program
+                );
+            }
+        }
+    }
+
     /// Create the sandbox with `mounts`, and check it runs commands.
     fn create(&self, mounts: &[PathBuf]) -> Result<()> {
         let mut create = crate::platform::command(&self.program);
@@ -360,5 +415,25 @@ impl Sbx {
             .output()
             .with_context(|| self.unavailable())?;
         Ok(out)
+    }
+}
+
+/// What a finished `sbx` command said: its stderr, else its stdout, else its exit status.
+fn said(out: &std::process::Output) -> String {
+    [&out.stderr, &out.stdout]
+        .iter()
+        .map(|text| String::from_utf8_lossy(text).trim().to_string())
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| out.status.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_allowed_registry_is_named_where_the_person_reads_about_it() {
+        let safety = include_str!("../../../../docs/safety.md");
+        for host in super::REGISTRIES {
+            assert!(safety.contains(&format!("`{host}`")), "{host}");
+        }
     }
 }
