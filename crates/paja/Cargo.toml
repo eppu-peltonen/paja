@@ -1,6 +1,6 @@
 [package]
 name = "paja"
-version = "0.8.0"
+version = "0.9.0"
 description = "Paja software factory core and CLI"
 edition.workspace = true
 license.workspace = true
