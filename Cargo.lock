@@ -2632,7 +2632,7 @@ dependencies = [
 
 [[package]]
 name = "paja"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2648,7 +2648,7 @@ dependencies = [
 
 [[package]]
 name = "paja-desk"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "paja",
