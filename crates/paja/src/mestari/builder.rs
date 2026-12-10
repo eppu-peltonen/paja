@@ -3,6 +3,7 @@
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
+use super::problems::{problems_in, report_problems, Reports};
 use super::programs_prose;
 use super::session::Answer;
 use super::turns::near_the_limit;
@@ -42,7 +43,8 @@ pub(super) fn builder_prompt(
          not how to build it), don't put the question in code, tests or commits: commit nothing, \
          and end your final message with a line that starts with `{ASK}` followed by the \
          question, the options and your recommendation. Paja then asks the person on the \
-         issue. {near}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
+         issue. {near} {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
+        report = report_problems(Reports::Line),
         design = design_step(structure),
         near = near_the_limit(),
         number = item.number,
@@ -109,6 +111,8 @@ pub(super) struct Built {
     /// The steps of the fix plan it said it settled another way than suggested
     /// ([`settled_lines`]).
     pub(super) settled: Vec<String>,
+    /// The problems with its environment it reported ([`problems_in`]).
+    pub(super) problems: Vec<String>,
 }
 
 impl Built {
@@ -120,11 +124,14 @@ impl Built {
             question: question_in(&answer.text),
             account: account_of(&answer.text),
             settled: settled_lines(&answer.text),
+            problems: problems_in(&answer.text),
         }
     }
 }
 
 /// The question the builder asked in its final message `text`, if it asked one.
+/// Its sibling for `PAJA-PROBLEM:` lines is [`problems::problems_in`](super::problems::problems_in),
+/// kept with the problems module, which owns that format.
 fn question_in(text: &str) -> Option<String> {
     let start = text
         .match_indices(ASK)
@@ -368,6 +375,12 @@ mod tests {
         assert!(!names_a_design_rule(
             "`docs/design/architecture.md` isn't updated for the new step."
         ));
+    }
+
+    #[test]
+    fn the_builders_prompt_says_how_to_report_a_problem() {
+        let prompt = prompt(true);
+        assert!(prompt.contains(&report_problems(Reports::Line)), "{prompt}");
     }
 
     #[test]

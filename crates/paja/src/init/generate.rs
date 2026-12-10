@@ -9,6 +9,7 @@
 //! `.github/` (the hook refuses CI configuration), so Paja writes the workflow from the detection
 //! of the result, as it does for the built-in skeletons.
 
+use crate::mestari::problems::{report_problems, Reports};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
@@ -287,7 +288,8 @@ pub fn programs_schema() -> Value {
                 "items": {"type": "string"},
                 "description": "Bare program names: no path, no arguments"
             },
-            "setup": super::toolchain::schema_property()
+            "setup": super::toolchain::schema_property(),
+            "problems": crate::mestari::problems::property()
         },
         "required": ["programs", "setup"]
     })
@@ -400,7 +402,8 @@ pub fn skeleton_prompt(
          `grep`.\n\n\
          Do not write `.github/`, `.paja/` or `CLAUDE.md`: the hook refuses CI configuration, and \
          Paja writes those from what it finds here. Do not commit, push or switch branches; leave \
-         the files uncommitted.\n"
+         the files uncommitted. {}\n",
+        report_problems(Reports::Line)
     )
 }
 

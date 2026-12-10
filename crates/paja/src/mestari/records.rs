@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use super::agent::{git_identity, take_streams};
+use super::agent::{git_identity, take_streams, BLOCKED};
 use super::progress::progress;
 use super::{record, vcs::git_command};
 use crate::comment::redact_for_comment;
@@ -45,8 +45,6 @@ const TAMPERED_REASON: &str =
 const LOCKED_REASON: &str =
     "the repository is locked because git's configuration was changed during a run, so Paja ran \
      no git for it";
-/// What `paja hook` prints when it blocks a tool call.
-const BLOCKED: &str = "Blocked by Paja's deny-list";
 /// The end of a private key block's first line. Written in two parts, so this file is not itself
 /// a private key to the scan that reads it in a transcript.
 const PRIVATE_KEY: &str = concat!("PRIVATE", " KEY-----");

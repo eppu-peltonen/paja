@@ -12,6 +12,7 @@
 
 use serde_json::Value;
 
+use super::stream::REFUSED;
 use crate::mestari::usage::served_by;
 use crate::mestari::Models;
 use crate::run::{ModelUsage, StepUsage, WindowUse};
@@ -141,6 +142,7 @@ impl StepUsage {
             duration_ms: result["duration_ms"].as_u64(),
             session_id: result["session_id"].as_str().map(str::to_string),
             resumed: false,
+            refused: serde_json::from_value(result[REFUSED].clone()).unwrap_or_default(),
             fell_back: fallback.as_deref().is_some_and(|f| served_by(&models, f)),
             fallback,
             models,

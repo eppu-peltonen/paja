@@ -1,4 +1,5 @@
 //! The propose step's prompt, schema and rules, with no agent.
+use crate::mestari::problems::report_problems;
 
 use serde_json::json;
 
@@ -49,6 +50,10 @@ fn the_prompt_says_per_kind_how_many_came_in_through_pajas_runs() {
         open_issues: &[],
         measure: None,
     });
+    assert!(
+        text.contains(&report_problems(crate::mestari::huolto::HOW)),
+        "{text}"
+    );
     for part in [
         "in which of its runs, by item:\n\
          - long-function: 3 of 5 came in through Paja's runs: #12 (0 review round(s)), \
@@ -175,4 +180,9 @@ fn a_run_takes_at_most_three_proposals() {
     let (taken, refused) = validate(drafted, "design", &free);
     assert_eq!(taken.len(), MAX_PROPOSALS);
     assert_eq!(refused[0].why, "a run files at most 3 proposals");
+}
+
+#[test]
+fn the_propose_step_is_told_how_to_report_a_problem() {
+    assert!(schema()["properties"]["environment_problems"].is_object());
 }

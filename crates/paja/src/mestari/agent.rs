@@ -31,7 +31,7 @@ pub(super) use deny_list::check_hook;
 #[cfg(test)]
 use deny_list::Allowed;
 use deny_list::{settings_on, HookedAgent};
-pub(super) use stream::fold_stream;
+pub(super) use stream::{fold_stream, BLOCKED};
 
 /// `claude`, or the program named by `PAJA_CLAUDE` (tests point it at a fake).
 pub(super) fn claude_program() -> String {

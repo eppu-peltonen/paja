@@ -31,8 +31,8 @@ pub struct Notice {
     pub repo: Option<String>,
     /// The work item, when the notice is about one.
     pub number: Option<u64>,
-    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role`, `surveyed` or
-    /// `not_trusted`.
+    /// `escalated`, `left_findings`, `pass_failed`, `stopped`, `skipped_role`, `surveyed`,
+    /// `not_trusted` or `problem`.
     pub kind: &'static str,
     /// What the notice is about beyond the item, recorded with it: the roles a `skipped_role`
     /// notice names, so each role is told once.
@@ -159,6 +159,39 @@ impl Notice {
         }
     }
 
+    /// An agent of an item's run reported a problem with its environment: the first of the
+    /// run. The report itself stays in the log, since a push leaves the machine.
+    pub fn problem(repo: &str, number: u64, title: &str, round: Option<u32>) -> Self {
+        let round = round.map_or(String::new(), |r| format!(" in round {r}"));
+        Self {
+            repo: Some(repo.to_string()),
+            number: Some(number),
+            kind: "problem",
+            subject: None,
+            title: format!("Paja: {repo}#{number} reported a problem with its environment"),
+            text: format!(
+                "{title}. An agent reported something broken or missing{round}; the run goes \
+                 on. paja work record {number} has the report."
+            ),
+        }
+    }
+
+    /// An agent outside an item's run (of `role`) reported a problem with its environment: one
+    /// notice per agent session. The report stays in the log.
+    pub fn problem_outside(repo: Option<&str>, role: &str) -> Self {
+        let place = repo.unwrap_or("a new project");
+        Self {
+            repo: repo.map(str::to_string),
+            number: None,
+            kind: "problem",
+            subject: None,
+            title: format!("Paja: the {role} agent in {place} reported a problem"),
+            text: "It found something in its environment broken or missing; Paja Desk's feed and \
+                   the event log (run.problem) have the report."
+                .to_string(),
+        }
+    }
+
     /// `paja run --every` stopped for a person.
     pub fn stopped(repo: Option<String>) -> Self {
         let place = repo.clone().unwrap_or_else(|| "a repository".to_string());
@@ -173,88 +206,10 @@ impl Notice {
     }
 }
 
-/// The most characters a notice shows of one role, escaped, and the most roles it lists; the
-/// rest are counted. So a notice's arguments and push body stay small whatever main's file
-/// holds.
-const ROLE_SHOWN: usize = 64;
-const ROLES_SHOWN: usize = 10;
-
-/// A role as a notice shows it: quoted and escaped at least as much as the run's warning, so a
-/// control character in the file never reaches a terminal or a phone, and cut after
-/// `ROLE_SHOWN` escaped characters, never inside one character's escape.
-fn shown_role(role: &str) -> String {
-    let mut shown = String::new();
-    for c in role.chars() {
-        // Escaped as `{:?}` escapes a one-character string: a quote `'` stays plain.
-        let quoted = format!("{:?}", c.to_string());
-        let escaped = &quoted[1..quoted.len() - 1];
-        if shown.chars().count() + escaped.chars().count() > ROLE_SHOWN {
-            return format!("\"{shown}\"…");
-        }
-        shown.push_str(escaped);
-    }
-    format!("\"{shown}\"")
-}
-
-impl Notice {
-    /// `.paja/models` on `branch` names roles this Paja doesn't know, so their lines are
-    /// skipped.
-    pub fn skipped_roles(repo: &str, branch: &str, roles: &[String]) -> Self {
-        let mut shown: Vec<String> = roles
-            .iter()
-            .take(ROLES_SHOWN)
-            .map(|r| shown_role(r))
-            .collect();
-        if roles.len() > ROLES_SHOWN {
-            shown.push(format!("and {} more", roles.len() - ROLES_SHOWN));
-        }
-        let (named, these) = if roles.len() == 1 {
-            (format!("a line for role {}", shown[0]), "the role runs")
-        } else {
-            (
-                format!("lines for roles {}", shown.join(", ")),
-                "the roles run",
-            )
-        };
-        Self {
-            repo: Some(repo.to_string()),
-            number: None,
-            kind: "skipped_role",
-            subject: Some(roles.to_vec()),
-            title: format!("Paja: {repo} names a role this Paja doesn't know"),
-            text: format!(
-                ".paja/models on {branch} has {named}, which this Paja skips, so {these} on \
-                 the default model or turn cap. If a role is new, install the newer Paja; if it \
-                 is a typo, fix the line."
-            ),
-        }
-    }
-}
-
-/// Tell the person, in one notice, of the roles in `skipped` (the `.paja/models` roles this
-/// Paja doesn't know) that no earlier notice for `repo` named, so a factory left unattended
-/// hears of them without anyone running `paja run --check`. A notice that was tried counts,
-/// delivered or not, so a channel that is down doesn't bring the same notice back at every
-/// pass. Posti's lock for `repo` is held from reading the log until the notice is recorded, so
-/// processes starting together (a pool's workers) send it once; a process that can't get it in
-/// time leaves the notice to the next pass.
-pub fn skipped_roles(home: &Home, checkout: &Path, repo: &str, branch: &str, skipped: &[String]) {
-    if skipped.is_empty() {
-        return;
-    }
-    let Ok(Some(_lock)) = home.posti_lock_within(repo, LIMIT) else {
-        return;
-    };
-    let told = told_roles(home, repo);
-    let new: Vec<String> = skipped
-        .iter()
-        .filter(|r| !told.contains(*r))
-        .cloned()
-        .collect();
-    if !new.is_empty() {
-        send(home, checkout, &Notice::skipped_roles(repo, branch, &new));
-    }
-}
+mod roles;
+#[cfg(test)]
+use roles::shown_role;
+pub use roles::skipped_roles;
 
 /// Tell the person, one notice per issue, of the labelled issues a sync of `checkout` left out
 /// because their author can't write to the repository, each the first time it is left out: a
@@ -287,22 +242,6 @@ fn told_items(home: &Home, repo: &str, kind: &str) -> Vec<u64> {
         .filter(|e| e.kind == EV_SENT || e.kind == EV_FAILED)
         .filter(|e| e.data["kind"] == kind && e.data["repo"] == repo)
         .filter_map(|e| e.data["number"].as_u64())
-        .collect()
-}
-
-/// The roles earlier `skipped_role` notices for `repo` named, from the log. A log that can't be
-/// read tells nothing, so the notice goes (again, at worst).
-fn told_roles(home: &Home, repo: &str) -> Vec<String> {
-    let Ok(events) = home.events().read_all() else {
-        return Vec::new();
-    };
-    events
-        .iter()
-        .filter(|e| e.kind == EV_SENT || e.kind == EV_FAILED)
-        .filter(|e| e.data["kind"] == "skipped_role" && e.data["repo"] == repo)
-        .filter_map(|e| e.data["subject"].as_array())
-        .flatten()
-        .filter_map(|r| r.as_str().map(str::to_string))
         .collect()
 }
 

@@ -17,6 +17,7 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::builder::answers;
 use super::decide::Ask;
 use super::land::escalated;
+use super::problems::{self, property, report_problems, Reports};
 use super::progress::progress;
 use super::session::{stopped, Access, Agent, Answer, Request};
 use super::vcs::{fetch_tip, git};
@@ -29,8 +30,11 @@ use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 use crate::run::{Arbitrated, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
 
+mod brief;
 mod guards;
 mod park;
+pub(super) use brief::own_brief;
+use brief::{brief, lead, HAPPENED_CHARS};
 mod second;
 mod touches;
 
@@ -181,7 +185,8 @@ fn arbiter_prompt(case: &str) -> String {
          whatever words, and to false only when it leaves every one as it is: with true, or \
          with an answer that names weakening a check in any way, a second arbiter reads your \
          answer before it stands.\n\n\
-         Verdict `escalate` only for what is the person's, as above. {FOR_THE_PERSON}\n"
+         Verdict `escalate` only for what is the person's, as above. {FOR_THE_PERSON}\n\n{report}\n",
+        report = report_problems(Reports::Schema("problems"))
     )
 }
 
@@ -217,125 +222,6 @@ fn sharpened(ruling: &Ruling) -> Option<String> {
     Some(text)
 }
 
-/// How much of the issue's first paragraph a brief's `about` keeps.
-const ABOUT_CHARS: usize = 300;
-/// How much of what led to an escalation a brief's `happened` keeps when Mestari writes it.
-const HAPPENED_CHARS: usize = 1500;
-
-/// The start of `text`, cut at a word to at most `max` characters, with `…` when it was longer.
-fn lead(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max).collect();
-    let cut = match cut.rfind(char::is_whitespace) {
-        Some(at) if at > cut.len() / 2 => &cut[..at],
-        _ => &cut,
-    };
-    format!("{}…", cut.trim_end())
-}
-
-/// The [`jono::Brief`] the person reads for an escalation: the arbiter's parts where it wrote
-/// them, else what Mestari knows (the issue, what led to the question, the question itself).
-/// `overruled` is why Mestari refused the arbiter's answer, when it did.
-fn brief(
-    item: &WorkItem,
-    ruling: Option<&Ruling>,
-    question: &str,
-    context: &str,
-    round: u32,
-    overruled: Option<&str>,
-) -> jono::Brief {
-    let given = |pick: fn(&Ruling) -> &str| {
-        ruling
-            .map(pick)
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-    };
-    let about = given(|r| &r.about).unwrap_or_else(|| {
-        // The body's first paragraph of text, heading lines left out.
-        let text: Vec<&str> = item
-            .body
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.starts_with('#'))
-            .collect();
-        let first = text
-            .split(|l| l.is_empty())
-            .map(|p| p.join(" "))
-            .find(|p| !p.is_empty())
-            .unwrap_or_default();
-        let first = lead(&first, ABOUT_CHARS);
-        if first.is_empty() {
-            format!("#{}: {}", item.number, item.title.trim_end())
-        } else {
-            let stop = if item.title.trim_end().ends_with(['.', '?', '!']) {
-                ""
-            } else {
-                "."
-            };
-            format!("#{}: {}{stop} {first}", item.number, item.title.trim_end())
-        }
-    });
-    let mut happened = given(|r| &r.happened).unwrap_or_else(|| {
-        let rounds = if round == 1 {
-            "1 round".to_string()
-        } else {
-            format!("{round} rounds")
-        };
-        if context.trim().is_empty() {
-            format!("Paja ran {rounds} on it and stopped on the question below.")
-        } else {
-            format!(
-                "Paja ran {rounds} on it and stopped here:\n\n{}",
-                lead(context.trim(), HAPPENED_CHARS)
-            )
-        }
-    });
-    if let Some(why) = overruled {
-        happened.push_str(&format!(
-            "\n\nMestari couldn't let the arbiters' answer stand, so a person decides: {why}."
-        ));
-    } else if ruling.is_none() {
-        happened.push_str("\n\nMestari's arbiter couldn't read it, so this comes to you as asked.");
-    }
-    // The recommended option is named by its place among the arbiter's options as given, so
-    // it is found before blank ones are dropped.
-    let given_options = ruling.map(|r| r.options.as_slice()).unwrap_or_default();
-    let pick = ruling
-        .and_then(|r| r.recommended)
-        .and_then(|n| n.checked_sub(1));
-    let mut options = Vec::new();
-    let mut recommended = None;
-    for (at, option) in given_options.iter().enumerate() {
-        let option = option.trim();
-        if option.is_empty() || options.len() == 4 {
-            continue;
-        }
-        if pick == Some(at) {
-            recommended = Some(options.len());
-        }
-        options.push(option.to_string());
-    }
-    jono::Brief {
-        about,
-        happened,
-        decision: given(|r| &r.question).unwrap_or_else(|| question.trim().to_string()),
-        options,
-        recommended,
-        why: given(|r| &r.recommendation).unwrap_or_default(),
-    }
-}
-
-/// The brief for an escalation the arbiter can't read (say a usage limit stopped the run): what
-/// Mestari knows, with `context` as what happened.
-pub(super) fn own_brief(item: &WorkItem, question: &str, context: &str, round: u32) -> jono::Brief {
-    let mut own = brief(item, None, question, context, round, None);
-    own.happened = context.trim().to_string();
-    own
-}
-
 /// Run the arbiter on an escalation. Err only for what must stop the run (tampering, Ctrl-C);
 /// an agent that fails or gives no verdict is no reason to hold the person's question back.
 /// `seat` is `Some(2)` for the second arbiter (`second.rs`): it reuses the transcript's
@@ -359,7 +245,8 @@ fn consult(
             "recommended": {"type": "integer", "minimum": 1},
             "about": {"type": "string"},
             "happened": {"type": "string"},
-            "weakens_a_check": {"type": "boolean"}
+            "weakens_a_check": {"type": "boolean"},
+            "problems": property()
         },
         "required": ["verdict", "weakens_a_check"]
     });
@@ -398,6 +285,8 @@ fn consult(
     };
     // Its spend counts as the `arbiter` role in `paja usage`, kept in `run.arbitrated`.
     let used = out.spent.clone().unwrap_or_default();
+    let said = problems::said(&out, Reports::Schema("problems"));
+    problems::report(scene, (round, "arbiter", seat), &said, &used);
     let ruling = out.output::<Ruling>().and_then(Result::ok);
     if ruling.is_none() {
         progress("the arbiter gave no usable verdict; asking the person directly");
@@ -842,7 +731,8 @@ fn talk_prompt(
          should do, also write that in `answer`, as the answer to the question, an instruction \
          to the builder that the person confirms before it is sent; leave `answer` empty when \
          they only ask. Never decide for them, and never copy secrets or run output into either \
-         field.\n"
+         field.\n\n{report}\n",
+        report = report_problems(Reports::Schema("problems"))
     ));
     text
 }
@@ -885,14 +775,27 @@ fn talk_session(
             "type": "object",
             "properties": {
                 "reply": {"type": "string"},
-                "answer": {"type": "string"}
+                "answer": {"type": "string"},
+                "problems": property()
             },
             "required": ["reply"]
         });
         let request = Request::new(&env, base, models, "arbiter", prompt, Access::Read)
             .step("discuss", None)
             .schema(&schema);
-        agent.run(&request)?.finished()
+        let answer = agent.run(&request)?.finished()?;
+        let at = problems::At {
+            home,
+            checkout: repo,
+            repo: Some(&item.repo),
+            item: Some(item),
+            round: None,
+            role: "discuss",
+            reviewer: None,
+        };
+        let said = problems::said(&answer, Reports::Schema("problems"));
+        problems::report_at(&at, &said, &answer.spent.clone().unwrap_or_default());
+        Ok(answer)
     })();
     if !matches!(&result, Err(err) if is_tampered(err)) {
         // The talk's checkout holds nothing: removed, so the next message starts fresh.
@@ -1061,6 +964,30 @@ mod tests {
             "{}",
             b.happened
         );
+    }
+
+    #[test]
+    fn the_arbiter_and_the_talk_are_told_how_to_report_a_problem() {
+        let report = report_problems(Reports::Schema("problems"));
+        assert!(arbiter_prompt("CASE\n").contains(&report));
+        let item = WorkItem {
+            repo: "acme/app".into(),
+            number: 9,
+            title: "T".into(),
+            body: "B".into(),
+            url: String::new(),
+            open: true,
+            status: Status::Escalated,
+            note: None,
+            usage: None,
+            answers: Vec::new(),
+            waiting_on: Vec::new(),
+            priority: Default::default(),
+            claim: None,
+            brief: None,
+            talk: Vec::new(),
+        };
+        assert!(talk_prompt(&item, &[], None, "base", "Why?").contains(&report));
     }
 
     #[test]

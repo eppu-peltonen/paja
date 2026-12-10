@@ -25,6 +25,10 @@ use super::{
 use crate::events::Event;
 use crate::home::Home;
 use crate::jono::{self, Brief, Talk, WorkItem};
+use crate::run::EV_PROBLEM;
+
+mod markdown;
+use markdown::{inline, markdown, short};
 
 /// How a work item was built, as far as the log tells it.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -75,6 +79,9 @@ pub struct PlanPart {
     /// The planning agent's own account (`run.account`, role `plan`); None when the plan came
     /// from a `Touches:` line, `.paja/open` said `off`, or the log is older.
     pub account: Option<Account>,
+    /// The problems with its environment the planning agent reported (`run.problem`, role
+    /// `plan`), as it said them: a report, never acted on.
+    pub problems: Vec<String>,
 }
 
 /// A step's own final account, as `.paja/open` published it (`run.account`), redacted.
@@ -197,6 +204,9 @@ pub struct Step {
     pub role: String,
     pub model: Option<String>,
     pub reviewer: Option<u32>,
+    /// The problems with its environment the step reported (`run.problem`), as the agent said
+    /// them: a report, never acted on.
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -408,7 +418,6 @@ fn usages(v: &Value) -> Vec<StepUsage> {
 
 /// [`record`] over events already read, for `item` as replayed from them.
 #[expect(clippy::too_many_lines, reason = "one fn per section")]
-#[expect(clippy::cognitive_complexity, reason = "one fn per section")]
 pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     let mine: Vec<&Event> = jono::item_events(events, &item.repo, item.number).collect();
     let first_title = mine
@@ -462,18 +471,11 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     let mut landed_pr: Option<String> = None;
     // The arbiter's account is recorded just before its `run.arbitrated`.
     let mut arbiter_account: Option<Account> = None;
+    let mut plan_problems: Vec<String> = Vec::new();
     for event in &mine {
         let data = &event.data;
         match event.kind.as_str() {
-            EV_POOL_PLANNED => {
-                record.plan = Some(PlanPart {
-                    paths: strings(&data["paths"]),
-                    source: text(&data["source"]),
-                    high_risk: data["high_risk"].as_bool(),
-                    error: text(&data["error"]),
-                    account: None,
-                })
-            }
+            EV_POOL_PLANNED => record.plan = Some(plan_of(data, &mut plan_problems)),
             EV_ACCOUNT => {
                 let Some(account) = account_of(data) else {
                     continue;
@@ -497,28 +499,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                     }
                 }
             }
-            EV_TRANSCRIPT => {
-                let round = small(&data["round"]).unwrap_or(0);
-                let path = text(&data["path"]);
-                let commit = text(&data["commit"]);
-                let published = data["published"] == true;
-                let link = match (&path, &commit) {
-                    (Some(path), Some(commit)) if published => blob_link(&item.url, commit, path),
-                    _ => None,
-                };
-                round_of(&mut record.runs, round)
-                    .transcripts
-                    .push(Transcript {
-                        round,
-                        role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
-                        reviewer: small(&data["reviewer"]),
-                        published,
-                        path,
-                        commit,
-                        reason: text(&data["reason"]),
-                        link,
-                    });
-            }
+            EV_TRANSCRIPT => transcript_of(&mut record.runs, data, &item.url),
             EV_POOL_ADMITTED => record.admitted.push(Admission {
                 worker: data["worker"].as_u64(),
                 paths: strings(&data["paths"]),
@@ -551,6 +532,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                             role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
                             model: text(&data["model"]),
                             reviewer: small(&data["reviewer"]),
+                            problems: Vec::new(),
                         });
                         if let Some(pr) = text(&data["pr"]) {
                             record.landing.pr = Some(pr);
@@ -578,50 +560,13 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
                         let steps = usages(&data["steps"]);
                         count(&steps, &mut total);
                         round.spent.extend(steps);
-                        round.verdict = text(&data["verdict"]).or(round.verdict.take());
-                        round.detail = text(&data["detail"]).or(round.detail.take());
-                        let next = &data["next"];
-                        if next.is_object() {
-                            round.findings.feedback = text(&next["feedback"])
-                                .filter(|f| !f.trim().is_empty())
-                                .or(round.findings.feedback.take());
-                            let prior = &next["prior"];
-                            if let Some(blockers) =
-                                text(&prior["blockers"]).filter(|b| !b.trim().is_empty())
-                            {
-                                round.findings.blockers = Some(blockers);
-                            }
-                            if prior.is_object() {
-                                round.findings.follow_ups = findings(&prior["follow_ups"]);
-                            }
-                            if next["noted"].is_array() {
-                                round.findings.noted = findings(&next["noted"]);
-                            }
-                        }
-                        if data["noted"].is_array() {
-                            round.findings.noted = findings(&data["noted"]);
-                        }
-                        let approved = &data["approved"];
-                        if approved.is_object() {
-                            round.findings.approved = Some(Approved {
-                                commit: text(&approved["commit"]),
-                                reviewers: approved["reviewers"].as_u64(),
-                                findings: findings(&approved["findings"]),
-                            });
-                        }
-                        let failed = round.verdict.as_deref().map(RoundVerdict::of);
-                        if failed.is_some_and(|v| v.is_error_or_stopped()) {
-                            record.failures.push(Failure {
-                                kind: "round".to_string(),
-                                round: Some(round.round),
-                                worker: None,
-                                verdict: round.verdict.clone(),
-                                detail: round.detail.clone(),
-                            });
-                        }
+                        record.failures.extend(ended(round, data));
                     }
                 }
             }
+            // The planning agent reports before the plan it makes is recorded.
+            EV_PROBLEM if data["role"] == "plan" => plan_problems.extend(said(data)),
+            EV_PROBLEM => problem_of(&mut record.runs, data),
             EV_STEP_DISCARDED => record.discarded.push(Discarded {
                 run: record.runs.len().max(1),
                 session_id: text(&data["session_id"]),
@@ -722,6 +667,7 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
             _ => {}
         }
     }
+    plan_problems_left(&mut record.plan, plan_problems);
     settle(&mut record.runs);
     record.spent = Spent {
         by_role: spend
@@ -732,6 +678,128 @@ pub fn from_events(events: &[Event], item: &WorkItem) -> Record {
     };
     record.markdown = markdown(&record);
     record
+}
+
+/// The plan a `pool.planned` records, with the problems its planning agent reported before it
+/// (`pending`, taken).
+fn plan_of(data: &Value, pending: &mut Vec<String>) -> PlanPart {
+    PlanPart {
+        paths: strings(&data["paths"]),
+        source: text(&data["source"]),
+        high_risk: data["high_risk"].as_bool(),
+        error: text(&data["error"]),
+        account: None,
+        problems: std::mem::take(pending),
+    }
+}
+
+/// Problems a planning agent reported that no later `pool.planned` took: the latest plan's,
+/// or, in a log with no plan, a plan of their own.
+fn plan_problems_left(plan: &mut Option<PlanPart>, left: Vec<String>) {
+    if left.is_empty() {
+        return;
+    }
+    let plan = plan.get_or_insert_with(|| plan_of(&Value::Null, &mut Vec::new()));
+    plan.problems.extend(left);
+}
+
+/// A `run.transcript`, under its round.
+fn transcript_of(runs: &mut Vec<Run>, data: &Value, url: &str) {
+    let round = small(&data["round"]).unwrap_or(0);
+    let path = text(&data["path"]);
+    let commit = text(&data["commit"]);
+    let published = data["published"] == true;
+    let link = match (&path, &commit) {
+        (Some(path), Some(commit)) if published => blob_link(url, commit, path),
+        _ => None,
+    };
+    round_of(runs, round).transcripts.push(Transcript {
+        round,
+        role: text(&data["role"]).unwrap_or_else(|| "unknown".to_string()),
+        reviewer: small(&data["reviewer"]),
+        published,
+        path,
+        commit,
+        reason: text(&data["reason"]),
+        link,
+    });
+}
+
+/// A `run.problem`'s text, trimmed; none when it is empty.
+fn said(data: &Value) -> Option<String> {
+    text(&data["text"])
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
+/// A `run.problem`, under the latest step of its round with its role and reviewer (one of its
+/// own when the log has no such step).
+fn problem_of(runs: &mut Vec<Run>, data: &Value) {
+    let round = round_of(runs, small(&data["round"]).unwrap_or(0));
+    let (role, reviewer) = (
+        text(&data["role"]).unwrap_or_default(),
+        small(&data["reviewer"]),
+    );
+    let Some(said) = said(data) else {
+        return;
+    };
+    let at = round
+        .steps
+        .iter()
+        .rposition(|s| s.role == role && s.reviewer == reviewer);
+    match at {
+        Some(at) => round.steps[at].problems.push(said),
+        None => round.steps.push(Step {
+            role,
+            model: None,
+            reviewer,
+            problems: vec![said],
+        }),
+    }
+}
+
+/// What a `run.round` of `round` says of how it ended: its verdict, detail and findings, set
+/// on `round`, and the failure it is when it ended in an error or a stop.
+fn ended(round: &mut Round, data: &Value) -> Option<Failure> {
+    round.verdict = text(&data["verdict"]).or(round.verdict.take());
+    round.detail = text(&data["detail"]).or(round.detail.take());
+    let next = &data["next"];
+    if next.is_object() {
+        round.findings.feedback = text(&next["feedback"])
+            .filter(|f| !f.trim().is_empty())
+            .or(round.findings.feedback.take());
+        let prior = &next["prior"];
+        if let Some(blockers) = text(&prior["blockers"]).filter(|b| !b.trim().is_empty()) {
+            round.findings.blockers = Some(blockers);
+        }
+        if prior.is_object() {
+            round.findings.follow_ups = findings(&prior["follow_ups"]);
+        }
+        if next["noted"].is_array() {
+            round.findings.noted = findings(&next["noted"]);
+        }
+    }
+    if data["noted"].is_array() {
+        round.findings.noted = findings(&data["noted"]);
+    }
+    let approved = &data["approved"];
+    if approved.is_object() {
+        round.findings.approved = Some(Approved {
+            commit: text(&approved["commit"]),
+            reviewers: approved["reviewers"].as_u64(),
+            findings: findings(&approved["findings"]),
+        });
+    }
+    let failed = round.verdict.as_deref().map(RoundVerdict::of);
+    failed
+        .is_some_and(|v| v.is_error_or_stopped())
+        .then(|| Failure {
+            kind: "round".to_string(),
+            round: Some(round.round),
+            worker: None,
+            verdict: round.verdict.clone(),
+            detail: round.detail.clone(),
+        })
 }
 
 /// The current run's round `number`, made when it is new. Rounds before any `run.started` (an
@@ -820,508 +888,6 @@ fn all_land(round: &Round) -> bool {
             .verdict
             .as_deref()
             .is_some_and(|v| RoundVerdict::of(v).approved())
-}
-
-/// Text on one line, for a list item.
-fn inline(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Text as a Markdown quote, so headings or lists in it stay inside it.
-fn quote(text: &str) -> String {
-    text.trim()
-        .lines()
-        .map(|line| {
-            if line.trim().is_empty() {
-                ">".to_string()
-            } else {
-                format!("> {line}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn code_list(paths: &[String]) -> String {
-    if paths.is_empty() {
-        return "none".to_string();
-    }
-    paths
-        .iter()
-        .map(|p| format!("`{p}`"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-/// The first 12 characters of a commit; cut by chars so a malformed value can't split one.
-fn short(commit: &str) -> String {
-    commit.chars().take(12).collect()
-}
-
-fn model_of(model: &Option<String>) -> &str {
-    model.as_deref().unwrap_or("the default model")
-}
-
-fn duration(ms: u64) -> String {
-    let s = ms / 1000;
-    format!("{}m{:02}s", s / 60, s % 60)
-}
-
-fn step_spent(step: &StepUsage) -> String {
-    let role = step.role.as_deref().unwrap_or(&step.step);
-    let reviewer = step.reviewer.map(|n| format!(" {n}")).unwrap_or_default();
-    let mut one = Spend::default();
-    one.add(step);
-    let figure = if one.unknown_steps > 0 {
-        "spend not recorded".to_string()
-    } else {
-        let cost = step
-            .cost_usd
-            .map_or(String::new(), |c| format!("${c:.2}, "));
-        format!("{cost}{} tokens, {}", one.tokens, duration(one.duration_ms))
-    };
-    format!("{role}{reviewer} on {}: {figure}", model_of(&step.model))
-}
-
-fn spend_line(spend: &Spend) -> String {
-    let unknown = if spend.unknown_steps > 0 {
-        format!(" ({} not recorded)", spend.unknown_steps)
-    } else {
-        String::new()
-    };
-    format!(
-        "{} steps{unknown}: ${:.2}, {} tokens, {}",
-        spend.steps,
-        spend.cost_usd,
-        spend.tokens,
-        duration(spend.duration_ms)
-    )
-}
-
-fn finding_lines(out: &mut Vec<String>, label: &str, findings: &[Finding]) {
-    if findings.is_empty() {
-        return;
-    }
-    out.push(format!("  - {label}:"));
-    for finding in findings {
-        out.push(format!("    - {}", inline(&finding.shown())));
-    }
-}
-
-/// Who a step's account is of, as its heading names it.
-fn account_title(account: &Account) -> String {
-    match (account.role.as_str(), account.reviewer) {
-        ("plan", _) => "the planner".to_string(),
-        ("arbiter", n) => n.map_or("the arbiter".into(), |n| format!("arbiter {n}")),
-        ("build" | "fix", _) => format!("the builder ({})", account.role),
-        (role, Some(n)) => format!("reviewer {n} ({role})"),
-        (role, None) => role.to_string(),
-    }
-}
-
-/// A step's account under the step: a heading, the text quoted, and whether a transcript is
-/// published.
-fn account_lines(out: &mut Vec<String>, heading: &str, account: &Account) {
-    out.push(String::new());
-    out.push(format!("{heading} Account of {}", account_title(account)));
-    out.push(String::new());
-    out.push(quote(&account.text));
-    if account.cut {
-        out.push(String::new());
-        out.push("(The account was cut to fit.)".to_string());
-    }
-    if let Some(transcript) = &account.transcript {
-        out.push(String::new());
-        out.push(format!("Transcript: {transcript}"));
-    }
-}
-
-/// The record as Markdown.
-#[expect(clippy::too_many_lines, reason = "one fn per section")]
-#[expect(clippy::cognitive_complexity, reason = "one fn per section")]
-fn markdown(record: &Record) -> String {
-    let mut out: Vec<String> = Vec::new();
-    out.push(format!(
-        "# Run record: #{} {}",
-        record.number,
-        inline(&record.title)
-    ));
-    out.push(String::new());
-    out.push(format!(
-        "{} · status: {} · {}",
-        record.repo, record.status, record.url
-    ));
-
-    out.push(String::new());
-    out.push("## Spec".to_string());
-    out.push(String::new());
-    if record.spec.drafted {
-        out.push("Drafted with `paja work draft`.".to_string());
-        out.push(String::new());
-    }
-    if record.spec.body.trim().is_empty() {
-        out.push("The issue has no text.".to_string());
-    } else {
-        out.push(quote(&record.spec.body));
-    }
-
-    out.push(String::new());
-    out.push("## Plan".to_string());
-    out.push(String::new());
-    match &record.plan {
-        None => out.push("No plan: the item ran without a pool.".to_string()),
-        Some(plan) => {
-            out.push(format!("- Files: {}", code_list(&plan.paths)));
-            if let Some(source) = &plan.source {
-                out.push(format!("- Source: {source}"));
-            }
-            if let Some(high) = plan.high_risk {
-                out.push(format!("- Risk: {}", if high { "high" } else { "normal" }));
-            }
-            if let Some(error) = &plan.error {
-                out.push(format!("- Planning failed: {}", inline(error)));
-            }
-            if let Some(account) = &plan.account {
-                account_lines(&mut out, "###", account);
-                out.push(String::new());
-            }
-        }
-    }
-    for admission in &record.admitted {
-        let worker = admission
-            .worker
-            .map_or("a worker".to_string(), |n| format!("worker {n}"));
-        let risk = match admission.high_risk {
-            Some(true) => ", high risk",
-            Some(false) => ", normal risk",
-            None => "",
-        };
-        let source = admission
-            .source
-            .as_deref()
-            .map(|s| format!(" (from {s})"))
-            .unwrap_or_default();
-        out.push(format!(
-            "- Admitted to {worker} for {}{source}{risk}",
-            code_list(&admission.paths)
-        ));
-    }
-    for drift in &record.drift {
-        let worker = drift
-            .worker
-            .map_or("Its worker".to_string(), |n| format!("Worker {n}"));
-        out.push(format!(
-            "- {worker} touched files outside the admitted ones: {}",
-            code_list(&drift.outside)
-        ));
-    }
-
-    out.push(String::new());
-    out.push("## Rounds".to_string());
-    if record.runs.is_empty() {
-        out.push(String::new());
-        out.push("No run has started the item.".to_string());
-    }
-    for (n, run) in record.runs.iter().enumerate() {
-        out.push(String::new());
-        match &run.env {
-            Some(env) => out.push(format!("### Run {} (environment `{env}`)", n + 1)),
-            None => out.push(format!("### Run {}", n + 1)),
-        }
-        if run.rounds.is_empty() {
-            out.push(String::new());
-            out.push("No round recorded.".to_string());
-        }
-        for round in &run.rounds {
-            out.push(String::new());
-            out.push(format!(
-                "#### Round {}: {}",
-                round.round,
-                round.verdict.as_deref().unwrap_or("not finished")
-            ));
-            out.push(String::new());
-            if let Some(detail) = round.detail.as_deref().filter(|d| !d.trim().is_empty()) {
-                out.push(quote(detail));
-                out.push(String::new());
-            }
-            if !round.steps.is_empty() {
-                let steps: Vec<String> = round
-                    .steps
-                    .iter()
-                    .map(|s| {
-                        let reviewer = s.reviewer.map(|n| format!(" {n}")).unwrap_or_default();
-                        match &s.model {
-                            Some(model) => format!("{}{reviewer} on {model}", s.role),
-                            None => format!("{}{reviewer}", s.role),
-                        }
-                    })
-                    .collect();
-                out.push(format!("- Steps: {}", steps.join("; ")));
-            }
-            for check in &round.checks {
-                let passed = check
-                    .checks_passed
-                    .map_or("passed".to_string(), |n| format!("{n} passed"));
-                let commit = check
-                    .commit
-                    .as_deref()
-                    .map(|c| format!(" on `{}`", short(c)))
-                    .unwrap_or_default();
-                let landing = if check.landing {
-                    " (the merge to land)"
-                } else {
-                    ""
-                };
-                out.push(format!("- Vasara's checks: {passed}{commit}{landing}"));
-            }
-            if !round.changed.is_empty() {
-                out.push(format!("- Changed: {}", code_list(&round.changed)));
-            }
-            for review in &round.reviews {
-                let who = review
-                    .reviewer
-                    .map_or("Reviewer".to_string(), |n| format!("Reviewer {n}"));
-                out.push(format!("- {who}: {}", review.verdict));
-            }
-            let f = &round.findings;
-            let any = f.feedback.is_some()
-                || f.blockers.is_some()
-                || !f.follow_ups.is_empty()
-                || !f.noted.is_empty()
-                || f.approved.as_ref().is_some_and(|a| !a.findings.is_empty());
-            if any {
-                out.push("- Findings:".to_string());
-                if let Some(blockers) = &f.blockers {
-                    out.push("  - Blockers:".to_string());
-                    for part in blocker_parts(blockers) {
-                        out.push(format!("    - {}", inline(part)));
-                    }
-                } else if let Some(feedback) = &f.feedback {
-                    out.push(format!("  - Sent back: {}", inline(feedback)));
-                }
-                finding_lines(&mut out, "Handed on, outside the change", &f.follow_ups);
-                finding_lines(&mut out, "Noted, outside the change", &f.noted);
-                if let Some(approved) = &f.approved {
-                    finding_lines(&mut out, "Approved with", &approved.findings);
-                }
-            }
-            if let Some(approved) = &f.approved {
-                let commit = approved
-                    .commit
-                    .as_deref()
-                    .map(|c| format!(" `{}`", short(c)))
-                    .unwrap_or_default();
-                let by = approved
-                    .reviewers
-                    .map(|n| format!(" by {n} reviewer{}", if n == 1 { "" } else { "s" }))
-                    .unwrap_or_default();
-                out.push(format!("- Approved{commit}{by}"));
-            }
-            if let Some(settled) = &round.settled {
-                out.push(format!("- Settled by the next round: {settled}"));
-            }
-            if !round.spent.is_empty() {
-                out.push("- Spent:".to_string());
-                for step in &round.spent {
-                    out.push(format!("  - {}", step_spent(step)));
-                }
-            }
-            for account in &round.accounts {
-                account_lines(&mut out, "#####", account);
-            }
-            // A step with a transcript and no account (it gave no text) still shows it.
-            for transcript in &round.transcripts {
-                if round.accounts.iter().any(|a| transcript.is_of(a)) {
-                    continue;
-                }
-                out.push(String::new());
-                out.push(format!(
-                    "##### Transcript of {}",
-                    account_title(&Account {
-                        round: transcript.round,
-                        role: transcript.role.clone(),
-                        reviewer: transcript.reviewer,
-                        text: String::new(),
-                        cut: false,
-                        transcript: None,
-                    })
-                ));
-                out.push(String::new());
-                out.push(format!("Transcript: {}", transcript.shown()));
-            }
-        }
-    }
-
-    if !record.arbiter.is_empty() {
-        out.push(String::new());
-        out.push("## Arbiter".to_string());
-        out.push(String::new());
-        for a in &record.arbiter {
-            let round = a.round.map(|n| format!("round {n}, ")).unwrap_or_default();
-            let mut line = format!("- {round}{} on {}", a.verdict, model_of(&a.model));
-            if a.overruled {
-                line.push_str(", overruled by Mestari");
-            }
-            if let Some(answer) = &a.answer {
-                line.push_str(&format!(": answered {}", inline(answer)));
-            }
-            if let Some(question) = &a.question {
-                line.push_str(&format!(": asked {}", inline(question)));
-            }
-            out.push(line);
-            if let Some(account) = &a.account {
-                account_lines(&mut out, "###", account);
-                out.push(String::new());
-            }
-        }
-    }
-
-    if !record.escalations.is_empty() {
-        out.push(String::new());
-        out.push("## Escalations".to_string());
-        for (n, e) in record.escalations.iter().enumerate() {
-            out.push(String::new());
-            let round = e.round.map(|r| format!(" (round {r})")).unwrap_or_default();
-            out.push(format!("### Escalation {}{round}", n + 1));
-            out.push(String::new());
-            match &e.question {
-                Some(question) => out.push(quote(question)),
-                None => out.push("The question is not recorded.".to_string()),
-            }
-            if let Some(brief) = &e.brief {
-                out.push(String::new());
-                out.push(format!("- What it is: {}", inline(&brief.about)));
-                out.push(format!("- What happened: {}", inline(&brief.happened)));
-                out.push(format!("- The decision: {}", inline(&brief.decision)));
-                for (i, option) in brief.options.iter().enumerate() {
-                    let recommended = if brief.recommended == Some(i) {
-                        if brief.why.trim().is_empty() {
-                            " (recommended)".to_string()
-                        } else {
-                            format!(" (recommended: {})", inline(&brief.why))
-                        }
-                    } else {
-                        String::new()
-                    };
-                    out.push(format!(
-                        "- Option {}: {}{recommended}",
-                        i + 1,
-                        inline(option)
-                    ));
-                }
-            }
-            for talk in &e.talk {
-                out.push(format!(
-                    "- The person said: {}; Mestari replied: {}",
-                    inline(&talk.said),
-                    inline(&talk.reply)
-                ));
-            }
-            out.push(String::new());
-            match &e.answer {
-                Some(answer) => out.push(format!("Answered: {}", inline(answer))),
-                None => out.push("Not answered yet.".to_string()),
-            }
-        }
-    }
-
-    if !record.discarded.is_empty() {
-        out.push(String::new());
-        out.push("## Discarded steps".to_string());
-        out.push(String::new());
-        for d in &record.discarded {
-            let session = d
-                .session_id
-                .as_deref()
-                .map(|s| format!(" `{s}`"))
-                .unwrap_or_default();
-            out.push(format!(
-                "- Run {}: a builder session{session} was thrown away",
-                d.run
-            ));
-        }
-    }
-
-    if !record.failures.is_empty() {
-        out.push(String::new());
-        out.push("## Failures".to_string());
-        out.push(String::new());
-        for f in &record.failures {
-            let what = match (f.round, f.worker) {
-                (Some(r), _) => format!("Round {r}"),
-                (None, Some(l)) => format!("Worker {l}"),
-                (None, None) => "A worker".to_string(),
-            };
-            let detail = f
-                .detail
-                .as_deref()
-                .map(|d| format!(": {}", inline(d)))
-                .unwrap_or_default();
-            out.push(format!(
-                "- {what} {}{detail}",
-                f.verdict.as_deref().unwrap_or("failed")
-            ));
-        }
-    }
-
-    if !record.reverts.is_empty() {
-        out.push(String::new());
-        out.push("## Reverts".to_string());
-        out.push(String::new());
-        for r in &record.reverts {
-            match &r.pr {
-                Some(pr) => out.push(format!("- Reopened after {pr} landed")),
-                None => out.push("- Reopened after it landed".to_string()),
-            }
-        }
-    }
-
-    out.push(String::new());
-    out.push("## Landing".to_string());
-    out.push(String::new());
-    if record.landing.pr.is_none()
-        && record.landing.pushed.is_empty()
-        && record.landing.landed.is_empty()
-    {
-        out.push("Not landed.".to_string());
-    }
-    if let Some(pr) = &record.landing.pr {
-        out.push(format!("- Pull request: {pr}"));
-    }
-    for commit in &record.landing.pushed {
-        out.push(format!("- Pushed `{}`", short(commit)));
-    }
-    for landed in &record.landing.landed {
-        let rounds = landed
-            .rounds
-            .map(|n| format!(" after {n} round{}", if n == 1 { "" } else { "s" }))
-            .unwrap_or_default();
-        let merge = landed
-            .merge_commit
-            .as_deref()
-            .map(|c| format!(" as `{}`", short(c)))
-            .unwrap_or_default();
-        out.push(format!(
-            "- Landed {}{rounds}{merge}",
-            landed.pr.as_deref().unwrap_or("")
-        ));
-    }
-
-    out.push(String::new());
-    out.push("## Spent".to_string());
-    out.push(String::new());
-    for role in &record.spent.by_role {
-        out.push(format!(
-            "- {} on {}: {}",
-            role.role,
-            model_of(&role.model),
-            spend_line(&role.spend)
-        ));
-    }
-    out.push(format!("- Total: {}", spend_line(&record.spent.total)));
-    let mut text = out.join("\n");
-    text.push('\n');
-    text
 }
 
 #[cfg(test)]
@@ -1856,5 +1422,45 @@ mod tests {
         assert!(record.spec.drafted);
         assert!(record.markdown.contains("Drafted with `paja work draft`."));
         assert!(record.markdown.contains("- Worker 2 error: it broke"));
+    }
+
+    #[test]
+    fn a_problem_the_planning_agent_reports_goes_under_the_plan_not_a_run() {
+        let problem = json!({"round": 0, "role": "plan", "text": " jq is missing "});
+        let planned = json!({"paths": ["a.rs"], "source": "plan"});
+        let started = json!({"env": "work-7"});
+        let build = json!({"round": 1, "role": "build"});
+        // The planning agent reports before its plan is recorded, and a test log after it.
+        for (first, second) in [(&problem, &planned), (&planned, &problem)] {
+            let kind = |d: &Value| {
+                if d == &problem {
+                    EV_PROBLEM
+                } else {
+                    EV_POOL_PLANNED
+                }
+            };
+            let events = [
+                event(1, kind(first), first.clone()),
+                event(2, kind(second), second.clone()),
+                event(3, EV_STARTED, started.clone()),
+                event(4, EV_STEP, build.clone()),
+            ];
+            let record = from_events(&events, &item(Status::Active));
+            assert_eq!(record.plan.clone().unwrap().problems, ["jq is missing"]);
+            assert_eq!(record.runs.len(), 1, "{:?}", record.runs);
+            let steps = record
+                .runs
+                .iter()
+                .flat_map(|r| &r.rounds)
+                .flat_map(|r| &r.steps);
+            assert!(steps.clone().all(|s| s.role != "plan"), "{:?}", record.runs);
+            assert!(
+                record
+                    .markdown
+                    .contains("- Problem reported by plan: jq is missing"),
+                "{}",
+                record.markdown
+            );
+        }
     }
 }

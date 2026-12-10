@@ -8,6 +8,7 @@ use anyhow::Result;
 use super::guards::{guard_touched, names_a_guard};
 use super::touches::{answer_names_a_check, mentions_weakening, names_a_weaker_check};
 use super::{arbiter_account, consult, overruled, Ruling, FOR_THE_PERSON, PERSONS_SHARE};
+use crate::mestari::problems::{report_problems, Reports};
 use crate::mestari::progress::progress;
 use crate::mestari::vcs::read_from_base;
 use crate::mestari::{lines, Scene, CHECKS_FILE};
@@ -201,7 +202,8 @@ fn second_prompt(case: &str, first: &Ruling, why: &str) -> String {
          builder, which settles it the right way; your reasons go in `reason`. Set \
          `weakens_a_check` as for any answer: true when yours would change, drop, skip or relax \
          any test, assertion, check command, CI configuration or the hook's rules. Verdict \
-         `escalate` only when the question is the person's, as above. {FOR_THE_PERSON}\n",
+         `escalate` only when the question is the person's, as above. {FOR_THE_PERSON}\n\n{report}\n",
+        report = report_problems(Reports::Schema("problems")),
         answer = first.answer.trim(),
         reason = first.reason.trim(),
     )
@@ -234,5 +236,7 @@ mod tests {
         assert!(prompt.contains("You are Paja's second arbiter"));
         // The fake `claude` of the smoke tests tells the arbiters apart by this.
         assert!(!prompt.contains("You are Paja's arbiter"));
+        let report = crate::mestari::problems::report_problems(super::Reports::Schema("problems"));
+        assert!(prompt.contains(&report), "{prompt}");
     }
 }

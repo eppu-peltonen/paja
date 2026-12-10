@@ -54,6 +54,14 @@ the follow-up label instead (issues people filed; Mestari files none), and it go
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any
 follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default branch turns this off.
 
+Agents run with nobody watching, so an agent whose surroundings are broken (a program on the allowed list that
+isn't installed, a check that fails before the change touches anything, a file the issue names that isn't there, a
+command the hook refuses that the task needs) says so: every agent, in an item's run or outside one (triage, a spec draft, Huolto, the interview, `init`), with a
+`PAJA-PROBLEM:` line in its final message or a list in its answer. The report doesn't stop the round or change its verdict; it is recorded as
+`run.problem`, shown under its step in the run record and in Paja Desk's feed and on the item's card, and the first
+one of a run reaches the person through Posti. Three or more hook refusals in one step are reported by Mestari itself.
+The same problem reported by two runs in a week makes `paja run --check` warn, so it is fixed once.
+
 ## The turn limit, as an agent sees it
 
 Every session runs under a turn cap (`max-turns` in `.paja/models`), a backstop against a session going in circles.

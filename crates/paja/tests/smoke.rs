@@ -6726,6 +6726,155 @@ fn build_prints_a_stream(f: &Factory) -> String {
     token
 }
 
+/// Have the fake builder print a stream-json session whose Bash calls of `refused` the hook
+/// blocked, ending with `result` as its final message.
+fn build_prints_refusals(f: &Factory, refused: &[&str], result: &str) {
+    let mut stream = Vec::new();
+    for (n, program) in refused.iter().enumerate() {
+        let id = format!("t-{n}");
+        stream.push(
+            serde_json::json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": id, "name": "Bash",
+             "input": {"command": format!("{program} --version")}}]}}),
+        );
+        stream.push(serde_json::json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "is_error": true,
+             "content": format!("Blocked by Paja's deny-list: `{program}` is not allowed")}]}}));
+    }
+    stream.push(
+        serde_json::json!({"type": "result", "subtype": "success", "is_error": false,
+        "result": result, "num_turns": 3, "session_id": "s-1", "total_cost_usd": 0.25}),
+    );
+    let text: String = stream.iter().map(|m| format!("{m}\n")).collect();
+    std::fs::write(f.tmp.path().join("stream.jsonl"), text).unwrap();
+}
+
+#[test]
+fn a_builder_that_reports_a_problem_still_goes_to_checks_and_review_and_the_person_hears_once() {
+    let f = Factory::new("true\n", "land");
+    let problem = "`jq` is on the allowed list but not installed; tried `jq --version`";
+    build_prints_refusals(&f, &[], &format!("Built it.\nPAJA-PROBLEM: {problem}"));
+    let (notifier, log) = fake_notifier(&f);
+    let (ok, report) = paja_with(
+        &f.home,
+        &f.repo,
+        &["run"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+            ("PAJA_NOTIFIER", notifier.as_path()),
+        ],
+    );
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(!events_of(&f, "run.checked").is_empty());
+    assert!(!events_of(&f, "run.reviewed").is_empty());
+    let problems = events_of(&f, "run.problem");
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let data = &problems[0]["data"];
+    assert_eq!(
+        (&data["role"], &data["round"], &data["text"]),
+        (&json!("build"), &json!(1), &json!(problem)),
+        "{data}"
+    );
+    let record = record_of(&f, 5);
+    let build = &record["runs"][0]["rounds"][0]["steps"][0];
+    assert_eq!(build["role"], "build", "{record}");
+    assert_eq!(build["problems"], json!([problem]), "{record}");
+    let markdown = record["markdown"].as_str().unwrap();
+    assert!(
+        markdown.contains(&format!("- Problem reported by build: {problem}")),
+        "{markdown}"
+    );
+    let sent: Vec<Value> = events_of(&f, "notify.sent")
+        .into_iter()
+        .filter(|e| e["data"]["kind"] == "problem")
+        .collect();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let notices = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        notices.contains("acme/app#5 reported a problem with its environment"),
+        "{notices}"
+    );
+    assert!(
+        !notices.contains("jq"),
+        "the report stays in the log: {notices}"
+    );
+}
+
+#[test]
+fn three_hook_refusals_in_one_session_are_reported_naming_the_programs() {
+    let f = Factory::new("true\n", "land");
+    build_prints_refusals(&f, &["curl", "wget", "curl"], "done");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let problems = events_of(&f, "run.problem");
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(
+        problems[0]["data"]["text"],
+        "Paja's deny-list hook refused 3 commands in this session: `curl`, `wget`"
+    );
+    let round = events_of(&f, "run.round");
+    assert_eq!(
+        round[0]["data"]["steps"][0]["refused"],
+        json!(["curl", "wget", "curl"]),
+        "{round:?}"
+    );
+}
+
+#[test]
+fn the_published_record_carries_a_reported_problem_redacted() {
+    let f = Factory::new("true\n", "land");
+    let token = fake_token();
+    build_prints_refusals(
+        &f,
+        &[],
+        &format!("done\nPAJA-PROBLEM: the check needs a token and found {token}"),
+    );
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let body = last_record_body(&f);
+    assert!(
+        body.contains("- Problem reported by build: the check needs a token and found"),
+        "{body}"
+    );
+    assert!(
+        !body.contains(&token) && body.contains("<redacted>"),
+        "{body}"
+    );
+}
+
+#[test]
+fn run_check_lists_reported_problems_and_is_ok_when_none_repeats() {
+    let f = Factory::new("true\n", "land");
+    build_prints_refusals(&f, &[], "done\nPAJA-PROBLEM: `jq` is missing");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    // One run's report is no pattern yet; two runs' are (unit-tested in mestari/problems.rs).
+    let (ok, checked) = paja_with(
+        &f.home,
+        &f.repo,
+        &["run", "--check"],
+        &[
+            ("PAJA_GH", f.gh.as_path()),
+            ("PAJA_CLAUDE", f.claude.as_path()),
+        ],
+    );
+    let problems = |checked: &Value| {
+        checked["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "reported problems")
+            .unwrap()
+            .clone()
+    };
+    assert!(ok || checked["checks"].is_array(), "{checked}");
+    assert_eq!(problems(&checked)["status"], "ok", "{checked}");
+}
+
 #[test]
 fn without_sessions_full_no_transcript_is_published() {
     for open in [None, Some("sessions = summary\n"), Some("sessions = off\n")] {

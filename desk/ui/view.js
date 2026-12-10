@@ -81,6 +81,7 @@ const STATUSES = {
   stopping: { word: "stopping", icon: "◧", tone: "warning" },
   passed: { word: "passed", icon: "✓", tone: "success" },
   refused: { word: "refused", icon: "✕", tone: "error" },
+  problem: { word: "problem", icon: "⚠", tone: "warning" },
 };
 // The core's names for those states: an item's status, a board column, a worker's outcome, a
 // stage's state, a reviewer's verdict, a round's verdict (`run.round`, run/verdict.rs).
@@ -1044,6 +1045,24 @@ function feedFrom(line) {
   return line.from ? status(line.from).word : "new";
 }
 
+// A feed line as Desk draws it: `{ lead, state, text }`. A status change reads `<before> →` and
+// its new state; a problem an agent reported (`to: "problem"`) reads `reported`, the `problem`
+// warning state and what the agent said, cut to one line. A problem from an agent outside an item's
+// run has no number, so it names the agent's role instead.
+function feedLine(line) {
+  if (line.to === "problem") {
+    const by = line.number == null && line.role ? `the ${line.role} agent ` : "";
+    return { lead: `${by}reported`, state: "problem", text: short(firstLine(line.problem), 120) };
+  }
+  return { lead: `${feedFrom(line)} →`, state: line.to, text: "" };
+}
+
+// The marks a card carries besides its own status: `problem` while an agent of its latest run
+// reported a problem with its environment.
+function cardMarks(card) {
+  return card?.problem ? ["problem"] : [];
+}
+
 // A worker's state: running while it is on an item, waiting while it is up and idle, stopped
 // while no pool keeps it.
 function workerState(worker) {
@@ -1362,7 +1381,7 @@ const exported = {
   briefSections, heldPreview, talkLines, pauseLine, settingFields, settingGroups, settingErrors, settingsChanges, badNumbers, modelRows, modelOptions, modelChanges,
   projectErrors, projectTarget, projectStepOf, projectAfterFailure, projectView, projectSteps, specAnswers, questionTiles, roundAnswers, planSections, projectResult, remoteError, connectedNotice, settingUpNotice, unconnectedProject,
   effortsWithoutModel, modelErrors, newWorkErrors, askedFor, filedNotice, addedNotice, recordText, detailTabs, barButtons, barState, stopLine, repoState, stopNowAsk, BOX_MIN, fitBoxes, dragBoxes,
-  boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, workerState, roundState,
+  boardColumns, upSince, workersWorking, landedToday, figureTiles, needsNotice, notifications, cardFacts, spendLine, windowRows, settingLimits, mergeBoards, feedFrom, feedLine, cardMarks, workerState, roundState,
   TREND_LEVELS, trend, huoltoCounts, huoltoAxes, pickedAxis, problemRows, problemsEmpty, huoltoRanNotice, closeAsk, closeNoteError, overlayClick,
 };
 if (typeof module !== "undefined" && module.exports) module.exports = exported;

@@ -39,6 +39,7 @@ pub mod live;
 pub mod plan;
 pub mod pool;
 mod pool_events;
+pub(crate) mod problems;
 mod progress;
 pub mod publish;
 pub mod ready;
@@ -75,6 +76,7 @@ use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 use builder::{builder_prompt, Built};
+use checks::hidden_index_flags;
 pub(crate) use decide::boundary_list;
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
@@ -243,6 +245,9 @@ pub struct Review {
     /// listed in the pull request. No issue is filed.
     #[serde(default)]
     pub follow_ups: Vec<Finding>,
+    /// Problems with its environment the reviewer reported; they change no verdict.
+    #[serde(default)]
+    pub problems: Vec<String>,
 }
 
 /// How much of each agent session behind a change is published: `.paja/open`'s `sessions`, as
@@ -1524,8 +1529,9 @@ fn builder_done(
     let round = now.number;
     state.builder = Some(built.totals);
     state.settled = built.settled;
-    now.steps.push(built.step);
     let scene = ctx.scene(&state.base);
+    problems::report(&scene, (round, role, None), &built.problems, &built.step);
+    now.steps.push(built.step);
     if let Some(text) = &built.account {
         record_account(&scene, &Account::of(round, role, text))?;
     }
@@ -1746,6 +1752,12 @@ fn read_change(
         record_step(scene, round, role, Some(reviewer), Some(of.1))?;
         let err = match one(reviewer, role, retried) {
             Ok((review, used)) => {
+                problems::report(
+                    scene,
+                    (round, role, Some(reviewer)),
+                    &review.problems,
+                    &used,
+                );
                 now.steps.push(used);
                 record_reviewed(scene, round, reviewer, &review)?;
                 let text = review_account(&review);
@@ -2438,39 +2450,6 @@ fn names_part(prefix: &str, part: &str) -> bool {
     !name.contains('/') && (part == name || part.starts_with(&format!("{name}.")))
 }
 
-/// Before the checks: rebuild the index when the branch left files hidden behind
-/// assume-unchanged or skip-worktree flags that sparse checkout doesn't set. The feedback for
-/// the builder when it did (the rebuild dropped any uncommitted edits behind them), and the
-/// index as it is now, every flag in it one sparse checkout gives, so [`vasara`] needn't
-/// rebuild it again.
-fn hidden_index_flags(vcs: &dyn Vcs, checked: &str) -> Result<(Option<String>, Index)> {
-    let flags = vcs.index()?;
-    if !flags.has_flags() {
-        return Ok((None, flags));
-    }
-    vcs.put_back(checked)?;
-    let rebuilt = vcs.index()?;
-    let hidden = flags.hidden_beside(&rebuilt);
-    if hidden.is_empty() {
-        return Ok((None, rebuilt));
-    }
-    let hidden = shown_paths(&hidden);
-    progress(&format!(
-        "the branch hid {hidden} behind index flags; rebuilt the index, which dropped any \
-         uncommitted edits to them"
-    ));
-    Ok((
-        Some(format!(
-            "The branch left {hidden} marked assume-unchanged or skip-worktree, which hides files \
-         from `git status`, so they were never committed. Before Vasara's checks the index was \
-         rebuilt from the last commit, which dropped any uncommitted edits behind those flags. \
-         Make those edits again, commit every change, and don't set index flags (`git \
-         update-index --assume-unchanged` or `--skip-worktree`)."
-        )),
-        rebuilt,
-    ))
-}
-
 /// The most paths a progress line or the builder's feedback names; the rest are counted.
 const MAX_PATHS_SHOWN: usize = 20;
 
@@ -2923,6 +2902,7 @@ mod tests {
             comments: "Keep the last line.".into(),
             question: "It drops a line.".into(),
             follow_ups: vec![super::Finding::new(super::FindingKind::Nit, "Rename x")],
+            problems: Vec::new(),
         };
         let text = super::review_account(&review);
         assert_eq!(

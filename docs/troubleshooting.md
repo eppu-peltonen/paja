@@ -56,6 +56,23 @@ up-to-date checkout of `main`, and make sure nothing moved or deleted the hook's
 `Claude Code never called Paja's deny-list hook during the agent's run`; look for settings that disable hooks, such as
 `disableAllHooks` in managed settings.
 
+### An agent reported a problem with its environment
+
+```text
+Paja: <owner/name>#<number> reported a problem with its environment
+```
+
+```text
+agents keep reporting the same problem with their environment: 2 runs reported "<report>"
+```
+
+An agent of the run found something it needed broken or missing (a program, a file, a permission, a check) and
+reported it; the run went on as it would have. `paja work record <number>` shows each report under the step that made
+it, and Paja Desk marks the item's card. Fix what the report names (install the program, add it to `.paja/commands`,
+fix the check), since otherwise every run pays for it. A report of `Paja's deny-list hook refused <n> commands` is
+Mestari's own: the agent kept trying commands the hook doesn't allow. The report is the agent's words and may be
+wrong; Paja never acts on it.
+
 ### An unattended run has no sandbox
 
 ```text
