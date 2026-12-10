@@ -50,12 +50,15 @@ pub fn prompt() -> String {
          download from those hosts only, a GitHub release through \
          `https://github.com/<owner>/<repo>/releases/download/...` with `curl -fL`, and pin a \
          stable release you know exists rather than asking a website for the latest one. Start \
-         with `set -e`, skip a program that is already on `PATH`, and install only what the \
+         with `set -e`, skip installing a program that already exists at its install path under \
+         `$HOME/.local` (not when its name is on `PATH`, where a wrapper may stand), and install \
+         only what the \
          stacks need. Leave `setup` empty when Rust alone is needed: without a script the \
          sandbox gets Rust, with one it gets only what the script installs.\n\n\
          The sandbox has no system libraries beyond those and the script can't add any, so make \
-         each runtime work without what it lacks: .NET finds no ICU there, so it needs \
-         `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1`. Nothing carries a variable from the script \
+         each runtime work without what it lacks: .NET finds no ICU there, so its wrapper exports \
+         `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1` and `DOTNET_ROOT` (its install folder), which \
+         the test hosts it starts need too. Nothing carries a variable from the script \
          to the commands that run later, so when a program needs one (that one, `DOTNET_ROOT`, \
          `JAVA_HOME` and the like), put a small `#!/bin/sh` wrapper in `{SETUP_BIN}` under the \
          program's name, instead of a link, that exports them and `exec`s the real program by \
@@ -221,6 +224,10 @@ mod tests {
         );
         assert!(
             text.contains("outside any skip") && text.contains("`rm -f`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("not when its name is on `PATH`") && text.contains("`DOTNET_ROOT`"),
             "{text}"
         );
     }

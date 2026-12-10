@@ -10,8 +10,8 @@ use super::{git, Detected};
 use crate::home::Home;
 
 /// Run a generated skeleton's checks in `dir`, set up by `toolchain`'s script. When one fails,
-/// the init agent may fix the script, at most [`toolchain::MAX_REPAIRS`] times
-/// ([`toolchain::after_failure`]); a fixed script replaces the staged `.paja/setup` and the
+/// the init agent may fix the script, at most [`super::toolchain::MAX_REPAIRS`] times
+/// ([`super::toolchain::after_failure`]); a fixed script replaces the staged `.paja/setup` and the
 /// checks run again. An error names the check that still failed.
 pub(super) fn check_generated(
     home: &Home,
@@ -49,8 +49,7 @@ pub(super) fn check_generated(
             );
         };
         repairs += 1;
-        let path = dir.join(crate::sandbox::SETUP_FILE);
-        std::fs::write(&path, &script).with_context(|| format!("writing {}", path.display()))?;
+        write_setup(dir, &script)?;
         // Only the script: what the checks wrote is never committed.
         git(dir, &["add", "--", crate::sandbox::SETUP_FILE])?;
         toolchain.setup = Some(script);
@@ -74,4 +73,31 @@ fn repaired_setup(
     );
     let answer = crate::mestari::scratch_agent(home, &prompt, &super::toolchain::repair_schema())?;
     Ok(super::toolchain::fixed(&answer, toolchain.setup.as_deref()))
+}
+
+/// Write `script` as `dir`'s `.paja/setup`, replacing what is there. The checks ran with `dir`
+/// mounted in the sandbox, so `.paja` must still be a real folder, and the file is made anew,
+/// never written through a link left in its place.
+fn write_setup(dir: &Path, script: &str) -> Result<()> {
+    let path = dir.join(crate::sandbox::SETUP_FILE);
+    let folder = path.parent().context("`.paja/setup` has a folder")?;
+    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        bail!(
+            "{} is no longer a folder after the skeleton's checks; nothing was committed",
+            folder.display()
+        );
+    }
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("removing {}", path.display()));
+        }
+        _ => {}
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| format!("writing {}", path.display()))?;
+    std::io::Write::write_all(&mut file, script.as_bytes())
+        .with_context(|| format!("writing {}", path.display()))
 }

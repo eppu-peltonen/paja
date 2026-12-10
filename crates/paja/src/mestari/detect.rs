@@ -200,8 +200,8 @@ pub struct SkeletonFailure {
 }
 
 /// Run `checks` in `dir` the way Vasara runs them, in a sandbox set up by `setup` as the skeleton's
-/// agent was, and return the first failure, or None when they all pass. A sandbox that won't
-/// start with `setup` (a changed script that fails) is a failure too, with its error as output.
+/// agent was, and return the first failure, or None when they all pass. A `setup` that fails in
+/// the sandbox ([`crate::sandbox::SetupFailed`]) is a failure too, with its error as output.
 pub fn skeleton_checks(
     home: &Home,
     dir: &Path,
@@ -210,15 +210,18 @@ pub fn skeleton_checks(
 ) -> Result<Option<SkeletonFailure>> {
     let guard = GitGuard::new(dir)?;
     let choice = choose_backend()?;
-    // Only the sandbox runs a setup script; the host and `bwrap` use the computer's programs.
-    let set_up = choice.host().is_none() && choice.why != crate::sandbox::Why::Bwrap;
+    let set_up = choice.runs_setup();
     let started = match start_clone(home, dir, setup, &choice) {
         Ok(started) => started,
-        Err(err) if set_up && setup.is_some() => {
+        Err(err) => {
+            // The script ran with the folder mounted, so its git data is checked either way.
+            guard.check("the init agent's setup script")?;
+            if err.downcast_ref::<crate::sandbox::SetupFailed>().is_none() {
+                return Err(err);
+            }
             let output = format!("the setup script failed: {err:#}");
             return Ok(Some(SkeletonFailure { output, set_up }));
         }
-        Err(err) => return Err(err),
     };
     let sandbox = crate::sandbox::enter(started);
     let result = run_checks(dir, checks);

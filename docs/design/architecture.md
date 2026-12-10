@@ -378,7 +378,8 @@ log, pure, and the rules the compare's answer is held to; `huolto/problems.rs`, 
 close`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
 which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
-generated skeleton's agent may run), `init/toolchain.rs` (the script that installs them in the sandbox), `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
+generated skeleton's agent may run), `init/toolchain.rs` (the script that installs them in the sandbox), `init/repair.rs` (the init agent's fixes of
+that script after a failed check), `init/start.rs` (a run's setup, which merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
 follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
 (`pool.rs`), a new project's planning interview (`interview.rs`, with `interview/`; see below `paja init`) and the
 rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of

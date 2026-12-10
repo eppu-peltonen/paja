@@ -44,6 +44,7 @@ crates/paja/src/mestari/world.rs
 crates/paja/src/mestari/round_tests.rs
 crates/paja/src/init/generate.rs
 crates/paja/src/init/toolchain.rs
+crates/paja/src/init/repair.rs
 crates/paja/src/init/start.rs
 crates/paja/src/hook.rs
 crates/paja/src/structure.rs

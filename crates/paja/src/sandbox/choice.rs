@@ -117,6 +117,19 @@ impl Why {
 /// Where agents and checks run: with the program `program` names (`sbx`, or `bwrap` for the
 /// checks), or on the host (`None`). `cause` is what the probe said when it put the run on the
 /// host.
+/// A `.paja/setup` that ran in the sandbox and exited non-zero: the error's text holds the end of
+/// its output. Other errors starting a sandbox (it won't create, a mount is missing) are not this.
+#[derive(Debug)]
+pub struct SetupFailed(pub String);
+
+impl std::fmt::Display for SetupFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SetupFailed {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub program: Option<String>,
@@ -125,6 +138,12 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// Whether the place this choice starts runs a project's `.paja/setup`: only the sandbox
+    /// does; the host and `bwrap` use the computer's programs.
+    pub fn runs_setup(&self) -> bool {
+        self.program.is_some() && self.why != Why::Bwrap
+    }
+
     /// What the run's progress line and `paja run --check` say about it.
     pub fn describe(&self) -> String {
         let var = PROGRAM_VAR;
@@ -376,6 +395,19 @@ pub fn probe_fix(program: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_sandbox_runs_a_setup_script() {
+        let choice = |program: Option<&str>, why| super::Choice {
+            program: program.map(str::to_string),
+            why,
+            cause: None,
+        };
+        assert!(choice(Some("sbx"), super::Why::Detected).runs_setup());
+        assert!(choice(Some("sbx"), super::Why::Set).runs_setup());
+        assert!(!choice(Some("bwrap"), super::Why::Bwrap).runs_setup());
+        assert!(!choice(None, super::Why::Off).runs_setup());
+    }
+
     use super::*;
 
     #[test]

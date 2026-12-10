@@ -292,12 +292,10 @@ impl Sbx {
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             let lines: Vec<&str> = text.lines().collect();
             let tail = lines[lines.len().saturating_sub(SETUP_TAIL_LINES)..].join("\n");
-            bail!(
+            return Err(anyhow::Error::new(super::choice::SetupFailed(format!(
                 "`.paja/setup` failed in the sandbox `{}` ({}); its last output:\n{}\n{fix}",
-                self.name,
-                out.status,
-                tail
-            );
+                self.name, out.status, tail
+            ))));
         }
         self.exec_ok(&format!("printf '%s\\n' \"{hash}\" > \"{SETUP_MARKER}\""))
             .with_context(|| {
