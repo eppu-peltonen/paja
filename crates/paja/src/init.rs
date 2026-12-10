@@ -30,6 +30,7 @@ mod generate;
 mod make;
 mod project;
 mod pull_request;
+mod repair;
 mod report;
 mod scaffold;
 mod shape;

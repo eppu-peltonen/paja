@@ -125,6 +125,12 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// Whether the place this choice starts runs a project's `.paja/setup`: only the sandbox
+    /// does; the host and `bwrap` use the computer's programs.
+    pub fn runs_setup(&self) -> bool {
+        self.program.is_some() && self.why != Why::Bwrap
+    }
+
     /// What the run's progress line and `paja run --check` say about it.
     pub fn describe(&self) -> String {
         let var = PROGRAM_VAR;
@@ -377,6 +383,19 @@ pub fn probe_fix(program: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_sandbox_runs_a_setup_script() {
+        let choice = |program: Option<&str>, why| Choice {
+            program: program.map(str::to_string),
+            why,
+            cause: None,
+        };
+        assert!(choice(Some("sbx"), Why::Detected).runs_setup());
+        assert!(choice(Some("sbx"), Why::Set).runs_setup());
+        assert!(!choice(Some("bwrap"), Why::Bwrap).runs_setup());
+        assert!(!choice(None, Why::Off).runs_setup());
+    }
 
     #[test]
     fn a_run_nobody_confirms_starts_on_the_host_only_when_the_person_allowed_it() {

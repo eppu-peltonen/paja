@@ -87,7 +87,16 @@ fn answer_of(home: &Home, agent: &dyn Agent, request: &Request) -> Result<Value>
 /// A sandbox, when one is available or `PAJA_SBX` names one, that can reach the fresh repository
 /// `dir`, which is not under the home's `envs` folder; else the host.
 fn clone_sandbox(home: &Home, dir: &Path, setup: Option<&str>) -> Result<Arc<dyn Sandbox>> {
-    let choice = choose_backend()?;
+    start_clone(home, dir, setup, &choose_backend()?)
+}
+
+/// [`clone_sandbox`] where `choice` was already made.
+fn start_clone(
+    home: &Home,
+    dir: &Path,
+    setup: Option<&str>,
+    choice: &crate::sandbox::Choice,
+) -> Result<Arc<dyn Sandbox>> {
     // The host has nothing to mount.
     if let Some(host) = choice.host() {
         return Ok(host);
@@ -100,15 +109,15 @@ fn clone_sandbox(home: &Home, dir: &Path, setup: Option<&str>) -> Result<Arc<dyn
         .map(|c| c.builder)
         .unwrap_or_else(|_| vec!["cargo".to_string()]);
     let mounts = [envs, dir.to_path_buf()];
-    crate::sandbox::start(&choice, &mounts, setup, &programs, &dir.join(".git")).with_context(
-        || match setup {
+    crate::sandbox::start(choice, &mounts, setup, &programs, &dir.join(".git")).with_context(|| {
+        match setup {
             Some(_) => {
                 "setting up the sandbox with the init agent's script that installs the \
                         stack's programs (the new project's `.paja/setup`, not yet committed)"
             }
             None => "setting up the sandbox for the new project",
-        },
-    )
+        }
+    })
 }
 
 /// Run the skeleton agent in `dir`, a fresh repository with no commit, and wait for it to finish: it
@@ -182,20 +191,45 @@ pub fn skeleton_agent(
     Ok(())
 }
 
+/// A skeleton check that failed, or the setup script before it: its command and output, and
+/// whether a sandbox ran the setup script, so a fixed script could change the result.
+#[derive(Debug)]
+pub struct SkeletonFailure {
+    pub output: String,
+    pub set_up: bool,
+}
+
 /// Run `checks` in `dir` the way Vasara runs them, in a sandbox set up by `setup` as the skeleton's
-/// agent was, and return the first failure's command and output, or None when they all pass.
+/// agent was, and return the first failure, or None when they all pass. A `setup` that fails in
+/// the sandbox ([`crate::sandbox::SetupFailed`]) is a failure too, with what the script printed
+/// (its `output`, without the default-branch fix) as output.
 pub fn skeleton_checks(
     home: &Home,
     dir: &Path,
     checks: &[String],
     setup: Option<&str>,
-) -> Result<Option<String>> {
+) -> Result<Option<SkeletonFailure>> {
     let guard = GitGuard::new(dir)?;
-    let sandbox = crate::sandbox::enter(clone_sandbox(home, dir, setup)?);
+    let choice = choose_backend()?;
+    let set_up = choice.runs_setup();
+    let started = match start_clone(home, dir, setup, &choice) {
+        Ok(started) => started,
+        Err(err) => {
+            // The script ran with the folder mounted, so its git data is checked either way.
+            guard.check("the init agent's setup script")?;
+            // A new project has no default branch to fix it on: only what the script printed.
+            let Some(failed) = err.downcast_ref::<crate::sandbox::SetupFailed>() else {
+                return Err(err);
+            };
+            let output = format!("the setup script failed: {}", failed.output);
+            return Ok(Some(SkeletonFailure { output, set_up }));
+        }
+    };
+    let sandbox = crate::sandbox::enter(started);
     let result = run_checks(dir, checks);
     drop(sandbox);
     guard.check("Vasara's checks")?;
-    result
+    Ok(result?.map(|output| SkeletonFailure { output, set_up }))
 }
 
 /// The scratch repository's folder name for one `scratch_agent` call: the process id and a

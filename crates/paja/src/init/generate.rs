@@ -198,7 +198,7 @@ pub fn check_stacks(list: &str) -> Result<Vec<String>> {
 }
 
 /// The words prompts name `stacks` with: `the stack "go"` or `the stacks "go" and "typescript"`.
-fn named(stacks: &[String]) -> String {
+pub(super) fn named(stacks: &[String]) -> String {
     let quoted: Vec<String> = stacks.iter().map(|s| format!("{s:?}")).collect();
     match quoted.split_last() {
         Some((last, rest)) if !rest.is_empty() => {
@@ -395,6 +395,7 @@ pub fn skeleton_prompt(
          configuration (a formatter's check mode and the linter must fail on problems), and a \
          `.gitignore` that covers build output and dependencies. Write the `.gitignore` first. \
          Keep it as small as it can be and use the stack's usual layout and tools.{all}{planned}\n\n\
+         {}\n\n\
          Run the formatter in check mode, the linter and the test with the programs you may run \
          ({programs}, and local git for reading) and fix what they report, until all three \
          pass. Bash is only for those programs, and Paja's deny-list hook blocks anything else \
@@ -403,6 +404,7 @@ pub fn skeleton_prompt(
          Do not write `.github/`, `.paja/` or `CLAUDE.md`: the hook refuses CI configuration, and \
          Paja writes those from what it finds here. Do not commit, push or switch branches; leave \
          the files uncommitted. {}\n",
+        super::toolchain::EDITOR_BOUND,
         report_problems(Reports::Line)
     )
 }

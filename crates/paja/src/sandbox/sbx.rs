@@ -83,6 +83,24 @@ impl Sandbox for Sbx {
 
 mod name;
 
+/// A `.paja/setup` that ran in the sandbox and exited non-zero. Other errors starting a sandbox
+/// (it won't create, a mount is missing) are not this.
+#[derive(Debug)]
+pub struct SetupFailed {
+    /// The exit status and the end of the script's output.
+    pub output: String,
+    /// What to do about it on a project's default branch.
+    fix: String,
+}
+
+impl std::fmt::Display for SetupFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}\n{}", self.output, self.fix)
+    }
+}
+
+impl std::error::Error for SetupFailed {}
+
 /// Start (or reuse) the sandbox of `program` for the repository whose git data is `git_dir`
 /// ([`name::choose`]), with `mounts` reachable inside it: an error, never a silent fallback,
 /// when it can't start. `setup` is the project's `.paja/setup` from the default branch; without
@@ -292,12 +310,13 @@ impl Sbx {
             let text = String::from_utf8_lossy(&out.stdout).into_owned();
             let lines: Vec<&str> = text.lines().collect();
             let tail = lines[lines.len().saturating_sub(SETUP_TAIL_LINES)..].join("\n");
-            bail!(
-                "`.paja/setup` failed in the sandbox `{}` ({}); its last output:\n{}\n{fix}",
-                self.name,
-                out.status,
-                tail
-            );
+            return Err(anyhow::Error::new(SetupFailed {
+                output: format!(
+                    "`.paja/setup` failed in the sandbox `{}` ({}); its last output:\n{}",
+                    self.name, out.status, tail
+                ),
+                fix,
+            }));
         }
         self.exec_ok(&format!("printf '%s\\n' \"{hash}\" > \"{SETUP_MARKER}\""))
             .with_context(|| {

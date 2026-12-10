@@ -26,9 +26,9 @@ pub use choice::{
     pass_to, pin, probe, probe_fix, take_passed, unattended_host_fix, Choice, UnattendedHost, Why,
     PASSED_VAR, PROBE_LIMIT, PROGRAM_VAR,
 };
-pub use host::without_credentials;
 pub use native::{bwrap_hint, probe as probe_bwrap, unreadable_checks, PROGRAM_VAR as BWRAP_VAR};
 pub use probe::probe_within;
+pub use {host::without_credentials, sbx::SetupFailed};
 
 use anyhow::{bail, Result};
 use host::Host;
@@ -587,7 +587,7 @@ pub fn start(
     if let Some(host) = choice.host() {
         return Ok(host);
     }
-    if choice.why == Why::Bwrap {
+    if !choice.runs_setup() {
         return Ok(Arc::new(native::start(choice, git_dir, programs)?));
     }
     Ok(Arc::new(sbx::start(choice, mounts, setup, git_dir)?))
