@@ -90,7 +90,7 @@ pub struct SetupFailed {
     /// The exit status and the end of the script's output.
     pub output: String,
     /// What to do about it on a project's default branch.
-    pub fix: String,
+    fix: String,
 }
 
 impl std::fmt::Display for SetupFailed {

@@ -382,7 +382,6 @@ pub fn probe_fix(program: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
 
     #[test]

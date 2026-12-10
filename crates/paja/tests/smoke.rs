@@ -18482,7 +18482,39 @@ fn init_new_has_the_init_agent_fix_its_setup_script_when_a_check_fails_in_the_sa
         fixed.starts_with(SKELETON_SETUP) && fixed.contains("/fixed\n"),
         "{fixed}"
     );
+    let copy = std::fs::read_to_string(dir.join(".paja/setup")).unwrap();
+    assert_eq!(copy.replace("\r\n", "\n"), fixed);
     assert!(!show(&dir, "main", ".paja/checks").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn init_new_stages_a_fixed_setup_script_without_writing_through_a_link_the_checks_left() {
+    // The fixed script, run in the sandbox with the project mounted, puts a link to a file
+    // outside the project where `.paja/setup` is.
+    let (tmp, dir, ok, out) = init_new_generated_fixing(
+        "zig",
+        "test -f ../../fixed",
+        "echo 'const std = @import(\"std\");' > build.zig",
+        true,
+        |d| {
+            format!(
+                "{SKELETON_SETUP}: > {d}/fixed\nprintf outside > {d}/outside\n\
+                 ln -sf {d}/outside {d}/work/zippy/.paja/setup\n"
+            )
+        },
+    );
+    assert!(ok, "{out}");
+    assert_eq!(
+        std::fs::read_to_string(tmp.path().join("outside")).unwrap(),
+        "outside"
+    );
+    // The fixed script is committed, and the folder's copy is a file again, the same.
+    let committed = show(&dir, "main", ".paja/setup");
+    assert!(committed.contains("ln -sf"), "{committed}");
+    let setup = dir.join(".paja/setup");
+    assert!(!std::fs::symlink_metadata(&setup).unwrap().is_symlink());
+    assert_eq!(std::fs::read_to_string(&setup).unwrap(), committed);
 }
 
 #[test]

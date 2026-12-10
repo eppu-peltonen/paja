@@ -522,9 +522,9 @@ pub(super) fn make(
     git(dir, &["add", "-A"]).map_err(&after)?;
 
     // The commit takes what is staged now, so what the checks write is never committed.
-    if !builtin {
-        super::repair::check_generated(home, dir, &chosen, &d, &mut toolchain).map_err(&after)?;
-    }
+    let repaired = !builtin
+        && super::repair::check_generated(home, dir, &chosen, &d, &mut toolchain)
+            .map_err(&after)?;
     let mut names: Vec<String> = if builtin {
         let templates = templates.iter().map(|(p, _)| p.to_string());
         templates.chain(written).collect()
@@ -538,6 +538,14 @@ pub(super) fn make(
         "init: committing the skeleton on {DEFAULT_BRANCH}"
     ));
     commit(dir).map_err(&after)?;
+    if repaired {
+        if let Err(err) = super::repair::sync_setup(dir) {
+            crate::mestari::progress(&format!(
+                "init: the commit holds the fixed `.paja/setup`, but the folder's copy is the old \
+                 one ({err:#}); run `git checkout -- .paja/setup` there"
+            ));
+        }
+    }
 
     Ok(NewReport {
         directory: dir.display().to_string(),

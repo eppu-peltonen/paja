@@ -141,7 +141,9 @@ pub fn repair_prompt(
          work there on its own too. When the failure is not the toolchain's (the skeleton's own \
          code or configuration is wrong), give the same script unchanged: an unchanged or empty \
          `setup` ends the attempt with the failure.\n\n\
-         What follows is what the script was first asked for.\n\n{}",
+         What follows is what the script was first asked for. The programs are already chosen, \
+         so give only `setup`, and never an empty one unless the failure is not the toolchain's, \
+         even where Rust alone is needed.\n\n{}",
         programs
             .iter()
             .map(|p| format!("`{p}`"))

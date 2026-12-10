@@ -12,14 +12,15 @@ use crate::home::Home;
 /// Run a generated skeleton's checks in `dir`, set up by `toolchain`'s script. When one fails,
 /// the init agent may fix the script, at most [`super::toolchain::MAX_REPAIRS`] times
 /// ([`super::toolchain::after_failure`]); a fixed script replaces the staged `.paja/setup` and the
-/// checks run again. An error names the check that still failed.
+/// checks run again. Whether a fixed script was staged, or an error naming the check that still
+/// failed.
 pub(super) fn check_generated(
     home: &Home,
     dir: &Path,
     chosen: &[String],
     d: &Detected,
     toolchain: &mut SkeletonTools,
-) -> Result<()> {
+) -> Result<bool> {
     use super::toolchain::{after_failure, AfterFailure};
     let commands: Vec<String> = d.checks.iter().map(|c| c.command.clone()).collect();
     let mut repairs = 0;
@@ -27,7 +28,7 @@ pub(super) fn check_generated(
         crate::mestari::progress("init: running the checks on the generated skeleton");
         let setup = toolchain.setup.as_deref();
         let Some(failed) = crate::mestari::skeleton_checks(home, dir, &commands, setup)? else {
-            return Ok(());
+            return Ok(repairs > 0);
         };
         let failure = failed.output;
         let fixed = match after_failure(failed.set_up, repairs) {
@@ -49,9 +50,7 @@ pub(super) fn check_generated(
             );
         };
         repairs += 1;
-        write_setup(dir, &script)?;
-        // Only the script: what the checks wrote is never committed.
-        git(dir, &["add", "--", crate::sandbox::SETUP_FILE])?;
+        stage_setup(dir, &script)?;
         toolchain.setup = Some(script);
     }
 }
@@ -75,29 +74,33 @@ fn repaired_setup(
     Ok(super::toolchain::fixed(&answer, toolchain.setup.as_deref()))
 }
 
-/// Write `script` as `dir`'s `.paja/setup`, replacing what is there. The checks ran with `dir`
-/// mounted in the sandbox, so `.paja` must still be a real folder, and the file is made anew,
-/// never written through a link left in its place.
-fn write_setup(dir: &Path, script: &str) -> Result<()> {
-    let path = dir.join(crate::sandbox::SETUP_FILE);
-    let folder = path.parent().context("`.paja/setup` has a folder")?;
-    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
-        bail!(
-            "{} is no longer a folder after the skeleton's checks; nothing was committed",
-            folder.display()
-        );
-    }
-    match std::fs::remove_file(&path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-            return Err(e).with_context(|| format!("removing {}", path.display()));
-        }
-        _ => {}
-    }
-    let mut file = std::fs::OpenOptions::new()
+/// Stage `script` as `dir`'s `.paja/setup` in the index only, never through the working tree,
+/// which the checks could change while they ran with `dir` mounted (a link at `.paja` or
+/// `.paja/setup` would carry a write out of the project). Only the script is staged: what the
+/// checks wrote is never committed. [`sync_setup`] brings the working tree in line after the
+/// commit.
+fn stage_setup(dir: &Path, script: &str) -> Result<()> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let file = std::env::temp_dir().join(format!("paja-setup-{}-{stamp}", std::process::id()));
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    std::io::Write::write_all(&mut file, script.as_bytes())
-        .with_context(|| format!("writing {}", path.display()))
+        .open(&file)
+        .and_then(|mut out| std::io::Write::write_all(&mut out, script.as_bytes()))
+        .with_context(|| format!("writing {}", file.display()))?;
+    let path = file.to_string_lossy().into_owned();
+    let blob = git(dir, &["hash-object", "-w", "--no-filters", "--", &path]);
+    let _ = std::fs::remove_file(&file);
+    let entry = format!("100644,{},{}", blob?, crate::sandbox::SETUP_FILE);
+    git(dir, &["update-index", "--add", "--cacheinfo", &entry])?;
+    Ok(())
+}
+
+/// Bring `dir`'s `.paja/setup` in line with the commit, after a fixed script was staged by
+/// [`stage_setup`]: git replaces a link at its path and won't write past a linked folder.
+pub(super) fn sync_setup(dir: &Path) -> Result<()> {
+    git(dir, &["checkout", "--", crate::sandbox::SETUP_FILE])?;
+    Ok(())
 }

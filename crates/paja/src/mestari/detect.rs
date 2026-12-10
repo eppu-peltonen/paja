@@ -201,7 +201,8 @@ pub struct SkeletonFailure {
 
 /// Run `checks` in `dir` the way Vasara runs them, in a sandbox set up by `setup` as the skeleton's
 /// agent was, and return the first failure, or None when they all pass. A `setup` that fails in
-/// the sandbox ([`crate::sandbox::SetupFailed`]) is a failure too, with its error as output.
+/// the sandbox ([`crate::sandbox::SetupFailed`]) is a failure too, with what the script printed
+/// (its `output`, without the default-branch fix) as output.
 pub fn skeleton_checks(
     home: &Home,
     dir: &Path,
