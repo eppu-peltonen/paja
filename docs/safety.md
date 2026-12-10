@@ -76,12 +76,13 @@ checks run on your machine as described above, and a run nobody confirms starts 
 
 The sandbox's network follows `sbx`'s own policy (`sbx policy ls`), which lets through package registries, code hosts
 and official download hosts but names some registries without their subdomains. So that .NET, Java, Ruby and Elixir
-projects can restore and install there, Paja allows, for each of its sandboxes only and once per sandbox, the hosts
-that list leaves out: NuGet's (`api.nuget.org`, `globalcdn.nuget.org`, `www.nuget.org`), .NET's downloads
-(`builds.dotnet.microsoft.com`, `ci.dot.net`, `dotnetcli.azureedge.net`, `download.visualstudio.microsoft.com`), Maven
-Central's `repo1.maven.org`, `api.adoptium.net`, `index.rubygems.org`, `repo.hex.pm` and `builds.hex.pm` (`sbx
-policy allow network --sandbox <name> ...`; `sbx policy ls <name>` shows them). Other sandboxes on the machine are not
-changed. If adding the rule fails, Paja says so and goes on; the next start tries again.
+projects can restore and install there, every start of one of Paja's sandboxes allows, for that sandbox only, the hosts
+that list leaves out: `api.nuget.org` and `globalcdn.nuget.org` (NuGet), `builds.dotnet.microsoft.com` and `ci.dot.net`
+(the .NET SDK), `repo1.maven.org` (Maven Central), `api.adoptium.net` (Java), `index.rubygems.org` (RubyGems), and
+`repo.hex.pm` and `builds.hex.pm` (Hex), with `sbx policy allow network --sandbox <name> ...`. `sbx` adds nothing for a
+host already allowed, applies the rule to a running sandbox at once and removes it with the sandbox; `sbx policy ls
+<name>` shows it. Other sandboxes on the machine are not changed. If adding the rule fails, Paja says so and goes on;
+the next start tries again.
 
 `PAJA_SBX` overrides the choice. `PAJA_SBX=off` (or an empty value) always runs on your machine, without asking `sbx`
 anything. `PAJA_SBX=<program>` names the `sbx` program to use, as a path or a name on `PATH`; then a sandbox that can't

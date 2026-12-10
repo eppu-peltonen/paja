@@ -69,8 +69,8 @@ pub fn prompt() -> String {
          `rm -f` of what is at its path, so a link left there is replaced and not written \
          through. A program whose build needs a desktop editor or a licence (a game engine's \
          editor, such as Unity's, or Xcode) can't run in the sandbox: install the language's \
-         own toolchain instead (for C#, the .NET SDK, through `dot.net/v1/dotnet-install.sh`, which \
-         needs `bash`, not `sh`), which the skeleton's checks run.\n\n{}\n",
+         own toolchain instead (for C#, the .NET SDK, through `dot.net/v1/dotnet-install.sh`, run \
+         with bash, not sh), which the skeleton's checks run.\n\n{}\n",
         report_problems(Reports::Schema("problems"))
     )
 }
@@ -235,7 +235,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("`api.nuget.org`") && text.contains("needs `bash`"),
+            text.contains("`api.nuget.org`") && text.contains("run with bash, not sh"),
             "{text}"
         );
     }

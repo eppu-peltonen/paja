@@ -16772,7 +16772,9 @@ fn paja_sbx_naming_a_program_uses_it_and_records_why() {
 /// needs), and keeps the sandbox's home, where Paja records the setup hash, in `home/`.
 fn fake_sbx_for_setup(dir: &Path) -> std::path::PathBuf {
     let body = "#!/bin/sh\necho \"$*\" >> D/sbx.log\n\
-         case \"$1\" in\ncreate) : > D/created; exit 0 ;;\nexec) shift\n\
+         case \"$1\" in\ncreate) : > D/created; exit 0 ;;\n\
+         policy) [ -f D/policy-fails ] && { echo 'policy refused' >&2; exit 1; }; exit 0 ;;\n\
+         exec) shift\n\
          [ -f D/created ] || { echo 'no such sandbox' >&2; exit 1; }\n\
          mkdir -p D/sandbox-home; HOME=D/sandbox-home; export HOME\n\
          while [ \"$1\" != \"--\" ]; do case \"$1\" in -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
@@ -16836,6 +16838,27 @@ fn the_projects_setup_script_runs_once_and_again_when_it_changes() {
     // The project's script replaced the Rust default.
     let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
     assert!(!log.contains("sh.rustup.rs"), "{log}");
+}
+
+#[test]
+fn a_sandbox_whose_registries_cant_be_allowed_still_runs_and_tries_again() {
+    let f = Factory::new("true\n", "land");
+    let sbx = fake_sbx_for_setup(f.tmp.path());
+    let runs = f.tmp.path().join("setup-runs");
+    push_setup(&f, &format!("echo ran >> {}\n", slash(&runs)));
+    std::fs::write(f.tmp.path().join("policy-fails"), "").unwrap();
+    let (ok, report) = run_with_setup_sbx(&f, &sbx);
+    assert!(ok, "{report}");
+    let (ok, report) = run_with_setup_sbx(&f, &sbx);
+    assert!(ok, "{report}");
+    // The setup still ran, and each start asked for the rule again.
+    assert!(std::fs::read_to_string(&runs).unwrap().contains("ran"));
+    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
+    let asked = log
+        .lines()
+        .filter(|l| l.starts_with("policy allow network --sandbox "))
+        .count();
+    assert_eq!(asked, 2, "{log}");
 }
 
 #[test]
@@ -18443,21 +18466,18 @@ fn init_new_sets_the_sandbox_up_with_the_init_agents_script_before_the_skeleton_
     // The programs session comes first, in a scratch sandbox; then the project's own sandbox is
     // set up, and only then do the skeleton's agent and its checks run in it.
     // The package registries `sbx`'s own list leaves out are allowed for each sandbox alone,
-    // the project's among them, and once each: its home records it.
-    let allowed: Vec<&str> = log
-        .lines()
-        .filter_map(|l| l.strip_prefix("policy allow network --sandbox "))
-        .collect();
-    let project = allowed
-        .iter()
-        .filter(|l| l.starts_with("paja-zippy-"))
-        .count();
-    assert_eq!(project, 1, "{log}");
+    // the project's among them, before its setup script, which downloads from them, runs.
+    let setup = log.find("setup-ran").unwrap_or_else(|| panic!("{log}"));
+    let project = log
+        .find("policy allow network --sandbox paja-zippy-")
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(project < setup, "{log}");
     assert!(
-        allowed.iter().all(|l| l.contains(" api.nuget.org,")),
+        log.lines()
+            .filter_map(|l| l.strip_prefix("policy allow network --sandbox "))
+            .all(|l| l.contains(" api.nuget.org,")),
         "{log}"
     );
-    let setup = log.find("setup-ran").unwrap_or_else(|| panic!("{log}"));
     let after = &log[setup..];
     let agent = after.find("--output-format stream-json");
     let check = after.rfind("test -f build.zig");

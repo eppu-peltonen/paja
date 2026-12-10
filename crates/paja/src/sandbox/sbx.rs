@@ -90,21 +90,14 @@ mod name;
 const REGISTRIES: &[&str] = &[
     "api.nuget.org",
     "globalcdn.nuget.org",
-    "www.nuget.org",
     "builds.dotnet.microsoft.com",
     "ci.dot.net",
-    "dotnetcli.azureedge.net",
-    "download.visualstudio.microsoft.com",
     "repo1.maven.org",
     "api.adoptium.net",
     "index.rubygems.org",
     "repo.hex.pm",
     "builds.hex.pm",
 ];
-
-/// Where the sandbox keeps the hash of the [`REGISTRIES`] it was last allowed, so the rule is
-/// added once per sandbox and again only when the list changes.
-const REGISTRIES_MARKER: &str = "$HOME/.paja-registries-hash";
 
 /// A `.paja/setup` that ran in the sandbox and exited non-zero. Other errors starting a sandbox
 /// (it won't create, a mount is missing) are not this.
@@ -202,16 +195,13 @@ pub(super) fn start(
 }
 
 impl Sbx {
-    /// Allow [`REGISTRIES`] for this sandbox alone (`sbx policy allow network --sandbox`), once.
-    /// A failure is only said: the projects that need none of them still run, and the next
-    /// start tries again.
+    /// Allow [`REGISTRIES`] for this sandbox alone (`sbx policy allow network --sandbox`), on
+    /// every start: `sbx` says a host already allowed is covered and adds nothing, applies a new
+    /// rule to a running sandbox at once, and removes the rules with the sandbox, so its policy
+    /// is the only record. A failure is only said: the projects that need none of them still
+    /// run, and the next start tries again.
     fn allow_registries(&self) {
         let hosts = REGISTRIES.join(",");
-        let hash = script_hash(&hosts);
-        let marker = format!("[ \"$(cat \"{REGISTRIES_MARKER}\" 2>/dev/null)\" = \"{hash}\" ]");
-        if self.exec_ok(&marker).is_ok() {
-            return;
-        }
         let allowed = crate::platform::command(&self.program)
             .args([
                 "policy",
@@ -224,13 +214,22 @@ impl Sbx {
             .stdin(Stdio::null())
             .output();
         match allowed {
-            Ok(out) if out.status.success() => {
-                let record = format!("printf '%s\\n' \"{hash}\" > \"{REGISTRIES_MARKER}\"");
-                let _ = self.exec_ok(&record);
-            }
+            Ok(out) if out.status.success() => {}
             failed => {
                 let why = match failed {
-                    Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                    Ok(out) => {
+                        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        let said = if said.is_empty() {
+                            String::from_utf8_lossy(&out.stdout).trim().to_string()
+                        } else {
+                            said
+                        };
+                        if said.is_empty() {
+                            out.status.to_string()
+                        } else {
+                            said
+                        }
+                    }
                     Err(err) => err.to_string(),
                 };
                 eprintln!(
@@ -428,5 +427,16 @@ impl Sbx {
             .output()
             .with_context(|| self.unavailable())?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_allowed_registry_is_named_where_the_person_reads_about_it() {
+        let safety = include_str!("../../../../docs/safety.md");
+        for host in super::REGISTRIES {
+            assert!(safety.contains(&format!("`{host}`")), "{host}");
+        }
     }
 }
