@@ -653,7 +653,8 @@ three more):
    making room is bigger than the change, the builder asks with `PAJA-QUESTION:` (below), recommending a preparatory
    issue this one should depend on, since that is a question of scope. The prompt also carries Paja's ten design rules
    (`design.rs`) and its rules for agents (no edit to a failing test it fixes, no secrets, errors that say what to
-   do), so a project's `CLAUDE.md` needn't.
+   do, slow tests kept out of the everyday checks, no hours of machine time on one change), so a project's `CLAUDE.md`
+   needn't. The arbiter's prompt carries the rules for agents too, so an answer it gives the builder keeps them.
    A fix round (after failed checks, a `changes` verdict or a round with no commits) resumes the builder's own
    session from earlier in the same run with `--resume <session_id>` and sends only the feedback, so it keeps what it
    learned and its earlier turns come from the prompt cache. It runs with the same flags and hook as any session.
