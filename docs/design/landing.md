@@ -95,9 +95,9 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   [`canon.md`](./canon.md) in words that fit any project), which the review prompt carries, and any design rules the
   project's `CLAUDE.md` adds. Paja's rules for agents (one concern per change, no edit to the failing test it fixes, no
   change to `.paja/` or `.github/` to pass, no secrets, errors that say what to do, a slow test the change adds kept out
-  of the everyday checks with a quicker one in its place, no hours of machine time on one change) are blockers the same
-  way. Paja never writes its rules into a project: the builder, the reviewers, the arbiter, the spec writer and the
-  surveyor are each given them in their prompts (the arbiter the rules for agents only, the last two the design rules
+  of the everyday checks with a quicker one in its place, no hours of machine time on one change, which a reviewer
+  judges from what the change and the builder report) are blockers the same way. Paja never writes its rules into a project: the builder, the reviewers, both arbiters, the spec writer and the
+  surveyor are each given them in their prompts (the arbiters the rules for agents only, the last two the design rules
   only). Too much structure breaks them as surely as too little (an
   interface nothing else implements, a layer that only passes calls on, an option nobody asked for). A design blocker
   names the rule in its `finding`, the place in the code in `where` and the change that settles it in `fix`, so the next
@@ -191,7 +191,8 @@ When Mestari would escalate an item (a builder's question, a reviewer's `ReviewV
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
 answers), it first starts one fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
 changes no file and writes nothing to GitHub. Its prompt holds the issue, the escalation, what led to it (the reviewers'
-verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns a `RulingVerdict`.
+verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules for agents, which every answer keeps
+(the second arbiter's too), and it returns a `RulingVerdict`.
 
 - **`RulingVerdict::Answer`** is for every technical question an agent can settle from the issue, the diff, the code
   and the repository's rules: a reviewer split, a scope or wording call the rules decide (`Part of` versus `Closes` for
