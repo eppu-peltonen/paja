@@ -5958,6 +5958,64 @@ fn an_answered_item_resumes_the_builders_session_with_the_answer() {
 }
 
 #[test]
+fn a_stopped_item_answered_by_hand_resumes_the_builders_session_with_the_answer() {
+    let f = Factory::new("true\n", "land");
+    let dir = f.tmp.path();
+    std::fs::write(dir.join("hang"), "").unwrap();
+    interrupt_run(&f, "hanging");
+    std::fs::remove_file(dir.join("hang")).unwrap();
+    let ids = recorded_sessions(&f);
+    assert_eq!(ids.len(), 1, "{ids:?}");
+
+    // The person redirects the stopped item: no escalation came before this answer.
+    let (ok, item) = paja(
+        &f.home,
+        &f.repo,
+        &[
+            "work",
+            "set",
+            "5",
+            "escalated",
+            "--note",
+            "The benchmark runs too long",
+        ],
+    );
+    assert!(ok, "{item}");
+    let (ok, item) = paja_with(
+        &f.home,
+        &f.repo,
+        &["work", "answer", "5", "Time it once, not ten times"],
+        &[("PAJA_GH", f.gh.as_path())],
+    );
+    assert!(ok, "{item}");
+
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let builds: Vec<String> = f
+        .claude_calls()
+        .into_iter()
+        .filter(|c| !c.contains("--json-schema"))
+        .collect();
+    assert_eq!(builds.len(), 2, "{builds:?}");
+    assert!(
+        builds[1].contains(&format!("--resume {}", ids[0])),
+        "{}",
+        builds[1]
+    );
+    assert!(
+        builds[1].contains("Answer: Time it once, not ten times"),
+        "{}",
+        builds[1]
+    );
+    assert!(
+        !builds[1].contains("Your earlier session was interrupted"),
+        "{}",
+        builds[1]
+    );
+}
+
+#[test]
 fn a_session_whose_work_was_discarded_is_never_resumed() {
     let f = Factory::new("true\n", "land");
     std::fs::write(f.tmp.path().join("unhooked"), "").unwrap();

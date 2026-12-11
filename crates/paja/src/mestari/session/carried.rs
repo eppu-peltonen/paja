@@ -11,7 +11,7 @@ use crate::jono::{self, WorkItem};
 use crate::mestari::builder::show_answer;
 use crate::mestari::progress::progress;
 use crate::mestari::usage::recorded_totals;
-use crate::run::{StepUsage, EV_ESCALATED, EV_LANDED, EV_STEP_DISCARDED, EV_STEP_STARTED};
+use crate::run::{StepUsage, EV_LANDED, EV_STEP_DISCARDED, EV_STEP_STARTED};
 
 /// A builder session of an earlier run of the item, which the next run may resume.
 pub(in crate::mestari) struct Carried {
@@ -57,8 +57,10 @@ pub(in crate::mestari) fn new_session_id() -> String {
 }
 
 /// The builder session an earlier run left for the item on `branch`, from the event log: the
-/// last one started, unless its work was discarded or the item landed since. `escalated` says
-/// the run after it ended by asking a person.
+/// last one started, unless its work was discarded or the item landed since. `answered` says an
+/// answer (the person's or the arbiter's) was recorded after that session started, which the
+/// session hasn't seen, however the run before ended: by escalating, by the arbiter answering
+/// it, or stopped and answered by hand.
 fn earlier_session(
     events: &[crate::events::Event],
     repo: &str,
@@ -85,9 +87,9 @@ fn earlier_session(
                     last = None;
                 }
             }
-            EV_ESCALATED => {
-                if let Some((_, escalated)) = &mut last {
-                    *escalated = true;
+            jono::EV_ANSWERED => {
+                if let Some((_, answered)) = &mut last {
+                    *answered = true;
                 }
             }
             EV_LANDED => last = None,
@@ -105,7 +107,7 @@ pub(in crate::mestari) fn carried_session(
     branch: &str,
 ) -> Result<Option<Carried>> {
     let events = home.events().read_all()?;
-    let Some((session_id, escalated)) = earlier_session(&events, &item.repo, item.number, branch)
+    let Some((session_id, answered)) = earlier_session(&events, &item.repo, item.number, branch)
     else {
         return Ok(None);
     };
@@ -116,9 +118,11 @@ pub(in crate::mestari) fn carried_session(
         ));
         return Ok(None);
     }
-    let prompt = match (escalated, item.answers.last()) {
+    let prompt = match (answered, item.answers.last()) {
         (true, Some(answer)) => format!(
-            "A person answered Paja's question about this issue.\n{}\nContinue with that.",
+            "This issue was answered after your earlier session stopped. Check `git status` and \
+             `git log` first.\n{}\nWhere this answer differs from what you were doing or planned, \
+             it wins: finish the issue as it says, and commit. Continue with that.",
             show_answer(answer)
         ),
         _ => "Your earlier session was interrupted. Check `git status` and `git log`, finish the \
@@ -131,4 +135,62 @@ pub(in crate::mestari) fn carried_session(
         session_id,
         prompt,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::earlier_session;
+    use crate::events::Event;
+
+    const SESSION: &str = "13cc1ab0-9b88-42dd-969e-e12fcacea65b";
+
+    fn event(seq: u64, kind: &str, mut data: serde_json::Value) -> Event {
+        data["repo"] = json!("acme/app");
+        data["number"] = json!(15);
+        Event {
+            v: 1,
+            seq,
+            ts_ms: seq,
+            kind: kind.into(),
+            data,
+        }
+    }
+
+    fn started(seq: u64) -> Event {
+        event(
+            seq,
+            crate::run::EV_STEP_STARTED,
+            json!({"session_id": SESSION, "branch": "paja/work-15", "role": "build"}),
+        )
+    }
+
+    fn answered(seq: u64) -> Event {
+        event(seq, crate::jono::EV_ANSWERED, json!({"answer": "Do less."}))
+    }
+
+    #[test]
+    fn a_session_stopped_and_then_answered_by_hand_is_resumed_with_the_answer() {
+        // No `run.escalated`: the person stopped the run, set it queued and answered it.
+        let events = [answered(1), started(2), answered(3)];
+        let found = earlier_session(&events, "acme/app", 15, "paja/work-15");
+        assert_eq!(found, Some((SESSION.to_string(), true)));
+    }
+
+    #[test]
+    fn an_answer_from_before_the_session_started_is_not_news_to_it() {
+        let events = [answered(1), started(2)];
+        let found = earlier_session(&events, "acme/app", 15, "paja/work-15");
+        assert_eq!(found, Some((SESSION.to_string(), false)));
+    }
+
+    #[test]
+    fn a_session_on_another_branch_is_not_resumed() {
+        let events = [started(1), answered(2)];
+        assert_eq!(
+            earlier_session(&events, "acme/app", 15, "paja/work-16"),
+            None
+        );
+    }
 }
