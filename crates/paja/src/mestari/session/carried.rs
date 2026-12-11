@@ -120,9 +120,9 @@ pub(in crate::mestari) fn carried_session(
     }
     let prompt = match (answered, item.answers.last()) {
         (true, Some(answer)) => format!(
-            "This issue was answered after your earlier session stopped.\n{}\nFollow this \
-             answer; where it differs from what you were doing or planned, it wins. Check `git \
-             status` and `git log`. Continue with that.",
+            "This issue was answered after your earlier session stopped. Check `git status` and \
+             `git log` first.\n{}\nWhere this answer differs from what you were doing or planned, \
+             it wins: finish the issue as it says, and commit. Continue with that.",
             show_answer(answer)
         ),
         _ => "Your earlier session was interrupted. Check `git status` and `git log`, finish the \

@@ -5962,30 +5962,7 @@ fn a_stopped_item_answered_by_hand_resumes_the_builders_session_with_the_answer(
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     std::fs::write(dir.join("hang"), "").unwrap();
-    let vars = [
-        ("PAJA_GH", f.gh.as_path()),
-        ("PAJA_CLAUDE", f.claude.as_path()),
-    ];
-    let mut run = paja_command()
-        .current_dir(&f.repo)
-        .env("PAJA_HOME", &f.home)
-        .envs(vars.iter().copied())
-        .args(["--json", "run"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let started = std::time::Instant::now();
-    while !dir.join("hanging").exists() {
-        assert!(
-            started.elapsed().as_secs() < 60,
-            "the builder never started"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    run.kill().unwrap();
-    run.wait().unwrap();
+    interrupt_run(&f, "hanging");
     std::fs::remove_file(dir.join("hang")).unwrap();
     let ids = recorded_sessions(&f);
     assert_eq!(ids.len(), 1, "{ids:?}");
