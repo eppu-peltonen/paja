@@ -663,8 +663,9 @@ three more):
    killed before it prints a result (Ctrl-C, the usage window running out) can still be resumed. The first build of a
    later run resumes the item's last recorded builder session the same way, with a short prompt instead of the issue,
    when the run resumes an interrupted item ("Your earlier session was interrupted. Check `git status` and `git log`,
-   finish the issue, and commit.") or runs it again after `paja work answer` (the person's question and answer, and
-   "Continue with that."). That needs the work still on its `paja/<environment>` branch: an environment made again from
+   finish the issue, and commit.") or runs it again after an answer recorded since that session started, the person's
+   (`paja work answer`) or the arbiter's, whether the run before escalated or was stopped and answered by hand (the
+   question and answer, that the answer wins over what the session was doing, and "Continue with that."). That needs the work still on its `paja/<environment>` branch: an environment made again from
    the default branch starts fresh, and so does a session whose work was thrown away because the hook never ran (recorded as
    `run.step_discarded`). In the sandbox the transcript must still be in the sandbox's home; if it isn't, the run says
    so on stderr and starts fresh. A resumed step's spend is only its own share: the recorded steps of that session
