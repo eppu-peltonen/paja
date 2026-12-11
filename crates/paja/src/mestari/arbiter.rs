@@ -151,7 +151,8 @@ const PERSONS_SHARE: &str = "Paja is a software factory: agents decide every tec
      reason to escalate either. Escalate only for: a product or domain choice the issue, the \
      code and the rules leave open; anything that changes the issue's intent or scope beyond \
      what it says; secrets or credentials; actions outside the repository; a question that asks \
-     for the person's preference; a run of hours of machine time that the issue asks for. The repository's own rules on tests and checks in CLAUDE.md \
+     for the person's preference; a run of hours of machine time that the issue asks for. \
+     The repository's own rules on tests and checks in CLAUDE.md \
      hold over anything below: where they keep a failing test out of the change that fixes it, \
      the answer fixes the code, not the test.";
 

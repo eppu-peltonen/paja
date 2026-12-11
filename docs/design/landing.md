@@ -184,9 +184,8 @@ product's intent. A test, a check, CI configuration, a guard file, a merge confl
 own a reason to stop and wait for the person. The person is asked only for a product or domain choice the issue, the
 code and the rules leave open, a change to the issue's intent or scope, secrets or credentials, actions outside the
 repository, a question that asks for the person's preference, a run of hours of machine time that the issue asks
-for, and, at the merge, a change to the safety boundary (an
-agent never widens its own limits). Everything else is settled by the arbiter, with a second arbiter where the answer
-may change a test or a check.
+for, and, at the merge, a change to the safety boundary (an agent never widens its own limits). Everything else is
+settled by the arbiter, with a second arbiter where the answer may change a test or a check.
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
