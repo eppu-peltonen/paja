@@ -101,10 +101,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   prompts (the arbiters the rules for agents only, the last two the design rules only). Too much structure breaks them
   as surely as too little (an interface nothing else implements, a layer that only passes calls on, an option nobody
   asked for). A design blocker names the rule in its `finding`, the place in the code in `where` and the change that
-  settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that names no rule is a `nit` or left out. The
-  reviewer judges only the code the change adds or edits: code already there that breaks a rule is `outside`, unless the
-  change makes it worse. A first, full review reads the public surface of each module the change touches and the callers
-  of anything it makes public; a re-review still reads only the fix.
+  settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that names no rule
+  is a `nit` or left out. The reviewer judges only the code the change adds or edits: code already there that breaks a
+  rule is `outside`, unless the change makes it worse. A first, full review reads the public surface of each module the
+  change touches and the callers of anything it makes public; a re-review still reads only the fix.
 - **At the round limit.** An open blocker escalates, as before. Any other finding still open lands with the change,
   recorded as `run.follow_up` (`not filed: round limit`) and listed in the pull request's description, and Posti tells
   the person (`left_findings`), since no issue holds them. An `outside` finding is not fixed here, since one concern
@@ -183,7 +183,8 @@ Paja is a software factory: agents decide every technical question, and the pers
 product's intent. A test, a check, CI configuration, a guard file, a merge conflict or a failing build is never on its
 own a reason to stop and wait for the person. The person is asked only for a product or domain choice the issue, the
 code and the rules leave open, a change to the issue's intent or scope, secrets or credentials, actions outside the
-repository, a question that asks for the person's preference, and, at the merge, a change to the safety boundary (an
+repository, a question that asks for the person's preference, a run of hours of machine time that the issue asks
+for, and, at the merge, a change to the safety boundary (an
 agent never widens its own limits). Everything else is settled by the arbiter, with a second arbiter where the answer
 may change a test or a check.
 
