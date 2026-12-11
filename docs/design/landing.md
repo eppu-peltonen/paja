@@ -96,10 +96,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   project's `CLAUDE.md` adds. Paja's rules for agents (one concern per change, no edit to the failing test it fixes, no
   change to `.paja/` or `.github/` to pass, no secrets, errors that say what to do, a slow test the change adds kept out
   of the everyday checks with a quicker one in its place, no hours of machine time on one change, which a reviewer
-  judges from what the change and the builder report) are blockers the same way. Paja never writes its rules into a project: the builder, the reviewers, both arbiters, the spec writer and the
-  surveyor are each given them in their prompts (the arbiters the rules for agents only, the last two the design rules
-  only). Too much structure breaks them as surely as too little (an
-  interface nothing else implements, a layer that only passes calls on, an option nobody asked for). A design blocker
+  judges from what the change and the builder report) are blockers the same way. Paja never writes its rules into a
+  project: the builder, the reviewers, both arbiters, the spec writer and the surveyor are each given them in their
+  prompts (the arbiters the rules for agents only, the last two the design rules only). Too much structure breaks them
+  as surely as too little (an interface nothing else implements, a layer that only passes calls on, an option nobody asked for). A design blocker
   names the rule in its `finding`, the place in the code in `where` and the change that settles it in `fix`, so the next
   round has one thing to fix and review converges; a design opinion that names no rule is a `nit` or left out. The
   reviewer judges only the code the change adds or edits: code already there that breaks a rule is `outside`, unless the
