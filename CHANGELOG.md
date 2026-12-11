@@ -17,6 +17,17 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.9.3
+
+- **An answer to a stopped or arbiter-answered item now reaches the builder.** When a run was stopped and you answered
+  the item with `paja work answer` (or the arbiter answered an escalation itself), the next run resumed the builder's
+  session with only "your earlier session was interrupted", so it went on with its old plan and ignored the answer.
+  The resumed session now gets the latest answer recorded since it started, and is told that the answer wins.
+- **Agents no longer spend hours on one change or slow down every check.** A test a change adds that runs for more
+  than a few minutes stays out of the everyday checks, with a quicker test of the same behaviour in its place, and a
+  benchmark or measurement runs only as often as its answer needs. A long run that an issue itself asks for comes to
+  you first. Both arbiters now follow Paja's rules for agents too.
+
 ## 0.9.2
 
 - **A .NET, Java, Ruby or Elixir project can restore its packages in the sandbox.** Docker Sandboxes' own allow list
