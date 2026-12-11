@@ -228,9 +228,9 @@ and answers escalations; agents review and land code.
 - **Escalate, don't wait.** If reviewers disagree, a check can't decide, or a change would weaken a check, the
   arbiter decides it: every technical question (tests, checks, CI, guard files, merge troubles) is settled by agents,
   with a second arbiter's look where an answer may change a test or a check. Only a question that is the person's
-  (product or domain intent the issue leaves open, scope, secrets, actions outside the repository, their preference)
-  goes to Posti (until Posti exists: a comment on the issue or pull request) as an intent decision, with options and
-  a recommendation. Details: `docs/design/landing.md`.
+  (product or domain intent the issue leaves open, scope, secrets, actions outside the repository, their preference,
+  a run of hours of machine time the issue asks for) goes to Posti (until Posti exists: a comment on the issue or pull
+  request) as an intent decision, with options and a recommendation. Details: `docs/design/landing.md`.
 - **Review converges.** At most five review rounds per change. Every finding in the change (bug, risk, missing test,
   design, nit) is fixed in that change: the reviewer's findings go back to the builder as the next round's feedback,
   and the change lands when a round leaves nothing to fix. No follow-up issue is filed. At round five an open blocker

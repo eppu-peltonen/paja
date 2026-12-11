@@ -94,15 +94,17 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
 - **A broken design rule is a blocker.** The rules are Paja's ten design rules (`design.rs`, the rules of
   [`canon.md`](./canon.md) in words that fit any project), which the review prompt carries, and any design rules the
   project's `CLAUDE.md` adds. Paja's rules for agents (one concern per change, no edit to the failing test it fixes, no
-  change to `.paja/` or `.github/` to pass, no secrets, errors that say what to do) are blockers the same way. Paja
-  never writes its rules into a project: the builder, the reviewers, the spec writer and the surveyor are each given
-  them in their prompts (the last two the design rules only). Too much structure breaks them as surely as too little (an
-  interface nothing else implements, a layer that only passes calls on, an option nobody asked for). A design blocker
-  names the rule in its `finding`, the place in the code in `where` and the change that settles it in `fix`, so the next
-  round has one thing to fix and review converges; a design opinion that names no rule is a `nit` or left out. The
-  reviewer judges only the code the change adds or edits: code already there that breaks a rule is `outside`, unless the
-  change makes it worse. A first, full review reads the public surface of each module the change touches and the callers
-  of anything it makes public; a re-review still reads only the fix.
+  change to `.paja/` or `.github/` to pass, no secrets, errors that say what to do, a slow test the change adds kept out
+  of the everyday checks with a quicker one in its place, no hours of machine time on one change, which a reviewer
+  judges from what the change and the builder report) are blockers the same way. Paja never writes its rules into a
+  project: the builder, the reviewers, both arbiters, the spec writer and the surveyor are each given them in their
+  prompts (the arbiters the rules for agents only, the last two the design rules only). Too much structure breaks them
+  as surely as too little (an interface nothing else implements, a layer that only passes calls on, an option nobody
+  asked for). A design blocker names the rule in its `finding`, the place in the code in `where` and the change that
+  settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that names no rule
+  is a `nit` or left out. The reviewer judges only the code the change adds or edits: code already there that breaks a
+  rule is `outside`, unless the change makes it worse. A first, full review reads the public surface of each module the
+  change touches and the callers of anything it makes public; a re-review still reads only the fix.
 - **At the round limit.** An open blocker escalates, as before. Any other finding still open lands with the change,
   recorded as `run.follow_up` (`not filed: round limit`) and listed in the pull request's description, and Posti tells
   the person (`left_findings`), since no issue holds them. An `outside` finding is not fixed here, since one concern
@@ -181,15 +183,16 @@ Paja is a software factory: agents decide every technical question, and the pers
 product's intent. A test, a check, CI configuration, a guard file, a merge conflict or a failing build is never on its
 own a reason to stop and wait for the person. The person is asked only for a product or domain choice the issue, the
 code and the rules leave open, a change to the issue's intent or scope, secrets or credentials, actions outside the
-repository, a question that asks for the person's preference, and, at the merge, a change to the safety boundary (an
-agent never widens its own limits). Everything else is settled by the arbiter, with a second arbiter where the answer
-may change a test or a check.
+repository, a question that asks for the person's preference, a run of hours of machine time that the issue asks
+for, and, at the merge, a change to the safety boundary (an agent never widens its own limits). Everything else is
+settled by the arbiter, with a second arbiter where the answer may change a test or a check.
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
 answers), it first starts one fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
 changes no file and writes nothing to GitHub. Its prompt holds the issue, the escalation, what led to it (the reviewers'
-verdicts), the diff stat, earlier answers and main's `CLAUDE.md`, and it returns a `RulingVerdict`.
+verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules for agents, which every answer keeps
+(the second arbiter's too), and it returns a `RulingVerdict`.
 
 - **`RulingVerdict::Answer`** is for every technical question an agent can settle from the issue, the diff, the code
   and the repository's rules: a reviewer split, a scope or wording call the rules decide (`Part of` versus `Closes` for

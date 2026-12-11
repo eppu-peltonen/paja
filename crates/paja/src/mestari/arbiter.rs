@@ -26,6 +26,7 @@ use super::{
     Models, RunReport, Scene, Sessions,
 };
 use crate::ahjo::{self, CreateOptions};
+use crate::design::AGENT_RULES;
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 use crate::run::{Arbitrated, RulingVerdict, RunEvent, StepUsage, EV_ROUND};
@@ -150,9 +151,10 @@ const PERSONS_SHARE: &str = "Paja is a software factory: agents decide every tec
      reason to escalate either. Escalate only for: a product or domain choice the issue, the \
      code and the rules leave open; anything that changes the issue's intent or scope beyond \
      what it says; secrets or credentials; actions outside the repository; a question that asks \
-     for the person's preference. The repository's own rules on tests and checks in CLAUDE.md \
-     hold over anything below: where they keep a failing test out of the change that fixes it, \
-     the answer fixes the code, not the test.";
+     for the person's preference; a run of hours of machine time that the issue asks for. \
+     The repository's own rules on tests and checks in CLAUDE.md hold over anything below: \
+     where they keep a failing test out of the change that fixes it, the answer fixes the code, \
+     not the test.";
 
 /// How an arbiter that escalates writes the person's question.
 const FOR_THE_PERSON: &str = "With `escalate`, give the person a better question, written for \
@@ -185,6 +187,7 @@ fn arbiter_prompt(case: &str) -> String {
          whatever words, and to false only when it leaves every one as it is: with true, or \
          with an answer that names weakening a check in any way, a second arbiter reads your \
          answer before it stands.\n\n\
+         Every answer keeps Paja's rules for agents:\n{AGENT_RULES}\n\n\
          Verdict `escalate` only for what is the person's, as above. {FOR_THE_PERSON}\n\n{report}\n",
         report = report_problems(Reports::Schema("problems"))
     )
@@ -970,6 +973,7 @@ mod tests {
     fn the_arbiter_and_the_talk_are_told_how_to_report_a_problem() {
         let report = report_problems(Reports::Schema("problems"));
         assert!(arbiter_prompt("CASE\n").contains(&report));
+        assert!(arbiter_prompt("CASE\n").contains(AGENT_RULES));
         let item = WorkItem {
             repo: "acme/app".into(),
             number: 9,
