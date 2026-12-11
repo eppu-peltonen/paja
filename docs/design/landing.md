@@ -99,9 +99,9 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   judges from what the change and the builder report) are blockers the same way. Paja never writes its rules into a
   project: the builder, the reviewers, both arbiters, the spec writer and the surveyor are each given them in their
   prompts (the arbiters the rules for agents only, the last two the design rules only). Too much structure breaks them
-  as surely as too little (an interface nothing else implements, a layer that only passes calls on, an option nobody asked for). A design blocker
-  names the rule in its `finding`, the place in the code in `where` and the change that settles it in `fix`, so the next
-  round has one thing to fix and review converges; a design opinion that names no rule is a `nit` or left out. The
+  as surely as too little (an interface nothing else implements, a layer that only passes calls on, an option nobody
+  asked for). A design blocker names the rule in its `finding`, the place in the code in `where` and the change that
+  settles it in `fix`, so the next round has one thing to fix and review converges; a design opinion that names no rule is a `nit` or left out. The
   reviewer judges only the code the change adds or edits: code already there that breaks a rule is `outside`, unless the
   change makes it worse. A first, full review reads the public surface of each module the change touches and the callers
   of anything it makes public; a re-review still reads only the fix.

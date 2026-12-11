@@ -1,7 +1,7 @@
 //! Paja's rules for the code its agents write: the design rules (how code is shaped, in words
-//! that fit any project) and the rules for agents (what a change may never do). Paja gives them
-//! to its own agents in their prompts, so a project Paja works in never has to carry them in its
-//! `CLAUDE.md`; a project's own rules there add to them.
+//! that fit any project) and the rules for agents (what a change, or the agent making it, may
+//! never do). Paja gives them to its own agents in their prompts, so a project Paja works in never
+//! has to carry them in its `CLAUDE.md`; a project's own rules there add to them.
 //!
 //! Used by Mestari's `builder` and `review` (both sets), both arbiters (the rules for agents),
 //! `spec` and `survey` (the design rules), and `init` and `survey` (the copy an older `paja init`
@@ -22,15 +22,16 @@ pub(crate) const DESIGN_RULES: &str = "\
 
 Code already there that breaks a rule is not a reason to break it again.";
 
-/// What a change may never do, whatever its issue asks, as a Markdown list: the builder keeps
-/// them and the reviewers hold each change to them.
+/// What a change, or the agent making it, may never do, whatever its issue asks, as a Markdown
+/// list: the builder keeps them, the reviewers hold each change to them and the arbiters' answers
+/// keep them.
 pub(crate) const AGENT_RULES: &str = "\
 - Keep the change small: one concern per pull request, and only what the issue asks for and the room it needs.
 - A change that fixes a failing test doesn't edit that test, and `.paja/` and `.github/` are never changed to make a change pass.
 - Never commit secrets, private links or personal details.
 - An error the change adds says what to do next.
 - A test the change adds that runs for more than a few minutes doesn't join the everyday test run: a quicker test of the same behaviour goes there, and the slow one runs only on demand, behind an opt-in the check commands already leave out (an environment variable the test reads, or a category or attribute they skip), with the change saying how to run it. Tests already in the everyday run stay there.
-- Don't spend hours of machine time on one change. A benchmark or other measurement runs as often as its answer needs and no more; when the results so far already settle the question, report them rather than splitting the runs to fit a time limit. Where the issue itself asks for a run that long, ask before running it.";
+- Don't spend hours of machine time on one change. A benchmark or other measurement runs as often as its answer needs and no more; when the results so far already settle the question, report them rather than splitting the runs to fit a time limit. Where the issue itself asks for a run that long, the person is asked before it runs.";
 
 /// The design rules an older `paja init` wrote under `### Design rules` in a project's
 /// `CLAUDE.md`, word for word: `paja init --force` takes them out, and the survey doesn't take
