@@ -1,7 +1,8 @@
 //! Filing the plan a milestone at a time: `paja init --connect` files the first milestone's
 //! items, and once every filed issue of a milestone is closed, a run files the next one's. Each
-//! item is filed in build order with the work label and a `Depends on` line naming the real
-//! numbers of the items it needs, and is recorded (`interview.filed`) before the next is filed,
+//! item is filed in build order, a build item with the work label and a person item with none
+//! and the "For you" opening, with a `Depends on` line naming the real numbers of the items it
+//! needs, and is recorded (`interview.filed`) before the next is filed,
 //! so a second try after a failure files only what is missing and never one twice. Every
 //! milestone ends with one more work issue, its [`plan_update`]: `docs/plan.md`'s Milestones
 //! section with the new numbers, which lands like any docs change; `paja init --connect` files
@@ -13,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 
-use super::plan::{ItemRef, Milestone, PlannedIssue};
+use super::plan::{ItemKind, ItemRef, Milestone, PlannedIssue};
 use crate::forge::{issue_number, Forge};
 use crate::jono::dependencies;
 
@@ -101,7 +102,11 @@ pub fn file(
             Some((number, url)) => (*number, url.clone()),
             None => {
                 let body = body(issue, &numbers)?;
-                let url = forge.open_issue(Some(label), &issue.title, &body)?;
+                let label = match issue.kind {
+                    ItemKind::Build => Some(label),
+                    ItemKind::Person => None,
+                };
+                let url = forge.open_issue(label, &issue.title, &body)?;
                 let number = issue_number(&url).ok_or_else(|| {
                     anyhow!("GitHub answered {url:?} for item {at}, which names no issue")
                 })?;
@@ -121,9 +126,13 @@ pub fn file(
     Ok(all)
 }
 
-/// The body `issue` is filed with: its own, less any line Jono would read as a dependency (those
-/// count by place in the plan), then a `Depends on` line naming the issues it needs by the
-/// numbers in `numbers`, which every earlier item has.
+/// How a person item's body opens, so the person sees at once that the step is theirs.
+const FOR_YOU: &str = "For you, not for Paja to build. Close this issue once it is done: \
+     the items that depend on it wait until then.";
+
+/// The body `issue` is filed with: a person item's [`FOR_YOU`] opening, then its own, less any
+/// line Jono would read as a dependency (those count by place in the plan), then a `Depends on`
+/// line naming the issues it needs by the numbers in `numbers`, which every earlier item has.
 fn body(issue: &PlannedIssue, numbers: &BTreeMap<ItemRef, u64>) -> Result<String> {
     let own: Vec<&str> = issue
         .body
@@ -131,6 +140,9 @@ fn body(issue: &PlannedIssue, numbers: &BTreeMap<ItemRef, u64>) -> Result<String
         .filter(|line| dependencies(0, line).is_empty())
         .collect();
     let mut body = own.join("\n").trim().to_string();
+    if issue.kind == ItemKind::Person {
+        body = format!("{FOR_YOU}\n\n{body}").trim_end().to_string();
+    }
     let needs = issue
         .depends_on
         .iter()
@@ -171,7 +183,7 @@ mod tests {
 
     use super::{file, plan_update, step, FiledIssue, Step};
     use crate::forge::fake::FakeForge;
-    use crate::mestari::interview::plan::{ItemRef, Milestone, PlannedIssue};
+    use crate::mestari::interview::plan::{ItemKind, ItemRef, Milestone, PlannedIssue};
 
     fn at(milestone: usize, item: usize) -> ItemRef {
         ItemRef { milestone, item }
@@ -182,7 +194,40 @@ mod tests {
             title: title.into(),
             body: body.into(),
             depends_on: depends_on.to_vec(),
+            kind: ItemKind::Build,
         }
+    }
+
+    #[test]
+    fn a_person_item_is_filed_with_no_label_and_for_them_and_a_build_item_waits_on_it() {
+        let forge = FakeForge::default();
+        let choose = PlannedIssue {
+            kind: ItemKind::Person,
+            ..planned("Choose a store", "Which store, by milestone 2.", &[])
+        };
+        let milestone = Milestone {
+            title: "M".into(),
+            goal: "G".into(),
+            items: vec![choose, planned("Leaderboard", "Post scores.", &[at(1, 1)])],
+        };
+        file(
+            &forge,
+            "factory",
+            &[milestone],
+            1,
+            &BTreeMap::new(),
+            |_, _, _| Ok(()),
+        )
+        .unwrap();
+        let state = forge.0.borrow();
+        assert!(state.issues[&1].labels.is_empty());
+        assert_eq!(
+            state.issues[&1].body,
+            "For you, not for Paja to build. Close this issue once it is done: the items that \
+             depend on it wait until then.\n\nWhich store, by milestone 2."
+        );
+        assert!(state.issues[&2].labels.contains("factory"));
+        assert_eq!(state.issues[&2].body, "Post scores.\n\nDepends on #1");
     }
 
     fn two() -> Vec<Milestone> {

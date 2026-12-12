@@ -54,6 +54,15 @@ the follow-up label instead (issues people filed; Mestari files none), and it go
 risk tier and `Depends on` rules. Work items always come first: a work item that becomes ready is picked before any
 follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default branch turns this off.
 
+A new project's plan (`paja project`) splits the work into items of two kinds. A `build` item is work: Paja files it
+with the work label, and every line of its "Done when" is something the project's checks or a reviewer reading the
+diff can confirm, so it lands without the person. A `person` item is a step only the person can take (a playtest, a
+judgement of taste, an account, a store, a licence, a payment, or how to build and check work that needs a program the
+sandbox and CI can't run): Paja files it with no label, so Jono never imports it, its body opening with "For you, not
+for Paja to build" and saying what is needed, by when, and the options with a recommendation where it is a choice. A
+build item that needs that step says `Depends on #N` of it, and Jono holds it, as for any dependency outside the
+queue, until GitHub reports that issue closed; the person closes it once the step is done.
+
 Agents run with nobody watching, so an agent whose surroundings are broken (a program on the allowed list that
 isn't installed, a check that fails before the change touches anything, a file the issue names that isn't there, a
 command the hook refuses that the task needs) says so: every agent, in an item's run or outside one (triage, a spec draft, Huolto, the interview, `init`), with a

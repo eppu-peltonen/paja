@@ -20376,16 +20376,11 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     assert_eq!(count.trim(), "4");
 }
 
-#[test]
-fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed() {
-    // A factory with nothing queued, its repository acme/app made from a plan of two milestones
-    // and connected, with milestone 1 filed as #11 to #13.
-    let f = Factory::new("true\n", "land");
+/// The factory's `gh`, but answering an issue's state from `closed-<n>` and keeping each `issue
+/// create`'s label, title and body as `issue-<n>`, numbered from 21.
+fn plan_gh(f: &Factory) -> std::path::PathBuf {
     let d = slash(f.tmp.path());
-    std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
-    // `gh` answers an issue's state from `closed-<n>` and keeps each `issue create`'s label,
-    // title and body as `issue-<n>`, numbered from 21; the rest is the factory's own `gh`.
-    let gh = program(
+    program(
         f.tmp.path(),
         "gh-plan",
         &format!(
@@ -20404,18 +20399,12 @@ fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed(
              *) exec {gh} \"$@\" ;;\nesac\n",
             gh = slash(&f.gh)
         ),
-    );
-    let env = [
-        ("PAJA_GH", gh.as_path()),
-        ("PAJA_CLAUDE", f.claude.as_path()),
-    ];
-    let run = || {
-        let (ok, out) = paja_with(&f.home, &f.repo, &["run", "--once"], &env);
-        assert!(ok && out["outcome"] == "idle", "{out}");
-    };
-    let count = || std::fs::read_to_string(f.tmp.path().join("count")).unwrap_or_default();
-    // The first run makes the log; the interview's events follow it.
-    run();
+    )
+}
+
+/// Append to the factory's log, which a first run made, the events of an interview that made
+/// acme/app from `plan` and connected it, with milestone 1's items filed as `filed`, in order.
+fn log_connected_plan(f: &Factory, plan: Value, filed: &[u64]) {
     let log = f.home.join("events.jsonl");
     let mut text = std::fs::read_to_string(&log).unwrap();
     let last = text
@@ -20423,20 +20412,6 @@ fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed(
         .filter_map(|l| serde_json::from_str::<Value>(l).ok());
     let mut seq = last.filter_map(|e| e["seq"].as_u64()).max().unwrap();
     let interview = seq + 1;
-    let item = |title: &str, body: &str, on: &[&str]| serde_json::json!({"title": title, "body": body, "depends_on": on});
-    let plan = serde_json::json!({
-        "summary": "A reading list.", "users": "Readers", "stories": [], "out_of_scope": [],
-        "decisions": [], "stacks": ["rust"], "milestones": [
-            {"title": "One list", "goal": "Books.", "items": [
-                item("Skeleton", "Set it up.", &[]), item("Add a book", "Add one.", &["1.1"]),
-                item("List books", "List them.", &["1.2"])
-            ]},
-            {"title": "Sharing", "goal": "A list can be shared.", "items": [
-                item("Share a list", "Share it.", &["1.3"]),
-                item("Revoke a share", "Revoke it.", &["2.1"])
-            ]}
-        ]
-    });
     let started = serde_json::json!({"name": "app", "dir": f.repo.display().to_string(),
         "about": "a reading list", "spec": null, "prefer": []});
     let mut events = vec![
@@ -20450,7 +20425,7 @@ fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed(
             serde_json::json!({"interview": interview}),
         ),
     ];
-    for (place, number) in [(1, 11), (2, 12), (3, 13)] {
+    for (place, number) in (1..).zip(filed) {
         events.push((
             "interview.filed",
             serde_json::json!({"interview": interview, "milestone": 1, "issue": place,
@@ -20468,6 +20443,41 @@ fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed(
         text.push_str(&format!("{event}\n"));
     }
     std::fs::write(&log, text).unwrap();
+}
+
+#[test]
+fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed() {
+    // A factory with nothing queued, its repository acme/app made from a plan of two milestones
+    // and connected, with milestone 1 filed as #11 to #13.
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
+    let gh = plan_gh(&f);
+    let env = [
+        ("PAJA_GH", gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let run = || {
+        let (ok, out) = paja_with(&f.home, &f.repo, &["run", "--once"], &env);
+        assert!(ok && out["outcome"] == "idle", "{out}");
+    };
+    let count = || std::fs::read_to_string(f.tmp.path().join("count")).unwrap_or_default();
+    // The first run makes the log; the interview's events follow it.
+    run();
+    let item = |title: &str, body: &str, on: &[&str]| serde_json::json!({"title": title, "body": body, "depends_on": on});
+    let plan = serde_json::json!({
+        "summary": "A reading list.", "users": "Readers", "stories": [], "out_of_scope": [],
+        "decisions": [], "stacks": ["rust"], "milestones": [
+            {"title": "One list", "goal": "Books.", "items": [
+                item("Skeleton", "Set it up.", &[]), item("Add a book", "Add one.", &["1.1"]),
+                item("List books", "List them.", &["1.2"])
+            ]},
+            {"title": "Sharing", "goal": "A list can be shared.", "items": [
+                item("Share a list", "Share it.", &["1.3"]),
+                item("Revoke a share", "Revoke it.", &["2.1"])
+            ]}
+        ]
+    });
+    log_connected_plan(&f, plan, &[11, 12, 13]);
 
     // #13 is still open: nothing is filed.
     for n in [11, 12] {
@@ -20505,6 +20515,85 @@ fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed(
     // Every milestone is filed: a later run files nothing more.
     run();
     assert_eq!(count().trim(), "23");
+}
+
+#[test]
+fn a_person_item_is_filed_for_them_and_holds_the_build_item_that_depends_on_it() {
+    // acme/app's plan: milestone 1 filed as #11 and #12; milestone 2 a step for the person and
+    // a build item that depends on it.
+    let f = Factory::new("true\n", "land");
+    std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
+    let gh = plan_gh(&f);
+    let env = [
+        ("PAJA_GH", gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let run = || {
+        let (ok, out) = paja_with(&f.home, &f.repo, &["run", "--once"], &env);
+        assert!(ok, "{out}");
+        out
+    };
+    assert_eq!(run()["outcome"], "idle");
+    let item = |title: &str, body: &str, on: &[&str], kind: &str| serde_json::json!({"title": title, "body": body, "depends_on": on, "kind": kind});
+    let plan = serde_json::json!({
+        "summary": "A game.", "users": "Players", "stories": [], "out_of_scope": [],
+        "decisions": [], "stacks": ["rust"], "milestones": [
+            {"title": "Play", "goal": "It plays.", "items": [
+                item("Skeleton", "Set it up.", &[], "build"),
+                item("Board", "Draw it.", &["1.1"], "build")
+            ]},
+            {"title": "Scores", "goal": "Scores are shared.", "items": [
+                item("Choose a leaderboard service", "Which one, by milestone 2.", &[], "person"),
+                item("Post scores", "Post them.", &["1.2", "2.1"], "build")
+            ]}
+        ]
+    });
+    log_connected_plan(&f, plan, &[11, 12]);
+    for n in [11, 12] {
+        std::fs::write(f.tmp.path().join(format!("closed-{n}")), "").unwrap();
+    }
+
+    // Milestone 2 is filed: the person's item with no label and the "For you" opening, the build
+    // item with the work label and its dependency on it.
+    assert_eq!(run()["outcome"], "idle");
+    let read = |n: u32, part: &str| {
+        std::fs::read_to_string(f.tmp.path().join(format!("issue-{n}.{part}"))).ok()
+    };
+    assert_eq!(
+        read(21, "title").unwrap().trim(),
+        "Choose a leaderboard service"
+    );
+    assert_eq!(read(21, "label"), None);
+    let theirs = read(21, "body").unwrap();
+    assert!(
+        theirs.starts_with("For you, not for Paja to build.")
+            && theirs.ends_with("Which one, by milestone 2."),
+        "{theirs}"
+    );
+    assert_eq!(read(22, "label").unwrap().trim(), "factory");
+    let body = read(22, "body").unwrap();
+    assert_eq!(body, "Post them.\n\nDepends on #12, #21");
+
+    // Jono imports the build item, and a run doesn't start it while #21 is open.
+    let listed = serde_json::json!([{"number": 22, "title": "Post scores", "body": body,
+        "url": "https://github.com/acme/app/issues/22"}]);
+    std::fs::write(f.tmp.path().join("issues.json"), listed.to_string()).unwrap();
+    assert_eq!(run()["outcome"], "idle");
+    let (_, shown) = paja_with(&f.home, &f.repo, &["work", "show", "22"], &env);
+    assert_eq!(
+        (&shown["status"], &shown["waiting_on"]),
+        (&"queued".into(), &serde_json::json!([21])),
+        "{shown}"
+    );
+
+    // The person closes #21: the next run starts the build item and lands it.
+    std::fs::write(f.tmp.path().join("closed-21"), "").unwrap();
+    let out = run();
+    assert_eq!(
+        (&out["outcome"], &out["number"]),
+        (&"landed".into(), &22.into()),
+        "{out}"
+    );
 }
 
 #[test]

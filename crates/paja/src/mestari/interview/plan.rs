@@ -56,12 +56,27 @@ impl<'de> Deserialize<'de> for ItemRef {
     }
 }
 
-/// One item of a milestone, filed as one issue; `depends_on` names earlier items.
+/// Who takes a plan item's step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ItemKind {
+    /// Paja builds it: filed with the work label, and done when checks and a reviewer confirm it.
+    #[default]
+    Build,
+    /// A step only the person can take (a playtest, an account, a licence, a choice): filed with
+    /// no label, for them; the build items that depend on it wait until they close it.
+    Person,
+}
+
+/// One item of a milestone, filed as one issue; `depends_on` names earlier items. An item of a
+/// plan written before kinds is a build item.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedIssue {
     pub title: String,
     pub body: String,
     pub depends_on: Vec<ItemRef>,
+    #[serde(default)]
+    pub kind: ItemKind,
 }
 
 /// One milestone of the plan: what it reaches, and its items in build order.
@@ -138,6 +153,7 @@ impl From<Recorded> for Plan {
                         .into_iter()
                         .map(|item| ItemRef { milestone: 1, item })
                         .collect(),
+                    kind: ItemKind::Build,
                 })
                 .collect();
             milestones.push(Milestone {
@@ -173,6 +189,9 @@ struct AnsweredItem {
     title: String,
     body: String,
     depends_on: Vec<String>,
+    /// The schema asks for it; an answer without it is a build item.
+    #[serde(default)]
+    kind: ItemKind,
 }
 
 /// The agent's `answered` milestones, held to the limits: [`MILESTONES`] milestones of [`ITEMS`]
@@ -233,6 +252,7 @@ pub fn milestones(answered: Vec<AnsweredMilestone>) -> Result<Vec<Milestone>> {
                 title: item.title,
                 body: item.body,
                 depends_on,
+                kind: item.kind,
             });
         }
         milestones.push(Milestone {

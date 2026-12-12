@@ -295,10 +295,16 @@ with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, 
 from 0), plus `"rest": "recommend"` to take Mestari's recommendations for the rest and `"changed": {"s1": "..."}` to
 change an answer taken from the spec. After round eight the rest take the recommendations. When nothing is left open,
 `answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer, by, why}], stacks,
-technologies, milestones: [{title, goal, items: [{title, body, depends_on}]}]}`: one to eight milestones in build
+technologies, milestones: [{title, goal, items: [{title, body, depends_on, kind}]}]}`: one to eight milestones in build
 order, the first the smallest end-to-end piece, each with two to fifteen items, one per item of your spec when it
 splits the work into items and otherwise one pull request's change each, `depends_on` naming earlier items as
-`<milestone>.<item>` (such as `1.2`). A plan refused for breaking these says which milestone or item. `stacks` are the languages
+`<milestone>.<item>` (such as `1.2`). An item's `kind` is `build`, work Paja builds, or `person`, a step only you can
+take. Every line of a build item's "Done when" is something the project's own checks (`.paja/checks`, run in the
+sandbox) or a reviewer reading the diff can confirm; a playtest, a judgement of taste, an account, a store, a licence
+or a payment is a person item instead, saying what is needed from you, by when, and, where it is a choice, the options
+with a recommendation. Work that needs a program the sandbox or CI can't run (a game engine's editor, a licensed tool,
+a device) starts with a person item that asks how it will be built and checked, and the build items that need it
+depend on it. A plan written before kinds reads as all build items. A plan refused for breaking these says which milestone or item. `stacks` are the languages
 and frameworks the skeleton is made for, `technologies` every technology the plan uses, as `docs/plan.md` lists them.
 `show` reads the log only; without a name it shows the interview started last, as Paja Desk's New project reopens at
 it. If a step's agent fails (`state` is
@@ -340,9 +346,12 @@ or an `origin` at another repository, is refused.
 
 A project `paja project make` made starts with its plan's first milestone queued: after the push, `--connect` files
 that milestone's items as issues on the repository just connected (it checks that `gh` in the folder names that
-repository first), in build order, each with the work label from `.paja/labels`, its text redacted, and a `Depends on
-#N` line naming the real numbers of the issues it needs (a `Depends on` line of the plan's own, which counts by place
-in the plan, is dropped). Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
+repository first), in build order, its text redacted, and a `Depends on #N` line naming the real numbers of the issues
+it needs (a `Depends on` line of the plan's own, which counts by place in the plan, is dropped). A build item is filed
+with the work label from `.paja/labels`; a person item with no label, so Paja never builds it, its body opening with
+"For you, not for Paja to build", and `docs/plan.md` marks it *for you*. A build item that depends on a person item
+waits in the queue (`waiting_on`) until you close that issue, which you do once the step is done; the next milestone,
+too, waits for it as for every issue of the current one. Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
 number and its URL, before the next is filed, so running it again after a failure files only what is missing and never
 one twice. Then one more work issue, "Plan: record milestone 1's issues in docs/plan.md", carries the Milestones
 section with those numbers for Mestari to write into `docs/plan.md` (`interview.plan_filed`; `--json` reports it as
@@ -354,8 +363,8 @@ The later milestones wait in the log. When every filed issue of the current mile
 one more work issue, "Plan: record milestone N's issues in docs/plan.md", whose body holds the Milestones section with
 every filed item's number, for Mestari to write into `docs/plan.md`. Mestari builds, reviews and lands it like any docs
 change. The issue is recorded as `interview.plan_filed`, and a milestone counts as filed only once its items and this
-issue are. Nothing waits for you. A filing that fails is said on stderr and never stops the run; the next run files
-what is missing, the plan update included, and never one twice.
+issue are. Only your person items wait for you. A filing that fails is said on stderr and never stops the run; the next
+run files what is missing, the plan update included, and never one twice.
 
 Until it is added to Paja's repositories (a sync in its folder, which Desk's Add runs after connecting), `paja project
 unconnected` lists a made project, newest first, with its folder and the repository it was connected to (`[{name, dir,

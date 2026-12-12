@@ -39,6 +39,7 @@ impl PlanIssues {
             title: public.redact(&issue.title),
             body: public.redact(&issue.body),
             depends_on: issue.depends_on.clone(),
+            kind: issue.kind,
         };
         let milestones = plan
             .milestones
