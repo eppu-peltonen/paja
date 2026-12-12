@@ -654,6 +654,5 @@ pub(super) mod ci;
 pub(super) mod environment;
 #[cfg(test)]
 mod on_the_fake;
-
 #[cfg(test)]
 mod tests;
