@@ -212,8 +212,9 @@ the checks need. The run then makes the environment change itself (`Build::Envir
   `environment-merged` step then marks the approval used), and any other answer goes to the builder.
 - Either way the item is queued again, and its next run starts from the default branch with the new toolchain.
 - Runs make at most `ENVIRONMENT_CHANGES` (two) environment changes for an item, counted by their `environment`
-  steps. After that, and when the agent proposes nothing usable, a reviewer rejects the change or its CI fails, the
-  arbiter settles it. The person is never asked to edit files.
+  steps. After that, and when the agent proposes nothing usable, a reviewer rejects the change, its CI fails or
+  doesn't finish in time, or the forge refuses its merge, the arbiter settles it; only Ctrl-C and tampering stop the
+  run. The person is never asked to edit files.
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person

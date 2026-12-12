@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 
 use super::{
     branch, edits, held_question, prompt, review_prompt, reviewed, schema, Proposal, MERGED,
@@ -22,7 +22,7 @@ use crate::jono::{self, Status};
 use crate::mestari::arbiter::{own_brief, settle};
 use crate::mestari::boundary::EscalationReason;
 use crate::mestari::decide::{boundary_touched, environment_question};
-use crate::mestari::land::ci::{wait_for_ci, Ci};
+use crate::mestari::land::ci::{stopped, wait_for_ci, Ci};
 use crate::mestari::land::{escalate_as, parked_line};
 use crate::mestari::review::review_schema;
 use crate::mestari::session::{Access, Answer, Request};
@@ -73,25 +73,23 @@ pub(in crate::mestari) fn change(
     let target = &config.target.branch;
     let pr = open(&forge, &branch, target, item.number, need.need)?;
     let paths: Vec<String> = files.into_iter().map(|(path, _)| path).collect();
+    // Reviewed and green before it is merged or held: red CI goes to the arbiter.
+    if let CiEnd::Red(why) = ci_end(&forge, &pr, (config.ci, config.ci_wait))? {
+        return to_arbiter(scene, round, need, &ci_red(&pr, &why));
+    }
     let touched = boundary_touched(&paths, &config.boundary);
-    let ci = (config.ci, config.ci_wait);
-    let reviewed = Reviewed {
-        repo: &item.repo,
-        pr: &pr,
-        held: !touched.is_empty(),
-    };
-    match after_review(&forge, &reviewed, ci, &config.target)? {
-        Outcome::Merged => queued(scene, round, &pr),
-        Outcome::CiRed(checks) => to_arbiter(scene, round, need, &ci_red(&pr, &checks)),
-        Outcome::Held => {
-            let held = EnvironmentHeld {
-                pr,
-                branch,
-                commit,
-                paths: touched,
-            };
-            hold(scene, round, held)
-        }
+    if !touched.is_empty() {
+        let held = EnvironmentHeld {
+            pr,
+            branch,
+            commit,
+            paths: touched,
+        };
+        return hold(scene, round, held);
+    }
+    match merge(&forge, &item.repo, &pr, &config.target) {
+        Ok(()) => queued(scene, round, &pr),
+        Err(why) => to_arbiter(scene, round, need, &why),
     }
 }
 
@@ -153,7 +151,7 @@ fn review(
 
 /// Land the environment change the person approved at the safety boundary, while its branch is
 /// still at the commit they approved and once its CI passed, then queue the item again. A branch
-/// that moved, or red CI, is the arbiter's to settle.
+/// that moved, CI that didn't pass and a merge the forge refused are the arbiter's to settle.
 pub(in crate::mestari) fn land_approved(
     scene: &Scene,
     config: &Config,
@@ -179,75 +177,61 @@ pub(in crate::mestari) fn land_approved(
     ));
     let ok = ahjo::untampered(home, repo)?;
     let forge = GhForge::new(home, &ok);
-    let reviewed = Reviewed {
-        repo: &item.repo,
-        pr: &held.pr,
-        held: false,
-    };
-    let ci = (config.ci, config.ci_wait);
-    match after_review(&forge, &reviewed, ci, &config.target)? {
-        Outcome::Merged => {
-            // The approval is used: a later run of the item doesn't merge it again.
-            record_step(scene, round, MERGED, None, None)?;
-            queued(scene, round, &held.pr)
-        }
-        Outcome::CiRed(checks) => to_arbiter(scene, round, &need, &ci_red(&held.pr, &checks)),
-        Outcome::Held => unreachable!("a change approved at the boundary is never held again"),
+    if let CiEnd::Red(why) = ci_end(&forge, &held.pr, (config.ci, config.ci_wait))? {
+        return to_arbiter(scene, round, &need, &ci_red(&held.pr, &why));
     }
+    if let Err(why) = merge(&forge, &item.repo, &held.pr, &config.target) {
+        return to_arbiter(scene, round, &need, &why);
+    }
+    // The approval is used: a later run of the item doesn't merge it again.
+    record_step(scene, round, MERGED, None, None)?;
+    queued(scene, round, &held.pr)
 }
 
-/// What the arbiter is told when CI failed on the environment change `pr`.
-fn ci_red(pr: &str, checks: &str) -> String {
+/// What the arbiter is told when CI didn't pass on the environment change `pr`, and `why`.
+fn ci_red(pr: &str, why: &str) -> String {
     format!(
-        "CI failed on the environment change {pr}, so it was neither merged nor held:\n{checks}"
+        "CI didn't pass on the environment change {pr}, so it was neither merged nor held:\n{why}"
     )
 }
 
-/// An environment change its reviewers approved, opened as pull request `pr` in `repo`
-/// (`owner/name`); `held` when it touches the safety boundary and waits for the person.
-struct Reviewed<'a> {
-    repo: &'a str,
-    pr: &'a str,
-    held: bool,
-}
-
-/// How a reviewed environment change's pull request went on.
+/// How CI ended on an environment change's pull request.
 #[derive(Debug, PartialEq, Eq)]
-enum Outcome {
-    /// Merged once CI passed.
-    Merged,
-    /// CI passed and it touches the safety boundary: it waits for the person, unmerged.
-    Held,
-    /// CI failed on it: the failed checks. Neither merged nor held.
-    CiRed(String),
+enum CiEnd {
+    /// Every check passed, or the repository has no CI (`.paja/ci` says `none`).
+    Passed,
+    /// It didn't pass: a check failed, the checks never reported in time, or the forge couldn't
+    /// say. What happened, for the arbiter.
+    Red(String),
 }
 
-/// Wait for the reviewed change's CI as `ci` (the mode and the wait in minutes) says; then hold
-/// it for the person when it touches the safety boundary, else merge it as the repository's
-/// `target` allows. Red CI neither merges nor holds it.
-fn after_review(
+/// Wait for `pr`'s CI as `ci` (the mode and the wait in minutes) says. Only Ctrl-C (`stop now`)
+/// and tampering stop the run; every other way the wait ends short of green is [`CiEnd::Red`].
+fn ci_end(forge: &dyn Forge, pr: &str, ci: (CiMode, u64)) -> Result<CiEnd> {
+    if ci.0 == CiMode::None {
+        return Ok(CiEnd::Passed);
+    }
+    match wait_for_ci(forge, pr, ci.1, &|| false) {
+        Ok(Ci::Passed) => Ok(CiEnd::Passed),
+        Ok(Ci::Failed { checks, .. }) => Ok(CiEnd::Red(checks)),
+        Ok(Ci::Conflicts(what)) => Ok(CiEnd::Red(what)),
+        Err(err) if stopped(&err) || is_tampered(&err) => Err(err),
+        Err(err) => Ok(CiEnd::Red(format!("{err:#}"))),
+    }
+}
+
+/// Merge `pr` in `repo` (`owner/name`) as the repository's `target` allows; why not, for the
+/// arbiter, when the forge refuses or no merge method is allowed.
+fn merge(
     forge: &dyn Forge,
-    change: &Reviewed,
-    ci: (CiMode, u64),
+    repo: &str,
+    pr: &str,
     target: &RepoSettings,
-) -> Result<Outcome> {
-    if ci.0 == CiMode::Required {
-        match wait_for_ci(forge, change.pr, ci.1, &|| false)? {
-            Ci::Passed => {}
-            Ci::Failed { checks, .. } => return Ok(Outcome::CiRed(checks)),
-            Ci::Conflicts(what) => return Ok(Outcome::CiRed(what)),
-        }
-    }
-    if change.held {
-        return Ok(Outcome::Held);
-    }
-    let method = target
-        .merge_method()
-        .ok_or_else(|| anyhow!(no_merge_method(change.repo)))?;
+) -> std::result::Result<(), String> {
+    let method = target.merge_method().ok_or_else(|| no_merge_method(repo))?;
     forge
-        .merge(change.repo, change.pr, method)
-        .map_err(|unmerged| unmerged.error.context(format!("merging {}", change.pr)))?;
-    Ok(Outcome::Merged)
+        .merge(repo, pr, method)
+        .map_err(|unmerged| format!("merging {pr} failed: {:#}", unmerged.error))
 }
 
 /// The pull request of `branch` into `target`: the one open already, or a new one.
@@ -385,9 +369,9 @@ fn to_arbiter(scene: &Scene, round: u32, need: &Need, why: &str) -> Result<RunRe
 
 #[cfg(test)]
 mod tests {
-    use super::{after_review, Outcome, Reviewed};
+    use super::{ci_end, merge, CiEnd};
     use crate::forge::fake::{FakeForge, REPO};
-    use crate::forge::{Checks, RepoSettings};
+    use crate::forge::{Checks, RepoSettings, Unmergeable};
     use crate::mestari::CiMode;
 
     fn squash() -> RepoSettings {
@@ -399,43 +383,55 @@ mod tests {
         }
     }
 
-    fn red() -> Checks {
-        Checks::Failed {
-            checks: "build\tfail".into(),
-            log: None,
-        }
-    }
-
-    /// A reviewed environment change's pull request on the in-memory forge, `held` at the safety
-    /// boundary or not, with CI ending as `ci`: how it went on, and whether the forge merged it.
-    fn after(held: bool, ci: Checks) -> (Outcome, bool) {
+    /// An environment change's pull request on the in-memory forge, its CI ending as `ci`.
+    fn opened(ci: Checks) -> (FakeForge, String) {
         let forge = FakeForge::default();
         let pr = forge.put_pull("paja/environment-5", "");
         forge.0.borrow_mut().checks = vec![ci];
-        let change = Reviewed {
-            repo: REPO,
-            pr: &pr,
-            held,
+        (forge, pr)
+    }
+
+    #[test]
+    fn green_ci_lets_the_change_on_and_red_ci_goes_to_the_arbiter() {
+        let required = (CiMode::Required, 1);
+        let (forge, pr) = opened(Checks::Passed);
+        assert_eq!(ci_end(&forge, &pr, required).unwrap(), CiEnd::Passed);
+        let red = Checks::Failed {
+            checks: "build\tfail".into(),
+            log: None,
         };
-        let outcome = after_review(&forge, &change, (CiMode::Required, 1), &squash()).unwrap();
-        (outcome, forge.pulls()[&pr].merged.is_some())
-    }
-
-    #[test]
-    fn an_environment_change_lands_only_once_ci_passed() {
-        assert_eq!(after(false, Checks::Passed), (Outcome::Merged, true));
-        let failed = (Outcome::CiRed("build\tfail".into()), false);
-        assert_eq!(after(false, red()), failed);
-    }
-
-    #[test]
-    fn a_change_at_the_boundary_is_held_only_with_ci_green_and_never_merged_unasked() {
-        // Red CI: not held for the person (the arbiter gets it), and not merged.
+        let (forge, pr) = opened(red);
         assert_eq!(
-            after(true, red()),
-            (Outcome::CiRed("build\tfail".into()), false)
+            ci_end(&forge, &pr, required).unwrap(),
+            CiEnd::Red("build\tfail".into())
         );
-        // Green CI: held for the person's approval, still unmerged.
-        assert_eq!(after(true, Checks::Passed), (Outcome::Held, false));
+        // Without CI there is nothing to wait for.
+        let (forge, pr) = opened(Checks::NoneYet);
+        assert_eq!(
+            ci_end(&forge, &pr, (CiMode::None, 1)).unwrap(),
+            CiEnd::Passed
+        );
+    }
+
+    #[test]
+    fn checks_that_never_report_in_time_go_to_the_arbiter_not_an_error() {
+        let (forge, pr) = opened(Checks::Running("check\tpending".into()));
+        match ci_end(&forge, &pr, (CiMode::Required, 1)).unwrap() {
+            CiEnd::Red(why) => assert!(why.contains("check\tpending"), "{why}"),
+            CiEnd::Passed => panic!("CI still running is not green"),
+        }
+    }
+
+    #[test]
+    fn a_merge_lands_the_change_and_a_refused_one_goes_to_the_arbiter_not_an_error() {
+        let (forge, pr) = opened(Checks::Passed);
+        assert_eq!(merge(&forge, REPO, &pr, &squash()), Ok(()));
+        assert!(forge.pulls()[&pr].merged.is_some());
+
+        let (forge, pr) = opened(Checks::Passed);
+        forge.0.borrow_mut().unmergeable = Some(Unmergeable::Conflict);
+        let why = merge(&forge, REPO, &pr, &squash()).unwrap_err();
+        assert!(why.contains(&format!("merging {pr} failed")), "{why}");
+        assert!(forge.pulls()[&pr].merged.is_none());
     }
 }
