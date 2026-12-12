@@ -204,7 +204,8 @@ becomes `Then::Environment` in `decide.rs`):
 - A change that touches no `.paja/boundary` path lands at once once its CI passed (`RunReport::Environment`). One that
   does is held at the merge: the item escalates with reason `environment` and `run.escalated` records the pull request,
   branch, commit and boundary paths (`EnvironmentHeld`). The person is asked only to approve it; `approve` merges it
-  on the next run while its branch is still at that commit, and any other answer goes to the builder.
+  on the next run while its branch is still at that commit (an `environment-merged` step then marks the approval
+  used), and any other answer goes to the builder.
 - Either way the item is queued again, and its next run starts from the default branch with the new toolchain.
 - Runs make at most `ENVIRONMENT_CHANGES` (two) environment changes for an item, counted by their `environment`
   steps. After that, and when the agent proposes nothing usable or the change's CI fails, the arbiter settles it.

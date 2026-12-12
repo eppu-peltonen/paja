@@ -10,7 +10,8 @@ use std::path::Path;
 use anyhow::{anyhow, Context, Result};
 
 use super::{
-    branch, edits, held_question, prompt, question, schema, Proposal, ROLE, SETUP, WORKFLOWS,
+    branch, edits, held_question, prompt, question, schema, Proposal, MERGED, ROLE, SETUP,
+    WORKFLOWS,
 };
 use crate::ahjo;
 use crate::forge::{no_merge_method, Forge, GhForge, NewPullRequest, RepoSettings};
@@ -23,7 +24,9 @@ use crate::mestari::land::ci::{wait_for_ci, Ci};
 use crate::mestari::land::{escalate_as, parked_line};
 use crate::mestari::session::{Access, Answer, Request};
 use crate::mestari::vcs::{fetch_tip, git, read_from_base};
-use crate::mestari::{progress, record_step, CiMode, Config, RunReport, Scene};
+use crate::mestari::{
+    is_tampered, progress, record_step, stop_point, CiMode, Config, RunReport, Scene,
+};
 use crate::run::{EnvironmentHeld, Escalated};
 
 /// What the checks need from the environment, as the builder said, and their last failure.
@@ -56,13 +59,15 @@ pub(in crate::mestari) fn change(
         Access::Read,
     )
     .schema(&schema);
-    let proposal = scene
-        .agent
-        .run(&request)
-        .and_then(Answer::finished)
-        .ok()
-        .and_then(|out| out.output::<Proposal>())
-        .and_then(Result::ok);
+    let proposal = match scene.agent.run(&request).and_then(Answer::finished) {
+        Ok(out) => out.output::<Proposal>().and_then(Result::ok),
+        // Tampering stops the run, and so does Ctrl-C; any other failure is the arbiter's.
+        Err(err) if is_tampered(&err) => return Err(err),
+        Err(_) => {
+            stop_point()?;
+            None
+        }
+    };
     let files = match proposal.map(|p| edits(&p, &workflows)) {
         Some(Ok(files)) => files,
         Some(Err(why)) => {
@@ -152,6 +157,8 @@ pub(in crate::mestari) fn land_approved(
     forge
         .merge(&item.repo, &held.pr, method)
         .map_err(|unmerged| unmerged.error.context(format!("merging {}", held.pr)))?;
+    // The approval is used: a later run of the item doesn't merge it again.
+    record_step(scene, round, MERGED, None, None)?;
     queued(scene, round, &held.pr)
 }
 

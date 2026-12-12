@@ -146,7 +146,8 @@ fn held_question(held: &EnvironmentHeld) -> String {
 
 /// The environment change the person approved for item `number`, from its events: the latest
 /// escalation held one, the person (not the arbiter) answered it with an approval, and no round,
-/// escalation or landing of the item came since; with the round it was held in.
+/// escalation or landing of the item came since, nor the merge of an approved change
+/// ([`MERGED`]); with the round it was held in.
 pub(super) fn approved(
     events: &[Event],
     repo: &str,
@@ -162,6 +163,10 @@ pub(super) fn approved(
                 approved = None;
             }
             Some(RunEvent::Round(_) | RunEvent::Landed(_)) => {
+                held = None;
+                approved = None;
+            }
+            Some(RunEvent::Step(step)) if step.role == MERGED => {
                 held = None;
                 approved = None;
             }
@@ -181,6 +186,9 @@ pub(super) fn approved(
 
 /// The role of the environment agent's step, which counts the changes made for an item.
 const ROLE: &str = "environment";
+
+/// The role of the step that merges an approved environment change: the approval is used.
+const MERGED: &str = "environment-merged";
 
 /// How many environment changes runs made for item `number` before, from its events.
 pub(super) fn made(events: &[Event], repo: &str, number: u64) -> u32 {
@@ -335,6 +343,25 @@ mod tests {
         // A boundary hold of the item's own change is not an environment change.
         let plain = event(2, crate::run::EV_ESCALATED, json!({"rounds": 1}));
         assert!(approved(&[plain, answered(3, "approve", None)], "o/r", 5).is_none());
+    }
+
+    #[test]
+    fn an_approval_is_used_once_its_change_is_merged() {
+        let step = |seq, role: &str| {
+            event(
+                seq,
+                crate::run::EV_STEP,
+                json!({"round": 2, "role": role, "model": null}),
+            )
+        };
+        let approval = [held(), answered(3, "approve", None)];
+        assert!(approved(&approval, "o/r", 5).is_some());
+        let mut merged = approval.to_vec();
+        merged.push(step(4, MERGED));
+        assert!(approved(&merged, "o/r", 5).is_none());
+        // Only the environment agent's own steps count as changes made.
+        merged.push(step(5, ROLE));
+        assert_eq!(made(&merged, "o/r", 5), 1);
     }
 
     #[test]
