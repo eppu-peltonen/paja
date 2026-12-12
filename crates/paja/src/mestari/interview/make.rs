@@ -10,7 +10,8 @@ use anyhow::{bail, Result};
 
 use super::plan::{ItemKind, ItemRef, Milestone, Plan};
 use super::tree::{next, By, Made, Next, Tree, EV_MADE};
-use super::{after_a_stop, load, plan_step, prompt, record, show, Interview};
+use super::write::plan_step;
+use super::{after_a_stop, load, prompt, record, show, Interview};
 use crate::home::Home;
 use crate::mestari::triage::as_data;
 use crate::redact::{public_places, redact, user_homes};
