@@ -17,6 +17,37 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.10.0
+
+- **A new project's plan comes in milestones.** The planning interview splits the work into up to eight milestones of
+  2 to 15 items each, one item per change a builder can finish, and each item of your spec becomes one item of the
+  plan. `paja init --connect` files only the first milestone; when every issue of a milestone is closed, the next
+  `paja run` files the next one, with a work issue that records its issue numbers in `docs/plan.md`. Paja Desk's
+  Review plan lists the milestones and their items. Breaking: in `paja project --json` (and the `project_show` MCP
+  tool), the plan's `issues` list is now `milestones`, each with `title`, `goal` and `items`; an item's `body` is now
+  `build`, with new `done_when`, `spec` and `kind` fields, and its `depends_on` names items as `"<milestone>.<item>"`
+  strings instead of numbers. Plans already in the log read as one milestone, but a plan written by 0.10.0 can't be
+  read by an older `paja`: don't go back to 0.9.x for a project planned with 0.10.0.
+- **The plan covers your whole spec.** Paja finds every heading and table row of the spec and checks that the plan
+  maps each to the item that builds it, to out of scope, or to "not built" with a reason. A plan that misses parts is
+  sent back once; what is still missing is shown as Not covered in `paja project`, in `docs/plan.md` and in Desk's
+  Review plan, never dropped silently.
+- **Steps only you can take are filed for you.** A plan item is either built by Paja or is yours: a playtest, an
+  account, a licence, a choice, or how to build what the sandbox can't run. Yours are filed with no work label and
+  open with "For you, not for Paja to build"; build items that need them wait until you close them. A build item's
+  "Done when" holds only what the checks or a reviewer can confirm.
+- **Plan issues are easier to build and judge.** Each build issue has Build, Done when (exact pass bars, the plan
+  deciding values the spec leaves open), Spec (links to the sections of `docs/spec.md` it implements) and Rules that
+  always hold (the spec's constraints every change keeps). Items depend on each other only where one uses what
+  another makes, so more can be built side by side.
+- **The interview asks fewer technology questions.** It asks your preference only for the few parts a stack is named
+  for (language, framework or engine, data store, where it runs); libraries and sub-systems are chosen in the plan.
+- **A project's toolchain follows its plan, and a run fixes it without you.** A new project's setup script and CI
+  install the toolchain version the plan names, and its modules have the plan's names. When an item's checks can't
+  run because the environment installs the wrong toolchain, the run proposes the change to `.paja/setup` and the CI
+  toolchain version, has two reviewers read it, and lands it as its own pull request once CI passes; one that touches
+  the safety boundary waits only for your approval. You are no longer asked to edit those files yourself.
+
 ## 0.9.3
 
 - **An answer to a stopped or arbiter-answered item now reaches the builder.** When a run was stopped and you answered
