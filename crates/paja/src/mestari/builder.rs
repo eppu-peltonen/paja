@@ -15,6 +15,32 @@ use crate::run::StepUsage;
 /// this, followed by the question.
 const ASK: &str = "PAJA-QUESTION:";
 
+/// How the builder says the checks can't run because the environment installs the wrong
+/// toolchain: a line of its final message starting with this, followed by what the checks need.
+const NEED: &str = "PAJA-ENVIRONMENT:";
+
+/// What the builder is told about an environment that installs the wrong toolchain.
+pub(super) const BUILDER_TELLS: &str = "When the checks can't run because the project's \
+     environment installs the wrong toolchain (`.paja/setup` or the CI workflow installs another \
+     version than the project needs, such as an older SDK than `global.json` pins), don't work \
+     around it, don't edit those files and don't ask the person: commit what works, and end \
+     your final message with a line that starts with `PAJA-ENVIRONMENT:` followed by the \
+     toolchain and version the checks need and where the project pins it. Paja then changes \
+     the setup script and the CI toolchain version itself, on the default branch, and the run \
+     goes on once that change is there.";
+
+/// What the builder's final message `text` says the checks need from the environment, when it
+/// has a [`NEED`] line.
+fn need_in(text: &str) -> Option<String> {
+    let start = text
+        .match_indices(NEED)
+        .find(|(at, _)| *at == 0 || text[..*at].ends_with('\n'))?
+        .0;
+    let rest = &text[start + NEED.len()..];
+    let need = rest.lines().next().unwrap_or_default().trim();
+    (!need.is_empty()).then(|| need.to_string())
+}
+
 /// What the builder is asked. `programs` are the ones `.paja/commands` lets it run; `structure`
 /// is whether the default branch has structure rules (`.paja/structure`).
 pub(super) fn builder_prompt(
@@ -44,7 +70,7 @@ pub(super) fn builder_prompt(
          and end your final message with a line that starts with `{ASK}` followed by the \
          question, the options and your recommendation. Paja then asks the person on the \
          issue. {environment} {near} {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
-        environment = super::land::environment::BUILDER_TELLS,
+        environment = BUILDER_TELLS,
         report = report_problems(Reports::Line),
         design = design_step(structure),
         near = near_the_limit(),
@@ -105,7 +131,7 @@ pub(super) struct Built {
     pub(super) step: StepUsage,
     /// Its session's running totals, for a later resume.
     pub(super) totals: StepUsage,
-    /// What it said the checks need from the environment ([`super::land::environment::need_in`]).
+    /// What it said the checks need from the environment ([`need_in`]).
     pub(super) environment: Option<String>,
     /// The question it asked instead of building, if any.
     pub(super) question: Option<String>,
@@ -124,7 +150,7 @@ impl Built {
         Built {
             step,
             totals,
-            environment: super::land::environment::need_in(&answer.text),
+            environment: need_in(&answer.text),
             question: question_in(&answer.text),
             account: account_of(&answer.text),
             settled: settled_lines(&answer.text),
@@ -234,6 +260,18 @@ fn builder_account(out: &Value) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_need_is_the_rest_of_its_own_line() {
+        let text = "Committed the solver.\nPAJA-ENVIRONMENT: the .NET 11 SDK, pinned in \
+                    global.json\nLeft: nothing";
+        assert_eq!(
+            need_in(text).as_deref(),
+            Some("the .NET 11 SDK, pinned in global.json")
+        );
+        assert_eq!(need_in("No PAJA-ENVIRONMENT: here"), None);
+        assert_eq!(need_in("PAJA-ENVIRONMENT:   \nmore"), None);
+    }
 
     fn item() -> WorkItem {
         WorkItem {

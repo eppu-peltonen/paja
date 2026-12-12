@@ -15,7 +15,7 @@ pub(super) fn change(need: String, made: u32) -> Then {
         return Then::Environment(need);
     }
     Then::Escalate(Escalation {
-        question: crate::mestari::land::environment::question(&need),
+        question: question(&need),
         quoted: String::new(),
         context: String::new(),
         end: RoundEnd::Ended {
@@ -23,4 +23,30 @@ pub(super) fn change(need: String, made: u32) -> Then {
             detail: need,
         },
     })
+}
+
+/// The escalation an environment change is settled by: a technical question for the arbiter,
+/// which answers it, never one the person is asked to edit files for.
+pub(in crate::mestari) fn question(need: &str) -> String {
+    format!(
+        "The checks can't run because the project's environment installs the wrong toolchain. \
+         The builder says the checks need: {need}\n\n\
+         This is an environment change, never the person's to make by hand: the setup script \
+         (`.paja/setup`) and the CI workflow's toolchain version on the default branch, and \
+         nothing else. Say how the run goes on: the version to install, and what the builder \
+         does until that change is on the default branch."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::question;
+    use crate::mestari::builder::BUILDER_TELLS;
+
+    #[test]
+    fn the_question_never_asks_the_person_to_edit_files() {
+        let text = question("the .NET 11 SDK");
+        assert!(text.contains("the .NET 11 SDK") && text.contains("never the person's"));
+        assert!(BUILDER_TELLS.contains("`PAJA-ENVIRONMENT:`"));
+    }
 }

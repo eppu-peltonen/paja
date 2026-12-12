@@ -12,8 +12,8 @@ use std::path::Path;
 use anyhow::{anyhow, Context, Result};
 
 use super::{
-    branch, edits, held_question, prompt, question, review_prompt, reviewed, schema, Proposal,
-    MERGED, REVIEWERS, ROLE, SETUP, WORKFLOWS,
+    branch, edits, held_question, prompt, review_prompt, reviewed, schema, Proposal, MERGED,
+    REVIEWERS, ROLE, SETUP, WORKFLOWS,
 };
 use crate::ahjo;
 use crate::forge::{no_merge_method, Forge, GhForge, NewPullRequest, RepoSettings};
@@ -21,7 +21,7 @@ use crate::home::Home;
 use crate::jono::{self, Status};
 use crate::mestari::arbiter::{own_brief, settle};
 use crate::mestari::boundary::EscalationReason;
-use crate::mestari::decide::boundary_touched;
+use crate::mestari::decide::{boundary_touched, environment_question};
 use crate::mestari::land::ci::{wait_for_ci, Ci};
 use crate::mestari::land::{escalate_as, parked_line};
 use crate::mestari::review::review_schema;
@@ -379,7 +379,7 @@ fn queued(scene: &Scene, round: u32, pr: &str) -> Result<RunReport> {
 /// The arbiter settles an environment change that couldn't be made, and `why`.
 fn to_arbiter(scene: &Scene, round: u32, need: &Need, why: &str) -> Result<RunReport> {
     progress(&format!("the environment change couldn't be made: {why}"));
-    let asked = format!("{}\n\n{why}", question(need.need));
+    let asked = format!("{}\n\n{why}", environment_question(need.need));
     settle(scene, &asked, "", need.failure, round)
 }
 
