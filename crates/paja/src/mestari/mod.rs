@@ -191,6 +191,14 @@ pub enum RunReport {
         why: String,
         rounds: u32,
     },
+    /// The checks couldn't run because the environment installed the wrong toolchain, so the run
+    /// made the environment change `pr` and it landed: the item is queued again, and its next run
+    /// starts from the default branch with the new toolchain. Nobody was asked.
+    Environment {
+        number: u64,
+        pr: String,
+        rounds: u32,
+    },
     /// The person pressed Ctrl-C. The item stays active, and the next `paja run` resumes it in
     /// the same environment.
     Stopped { number: u64, rounds: u32 },
@@ -1237,6 +1245,11 @@ fn run_item(
         kept,
         resumed,
     };
+    // An environment change the person approved lands first; the item goes on in its next run.
+    let events = home.events().read_all()?;
+    if let Some((round, held)) = environment::approved(&events, &item.repo, item.number) {
+        return environment::land_approved(&ctx.scene(base), &config, round, &held);
+    }
     let point = match resumed {
         true => Some(resume_point(
             &home.events().read_all()?,
@@ -1280,6 +1293,21 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     record_end(ctx, &state, &mut now, esc.end)?;
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
+                }
+                Then::Environment(need) => {
+                    let detail = need.clone();
+                    let end = RoundEnd::Ended {
+                        verdict: RoundVerdict::Question,
+                        detail,
+                    };
+                    record_end(ctx, &state, &mut now, end)?;
+                    let failure = state.feedback.clone();
+                    let need = environment::Need {
+                        need: &need,
+                        failure: &failure,
+                    };
+                    let scene = ctx.scene(&state.base);
+                    return environment::change(&scene, ctx.config, round, &need);
                 }
                 Then::Ask(ask) => {
                     let report = ask_person(&ctx.scene(&state.base), round, ask);
@@ -1538,7 +1566,9 @@ fn builder_done(
     }
     if let Some(need) = built.environment {
         progress("the builder says the environment installs the wrong toolchain");
-        return Ok(Some(Build::Environment(need)));
+        let events = ctx.home.events().read_all()?;
+        let made = environment::made(&events, &ctx.item.repo, ctx.item.number);
+        return Ok(Some(Build::Environment { need, made }));
     }
     if let Some(asked) = built.question {
         progress("the builder asked for a decision");

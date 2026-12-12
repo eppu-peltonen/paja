@@ -40,8 +40,8 @@ pub(in crate::mestari) enum Build {
     /// The builder asked for a decision.
     Asked(String),
     /// The builder found the checks can't run because the environment installs the wrong
-    /// toolchain; what they need.
-    Environment(String),
+    /// toolchain: what they need, and how many environment changes runs made for the item before.
+    Environment { need: String, made: u32 },
     /// The builder hit its turn limit (`note` says which), with a merge it left unfinished and
     /// what it hands the next session.
     TurnLimit {
@@ -131,6 +131,10 @@ pub(in crate::mestari) enum Then {
     Hold(Option<RoundEnd>),
     /// Back to the builder: the next round starts from the run's state.
     Back(Back),
+    /// Make the environment change the checks need ([`super::ENVIRONMENT_CHANGES`]): Paja
+    /// commits the setup script and the CI toolchain version on a branch of their own, and lands
+    /// that pull request or holds it at the safety boundary for the person's approval.
+    Environment(String),
     /// Ask the arbiter, then the person.
     Escalate(Escalation),
     /// Ask the person at once, with Mestari's own brief: no agent can settle it.

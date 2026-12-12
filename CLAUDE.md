@@ -81,7 +81,9 @@ the real repository, to the smoke tests.
   issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
   (with `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and
   pushed under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent),
-  `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs`
+  `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers),
+  `environment.rs` (an item's environment change: `.paja/setup` and the CI toolchain version, as its own pull
+  request; `environment/change.rs` makes it), `pool.rs`
   (`paja run --workers`: workers, each a `paja run --item` of its own; `pool/admit.rs`, the pool's choice of which
   items to admit and plan), `interview.rs` (`paja project`: Mestari's planning interview for a new project, its
   prompt, schema and agent call on the `interview` role with no tools; `interview/tree.rs`, the `interview.*` events

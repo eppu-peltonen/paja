@@ -26,6 +26,10 @@ pub(super) use steps::{
 /// keep a job queued for a while, and another wait is what a person would answer then.
 pub(super) const CI_WAITS: u32 = 3;
 
+/// The most environment changes runs make for one item: a change that didn't make the checks
+/// run is the arbiter's to settle, so an item never loops through environment changes.
+pub(super) const ENVIRONMENT_CHANGES: u32 = 2;
+
 /// What round `round` does next, now that `happened`, and the state it goes on with.
 pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, RunState) {
     let mut state = state;
@@ -151,9 +155,11 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 detail: asked,
             },
         }),
-        // An environment that installs the wrong toolchain is a technical question: the arbiter
-        // settles it, and the person is never asked to edit the environment files.
-        Build::Environment(need) => Then::Escalate(Escalation {
+        // An environment that installs the wrong toolchain is the run's to change; past the
+        // cap, a technical question the arbiter settles. The person is never asked to edit the
+        // environment files.
+        Build::Environment { need, made } if made < ENVIRONMENT_CHANGES => Then::Environment(need),
+        Build::Environment { need, .. } => Then::Escalate(Escalation {
             question: super::environment::question(&need),
             quoted: String::new(),
             context: String::new(),

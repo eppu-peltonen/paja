@@ -24,7 +24,7 @@ use crate::events::Event;
 use crate::home::{Home, HomeLock};
 
 mod escalated;
-pub use escalated::{Escalated, Held};
+pub use escalated::{EnvironmentHeld, Escalated, Held};
 mod problem;
 pub use problem::Problem;
 
