@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
-use super::plan::{ItemRef, Milestone, Plan};
+use super::plan::{ItemKind, ItemRef, Milestone, Plan};
 use super::tree::{next, By, Made, Next, Tree, EV_MADE};
 use super::{after_a_stop, load, plan_step, prompt, record, show, Interview};
 use crate::home::Home;
@@ -199,8 +199,8 @@ pub fn plan_markdown(name: &str, plan: &Plan) -> String {
 const MILESTONES_HEADING: &str = "## Milestones";
 
 /// `docs/plan.md`'s Milestones section: every milestone with its goal and its items, each filed
-/// item with its issue number from `filed`. Only the first is filed when the project is
-/// connected; each next one once the one before it is done.
+/// item with its issue number from `filed`, and the person's items marked as theirs. Only the
+/// first is filed when the project is connected; each next one once the one before it is done.
 pub fn milestones_markdown(
     milestones: &[Milestone],
     filed: &BTreeMap<ItemRef, (u64, String)>,
@@ -209,6 +209,16 @@ pub fn milestones_markdown(
         "{MILESTONES_HEADING}\n\nBuilt in this order. Paja files a milestone's items as issues \
          once every issue of the milestone before it is closed.\n"
     );
+    let theirs = milestones
+        .iter()
+        .flat_map(|m| &m.items)
+        .any(|item| item.kind == ItemKind::Person);
+    if theirs {
+        text.push_str(
+            "\nAn item marked *for you* is a step only you can take; Paja files it with no \
+             label, and the items that depend on it wait until you close it.\n",
+        );
+    }
     for (m, milestone) in (1..).zip(milestones) {
         text.push_str(&format!(
             "\n### {m}. {}\n\n{}\n\n",
@@ -223,7 +233,11 @@ pub fn milestones_markdown(
                 })
                 .map(|(n, _)| format!(" (#{n})"))
                 .unwrap_or_default();
-            text.push_str(&format!("{i}. {}{number}\n", one_line(&item.title)));
+            let mark = match item.kind {
+                ItemKind::Build => "",
+                ItemKind::Person => " *for you*",
+            };
+            text.push_str(&format!("{i}. {}{mark}{number}\n", one_line(&item.title)));
         }
     }
     text
@@ -277,13 +291,14 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::milestones_markdown;
-    use crate::mestari::interview::plan::{ItemRef, Milestone, PlannedIssue};
+    use crate::mestari::interview::plan::{ItemKind, ItemRef, Milestone, PlannedIssue};
 
     fn milestones() -> Vec<Milestone> {
         let item = |title: &str| PlannedIssue {
             title: title.into(),
             body: "B".into(),
             depends_on: vec![],
+            kind: ItemKind::Build,
         };
         vec![
             Milestone {
@@ -294,7 +309,13 @@ mod tests {
             Milestone {
                 title: "Sharing".into(),
                 goal: "Lists are shared.".into(),
-                items: vec![item("Share"), item("Revoke")],
+                items: vec![
+                    item("Share"),
+                    PlannedIssue {
+                        kind: ItemKind::Person,
+                        ..item("Choose a host")
+                    },
+                ],
             },
         ]
     }
@@ -322,8 +343,12 @@ mod tests {
         assert!(
             text.contains(
                 "### 1. One list\n\nBooks can be added.\n\n1. Skeleton (#11)\n2. Add a book (#12)\n\n\
-                 ### 2. Sharing\n\nLists are shared.\n\n1. Share\n2. Revoke\n"
+                 ### 2. Sharing\n\nLists are shared.\n\n1. Share\n2. Choose a host *for you*\n"
             ),
+            "{text}"
+        );
+        assert!(
+            text.contains("An item marked *for you* is a step only you can take"),
             "{text}"
         );
     }
