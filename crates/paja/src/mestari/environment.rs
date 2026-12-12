@@ -5,8 +5,11 @@
 //! files (`decide/environment.rs` decides when, and words the arbiter's question past that). This
 //! module owns what the environment agent and the change's two reviewers are asked, what a change
 //! may edit ([`edits`]), when its reviews let it land ([`reviewed`]), and when the person approved
-//! one held at the safety boundary. Making it (git, the forge) is `change.rs`'s. It lives under
-//! `land/` because it lands pull requests.
+//! one held at the safety boundary. Making it (git, the forge) is `change.rs`'s. It lands pull
+//! requests, so it is high risk; it sits beside `land`, not in it, since it uses `boundary` and
+//! `arbiter`, which use `land`.
+//!
+//! Used by: `mod`.
 
 use serde_json::{json, Value};
 

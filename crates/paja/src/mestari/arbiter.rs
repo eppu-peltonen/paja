@@ -5,7 +5,7 @@
 //! once a second arbiter agrees (`second.rs`); the limits on how often it answers are enforced
 //! here, in code, not only in its prompt.
 //!
-//! Used by: `mod`, `spec`, `survey`.
+//! Used by: `mod`, `environment`, `spec`, `survey`.
 
 use std::path::Path;
 

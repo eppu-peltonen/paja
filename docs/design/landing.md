@@ -191,8 +191,8 @@ An environment that installs the wrong toolchain is one of those technical quest
 `.paja/setup` or the CI workflow installs another version than the project needs, the builder doesn't work around it,
 edit those files or ask: it ends its final message with a `PAJA-ENVIRONMENT:` line naming the toolchain and version
 the checks need. The run then makes the environment change itself (`Build::Environment` becomes `Then::Environment` in
-`decide.rs`). It lands a pull request, so it lives under `mestari/land/` (`land/environment.rs`, and
-`land/environment/change.rs`, which makes it) and is high risk:
+`decide.rs`). It lands a pull request, so `mestari/environment.rs` and `mestari/environment/change.rs` (which makes it)
+are high risk. They sit beside `land`, not in it: they use `boundary` and `arbiter`, which use `land`.
 
 - A read-only environment agent (step role `environment`, on the builder's model) reads the need, the checks' last
   failure, and the default branch's `.paja/setup` and workflows, and proposes a whole new setup script and, for each
