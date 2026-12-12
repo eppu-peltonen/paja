@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::tree::{
-    By, Decision, Plan, PlannedIssue, Proposal, Question, SpecAnswer, Tree, MAX_ROUNDS,
+    By, Decision, Plan, PlannedIssue, Proposal, Question, SpecAnswer, Tree, MAX_ROUNDS, MAX_STACKS,
     ROUND_QUESTIONS,
 };
 use crate::mestari::problems::{property, report_problems, Reports};
@@ -20,9 +20,6 @@ pub(super) const HOW: Reports = Reports::Schema("problems");
 
 /// The fewest and most issues a plan holds.
 const PLAN_ISSUES: std::ops::RangeInclusive<usize> = 3..=8;
-
-/// The most stacks a plan names.
-const MAX_STACKS: usize = 4;
 
 /// How Mestari weighs a dependency, in the round prompt and the plan prompt alike.
 const DEPENDENCIES: &str = "Weigh each dependency: add one only where it saves more than it \
@@ -48,18 +45,21 @@ pub fn round_prompt(tree: &Tree, round: u32) -> String {
          plan you write at the end builds what they mean. This is round {round} of at most \
          {MAX_ROUNDS}.\n\n\
          Ask product and intent questions: what the product does, for whom, what matters most, \
-         what is out of scope. Then work out the parts the product needs, such as where its \
-         data is kept, a backend API, a frontend or how it runs, and for each part ask one \
-         `preference` question: whether the person prefers a technology for that part. Its \
-         `title` names the part, its `body` says what the part does in this product and, in a \
-         sentence, why the one you `recommend` is a mainstream choice for it, and its `options` \
-         are the technologies that fit it, that one among them, and `No preference` last. \
-         {DEPENDENCIES} Ask about the parts only once what the product does is \
-         clear enough to tell what it needs (`requires` the questions that decide it), and \
-         never about the rest (test tools, libraries, versions): you decide those yourself when \
-         you write the plan. A preference the person already gave (in `<prefer>` or an answer) or the spec \
-         names settles its part. \
-         Don't ask what is already settled below.\n\n\
+         what is out of scope. Then work out the parts the product needs, and for each part ask \
+         one `preference` question: whether the person prefers a technology for that part. A \
+         part is one of the few things a stack is named for: the language, the framework or \
+         engine, the data store, where it runs; there are at most {MAX_STACKS} of them over the \
+         whole interview, and Paja asks no more. Its `title` names the part, its `body` says \
+         what the part does in this product and, in a sentence, why the one you `recommend` is \
+         a mainstream choice for it, and its `options` are the technologies that fit it, that \
+         one among them, and `No preference` last. {DEPENDENCIES} Ask about the parts only once \
+         what the product does is clear enough to tell what it needs (`requires` the questions \
+         that decide it), and never about the rest: sub-systems of a framework or engine \
+         (rendering, input, physics, UI toolkit, serialisation, numeric methods), every \
+         library, test tools and versions are yours to choose when you write the plan, each in \
+         `technical` with its `why`, and the person can still change any of them when they \
+         review the plan. A preference the person already gave (in `<prefer>` or an answer) or \
+         the spec names settles its part. Don't ask what is already settled below.\n\n\
          {first}Then list in `questions` every question still worth asking, most important \
          first: Paja asks at most {ROUND_QUESTIONS} a round, only those whose `requires` (the \
          ids of questions whose answer this one depends on) are settled, and keeps the rest for \

@@ -782,9 +782,10 @@ three more):
    `interview.filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
    folder and name, each written under the home lock. What happens next (ask a round, settle the rest by Mestari's
    recommendations, write the plan) is the pure `tree::next`, tested without an agent. A round asks at most six product,
-   intent and preference questions that can be asked now (a preference question names one part the product needs, such
-   as its storage, backend or frontend, and offers the technologies that fit it, Mestari's choice recommended and `No
-   preference` last; test tools, libraries and versions are Mestari's own; both prompts have Mestari weigh each
+   intent and preference questions that can be asked now (a preference question names one of the plan's few parts: its
+   language, framework or engine, data store or where it runs; the tree keeps at most four, `MAX_STACKS`, over the
+   interview and drops the rest; it offers the technologies that fit the part, Mestari's choice recommended and `No
+   preference` last; sub-systems of a framework or engine, libraries, test tools and versions are Mestari's own; both prompts have Mestari weigh each
    dependency: one only where it saves more than it costs to keep, the standard library or plain code where they do the
    job, and then a widely used, maintained package, never a little-known one), each with Mestari's recommended answer;
    what the person's spec answers is settled from it, with the line used; after round eight, or when the person asks,

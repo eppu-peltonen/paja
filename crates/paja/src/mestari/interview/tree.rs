@@ -31,6 +31,9 @@ pub const EV_CONNECTED: &str = "interview.connected";
 pub const ROUND_QUESTIONS: usize = 6;
 /// The rounds the person answers before the rest take Mestari's recommendations.
 pub const MAX_ROUNDS: u32 = 8;
+/// The most stacks a plan names, and so the most parts the person is asked a preference for over
+/// the whole interview.
+pub const MAX_STACKS: usize = 4;
 
 /// One question Mestari asks: about the product, the intent, or a preference for a part.
 /// `recommended` is the index of the option Mestari recommends, counted from 0; `requires` the ids
@@ -55,8 +58,10 @@ pub enum Kind {
     Product,
     /// Why and for whom: its users, its scope, what matters most.
     Intent,
-    /// Whether the person prefers a technology for one part the product needs (its storage, its
-    /// backend, its frontend), with Mestari's own choice as the recommendation.
+    /// Whether the person prefers a technology for one of the plan's few parts (its language,
+    /// framework or engine, data store, where it runs), with Mestari's own choice as the
+    /// recommendation. At most [`MAX_STACKS`] are kept over the whole interview; sub-systems and
+    /// libraries are Mestari's to choose in the plan.
     Preference,
 }
 
@@ -206,6 +211,8 @@ pub struct Tree {
     pub spec_answers: Vec<SpecAnswer>,
     /// The questions of the latest proposal.
     pub proposed: Vec<Question>,
+    /// The ids of the `preference` questions settled so far, which count towards [`MAX_STACKS`].
+    preferences: BTreeSet<String>,
     /// Whether the latest proposal came after the latest answers.
     pub proposed_since_answered: bool,
     /// The rounds answered so far.
@@ -257,6 +264,7 @@ impl Tree {
             settled: Vec::new(),
             spec_answers: Vec::new(),
             proposed: Vec::new(),
+            preferences: BTreeSet::new(),
             proposed_since_answered: false,
             rounds: 0,
             rest: false,
@@ -356,6 +364,12 @@ impl Tree {
                     return;
                 };
                 for decision in answered.settled {
+                    let preference = self.proposed.iter().find(|q| {
+                        q.kind == Kind::Preference && Some(&q.id) == decision.id.as_ref()
+                    });
+                    if let Some(q) = preference {
+                        self.preferences.insert(q.id.clone());
+                    }
                     self.settle(decision);
                 }
                 self.rounds = self.rounds.max(answered.round);
@@ -406,8 +420,28 @@ impl Tree {
                 self.spec_answers.push(answer);
             }
         }
-        self.proposed = proposal.questions;
+        self.proposed = self.within_preference_budget(proposal.questions);
         self.proposed_since_answered = true;
+    }
+
+    /// `questions` with the `preference` questions past [`MAX_STACKS`] over the interview
+    /// dropped, in the order proposed: those settled count, and Mestari decides the rest in the
+    /// plan. Product and intent questions, and a question already settled (by the person, the
+    /// spec or Mestari), all stay without taking a place; [`Tree::open`] never asks the settled.
+    fn within_preference_budget(&self, questions: Vec<Question>) -> Vec<Question> {
+        let mut left = MAX_STACKS.saturating_sub(self.preferences.len());
+        let settled = self.settled_ids();
+        questions
+            .into_iter()
+            .filter(|q| {
+                if q.kind != Kind::Preference || settled.contains(q.id.as_str()) {
+                    return true;
+                }
+                let keep = left > 0;
+                left = left.saturating_sub(1);
+                keep
+            })
+            .collect()
     }
 
     fn settle(&mut self, decision: Decision) {
