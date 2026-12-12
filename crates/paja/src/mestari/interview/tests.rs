@@ -4,11 +4,12 @@
 use serde_json::json;
 
 use super::make::plan_markdown;
+use super::plan::Plan;
 use super::prompt::{self, RoundAnswer};
 use super::tree::{
-    next, recommendations, settle_rest_round, By, Decision, Kind, Next, Plan, Proposal, Question,
-    Spec, SpecAnswer, Started, Tree, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED, EV_STARTED,
-    MAX_ROUNDS, MAX_STACKS, ROUND_QUESTIONS,
+    next, recommendations, settle_rest_round, By, Decision, Kind, Next, Proposal, Question, Spec,
+    SpecAnswer, Started, Tree, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS,
+    MAX_STACKS, ROUND_QUESTIONS,
 };
 use crate::events::Event;
 
@@ -366,39 +367,39 @@ fn paja_keeps_only_questions_it_can_ask_and_spec_answers_quoted_from_the_spec() 
 }
 
 #[test]
-fn a_plan_needs_three_to_eight_issues_each_after_what_it_depends_on() {
+fn a_plan_is_milestones_of_items_each_after_what_it_depends_on() {
     let mut log = Log::new();
     log.asked(vec![question("q1", &[])])
         .answered(1, &["q1"], false);
     let tree = log.tree();
-    let plan = |issues: serde_json::Value| {
+    let plan = |items: serde_json::Value| {
         prompt::plan(
             &tree,
             serde_json::from_value(json!({
                 "summary": "A list of books.", "users": "Readers", "stories": ["Add a book", " "],
-                "out_of_scope": [], "stacks": ["rust"], "issues": issues,
+                "out_of_scope": [], "stacks": ["rust"],
+                "milestones": [{"title": "First", "goal": "One list.", "items": items}],
                 "technical": [{"title": "Language", "answer": "Rust", "why": "Preferred."}]
             }))
             .unwrap(),
         )
     };
-    let issue = |deps: &[usize]| json!({"title": "Slice", "body": "B", "depends_on": deps});
-    let made = plan(json!([issue(&[]), issue(&[1]), issue(&[1, 2])])).unwrap();
+    let item = |deps: &[&str]| json!({"title": "Slice", "body": "B", "depends_on": deps});
+    let made = plan(json!([item(&[]), item(&["1.1"]), item(&["1.1", "1.2"])])).unwrap();
     assert_eq!(made.stories, ["Add a book"]);
+    assert_eq!(made.milestones[0].items.len(), 3);
     let by: Vec<(&str, By)> = made
         .decisions
         .iter()
         .map(|d| (d.title.as_str(), d.by))
         .collect();
     assert_eq!(by, [("Title q1", By::Person), ("Language", By::Mestari)]);
-    let err = plan(json!([issue(&[]), issue(&[])]))
+    let err = plan(json!([item(&[])])).unwrap_err().to_string();
+    assert!(err.contains("milestone 1 of the plan has 1 items"), "{err}");
+    let err = plan(json!([item(&[]), item(&["1.2"]), item(&[])]))
         .unwrap_err()
         .to_string();
-    assert!(err.contains("2 issues, not 3 to 8"), "{err}");
-    let err = plan(json!([issue(&[]), issue(&[2]), issue(&[])]))
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("issue 2 of the plan depends on 2"), "{err}");
+    assert!(err.contains("item 1.2 of the plan depends on 1.2"), "{err}");
 }
 
 #[test]
@@ -437,7 +438,10 @@ fn the_prompts_fence_what_the_person_wrote_as_data() {
     assert!(text.contains("- q1: Title q1"), "{text}");
     let plan = prompt::plan_prompt(&tree);
     assert!(plan.starts_with("PAJA-INTERVIEW-PLAN."), "{plan}");
-    assert!(plan.contains("3 to 8 `issues`"), "{plan}");
+    assert!(
+        plan.contains("1 to 8 `milestones`") && plan.contains("2 to 15 `items`"),
+        "{plan}"
+    );
     assert!(plan.contains(few), "{plan}");
 }
 
@@ -477,11 +481,11 @@ fn a_note_revises_the_plan_and_is_the_persons_decision_until_the_project_is_made
         &tree,
         serde_json::from_value(json!({
             "summary": "S", "users": "U", "stories": [], "out_of_scope": [], "stacks": ["rust"],
-            "technical": [], "issues": [
+            "technical": [], "milestones": [{"title": "M", "goal": "G", "items": [
                 {"title": "A", "body": "B", "depends_on": []},
-                {"title": "B", "body": "B", "depends_on": [1]},
-                {"title": "C", "body": "B", "depends_on": [2]}
-            ]
+                {"title": "B", "body": "B", "depends_on": ["1.1"]},
+                {"title": "C", "body": "B", "depends_on": ["1.2"]}
+            ]}]
         }))
         .unwrap(),
     )
@@ -517,7 +521,7 @@ fn the_plans_markdown_says_who_made_each_decision_and_why() {
         ],
         stacks: vec!["rust".to_string()],
         technologies: vec!["Rust".to_string(), "SQLite".to_string()],
-        issues: vec![],
+        milestones: vec![],
     };
     let text = plan_markdown("books", &plan);
     assert!(

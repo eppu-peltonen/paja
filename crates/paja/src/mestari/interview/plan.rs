@@ -1,0 +1,371 @@
+//! The plan's shape: its milestones, each a few items, and the items an item depends on, named
+//! `<milestone>.<item>` (from 1). Owns the limits a plan is held to, the check of the agent's
+//! milestones against them, and how a plan recorded before milestones (a flat `issues` list)
+//! replays: as one milestone holding those issues.
+
+use std::fmt;
+use std::ops::RangeInclusive;
+
+use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
+
+use super::tree::Decision;
+
+/// The fewest and most milestones a plan holds.
+pub const MILESTONES: RangeInclusive<usize> = 1..=8;
+/// The fewest and most items a milestone holds.
+pub const ITEMS: RangeInclusive<usize> = 2..=15;
+
+/// An item of the plan by its place: its milestone and its place in that milestone, from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ItemRef {
+    pub milestone: usize,
+    pub item: usize,
+}
+
+impl fmt::Display for ItemRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.milestone, self.item)
+    }
+}
+
+impl std::str::FromStr for ItemRef {
+    type Err = anyhow::Error;
+
+    /// `<milestone>.<item>`, both from 1.
+    fn from_str(text: &str) -> Result<Self> {
+        let place = |part: &str| part.trim().parse::<usize>().ok().filter(|&n| n > 0);
+        let (milestone, item) = text
+            .split_once('.')
+            .and_then(|(m, i)| Some((place(m)?, place(i)?)))
+            .ok_or_else(|| anyhow!("{text:?} is not `<milestone>.<item>`"))?;
+        Ok(ItemRef { milestone, item })
+    }
+}
+
+impl Serialize for ItemRef {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ItemRef {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// One item of a milestone, filed as one issue; `depends_on` names earlier items.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedIssue {
+    pub title: String,
+    pub body: String,
+    pub depends_on: Vec<ItemRef>,
+}
+
+/// One milestone of the plan: what it reaches, and its items in build order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Milestone {
+    pub title: String,
+    pub goal: String,
+    pub items: Vec<PlannedIssue>,
+}
+
+/// The plan an interview ends with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Recorded")]
+pub struct Plan {
+    pub summary: String,
+    pub users: String,
+    pub stories: Vec<String>,
+    pub out_of_scope: Vec<String>,
+    pub decisions: Vec<Decision>,
+    /// The languages and frameworks the code is written in, which its skeleton is made for.
+    pub stacks: Vec<String>,
+    /// A short name for every technology the plan uses, for the person. Replay fills it from
+    /// `stacks` in a plan written before it was asked for, so every reader finds it filled.
+    #[serde(default)]
+    pub technologies: Vec<String>,
+    pub milestones: Vec<Milestone>,
+}
+
+impl Plan {
+    /// The item at `at`, if the plan has one there.
+    pub fn item(&self, at: ItemRef) -> Option<&PlannedIssue> {
+        let milestone = self.milestones.get(at.milestone.checked_sub(1)?)?;
+        milestone.items.get(at.item.checked_sub(1)?)
+    }
+}
+
+/// A plan as the log holds it: with `milestones`, or from before them with a flat `issues` list.
+#[derive(Deserialize)]
+struct Recorded {
+    summary: String,
+    users: String,
+    stories: Vec<String>,
+    out_of_scope: Vec<String>,
+    decisions: Vec<Decision>,
+    stacks: Vec<String>,
+    #[serde(default)]
+    technologies: Vec<String>,
+    #[serde(default)]
+    milestones: Vec<Milestone>,
+    #[serde(default)]
+    issues: Vec<FlatIssue>,
+}
+
+/// An issue of a plan written before milestones: `depends_on` counts places in its flat list.
+#[derive(Deserialize)]
+struct FlatIssue {
+    title: String,
+    body: String,
+    depends_on: Vec<usize>,
+}
+
+impl From<Recorded> for Plan {
+    fn from(r: Recorded) -> Self {
+        let mut milestones = r.milestones;
+        if milestones.is_empty() && !r.issues.is_empty() {
+            let items = r
+                .issues
+                .into_iter()
+                .map(|issue| PlannedIssue {
+                    title: issue.title,
+                    body: issue.body,
+                    depends_on: issue
+                        .depends_on
+                        .into_iter()
+                        .map(|item| ItemRef { milestone: 1, item })
+                        .collect(),
+                })
+                .collect();
+            milestones.push(Milestone {
+                title: "The first issues".to_string(),
+                goal: "The smallest end-to-end piece, then what builds on it.".to_string(),
+                items,
+            });
+        }
+        Plan {
+            summary: r.summary,
+            users: r.users,
+            stories: r.stories,
+            out_of_scope: r.out_of_scope,
+            decisions: r.decisions,
+            stacks: r.stacks,
+            technologies: r.technologies,
+            milestones,
+        }
+    }
+}
+
+/// A milestone as the plan agent gives it, its dependencies not read yet.
+#[derive(Debug, Deserialize)]
+pub struct AnsweredMilestone {
+    title: String,
+    goal: String,
+    items: Vec<AnsweredItem>,
+}
+
+/// An item as the plan agent gives it.
+#[derive(Debug, Deserialize)]
+struct AnsweredItem {
+    title: String,
+    body: String,
+    depends_on: Vec<String>,
+}
+
+/// The agent's `answered` milestones, held to the limits: [`MILESTONES`] milestones of [`ITEMS`]
+/// items each, every item titled and depending only on earlier items. Refused otherwise, naming
+/// the milestone and the item.
+pub fn milestones(answered: Vec<AnsweredMilestone>) -> Result<Vec<Milestone>> {
+    let count = answered.len();
+    if !MILESTONES.contains(&count) {
+        bail!(
+            "the plan has {count} milestones, not {} to {}",
+            MILESTONES.start(),
+            MILESTONES.end()
+        );
+    }
+    let mut milestones: Vec<Milestone> = Vec::new();
+    for (m, milestone) in (1..).zip(answered) {
+        if milestone.title.trim().is_empty() {
+            bail!("milestone {m} of the plan has no title");
+        }
+        let count = milestone.items.len();
+        if !ITEMS.contains(&count) {
+            bail!(
+                "milestone {m} of the plan has {count} items, not {} to {}; split or merge them",
+                ITEMS.start(),
+                ITEMS.end()
+            );
+        }
+        let mut items = Vec::new();
+        for (i, item) in (1..).zip(milestone.items) {
+            let here = ItemRef {
+                milestone: m,
+                item: i,
+            };
+            if item.title.trim().is_empty() {
+                bail!("item {here} of the plan has no title");
+            }
+            let depends_on = item
+                .depends_on
+                .iter()
+                .map(|d| {
+                    let on: ItemRef = d
+                        .parse()
+                        .map_err(|e| anyhow!("item {here} of the plan depends on {e}"))?;
+                    let earlier = on < here
+                        && (on.milestone == m && on.item < i
+                            || milestones
+                                .get(on.milestone - 1)
+                                .is_some_and(|earlier| on.item <= earlier.items.len()));
+                    if !earlier {
+                        bail!(
+                            "item {here} of the plan depends on {on}, which is not an earlier item"
+                        );
+                    }
+                    Ok(on)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            items.push(PlannedIssue {
+                title: item.title,
+                body: item.body,
+                depends_on,
+            });
+        }
+        milestones.push(Milestone {
+            title: milestone.title.trim().to_string(),
+            goal: milestone.goal.trim().to_string(),
+            items,
+        });
+    }
+    Ok(milestones)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{milestones, ItemRef, Plan};
+
+    fn items(n: usize) -> Vec<serde_json::Value> {
+        (0..n)
+            .map(|_| json!({"title": "Slice", "body": "B", "depends_on": []}))
+            .collect()
+    }
+
+    fn check(answer: serde_json::Value) -> Result<Vec<super::Milestone>, String> {
+        milestones(serde_json::from_value(answer).unwrap()).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_plan_in_milestones_parses_with_its_dependencies() {
+        let mut second = items(2);
+        second[1]["depends_on"] = json!(["1.2", "2.1"]);
+        let made = check(json!([
+            {"title": "Walking skeleton", "goal": "One screen.", "items": items(3)},
+            {"title": "More", "goal": "G", "items": second}
+        ]))
+        .unwrap();
+        assert_eq!(made.len(), 2);
+        assert_eq!(made[0].items.len(), 3);
+        let on: Vec<String> = made[1].items[1]
+            .depends_on
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(on, ["1.2", "2.1"]);
+    }
+
+    #[test]
+    fn a_milestone_of_one_or_sixteen_items_is_refused_by_its_number() {
+        let err = check(json!([
+            {"title": "A", "goal": "G", "items": items(2)},
+            {"title": "B", "goal": "G", "items": items(1)}
+        ]))
+        .unwrap_err();
+        assert!(
+            err.contains("milestone 2 of the plan has 1 items, not 2 to 15"),
+            "{err}"
+        );
+        let err = check(json!([{"title": "A", "goal": "G", "items": items(16)}])).unwrap_err();
+        assert!(
+            err.contains("milestone 1 of the plan has 16 items"),
+            "{err}"
+        );
+        let err = check(json!([])).unwrap_err();
+        assert!(err.contains("0 milestones, not 1 to 8"), "{err}");
+    }
+
+    #[test]
+    fn an_item_may_depend_only_on_an_earlier_item_that_is_there() {
+        let depending = |on: &str| {
+            let mut first = items(3);
+            first[1]["depends_on"] = json!([on]);
+            check(json!([
+                {"title": "A", "goal": "G", "items": first},
+                {"title": "B", "goal": "G", "items": items(2)}
+            ]))
+        };
+        assert!(depending("1.1").is_ok());
+        for later in ["1.2", "1.3", "2.1"] {
+            let err = depending(later).unwrap_err();
+            assert!(
+                err.contains(&format!(
+                    "item 1.2 of the plan depends on {later}, which is not an earlier item"
+                )),
+                "{err}"
+            );
+        }
+        let mut second = items(2);
+        second[0]["depends_on"] = json!(["1.9"]);
+        let err = check(json!([
+            {"title": "A", "goal": "G", "items": items(2)},
+            {"title": "B", "goal": "G", "items": second}
+        ]))
+        .unwrap_err();
+        assert!(err.contains("item 2.1 of the plan depends on 1.9"), "{err}");
+        let err = depending("one").unwrap_err();
+        assert!(
+            err.contains("item 1.2 of the plan depends on \"one\""),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_flat_plan_from_an_older_log_replays_as_one_milestone() {
+        let plan: Plan = serde_json::from_value(json!({
+            "summary": "S", "users": "U", "stories": [], "out_of_scope": [], "decisions": [],
+            "stacks": ["rust"], "issues": [
+                {"title": "One", "body": "B", "depends_on": []},
+                {"title": "Two", "body": "B", "depends_on": [1]}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(plan.milestones.len(), 1);
+        let titles: Vec<&str> = plan.milestones[0]
+            .items
+            .iter()
+            .map(|i| i.title.as_str())
+            .collect();
+        assert_eq!(titles, ["One", "Two"]);
+        let two = plan
+            .item(ItemRef {
+                milestone: 1,
+                item: 2,
+            })
+            .unwrap();
+        assert_eq!(
+            two.depends_on,
+            [ItemRef {
+                milestone: 1,
+                item: 1
+            }]
+        );
+        // Written again, it is a plan in milestones and reads back the same.
+        let again: Plan = serde_json::from_value(serde_json::to_value(&plan).unwrap()).unwrap();
+        assert_eq!(again, plan);
+    }
+}

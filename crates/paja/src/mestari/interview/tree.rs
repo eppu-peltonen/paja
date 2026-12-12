@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::plan::{ItemRef, Plan};
 use crate::events::Event;
 use crate::run::StepUsage;
 
@@ -20,7 +21,7 @@ pub const EV_ANSWERED: &str = "interview.answered";
 pub const EV_PLANNED: &str = "interview.planned";
 /// The planned project was made: a [`Made`].
 pub const EV_MADE: &str = "interview.made";
-/// One of the plan's issues was filed on the repository the made project was connected to: a
+/// One of the plan's items was filed on the repository the made project was connected to: a
 /// [`Filed`].
 pub const EV_FILED: &str = "interview.filed";
 /// The made project was connected to its GitHub repository and every one of the plan's issues
@@ -95,31 +96,6 @@ pub struct Decision {
     pub why: String,
 }
 
-/// One issue of the plan; `depends_on` names earlier issues by their place in the plan, from 1.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PlannedIssue {
-    pub title: String,
-    pub body: String,
-    pub depends_on: Vec<usize>,
-}
-
-/// The plan an interview ends with.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Plan {
-    pub summary: String,
-    pub users: String,
-    pub stories: Vec<String>,
-    pub out_of_scope: Vec<String>,
-    pub decisions: Vec<Decision>,
-    /// The languages and frameworks the code is written in, which its skeleton is made for.
-    pub stacks: Vec<String>,
-    /// A short name for every technology the plan uses, for the person. Replay fills it from
-    /// `stacks` in a plan written before it was asked for, so every reader finds it filled.
-    #[serde(default)]
-    pub technologies: Vec<String>,
-    pub issues: Vec<PlannedIssue>,
-}
-
 /// The person's spec file, as it was read when the interview started.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Spec {
@@ -181,14 +157,31 @@ pub struct Made {
     pub interview: u64,
 }
 
-/// `interview.filed`: the plan's issue at place `issue` (from 1) was filed as issue `number`, at
-/// `url`.
+/// `interview.filed`: the plan's item `issue` (from 1) of milestone `milestone` (from 1) was filed
+/// as issue `number`, at `url`. An event from before milestones has no `milestone`: its `issue`
+/// is a place in the flat list a plan then had, which replays as milestone 1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Filed {
     pub interview: u64,
+    #[serde(default = "first_milestone")]
+    pub milestone: usize,
     pub issue: usize,
     pub number: u64,
     pub url: String,
+}
+
+fn first_milestone() -> usize {
+    1
+}
+
+impl Filed {
+    /// The plan's item this filed.
+    pub fn item(&self) -> ItemRef {
+        ItemRef {
+            milestone: self.milestone,
+            item: self.issue,
+        }
+    }
 }
 
 /// `interview.connected`: the project interview `interview` made is connected to `repo`
@@ -223,8 +216,8 @@ pub struct Tree {
     pub notes: Vec<String>,
     /// Whether the planned project was made.
     pub made: bool,
-    /// The plan's issues filed so far, by their place in the plan (from 1).
-    pub filed: BTreeMap<usize, Filed>,
+    /// The plan's items filed so far, by their place in the plan.
+    pub filed: BTreeMap<ItemRef, Filed>,
     /// The GitHub repository the made project was connected to, once it was.
     pub connected: Option<String>,
     /// What the interview's agents spent.
@@ -394,7 +387,7 @@ impl Tree {
                 let Ok(filed) = serde_json::from_value::<Filed>(data) else {
                     return;
                 };
-                self.filed.entry(filed.issue).or_insert(filed);
+                self.filed.entry(filed.item()).or_insert(filed);
             }
             EV_CONNECTED => {
                 let Ok(connected) = serde_json::from_value::<Connected>(data) else {

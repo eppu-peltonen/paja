@@ -3,11 +3,13 @@
 //! plan's Markdown and summary redacted, the spec as it was read. Writing the project is
 //! `init`'s; [`made`] records `interview.made` once it is.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
-use super::tree::{next, By, Made, Next, Plan, Tree, EV_MADE};
+use super::plan::{ItemRef, Milestone, Plan};
+use super::tree::{next, By, Made, Next, Tree, EV_MADE};
 use super::{after_a_stop, load, plan_step, prompt, record, show, Interview};
 use crate::home::Home;
 use crate::mestari::triage::as_data;
@@ -154,6 +156,69 @@ pub fn plan_markdown(name: &str, plan: &Plan) -> String {
             one_line(&d.answer),
             one_line(&d.why)
         ));
+    }
+    text.push('\n');
+    text.push_str(&milestones_markdown(&plan.milestones, &BTreeMap::new()));
+    text
+}
+
+/// The heading of `docs/plan.md`'s Milestones section.
+const MILESTONES_HEADING: &str = "## Milestones";
+
+/// `docs/plan.md`'s Milestones section: every milestone with its goal and its items, each filed
+/// item with its issue number from `filed`. Only the first is filed when the project is
+/// connected; each next one once the one before it is done.
+pub fn milestones_markdown(
+    milestones: &[Milestone],
+    filed: &BTreeMap<ItemRef, (u64, String)>,
+) -> String {
+    let mut text = format!(
+        "{MILESTONES_HEADING}\n\nBuilt in this order. Paja files a milestone's items as issues \
+         once every issue of the milestone before it is closed.\n"
+    );
+    for (m, milestone) in (1..).zip(milestones) {
+        text.push_str(&format!(
+            "\n### {m}. {}\n\n{}\n\n",
+            one_line(&milestone.title),
+            one_line(&milestone.goal)
+        ));
+        for (i, item) in (1..).zip(&milestone.items) {
+            let number = filed
+                .get(&ItemRef {
+                    milestone: m,
+                    item: i,
+                })
+                .map(|(n, _)| format!(" (#{n})"))
+                .unwrap_or_default();
+            text.push_str(&format!("{i}. {}{number}\n", one_line(&item.title)));
+        }
+    }
+    text
+}
+
+/// `doc` with its Milestones section, up to the next heading of the same level or the end,
+/// replaced by `section`, or `section` added at the end when it has none.
+pub fn with_milestones(doc: &str, section: &str) -> String {
+    let lines: Vec<&str> = doc.lines().collect();
+    let Some(start) = lines
+        .iter()
+        .position(|l| l.trim_end() == MILESTONES_HEADING)
+    else {
+        return format!("{}\n\n{section}", doc.trim_end());
+    };
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| l.starts_with("## "))
+        .map_or(lines.len(), |at| start + 1 + at);
+    let mut text = lines[..start].join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(section);
+    if end < lines.len() {
+        text.push('\n');
+        text.push_str(&lines[end..].join("\n"));
+        text.push('\n');
     }
     text
 }

@@ -36,6 +36,7 @@ pub mod interview;
 mod item_env;
 mod land;
 pub mod live;
+mod next_milestone;
 pub mod plan;
 pub mod pool;
 mod pool_events;
@@ -727,6 +728,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         sync::synced(
             home,
             &repo,
+            &labels,
             jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,
         )
     } else {

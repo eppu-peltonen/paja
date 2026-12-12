@@ -42,16 +42,22 @@ use tree::{next, recommendations, Answered, Asked, Next, Planned, Spec, Started,
 mod answers;
 mod filing;
 mod make;
+mod milestones;
+mod plan;
 mod prompt;
 #[cfg(test)]
 mod tests;
 mod tree;
 
-pub use filing::{connected, filed, of_project, unconnected, PlanIssues, Unconnected};
-pub use make::{made, plan_markdown, ready, revise, Ready};
+pub use filing::{
+    connected, file_next_milestone, of_project, unconnected, NextMilestone, PlanIssues, Unconnected,
+};
+pub use make::{made, plan_markdown, ready, revise, with_milestones, Ready};
+pub use milestones::FiledIssue;
+pub use plan::{ItemRef, Milestone, Plan, PlannedIssue};
 pub use tree::{
-    By, Decision, Kind, Plan, PlannedIssue, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED,
-    EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
+    By, Decision, Kind, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED,
+    EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
 };
 
 /// The `.paja/models` role the interview's agent runs as.
@@ -548,8 +554,11 @@ impl Interview {
         if let Some(plan) = &self.plan {
             lines.push(format!("plan: {}", plan.summary));
             lines.push(format!("  technologies: {}", plan.technologies.join(", ")));
-            for (i, issue) in plan.issues.iter().enumerate() {
-                lines.push(format!("  {}. {}", i + 1, issue.title));
+            for (m, milestone) in (1..).zip(&plan.milestones) {
+                lines.push(format!("  milestone {m}: {}", milestone.title));
+                for (i, item) in (1..).zip(&milestone.items) {
+                    lines.push(format!("    {m}.{i}. {}", item.title));
+                }
             }
         }
         match self.state {

@@ -19501,11 +19501,11 @@ fn project_interview_asks_rounds_then_plans_and_show_matches() {
                 "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
                 "out_of_scope": ["Sharing"], "stacks": ["rust"],
                 "technical": [{"title": "Language", "answer": "Rust", "why": "Preferred and fits."}],
-                "issues": [
+                "milestones": [{"title": "First", "goal": "A list.", "items": [
                     {"title": "Skeleton", "body": "B", "depends_on": []},
-                    {"title": "Add a book", "body": "B", "depends_on": [1]},
-                    {"title": "List books", "body": "B", "depends_on": [2]}
-                ]
+                    {"title": "Add a book", "body": "B", "depends_on": ["1.1"]},
+                    {"title": "List books", "body": "B", "depends_on": ["1.2"]}
+                ]}]
             }),
         ),
     ];
@@ -19575,7 +19575,11 @@ fn project_interview_asks_rounds_then_plans_and_show_matches() {
     assert_eq!(out["state"], "planned", "{out}");
     assert!(out["round"].is_null(), "{out}");
     let plan = &out["plan"];
-    assert_eq!(plan["issues"].as_array().unwrap().len(), 3, "{out}");
+    assert_eq!(
+        plan["milestones"][0]["items"].as_array().unwrap().len(),
+        3,
+        "{out}"
+    );
     let by: Vec<(&str, &str)> = plan["decisions"]
         .as_array()
         .unwrap()
@@ -19709,11 +19713,11 @@ fn project_make_makes_the_planned_project_in_one_commit_and_a_note_only_revises_
             "summary": summary, "users": "Readers", "stories": ["Add a book"],
             "out_of_scope": ["Sharing"], "stacks": ["rust"],
             "technical": [{"title": "Language", "answer": "Rust", "why": "Fits a small tool."}],
-            "issues": [
+            "milestones": [{"title": "First", "goal": "A list.", "items": [
                 {"title": "Skeleton", "body": "B", "depends_on": []},
-                {"title": "Add a book", "body": "B", "depends_on": [1]},
-                {"title": "List books", "body": "B", "depends_on": [2]}
-            ]
+                {"title": "Add a book", "body": "B", "depends_on": ["1.1"]},
+                {"title": "List books", "body": "B", "depends_on": ["1.2"]}
+            ]}]
         })
     };
     let question = serde_json::json!({
@@ -19886,11 +19890,11 @@ fn project_make_makes_any_stack_mestari_names_usable_and_says_what_to_do_with_no
             "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
             "out_of_scope": [], "stacks": stacks,
             "technical": [{"title": "Language", "answer": "Rust", "why": "Fits."}],
-            "issues": [
+            "milestones": [{"title": "First", "goal": "A list.", "items": [
                 {"title": "Skeleton", "body": "B", "depends_on": []},
-                {"title": "Add a book", "body": "B", "depends_on": [1]},
-                {"title": "List books", "body": "B", "depends_on": [2]}
-            ]
+                {"title": "Add a book", "body": "B", "depends_on": ["1.1"]},
+                {"title": "List books", "body": "B", "depends_on": ["1.2"]}
+            ]}]
         });
         serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": plan})
             .to_string()
@@ -19967,11 +19971,11 @@ fn project_make_empties_the_folder_it_wrote_in_when_the_skeleton_fails_so_it_can
             "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
             "out_of_scope": [], "stacks": ["zig"],
             "technical": [{"title": "Language", "answer": "Zig", "why": "Fits."}],
-            "issues": [
+            "milestones": [{"title": "First", "goal": "A list.", "items": [
                 {"title": "Skeleton", "body": "B", "depends_on": []},
-                {"title": "Add a book", "body": "B", "depends_on": [1]},
-                {"title": "List books", "body": "B", "depends_on": [2]}
-            ]
+                {"title": "Add a book", "body": "B", "depends_on": ["1.1"]},
+                {"title": "List books", "body": "B", "depends_on": ["1.2"]}
+            ]}]
         }),
     );
     reply(
@@ -20052,10 +20056,16 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
         "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
         "out_of_scope": [], "stacks": ["rust"],
         "technical": [{"title": "Language", "answer": "Rust", "why": "Fits."}],
-        "issues": [
-            {"title": "Skeleton", "body": "Set it up.", "depends_on": []},
-            {"title": "Add a book", "body": "Add one.\nDepends on #1", "depends_on": [1]},
-            {"title": "List books", "body": "List them.", "depends_on": [1, 2]}
+        "milestones": [
+            {"title": "One list", "goal": "Books can be added and listed.", "items": [
+                {"title": "Skeleton", "body": "Set it up.", "depends_on": []},
+                {"title": "Add a book", "body": "Add one.\nDepends on #1", "depends_on": ["1.1"]},
+                {"title": "List books", "body": "List them.", "depends_on": ["1.1", "1.2"]}
+            ]},
+            {"title": "Sharing", "goal": "A list can be shared.", "items": [
+                {"title": "Share a list", "body": "Share it.", "depends_on": ["1.3"]},
+                {"title": "Revoke a share", "body": "Revoke it.", "depends_on": ["2.1"]}
+            ]}
         ]
     });
     let round = serde_json::json!({"spec_answers": [], "questions": []});
@@ -20125,6 +20135,17 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "books"], &env);
     assert!(ok, "{out}");
     let dir = tmp.path().join("books");
+    // The plan lists every milestone and its items; none is filed yet.
+    let plan_md = std::fs::read_to_string(dir.join("docs").join("plan.md")).unwrap();
+    assert!(
+        plan_md.contains(
+            "## Milestones\n\nBuilt in this order. Paja files a milestone's items as issues once \
+             every issue of the milestone before it is closed.\n\n### 1. One list\n\nBooks can be \
+             added and listed.\n\n1. Skeleton\n2. Add a book\n3. List books\n\n### 2. Sharing\n\n\
+             A list can be shared.\n\n1. Share a list\n2. Revoke a share\n"
+        ),
+        "{plan_md}"
+    );
     let connect = ["init", "--connect", "acme/books"];
     // Made, not connected yet: listed with its folder, so Paja Desk can offer to connect it.
     let unconnected = || {
