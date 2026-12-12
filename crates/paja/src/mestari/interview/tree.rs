@@ -145,12 +145,15 @@ pub struct Answered {
 }
 
 /// `interview.planned`: the plan, or none when the agent failed and the event records only what
-/// it spent. `note` is the person's note a revised plan follows.
+/// it spent. `note` is the person's note a revised plan follows. `again` is what the second
+/// session spent when the first answer left parts of the spec without a place and was sent back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Planned {
     pub interview: u64,
     pub plan: Option<Plan>,
     pub step: Option<StepUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again: Option<StepUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -392,6 +395,7 @@ impl Tree {
                     return;
                 };
                 self.spent.extend(planned.step);
+                self.spent.extend(planned.again);
                 if let Some(mut plan) = planned.plan {
                     if plan.technologies.is_empty() {
                         plan.technologies = plan.stacks.clone();

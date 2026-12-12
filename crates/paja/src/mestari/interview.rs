@@ -36,10 +36,12 @@ use crate::run::StepUsage;
 use crate::sandbox::Sandbox;
 use crate::settings::{latest_choice, RoleModel, Settings};
 use answers::Given;
-use prompt::{PlanAnswer, RoundAnswer};
-use tree::{next, recommendations, Answered, Asked, Next, Planned, Spec, Started, Tree};
+use prompt::RoundAnswer;
+use tree::{next, recommendations, Answered, Asked, Next, Spec, Started, Tree};
+use write::write_plan;
 
 mod answers;
+mod coverage;
 mod filing;
 mod make;
 mod milestones;
@@ -50,6 +52,7 @@ mod replay_tests;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod write;
 
 pub use filing::{
     connected, file_next_milestone, of_project, unconnected, NextMilestone, PlanIssues, Unconnected,
@@ -352,56 +355,6 @@ fn propose(home: &Home, tree: &Tree, round: u32) -> Result<()> {
     record(home, tree, tree::EV_ASKED, &asked)
 }
 
-fn write_plan(home: &Home, tree: &Tree) -> Result<()> {
-    plan_step(home, tree, &prompt::plan_prompt(tree), None)
-}
-
-/// Have Mestari write the plan from `tree` as `prompt` asks, and record it: the plan, or a
-/// revision of it that follows the person's `note`, the last of `tree`'s notes.
-fn plan_step(home: &Home, tree: &Tree, prompt: &str, note: Option<&str>) -> Result<()> {
-    let name = &tree.started.name;
-    let (doing, what, again) = match note {
-        None => ("writes", "write the plan", after_a_stop(name)),
-        Some(_) => (
-            "revises",
-            "revise the plan",
-            format!(
-                "send the note again with `paja project make {name} --note \"<what to change>\"`"
-            ),
-        ),
-    };
-    progress(&format!("project {name}: Mestari {doing} the plan"));
-    let failed = |spent: Option<StepUsage>| {
-        let planned = Planned {
-            interview: tree.id,
-            plan: None,
-            step: spent,
-            note: None,
-        };
-        record_spent(home, tree::EV_PLANNED, &planned);
-    };
-    let schema = prompt::plan_schema();
-    let (answer, step) = run::<PlanAnswer>(home, prompt, &schema)
-        .map_err(|stop| stop.recorded(failed, name, what, &again))?;
-    let plan = match prompt::plan(tree, answer) {
-        Ok(plan) => plan,
-        Err(err) => {
-            let stop = Stop {
-                spent: Some(Box::new(step)),
-                why: format!("{err:#}"),
-            };
-            return Err(stop.recorded(failed, name, what, &again));
-        }
-    };
-    let planned = Planned {
-        interview: tree.id,
-        plan: Some(plan),
-        step: Some(step),
-        note: note.map(str::to_string),
-    };
-    record(home, tree, tree::EV_PLANNED, &planned)
-}
-
 /// What the person does after a step of interview `name` stopped.
 fn after_a_stop(name: &str) -> String {
     format!("go on with `paja project answer {name}` and the answers `{{}}`")
@@ -561,6 +514,12 @@ impl Interview {
                 for (i, item) in (1..).zip(&milestone.items) {
                     lines.push(format!("    {m}.{i}. {}", item.title));
                 }
+            }
+            if !plan.not_covered.is_empty() {
+                lines.push(format!(
+                    "  not covered (parts of the spec the plan gives no place): {}",
+                    plan.not_covered.join("; ")
+                ));
             }
         }
         match self.state {

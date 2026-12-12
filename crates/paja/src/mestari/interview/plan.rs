@@ -103,6 +103,82 @@ pub struct Plan {
     #[serde(default)]
     pub technologies: Vec<String>,
     pub milestones: Vec<Milestone>,
+    /// Where each part of the person's spec is, in the spec's order; empty without a spec.
+    #[serde(default)]
+    pub coverage: Vec<Covered>,
+    /// The parts of the spec the plan left without a place even after it was sent back once,
+    /// shown to the person rather than dropped.
+    #[serde(default)]
+    pub not_covered: Vec<String>,
+}
+
+/// One part of the spec and where the plan puts it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Covered {
+    pub part: String,
+    #[serde(rename = "where")]
+    pub place: Place,
+}
+
+/// Where the plan puts a part of the spec, written `<milestone>.<item>`, `out of scope` or
+/// `not built: <why>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// The item that builds it.
+    Item(ItemRef),
+    /// Out of scope; the plan's `out_of_scope` names it.
+    OutOfScope,
+    /// Not work to build (a pitch, a market note, a risk, a question the decisions answer), and
+    /// why.
+    NotBuilt(String),
+}
+
+const OUT_OF_SCOPE: &str = "out of scope";
+const NOT_BUILT: &str = "not built:";
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Place::Item(at) => write!(f, "{at}"),
+            Place::OutOfScope => f.write_str(OUT_OF_SCOPE),
+            Place::NotBuilt(why) => write!(f, "{NOT_BUILT} {why}"),
+        }
+    }
+}
+
+impl std::str::FromStr for Place {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let text = text.trim();
+        if text.eq_ignore_ascii_case(OUT_OF_SCOPE) {
+            return Ok(Place::OutOfScope);
+        }
+        let head = text.get(..NOT_BUILT.len());
+        if head.is_some_and(|h| h.eq_ignore_ascii_case(NOT_BUILT)) {
+            let why = text[NOT_BUILT.len()..].trim();
+            if why.is_empty() {
+                bail!("{text:?} doesn't say why it is not built");
+            }
+            return Ok(Place::NotBuilt(why.to_string()));
+        }
+        text.parse().map(Place::Item).map_err(|_| {
+            anyhow!("{text:?} is not `<milestone>.<item>`, `out of scope` or `not built: <why>`")
+        })
+    }
+}
+
+impl Serialize for Place {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Place {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
 }
 
 impl Plan {
@@ -128,6 +204,10 @@ struct Recorded {
     milestones: Vec<Milestone>,
     #[serde(default)]
     issues: Vec<FlatIssue>,
+    #[serde(default)]
+    coverage: Vec<Covered>,
+    #[serde(default)]
+    not_covered: Vec<String>,
 }
 
 /// An issue of a plan written before milestones: `depends_on` counts places in its flat list.
@@ -171,6 +251,8 @@ impl From<Recorded> for Plan {
             stacks: r.stacks,
             technologies: r.technologies,
             milestones,
+            coverage: r.coverage,
+            not_covered: r.not_covered,
         }
     }
 }

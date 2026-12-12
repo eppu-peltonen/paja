@@ -94,9 +94,13 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // A new project's planning interview: its agent has no tools and no repository, and
         // what it answers is checked and recorded; nothing lands, nothing reaches GitHub.
         // `filing.rs` reads and records which of the plan's items were filed; `milestones.rs`
-        // files a milestone's items through the `Forge` trait; `plan.rs` is the plan's shape.
+        // files a milestone's items through the `Forge` trait; `plan.rs` is the plan's shape;
+        // `coverage.rs` finds the spec's parts and checks the plan covers them; `write.rs` is
+        // the plan agent's step.
         "mestari/interview.rs",
         "mestari/interview/answers.rs",
+        "mestari/interview/coverage.rs",
+        "mestari/interview/coverage/tests.rs",
         "mestari/interview/filing.rs",
         "mestari/interview/make.rs",
         "mestari/interview/milestones.rs",
@@ -105,6 +109,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/interview/replay_tests.rs",
         "mestari/interview/tests.rs",
         "mestari/interview/tree.rs",
+        "mestari/interview/write.rs",
         "mestari/live.rs",
         // Files a made project's next milestone after a run's sync, with the work issue that
         // records it in its `docs/plan.md`, through the `Forge` trait; lands nothing itself.

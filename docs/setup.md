@@ -304,7 +304,15 @@ sandbox) or a reviewer reading the diff can confirm; a playtest, a judgement of 
 or a payment is a person item instead, saying what is needed from you, by when, and, where it is a choice, the options
 with a recommendation. Work that needs a program the sandbox or CI can't run (a game engine's editor, a licensed tool,
 a device) starts with a person item that asks how it will be built and checked, and the build items that need it
-depend on it. A plan written before kinds reads as all build items. A plan refused for breaking these says which milestone or item. `stacks` are the languages
+depend on it. A plan written before kinds reads as all build items. A plan refused for breaking these says which milestone or item.
+With a spec, the plan also maps it: Paja finds the spec's parts itself (every heading `#` to `####` and the first cell
+of every table body row, with the heading each sits under; fenced code skipped), and the plan's `coverage` gives each
+part its place, `{part, where}`, where `where` is the item that builds it (`<milestone>.<item>`), `out of scope` (then
+`out_of_scope` names it) or `not built: <why>` for a part that isn't work (a pitch, a market note, a risk, a question the
+decisions answer). Before you see the plan, Paja checks the map against the parts: a plan that leaves a part out, or puts
+one in an item it doesn't have, goes back to Mestari once with those parts listed (`interview.planned` keeps both
+sessions' spend, the second as `again`); what the second answer still leaves out is listed in the plan's `not_covered`,
+shown to you as Not covered, never dropped. `stacks` are the languages
 and frameworks the skeleton is made for, `technologies` every technology the plan uses, as `docs/plan.md` lists them.
 `show` reads the log only; without a name it shows the interview started last, as Paja Desk's New project reopens at
 it. If a step's agent fails (`state` is
@@ -315,7 +323,8 @@ nothing. The MCP tools `project_start`, `project_answer` and `project_show` retu
 `make` makes the planned project, recording `interview.made`: the folder becomes what `init --new` makes for the plan's
 stacks (the built-in skeleton, or a generated one, whose agent is given the plan's summary so its one page, command or
 endpoint fits the kind of app planned), plus `docs/plan.md` (the summary, who uses it, the first version's user stories,
-what is out of scope, the stacks, each decision with who made it, you, your spec or Mestari, and why, and a
+what is out of scope, the stacks, each decision with who made it, you, your spec or Mestari, and why, with a spec a
+Spec coverage table (each part of the spec and where the plan puts it, then any part Not covered), and a
 Milestones section listing every milestone, its goal and its items),
 `docs/spec.md` (your spec file as it was read, unchanged, when you gave one) and a "What this is" paragraph at the top
 of `CLAUDE.md` that points to `docs/plan.md`, all in the project's one first commit on `main`. The plan's text is
@@ -390,7 +399,7 @@ your spec answered, folded under "Answered from your spec (N)", each answer with
 put it your way; then the round's questions, each option a tile with Mestari's recommendation already picked, and a
 field for your own answer. **Send answers** runs `paja project answer`, and **Use your recommendations for the rest**
 sends the round with `"rest": "recommend"`; after a step that stopped, **Go on** sends `{}`. **Review plan** shows the
-plan as Mestari wrote it: what it is, the first version's stories, what is out of scope, each decision with who made it
+plan as Mestari wrote it: what it is, under **Not covered** any part of your spec the plan still gives no place, the first version's stories, what is out of scope, each decision with who made it
 (you, your spec or Mestari) and why, the stacks, and each milestone with its goal and its items. **Send back** gives Mestari your note (`make
 --note`); **Make project** runs `paja project make`. While Mestari prepares a round or the plan, or the project is made,
 its progress lines show. **Create** then shows the folder and stacks, and **Connect to GitHub** takes the repository

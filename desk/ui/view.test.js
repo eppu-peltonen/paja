@@ -688,6 +688,11 @@ test("the plan is reviewed with who made each decision and why, then its milesto
   assert.deepEqual(sections[5].items[1], { text: "2.1. Share", note: "After 1.2" });
   assert.equal(sections[5].items[0].note, "Filed when the one before it is done");
   assert.deepEqual(v.planSections(null), []);
+  // The parts of the spec the plan still gives no place come right after what it is.
+  const gaps = v.planSections({ ...plan, not_covered: ["Weather shell"] });
+  assert.equal(gaps[1].title, "Not covered");
+  assert.equal(gaps[1].items[0].text, "Weather shell");
+  assert.match(gaps[1].items[0].note, /send the plan back/);
 });
 
 test("a made project lists its folder and skeleton, then its repository and the issues it filed", () => {

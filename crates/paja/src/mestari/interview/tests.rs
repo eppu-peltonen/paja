@@ -383,6 +383,7 @@ fn a_plan_is_milestones_of_items_each_after_what_it_depends_on() {
             }))
             .unwrap(),
         )
+        .map(|(plan, _)| plan)
     };
     let item = |deps: &[&str]| json!({"title": "Slice", "body": "B", "depends_on": deps});
     let made = plan(json!([item(&[]), item(&["1.1"]), item(&["1.1", "1.2"])])).unwrap();
@@ -489,7 +490,8 @@ fn a_note_revises_the_plan_and_is_the_persons_decision_until_the_project_is_made
         }))
         .unwrap(),
     )
-    .unwrap();
+    .unwrap()
+    .0;
     let note = &revised.decisions[0];
     assert_eq!(
         (note.answer.as_str(), note.by),
@@ -522,6 +524,8 @@ fn the_plans_markdown_says_who_made_each_decision_and_why() {
         stacks: vec!["rust".to_string()],
         technologies: vec!["Rust".to_string(), "SQLite".to_string()],
         milestones: vec![],
+        coverage: vec![],
+        not_covered: vec![],
     };
     let text = plan_markdown("books", &plan);
     assert!(

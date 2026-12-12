@@ -799,7 +799,10 @@ three more):
    name for every one the plan uses, which Desk's Review plan and `docs/plan.md` show; a plan written before them shows
    its stacks) and one to eight milestones (`interview/plan.rs`), each a goal and two to fifteen items, one spec item
    or one pull request's change each, depending on earlier items as `<milestone>.<item>`; a plan recorded with a flat
-   `issues` list replays as one milestone. The person makes it or sends it back with a note (`interview/make.rs`);
+   `issues` list replays as one milestone. With a spec, the plan maps each of its parts (headings `#` to `####` and the
+   first cell of each table body row, found by the pure `interview/coverage.rs`) to an item, out of scope or not built
+   and why; `interview/write.rs` sends a plan whose map leaves a part out or names a missing item back once with those
+   parts listed, and lists what the second answer still leaves out as Not covered. The person makes it or sends it back with a note (`interview/make.rs`);
    `init/make.rs` then makes the project as `--new` does for the plan's stacks, with `docs/plan.md` (its Milestones
    section lists every item), the spec unchanged as `docs/spec.md` and a "What this is" paragraph opening `CLAUDE.md`.
    The items stay in the log until `paja init --connect`, which files the first milestone's redacted, with the work
