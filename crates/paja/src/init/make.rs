@@ -10,12 +10,10 @@ use serde::Serialize;
 use super::generate::plan_stacks;
 use super::scaffold::{make, NewReport, Planned};
 use crate::home::Home;
-use crate::mestari::interview::{self, Interview};
+use crate::mestari::interview::{self, Interview, SPEC_FILE};
 
 /// Where a planned project's plan goes.
 const PLAN_FILE: &str = "docs/plan.md";
-/// Where the person's spec goes, unchanged.
-const SPEC_FILE: &str = "docs/spec.md";
 
 /// What `paja project make` did: the interview as it stands, and the project when one was made.
 #[derive(Debug, Clone, Serialize)]

@@ -1,7 +1,7 @@
 //! How a plan covers the person's spec: the spec's parts, found mechanically in its Markdown
 //! (every heading `#` to `####` and the first cell of every table body row, fenced code skipped),
-//! and the check of the plan agent's `coverage` map against them. No file or process: the
-//! caller gives the spec's text and the plan.
+//! the check of the plan agent's `coverage` map against them, and every heading, which the plan's
+//! items name the spec by. No file or process: the caller gives the spec's text and the plan.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -34,38 +34,69 @@ enum Block {
     TableBody,
 }
 
+/// What the reading of the spec finds, in its order.
+enum Found {
+    /// A heading, `#` to `######`.
+    Heading { level: usize, text: String },
+    /// A table body row's first cell, unless it is empty.
+    Cell(String),
+}
+
 /// The parts of the spec `markdown`, in its order, each once.
 pub fn parts(markdown: &str) -> Vec<Part> {
-    let lines: Vec<&str> = markdown.lines().collect();
     let mut parts: Vec<Part> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut headings: Vec<(usize, String)> = Vec::new();
+    for found in read(markdown) {
+        let (text, under) = match found {
+            Found::Heading { level, .. } if level > DEEPEST => continue,
+            Found::Heading { level, text } => {
+                headings.retain(|(l, _)| *l < level);
+                let under = headings.last().map(|(_, h)| h.clone());
+                headings.push((level, text.clone()));
+                (text, under)
+            }
+            Found::Cell(text) => (text, headings.last().map(|(_, h)| h.clone())),
+        };
+        if seen.insert(key(&text)) {
+            parts.push(Part { text, under });
+        }
+    }
+    parts
+}
+
+/// Every heading of the spec `markdown`, `#` to `######`, in its order, a repeated one each time
+/// it appears.
+pub fn headings(markdown: &str) -> Vec<String> {
+    read(markdown)
+        .into_iter()
+        .filter_map(|found| match found {
+            Found::Heading { text, .. } => Some(text),
+            Found::Cell(_) => None,
+        })
+        .collect()
+}
+
+/// The headings and table cells of `markdown`, in its order, fenced code skipped.
+fn read(markdown: &str) -> Vec<Found> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    let mut found = Vec::new();
     let mut block = Block::Text;
     for (i, line) in lines.iter().enumerate() {
         let line = line.trim();
-        let mut found = |text: String, under: Option<&(usize, String)>| {
-            if seen.insert(key(&text)) {
-                let under = under.map(|(_, h)| h.clone());
-                parts.push(Part { text, under });
-            }
-        };
         block = match block {
             Block::Fenced { fence, count } if closes(line, fence, count) => Block::Text,
             Block::Fenced { .. } => block,
             Block::TableHead => Block::TableBody,
             Block::TableBody if line.contains('|') => {
-                if let Some(cell) = first_cell(line) {
-                    found(cell, headings.last());
-                }
+                found.extend(first_cell(line).map(Found::Cell));
                 Block::TableBody
             }
             Block::Text | Block::TableBody => {
                 if let Some((fence, count)) = opens(line) {
                     Block::Fenced { fence, count }
                 } else if let Some((level, text)) = heading(line) {
-                    headings.retain(|(l, _)| *l < level);
-                    found(text.clone(), headings.last());
-                    headings.push((level, text));
+                    found.push(Found::Heading { level, text });
                     Block::Text
                 } else if lines.get(i + 1).is_some_and(|next| delimits(line, next)) {
                     Block::TableHead
@@ -75,7 +106,7 @@ pub fn parts(markdown: &str) -> Vec<Part> {
             }
         };
     }
-    parts
+    found
 }
 
 /// The fence `line` opens, if it opens one: three or more backticks or tildes.
@@ -90,10 +121,10 @@ fn closes(line: &str, fence: char, count: usize) -> bool {
     line.chars().all(|c| c == fence) && line.chars().count() >= count
 }
 
-/// The level and text of the heading `line` is, if it is one from `#` to `####`.
+/// The level and text of the heading `line` is, if it is one from `#` to `######`.
 fn heading(line: &str) -> Option<(usize, String)> {
     let level = line.chars().take_while(|&c| c == '#').count();
-    if !(1..=DEEPEST).contains(&level) {
+    if !(1..=6).contains(&level) {
         return None;
     }
     let rest = &line[level..];
@@ -136,9 +167,9 @@ fn first_cell(line: &str) -> Option<String> {
     (!cell.is_empty()).then(|| cell.to_string())
 }
 
-/// What a part is matched by: its words, lower case, with Markdown's emphasis and code marks and
-/// a trailing colon left out.
-fn key(text: &str) -> String {
+/// What a part or a heading is matched by: its words, lower case, with Markdown's emphasis and
+/// code marks and a trailing colon left out.
+pub fn key(text: &str) -> String {
     let plain: String = text.chars().filter(|c| !matches!(c, '*' | '`')).collect();
     let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     words.trim_end_matches(':').trim().to_lowercase()

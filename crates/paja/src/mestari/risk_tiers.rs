@@ -95,8 +95,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // what it answers is checked and recorded; nothing lands, nothing reaches GitHub.
         // `filing.rs` reads and records which of the plan's items were filed; `milestones.rs`
         // files a milestone's items through the `Forge` trait; `plan.rs` is the plan's shape;
-        // `coverage.rs` finds the spec's parts and checks the plan covers them; `write.rs` is
-        // the plan agent's step.
+        // `coverage.rs` finds the spec's parts and checks the plan covers them; `spec_links.rs` is
+        // how its items name the spec's headings; `write.rs` is the plan agent's step.
         "mestari/interview.rs",
         "mestari/interview/answers.rs",
         "mestari/interview/coverage.rs",
@@ -108,6 +108,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/interview/prompt.rs",
         "mestari/interview/prompt/tests.rs",
         "mestari/interview/replay_tests.rs",
+        "mestari/interview/spec_links.rs",
         "mestari/interview/tests.rs",
         "mestari/interview/tree.rs",
         "mestari/interview/write.rs",

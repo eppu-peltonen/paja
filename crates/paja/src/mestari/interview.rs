@@ -49,6 +49,7 @@ mod plan;
 mod prompt;
 #[cfg(test)]
 mod replay_tests;
+mod spec_links;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -60,6 +61,7 @@ pub use filing::{
 pub use make::{made, plan_markdown, ready, revise, Ready};
 pub use milestones::FiledIssue;
 pub use plan::{ItemRef, Milestone, Plan, PlannedIssue};
+pub use spec_links::SPEC_FILE;
 pub use tree::{
     By, Decision, Kind, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED,
     EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,

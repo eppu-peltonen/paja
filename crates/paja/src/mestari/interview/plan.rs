@@ -69,11 +69,20 @@ pub enum ItemKind {
 }
 
 /// One item of a milestone, filed as one issue; `depends_on` names earlier items. An item of a
-/// plan written before kinds is a build item.
+/// plan written before kinds is a build item; one written before the body's sections holds its
+/// whole body in `build` and no `done_when` or `spec`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedIssue {
     pub title: String,
-    pub body: String,
+    /// What to build; for a person item, what is needed from them.
+    #[serde(alias = "body")]
+    pub build: String,
+    /// How to tell it is done, one check a line.
+    #[serde(default)]
+    pub done_when: Vec<String>,
+    /// The spec's headings it implements, as the spec writes them.
+    #[serde(default)]
+    pub spec: Vec<String>,
     pub depends_on: Vec<ItemRef>,
     #[serde(default)]
     pub kind: ItemKind,
@@ -102,6 +111,11 @@ pub struct Plan {
     /// `stacks` in a plan written before it was asked for, so every reader finds it filled.
     #[serde(default)]
     pub technologies: Vec<String>,
+    /// What every change must keep (licences, what may not be copied, target runtimes, units,
+    /// determinism), one line each; filed into every build item. Empty in a plan written before
+    /// them.
+    #[serde(default)]
+    pub rules: Vec<String>,
     pub milestones: Vec<Milestone>,
     /// Where each part of the person's spec is, in the spec's order; empty without a spec.
     #[serde(default)]
@@ -201,6 +215,8 @@ struct Recorded {
     #[serde(default)]
     technologies: Vec<String>,
     #[serde(default)]
+    rules: Vec<String>,
+    #[serde(default)]
     milestones: Vec<Milestone>,
     #[serde(default)]
     issues: Vec<FlatIssue>,
@@ -227,7 +243,9 @@ impl From<Recorded> for Plan {
                 .into_iter()
                 .map(|issue| PlannedIssue {
                     title: issue.title,
-                    body: issue.body,
+                    build: issue.body,
+                    done_when: Vec::new(),
+                    spec: Vec::new(),
                     depends_on: issue
                         .depends_on
                         .into_iter()
@@ -250,6 +268,7 @@ impl From<Recorded> for Plan {
             decisions: r.decisions,
             stacks: r.stacks,
             technologies: r.technologies,
+            rules: r.rules,
             milestones,
             coverage: r.coverage,
             not_covered: r.not_covered,
@@ -269,7 +288,13 @@ pub struct AnsweredMilestone {
 #[derive(Debug, Deserialize)]
 struct AnsweredItem {
     title: String,
-    body: String,
+    /// An answer in the shape before the body's sections gives one `body`, read as this.
+    #[serde(alias = "body")]
+    build: String,
+    #[serde(default)]
+    done_when: Vec<String>,
+    #[serde(default)]
+    spec: Vec<String>,
     depends_on: Vec<String>,
     /// The schema asks for it; an answer without it is a build item.
     #[serde(default)]
@@ -332,7 +357,9 @@ pub fn milestones(answered: Vec<AnsweredMilestone>) -> Result<Vec<Milestone>> {
                 .collect::<Result<Vec<_>>>()?;
             items.push(PlannedIssue {
                 title: item.title,
-                body: item.body,
+                build: item.build.trim().to_string(),
+                done_when: lines(item.done_when),
+                spec: lines(item.spec),
                 depends_on,
                 kind: item.kind,
             });
@@ -344,6 +371,15 @@ pub fn milestones(answered: Vec<AnsweredMilestone>) -> Result<Vec<Milestone>> {
         });
     }
     Ok(milestones)
+}
+
+/// `items` each on one line, its whitespace runs made single spaces, the empty ones left out.
+pub fn lines(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 #[cfg(test)]

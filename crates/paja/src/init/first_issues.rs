@@ -64,7 +64,7 @@ pub(super) fn file_plan(
                  again to file the rest"
             )
         };
-        let issues = plan.file(home, forge, work, 1).with_context(again)?;
+        let issues = plan.file(home, forge, repo, work, 1).with_context(again)?;
         let plan_update = plan
             .file_plan_update(home, forge, work, 1)
             .with_context(again)?;

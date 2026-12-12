@@ -11,8 +11,9 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 
 use super::make::{milestones_markdown, public};
-use super::milestones::{file, plan_update, step, FiledIssue, Step};
+use super::milestones::{file, plan_update, step, FiledIssue, Filing, Step};
 use super::plan::{ItemRef, Milestone, PlannedIssue};
+use super::spec_links::Headings;
 use super::tree::{Connected, Filed, PlanFiled, Tree, EV_CONNECTED, EV_FILED, EV_PLAN_FILED};
 use crate::forge::{issue_number, Forge, IssueState};
 use crate::home::Home;
@@ -26,6 +27,10 @@ pub struct PlanIssues {
     pub milestones: Vec<Milestone>,
     /// The items filed already: the issue's number and URL.
     pub filed: BTreeMap<ItemRef, (u64, String)>,
+    /// The plan's rules that always hold, redacted.
+    rules: Vec<String>,
+    /// The headings of the spec the interview started from.
+    spec: Headings,
     /// The milestones whose plan update is filed.
     documented: BTreeSet<usize>,
     interview: u64,
@@ -37,7 +42,9 @@ impl PlanIssues {
         let public = public(home, Path::new(&tree.started.dir));
         let redact = |issue: &PlannedIssue| PlannedIssue {
             title: public.redact(&issue.title),
-            body: public.redact(&issue.body),
+            build: public.redact(&issue.build),
+            done_when: issue.done_when.iter().map(|l| public.redact(l)).collect(),
+            spec: issue.spec.clone(),
             depends_on: issue.depends_on.clone(),
             kind: issue.kind,
         };
@@ -54,22 +61,32 @@ impl PlanIssues {
             name: tree.started.name.clone(),
             milestones,
             filed: filed_of(tree),
+            rules: plan.rules.iter().map(|r| public.redact(r)).collect(),
+            spec: Headings::of(tree.started.spec.as_ref().map(|s| s.text.as_str())),
             documented: tree.plan_filed.keys().copied().collect(),
             interview: tree.id,
         })
     }
 
-    /// File the items of milestone `number` still missing on `forge`, with the work label `work`,
-    /// recording each; every item of that milestone, in order.
+    /// File the items of milestone `number` still missing on `forge`, the repository `repo`
+    /// (`owner/name`), with the work label `work`, recording each; every item of that milestone,
+    /// in order.
     pub fn file(
         &self,
         home: &Home,
         forge: &impl Forge,
+        repo: &str,
         work: &str,
         number: usize,
     ) -> Result<Vec<FiledIssue>> {
         let record = |place, n, url: &str| filed(home, self, place, n, url);
-        file(forge, work, &self.milestones, number, &self.filed, record)
+        let plan = Filing {
+            milestones: &self.milestones,
+            rules: &self.rules,
+            spec: &self.spec,
+            repo,
+        };
+        file(forge, work, &plan, number, &self.filed, record)
     }
 }
 
@@ -137,7 +154,7 @@ pub fn file_next_milestone(
         "milestone {} of {}'s plan is due: filing its items on {repo}",
         number, plan.name
     ));
-    let issues = plan.file(home, forge, work, number)?;
+    let issues = plan.file(home, forge, repo, work, number)?;
     let plan_update = plan.file_plan_update(home, forge, work, number)?;
     Ok(Some(NextMilestone {
         project: plan.name.clone(),
@@ -404,8 +421,14 @@ mod tests {
         assert_eq!(filed.plan_update.number, 5);
         {
             let state = forge.0.borrow();
-            assert_eq!(state.issues[&3].body, "Share it.\n\nDepends on #2");
-            assert_eq!(state.issues[&4].body, "Revoke it.\n\nDepends on #3");
+            assert_eq!(
+                state.issues[&3].body,
+                "## Build\n\nShare it.\n\nDepends on #2"
+            );
+            assert_eq!(
+                state.issues[&4].body,
+                "## Build\n\nRevoke it.\n\nDepends on #3"
+            );
             let update = &state.issues[&5];
             assert_eq!(
                 update.title,

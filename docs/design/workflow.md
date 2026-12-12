@@ -56,7 +56,9 @@ follow-up at the next pick. `follow-ups = off` in `.paja/queue` on the default b
 
 A new project's plan (`paja project`) splits the work into items of two kinds. A `build` item is work: Paja files it
 with the work label, and every line of its "Done when" is something the project's checks or a reviewer reading the
-diff can confirm, so it lands without the person. A `person` item is a step only the person can take (a playtest, a
+diff can confirm, so it lands without the person. Its issue body is in sections, `## Build`, `## Done when`, `## Spec`
+(links to the spec's headings it implements) and `## Rules that always hold` (the plan's constraints every change
+keeps), so the builder reads the pass bar and the rules where it reads the work. A `person` item is a step only the person can take (a playtest, a
 judgement of taste, an account, a store, a licence, a payment, or how to build and check work that needs a program the
 sandbox and CI can't run): Paja files it with no label, so Jono never imports it, its body opening with "For you, not
 for Paja to build" and saying what is needed, by when, and the options with a recommendation where it is a choice. A

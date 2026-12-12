@@ -220,6 +220,7 @@ mod tests {
             decisions: Vec::new(),
             stacks: vec!["rust".to_string()],
             technologies: Vec::new(),
+            rules: Vec::new(),
             milestones: Vec::new(),
             coverage: Vec::new(),
             not_covered: Vec::new(),
