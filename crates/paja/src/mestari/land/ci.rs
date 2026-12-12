@@ -8,6 +8,8 @@ use super::{Landing, Pushed};
 use crate::forge::{Checks, Forge};
 use crate::mestari::CI_FILE;
 
+pub(in crate::mestari) mod mode;
+
 /// Whether `err` is a step that `stop now` (or a second Ctrl-C) ended.
 pub(crate) fn stopped(err: &anyhow::Error) -> bool {
     err.chain().any(|cause| {

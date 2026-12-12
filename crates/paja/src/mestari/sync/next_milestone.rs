@@ -5,18 +5,18 @@
 //! for the person. A failure here never stops the run: it is told on stderr, and the next run
 //! files what is still missing.
 //!
-//! Used by: `sync`, for the one-shot run, `--every` and the pool alike.
+//! Used by: `sync`'s `synced`, for the one-shot run, `--every` and the pool alike.
 
 use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use super::interview::{self, NextMilestone};
-use super::progress::progress;
-use super::vcs::{fetch_tip, git, read_from_base};
 use crate::forge::{Forge, GhForge, NewPullRequest};
 use crate::home::Home;
 use crate::jono::Labels;
+use crate::mestari::interview::{self, NextMilestone};
+use crate::mestari::progress::progress;
+use crate::mestari::vcs::{fetch_tip, git, read_from_base};
 
 /// Where the plan of a made project is kept in it.
 const PLAN_FILE: &str = "docs/plan.md";

@@ -14,6 +14,8 @@ use super::vcs::{fetch_tip, read_from_base};
 use crate::home::Home;
 use crate::jono::{self, SyncReport};
 
+mod next_milestone;
+
 /// Sync Jono for the checkout `checkout` (see [`jono::sync`]) and tell the person of the issues
 /// it left out.
 pub fn sync(home: &Home, checkout: &Path) -> Result<SyncReport> {
@@ -61,7 +63,7 @@ pub(super) fn synced(
     labels: &jono::Labels,
     report: SyncReport,
 ) -> String {
-    super::next_milestone::file_due(home, repo, &report.repo, labels);
+    next_milestone::file_due(home, repo, &report.repo, labels);
     for env in &report.freed {
         progress(&format!("freed {env}: its parked item's issue was closed"));
     }
