@@ -7,7 +7,7 @@
 //!
 //! The interview lives only in the event log (`interview.started`, `interview.asked`,
 //! `interview.answered`, `interview.planned`, `interview.made`, `interview.filed`,
-//! `interview.connected`), replayed into a [`tree::Tree`]; the pure [`tree::next`] decides each
+//! `interview.plan_filed`, `interview.connected`), replayed into a [`tree::Tree`]; the pure [`tree::next`] decides each
 //! step. Each round and the plan are one fresh agent session on the `interview` role, with no
 //! tools and no repository, on the host without credentials. A step whose agent fails or is
 //! refused records nothing but what it spent. The plan's shape and its Markdown are this
@@ -42,16 +42,24 @@ use tree::{next, recommendations, Answered, Asked, Next, Planned, Spec, Started,
 mod answers;
 mod filing;
 mod make;
+mod milestones;
+mod plan;
 mod prompt;
+#[cfg(test)]
+mod replay_tests;
 #[cfg(test)]
 mod tests;
 mod tree;
 
-pub use filing::{connected, filed, of_project, unconnected, PlanIssues, Unconnected};
+pub use filing::{
+    connected, file_next_milestone, of_project, unconnected, NextMilestone, PlanIssues, Unconnected,
+};
 pub use make::{made, plan_markdown, ready, revise, Ready};
+pub use milestones::FiledIssue;
+pub use plan::{ItemRef, Milestone, Plan, PlannedIssue};
 pub use tree::{
-    By, Decision, Kind, Plan, PlannedIssue, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED,
-    EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
+    By, Decision, Kind, Question, Round, SpecAnswer, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED,
+    EV_STARTED, MAX_ROUNDS, ROUND_QUESTIONS,
 };
 
 /// The `.paja/models` role the interview's agent runs as.
@@ -548,8 +556,11 @@ impl Interview {
         if let Some(plan) = &self.plan {
             lines.push(format!("plan: {}", plan.summary));
             lines.push(format!("  technologies: {}", plan.technologies.join(", ")));
-            for (i, issue) in plan.issues.iter().enumerate() {
-                lines.push(format!("  {}. {}", i + 1, issue.title));
+            for (m, milestone) in (1..).zip(&plan.milestones) {
+                lines.push(format!("  milestone {m}: {}", milestone.title));
+                for (i, item) in (1..).zip(&milestone.items) {
+                    lines.push(format!("    {m}.{i}. {}", item.title));
+                }
             }
         }
         match self.state {

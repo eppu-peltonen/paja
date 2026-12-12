@@ -10,7 +10,7 @@ use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -91,7 +91,9 @@ pub use idle::{idle_work, IdleFailed, IdleWork};
 #[cfg(test)]
 use item_env::existing_environment;
 use item_env::{environment, free_after_error};
-pub(crate) use land::ci::{parse_ci, CiMode};
+use land::ci::mode::require_workflow;
+pub use land::ci::mode::CI_FILE;
+pub(crate) use land::ci::mode::{parse_ci, CiMode};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 use land::{comment, land_turn, parked_line, tell, Landing};
 use progress::shown_line;
@@ -134,9 +136,6 @@ pub const HIGH_RISK_FILE: &str = ".paja/high-risk";
 pub const BOUNDARY_FILE: &str = ".paja/boundary";
 /// The model and effort for each agent role, read from the base commit.
 pub const MODELS_FILE: &str = ".paja/models";
-/// Whether the repository has CI Paja waits for before landing (`required` or `none`), read from
-/// the base commit.
-pub const CI_FILE: &str = ".paja/ci";
 /// How much of each agent session behind a change is published (`sessions = summary`, `full`
 /// or `off`), read from the base commit.
 pub const OPEN_FILE: &str = ".paja/open";
@@ -627,29 +626,6 @@ fn unclaim(home: &Home, repo: &Path, item: &WorkItem, resumed: bool) -> Result<(
     Ok(())
 }
 
-/// With required CI the repository must have an active GitHub Actions workflow, or Paja would
-/// wait for checks that never come. It checks that one exists, not that it runs on pull
-/// requests: a repository whose workflows only run on push or on a schedule passes here and
-/// then waits for CI that never reports.
-fn require_workflow(forge: &dyn Forge) -> Result<()> {
-    let found = forge.has_workflow().with_context(|| {
-        format!(
-            "listing the repository's workflows failed (a token without the `workflow` or \
-             `repo` scope does this); fix the sign-in, or put `none` in {CI_FILE} on the default \
-             branch to land on Vasara's checks and the reviewers alone"
-        )
-    })?;
-    if !found {
-        bail!(
-            "this repository has no active GitHub Actions workflow, so Paja would wait for CI \
-             that never comes; add a workflow that runs the checks on pull requests, or put \
-             `none` in {CI_FILE} on the default branch to land on Vasara's checks and the \
-             reviewers alone"
-        );
-    }
-    Ok(())
-}
-
 /// The sandbox a pass runs in ([`start_sandbox`]), once the pass may run where that puts it:
 /// a run nobody confirms goes on the host only by the person's choice ([`may_run_here`]), and a
 /// pool's worker runs where its pool decided.
@@ -737,6 +713,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
         sync::synced(
             home,
             &repo,
+            &labels,
             jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,
         )
     } else {
@@ -943,14 +920,6 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
 struct Unrecorded {
     round: u32,
     steps: Vec<StepUsage>,
-}
-
-impl CiMode {
-    /// [`parse_ci`] of the file as `branch` has it, with an error naming the branch.
-    fn parse(text: Option<&str>, branch: &str) -> Result<(CiMode, u64)> {
-        parse_ci(text.unwrap_or_default())
-            .map_err(|why| anyhow!("{CI_FILE} on {branch} {why}; fix it on {branch}"))
-    }
 }
 
 /// Comment on issue `number` of the repository checked out at `repo`, once the tamper check
@@ -3358,53 +3327,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn the_ci_file_names_a_mode_and_a_wait() {
-        use crate::mestari::land::ci::CI_WAIT_MINUTES;
-        let ok = |text: &str| parse_ci(text).unwrap();
-        assert_eq!(ok(""), (CiMode::Required, CI_WAIT_MINUTES));
-        assert_eq!(ok("# CI\nrequired\n"), (CiMode::Required, CI_WAIT_MINUTES));
-        assert_eq!(ok("none\n"), (CiMode::None, CI_WAIT_MINUTES));
-        assert_eq!(ok("required\nwait 30\n"), (CiMode::Required, 30));
-        // `wait` alone means `required`, the default; the order of the lines doesn't matter.
-        assert_eq!(ok("wait 1440\n"), (CiMode::Required, 1440));
-        assert_eq!(ok("wait  45\nrequired\n"), (CiMode::Required, 45));
-        let err = |text: &str| parse_ci(text).unwrap_err();
-        for bad in ["wait 0", "wait 1441", "wait -5", "wait 1.5", "wait soon"] {
-            assert!(
-                err(bad).contains("whole number of minutes from 1 to 1440"),
-                "{bad}"
-            );
-        }
-        for bad in ["wait", "wait 5 minutes", "optional", "required now"] {
-            assert!(
-                err(bad).contains("is not one of them"),
-                "{bad}: {}",
-                err(bad)
-            );
-        }
-        for bad in ["required\nrequired", "required\nnone", "none\nrequired"] {
-            let why = err(bad);
-            assert!(
-                why.contains("after an earlier `required` or `none` line; keep one"),
-                "{why}"
-            );
-        }
-        let why = err("wait 5\nwait 6");
-        assert!(
-            why.starts_with("has `wait 6` after an earlier `wait` line"),
-            "{why}"
-        );
-        assert!(err("none\nwait 5").contains("only `required` has"));
-        assert!(err("wait 5\nnone").contains("only `required` has"));
-        let branch = CiMode::parse(Some("none\nwait 5\n"), "trunk").unwrap_err();
-        assert!(
-            format!("{branch}").starts_with(".paja/ci on trunk says `none`")
-                && format!("{branch}").ends_with("fix it on trunk"),
-            "{branch}"
-        );
-    }
 
     #[test]
     fn lines_skip_blanks_and_comments() {

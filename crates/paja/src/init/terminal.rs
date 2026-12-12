@@ -220,7 +220,7 @@ mod tests {
             decisions: Vec::new(),
             stacks: vec!["rust".to_string()],
             technologies: Vec::new(),
-            issues: Vec::new(),
+            milestones: Vec::new(),
         });
         Interview {
             name: "books".to_string(),

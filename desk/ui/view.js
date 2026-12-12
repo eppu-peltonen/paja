@@ -550,13 +550,13 @@ function unconnectedProject(made) {
     return {
       tag: "Not added",
       action: "Add to Repositories",
-      line: `Connected to ${made.connected}, with the plan's first issues filed, but not added here. Add to Repositories, then Add.`,
+      line: `Connected to ${made.connected}, with the plan's first milestone filed, but not added here. Add to Repositories, then Add.`,
     };
   }
   return {
     tag: "Not on GitHub",
     action: "Connect to GitHub",
-    line: `Create an empty repository for ${made.name} on GitHub (no README, licence or .gitignore), then Connect to GitHub: Add files the plan's first issues.`,
+    line: `Create an empty repository for ${made.name} on GitHub (no README, licence or .gitignore), then Connect to GitHub: Add files the plan's first milestone.`,
   };
 }
 
@@ -707,8 +707,9 @@ const DECIDED_BY = { person: "You", spec: "Your spec", mestari: "Mestari" };
 
 // The plan as Review plan lists it, in sections `{ title, items: [{ text, note }] }`: what it is
 // and who uses it, the first version's stories, what is out of scope, each decision with who
-// made it and why, the technologies, and the first issues in build order with what each waits
-// for.
+// made it and why, the technologies, and then each milestone, its goal and its items in build
+// order with what each waits for (`<milestone>.<item>`). Only the first milestone is filed when the
+// project is connected; Paja files each next one when the one before it is done.
 function planSections(plan) {
   if (!plan) return [];
   const lines = (list) => (list || []).map((text) => ({ text, note: "" }));
@@ -727,13 +728,16 @@ function planSections(plan) {
       title: "Technologies",
       items: [{ text: (plan.technologies || []).join(", "), note: "" }],
     },
-    {
-      title: "First issues",
-      items: (plan.issues || []).map((issue, i) => ({
-        text: `${i + 1}. ${issue.title}`,
-        note: issue.depends_on?.length ? `After ${issue.depends_on.join(", ")}` : "",
-      })),
-    },
+    ...(plan.milestones || []).map((milestone, m) => ({
+      title: `Milestone ${m + 1}: ${milestone.title}`,
+      items: [
+        { text: milestone.goal, note: m === 0 ? "Filed when the project is connected" : "Filed when the one before it is done" },
+        ...(milestone.items || []).map((item, i) => ({
+          text: `${m + 1}.${i + 1}. ${item.title}`,
+          note: item.depends_on?.length ? `After ${item.depends_on.join(", ")}` : "",
+        })),
+      ],
+    })),
   ].filter((section) => section.items.some((item) => item.text));
 }
 

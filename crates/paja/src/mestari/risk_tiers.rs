@@ -36,7 +36,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Pushes a local project's branch to the empty repository the person created for it,
         // and creates its labels; not a landing.
         "init/connect.rs",
-        // Files a made project's plan as its first issues, through the `Forge` trait, on the
+        // Files a made project's first milestone, through `interview/milestones.rs`, on the
         // repository `connect.rs` just connected; redacted, and recorded so none is filed twice.
         "init/first_issues.rs",
         // Checks a new project's name and folder, then starts its interview in `mestari`.
@@ -93,15 +93,22 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/idle.rs",
         // A new project's planning interview: its agent has no tools and no repository, and
         // what it answers is checked and recorded; nothing lands, nothing reaches GitHub.
-        // `filing.rs` only reads and records which of the plan's issues `init` filed.
+        // `filing.rs` reads and records which of the plan's items were filed; `milestones.rs`
+        // files a milestone's items through the `Forge` trait; `plan.rs` is the plan's shape.
         "mestari/interview.rs",
         "mestari/interview/answers.rs",
         "mestari/interview/filing.rs",
         "mestari/interview/make.rs",
+        "mestari/interview/milestones.rs",
+        "mestari/interview/plan.rs",
         "mestari/interview/prompt.rs",
+        "mestari/interview/replay_tests.rs",
         "mestari/interview/tests.rs",
         "mestari/interview/tree.rs",
         "mestari/live.rs",
+        // Files a made project's next milestone after a run's sync, with the work issue that
+        // records it in its `docs/plan.md`, through the `Forge` trait; lands nothing itself.
+        "mestari/sync/next_milestone.rs",
         "mestari/pool.rs",
         // The pool's admission choice: which items to admit and plan, from data alone.
         "mestari/pool/admit.rs",

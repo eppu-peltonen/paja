@@ -3,11 +3,13 @@
 //! plan's Markdown and summary redacted, the spec as it was read. Writing the project is
 //! `init`'s; [`made`] records `interview.made` once it is.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
-use super::tree::{next, By, Made, Next, Plan, Tree, EV_MADE};
+use super::plan::{ItemRef, Milestone, Plan};
+use super::tree::{next, By, Made, Next, Tree, EV_MADE};
 use super::{after_a_stop, load, plan_step, prompt, record, show, Interview};
 use crate::home::Home;
 use crate::mestari::triage::as_data;
@@ -188,6 +190,42 @@ pub fn plan_markdown(name: &str, plan: &Plan) -> String {
             one_line(&d.why)
         ));
     }
+    text.push('\n');
+    text.push_str(&milestones_markdown(&plan.milestones, &BTreeMap::new()));
+    text
+}
+
+/// The heading of `docs/plan.md`'s Milestones section.
+const MILESTONES_HEADING: &str = "## Milestones";
+
+/// `docs/plan.md`'s Milestones section: every milestone with its goal and its items, each filed
+/// item with its issue number from `filed`. Only the first is filed when the project is
+/// connected; each next one once the one before it is done.
+pub fn milestones_markdown(
+    milestones: &[Milestone],
+    filed: &BTreeMap<ItemRef, (u64, String)>,
+) -> String {
+    let mut text = format!(
+        "{MILESTONES_HEADING}\n\nBuilt in this order. Paja files a milestone's items as issues \
+         once every issue of the milestone before it is closed.\n"
+    );
+    for (m, milestone) in (1..).zip(milestones) {
+        text.push_str(&format!(
+            "\n### {m}. {}\n\n{}\n\n",
+            one_line(&milestone.title),
+            one_line(&milestone.goal)
+        ));
+        for (i, item) in (1..).zip(&milestone.items) {
+            let number = filed
+                .get(&ItemRef {
+                    milestone: m,
+                    item: i,
+                })
+                .map(|(n, _)| format!(" (#{n})"))
+                .unwrap_or_default();
+            text.push_str(&format!("{i}. {}{number}\n", one_line(&item.title)));
+        }
+    }
     text
 }
 
@@ -231,5 +269,62 @@ impl Public {
             text,
             &public_places(&self.factory_home, &self.dir, &self.homes),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::milestones_markdown;
+    use crate::mestari::interview::plan::{ItemRef, Milestone, PlannedIssue};
+
+    fn milestones() -> Vec<Milestone> {
+        let item = |title: &str| PlannedIssue {
+            title: title.into(),
+            body: "B".into(),
+            depends_on: vec![],
+        };
+        vec![
+            Milestone {
+                title: "One list".into(),
+                goal: "Books can be added.".into(),
+                items: vec![item("Skeleton"), item("Add a\nbook")],
+            },
+            Milestone {
+                title: "Sharing".into(),
+                goal: "Lists are shared.".into(),
+                items: vec![item("Share"), item("Revoke")],
+            },
+        ]
+    }
+
+    #[test]
+    fn the_milestones_section_lists_every_item_with_the_number_of_each_filed_one() {
+        let filed = BTreeMap::from([
+            (
+                ItemRef {
+                    milestone: 1,
+                    item: 1,
+                },
+                (11, "u".to_string()),
+            ),
+            (
+                ItemRef {
+                    milestone: 1,
+                    item: 2,
+                },
+                (12, "u".to_string()),
+            ),
+        ]);
+        let text = milestones_markdown(&milestones(), &filed);
+        assert!(text.starts_with("## Milestones\n\n"), "{text}");
+        assert!(
+            text.contains(
+                "### 1. One list\n\nBooks can be added.\n\n1. Skeleton (#11)\n2. Add a book (#12)\n\n\
+                 ### 2. Sharing\n\nLists are shared.\n\n1. Share\n2. Revoke\n"
+            ),
+            "{text}"
+        );
     }
 }

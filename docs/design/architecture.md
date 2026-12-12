@@ -367,7 +367,7 @@ lands and how hard it is judged: `mod.rs` (the round loop, main's configuration,
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the few rules that overrule it; `arbiter/second.rs`, the second arbiter
 that reads an answer that may change a test or a check; `arbiter/touches.rs` and `arbiter/guards.rs`, what sends an
-answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
+answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI; `land/ci/mode.rs`, `.paja/ci`: whether and how long landing waits for CI, and the workflow required CI needs), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
 works in), `triage.rs` (`paja triage`), `survey.rs` (`paja huolto` and `paja survey`: one axis's run, its agent's
 sandbox and the filing of its specs; `survey/given.rs`, what the look is given; `huolto/issues.rs`, its proposals filed
@@ -779,7 +779,7 @@ three more):
    `project_unconnected`, which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a
    loop, and Desk's New project steps through them. The interview is a tree of open decisions, kept only in the event
    log (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
-   `interview.filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
+   `interview.filed`, `interview.plan_filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
    folder and name, each written under the home lock. What happens next (ask a round, settle the rest by Mestari's
    recommendations, write the plan) is the pure `tree::next`, tested without an agent. A round asks at most six product,
    intent and preference questions that can be asked now (a preference question names one of the plan's few parts: its
@@ -797,12 +797,20 @@ three more):
    frameworks only, at most four, which the skeleton is made for; `init` makes each a usable `--stack` name before it is
    checked, a character a name can't hold, such as a comma or a bracket, becoming a space), the technologies (a short
    name for every one the plan uses, which Desk's Review plan and `docs/plan.md` show; a plan written before them shows
-   its stacks) and three to eight first issues. The person makes it or sends it back with a note (`interview/make.rs`);
-   `init/make.rs` then makes the project as `--new` does for the plan's stacks, with `docs/plan.md`, the spec unchanged
-   as `docs/spec.md` and a "What this is" paragraph opening `CLAUDE.md`. The first issues stay in the log until `paja
-   init --connect`, which files them redacted, with the work label, to the connected repository only
-   (`init/first_issues.rs`), recording each as `interview.filed` so a second connect files only what is missing, then
-   `interview.connected`. A made project with no checkout recorded in its folder (connected or not) is unconnected
+   its stacks) and one to eight milestones (`interview/plan.rs`), each a goal and two to fifteen items, one spec item
+   or one pull request's change each, depending on earlier items as `<milestone>.<item>`; a plan recorded with a flat
+   `issues` list replays as one milestone. The person makes it or sends it back with a note (`interview/make.rs`);
+   `init/make.rs` then makes the project as `--new` does for the plan's stacks, with `docs/plan.md` (its Milestones
+   section lists every item), the spec unchanged as `docs/spec.md` and a "What this is" paragraph opening `CLAUDE.md`.
+   The items stay in the log until `paja init --connect`, which files the first milestone's redacted, with the work
+   label, to the connected repository only (`init/first_issues.rs`, `interview/milestones.rs`), recording each as
+   `interview.filed` (with its milestone; an older event without one is milestone 1) so a second connect files only
+   what is missing, then milestone 1's plan update (below), then `interview.connected`. After a run's sync (one-shot, `--every` and the pool alike), once every
+   filed issue of the current milestone is closed, the next milestone's items are filed the same way
+   (`mestari/sync/next_milestone.rs`), then a work issue carrying `docs/plan.md`'s Milestones section with their
+   numbers, which Mestari builds, reviews and lands like any docs change, recorded as `interview.plan_filed`; a
+   milestone is filed once its items and that issue are, so a run after a failure files only what is missing.
+   Nothing waits for the person. A made project with no checkout recorded in its folder (connected or not) is unconnected
    (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), and Desk's Repositories lists it until it is
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.

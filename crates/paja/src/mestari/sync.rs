@@ -14,6 +14,8 @@ use super::vcs::{fetch_tip, read_from_base};
 use crate::home::Home;
 use crate::jono::{self, SyncReport};
 
+mod next_milestone;
+
 /// Sync Jono for the checkout `checkout` (see [`jono::sync`]) and tell the person of the issues
 /// it left out.
 pub fn sync(home: &Home, checkout: &Path) -> Result<SyncReport> {
@@ -48,13 +50,20 @@ pub fn sync_queue_on(home: &Home, repo: &Path) -> Result<(String, String)> {
         &read_from_base(&repo, &base, jono::QUEUE_FILE)?.unwrap_or_default(),
     )?;
     let report = jono::sync_with(home, &repo, Some(&labels), Some(&queue))?;
-    Ok((synced(home, &repo, report), base))
+    Ok((synced(home, &repo, &labels, report), base))
 }
 
 /// The repository a run's sync of the checkout `repo` was of, after telling on stderr which
 /// environments of closed, parked items it freed or kept and why, since a run prints no sync
-/// report, and telling the person of the issues it left out.
-pub(super) fn synced(home: &Home, repo: &Path, report: SyncReport) -> String {
+/// report, telling the person of the issues it left out, and filing the next milestone of a
+/// plan made by Mestari's interview once it is due (with the work label of `labels`).
+pub(super) fn synced(
+    home: &Home,
+    repo: &Path,
+    labels: &jono::Labels,
+    report: SyncReport,
+) -> String {
+    next_milestone::file_due(home, repo, &report.repo, labels);
     for env in &report.freed {
         progress(&format!("freed {env}: its parked item's issue was closed"));
     }

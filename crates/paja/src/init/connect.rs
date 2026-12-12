@@ -38,9 +38,12 @@ pub struct ConnectReport {
     pub unpushed: bool,
     /// The labels created; one the repository already had is not listed.
     pub labels_created: Vec<String>,
-    /// The plan's issues, for a project `paja project make` made: every one, in build order,
-    /// those an earlier connect filed included. Empty for any other project.
+    /// The first milestone's issues, for a project `paja project make` made: every one, in build
+    /// order, those an earlier connect filed included. Empty for any other project.
     pub issues: Vec<FiledIssue>,
+    /// The work issue that records the first milestone's numbers in `docs/plan.md`, for a
+    /// project `paja project make` made; null for any other.
+    pub plan_update: Option<FiledIssue>,
     pub next_steps: Vec<String>,
 }
 
@@ -68,6 +71,12 @@ impl ConnectReport {
                     issue.number, issue.title, issue.url
                 ));
             }
+        }
+        if let Some(update) = &self.plan_update {
+            text.push_str(&format!(
+                "\nand #{} {} ({})",
+                update.number, update.title, update.url
+            ));
         }
         with_next_steps(text, &self.next_steps)
     }
@@ -308,7 +317,8 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
     crate::mestari::progress("init: creating the work labels");
     let labels = project_labels(&dir)?;
     let labels_created = create_labels(&forge, Some(&repo), &labels)?;
-    let issues = file_plan(home, &forge, &dir, &repo, &labels.work)?;
+    let first = file_plan(home, &forge, &dir, &repo, &labels.work)?;
+    let (issues, plan_update) = (first.issues, first.plan_update);
     let next_steps = next_steps(
         &dir,
         &labels.work,
@@ -324,6 +334,7 @@ pub fn run_connect(home: &Home, path: &Path, target: &str) -> Result<ConnectRepo
         pushed,
         labels_created,
         issues,
+        plan_update,
         unpushed: plan == Plan::Behind,
         next_steps,
         repo,

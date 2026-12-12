@@ -295,7 +295,10 @@ with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, 
 from 0), plus `"rest": "recommend"` to take Mestari's recommendations for the rest and `"changed": {"s1": "..."}` to
 change an answer taken from the spec. After round eight the rest take the recommendations. When nothing is left open,
 `answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer, by, why}], stacks,
-technologies, issues: [{title, body, depends_on}]}`, three to eight issues in build order: `stacks` are the languages
+technologies, milestones: [{title, goal, items: [{title, body, depends_on}]}]}`: one to eight milestones in build
+order, the first the smallest end-to-end piece, each with two to fifteen items, one per item of your spec when it
+splits the work into items and otherwise one pull request's change each, `depends_on` naming earlier items as
+`<milestone>.<item>` (such as `1.2`). A plan refused for breaking these says which milestone or item. `stacks` are the languages
 and frameworks the skeleton is made for, `technologies` every technology the plan uses, as `docs/plan.md` lists them.
 `show` reads the log only; without a name it shows the interview started last, as Paja Desk's New project reopens at
 it. If a step's agent fails (`state` is
@@ -306,15 +309,16 @@ nothing. The MCP tools `project_start`, `project_answer` and `project_show` retu
 `make` makes the planned project, recording `interview.made`: the folder becomes what `init --new` makes for the plan's
 stacks (the built-in skeleton, or a generated one, whose agent is given the plan's summary so its one page, command or
 endpoint fits the kind of app planned), plus `docs/plan.md` (the summary, who uses it, the first version's user stories,
-what is out of scope, the stacks, and each decision with who made it, you, your spec or Mestari, and why),
+what is out of scope, the stacks, each decision with who made it, you, your spec or Mestari, and why, and a
+Milestones section listing every milestone, its goal and its items),
 `docs/spec.md` (your spec file as it was read, unchanged, when you gave one) and a "What this is" paragraph at the top
 of `CLAUDE.md` that points to `docs/plan.md`, all in the project's one first commit on `main`. The plan's text is
 redacted (tokens, and local paths named, not shown) before it is written. With `--note`, nothing is made: the plan goes
 back to Mestari with your note, and the revised plan is printed (`interview.planned` again, with the note, which the
 plan's decisions list as yours). `make` before the plan is written, or once the project is made, is refused with what
 to do instead. `--json` prints `{interview, project}`: the interview as `show` prints it (`state` is `made` once made),
-and what was made as `init --new` reports it, `null` after a note. The plan's issues stay in the log, in
-`interview.planned`; `make` files nothing on GitHub: `init --connect` files them.
+and what was made as `init --new` reports it, `null` after a note. The plan's milestones stay in the log, in
+`interview.planned`; `make` files nothing on GitHub: `init --connect` files the first.
 The MCP tool `project_make` (`name`, `note`) returns the same JSON.
 
 ### Connecting it to GitHub
@@ -334,14 +338,24 @@ an `origin` already at the repository is kept, and a branch already pushed is le
 through a pull request or your own `git push`, never `--connect`, which says so. A repository with commits of its own,
 or an `origin` at another repository, is refused.
 
-A project `paja project make` made starts with its plan's first issues queued: after the push, `--connect` files them
-on the repository just connected (it checks that `gh` in the folder names that repository first), in build order,
-each with the work label from `.paja/labels`, its text redacted, and a `Depends on #N` line naming the real numbers of
-the issues it needs (a `Depends on` line of the plan's own, which counts by place in the plan, is dropped). Each one
-filed is recorded as `interview.filed`, with its place in the plan, its number and its URL, before the next is filed,
-so running it again after a failure files only what is missing and never one twice. Once every one is filed, the
-project is recorded as connected (`interview.connected`). Start in Desk or `paja run` then builds them in order. A
-project with no interview behind it files nothing.
+A project `paja project make` made starts with its plan's first milestone queued: after the push, `--connect` files
+that milestone's items as issues on the repository just connected (it checks that `gh` in the folder names that
+repository first), in build order, each with the work label from `.paja/labels`, its text redacted, and a `Depends on
+#N` line naming the real numbers of the issues it needs (a `Depends on` line of the plan's own, which counts by place
+in the plan, is dropped). Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
+number and its URL, before the next is filed, so running it again after a failure files only what is missing and never
+one twice. Then one more work issue, "Plan: record milestone 1's issues in docs/plan.md", carries the Milestones
+section with those numbers for Mestari to write into `docs/plan.md` (`interview.plan_filed`; `--json` reports it as
+`plan_update`). Once every one is filed, the project is recorded as connected (`interview.connected`). Start in Desk or
+`paja run` then builds them in order. A project with no interview behind it files nothing.
+
+The later milestones wait in the log. When every filed issue of the current milestone is closed, the next `paja run`
+(one-shot, `--every` and the pool alike), right after its sync, files the next milestone's items the same way, then
+one more work issue, "Plan: record milestone N's issues in docs/plan.md", whose body holds the Milestones section with
+every filed item's number, for Mestari to write into `docs/plan.md`. Mestari builds, reviews and lands it like any docs
+change. The issue is recorded as `interview.plan_filed`, and a milestone counts as filed only once its items and this
+issue are. Nothing waits for you. A filing that fails is said on stderr and never stops the run; the next run files
+what is missing, the plan update included, and never one twice.
 
 Until it is added to Paja's repositories (a sync in its folder, which Desk's Add runs after connecting), `paja project
 unconnected` lists a made project, newest first, with its folder and the repository it was connected to (`[{name, dir,
@@ -368,7 +382,7 @@ put it your way; then the round's questions, each option a tile with Mestari's r
 field for your own answer. **Send answers** runs `paja project answer`, and **Use your recommendations for the rest**
 sends the round with `"rest": "recommend"`; after a step that stopped, **Go on** sends `{}`. **Review plan** shows the
 plan as Mestari wrote it: what it is, the first version's stories, what is out of scope, each decision with who made it
-(you, your spec or Mestari) and why, the stacks and the first issues. **Send back** gives Mestari your note (`make
+(you, your spec or Mestari) and why, the stacks, and each milestone with its goal and its items. **Send back** gives Mestari your note (`make
 --note`); **Make project** runs `paja project make`. While Mestari prepares a round or the plan, or the project is made,
 its progress lines show. **Create** then shows the folder and stacks, and **Connect to GitHub** takes the repository
 you created (`owner/name` or its URL) and runs `paja init --connect`, which files the plan's issues, listed with their
