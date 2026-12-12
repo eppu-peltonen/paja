@@ -15,7 +15,7 @@ pub(super) fn change(need: String, made: u32) -> Then {
         return Then::Environment(need);
     }
     Then::Escalate(Escalation {
-        question: crate::mestari::environment::question(&need),
+        question: crate::mestari::land::environment::question(&need),
         quoted: String::new(),
         context: String::new(),
         end: RoundEnd::Ended {

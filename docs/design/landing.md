@@ -190,26 +190,30 @@ settled by the arbiter, with a second arbiter where the answer may change a test
 An environment that installs the wrong toolchain is one of those technical questions. When the checks can't run because
 `.paja/setup` or the CI workflow installs another version than the project needs, the builder doesn't work around it,
 edit those files or ask: it ends its final message with a `PAJA-ENVIRONMENT:` line naming the toolchain and version
-the checks need (`mestari/environment.rs`). The run then makes the environment change itself (`Build::Environment`
-becomes `Then::Environment` in `decide.rs`):
+the checks need. The run then makes the environment change itself (`Build::Environment` becomes `Then::Environment` in
+`decide.rs`). It lands a pull request, so it lives under `mestari/land/` (`land/environment.rs`, and
+`land/environment/change.rs`, which makes it) and is high risk:
 
 - A read-only environment agent (step role `environment`, on the builder's model) reads the need, the checks' last
   failure, and the default branch's `.paja/setup` and workflows, and proposes a whole new setup script and, for each
   CI toolchain version to change, its workflow, the version as it stands and the new one.
 - `environment::edits` keeps the change to `.paja/setup` and version values on lines of `.github/workflows/` that name
   a version; anything else is refused. Paja, never an agent, commits it on the default branch's tip in a scratch
-  worktree, pushes it as `paja/environment-<number>` and opens its pull request. The builder's hook and protected
-  names don't change, and a branch's setup script never runs: the sandbox runs `.paja/setup` only from the default
-  branch.
-- A change that touches no `.paja/boundary` path lands at once once its CI passed (`RunReport::Environment`). One that
-  does is held at the merge: the item escalates with reason `environment` and `run.escalated` records the pull request,
-  branch, commit and boundary paths (`EnvironmentHeld`). The person is asked only to approve it; `approve` merges it
-  on the next run while its branch is still at that commit (an `environment-merged` step then marks the approval
-  used), and any other answer goes to the builder.
+  worktree. The builder's hook and protected names don't change, and a branch's setup script never runs: the sandbox
+  runs `.paja/setup` only from the default branch.
+- The change is reviewed like a high-risk one, since it edits `.paja/` and `.github/`: two independent reviewers (the
+  `review` and `review-2` roles) read its diff cold against the need, and it goes on only when both say `land` with
+  nothing to fix in it (`environment::reviewed`). Nothing is pushed before that. Paja then pushes it as
+  `paja/environment-<number>`, opens its pull request and waits for its CI.
+- Once CI passed, a change that touches no `.paja/boundary` path is merged (`RunReport::Environment`). One that does is
+  held at the merge, reviewed and green: the item escalates with reason `environment` and `run.escalated` records the
+  pull request, branch, commit and boundary paths (`EnvironmentHeld`). The person is asked only to approve it;
+  `approve` merges it on the next run, while its branch is still at that commit and once its CI passed again (an
+  `environment-merged` step then marks the approval used), and any other answer goes to the builder.
 - Either way the item is queued again, and its next run starts from the default branch with the new toolchain.
 - Runs make at most `ENVIRONMENT_CHANGES` (two) environment changes for an item, counted by their `environment`
-  steps. After that, and when the agent proposes nothing usable or the change's CI fails, the arbiter settles it.
-  The person is never asked to edit files.
+  steps. After that, and when the agent proposes nothing usable, a reviewer rejects the change or its CI fails, the
+  arbiter settles it. The person is never asked to edit files.
 
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person

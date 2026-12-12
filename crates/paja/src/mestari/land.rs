@@ -651,6 +651,7 @@ pub(super) fn comment(home: &Home, repo: &Path, item: &WorkItem, question: &str)
 }
 
 pub(super) mod ci;
+pub(super) mod environment;
 #[cfg(test)]
 mod on_the_fake;
 

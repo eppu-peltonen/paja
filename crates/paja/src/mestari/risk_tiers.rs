@@ -88,11 +88,6 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // The board's feed, moved out of `board.rs`; reads the log only.
         "mestari/board/feed.rs",
         "mestari/builder.rs",
-        // The environment change: the builder's `PAJA-ENVIRONMENT:` line, what the change may edit,
-        // and its pull request. It lands `.paja/setup`, so `.paja/high-risk` should list it; only
-        // the person changes that file, so it is standard here until they do.
-        "mestari/environment.rs",
-        "mestari/environment/change.rs",
         "mestari/follow_ups.rs",
         // Which of triage and the survey an idle pass runs; each runs in its own module.
         "mestari/idle.rs",

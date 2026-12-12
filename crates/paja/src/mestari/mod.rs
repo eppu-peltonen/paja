@@ -29,7 +29,6 @@ mod builder;
 mod checks;
 mod decide;
 mod detect;
-mod environment;
 mod follow_ups;
 mod huolto;
 mod idle;
@@ -1180,8 +1179,8 @@ fn run_item(
     };
     // An environment change the person approved lands first; the item goes on in its next run.
     let events = home.events().read_all()?;
-    if let Some((round, held)) = environment::approved(&events, &item.repo, item.number) {
-        return environment::land_approved(&ctx.scene(base), &config, round, &held);
+    if let Some((round, held)) = land::environment::approved(&events, &item.repo, item.number) {
+        return land::environment::land_approved(&ctx.scene(base), &config, round, &held);
     }
     let point = match resumed {
         true => Some(resume_point(
@@ -1235,12 +1234,12 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     };
                     record_end(ctx, &state, &mut now, end)?;
                     let failure = state.feedback.clone();
-                    let need = environment::Need {
+                    let need = land::environment::Need {
                         need: &need,
                         failure: &failure,
                     };
                     let scene = ctx.scene(&state.base);
-                    return environment::change(&scene, ctx.config, round, &need);
+                    return land::environment::change(&scene, ctx.config, round, &need);
                 }
                 Then::Ask(ask) => {
                     let report = ask_person(&ctx.scene(&state.base), round, ask);
@@ -1500,7 +1499,7 @@ fn builder_done(
     if let Some(need) = built.environment {
         progress("the builder says the environment installs the wrong toolchain");
         let events = ctx.home.events().read_all()?;
-        let made = environment::made(&events, &ctx.item.repo, ctx.item.number);
+        let made = land::environment::made(&events, &ctx.item.repo, ctx.item.number);
         return Ok(Some(Build::Environment { need, made }));
     }
     if let Some(asked) = built.question {

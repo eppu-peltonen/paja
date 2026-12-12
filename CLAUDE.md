@@ -65,7 +65,9 @@ the real repository, to the smoke tests.
   settings and self-test, the sandbox glue, `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation
   before it reaches the person, the few rules that overrule it, and `paja work discuss`, the person's read-only talk
   with Mestari about an escalation; `arbiter/second.rs`, the second arbiter that reads an answer that may change a test
-  or a check), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that
+  or a check), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI and `.paja/ci`;
+  `land/environment.rs`, an item's environment change, `.paja/setup` and the CI toolchain version as a reviewed pull
+  request of its own, made by `land/environment/change.rs`), `boundary.rs` (an approved change that
   touches the safety boundary waits for the person at its merge; their approval, read from the log), `item_env.rs` (the
   environment an item's run works in), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed
   follow-ups), `detect.rs` (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning
@@ -81,9 +83,7 @@ the real repository, to the smoke tests.
   issue, kept up to date; `record = off` in `.paja/open` turns it off) and `records.rs`
   (with `sessions = full`: each agent step's transcript, rendered from its stream, redacted failing closed, capped, and
   pushed under a lease to the orphan branch `paja-records`; `run.transcript`). `usage.rs` (what a step spent),
-  `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers),
-  `environment.rs` (an item's environment change: `.paja/setup` and the CI toolchain version, as its own pull
-  request; `environment/change.rs` makes it), `pool.rs`
+  `progress.rs` (stderr text), `follow_ups.rs`, `builder.rs` (the builder's prompt, question and answers), `pool.rs`
   (`paja run --workers`: workers, each a `paja run --item` of its own; `pool/admit.rs`, the pool's choice of which
   items to admit and plan), `interview.rs` (`paja project`: Mestari's planning interview for a new project, its
   prompt, schema and agent call on the `interview` role with no tools; `interview/tree.rs`, the `interview.*` events
