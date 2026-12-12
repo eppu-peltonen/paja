@@ -779,7 +779,7 @@ three more):
    `project_unconnected`, which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a
    loop, and Desk's New project steps through them. The interview is a tree of open decisions, kept only in the event
    log (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
-   `interview.filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
+   `interview.filed`, `interview.plan_filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
    folder and name, each written under the home lock. What happens next (ask a round, settle the rest by Mestari's
    recommendations, write the plan) is the pure `tree::next`, tested without an agent. A round asks at most six product,
    intent and preference questions that can be asked now (a preference question names one of the plan's few parts: its
@@ -806,9 +806,11 @@ three more):
    label, to the connected repository only (`init/first_issues.rs`, `interview/milestones.rs`), recording each as
    `interview.filed` (with its milestone; an older event without one is milestone 1) so a second connect files only
    what is missing, then `interview.connected`. After a run's sync (one-shot, `--every` and the pool alike), once every
-   filed issue of the current milestone is closed, the next milestone's items are filed the same way and
-   `docs/plan.md`'s Milestones section, with their numbers, goes to the default branch in a pull request of its own
-   (`mestari/sync/next_milestone.rs`); nothing waits for the person. A made project with no checkout recorded in its folder (connected or not) is unconnected
+   filed issue of the current milestone is closed, the next milestone's items are filed the same way
+   (`mestari/sync/next_milestone.rs`), then a work issue carrying `docs/plan.md`'s Milestones section with their
+   numbers, which Mestari builds, reviews and lands like any docs change, recorded as `interview.plan_filed`; a
+   milestone is filed once its items and that issue are, so a run after a failure files only what is missing.
+   Nothing waits for the person. A made project with no checkout recorded in its folder (connected or not) is unconnected
    (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), and Desk's Repositories lists it until it is
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.

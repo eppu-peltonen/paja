@@ -2,10 +2,12 @@
 //! items, and once every filed issue of a milestone is closed, a run files the next one's. Each
 //! item is filed in build order with the work label and a `Depends on` line naming the real
 //! numbers of the items it needs, and is recorded (`interview.filed`) before the next is filed,
-//! so a second try after a failure files only what is missing and never one twice. [`step`] is
-//! the pure rule of what is due; the forge is the caller's.
+//! so a second try after a failure files only what is missing and never one twice. A milestone
+//! after the first ends with one more work issue, its [`plan_update`]: `docs/plan.md`'s
+//! Milestones section with the new numbers, which lands like any docs change. [`step`] is the
+//! pure rule of what is due; the forge is the caller's.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
@@ -36,8 +38,15 @@ pub enum Step {
     Done,
 }
 
-/// What is due for `milestones`, with `filed` the numbers of the items filed so far.
-pub fn step(milestones: &[Milestone], filed: &BTreeMap<ItemRef, u64>) -> Step {
+/// What is due for `milestones`, with `filed` the numbers of the items filed so far and
+/// `documented` the milestones whose plan update ([`plan_update`]) is filed. A milestone after
+/// the first is finished once its items and its plan update are filed; the first is in
+/// `docs/plan.md` from the start and has none.
+pub fn step(
+    milestones: &[Milestone],
+    filed: &BTreeMap<ItemRef, u64>,
+    documented: &BTreeSet<usize>,
+) -> Step {
     let Some(current) = filed.keys().map(|at| at.milestone).max() else {
         return Step::NotConnected;
     };
@@ -48,7 +57,9 @@ pub fn step(milestones: &[Milestone], filed: &BTreeMap<ItemRef, u64>) -> Step {
         milestone: current,
         item,
     };
-    if (1..=milestone.items.len()).any(|i| !filed.contains_key(&ours(i))) {
+    if (1..=milestone.items.len()).any(|i| !filed.contains_key(&ours(i)))
+        || (current > 1 && !documented.contains(&current))
+    {
         return Step::Finish(current);
     }
     if current >= milestones.len() {
@@ -135,11 +146,27 @@ fn body(issue: &PlannedIssue, numbers: &BTreeMap<ItemRef, u64>) -> Result<String
     Ok(body)
 }
 
+/// The title and body of the work issue that brings `docs/plan.md` up to date once milestone
+/// `number` is filed: its Milestones section, `section`, to write word for word. A docs change
+/// like any other, which Mestari builds, reviews and lands. The section is fenced, so no line of
+/// it reads as a dependency.
+pub fn plan_update(number: usize, section: &str) -> (String, String) {
+    let title = format!("Plan: record milestone {number}'s issues in docs/plan.md");
+    let body = format!(
+        "Milestone {number} of the plan is filed. Replace the `## Milestones` section of \
+         `docs/plan.md` (from its heading up to the next `## ` heading, or the end of the file) \
+         with the section below, word for word, so every filed item has its issue number beside \
+         it; add the section at the end when the file has none. Change nothing else.\n\n\
+         ````markdown\n{section}````\n"
+    );
+    (title, body)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{file, step, FiledIssue, Step};
+    use super::{file, plan_update, step, FiledIssue, Step};
     use crate::forge::fake::FakeForge;
     use crate::mestari::interview::plan::{ItemRef, Milestone, PlannedIssue};
 
@@ -239,7 +266,7 @@ mod tests {
         assert!(error.to_string().contains("open_issue"), "{error}");
         assert_eq!(kept.len(), 2);
         let numbers = kept.iter().map(|(k, (n, _))| (*k, *n)).collect();
-        assert_eq!(step(&two(), &numbers), Step::Finish(1));
+        assert_eq!(step(&two(), &numbers, &BTreeSet::new()), Step::Finish(1));
 
         forge.0.borrow_mut().failing.clear();
         let mut again = Vec::new();
@@ -262,10 +289,12 @@ mod tests {
     #[test]
     fn the_next_milestone_waits_for_every_issue_of_the_current_one() {
         let plan = two();
-        assert_eq!(step(&plan, &BTreeMap::new()), Step::NotConnected);
+        let none = BTreeSet::new();
+        assert_eq!(step(&plan, &BTreeMap::new(), &none), Step::NotConnected);
         let first: BTreeMap<ItemRef, u64> = (1..=4).map(|i| (at(1, i), 10 + i as u64)).collect();
+        // The first milestone needs no plan update: it is in `docs/plan.md` from the start.
         assert_eq!(
-            step(&plan, &first),
+            step(&plan, &first, &none),
             Step::WhenClosed {
                 open: vec![11, 12, 13, 14],
                 next: 2
@@ -273,8 +302,22 @@ mod tests {
         );
         let mut both = first.clone();
         both.insert(at(2, 1), 20);
-        assert_eq!(step(&plan, &both), Step::Finish(2));
+        assert_eq!(step(&plan, &both, &none), Step::Finish(2));
         both.insert(at(2, 2), 21);
-        assert_eq!(step(&plan, &both), Step::Done);
+        // Every item filed, its plan update not yet: still to finish.
+        assert_eq!(step(&plan, &both, &none), Step::Finish(2));
+        assert_eq!(step(&plan, &both, &BTreeSet::from([2])), Step::Done);
+    }
+
+    #[test]
+    fn the_plan_update_carries_the_section_in_a_fence_jono_reads_no_dependency_in() {
+        let section = "## Milestones\n\n### 2. Sharing\n\n1. Depends on #20 (#21)\n";
+        let (title, body) = plan_update(2, section);
+        assert_eq!(title, "Plan: record milestone 2's issues in docs/plan.md");
+        assert!(
+            body.contains(&format!("````markdown\n{section}````")),
+            "{body}"
+        );
+        assert!(crate::jono::dependencies(30, &body).is_empty(), "{body}");
     }
 }

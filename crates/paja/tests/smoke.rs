@@ -20233,6 +20233,137 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
 }
 
 #[test]
+fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed() {
+    // A factory with nothing queued, its repository acme/app made from a plan of two milestones
+    // and connected, with milestone 1 filed as #11 to #13.
+    let f = Factory::new("true\n", "land");
+    let d = slash(f.tmp.path());
+    std::fs::write(f.tmp.path().join("issues.json"), "[]").unwrap();
+    // `gh` answers an issue's state from `closed-<n>` and keeps each `issue create`'s label,
+    // title and body as `issue-<n>`, numbered from 21; the rest is the factory's own `gh`.
+    let gh = program(
+        f.tmp.path(),
+        "gh-plan",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             \"api repos/\"*/issues/[0-9][0-9]) if [ -f {d}/closed-${{2##*/}} ]; then echo closed; else echo open; fi ;;\n\
+             \"issue create\")\n\
+               n=$(( $(cat {d}/count 2>/dev/null || echo 20) + 1 )); echo $n > {d}/count\n\
+               shift 2\n\
+               while [ $# -gt 1 ]; do case \"$1\" in\n\
+                 --label) echo \"$2\" > {d}/issue-$n.label ;;\n\
+                 --title) echo \"$2\" > {d}/issue-$n.title ;;\n\
+                 --body) printf '%s' \"$2\" > {d}/issue-$n.body ;;\n\
+                 --body-file) cat \"$2\" > {d}/issue-$n.body ;;\n\
+               esac; shift 2; done\n\
+               echo \"https://github.com/acme/app/issues/$n\" ;;\n\
+             *) exec {gh} \"$@\" ;;\nesac\n",
+            gh = slash(&f.gh)
+        ),
+    );
+    let env = [
+        ("PAJA_GH", gh.as_path()),
+        ("PAJA_CLAUDE", f.claude.as_path()),
+    ];
+    let run = || {
+        let (ok, out) = paja_with(&f.home, &f.repo, &["run", "--once"], &env);
+        assert!(ok && out["outcome"] == "idle", "{out}");
+    };
+    let count = || std::fs::read_to_string(f.tmp.path().join("count")).unwrap_or_default();
+    // The first run makes the log; the interview's events follow it.
+    run();
+    let log = f.home.join("events.jsonl");
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    let last = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let mut seq = last.filter_map(|e| e["seq"].as_u64()).max().unwrap();
+    let interview = seq + 1;
+    let item = |title: &str, body: &str, on: &[&str]| serde_json::json!({"title": title, "body": body, "depends_on": on});
+    let plan = serde_json::json!({
+        "summary": "A reading list.", "users": "Readers", "stories": [], "out_of_scope": [],
+        "decisions": [], "stacks": ["rust"], "milestones": [
+            {"title": "One list", "goal": "Books.", "items": [
+                item("Skeleton", "Set it up.", &[]), item("Add a book", "Add one.", &["1.1"]),
+                item("List books", "List them.", &["1.2"])
+            ]},
+            {"title": "Sharing", "goal": "A list can be shared.", "items": [
+                item("Share a list", "Share it.", &["1.3"]),
+                item("Revoke a share", "Revoke it.", &["2.1"])
+            ]}
+        ]
+    });
+    let started = serde_json::json!({"name": "app", "dir": f.repo.display().to_string(),
+        "about": "a reading list", "spec": null, "prefer": []});
+    let mut events = vec![
+        ("interview.started", started),
+        (
+            "interview.planned",
+            serde_json::json!({"interview": interview, "plan": plan, "step": null}),
+        ),
+        (
+            "interview.made",
+            serde_json::json!({"interview": interview}),
+        ),
+    ];
+    for (place, number) in [(1, 11), (2, 12), (3, 13)] {
+        events.push((
+            "interview.filed",
+            serde_json::json!({"interview": interview, "milestone": 1, "issue": place,
+                "number": number, "url": format!("https://github.com/acme/app/issues/{number}")}),
+        ));
+    }
+    events.push((
+        "interview.connected",
+        serde_json::json!({"interview": interview, "repo": "acme/app"}),
+    ));
+    for (kind, data) in events {
+        seq += 1;
+        let event =
+            serde_json::json!({"v": 1, "seq": seq, "ts_ms": seq, "kind": kind, "data": data});
+        text.push_str(&format!("{event}\n"));
+    }
+    std::fs::write(&log, text).unwrap();
+
+    // #13 is still open: nothing is filed.
+    for n in [11, 12] {
+        std::fs::write(f.tmp.path().join(format!("closed-{n}")), "").unwrap();
+    }
+    run();
+    assert_eq!(count(), "");
+
+    // Every issue of milestone 1 is closed: milestone 2's items are filed with the work label and
+    // the real numbers they depend on, then the work issue that records them in docs/plan.md.
+    std::fs::write(f.tmp.path().join("closed-13"), "").unwrap();
+    run();
+    assert_eq!(count().trim(), "23");
+    let read = |n: u32, part: &str| {
+        std::fs::read_to_string(f.tmp.path().join(format!("issue-{n}.{part}"))).unwrap()
+    };
+    for n in 21..=23 {
+        assert_eq!(read(n, "label").trim(), "factory", "#{n}");
+    }
+    assert_eq!(read(21, "title").trim(), "Share a list");
+    assert_eq!(read(21, "body"), "Share it.\n\nDepends on #13");
+    assert_eq!(read(22, "title").trim(), "Revoke a share");
+    assert_eq!(read(22, "body"), "Revoke it.\n\nDepends on #21");
+    assert_eq!(
+        read(23, "title").trim(),
+        "Plan: record milestone 2's issues in docs/plan.md"
+    );
+    let update = read(23, "body");
+    assert!(
+        update.contains("1. Skeleton (#11)\n2. Add a book (#12)\n3. List books (#13)\n")
+            && update.contains("1. Share a list (#21)\n2. Revoke a share (#22)\n"),
+        "{update}"
+    );
+
+    // Every milestone is filed: a later run files nothing more.
+    run();
+    assert_eq!(count().trim(), "23");
+}
+
+#[test]
 fn init_new_without_a_stack_and_without_a_terminal_says_to_plan_first() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

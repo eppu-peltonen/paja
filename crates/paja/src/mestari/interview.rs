@@ -7,7 +7,7 @@
 //!
 //! The interview lives only in the event log (`interview.started`, `interview.asked`,
 //! `interview.answered`, `interview.planned`, `interview.made`, `interview.filed`,
-//! `interview.connected`), replayed into a [`tree::Tree`]; the pure [`tree::next`] decides each
+//! `interview.plan_filed`, `interview.connected`), replayed into a [`tree::Tree`]; the pure [`tree::next`] decides each
 //! step. Each round and the plan are one fresh agent session on the `interview` role, with no
 //! tools and no repository, on the host without credentials. A step whose agent fails or is
 //! refused records nothing but what it spent. The plan's shape and its Markdown are this
@@ -52,7 +52,7 @@ mod tree;
 pub use filing::{
     connected, file_next_milestone, of_project, unconnected, NextMilestone, PlanIssues, Unconnected,
 };
-pub use make::{made, plan_markdown, ready, revise, with_milestones, Ready};
+pub use make::{made, plan_markdown, ready, revise, Ready};
 pub use milestones::FiledIssue;
 pub use plan::{ItemRef, Milestone, Plan, PlannedIssue};
 pub use tree::{

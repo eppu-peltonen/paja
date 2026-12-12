@@ -4,17 +4,17 @@
 //! with [`file_next_milestone`] once the current one's issues are all closed. Until it is
 //! connected, a made project is [`unconnected`], so Paja Desk can list it and offer to connect it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 
 use super::make::{milestones_markdown, public};
-use super::milestones::{file, step, FiledIssue, Step};
+use super::milestones::{file, plan_update, step, FiledIssue, Step};
 use super::plan::{ItemRef, Milestone, PlannedIssue};
-use super::tree::{Connected, Filed, Tree, EV_CONNECTED, EV_FILED};
-use crate::forge::{Forge, IssueState};
+use super::tree::{Connected, Filed, PlanFiled, Tree, EV_CONNECTED, EV_FILED, EV_PLAN_FILED};
+use crate::forge::{issue_number, Forge, IssueState};
 use crate::home::Home;
 
 /// The plan of a made project, its milestones as they are filed.
@@ -26,6 +26,8 @@ pub struct PlanIssues {
     pub milestones: Vec<Milestone>,
     /// The items filed already: the issue's number and URL.
     pub filed: BTreeMap<ItemRef, (u64, String)>,
+    /// The milestones whose plan update is filed.
+    documented: BTreeSet<usize>,
     interview: u64,
 }
 
@@ -51,6 +53,7 @@ impl PlanIssues {
             name: tree.started.name.clone(),
             milestones,
             filed: filed_of(tree),
+            documented: tree.plan_filed.keys().copied().collect(),
             interview: tree.id,
         })
     }
@@ -87,14 +90,16 @@ pub struct NextMilestone {
     /// The milestone's place in the plan, from 1.
     pub milestone: usize,
     pub issues: Vec<FiledIssue>,
-    /// `docs/plan.md`'s Milestones section, every filed item's number beside it.
-    pub section: String,
+    /// The work issue that records the milestone's numbers in `docs/plan.md`.
+    pub plan_update: FiledIssue,
 }
 
 /// When the project an interview made and connected to `repo` (`owner/name`) has a milestone
 /// due, file it on `forge` with the work label `work`: the next one once every filed issue of
-/// the current one is closed, or the rest of one a failure left half filed. None when nothing
-/// is due, or no interview made `repo`.
+/// the current one is closed, or the rest of one a failure left half filed. Its items, then the
+/// work issue that brings `docs/plan.md`'s Milestones section up to date, each recorded once
+/// filed, so a run after a failure files only what is missing. None when nothing is due, or no
+/// interview made `repo`.
 pub fn file_next_milestone(
     home: &Home,
     forge: &impl Forge,
@@ -115,7 +120,7 @@ pub fn file_next_milestone(
         return Ok(None);
     };
     let numbers = plan.filed.iter().map(|(at, (n, _))| (*at, *n)).collect();
-    let number = match step(&plan.milestones, &numbers) {
+    let number = match step(&plan.milestones, &numbers, &plan.documented) {
         Step::NotConnected | Step::Done => return Ok(None),
         Step::Finish(number) => number,
         Step::WhenClosed { open, next } => {
@@ -132,24 +137,77 @@ pub fn file_next_milestone(
         number, plan.name
     ));
     let issues = plan.file(home, forge, work, number)?;
-    let filed = of_project_tree(home, plan.interview)?
-        .map(|now| now.filed)
-        .unwrap_or_default();
+    let now = of_interview(home, plan.interview)?;
+    let plan_update = match now.plan_filed.get(&number) {
+        Some(earlier) => FiledIssue {
+            number: earlier.number,
+            title: plan_update(number, "").0,
+            url: earlier.url.clone(),
+        },
+        None => file_plan_update(home, forge, work, &plan, &now, number)?,
+    };
     Ok(Some(NextMilestone {
         project: plan.name.clone(),
         milestone: number,
         issues,
-        section: milestones_markdown(&plan.milestones, &filed),
+        plan_update,
     }))
 }
 
-/// The plan of interview `id`, as the log has it now.
-fn of_project_tree(home: &Home, id: u64) -> Result<Option<PlanIssues>> {
+/// File the work issue that records milestone `number`'s issue numbers, as `now` has them, in
+/// `docs/plan.md`, and record it: `interview.plan_filed`, refused when another run recorded it
+/// meanwhile.
+fn file_plan_update(
+    home: &Home,
+    forge: &impl Forge,
+    work: &str,
+    plan: &PlanIssues,
+    now: &Tree,
+    number: usize,
+) -> Result<FiledIssue> {
+    let section = milestones_markdown(&plan.milestones, &filed_of(now));
+    let (title, body) = plan_update(number, &section);
+    let url = forge.open_issue(Some(work), &title, &body)?;
+    let filed = issue_number(&url).ok_or_else(|| {
+        anyhow!("GitHub answered {url:?} for the plan update of milestone {number}, which names no issue")
+    })?;
+    let lock = home.lock()?;
+    let again = Tree::all(&home.events().read_all()?)
+        .into_iter()
+        .find(|tree| tree.id == plan.interview);
+    if let Some(earlier) = again.and_then(|tree| tree.plan_filed.get(&number).cloned()) {
+        bail!(
+            "the plan update of milestone {number} of {} was already filed as #{} by another \
+             `paja run`; close #{filed}, the second copy, on GitHub",
+            plan.name,
+            earlier.number
+        );
+    }
+    let recorded = PlanFiled {
+        interview: plan.interview,
+        milestone: number,
+        number: filed,
+        url: url.clone(),
+    };
+    home.events()
+        .append(&lock, EV_PLAN_FILED, serde_json::to_value(&recorded)?)
+        .with_context(|| {
+            format!("the plan update of milestone {number} was filed as #{filed} but not recorded")
+        })?;
+    Ok(FiledIssue {
+        number: filed,
+        title,
+        url,
+    })
+}
+
+/// Interview `id`, as the log has it now.
+fn of_interview(home: &Home, id: u64) -> Result<Tree> {
     let events = home.events().read_all()?;
-    Ok(Tree::all(&events)
+    Tree::all(&events)
         .into_iter()
         .find(|tree| tree.id == id)
-        .and_then(|tree| PlanIssues::of(home, &tree)))
+        .ok_or_else(|| anyhow!("interview {id} is no longer in the event log"))
 }
 
 /// A project an interview made that isn't one of Paja's repositories yet.
@@ -240,4 +298,151 @@ fn filed_of(tree: &Tree) -> BTreeMap<ItemRef, (u64, String)> {
         .iter()
         .map(|(place, f)| (*place, (f.number, f.url.clone())))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::file_next_milestone;
+    use crate::forge::fake::FakeForge;
+    use crate::home::Home;
+    use crate::mestari::interview::tree::{
+        EV_CONNECTED, EV_FILED, EV_MADE, EV_PLANNED, EV_STARTED,
+    };
+
+    /// A home whose log has project `books` made from a plan of two milestones of two items each
+    /// and connected to `acme/books`, with milestone 1 filed as #1 and #2, open on `forge`.
+    fn connected(dir: &std::path::Path, forge: &FakeForge) -> Home {
+        let home = Home::at(dir.join("home")).unwrap();
+        let item = |title: &str, body: &str, on: &[&str]| json!({"title": title, "body": body, "depends_on": on});
+        let plan = json!({
+            "summary": "A reading list.", "users": "Readers", "stories": [], "out_of_scope": [],
+            "decisions": [], "stacks": ["rust"], "milestones": [
+                {"title": "One list", "goal": "Books.", "items": [
+                    item("Skeleton", "Set it up.", &[]), item("Add a book", "Add one.", &["1.1"])
+                ]},
+                {"title": "Sharing", "goal": "Shared.", "items": [
+                    item("Share a list", "Share it.", &["1.2"]),
+                    item("Revoke a share", "Revoke it.", &["2.1"])
+                ]}
+            ]
+        });
+        let events = [
+            (
+                EV_STARTED,
+                json!({"name": "books", "dir": dir.join("books"), "about": "books", "spec": null, "prefer": []}),
+            ),
+            (
+                EV_PLANNED,
+                json!({"interview": 1, "plan": plan, "step": null}),
+            ),
+            (EV_MADE, json!({"interview": 1})),
+            (
+                EV_FILED,
+                json!({"interview": 1, "milestone": 1, "issue": 1, "number": 1, "url": "u1"}),
+            ),
+            (
+                EV_FILED,
+                json!({"interview": 1, "milestone": 1, "issue": 2, "number": 2, "url": "u2"}),
+            ),
+            (EV_CONNECTED, json!({"interview": 1, "repo": "acme/books"})),
+        ];
+        let lock = home.lock().unwrap();
+        for (kind, data) in events {
+            home.events().append(&lock, kind, data).unwrap();
+        }
+        drop(lock);
+        forge.put(1, "", &["factory"]);
+        forge.put(2, "", &["factory"]);
+        home
+    }
+
+    fn close(forge: &FakeForge, numbers: &[u64]) {
+        for n in numbers {
+            forge.0.borrow_mut().issues.get_mut(n).unwrap().open = false;
+        }
+    }
+
+    #[test]
+    fn the_next_milestone_is_filed_once_the_current_ones_issues_are_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let forge = FakeForge::default();
+        let home = connected(tmp.path(), &forge);
+        let next = || file_next_milestone(&home, &forge, "acme/books", "factory").unwrap();
+        // #2 is still open: nothing is filed.
+        close(&forge, &[1]);
+        assert!(next().is_none());
+        assert_eq!(forge.0.borrow().issues.len(), 2);
+
+        close(&forge, &[2]);
+        let filed = next().unwrap();
+        assert_eq!(filed.milestone, 2);
+        let numbers: Vec<u64> = filed.issues.iter().map(|i| i.number).collect();
+        assert_eq!(numbers, [3, 4]);
+        assert_eq!(filed.plan_update.number, 5);
+        {
+            let state = forge.0.borrow();
+            assert_eq!(state.issues[&3].body, "Share it.\n\nDepends on #2");
+            assert_eq!(state.issues[&4].body, "Revoke it.\n\nDepends on #3");
+            let update = &state.issues[&5];
+            assert_eq!(
+                update.title,
+                "Plan: record milestone 2's issues in docs/plan.md"
+            );
+            assert!(
+                update
+                    .body
+                    .contains("1. Skeleton (#1)\n2. Add a book (#2)\n"),
+                "{}",
+                update.body
+            );
+            assert!(
+                update
+                    .body
+                    .contains("1. Share a list (#3)\n2. Revoke a share (#4)\n"),
+                "{}",
+                update.body
+            );
+            for n in 3..=5 {
+                assert!(state.issues[&n].labels.contains("factory"), "#{n}");
+            }
+        }
+        // Every milestone is filed: a later run files nothing, also once they are closed.
+        close(&forge, &[3, 4, 5]);
+        assert!(next().is_none());
+        assert_eq!(forge.0.borrow().issues.len(), 5);
+    }
+
+    #[test]
+    fn a_plan_update_a_failure_left_out_is_filed_by_the_next_run_and_no_item_twice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let forge = FakeForge::default();
+        let home = connected(tmp.path(), &forge);
+        close(&forge, &[1, 2]);
+        forge.fail("open_issue");
+        let err = file_next_milestone(&home, &forge, "acme/books", "factory").unwrap_err();
+        assert!(format!("{err:#}").contains("open_issue"), "{err:#}");
+
+        // As a failure of the plan update leaves it: the items filed and recorded, no update.
+        forge.0.borrow_mut().failing.clear();
+        forge.put(3, "", &["factory"]);
+        forge.put(4, "", &["factory"]);
+        let lock = home.lock().unwrap();
+        for (issue, number) in [(1, 3), (2, 4)] {
+            let data = json!({"interview": 1, "milestone": 2, "issue": issue, "number": number, "url": "u"});
+            home.events().append(&lock, EV_FILED, data).unwrap();
+        }
+        drop(lock);
+        let filed = file_next_milestone(&home, &forge, "acme/books", "factory")
+            .unwrap()
+            .unwrap();
+        let numbers: Vec<u64> = filed.issues.iter().map(|i| i.number).collect();
+        assert_eq!((numbers, filed.plan_update.number), (vec![3, 4], 5));
+        assert_eq!(forge.0.borrow().issues.len(), 5);
+        assert!(file_next_milestone(&home, &forge, "acme/books", "factory")
+            .unwrap()
+            .is_none());
+        assert_eq!(forge.0.borrow().issues.len(), 5);
+    }
 }

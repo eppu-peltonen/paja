@@ -103,9 +103,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/interview/tests.rs",
         "mestari/interview/tree.rs",
         "mestari/live.rs",
-        // Files a made project's next milestone after a run's sync and opens the pull request of
-        // its `docs/plan.md` from a branch of its own; merges nothing, never pushes the default
-        // branch.
+        // Files a made project's next milestone after a run's sync, with the work issue that
+        // records it in its `docs/plan.md`, through the `Forge` trait; lands nothing itself.
         "mestari/sync/next_milestone.rs",
         "mestari/pool.rs",
         // The pool's admission choice: which items to admit and plan, from data alone.

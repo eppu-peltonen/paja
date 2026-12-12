@@ -196,33 +196,6 @@ pub fn milestones_markdown(
     text
 }
 
-/// `doc` with its Milestones section, up to the next heading of the same level or the end,
-/// replaced by `section`, or `section` added at the end when it has none.
-pub fn with_milestones(doc: &str, section: &str) -> String {
-    let lines: Vec<&str> = doc.lines().collect();
-    let Some(start) = lines
-        .iter()
-        .position(|l| l.trim_end() == MILESTONES_HEADING)
-    else {
-        return format!("{}\n\n{section}", doc.trim_end());
-    };
-    let end = lines[start + 1..]
-        .iter()
-        .position(|l| l.starts_with("## "))
-        .map_or(lines.len(), |at| start + 1 + at);
-    let mut text = lines[..start].join("\n");
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    text.push_str(section);
-    if end < lines.len() {
-        text.push('\n');
-        text.push_str(&lines[end..].join("\n"));
-        text.push('\n');
-    }
-    text
-}
-
 /// `items` as a Markdown list, or `None.`, then a blank line.
 fn bullets(text: &mut String, items: &[String]) {
     if items.is_empty() {
@@ -270,7 +243,7 @@ impl Public {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{milestones_markdown, with_milestones};
+    use super::milestones_markdown;
     use crate::mestari::interview::plan::{ItemRef, Milestone, PlannedIssue};
 
     fn milestones() -> Vec<Milestone> {
@@ -319,26 +292,6 @@ mod tests {
                  ### 2. Sharing\n\nLists are shared.\n\n1. Share\n2. Revoke\n"
             ),
             "{text}"
-        );
-    }
-
-    #[test]
-    fn the_section_is_replaced_in_place_and_added_when_missing() {
-        let section = "## Milestones\n\nNew.\n";
-        let doc =
-            "# app\n\nText.\n\n## Milestones\n\nOld.\n\n### 1. A\n\n1. X\n\n## Notes\n\nKept.\n";
-        assert_eq!(
-            with_milestones(doc, section),
-            "# app\n\nText.\n\n## Milestones\n\nNew.\n\n## Notes\n\nKept.\n"
-        );
-        let last = "# app\n\n## Milestones\n\nOld.\n";
-        assert_eq!(
-            with_milestones(last, section),
-            "# app\n\n## Milestones\n\nNew.\n"
-        );
-        assert_eq!(
-            with_milestones("# app\n\nText.\n", section),
-            "# app\n\nText.\n\n## Milestones\n\nNew.\n"
         );
     }
 }

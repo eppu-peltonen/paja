@@ -348,10 +348,12 @@ one twice. Once every one is filed, the project is recorded as connected (`inter
 `paja run` then builds them in order. A project with no interview behind it files nothing.
 
 The later milestones wait in the log. When every filed issue of the current milestone is closed, the next `paja run`
-(one-shot, `--every` and the pool alike), right after its sync, files the next milestone's items the same way and opens
-a pull request, from `paja/plan-milestone-<N>`, that updates the Milestones section of `docs/plan.md` with their
-numbers. Nothing waits for you. A filing that fails is said on stderr and never stops the run; the next run files what
-is missing.
+(one-shot, `--every` and the pool alike), right after its sync, files the next milestone's items the same way, then
+one more work issue, "Plan: record milestone N's issues in docs/plan.md", whose body holds the Milestones section with
+every filed item's number, for Mestari to write into `docs/plan.md`. Mestari builds, reviews and lands it like any docs
+change. The issue is recorded as `interview.plan_filed`, and a milestone counts as filed only once its items and this
+issue are. Nothing waits for you. A filing that fails is said on stderr and never stops the run; the next run files
+what is missing, the plan update included, and never one twice.
 
 Until it is added to Paja's repositories (a sync in its folder, which Desk's Add runs after connecting), `paja project
 unconnected` lists a made project, newest first, with its folder and the repository it was connected to (`[{name, dir,

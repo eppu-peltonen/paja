@@ -24,6 +24,9 @@ pub const EV_MADE: &str = "interview.made";
 /// One of the plan's items was filed on the repository the made project was connected to: a
 /// [`Filed`].
 pub const EV_FILED: &str = "interview.filed";
+/// The work issue that brings the made project's `docs/plan.md` up to date with a milestone filed
+/// after the first was filed: a [`PlanFiled`].
+pub const EV_PLAN_FILED: &str = "interview.plan_filed";
 /// The made project was connected to its GitHub repository and every one of the plan's issues
 /// was filed there: a [`Connected`].
 pub const EV_CONNECTED: &str = "interview.connected";
@@ -184,6 +187,16 @@ impl Filed {
     }
 }
 
+/// `interview.plan_filed`: the work issue that records milestone `milestone`'s issue numbers in
+/// the made project's `docs/plan.md` was filed as issue `number`, at `url`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanFiled {
+    pub interview: u64,
+    pub milestone: usize,
+    pub number: u64,
+    pub url: String,
+}
+
 /// `interview.connected`: the project interview `interview` made is connected to `repo`
 /// (`owner/name`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -218,6 +231,9 @@ pub struct Tree {
     pub made: bool,
     /// The plan's items filed so far, by their place in the plan.
     pub filed: BTreeMap<ItemRef, Filed>,
+    /// The issues that bring `docs/plan.md` up to date with a milestone filed after the first,
+    /// by that milestone.
+    pub plan_filed: BTreeMap<usize, PlanFiled>,
     /// The GitHub repository the made project was connected to, once it was.
     pub connected: Option<String>,
     /// What the interview's agents spent.
@@ -265,6 +281,7 @@ impl Tree {
             notes: Vec::new(),
             made: false,
             filed: BTreeMap::new(),
+            plan_filed: BTreeMap::new(),
             connected: None,
             spent: Vec::new(),
             last_seq: id,
@@ -388,6 +405,12 @@ impl Tree {
                     return;
                 };
                 self.filed.entry(filed.item()).or_insert(filed);
+            }
+            EV_PLAN_FILED => {
+                let Ok(filed) = serde_json::from_value::<PlanFiled>(data) else {
+                    return;
+                };
+                self.plan_filed.entry(filed.milestone).or_insert(filed);
             }
             EV_CONNECTED => {
                 let Ok(connected) = serde_json::from_value::<Connected>(data) else {
