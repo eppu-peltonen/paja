@@ -313,11 +313,23 @@ fn commit_from(
         let mut add = vec!["add", "--"];
         add.extend(files.iter().map(|(path, _)| path.as_str()));
         git(&dir, &add)?;
-        git(&dir, &["commit", "-q", "-m", message])?;
+        let mut commit = identity(&dir);
+        commit.extend(["commit", "-q", "-m", message]);
+        git(&dir, &commit)?;
         git(&dir, &["rev-parse", "HEAD"])
     })();
     let _ = git(repo, &["worktree", "remove", "--force", &shown]);
     made
+}
+
+/// Who Paja's own environment commit in `dir` is by: the repository's git identity when it has
+/// one, else Paja's, so a machine with none (a fresh CI runner) still makes it.
+fn identity(dir: &Path) -> Vec<&'static str> {
+    let set = |key| git(dir, &["config", key]).is_ok_and(|value| !value.is_empty());
+    if set("user.name") && set("user.email") {
+        return Vec::new();
+    }
+    vec!["-c", "user.name=Paja", "-c", "user.email=paja@localhost"]
 }
 
 /// Hold the environment change for the person at the safety boundary: they are asked only to
