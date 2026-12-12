@@ -10,11 +10,13 @@ use super::builder::{end_with_shape, names_a_design_rule};
 use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, SETTLE_THE_FINDINGS};
 use super::{is_high_risk, lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
+mod environment;
 mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
 
+pub(super) use environment::question as environment_question;
 pub(super) use state::{outside, Approval, Prior, RunState};
 pub(super) use steps::{
     Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,
@@ -151,6 +153,7 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 detail: asked,
             },
         }),
+        Build::Environment { need, made } => environment::change(need, made),
         Build::TurnLimit {
             note,
             merge,

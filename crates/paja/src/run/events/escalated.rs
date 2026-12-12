@@ -21,6 +21,14 @@ pub struct Escalated {
         skip_serializing_if = "Option::is_none"
     )]
     pub boundary: Option<Held>,
+    /// The environment change the run opened for the item and holds for the person, because it
+    /// touches the safety boundary. None for any other escalation, and when it can't be read.
+    #[serde(
+        default,
+        deserialize_with = "or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub environment: Option<EnvironmentHeld>,
 }
 
 impl Escalated {
@@ -30,8 +38,21 @@ impl Escalated {
             number,
             rounds,
             boundary: None,
+            environment: None,
         }
     }
+}
+
+/// An environment change (`.paja/setup` and the CI toolchain version, nothing else) the run opened
+/// as pull request `pr` from branch `branch` at `commit`, waiting for the person because it
+/// touches the safety boundary `paths`. The person's approval merges it while `branch` is still at
+/// `commit`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvironmentHeld {
+    pub pr: String,
+    pub branch: String,
+    pub commit: String,
+    pub paths: Vec<String>,
 }
 
 /// An approved change that waits for the person because it touches the safety boundary: `{paths,

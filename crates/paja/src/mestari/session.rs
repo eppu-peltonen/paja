@@ -5,7 +5,7 @@
 //! that runs the agent: Claude Code's implementation (`agent::ClaudeCode`) is the only code that
 //! knows its flags, its stream and its result, and tests give the steps a scripted agent.
 //!
-//! Used by: `mod`, `agent`, `arbiter`, `detect`, `plan`, `spec`, `survey`, `triage`.
+//! Used by: `mod`, `agent`, `arbiter`, `detect`, `environment`, `plan`, `spec`, `survey`, `triage`.
 
 use anyhow::Result;
 use serde::de::DeserializeOwned;

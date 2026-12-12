@@ -29,6 +29,7 @@ mod builder;
 mod checks;
 mod decide;
 mod detect;
+mod environment;
 mod follow_ups;
 mod huolto;
 mod idle;
@@ -90,6 +91,7 @@ pub use idle::{idle_work, IdleFailed, IdleWork};
 #[cfg(test)]
 use item_env::existing_environment;
 use item_env::{environment, free_after_error};
+pub(crate) use land::ci::{parse_ci, CiMode};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 use land::{comment, land_turn, parked_line, tell, Landing};
 use progress::shown_line;
@@ -188,6 +190,14 @@ pub enum RunReport {
     Waiting {
         number: u64,
         why: String,
+        rounds: u32,
+    },
+    /// The checks couldn't run because the environment installed the wrong toolchain, so the run
+    /// made the environment change `pr` and it landed: the item is queued again, and its next run
+    /// starts from the default branch with the new toolchain. Nobody was asked.
+    Environment {
+        number: u64,
+        pr: String,
         rounds: u32,
     },
     /// The person pressed Ctrl-C. The item stays active, and the next `paja run` resumes it in
@@ -935,74 +945,6 @@ struct Unrecorded {
     steps: Vec<StepUsage>,
 }
 
-/// Whether the repository has CI Paja waits for before landing (`.paja/ci` on the default
-/// branch).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum CiMode {
-    /// Wait for the pull request's CI checks to pass (the default).
-    Required,
-    /// No CI: land on Vasara's checks and the reviewers alone.
-    None,
-}
-
-/// How long a run waits for a pull request's CI, in minutes, when `.paja/ci` names no `wait`.
-const CI_WAIT_MINUTES: u64 = 120;
-/// The longest `wait` `.paja/ci` may name, in minutes: a day.
-const CI_WAIT_MAX: u64 = 1440;
-
-/// `.paja/ci`'s text: `required` (also when the file is missing or empty) or `none`, and with
-/// `required` an optional `wait <minutes>` line, how long a pull request's CI may take before
-/// the run stops waiting and asks the person. Returns the mode and the wait in minutes; an
-/// error says what is wrong with the file, for the caller to name the branch it was read from.
-pub(crate) fn parse_ci(text: &str) -> std::result::Result<(CiMode, u64), String> {
-    let mut mode = None;
-    let mut wait = None;
-    for line in lines(text) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words.as_slice() {
-            [w @ ("required" | "none")] => {
-                if mode.is_some() {
-                    return Err(format!(
-                        "has `{line}` after an earlier `required` or `none` line; keep one"
-                    ));
-                }
-                mode = Some(if *w == "none" {
-                    CiMode::None
-                } else {
-                    CiMode::Required
-                });
-            }
-            ["wait", minutes] => {
-                if wait.is_some() {
-                    return Err(format!(
-                        "has `{line}` after an earlier `wait` line; keep one"
-                    ));
-                }
-                match minutes.parse::<u64>() {
-                    Ok(m) if (1..=CI_WAIT_MAX).contains(&m) => wait = Some(m),
-                    _ => {
-                        return Err(format!(
-                            "has `{line}`, but the wait is a whole number of minutes from 1 to \
-                             {CI_WAIT_MAX}"
-                        ))
-                    }
-                }
-            }
-            _ => {
-                return Err(format!(
-                    "must hold `required` or `none`, and with `required` an optional \
-                     `wait <minutes>` line; `{line}` is not one of them"
-                ))
-            }
-        }
-    }
-    let mode = mode.unwrap_or(CiMode::Required);
-    if mode == CiMode::None && wait.is_some() {
-        return Err("says `none` and names a `wait`, which only `required` has".to_string());
-    }
-    Ok((mode, wait.unwrap_or(CI_WAIT_MINUTES)))
-}
-
 impl CiMode {
     /// [`parse_ci`] of the file as `branch` has it, with an error naming the branch.
     fn parse(text: Option<&str>, branch: &str) -> Result<(CiMode, u64)> {
@@ -1236,6 +1178,11 @@ fn run_item(
         kept,
         resumed,
     };
+    // An environment change the person approved lands first; the item goes on in its next run.
+    let events = home.events().read_all()?;
+    if let Some((round, held)) = environment::approved(&events, &item.repo, item.number) {
+        return environment::land_approved(&ctx.scene(base), &config, round, &held);
+    }
     let point = match resumed {
         true => Some(resume_point(
             &home.events().read_all()?,
@@ -1279,6 +1226,21 @@ fn run_rounds(ctx: &ItemRun, mut state: RunState, run: &mut Unrecorded) -> Resul
                     record_end(ctx, &state, &mut now, esc.end)?;
                     let scene = ctx.scene(&state.base);
                     return settle(&scene, &esc.question, &esc.quoted, &esc.context, round);
+                }
+                Then::Environment(need) => {
+                    let detail = need.clone();
+                    let end = RoundEnd::Ended {
+                        verdict: RoundVerdict::Question,
+                        detail,
+                    };
+                    record_end(ctx, &state, &mut now, end)?;
+                    let failure = state.feedback.clone();
+                    let need = environment::Need {
+                        need: &need,
+                        failure: &failure,
+                    };
+                    let scene = ctx.scene(&state.base);
+                    return environment::change(&scene, ctx.config, round, &need);
                 }
                 Then::Ask(ask) => {
                     let report = ask_person(&ctx.scene(&state.base), round, ask);
@@ -1534,6 +1496,12 @@ fn builder_done(
     now.steps.push(built.step);
     if let Some(text) = &built.account {
         record_account(&scene, &Account::of(round, role, text))?;
+    }
+    if let Some(need) = built.environment {
+        progress("the builder says the environment installs the wrong toolchain");
+        let events = ctx.home.events().read_all()?;
+        let made = environment::made(&events, &ctx.item.repo, ctx.item.number);
+        return Ok(Some(Build::Environment { need, made }));
     }
     if let Some(asked) = built.question {
         progress("the builder asked for a decision");
@@ -2434,7 +2402,7 @@ fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
 /// that is a single name (`.cargo/`, `CLAUDE.md`), any directory or file in it is that name,
 /// or that name with an extension (`rust-toolchain.toml`), in any letter case, since nested
 /// configuration counts as much as the top level.
-fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
+pub(crate) fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|prefix| {
         path.to_lowercase().starts_with(&prefix.to_lowercase())
             || path.split('/').any(|part| names_part(prefix, part))
@@ -3393,6 +3361,7 @@ mod tests {
 
     #[test]
     fn the_ci_file_names_a_mode_and_a_wait() {
+        use crate::mestari::land::ci::CI_WAIT_MINUTES;
         let ok = |text: &str| parse_ci(text).unwrap();
         assert_eq!(ok(""), (CiMode::Required, CI_WAIT_MINUTES));
         assert_eq!(ok("# CI\nrequired\n"), (CiMode::Required, CI_WAIT_MINUTES));

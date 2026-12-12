@@ -377,6 +377,7 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                 number: 7,
                 rounds: 3,
                 boundary: None,
+                environment: None,
             }),
             EV_ESCALATED,
             key(json!({"rounds": 3})),
@@ -386,6 +387,7 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                 repo: repo.clone(),
                 number: 7,
                 rounds: 2,
+                environment: None,
                 boundary: Some(Held {
                     paths: vec!["src/hook.rs".into()],
                     pr: "u/1".into(),

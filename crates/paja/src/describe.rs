@@ -355,6 +355,9 @@ pub fn run(report: &RunReport) -> String {
             "#{number} answered by the arbiter and queued again: {answer}\n  override: paja work \
              answer {number} \"<your answer>\""
         ),
+        RunReport::Environment { number, pr, .. } => format!(
+            "#{number}'s environment change {pr} landed; #{number} is queued again and goes on with it"
+        ),
         RunReport::Waiting { number, why, .. } => {
             format!("#{number} waits, and nobody was asked:\n{why}")
         }

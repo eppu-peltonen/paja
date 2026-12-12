@@ -28,6 +28,7 @@ mod files;
 mod first_issues;
 mod generate;
 mod make;
+mod planned;
 mod project;
 mod pull_request;
 mod repair;
@@ -41,7 +42,7 @@ mod toolchain;
 use claude::{new_claude_file, planned_claude_file, CLAUDE_FILE};
 pub use connect::{run_connect, ConnectReport};
 pub use detect::{Check, Dropped, Environment, Service, Source, StackDir, Toolchain};
-use files::{checks_file, commands_file, high_risk_file, protected_file};
+use files::{checks_file, commands_file, protected_file, skeleton_high_risk_file};
 pub use generate::check_stacks;
 pub use make::{make_project, Made};
 pub use project::{

@@ -2799,6 +2799,7 @@ impl Factory {
                  *PAJA-HUOLTO-COMPARE*) cat {d}/compare.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"same\": [], \"checked\": []}}}}' ;;
                  *PAJA-HUOLTO-PROPOSE*) cat {d}/propose.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"proposals\": []}}}}' ;;
                  *PAJA-SURVEY*) while [ -f {d}/survey-hold ]; do : > {d}/survey-alive; sleep 0.1; done; cat {d}/survey.json 2>/dev/null || echo '{{\"is_error\": false, \"total_cost_usd\": 0.06, \"structured_output\": {{\"problems\": [], \"findings\": []}}}}' ;;\n\
+                 *\"You are Paja's environment agent\"*) cat {d}/environment.json ;;\n\
                  *\"You are Paja's second arbiter\"*) if [ -f {d}/second-arbiter-tamper ]; then git config paja.planted yes; fi; cat {d}/second-arbiter.json 2>/dev/null || cat {d}/arbiter.json ;;\n\
                  *\"You are Paja's arbiter\"*) cat {d}/arbiter.json 2>/dev/null || echo '{{\"is_error\": false, \"structured_output\": {{\"verdict\": \"escalate\"}}}}' ;;\n\
                  *--json-schema*) if [ -f {d}/review-hang ]; then : > {d}/review-hanging; while [ -f {d}/review-hang ]; do sleep 0.1; done; exit 1; fi\n\
@@ -20040,6 +20041,124 @@ fn project_make_empties_the_folder_it_wrote_in_when_the_skeleton_fails_so_it_can
     assert!(dir.join("build.zig").is_file());
 }
 
+/// A plan that names the .NET 11 SDK and its projects: the init agent's setup prompt carries the
+/// version, the skeleton's prompt the projects' names, and `.paja/high-risk` names only paths the
+/// skeleton has.
+#[test]
+fn project_make_follows_the_plans_toolchain_version_and_module_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let d = slash(tmp.path());
+    let reply = |name: &str, value: Value| {
+        let text =
+            serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": value});
+        std::fs::write(tmp.path().join(name), text.to_string()).unwrap();
+    };
+    reply(
+        "round.json",
+        serde_json::json!({"spec_answers": [], "questions": []}),
+    );
+    reply(
+        "plan.json",
+        serde_json::json!({
+            "summary": "A stick-built frame solver.", "users": "Builders", "stories": ["Solve"],
+            "out_of_scope": [], "stacks": ["C#"],
+            "technologies": ["C# on the .NET 11 SDK", "xUnit"],
+            "technical": [
+                {"title": "Runtime", "answer": "The .NET 11 SDK, pinned in global.json", "why": "Newest."},
+                {"title": "Projects", "answer": "Core and Structure libraries and one test project", "why": "Split."}
+            ],
+            "issues": [
+                {"title": "Skeleton", "body": "B", "depends_on": []},
+                {"title": "Solve", "body": "B", "depends_on": [1]},
+                {"title": "Show", "body": "B", "depends_on": [2]}
+            ]
+        }),
+    );
+    reply(
+        "programs.json",
+        serde_json::json!({"programs": ["dotnet"], "setup": ""}),
+    );
+    // The detection names a manifest the skeleton has, and one an earlier name left behind.
+    reply(
+        "detect.json",
+        serde_json::json!({"stacks": [{
+            "name": "csharp", "dir": ".", "file": "Core/Core.csproj",
+            "checks": [{"command": "test -f global.json", "file": "Core/Core.csproj"}],
+            "commands": ["test"],
+            "high_risk": [
+                {"path": "Core/Core.csproj", "file": "Core/Core.csproj"},
+                {"path": "global.json", "file": "global.json"},
+                {"path": "StickBuilt.Solver/", "file": "Core/Core.csproj"}
+            ]
+        }]}),
+    );
+    std::fs::write(
+        tmp.path().join("skeleton.json"),
+        r#"{"is_error": false, "num_turns": 3, "result": "done"}"#,
+    )
+    .unwrap();
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\nprintf '%s\\n' \"$p\" >> {d}/prompts.txt\n\
+             stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\")\n\
+             if [ -n \"$stamp\" ]; then : > \"$stamp\"; fi\n\
+             case \"$p\" in\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *'PAJA-INTERVIEW-ROUND'*) cat {d}/round.json ;;\n\
+             *'Name the bare program names'*) printf '%s' \"$p\" > {d}/setup-prompt.txt; cat {d}/programs.json ;;\n\
+             *'Write its walking skeleton here'*) printf '%s' \"$p\" > {d}/skeleton-prompt.txt; mkdir -p Core; echo '<Project/>' > Core/Core.csproj; echo '{{}}' > global.json; cat {d}/skeleton.json ;;\n\
+             *) cat {d}/detect.json ;;\nesac\n"
+        ),
+    );
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let start = ["project", "start", "solver", "--about", "a frame solver"];
+    let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+    assert!(ok && out["state"] == "planned", "{out}");
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "solver"], &env);
+    assert!(ok, "{out}");
+
+    let setup = std::fs::read_to_string(tmp.path().join("setup-prompt.txt")).unwrap();
+    assert!(
+        setup.contains("C# on the .NET 11 SDK")
+            && setup.contains("installs that version, never an older default"),
+        "{setup}"
+    );
+    let skeleton = std::fs::read_to_string(tmp.path().join("skeleton-prompt.txt")).unwrap();
+    assert!(
+        skeleton.contains("Core and Structure libraries and one test project")
+            && skeleton.contains("under those names")
+            && skeleton.contains("`global.json`"),
+        "{skeleton}"
+    );
+
+    // Every path the stack's detection named that `.paja/high-risk` keeps is in the skeleton.
+    let dir = tmp.path().join("solver");
+    let high_risk = show(&dir, "main", ".paja/high-risk");
+    assert!(
+        high_risk.contains("Core/Core.csproj\n") && high_risk.contains("global.json\n"),
+        "{high_risk}"
+    );
+    assert!(!high_risk.contains("StickBuilt"), "{high_risk}");
+    let paja_own = [".paja/", "CLAUDE.md", ".github/", ".claude/"];
+    for path in high_risk
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty() && !paja_own.contains(l))
+    {
+        assert!(dir.join(path).exists(), "{path} is not in the skeleton");
+    }
+}
+
 #[test]
 fn init_connect_files_a_made_projects_plan_in_order_once() {
     let tmp = tempfile::tempdir().unwrap();
@@ -23279,4 +23398,150 @@ fn a_tamper_locked_repository_refuses_work_answer_and_work_file() {
         &with_gh,
     );
     assert!(ok, "{filed}");
+}
+
+/// A factory whose main installs .NET 8 in `.paja/setup` and its CI workflow, and whose builder
+/// says the checks need the .NET 11 SDK; the environment agent proposes the change to 11. With
+/// `boundary`, `.paja/boundary` lists `.github/`, so the change waits for the person.
+fn needs_another_toolchain(boundary: bool) -> Factory {
+    let f = Factory::new("true\n", "land");
+    std::fs::create_dir_all(f.repo.join(".github/workflows")).unwrap();
+    f.on_main(
+        ".github/workflows/ci.yml",
+        "on: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      \
+         - uses: actions/setup-dotnet@v4\n        with:\n          dotnet-version: 8.0.x\n      \
+         - run: dotnet test\n",
+    );
+    f.on_main(".paja/setup", "set -e\necho dotnet 8\n");
+    if boundary {
+        f.on_main(".paja/high-risk", ".paja/\n.github/\n");
+        f.on_main(".paja/boundary", ".github/\n");
+    }
+    let said = "The checks fail before compiling: global.json pins .NET 11.\n\
+                PAJA-ENVIRONMENT: the .NET 11 SDK, which global.json pins";
+    std::fs::write(
+        f.tmp.path().join("ask.json"),
+        serde_json::json!({"is_error": false, "result": said}).to_string(),
+    )
+    .unwrap();
+    let proposal = serde_json::json!({"is_error": false, "structured_output": {
+        "setup": "set -e\necho dotnet 11\n",
+        "ci": [{"file": ".github/workflows/ci.yml", "from": "8.0.x", "to": "11.0.x"}]}});
+    std::fs::write(f.tmp.path().join("environment.json"), proposal.to_string()).unwrap();
+    f
+}
+
+/// The pushed environment branch, as origin has it, against main: the files it changes.
+fn environment_diff(f: &Factory) -> String {
+    let origin = f.tmp.path().join("origin.git");
+    git_out(
+        &origin,
+        &["diff", "--name-only", "main", "paja/environment-5"],
+    )
+}
+
+/// How many times the fake `claude` was called with `marker` in its arguments.
+fn calls_with(f: &Factory, marker: &str) -> usize {
+    let log = std::fs::read_to_string(f.tmp.path().join("claude-args.log")).unwrap_or_default();
+    log.lines().filter(|l| l.contains(marker)).count()
+}
+
+#[test]
+fn a_wrong_toolchain_is_changed_by_the_run_reviewed_and_landed_without_asking_the_person() {
+    let f = needs_another_toolchain(false);
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "environment", "{report}");
+    assert_eq!(report["pr"], "https://example.com/pull/1", "{report}");
+    // Two reviewers read it before it was pushed.
+    assert_eq!(calls_with(&f, "You are Paja's environment reviewer"), 2);
+    // Its own branch from main, changing the setup script and the CI version and nothing else.
+    assert_eq!(
+        environment_diff(&f).lines().collect::<Vec<_>>(),
+        [".github/workflows/ci.yml", ".paja/setup"]
+    );
+    let origin = f.tmp.path().join("origin.git");
+    let ci = git_out(
+        &origin,
+        &["show", "paja/environment-5:.github/workflows/ci.yml"],
+    );
+    assert!(
+        ci.contains("dotnet-version: 11.0.x") && !ci.contains("8.0.x"),
+        "{ci}"
+    );
+    let log = f.gh_log();
+    assert!(
+        log.contains("pr create") && log.contains("paja/environment-5"),
+        "{log}"
+    );
+    assert_eq!(log.matches("pr merge").count(), 1, "{log}");
+    // The item is queued again, and nobody was asked anything.
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "queued", "{item}");
+    assert!(!f.tmp.path().join("needs-answer-5").exists());
+    assert_eq!(calls_with(&f, "You are Paja's arbiter"), 0);
+}
+
+#[test]
+fn an_environment_change_its_reviewers_reject_is_never_pushed_and_goes_to_the_arbiter() {
+    let f = needs_another_toolchain(false);
+    std::fs::write(f.tmp.path().join("verdict.txt"), "changes").unwrap();
+    std::fs::write(
+        f.tmp.path().join("arbiter.json"),
+        serde_json::json!({"is_error": false, "structured_output": {"verdict": "answer",
+            "answer": "Install the SDK from dot.net only.", "reason": "Technical.",
+            "weakens_a_check": false}})
+        .to_string(),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "arbitrated", "{report}");
+    assert_eq!(calls_with(&f, "You are Paja's environment reviewer"), 2);
+    assert_eq!(calls_with(&f, "You are Paja's arbiter"), 1);
+    let log = f.gh_log();
+    assert!(
+        !log.contains("pr create") && !log.contains("pr merge"),
+        "{log}"
+    );
+    let origin = f.tmp.path().join("origin.git");
+    let branches = git_out(&origin, &["branch", "--list", "paja/environment-5"]);
+    assert!(branches.trim().is_empty(), "{branches}");
+}
+
+#[test]
+fn an_environment_change_at_the_boundary_waits_for_approval_and_lands_once_on_the_next_run() {
+    let f = needs_another_toolchain(true);
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    assert_eq!(report["reason"], "environment", "{report}");
+    let question = report["question"].as_str().unwrap();
+    assert!(
+        question.contains("answer `approve`") && question.contains("https://example.com/pull/1"),
+        "{question}"
+    );
+    // Reviewed and CI-green before the person is asked; never merged unasked, never arbitrated.
+    assert_eq!(calls_with(&f, "You are Paja's environment reviewer"), 2);
+    assert_eq!(calls_with(&f, "You are Paja's arbiter"), 0);
+    let log = f.gh_log();
+    assert!(
+        log.contains("pr checks") && !log.contains("pr merge"),
+        "{log}"
+    );
+    assert!(environment_diff(&f).contains(".github/workflows/ci.yml"));
+
+    let answer = ["work", "answer", "5", "approve"];
+    let (ok, item) = paja_with(&f.home, &f.repo, &answer, &[("PAJA_GH", f.gh.as_path())]);
+    assert!(ok, "{item}");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "environment", "{report}");
+    assert_eq!(f.gh_log().matches("pr merge").count(), 1, "{}", f.gh_log());
+
+    // The approval is used: the next run builds the item, and doesn't merge the change again.
+    std::fs::remove_file(f.tmp.path().join("ask.json")).unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
 }
