@@ -20278,10 +20278,17 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
         "summary": "A reading list.", "users": "Readers", "stories": ["Add a book"],
         "out_of_scope": [], "stacks": ["rust"],
         "technical": [{"title": "Language", "answer": "Rust", "why": "Fits."}],
+        "rules": ["Every dependency is MIT or Apache-2.0.", "Copy no other list's data."],
+        "coverage": [
+            {"part": "Books", "where": "1.1"}, {"part": "2.1 Adding a book", "where": "1.2"},
+            {"part": "Listing: all books", "where": "1.3"}
+        ],
         "milestones": [
             {"title": "One list", "goal": "Books can be added and listed.", "items": [
                 {"title": "Skeleton", "body": "Set it up.", "depends_on": []},
-                {"title": "Add a book", "body": "Add one.\nDepends on #1", "depends_on": ["1.1"]},
+                {"title": "Add a book", "build": "Add one.\nDepends on #1",
+                 "done_when": ["Adding \"Dune\" to an empty list makes a list of 1 book"],
+                 "spec": ["2.1 adding a book"], "depends_on": ["1.1"]},
                 {"title": "List books", "body": "List them.", "depends_on": ["1.1", "1.2"]}
             ]},
             {"title": "Sharing", "goal": "A list can be shared.", "items": [
@@ -20351,7 +20358,9 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
         ("GIT_COMMITTER_NAME", Path::new("test")),
         ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
     ];
-    let start = ["project", "start", "books", "--about", "a reading list"];
+    let spec = "# Books\n\n## 2.1 Adding a book\n\n## Listing: *all* books\n";
+    std::fs::write(tmp.path().join("spec.md"), spec).unwrap();
+    let start = ["project", "start", "books", "--spec", "spec.md"];
     let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
     assert!(ok && out["state"] == "planned", "{out}");
     let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "books"], &env);
@@ -20423,10 +20432,28 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
         assert_eq!(read(n, "label").trim(), work);
     }
     assert_eq!(read(1, "title").trim(), "Skeleton");
-    assert_eq!(read(1, "body"), "Set it up.");
+    // Each build item in sections, in order: what to build, when it is done, the spec's
+    // headings it implements as links, every rule of the plan, then its `Depends on` line.
+    let rules = "## Rules that always hold\n\n- Every dependency is MIT or Apache-2.0.\n\
+                 - Copy no other list's data.";
+    assert_eq!(
+        read(1, "body"),
+        format!("## Build\n\nSet it up.\n\n{rules}")
+    );
     // The plan's own `Depends on`, which counts by place in the plan, names the real number.
-    assert_eq!(read(2, "body"), "Add one.\n\nDepends on #11");
-    assert_eq!(read(3, "body"), "List them.\n\nDepends on #11, #12");
+    assert_eq!(
+        read(2, "body"),
+        format!(
+            "## Build\n\nAdd one.\n\n\
+             ## Done when\n\n- Adding \"Dune\" to an empty list makes a list of 1 book\n\n\
+             ## Spec\n\n- [2.1 Adding a book](https://github.com/acme/books/blob/HEAD/docs/spec.md#21-adding-a-book)\n\n\
+             {rules}\n\nDepends on #11"
+        )
+    );
+    assert_eq!(
+        read(3, "body"),
+        format!("## Build\n\nList them.\n\n{rules}\n\nDepends on #11, #12")
+    );
     // The work issue that records milestone 1's numbers in docs/plan.md, every item listed.
     assert_eq!(out["plan_update"]["number"], 14, "{out}");
     assert_eq!(read(4, "label").trim(), work);
@@ -20601,9 +20628,9 @@ fn a_run_files_the_next_milestone_once_every_issue_of_the_current_one_is_closed(
         assert_eq!(read(n, "label").trim(), "factory", "#{n}");
     }
     assert_eq!(read(21, "title").trim(), "Share a list");
-    assert_eq!(read(21, "body"), "Share it.\n\nDepends on #13");
+    assert_eq!(read(21, "body"), "## Build\n\nShare it.\n\nDepends on #13");
     assert_eq!(read(22, "title").trim(), "Revoke a share");
-    assert_eq!(read(22, "body"), "Revoke it.\n\nDepends on #21");
+    assert_eq!(read(22, "body"), "## Build\n\nRevoke it.\n\nDepends on #21");
     assert_eq!(
         read(23, "title").trim(),
         "Plan: record milestone 2's issues in docs/plan.md"
@@ -20675,7 +20702,7 @@ fn a_person_item_is_filed_for_them_and_holds_the_build_item_that_depends_on_it()
     );
     assert_eq!(read(22, "label").unwrap().trim(), "factory");
     let body = read(22, "body").unwrap();
-    assert_eq!(body, "Post them.\n\nDepends on #12, #21");
+    assert_eq!(body, "## Build\n\nPost them.\n\nDepends on #12, #21");
 
     // Jono imports the build item, and a run doesn't start it while #21 is open.
     let listed = serde_json::json!([{"number": 22, "title": "Post scores", "body": body,

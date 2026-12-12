@@ -295,10 +295,17 @@ with a JSON object by question id: `{"q1": {"accept": true}, "q2": {"pick": 1}, 
 from 0), plus `"rest": "recommend"` to take Mestari's recommendations for the rest and `"changed": {"s1": "..."}` to
 change an answer taken from the spec. After round eight the rest take the recommendations. When nothing is left open,
 `answer` prints the plan: `{summary, users, stories, out_of_scope, decisions: [{title, answer, by, why}], stacks,
-technologies, milestones: [{title, goal, items: [{title, body, depends_on, kind}]}]}`: one to eight milestones in build
-order, the first the smallest end-to-end piece, each with two to fifteen items, one per item of your spec when it
-splits the work into items and otherwise one pull request's change each, `depends_on` naming earlier items as
-`<milestone>.<item>` (such as `1.2`). An item's `kind` is `build`, work Paja builds, or `person`, a step only you can
+technologies, rules, milestones: [{title, goal, items: [{title, build, done_when, spec, depends_on, kind}]}]}`: one
+to eight milestones in build order, the first the smallest end-to-end piece, each with two to fifteen items, one per
+item of your spec when it splits the work into items and otherwise one pull request's change each. An item's `build`
+says what to build; `done_when` lists its checks, one a line, each stating its inputs and the number or exact result
+that passes (a tolerance, a count, a value; where your spec leaves a value open, the plan decides it and says so,
+never asking you); `spec` names the headings of your spec it implements, as the spec writes them (a heading the spec
+lacks is refused); and `depends_on` names the earlier items it uses something from, as `<milestone>.<item>` (such as
+`1.2`): items that only share a milestone don't depend on each other, so the pool can build them side by side. The
+plan's `rules` are the constraints from your spec and the decisions that every change keeps (licences, what may not
+be copied, target runtimes, units, determinism), one a line. A plan written before these sections reads its item's
+`body` as `build`, with no checks, headings or rules. An item's `kind` is `build`, work Paja builds, or `person`, a step only you can
 take. Every line of a build item's "Done when" is something the project's own checks (`.paja/checks`, run in the
 sandbox) or a reviewer reading the diff can confirm; a playtest, a judgement of taste, an account, a store, a licence
 or a payment is a person item instead, saying what is needed from you, by when, and, where it is a choice, the options
@@ -355,10 +362,14 @@ or an `origin` at another repository, is refused.
 
 A project `paja project make` made starts with its plan's first milestone queued: after the push, `--connect` files
 that milestone's items as issues on the repository just connected (it checks that `gh` in the folder names that
-repository first), in build order, its text redacted, and a `Depends on #N` line naming the real numbers of the issues
-it needs (a `Depends on` line of the plan's own, which counts by place in the plan, is dropped). A build item is filed
+repository first), in build order, its text redacted. A build item's body is in sections: `## Build`, what to build;
+`## Done when`, a list item per check; `## Spec`, a link to each heading it implements in `docs/spec.md` on the
+repository's default branch, at the anchor GitHub gives that heading; and `## Rules that always hold`, every one of
+the plan's rules. A section with nothing in it is left out. Then a `Depends on #N` line names the real numbers of the
+issues it needs (a `Depends on` line of the plan's own, which counts by place in the plan, is dropped). A build item is filed
 with the work label from `.paja/labels`; a person item with no label, so Paja never builds it, its body opening with
-"For you, not for Paja to build", and `docs/plan.md` marks it *for you*. A build item that depends on a person item
+"For you, not for Paja to build", then what is needed, its "Done when" and spec links but not the rules, and
+`docs/plan.md` marks it *for you*. A build item that depends on a person item
 waits in the queue (`waiting_on`) until you close that issue, which you do once the step is done; the next milestone,
 too, waits for it as for every issue of the current one. Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
 number and its URL, before the next is filed, so running it again after a failure files only what is missing and never

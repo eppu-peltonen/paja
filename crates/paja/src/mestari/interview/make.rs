@@ -342,6 +342,7 @@ mod tests {
             decisions: vec![],
             stacks: vec!["rust".into()],
             technologies: vec![],
+            rules: vec![],
             milestones: milestones(),
             coverage,
             not_covered,
@@ -379,7 +380,9 @@ mod tests {
     fn milestones() -> Vec<Milestone> {
         let item = |title: &str| PlannedIssue {
             title: title.into(),
-            body: "B".into(),
+            build: "B".into(),
+            done_when: vec![],
+            spec: vec![],
             depends_on: vec![],
             kind: ItemKind::Build,
         };

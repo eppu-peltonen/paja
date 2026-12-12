@@ -523,6 +523,7 @@ fn the_plans_markdown_says_who_made_each_decision_and_why() {
         ],
         stacks: vec!["rust".to_string()],
         technologies: vec!["Rust".to_string(), "SQLite".to_string()],
+        rules: vec![],
         milestones: vec![],
         coverage: vec![],
         not_covered: vec![],
