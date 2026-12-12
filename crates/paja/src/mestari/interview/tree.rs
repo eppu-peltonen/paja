@@ -212,7 +212,7 @@ pub struct Tree {
     /// The questions of the latest proposal.
     pub proposed: Vec<Question>,
     /// The ids of the `preference` questions settled so far, which count towards [`MAX_STACKS`].
-    pub preferences: BTreeSet<String>,
+    preferences: BTreeSet<String>,
     /// Whether the latest proposal came after the latest answers.
     pub proposed_since_answered: bool,
     /// The rounds answered so far.
@@ -426,13 +426,15 @@ impl Tree {
 
     /// `questions` with the `preference` questions past [`MAX_STACKS`] over the interview
     /// dropped, in the order proposed: those settled count, and Mestari decides the rest in the
-    /// plan. Product and intent questions all stay.
+    /// plan. Product and intent questions, and a question already settled (by the person, the
+    /// spec or Mestari), all stay without taking a place; [`Tree::open`] never asks the settled.
     fn within_preference_budget(&self, questions: Vec<Question>) -> Vec<Question> {
         let mut left = MAX_STACKS.saturating_sub(self.preferences.len());
+        let settled = self.settled_ids();
         questions
             .into_iter()
             .filter(|q| {
-                if q.kind != Kind::Preference || self.preferences.contains(&q.id) {
+                if q.kind != Kind::Preference || settled.contains(q.id.as_str()) {
                     return true;
                 }
                 let keep = left > 0;

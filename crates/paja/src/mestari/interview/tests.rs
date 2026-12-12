@@ -7,8 +7,8 @@ use super::make::plan_markdown;
 use super::prompt::{self, RoundAnswer};
 use super::tree::{
     next, recommendations, settle_rest_round, By, Decision, Kind, Next, Plan, Proposal, Question,
-    Spec, Started, Tree, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS,
-    MAX_STACKS, ROUND_QUESTIONS,
+    Spec, SpecAnswer, Started, Tree, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED, EV_STARTED,
+    MAX_ROUNDS, MAX_STACKS, ROUND_QUESTIONS,
 };
 use crate::events::Event;
 
@@ -171,6 +171,25 @@ fn at_most_max_stacks_preference_questions_are_asked_over_the_interview() {
     rest.asked(vec![preference("p5")]);
     assert!(rest.tree().proposed.is_empty());
     assert_eq!(next(&rest.tree()), Next::WritePlan);
+}
+
+#[test]
+fn a_preference_the_spec_settles_takes_no_place_among_those_asked() {
+    let mut log = Log::new();
+    let proposal = Proposal {
+        questions: (1..=5).map(|n| preference(&format!("p{n}"))).collect(),
+        spec_answers: vec![SpecAnswer {
+            id: "p1".to_string(),
+            title: "Language".to_string(),
+            answer: "Rust".to_string(),
+            quote: "Readers keep a list of books.".to_string(),
+        }],
+    };
+    log.push(
+        EV_ASKED,
+        json!({"interview": 1, "proposal": proposal, "step": null}),
+    );
+    assert_eq!(asked_ids(next(&log.tree())).1, ["p2", "p3", "p4", "p5"]);
 }
 
 #[test]
