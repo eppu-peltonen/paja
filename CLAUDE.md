@@ -87,7 +87,8 @@ the real repository, to the smoke tests.
   (`paja run --workers`: workers, each a `paja run --item` of its own; `pool/admit.rs`, the pool's choice of which
   items to admit and plan), `interview.rs` (`paja project`: Mestari's planning interview for a new project, its
   prompt, schema and agent call on the `interview` role with no tools; `interview/tree.rs`, the `interview.*` events
-  replayed into the tree of decisions and the pure rule of what comes next), `live.rs` (where a run is, read from the
+  replayed into the tree of decisions and the pure rule of what comes next; `interview/coverage.rs`, the spec's parts
+  and the check that the plan covers them), `live.rs` (where a run is, read from the
   log),
   `record.rs` (`paja work record`: an item's run record, read from the log), `board.rs` (`paja pool board`: each item as
   a card in the column of its state, with its stages and spend) and `ready.rs` (`paja run --check`: whether each part is

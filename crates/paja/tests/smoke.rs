@@ -19682,6 +19682,109 @@ fn project_start_names_a_missing_or_too_long_spec_and_the_fix() {
     );
 }
 
+#[test]
+fn a_plan_that_leaves_a_part_of_the_spec_out_is_sent_back_once_and_the_coverage_is_in_the_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, d) = (tmp.path().join("home"), slash(tmp.path()));
+    let result = |output: Value| {
+        serde_json::json!({"is_error": false, "num_turns": 1, "total_cost_usd": 0.01, "structured_output": output})
+            .to_string()
+    };
+    let plan = |coverage: Value| {
+        serde_json::json!({
+            "summary": "Build a house.", "users": "Players", "stories": ["Build"],
+            "out_of_scope": [], "stacks": ["rust"], "technologies": ["Rust"],
+            "technical": [{"title": "Language", "answer": "Rust", "why": "Fits."}],
+            "milestones": [{"title": "First", "goal": "A house.", "items": [
+                {"title": "Pour the foundation", "body": "B", "depends_on": [], "kind": "build"},
+                {"title": "Wrap the frame", "body": "B", "depends_on": ["1.1"], "kind": "build"}
+            ]}],
+            "coverage": coverage
+        })
+    };
+    let first = serde_json::json!([
+        {"part": "House", "where": "1.1"}, {"part": "Phases", "where": "1.1"},
+        {"part": "Foundation", "where": "1.1"}
+    ]);
+    let mut whole = first.as_array().unwrap().clone();
+    whole.push(serde_json::json!({"part": "Weather shell", "where": "1.2"}));
+    for (file, output) in [
+        (
+            "r1.json",
+            serde_json::json!({"spec_answers": [], "questions": []}),
+        ),
+        ("plan.json", plan(first)),
+        ("covered.json", plan(Value::Array(whole))),
+    ] {
+        std::fs::write(tmp.path().join(file), result(output)).unwrap();
+    }
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\ncase \"$p\" in\n\
+             *'PAJA-INTERVIEW-COVER.'*) printf '%s' \"$p\" > {d}/cover-prompt; cat {d}/covered.json ;;\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *) cat {d}/r1.json ;;\nesac\n"
+        ),
+    );
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let spec = "# House\n\n## Phases\n\n| Phase | What you do |\n| --- | --- |\n\
+                | Foundation | Pour concrete |\n| Weather shell | Wrap, roofing, flashing |\n";
+    std::fs::write(tmp.path().join("spec.md"), spec).unwrap();
+    let start = ["project", "start", "house", "--spec", "spec.md"];
+    let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+    assert!(ok, "{out}");
+    assert_eq!(out["state"], "planned", "{out}");
+
+    // The first plan left the row out: Paja asked again with that row listed.
+    let asked = std::fs::read_to_string(tmp.path().join("cover-prompt")).unwrap();
+    let (gaps, task) = asked.split_once("PAJA-INTERVIEW-PLAN.").unwrap();
+    assert!(gaps.starts_with("PAJA-INTERVIEW-COVER."), "{asked}");
+    assert!(gaps.contains("- \"Weather shell\": no entry"), "{gaps}");
+    assert!(!gaps.contains("Foundation"), "{gaps}");
+    assert!(
+        task.contains("- part: Weather shell (under: Phases)"),
+        "{task}"
+    );
+
+    // The second answer covers it: the map is the plan's, with nothing left out, and both
+    // sessions' spend is counted.
+    let plan = &out["plan"];
+    assert_eq!(plan["not_covered"], serde_json::json!([]), "{out}");
+    assert_eq!(
+        plan["coverage"][3],
+        serde_json::json!({"part": "Weather shell", "where": "1.2"}),
+        "{out}"
+    );
+    assert!(
+        (out["cost_usd"].as_f64().unwrap() - 0.03).abs() < 1e-9,
+        "{out}"
+    );
+
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "house"], &env);
+    assert!(ok, "{out}");
+    let plan_md = std::fs::read_to_string(tmp.path().join("house/docs/plan.md")).unwrap();
+    assert!(
+        plan_md.contains(
+            "## Spec coverage\n\nWhere the plan puts each part of your spec: the item that \
+             builds it, out of scope, or not built and why.\n\n| Part | Where |\n| --- | --- |\n\
+             | House | 1.1 Pour the foundation |\n| Phases | 1.1 Pour the foundation |\n\
+             | Foundation | 1.1 Pour the foundation |\n| Weather shell | 1.2 Wrap the frame |\n"
+        ),
+        "{plan_md}"
+    );
+    assert!(!plan_md.contains("Not covered"), "{plan_md}");
+}
+
 /// The files of `dir`'s `HEAD` commit, and how many commits `main` has.
 fn first_commit(dir: &Path) -> (Vec<String>, String) {
     let git_out = |args: &[&str]| {

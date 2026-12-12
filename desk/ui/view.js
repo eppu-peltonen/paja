@@ -706,7 +706,8 @@ function roundAnswers(interview, form, rest) {
 const DECIDED_BY = { person: "You", spec: "Your spec", mestari: "Mestari" };
 
 // The plan as Review plan lists it, in sections `{ title, items: [{ text, note }] }`: what it is
-// and who uses it, the first version's stories, what is out of scope, each decision with who
+// and who uses it, the parts of the person's spec it still gives no place (Not covered, when
+// there are any), the first version's stories, what is out of scope, each decision with who
 // made it and why, the technologies, and then each milestone, its goal and its items in build
 // order with what each waits for (`<milestone>.<item>`). Only the first milestone is filed when the
 // project is connected; Paja files each next one when the one before it is done.
@@ -715,6 +716,10 @@ function planSections(plan) {
   const lines = (list) => (list || []).map((text) => ({ text, note: "" }));
   return [
     { title: "What it is", items: [{ text: plan.summary, note: plan.users ? `For ${plan.users}` : "" }] },
+    {
+      title: "Not covered",
+      items: (plan.not_covered || []).map((text) => ({ text, note: "Part of your spec in no item and not out of scope: send the plan back to place it" })),
+    },
     { title: "First version", items: lines(plan.stories) },
     { title: "Out of scope", items: lines(plan.out_of_scope) },
     {

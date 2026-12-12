@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 
-use super::plan::{ItemKind, ItemRef, Milestone, Plan};
+use super::plan::{ItemKind, ItemRef, Milestone, Place, Plan};
 use super::tree::{next, By, Made, Next, Tree, EV_MADE};
 use super::write::plan_step;
 use super::{after_a_stop, load, prompt, record, show, Interview};
@@ -192,8 +192,44 @@ pub fn plan_markdown(name: &str, plan: &Plan) -> String {
         ));
     }
     text.push('\n');
+    text.push_str(&coverage_markdown(plan));
     text.push_str(&milestones_markdown(&plan.milestones, &BTreeMap::new()));
     text
+}
+
+/// `docs/plan.md`'s Spec coverage section: a table of where the plan puts each part of the
+/// person's spec, then the parts it gives no place, if any. Nothing without a spec.
+fn coverage_markdown(plan: &Plan) -> String {
+    if plan.coverage.is_empty() && plan.not_covered.is_empty() {
+        return String::new();
+    }
+    let mut text = "## Spec coverage\n\nWhere the plan puts each part of your spec: the item that \
+         builds it, out of scope, or not built and why.\n\n| Part | Where |\n| --- | --- |\n"
+        .to_string();
+    for c in &plan.coverage {
+        let place = match &c.place {
+            Place::Item(at) => match plan.item(*at) {
+                Some(item) => format!("{at} {}", one_line(&item.title)),
+                None => at.to_string(),
+            },
+            place => one_line(&place.to_string()),
+        };
+        text.push_str(&format!("| {} | {} |\n", cell(&c.part), cell(&place)));
+    }
+    text.push('\n');
+    if !plan.not_covered.is_empty() {
+        text.push_str(
+            "### Not covered\n\nThe plan gives these parts of your spec no place; send it back \
+             with a note to place them.\n\n",
+        );
+        bullets(&mut text, &plan.not_covered);
+    }
+    text
+}
+
+/// `text` as one cell of a Markdown table: on one line, its pipes escaped.
+fn cell(text: &str) -> String {
+    one_line(text).replace('|', "\\|")
 }
 
 /// The heading of `docs/plan.md`'s Milestones section.
@@ -291,8 +327,54 @@ impl Public {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::milestones_markdown;
-    use crate::mestari::interview::plan::{ItemKind, ItemRef, Milestone, PlannedIssue};
+    use super::{milestones_markdown, plan_markdown};
+    use crate::mestari::interview::plan::{
+        Covered, ItemKind, ItemRef, Milestone, Place, Plan, PlannedIssue,
+    };
+
+    #[test]
+    fn the_plan_lists_where_each_part_of_the_spec_is_and_what_is_not_covered() {
+        let plan = |coverage: Vec<Covered>, not_covered: Vec<String>| Plan {
+            summary: "S".into(),
+            users: "U".into(),
+            stories: vec![],
+            out_of_scope: vec!["Trading".into()],
+            decisions: vec![],
+            stacks: vec!["rust".into()],
+            technologies: vec![],
+            milestones: milestones(),
+            coverage,
+            not_covered,
+        };
+        let covered = |part: &str, place: Place| Covered {
+            part: part.into(),
+            place,
+        };
+        let coverage = vec![
+            covered("Phases", Place::Item("1.2".parse().unwrap())),
+            covered("A | B", Place::OutOfScope),
+            covered("Pitch", Place::NotBuilt("a pitch".into())),
+        ];
+        let text = plan_markdown("house", &plan(coverage.clone(), vec![]));
+        assert!(
+            text.contains(
+                "## Spec coverage\n\nWhere the plan puts each part of your spec: the item that \
+                 builds it, out of scope, or not built and why.\n\n| Part | Where |\n| --- | --- |\n\
+                 | Phases | 1.2 Add a book |\n| A \\| B | out of scope |\n\
+                 | Pitch | not built: a pitch |\n\n## Milestones"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("Not covered"), "{text}");
+        let text = plan_markdown("house", &plan(coverage, vec!["Weather shell".into()]));
+        assert!(
+            text.contains("### Not covered\n\n") && text.contains("- Weather shell\n"),
+            "{text}"
+        );
+        // Without a spec there is no section.
+        let text = plan_markdown("house", &plan(vec![], vec![]));
+        assert!(!text.contains("Spec coverage"), "{text}");
+    }
 
     fn milestones() -> Vec<Milestone> {
         let item = |title: &str| PlannedIssue {

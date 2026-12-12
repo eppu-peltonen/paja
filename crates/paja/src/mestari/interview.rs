@@ -41,6 +41,7 @@ use tree::{next, recommendations, Answered, Asked, Next, Spec, Started, Tree};
 use write::write_plan;
 
 mod answers;
+mod coverage;
 mod filing;
 mod make;
 mod milestones;
@@ -513,6 +514,12 @@ impl Interview {
                 for (i, item) in (1..).zip(&milestone.items) {
                     lines.push(format!("    {m}.{i}. {}", item.title));
                 }
+            }
+            if !plan.not_covered.is_empty() {
+                lines.push(format!(
+                    "  not covered (parts of the spec the plan gives no place): {}",
+                    plan.not_covered.join("; ")
+                ));
             }
         }
         match self.state {

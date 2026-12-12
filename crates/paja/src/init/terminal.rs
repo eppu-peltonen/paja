@@ -221,6 +221,8 @@ mod tests {
             stacks: vec!["rust".to_string()],
             technologies: Vec::new(),
             milestones: Vec::new(),
+            coverage: Vec::new(),
+            not_covered: Vec::new(),
         });
         Interview {
             name: "books".to_string(),
