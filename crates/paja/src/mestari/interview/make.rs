@@ -265,3 +265,80 @@ impl Public {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::{milestones_markdown, with_milestones};
+    use crate::mestari::interview::plan::{ItemRef, Milestone, PlannedIssue};
+
+    fn milestones() -> Vec<Milestone> {
+        let item = |title: &str| PlannedIssue {
+            title: title.into(),
+            body: "B".into(),
+            depends_on: vec![],
+        };
+        vec![
+            Milestone {
+                title: "One list".into(),
+                goal: "Books can be added.".into(),
+                items: vec![item("Skeleton"), item("Add a\nbook")],
+            },
+            Milestone {
+                title: "Sharing".into(),
+                goal: "Lists are shared.".into(),
+                items: vec![item("Share"), item("Revoke")],
+            },
+        ]
+    }
+
+    #[test]
+    fn the_milestones_section_lists_every_item_with_the_number_of_each_filed_one() {
+        let filed = BTreeMap::from([
+            (
+                ItemRef {
+                    milestone: 1,
+                    item: 1,
+                },
+                (11, "u".to_string()),
+            ),
+            (
+                ItemRef {
+                    milestone: 1,
+                    item: 2,
+                },
+                (12, "u".to_string()),
+            ),
+        ]);
+        let text = milestones_markdown(&milestones(), &filed);
+        assert!(text.starts_with("## Milestones\n\n"), "{text}");
+        assert!(
+            text.contains(
+                "### 1. One list\n\nBooks can be added.\n\n1. Skeleton (#11)\n2. Add a book (#12)\n\n\
+                 ### 2. Sharing\n\nLists are shared.\n\n1. Share\n2. Revoke\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_section_is_replaced_in_place_and_added_when_missing() {
+        let section = "## Milestones\n\nNew.\n";
+        let doc =
+            "# app\n\nText.\n\n## Milestones\n\nOld.\n\n### 1. A\n\n1. X\n\n## Notes\n\nKept.\n";
+        assert_eq!(
+            with_milestones(doc, section),
+            "# app\n\nText.\n\n## Milestones\n\nNew.\n\n## Notes\n\nKept.\n"
+        );
+        let last = "# app\n\n## Milestones\n\nOld.\n";
+        assert_eq!(
+            with_milestones(last, section),
+            "# app\n\n## Milestones\n\nNew.\n"
+        );
+        assert_eq!(
+            with_milestones("# app\n\nText.\n", section),
+            "# app\n\nText.\n\n## Milestones\n\nNew.\n"
+        );
+    }
+}

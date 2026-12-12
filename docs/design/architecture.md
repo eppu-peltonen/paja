@@ -797,12 +797,18 @@ three more):
    frameworks only, at most four, which the skeleton is made for; `init` makes each a usable `--stack` name before it is
    checked, a character a name can't hold, such as a comma or a bracket, becoming a space), the technologies (a short
    name for every one the plan uses, which Desk's Review plan and `docs/plan.md` show; a plan written before them shows
-   its stacks) and three to eight first issues. The person makes it or sends it back with a note (`interview/make.rs`);
-   `init/make.rs` then makes the project as `--new` does for the plan's stacks, with `docs/plan.md`, the spec unchanged
-   as `docs/spec.md` and a "What this is" paragraph opening `CLAUDE.md`. The first issues stay in the log until `paja
-   init --connect`, which files them redacted, with the work label, to the connected repository only
-   (`init/first_issues.rs`), recording each as `interview.filed` so a second connect files only what is missing, then
-   `interview.connected`. A made project with no checkout recorded in its folder (connected or not) is unconnected
+   its stacks) and one to eight milestones (`interview/plan.rs`), each a goal and two to fifteen items, one spec item
+   or one pull request's change each, depending on earlier items as `<milestone>.<item>`; a plan recorded with a flat
+   `issues` list replays as one milestone. The person makes it or sends it back with a note (`interview/make.rs`);
+   `init/make.rs` then makes the project as `--new` does for the plan's stacks, with `docs/plan.md` (its Milestones
+   section lists every item), the spec unchanged as `docs/spec.md` and a "What this is" paragraph opening `CLAUDE.md`.
+   The items stay in the log until `paja init --connect`, which files the first milestone's redacted, with the work
+   label, to the connected repository only (`init/first_issues.rs`, `interview/milestones.rs`), recording each as
+   `interview.filed` (with its milestone; an older event without one is milestone 1) so a second connect files only
+   what is missing, then `interview.connected`. After a run's sync (one-shot, `--every` and the pool alike), once every
+   filed issue of the current milestone is closed, the next milestone's items are filed the same way and
+   `docs/plan.md`'s Milestones section, with their numbers, goes to the default branch in a pull request of its own
+   (`mestari/next_milestone.rs`); nothing waits for the person. A made project with no checkout recorded in its folder (connected or not) is unconnected
    (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), and Desk's Repositories lists it until it is
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.

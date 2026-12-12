@@ -298,7 +298,7 @@
         <div id="project-start">
           <p class="muted">
             Mestari asks you about the project a round at a time, each question with its recommended answer already picked,
-            then writes a plan: what it is, its first version, the stack and its first issues. Making it makes a local git
+            then writes a plan: what it is, its first version, the stack and its milestones. Making it makes a local git
             project in the folder with a walking skeleton and the plan. Nothing reaches GitHub until you connect it.
           </p>
           <div class="field">
@@ -360,7 +360,8 @@
               <p class="muted">
                 Create an empty repository for the project on GitHub yourself (no README, licence or <code>.gitignore</code>),
                 then give it here. Paja points the project at it, pushes the first commit, creates the work labels, files the
-                plan's first issues in build order, and Desk adds it under Repositories. You can also do this later: the project
+                items of the plan's first milestone in build order, and Desk adds it under Repositories. Paja files each
+                next milestone once every issue of the one before it is closed. You can also do this later: the project
                 waits under Repositories, marked Not on GitHub, with Connect to GitHub.
               </p>
               <div id="project-connect-error" class="inline-errors"></div>
