@@ -533,7 +533,9 @@ fn a_wrong_toolchain_makes_an_environment_change_and_never_asks_the_person() {
     let (then, _) = decide(
         state(),
         1,
-        Happened::Build(build(crate::mestari::decide::ENVIRONMENT_CHANGES)),
+        Happened::Build(build(
+            crate::mestari::decide::environment::ENVIRONMENT_CHANGES,
+        )),
     );
     let esc = escalation(then);
     assert!(

@@ -131,7 +131,7 @@ pub(in crate::mestari) enum Then {
     Hold(Option<RoundEnd>),
     /// Back to the builder: the next round starts from the run's state.
     Back(Back),
-    /// Make the environment change the checks need ([`super::ENVIRONMENT_CHANGES`]): Paja
+    /// Make the environment change the checks need ([`ENVIRONMENT_CHANGES`](super::environment::ENVIRONMENT_CHANGES)): Paja
     /// commits the setup script and the CI toolchain version on a branch of their own, and lands
     /// that pull request or holds it at the safety boundary for the person's approval.
     Environment(String),

@@ -10,6 +10,7 @@ use super::builder::{end_with_shape, names_a_design_rule};
 use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, SETTLE_THE_FINDINGS};
 use super::{is_high_risk, lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
+mod environment;
 mod state;
 mod steps;
 #[cfg(test)]
@@ -25,10 +26,6 @@ pub(super) use steps::{
 /// ends with CI late to start or still going. GitHub can start a workflow many minutes late or
 /// keep a job queued for a while, and another wait is what a person would answer then.
 pub(super) const CI_WAITS: u32 = 3;
-
-/// The most environment changes runs make for one item: a change that didn't make the checks
-/// run is the arbiter's to settle, so an item never loops through environment changes.
-pub(super) const ENVIRONMENT_CHANGES: u32 = 2;
 
 /// What round `round` does next, now that `happened`, and the state it goes on with.
 pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, RunState) {
@@ -155,19 +152,7 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 detail: asked,
             },
         }),
-        // An environment that installs the wrong toolchain is the run's to change; past the
-        // cap, a technical question the arbiter settles. The person is never asked to edit the
-        // environment files.
-        Build::Environment { need, made } if made < ENVIRONMENT_CHANGES => Then::Environment(need),
-        Build::Environment { need, .. } => Then::Escalate(Escalation {
-            question: super::environment::question(&need),
-            quoted: String::new(),
-            context: String::new(),
-            end: RoundEnd::Ended {
-                verdict: RoundVerdict::Question,
-                detail: need,
-            },
-        }),
+        Build::Environment { need, made } => environment::change(need, made),
         Build::TurnLimit {
             note,
             merge,

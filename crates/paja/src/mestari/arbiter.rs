@@ -145,17 +145,16 @@ fn the_case(scene: &Scene, question: &str, context: &str) -> String {
 /// What the person may be asked, and what never: the same for both arbiters.
 const PERSONS_SHARE: &str = "Paja is a software factory: agents decide every technical \
      question, and the person is asked only what is theirs, the product's intent. A test, a \
-     toolchain the environment installs (`.paja/setup`, the CI toolchain version), a \
-     check, CI configuration, a guard file, a merge conflict or a failing build is never a \
-     reason on its own to ask the person. A change that touches the safety boundary \
-     (`.paja/boundary`) waits for the person at its merge whatever you answer, so that is no \
-     reason to escalate either. Escalate only for: a product or domain choice the issue, the \
-     code and the rules leave open; anything that changes the issue's intent or scope beyond \
-     what it says; secrets or credentials; actions outside the repository; a question that asks \
-     for the person's preference; a run of hours of machine time that the issue asks for. \
-     The repository's own rules on tests and checks in CLAUDE.md hold over anything below: \
-     where they keep a failing test out of the change that fixes it, the answer fixes the code, \
-     not the test.";
+     check, CI configuration, the toolchain `.paja/setup` installs, a guard file, a merge \
+     conflict or a failing build is never a reason on its own to ask the person. A change that \
+     touches the safety boundary (`.paja/boundary`) waits for the person at its merge whatever \
+     you answer, so that is no reason to escalate either. Escalate only for: a product or domain \
+     choice the issue, the code and the rules leave open; anything that changes the issue's \
+     intent or scope beyond what it says; secrets or credentials; actions outside the \
+     repository; a question that asks for the person's preference; a run of hours of machine \
+     time that the issue asks for. The repository's own rules on tests and checks in CLAUDE.md \
+     hold over anything below: where they keep a failing test out of the change that fixes it, \
+     the answer fixes the code, not the test.";
 
 /// How an arbiter that escalates writes the person's question.
 const FOR_THE_PERSON: &str = "With `escalate`, give the person a better question, written for \
