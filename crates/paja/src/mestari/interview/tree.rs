@@ -24,8 +24,9 @@ pub const EV_MADE: &str = "interview.made";
 /// One of the plan's items was filed on the repository the made project was connected to: a
 /// [`Filed`].
 pub const EV_FILED: &str = "interview.filed";
-/// The work issue that brings the made project's `docs/plan.md` up to date with a milestone filed
-/// after the first was filed: a [`PlanFiled`].
+/// The work issue that brings the made project's `docs/plan.md` up to date with a milestone's
+/// numbers was filed, milestone 1's by `paja init --connect`, each later one's by a run: a
+/// [`PlanFiled`].
 pub const EV_PLAN_FILED: &str = "interview.plan_filed";
 /// The made project was connected to its GitHub repository and every one of the plan's issues
 /// was filed there: a [`Connected`].
@@ -231,8 +232,8 @@ pub struct Tree {
     pub made: bool,
     /// The plan's items filed so far, by their place in the plan.
     pub filed: BTreeMap<ItemRef, Filed>,
-    /// The issues that bring `docs/plan.md` up to date with a milestone filed after the first,
-    /// by that milestone.
+    /// The issues that bring `docs/plan.md` up to date with each milestone's numbers once it is
+    /// filed, milestone 1's by `paja init --connect`, by that milestone.
     pub plan_filed: BTreeMap<usize, PlanFiled>,
     /// The GitHub repository the made project was connected to, once it was.
     pub connected: Option<String>,

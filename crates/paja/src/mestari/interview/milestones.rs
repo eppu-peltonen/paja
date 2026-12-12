@@ -2,10 +2,11 @@
 //! items, and once every filed issue of a milestone is closed, a run files the next one's. Each
 //! item is filed in build order with the work label and a `Depends on` line naming the real
 //! numbers of the items it needs, and is recorded (`interview.filed`) before the next is filed,
-//! so a second try after a failure files only what is missing and never one twice. A milestone
-//! after the first ends with one more work issue, its [`plan_update`]: `docs/plan.md`'s
-//! Milestones section with the new numbers, which lands like any docs change. [`step`] is the
-//! pure rule of what is due; the forge is the caller's.
+//! so a second try after a failure files only what is missing and never one twice. Every
+//! milestone ends with one more work issue, its [`plan_update`]: `docs/plan.md`'s Milestones
+//! section with the new numbers, which lands like any docs change; `paja init --connect` files
+//! milestone 1's, a run each later one's. [`step`] is the pure rule of what is due; the forge is
+//! the caller's.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,8 +41,10 @@ pub enum Step {
 
 /// What is due for `milestones`, with `filed` the numbers of the items filed so far and
 /// `documented` the milestones whose plan update ([`plan_update`]) is filed. A milestone after
-/// the first is finished once its items and its plan update are filed; the first is in
-/// `docs/plan.md` from the start and has none.
+/// the first is finished once its items and its plan update are filed. Milestone 1's plan update
+/// is `paja init --connect`'s to file, and the next milestone doesn't wait for it, so a project
+/// connected before plan updates existed, which has none for milestone 1, isn't given a new
+/// issue or held up.
 pub fn step(
     milestones: &[Milestone],
     filed: &BTreeMap<ItemRef, u64>,
@@ -292,7 +295,7 @@ mod tests {
         let none = BTreeSet::new();
         assert_eq!(step(&plan, &BTreeMap::new(), &none), Step::NotConnected);
         let first: BTreeMap<ItemRef, u64> = (1..=4).map(|i| (at(1, i), 10 + i as u64)).collect();
-        // The first milestone needs no plan update: it is in `docs/plan.md` from the start.
+        // The next milestone doesn't wait for milestone 1's plan update, `init --connect`'s to file.
         assert_eq!(
             step(&plan, &first, &none),
             Step::WhenClosed {
