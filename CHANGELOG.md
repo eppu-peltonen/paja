@@ -23,8 +23,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
   2 to 15 items each, one item per change a builder can finish, and each item of your spec becomes one item of the
   plan. `paja init --connect` files only the first milestone; when every issue of a milestone is closed, the next
   `paja run` files the next one, with a work issue that records its issue numbers in `docs/plan.md`. Paja Desk's
-  Review plan lists the milestones and their items. Breaking: in `paja project --json`, the plan's `issues` list is
-  now `milestones`, each with `title`, `goal` and `items`. Plans already in the log read as one milestone.
+  Review plan lists the milestones and their items. Breaking: in `paja project --json` (and the `project_show` MCP
+  tool), the plan's `issues` list is now `milestones`, each with `title`, `goal` and `items`; an item's `body` is now
+  `build`, with new `done_when`, `spec` and `kind` fields, and its `depends_on` names items as `"<milestone>.<item>"`
+  strings instead of numbers. Plans already in the log read as one milestone, but a plan written by 0.10.0 can't be
+  read by an older `paja`: don't go back to 0.9.x for a project planned with 0.10.0.
 - **The plan covers your whole spec.** Paja finds every heading and table row of the spec and checks that the plan
   maps each to the item that builds it, to out of scope, or to "not built" with a reason. A plan that misses parts is
   sent back once; what is still missing is shown as Not covered in `paja project`, in `docs/plan.md` and in Desk's
