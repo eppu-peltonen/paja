@@ -192,6 +192,17 @@ as issues like a run by hand, and Posti's one notice goes out only when it filed
 in `.paja/queue` on the default branch turns all of this off (`weekly` is the default); `paja huolto` and `paja survey`
 by hand work either way.
 
+## The planning interview
+
+Before a new project is made, `paja project` interviews the person (its design is in `architecture.md`). Paja asks
+them only product and intent questions, plus a `preference` question for each of the plan's few parts. A part is one
+of the few things a stack is named for: the language, the framework or engine, the data store, where it runs. The
+interview asks at most four (`MAX_STACKS`, as many as a plan names stacks) over all its rounds. The tree
+(`interview/tree.rs`) holds that limit: it drops any further `preference` question a round lists, and Mestari decides
+that part in the plan. Sub-systems of a framework or engine (rendering, input, physics, UI toolkit, serialisation,
+numeric methods), every library, test tools and versions are Mestari's to choose in the plan's `technical` choices,
+each with its `why`. In Review plan the person can still change any of them by sending the plan back with a note.
+
 ## Triage of follow-ups
 
 Follow-up issues go stale: later changes fix them, repeat them or make them moot. `paja triage` (and the MCP tool

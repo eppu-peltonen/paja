@@ -8,7 +8,7 @@ use super::prompt::{self, RoundAnswer};
 use super::tree::{
     next, recommendations, settle_rest_round, By, Decision, Kind, Next, Plan, Proposal, Question,
     Spec, Started, Tree, EV_ANSWERED, EV_ASKED, EV_MADE, EV_PLANNED, EV_STARTED, MAX_ROUNDS,
-    ROUND_QUESTIONS,
+    MAX_STACKS, ROUND_QUESTIONS,
 };
 use crate::events::Event;
 
@@ -123,6 +123,54 @@ fn a_new_interview_first_proposes_then_asks_its_first_round_of_at_most_six() {
     );
     assert_eq!(next(&failed.tree()), Next::Propose(1));
     assert_eq!(failed.tree().cost_usd(), Some(0.5));
+}
+
+fn preference(id: &str) -> Question {
+    Question {
+        kind: Kind::Preference,
+        ..question(id, &[])
+    }
+}
+
+#[test]
+fn at_most_max_stacks_preference_questions_are_asked_over_the_interview() {
+    let mut log = Log::new();
+    // Six parts listed in one round, with product and intent questions among them.
+    let mut first: Vec<Question> = (1..=6).map(|n| preference(&format!("p{n}"))).collect();
+    first.insert(1, question("q1", &[]));
+    first.push(Question {
+        kind: Kind::Product,
+        ..question("q2", &[])
+    });
+    log.asked(first);
+    let tree = log.tree();
+    let kept: Vec<&str> = tree.proposed.iter().map(|q| q.id.as_str()).collect();
+    assert_eq!(kept, ["p1", "q1", "p2", "p3", "p4", "q2"]);
+    assert_eq!(MAX_STACKS, 4);
+    let (_, ids) = asked_ids(next(&tree));
+    assert_eq!(ids, kept);
+    // The asked ones settled, a later round's new parts are dropped; its questions stay.
+    log.answered(1, &["p1", "q1", "p2", "p3", "p4", "q2"], false);
+    log.asked(vec![
+        preference("p5"),
+        question("q3", &[]),
+        preference("p6"),
+    ]);
+    let (_, ids) = asked_ids(next(&log.tree()));
+    assert_eq!(ids, ["q3"]);
+    // Two settled, two more may still be asked over the interview.
+    let mut later = Log::new();
+    later.asked(vec![preference("p1"), preference("p2")]);
+    later.answered(1, &["p1", "p2"], false);
+    later.asked(vec![preference("p3"), preference("p4"), preference("p5")]);
+    assert_eq!(asked_ids(next(&later.tree())).1, ["p3", "p4"]);
+    // What Mestari settles for the rest counts as well.
+    let mut rest = Log::new();
+    rest.asked((1..=4).map(|n| preference(&format!("p{n}"))).collect());
+    rest.answered(1, &["p1", "p2", "p3", "p4"], true);
+    rest.asked(vec![preference("p5")]);
+    assert!(rest.tree().proposed.is_empty());
+    assert_eq!(next(&rest.tree()), Next::WritePlan);
 }
 
 #[test]
@@ -353,6 +401,16 @@ fn the_prompts_fence_what_the_person_wrote_as_data() {
         text.contains("work out the parts the product needs")
             && text.contains("`preference` question")
             && text.contains("`No preference` last"),
+        "{text}"
+    );
+    assert!(
+        text.contains("at most 4 of them over the whole interview")
+            && text.contains(
+                "sub-systems of a framework or engine (rendering, input, physics, UI toolkit, \
+                 serialisation, numeric methods), every library, test tools and versions are \
+                 yours to choose"
+            )
+            && text.contains("in `technical` with its `why`"),
         "{text}"
     );
     let few = "Weigh each dependency: add one only where it saves more than it costs to keep";
