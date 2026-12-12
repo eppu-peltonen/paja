@@ -137,21 +137,41 @@ pub fn file_next_milestone(
         number, plan.name
     ));
     let issues = plan.file(home, forge, work, number)?;
-    let now = of_interview(home, plan.interview)?;
-    let plan_update = match now.plan_filed.get(&number) {
-        Some(earlier) => FiledIssue {
-            number: earlier.number,
-            title: plan_update(number, "").0,
-            url: earlier.url.clone(),
-        },
-        None => file_plan_update(home, forge, work, &plan, &now, number)?,
-    };
+    let plan_update = plan.file_plan_update(home, forge, work, number)?;
     Ok(Some(NextMilestone {
         project: plan.name.clone(),
         milestone: number,
         issues,
         plan_update,
     }))
+}
+
+impl PlanIssues {
+    /// Whether the plan update of milestone `number` is filed.
+    pub fn documented(&self, number: usize) -> bool {
+        self.documented.contains(&number)
+    }
+
+    /// The work issue that records milestone `number`'s issue numbers in `docs/plan.md`, once
+    /// every item of it is filed: the one filed before, or filed now on `forge` with the work
+    /// label `work`, built from the log as it is now and recorded as `interview.plan_filed`.
+    pub fn file_plan_update(
+        &self,
+        home: &Home,
+        forge: &impl Forge,
+        work: &str,
+        number: usize,
+    ) -> Result<FiledIssue> {
+        let now = of_interview(home, self.interview)?;
+        match now.plan_filed.get(&number) {
+            Some(earlier) => Ok(FiledIssue {
+                number: earlier.number,
+                title: plan_update(number, "").0,
+                url: earlier.url.clone(),
+            }),
+            None => file_plan_update(home, forge, work, self, &now, number),
+        }
+    }
 }
 
 /// File the work issue that records milestone `number`'s issue numbers, as `now` has them, in
@@ -178,7 +198,7 @@ fn file_plan_update(
     if let Some(earlier) = again.and_then(|tree| tree.plan_filed.get(&number).cloned()) {
         bail!(
             "the plan update of milestone {number} of {} was already filed as #{} by another \
-             `paja run`; close #{filed}, the second copy, on GitHub",
+             `paja run` or `paja init --connect`; close #{filed}, the second copy, on GitHub",
             plan.name,
             earlier.number
         );
@@ -412,6 +432,46 @@ mod tests {
         close(&forge, &[3, 4, 5]);
         assert!(next().is_none());
         assert_eq!(forge.0.borrow().issues.len(), 5);
+    }
+
+    #[test]
+    fn the_first_milestones_plan_update_is_filed_once_with_its_numbers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let forge = FakeForge::default();
+        let home = connected(tmp.path(), &forge);
+        let plan = || {
+            super::of_project(&home, &tmp.path().join("books"))
+                .unwrap()
+                .unwrap()
+        };
+        assert!(!plan().documented(1));
+        let update = plan()
+            .file_plan_update(&home, &forge, "factory", 1)
+            .unwrap();
+        assert_eq!(update.number, 3);
+        {
+            let state = forge.0.borrow();
+            let filed = &state.issues[&3];
+            assert_eq!(
+                filed.title,
+                "Plan: record milestone 1's issues in docs/plan.md"
+            );
+            assert!(filed.labels.contains("factory"));
+            assert!(
+                filed
+                    .body
+                    .contains("1. Skeleton (#1)\n2. Add a book (#2)\n\n### 2. Sharing"),
+                "{}",
+                filed.body
+            );
+        }
+        // Recorded: a second connect gets the same issue and files nothing more.
+        assert!(plan().documented(1));
+        let again = plan()
+            .file_plan_update(&home, &forge, "factory", 1)
+            .unwrap();
+        assert_eq!((again.number, again.url), (3, update.url));
+        assert_eq!(forge.0.borrow().issues.len(), 3);
     }
 
     #[test]

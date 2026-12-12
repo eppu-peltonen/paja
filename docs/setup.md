@@ -344,7 +344,9 @@ repository first), in build order, each with the work label from `.paja/labels`,
 #N` line naming the real numbers of the issues it needs (a `Depends on` line of the plan's own, which counts by place
 in the plan, is dropped). Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
 number and its URL, before the next is filed, so running it again after a failure files only what is missing and never
-one twice. Once every one is filed, the project is recorded as connected (`interview.connected`). Start in Desk or
+one twice. Then one more work issue, "Plan: record milestone 1's issues in docs/plan.md", carries the Milestones
+section with those numbers for Mestari to write into `docs/plan.md` (`interview.plan_filed`; `--json` reports it as
+`plan_update`). Once every one is filed, the project is recorded as connected (`interview.connected`). Start in Desk or
 `paja run` then builds them in order. A project with no interview behind it files nothing.
 
 The later milestones wait in the log. When every filed issue of the current milestone is closed, the next `paja run`

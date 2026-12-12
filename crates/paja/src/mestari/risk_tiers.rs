@@ -100,6 +100,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/interview/milestones.rs",
         "mestari/interview/plan.rs",
         "mestari/interview/prompt.rs",
+        "mestari/interview/replay_tests.rs",
         "mestari/interview/tests.rs",
         "mestari/interview/tree.rs",
         "mestari/live.rs",

@@ -805,7 +805,7 @@ three more):
    The items stay in the log until `paja init --connect`, which files the first milestone's redacted, with the work
    label, to the connected repository only (`init/first_issues.rs`, `interview/milestones.rs`), recording each as
    `interview.filed` (with its milestone; an older event without one is milestone 1) so a second connect files only
-   what is missing, then `interview.connected`. After a run's sync (one-shot, `--every` and the pool alike), once every
+   what is missing, then milestone 1's plan update (below), then `interview.connected`. After a run's sync (one-shot, `--every` and the pool alike), once every
    filed issue of the current milestone is closed, the next milestone's items are filed the same way
    (`mestari/sync/next_milestone.rs`), then a work issue carrying `docs/plan.md`'s Milestones section with their
    numbers, which Mestari builds, reviews and lands like any docs change, recorded as `interview.plan_filed`; a

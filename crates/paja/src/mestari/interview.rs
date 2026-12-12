@@ -46,6 +46,8 @@ mod milestones;
 mod plan;
 mod prompt;
 #[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
 mod tests;
 mod tree;
 

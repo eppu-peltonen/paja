@@ -20173,11 +20173,12 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     std::fs::remove_file(tmp.path().join("fail")).unwrap();
     std::fs::write(tmp.path().join("empty"), "false").unwrap();
 
-    // Again: only the third is filed, and every one is listed, in build order.
+    // Again: only the third is filed, then milestone 1's plan update, and every one is listed,
+    // in build order.
     let (ok, out) = paja_with(&home, &dir, &connect, &env);
     assert!(ok, "{out}");
     let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
-    assert_eq!(count.trim(), "3");
+    assert_eq!(count.trim(), "4");
     let listed: Vec<(u64, &str)> = out["issues"]
         .as_array()
         .unwrap()
@@ -20204,6 +20205,30 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     // The plan's own `Depends on`, which counts by place in the plan, names the real number.
     assert_eq!(read(2, "body"), "Add one.\n\nDepends on #11");
     assert_eq!(read(3, "body"), "List them.\n\nDepends on #11, #12");
+    // The work issue that records milestone 1's numbers in docs/plan.md, every item listed.
+    assert_eq!(out["plan_update"]["number"], 14, "{out}");
+    assert_eq!(read(4, "label").trim(), work);
+    assert_eq!(
+        read(4, "title").trim(),
+        "Plan: record milestone 1's issues in docs/plan.md"
+    );
+    let update = read(4, "body");
+    assert!(
+        update.contains(
+            "1. Skeleton (#11)\n2. Add a book (#12)\n3. List books (#13)\n\n### 2. Sharing\n\n\
+             A list can be shared.\n\n1. Share a list\n2. Revoke a share\n"
+        ),
+        "{update}"
+    );
+    // A second connect files nothing more and reports the same issues.
+    let (ok, again) = paja_with(&home, &dir, &connect, &env);
+    assert!(ok, "{again}");
+    assert_eq!(
+        (&again["issues"], &again["plan_update"]),
+        (&out["issues"], &out["plan_update"])
+    );
+    let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
+    assert_eq!(count.trim(), "4");
     // Connected with every issue filed, not yet one of Paja's repositories: listed with its
     // repository, until a sync there adds it. A project whose folder is gone isn't listed.
     assert_eq!(unconnected(), made(serde_json::json!("acme/books")));
@@ -20229,7 +20254,7 @@ fn init_connect_files_a_made_projects_plan_in_order_once() {
     assert_eq!(served, serde_json::json!([]));
     mcp.finish();
     let count = std::fs::read_to_string(tmp.path().join("count")).unwrap();
-    assert_eq!(count.trim(), "3");
+    assert_eq!(count.trim(), "4");
 }
 
 #[test]
