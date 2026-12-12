@@ -2401,7 +2401,7 @@ fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
 /// that is a single name (`.cargo/`, `CLAUDE.md`), any directory or file in it is that name,
 /// or that name with an extension (`rust-toolchain.toml`), in any letter case, since nested
 /// configuration counts as much as the top level.
-fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
+pub(crate) fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
     prefixes.iter().any(|prefix| {
         path.to_lowercase().starts_with(&prefix.to_lowercase())
             || path.split('/').any(|part| names_part(prefix, part))

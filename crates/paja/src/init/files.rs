@@ -46,14 +46,12 @@ pub(super) fn high_risk_file(stacks: &[Stack]) -> String {
 /// all there is: a stack's high-risk path no file in it matches is left out, so the list never
 /// names what isn't there. Its protected names stay: they guard a file of that name made later.
 pub(super) fn skeleton_high_risk_file(stacks: &[Stack], files: &[String]) -> String {
+    // Matched as Paja matches a changed path against `.paja/high-risk`: one rule, Mestari's.
     high_risk_listing(stacks, |entry| {
-        let entry = entry.trim_end_matches('/');
-        let single = !entry.contains('/');
-        files.iter().any(|file| {
-            file == entry
-                || file.starts_with(&format!("{entry}/"))
-                || single && file.split('/').any(|part| part.eq_ignore_ascii_case(entry))
-        })
+        let entry = [entry.to_string()];
+        files
+            .iter()
+            .any(|file| crate::mestari::is_high_risk(file, &entry))
     })
 }
 
@@ -175,5 +173,17 @@ mod tests {
         // Protected names stay, there or not.
         assert!(lines.contains(&crate::hook::RUST_NAMES[0]), "{text}");
         assert!(high_risk_file(&stacks).contains("Old.Solver/"));
+
+        // Kept as Mestari matches a path: a single name that names `Core.csproj`, and a prefix
+        // in another letter case.
+        stacks[0].high_risk = vec!["Core".into(), "src/core/".into(), "Old.Solver/".into()];
+        let files = ["Core.csproj".to_string(), "src/Core/Core.csproj".into()];
+        let text = skeleton_high_risk_file(&stacks, &files);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines.contains(&"Core") && lines.contains(&"src/core/"),
+            "{text}"
+        );
+        assert!(!text.contains("Old.Solver"), "{text}");
     }
 }
