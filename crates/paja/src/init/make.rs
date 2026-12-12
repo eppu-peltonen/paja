@@ -52,7 +52,7 @@ pub fn make_project(home: &Home, name: &str, note: Option<&str>) -> Result<Made>
              project make {name} --note \"<the language or framework to use>\"`"
         );
     }
-    let brief = ready.brief();
+    let (brief, build) = (ready.brief(), ready.build());
     let mut files = vec![(PLAN_FILE, ready.plan.as_str())];
     if let Some(spec) = &ready.spec {
         files.push((SPEC_FILE, spec.as_str()));
@@ -60,6 +60,7 @@ pub fn make_project(home: &Home, name: &str, note: Option<&str>) -> Result<Made>
     let planned = Planned {
         summary: &ready.summary,
         brief: &brief,
+        build: &build,
         plan_file: PLAN_FILE,
         files,
     };

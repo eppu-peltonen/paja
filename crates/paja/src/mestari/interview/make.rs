@@ -30,6 +30,8 @@ pub struct Ready {
     pub plan: String,
     /// The person's spec file as it was read when the interview started, unchanged.
     pub spec: Option<String>,
+    /// What the plan says the code is built with ([`build_text`]), redacted.
+    build: String,
     tree: Tree,
 }
 
@@ -38,6 +40,36 @@ impl Ready {
     pub fn brief(&self) -> String {
         as_data(&self.summary, true)
     }
+
+    /// What the plan says the code is built with, as a prompt holds it: inert data. Its
+    /// technologies, with the versions they name, and its decisions, which name the modules.
+    pub fn build(&self) -> String {
+        as_data(&self.build, false)
+    }
+}
+
+/// The part of `plan` a skeleton is built from: its stacks, its technologies and its decisions,
+/// one line each, so the toolchain versions and the modules' names it gives reach `init`.
+fn build_text(plan: &Plan) -> String {
+    let mut text = String::new();
+    for (head, items) in [
+        ("Stacks", &plan.stacks),
+        ("Technologies", &plan.technologies),
+    ] {
+        text.push_str(&format!("{head}:\n"));
+        for item in items {
+            text.push_str(&format!("- {}\n", one_line(item)));
+        }
+    }
+    text.push_str("Decisions:\n");
+    for d in &plan.decisions {
+        text.push_str(&format!(
+            "- {}: {}\n",
+            one_line(&d.title),
+            one_line(&d.answer)
+        ));
+    }
+    text
 }
 
 /// Interview `name`'s project, ready to be made: refused before the plan is written, after the
@@ -58,6 +90,7 @@ pub fn ready(home: &Home, name: &str) -> Result<Ready> {
         stacks: plan.stacks.clone(),
         summary: public.redact(&plan.summary),
         plan: public.redact(&plan_markdown(name, plan)),
+        build: public.redact(&build_text(plan)),
         spec: tree.started.spec.as_ref().map(|s| s.text.clone()),
         dir,
         tree,

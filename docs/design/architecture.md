@@ -1618,7 +1618,13 @@ locks, which a new sandbox holds while it starts.
   project's `.paja/setup`. When a check fails in the sandbox, or a fixed script fails to run there, the init agent is
   shown, in a new session, the script and the failure (`init/repair.rs`) and may fix the script, at most
   `toolchain::MAX_REPAIRS` times; a changed script runs in the sandbox (its hash changed), is staged as `.paja/setup` in
-  the index only (the folder's copy is checked out after the commit), and the checks run again. On the host or under
+  the index only (the folder's copy is checked out after the commit), and the checks run again. A script skips a
+  toolchain only when the installed version is the one it pins, so a sandbox set up by an older script gets the new
+  one. For a planned project (`init/planned.rs`) both the script's prompt and the skeleton's carry the plan's stacks,
+  technologies and decisions as data: the script installs the toolchain version the plan names, the skeleton pins it in
+  the stack's one version file (`global.json` for .NET), which the detection's CI setup step installs from, and the
+  skeleton's modules have the plan's names. The new project's `.paja/high-risk` lists only the detected paths its
+  files have (`files::skeleton_high_risk_file`); protected names stay, as they guard a file made later. On the host or under
   `bwrap` the script doesn't run (`Choice::runs_setup`), so no fix is asked for. A failure of the script itself
   (`sandbox::SetupFailed`) goes to the agent without its default-branch fix; other errors starting the sandbox stop the
   make. The sandbox has no system libraries a script could add, so a variable a program needs (.NET's

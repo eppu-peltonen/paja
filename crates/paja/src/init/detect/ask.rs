@@ -90,7 +90,10 @@ pub fn prompt(base: &str) -> String {
          check's first word must be one of them.\n\
          - `setup`: the GitHub Actions steps that prepare the stack's tools before the checks: \
          `uses` (`owner/action@ref`, with optional `with`) or `run` (one command), and the file \
-         that backs the step (a workflow that has it, or a version file).\n\
+         that backs the step (a workflow that has it, or a version file). When a version file \
+         pins the toolchain, the step installs the version from that file and names it (for \
+         .NET, `actions/setup-dotnet` with `global-json-file: global.json`), never a version of \
+         its own.\n\
          - `high_risk`: path prefixes from the repository root that configure the stack's build and \
          dependencies (its manifest, lockfile, toolchain file), each with the file that backs it.\n\
          - `protected`: the file names (no directory) of files that only configure a linter, \

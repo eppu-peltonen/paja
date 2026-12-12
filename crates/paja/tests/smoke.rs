@@ -20040,6 +20040,124 @@ fn project_make_empties_the_folder_it_wrote_in_when_the_skeleton_fails_so_it_can
     assert!(dir.join("build.zig").is_file());
 }
 
+/// A plan that names the .NET 11 SDK and its projects: the init agent's setup prompt carries the
+/// version, the skeleton's prompt the projects' names, and `.paja/high-risk` names only paths the
+/// skeleton has.
+#[test]
+fn project_make_follows_the_plans_toolchain_version_and_module_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let d = slash(tmp.path());
+    let reply = |name: &str, value: Value| {
+        let text =
+            serde_json::json!({"is_error": false, "num_turns": 1, "structured_output": value});
+        std::fs::write(tmp.path().join(name), text.to_string()).unwrap();
+    };
+    reply(
+        "round.json",
+        serde_json::json!({"spec_answers": [], "questions": []}),
+    );
+    reply(
+        "plan.json",
+        serde_json::json!({
+            "summary": "A stick-built frame solver.", "users": "Builders", "stories": ["Solve"],
+            "out_of_scope": [], "stacks": ["C#"],
+            "technologies": ["C# on the .NET 11 SDK", "xUnit"],
+            "technical": [
+                {"title": "Runtime", "answer": "The .NET 11 SDK, pinned in global.json", "why": "Newest."},
+                {"title": "Projects", "answer": "Core and Structure libraries and one test project", "why": "Split."}
+            ],
+            "issues": [
+                {"title": "Skeleton", "body": "B", "depends_on": []},
+                {"title": "Solve", "body": "B", "depends_on": [1]},
+                {"title": "Show", "body": "B", "depends_on": [2]}
+            ]
+        }),
+    );
+    reply(
+        "programs.json",
+        serde_json::json!({"programs": ["dotnet"], "setup": ""}),
+    );
+    // The detection names a manifest the skeleton has, and one an earlier name left behind.
+    reply(
+        "detect.json",
+        serde_json::json!({"stacks": [{
+            "name": "csharp", "dir": ".", "file": "Core/Core.csproj",
+            "checks": [{"command": "test -f global.json", "file": "Core/Core.csproj"}],
+            "commands": ["test"],
+            "high_risk": [
+                {"path": "Core/Core.csproj", "file": "Core/Core.csproj"},
+                {"path": "global.json", "file": "global.json"},
+                {"path": "StickBuilt.Solver/", "file": "Core/Core.csproj"}
+            ]
+        }]}),
+    );
+    std::fs::write(
+        tmp.path().join("skeleton.json"),
+        r#"{"is_error": false, "num_turns": 3, "result": "done"}"#,
+    )
+    .unwrap();
+    let claude = program(
+        tmp.path(),
+        "claude",
+        &format!(
+            "#!/bin/sh\np=$(cat)\nprintf '%s\\n' \"$p\" >> {d}/prompts.txt\n\
+             stamp=$(echo \"$*\" | sed -n \"s/.*--stamp [\\\\\\\"']*\\([^\\\\\\\"']*\\).*/\\1/p\")\n\
+             if [ -n \"$stamp\" ]; then : > \"$stamp\"; fi\n\
+             case \"$p\" in\n\
+             *'PAJA-INTERVIEW-PLAN.'*) cat {d}/plan.json ;;\n\
+             *'PAJA-INTERVIEW-ROUND'*) cat {d}/round.json ;;\n\
+             *'Name the bare program names'*) printf '%s' \"$p\" > {d}/setup-prompt.txt; cat {d}/programs.json ;;\n\
+             *'Write its walking skeleton here'*) printf '%s' \"$p\" > {d}/skeleton-prompt.txt; mkdir -p Core; echo '<Project/>' > Core/Core.csproj; echo '{{}}' > global.json; cat {d}/skeleton.json ;;\n\
+             *) cat {d}/detect.json ;;\nesac\n"
+        ),
+    );
+    let gh = program(tmp.path(), "gh", "#!/bin/sh\nexit 1\n");
+    let env = [
+        ("PAJA_CLAUDE", claude.as_path()),
+        ("PAJA_GH", gh.as_path()),
+        ("GIT_AUTHOR_NAME", Path::new("test")),
+        ("GIT_AUTHOR_EMAIL", Path::new("test@example.com")),
+        ("GIT_COMMITTER_NAME", Path::new("test")),
+        ("GIT_COMMITTER_EMAIL", Path::new("test@example.com")),
+    ];
+    let start = ["project", "start", "solver", "--about", "a frame solver"];
+    let (ok, out) = paja_with(&home, tmp.path(), &start, &env);
+    assert!(ok && out["state"] == "planned", "{out}");
+    let (ok, out) = paja_with(&home, tmp.path(), &["project", "make", "solver"], &env);
+    assert!(ok, "{out}");
+
+    let setup = std::fs::read_to_string(tmp.path().join("setup-prompt.txt")).unwrap();
+    assert!(
+        setup.contains("C# on the .NET 11 SDK")
+            && setup.contains("installs that version, never an older default"),
+        "{setup}"
+    );
+    let skeleton = std::fs::read_to_string(tmp.path().join("skeleton-prompt.txt")).unwrap();
+    assert!(
+        skeleton.contains("Core and Structure libraries and one test project")
+            && skeleton.contains("under those names")
+            && skeleton.contains("`global.json`"),
+        "{skeleton}"
+    );
+
+    // Every path the stack's detection named that `.paja/high-risk` keeps is in the skeleton.
+    let dir = tmp.path().join("solver");
+    let high_risk = show(&dir, "main", ".paja/high-risk");
+    assert!(
+        high_risk.contains("Core/Core.csproj\n") && high_risk.contains("global.json\n"),
+        "{high_risk}"
+    );
+    assert!(!high_risk.contains("StickBuilt"), "{high_risk}");
+    let paja_own = [".paja/", "CLAUDE.md", ".github/", ".claude/"];
+    for path in high_risk
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty() && !paja_own.contains(l))
+    {
+        assert!(dir.join(path).exists(), "{path} is not in the skeleton");
+    }
+}
+
 #[test]
 fn init_connect_files_a_made_projects_plan_in_order_once() {
     let tmp = tempfile::tempdir().unwrap();

@@ -72,6 +72,9 @@ pub(super) struct Planned<'a> {
     pub summary: &'a str,
     /// The summary fenced as inert data, for a generated skeleton's agent.
     pub brief: &'a str,
+    /// What the plan says the code is built with, fenced as inert data: the toolchain versions
+    /// and module names a generated skeleton follows.
+    pub build: &'a str,
     /// The plan's file, which `CLAUDE.md` points to.
     pub plan_file: &'a str,
     /// The files the plan adds, its own among them: path in the repository and text.
@@ -309,8 +312,13 @@ pub fn check_target(dir: &Path) -> Result<()> {
 }
 
 /// Ask the init agent which programs a generated skeleton for `stacks` needs and how to install
-/// them; none for a built-in one.
-fn skeleton_toolchain(home: &Home, stacks: &[String], builtin: bool) -> Result<SkeletonTools> {
+/// them, in the versions a plan's `build` names; none for a built-in one.
+fn skeleton_toolchain(
+    home: &Home,
+    stacks: &[String],
+    builtin: bool,
+    build: Option<&str>,
+) -> Result<SkeletonTools> {
     if builtin {
         return Ok(SkeletonTools::default());
     }
@@ -318,11 +326,9 @@ fn skeleton_toolchain(home: &Home, stacks: &[String], builtin: bool) -> Result<S
         "init: asking the init agent which programs a {} skeleton needs",
         stacks.join(", ")
     ));
-    let answer = crate::mestari::scratch_agent(
-        home,
-        &generate::programs_prompt(stacks),
-        &generate::programs_schema(),
-    )?;
+    let mut prompt = generate::programs_prompt(stacks);
+    prompt.push_str(&build.map_or_else(String::new, super::planned::toolchain_prompt));
+    let answer = crate::mestari::scratch_agent(home, &prompt, &generate::programs_schema())?;
     let setup = super::toolchain::parse(&answer);
     if setup.is_none() {
         crate::mestari::progress(
@@ -363,11 +369,19 @@ fn write_paja_files(
         Some(p) => planned_claude_file(dir, d, labels, p.summary, p.plan_file),
         None => new_claude_file(dir, d, labels),
     };
+    let listed = git(
+        dir,
+        &["ls-files", "--cached", "--others", "--exclude-standard"],
+    )?;
+    let present: Vec<String> = listed.lines().map(str::to_string).collect();
     let mut files: Vec<(String, String)> = vec![
         (CHECKS_FILE.into(), checks_file(d)),
         (COMMANDS_FILE.into(), commands_file(d)),
         (MODELS_FILE.into(), MODELS.into()),
-        (HIGH_RISK_FILE.into(), high_risk_file(stacks)),
+        (
+            HIGH_RISK_FILE.into(),
+            skeleton_high_risk_file(stacks, &present),
+        ),
         (crate::hook::PROTECTED_FILE.into(), protected_file(stacks)),
         (LABELS_FILE.into(), labels_file(labels)),
         (STRUCTURE_FILE.into(), structure_file(stacks)),
@@ -493,7 +507,8 @@ pub(super) fn make(
     check_target(dir)?;
 
     // Before anything is written: no programs to allow means no skeleton, and nothing to clean up.
-    let mut toolchain = skeleton_toolchain(home, &chosen, builtin)?;
+    let build = planned.map(|p| p.build);
+    let mut toolchain = skeleton_toolchain(home, &chosen, builtin, build)?;
 
     crate::mestari::progress(&format!("init: making {} a git repository", dir.display()));
     // Again, right before writing: the toolchain's session took a while, and only a folder that
@@ -512,7 +527,8 @@ pub(super) fn make(
         builtin_detected(dir, &stack)
     } else {
         let brief = planned.map(|p| p.brief);
-        let prompt = generate::skeleton_prompt(name, &chosen, &toolchain.programs, brief);
+        let mut prompt = generate::skeleton_prompt(name, &chosen, &toolchain.programs, brief);
+        prompt.push_str(&build.map_or_else(String::new, super::planned::skeleton_prompt));
         generated(home, dir, &chosen, &toolchain, &prompt, DEFAULT_BRANCH).map_err(&after)?
     };
     let labels = Labels::default();
