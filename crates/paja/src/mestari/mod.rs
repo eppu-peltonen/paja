@@ -29,6 +29,7 @@ mod builder;
 mod checks;
 mod decide;
 mod detect;
+mod environment;
 mod follow_ups;
 mod huolto;
 mod idle;
@@ -1534,6 +1535,10 @@ fn builder_done(
     now.steps.push(built.step);
     if let Some(text) = &built.account {
         record_account(&scene, &Account::of(round, role, text))?;
+    }
+    if let Some(need) = built.environment {
+        progress("the builder says the environment installs the wrong toolchain");
+        return Ok(Some(Build::Environment(need)));
     }
     if let Some(asked) = built.question {
         progress("the builder asked for a decision");

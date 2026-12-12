@@ -44,6 +44,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Makes a planned project as `scaffold.rs` makes a new one, with its plan's files;
         // nothing reaches GitHub.
         "init/make.rs",
+        // What a plan adds to the init agent's prompts: text only, no program it may run.
+        "init/planned.rs",
         // `paja init --new` without `--stack` on a terminal: the interview's steps on stdin.
         "init/terminal.rs",
         // What `paja init` found and did, and its text; moved out of `init.rs`.
@@ -86,6 +88,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // The board's feed, moved out of `board.rs`; reads the log only.
         "mestari/board/feed.rs",
         "mestari/builder.rs",
+        // The builder's `PAJA-ENVIRONMENT:` line and the question it is settled by: text only.
+        "mestari/environment.rs",
         "mestari/follow_ups.rs",
         // Which of triage and the survey an idle pass runs; each runs in its own module.
         "mestari/idle.rs",

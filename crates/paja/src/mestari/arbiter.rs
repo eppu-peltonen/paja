@@ -145,6 +145,7 @@ fn the_case(scene: &Scene, question: &str, context: &str) -> String {
 /// What the person may be asked, and what never: the same for both arbiters.
 const PERSONS_SHARE: &str = "Paja is a software factory: agents decide every technical \
      question, and the person is asked only what is theirs, the product's intent. A test, a \
+     toolchain the environment installs (`.paja/setup`, the CI toolchain version), a \
      check, CI configuration, a guard file, a merge conflict or a failing build is never a \
      reason on its own to ask the person. A change that touches the safety boundary \
      (`.paja/boundary`) waits for the person at its merge whatever you answer, so that is no \

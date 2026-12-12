@@ -43,7 +43,8 @@ pub(super) fn builder_prompt(
          not how to build it), don't put the question in code, tests or commits: commit nothing, \
          and end your final message with a line that starts with `{ASK}` followed by the \
          question, the options and your recommendation. Paja then asks the person on the \
-         issue. {near} {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
+         issue. {environment} {near} {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
+        environment = super::environment::BUILDER_TELLS,
         report = report_problems(Reports::Line),
         design = design_step(structure),
         near = near_the_limit(),
@@ -104,6 +105,8 @@ pub(super) struct Built {
     pub(super) step: StepUsage,
     /// Its session's running totals, for a later resume.
     pub(super) totals: StepUsage,
+    /// What it said the checks need from the environment ([`super::environment::need_in`]).
+    pub(super) environment: Option<String>,
     /// The question it asked instead of building, if any.
     pub(super) question: Option<String>,
     /// Its own account ([`account_of`]).
@@ -121,6 +124,7 @@ impl Built {
         Built {
             step,
             totals,
+            environment: super::environment::need_in(&answer.text),
             question: question_in(&answer.text),
             account: account_of(&answer.text),
             settled: settled_lines(&answer.text),

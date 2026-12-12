@@ -151,6 +151,17 @@ fn built(state: &mut RunState, round: u32, build: Build) -> Then {
                 detail: asked,
             },
         }),
+        // An environment that installs the wrong toolchain is a technical question: the arbiter
+        // settles it, and the person is never asked to edit the environment files.
+        Build::Environment(need) => Then::Escalate(Escalation {
+            question: super::environment::question(&need),
+            quoted: String::new(),
+            context: String::new(),
+            end: RoundEnd::Ended {
+                verdict: RoundVerdict::Question,
+                detail: need,
+            },
+        }),
         Build::TurnLimit {
             note,
             merge,

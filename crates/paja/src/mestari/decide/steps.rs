@@ -39,6 +39,9 @@ pub(in crate::mestari) enum Build {
     Unfinished(CatchUp),
     /// The builder asked for a decision.
     Asked(String),
+    /// The builder found the checks can't run because the environment installs the wrong
+    /// toolchain; what they need.
+    Environment(String),
     /// The builder hit its turn limit (`note` says which), with a merge it left unfinished and
     /// what it hands the next session.
     TurnLimit {

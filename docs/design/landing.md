@@ -187,6 +187,12 @@ repository, a question that asks for the person's preference, a run of hours of 
 for, and, at the merge, a change to the safety boundary (an agent never widens its own limits). Everything else is
 settled by the arbiter, with a second arbiter where the answer may change a test or a check.
 
+An environment that installs the wrong toolchain is one of those technical questions. When the checks can't run because
+`.paja/setup` or the CI workflow installs another version than the project needs, the builder doesn't work around it,
+edit those files or ask: it ends its final message with a `PAJA-ENVIRONMENT:` line naming the toolchain and version
+the checks need (`mestari/environment.rs`). The round then goes to the arbiter as an environment change
+(`Build::Environment` in `decide.rs`), never to the person as a request to edit files.
+
 When Mestari would escalate an item (a builder's question, a reviewer's `ReviewVerdict::Escalate`, a high-risk split, a
 third failed round, a second turn-limit hit; never a change held at the safety boundary, which only the person
 answers), it first starts one fresh read-only session of the `arbiter` role in `.paja/models` (the `review` model when there is no line). The arbiter runs under the reviewers' hook and tools, so it
