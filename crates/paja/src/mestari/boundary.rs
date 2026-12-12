@@ -21,10 +21,13 @@ use crate::run::{Approval, Escalated, Held, RunEvent};
 pub enum EscalationReason {
     /// The approved change touches the safety boundary: only the person's approval lands it.
     Boundary,
+    /// The run opened an environment change that touches the safety boundary: only the person's
+    /// approval merges it (`environment.rs`).
+    Environment,
 }
 
 /// The answer that approves a held change; any other answer rejects it.
-const APPROVE: &str = "approve";
+pub(super) const APPROVE: &str = "approve";
 
 /// Hold the approved change, pushed as `judged` with CI passed on `pr`, for the person: the item
 /// is escalated with the boundary paths it touches, the commit and the pull request, and the
@@ -91,7 +94,7 @@ fn question(held: &Held) -> String {
 
 /// Whether the person's answer approves a held change: its first word is `approve` (or
 /// `approved`), in any letter case and with any punctuation around it.
-fn approves(answer: &str) -> bool {
+pub(super) fn approves(answer: &str) -> bool {
     let first = answer.split_whitespace().next().unwrap_or_default();
     let word: String = first
         .chars()

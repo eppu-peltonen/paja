@@ -6,8 +6,8 @@
 //! tells the person once per item's run, or once per session outside one. A report changes no
 //! verdict. Also which reported problems keep coming back, for `paja run --check`.
 //!
-//! Used by: `mod`, `arbiter`, `detect`, `huolto`, `interview`, `plan`, `ready`, `review`,
-//! `spec`, `survey`, `triage`, and `init` for its agents' prompts.
+//! Used by: `mod`, `arbiter`, `detect`, `environment`, `huolto`, `interview`, `plan`, `ready`,
+//! `review`, `spec`, `survey`, `triage`, and `init` for its agents' prompts.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

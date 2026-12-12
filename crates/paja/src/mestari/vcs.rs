@@ -3,8 +3,8 @@
 //! knows a git argument or reads git's output; `vcs/fetch.rs` fetches the default branch's tip.
 //! The round tests use an in-memory branch (`vcs/fake.rs`), so a round runs with no process.
 //!
-//! Used by: `mod`, `land`, `resume`, `world`, and the steps outside the loop that fetch the
-//! default branch or read a file from it.
+//! Used by: `mod`, `environment`, `land`, `resume`, `world`, and the steps outside the loop that
+//! fetch the default branch or read a file from it.
 
 use anyhow::Result;
 

@@ -1,7 +1,7 @@
 //! Owns the end of a run: the turn to land, landing and waiting for CI, and escalating to the
 //! person.
 //!
-//! Used by: `mod`, `arbiter`, `pool`.
+//! Used by: `mod`, `arbiter`, `environment`, `pool`.
 
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -653,6 +653,5 @@ pub(super) fn comment(home: &Home, repo: &Path, item: &WorkItem, question: &str)
 pub(super) mod ci;
 #[cfg(test)]
 mod on_the_fake;
-
 #[cfg(test)]
 mod tests;

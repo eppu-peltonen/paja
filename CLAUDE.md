@@ -65,7 +65,9 @@ the real repository, to the smoke tests.
   settings and self-test, the sandbox glue, `GitGuard`), `arbiter.rs` (the arbiter agent that settles an escalation
   before it reaches the person, the few rules that overrule it, and `paja work discuss`, the person's read-only talk
   with Mestari about an escalation; `arbiter/second.rs`, the second arbiter that reads an answer that may change a test
-  or a check), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI), `boundary.rs` (an approved change that
+  or a check), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI, and `land/ci/mode.rs`, `.paja/ci`),
+  `environment.rs` (an item's environment change, `.paja/setup` and the CI toolchain version as a reviewed pull request
+  of its own, made by `environment/change.rs`), `boundary.rs` (an approved change that
   touches the safety boundary waits for the person at its merge; their approval, read from the log), `item_env.rs` (the
   environment an item's run works in), `triage.rs` (`paja triage`: an agent closes duplicate and already-fixed
   follow-ups), `detect.rs` (the `init` agents' sandboxes and tool lists), `plan.rs` (`paja pool plan`: the planning

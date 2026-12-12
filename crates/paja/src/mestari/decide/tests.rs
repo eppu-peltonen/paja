@@ -516,3 +516,31 @@ fn failed_checks_go_back_and_a_question_escalates() {
         }
     ));
 }
+
+#[test]
+fn a_wrong_toolchain_makes_an_environment_change_and_never_asks_the_person() {
+    let need = "the .NET 11 SDK, pinned in global.json";
+    let build = |made| Build::Environment {
+        need: need.into(),
+        made,
+    };
+    // The run makes the change itself: no escalation, and no question for the person.
+    let (then, _) = decide(state(), 1, Happened::Build(build(0)));
+    assert!(matches!(&then, Then::Environment(n) if n == need));
+    let (then, _) = decide(state(), 1, Happened::Build(build(1)));
+    assert!(matches!(then, Then::Environment(_)));
+    // Past the cap, the arbiter settles it first, never `Then::Ask`, which goes to the person.
+    let (then, _) = decide(
+        state(),
+        1,
+        Happened::Build(build(
+            crate::mestari::decide::environment::ENVIRONMENT_CHANGES,
+        )),
+    );
+    let esc = escalation(then);
+    assert!(
+        esc.question.contains("the .NET 11 SDK") && esc.question.contains("never the person's"),
+        "{}",
+        esc.question
+    );
+}

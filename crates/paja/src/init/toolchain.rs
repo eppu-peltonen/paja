@@ -51,9 +51,11 @@ pub fn prompt() -> String {
          download from those hosts only, a GitHub release through \
          `https://github.com/<owner>/<repo>/releases/download/...` with `curl -fL`, and pin a \
          stable release you know exists rather than asking a website for the latest one. Start \
-         with `set -e`, skip installing a program that already exists at its install path under \
-         `$HOME/.local` (not when its name is on `PATH`, where a wrapper may stand), and install \
-         only what the \
+         with `set -e`, skip installing a program only when it already exists at its install \
+         path under `$HOME/.local` (not when its name is on `PATH`, where a wrapper may stand) \
+         and the version it reports there is the one the script pins (for .NET, the SDK in \
+         `dotnet --list-sdks`), so a sandbox set up by an earlier script gets a new version, and \
+         install only what the \
          stacks need. Leave `setup` empty when Rust alone is needed: without a script the \
          sandbox gets Rust, with one it gets only what the script installs.\n\n\
          The sandbox has no system libraries beyond those and the script can't add any, so make \
@@ -236,6 +238,11 @@ mod tests {
         );
         assert!(
             text.contains("`api.nuget.org`") && text.contains("run with bash, not sh"),
+            "{text}"
+        );
+        // A sandbox set up by an older script gets the version the new one pins.
+        assert!(
+            text.contains("the version it reports there is the one the script pins"),
             "{text}"
         );
         // The .NET hosts it names are ones the sandbox allows.

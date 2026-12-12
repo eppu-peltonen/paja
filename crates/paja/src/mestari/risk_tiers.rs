@@ -44,6 +44,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Makes a planned project as `scaffold.rs` makes a new one, with its plan's files;
         // nothing reaches GitHub.
         "init/make.rs",
+        // What a plan adds to the init agent's prompts: text only, no program it may run.
+        "init/planned.rs",
         // `paja init --new` without `--stack` on a terminal: the interview's steps on stdin.
         "init/terminal.rs",
         // What `paja init` found and did, and its text; moved out of `init.rs`.
