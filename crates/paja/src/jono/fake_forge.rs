@@ -342,6 +342,18 @@ fn an_open_issue_outside_the_queue_is_the_persons_and_a_queued_one_is_not() {
 }
 
 #[test]
+fn an_open_pull_request_is_waited_on_but_not_the_persons() {
+    let (_dir, home) = home();
+    let forge = FakeForge::default();
+    forge.put(1, "Depends on #20", &["factory"]);
+    forge.put_pull_request(20);
+    sync_on(&home, &forge, &Labels::default(), &QueueRules::default()).unwrap();
+    let one = get_item(&home, 1);
+    assert_eq!(one.waiting_on, [20]);
+    assert!(one.waiting_on_person.is_empty());
+}
+
+#[test]
 fn a_dependency_the_forge_cannot_show_as_an_issue_is_waited_on_unnamed() {
     let (_dir, home) = home();
     let forge = FakeForge::default();

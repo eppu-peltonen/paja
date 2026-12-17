@@ -1021,20 +1021,20 @@ fn run(cli: &Cli) -> Result<()> {
                     if items.is_empty() {
                         return "no work items; run `paja work sync`".to_string();
                     }
-                    // With --all, each item's repository first, and no cycle across them.
-                    let line = |item: &jono::WorkItem| {
-                        let repo = if *all {
-                            format!("{}\t", item.repo)
+                    // With --all, each line's repository first, and no cycle across them.
+                    let at = |repo: &str| {
+                        if *all {
+                            format!("{repo}\t")
                         } else {
                             String::new()
-                        };
-                        format!("{repo}{}", describe_item(item))
+                        }
                     };
+                    let line = |item: &jono::WorkItem| at(&item.repo) + &describe_item(item);
                     let yours = jono::waits_on_you(&items);
+                    let yours = yours.iter().map(|wait| at(&wait.repo) + &wait.describe());
                     let cycle = jono::cycle_note(&items).filter(|_| !*all);
-                    let notes = yours.iter().map(jono::PersonWait::describe).chain(cycle);
-                    let lines: Vec<String> = items.iter().map(line).chain(notes).collect();
-                    lines.join("\n")
+                    let shown: Vec<_> = items.iter().map(line).chain(yours).chain(cycle).collect();
+                    shown.join("\n")
                 });
             }
             WorkCommand::Show { number, repo } => {

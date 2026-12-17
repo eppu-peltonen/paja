@@ -24,6 +24,8 @@ pub(crate) struct FakeIssue {
     pub(crate) labels: BTreeSet<String>,
     /// Who opened it: [`LOGIN`] unless a test names another; None for a deleted account.
     pub(crate) author: Option<String>,
+    /// Whether the number is a pull request's, which the forge looks up as an issue too.
+    pub(crate) pull_request: bool,
 }
 
 /// A pull request: the branch it merges, its description, and how it ended.
@@ -94,8 +96,15 @@ impl FakeForge {
                 open: true,
                 labels: labels.iter().map(|l| l.to_string()).collect(),
                 author: Some(LOGIN.into()),
+                pull_request: false,
             },
         );
+    }
+
+    /// An open pull request numbered `number`, as the forge's issue lookups see it.
+    pub(crate) fn put_pull_request(&self, number: u64) {
+        self.put(number, "", &[]);
+        self.with_issue(number, |i| i.pull_request = true).unwrap();
     }
 
     /// Issue `number`, opened by `author` instead.
@@ -305,6 +314,7 @@ impl Forge for FakeForge {
             },
             url: url(number),
             state: if issue.open { "OPEN" } else { "CLOSED" }.into(),
+            pull_request: issue.pull_request,
         })
     }
 

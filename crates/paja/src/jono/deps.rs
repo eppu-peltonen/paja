@@ -146,7 +146,7 @@ pub(super) fn open_outside(forge: &dyn Forge, issues: &[Issue]) -> Result<OpenOu
 /// (a pull request, or one it couldn't read): the item waits on it without naming it to them.
 fn person_item(forge: &dyn Forge, number: u64) -> Option<PersonItem> {
     let issue = forge.issue(number).ok()?;
-    if issue.is_closed() {
+    if issue.is_closed() || issue.pull_request {
         return None;
     }
     Some(PersonItem {
