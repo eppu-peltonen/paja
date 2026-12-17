@@ -118,24 +118,86 @@ pub(super) fn merge_refusal(v: &Value, repo: &str, flag: &str) -> Option<String>
     ))
 }
 
-/// One row (`name`, `fail`, `link`) per check in `json` (the output of `gh pr checks --json
-/// name,bucket,link`) whose bucket is `fail`.
-pub(super) fn failed_checks(json: &str) -> String {
-    let Ok(Value::Array(checks)) = serde_json::from_str::<Value>(json) else {
-        return String::new();
+/// The bucket `gh pr checks --json bucket` puts a check in.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Bucket {
+    Pass,
+    Skipping,
+    Fail,
+    Cancel,
+    Pending,
+    /// One a later `gh` may add: never taken for green.
+    #[serde(other)]
+    Other,
+}
+
+impl Bucket {
+    fn word(self) -> &'static str {
+        match self {
+            Bucket::Pass => "pass",
+            Bucket::Skipping => "skipping",
+            Bucket::Fail => "fail",
+            Bucket::Cancel => "cancel",
+            Bucket::Pending => "pending",
+            Bucket::Other => "unknown",
+        }
+    }
+}
+
+/// One entry of `gh pr checks --json name,bucket,link`.
+#[derive(Deserialize)]
+struct CheckRow {
+    #[serde(default)]
+    name: Option<String>,
+    bucket: Bucket,
+    #[serde(default)]
+    link: Option<String>,
+}
+
+/// How the checks `gh pr checks --json name,bucket,link` listed ended. Each text is one row
+/// (`name`, bucket, `link`) per check it is about.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Ended {
+    /// Every check is in the `pass` or `skipping` bucket.
+    Passed,
+    /// These failed: the code's to fix, so they come before any cancelled.
+    Failed(String),
+    /// These were cancelled, and none failed.
+    Cancelled(String),
+    /// These are still pending, or in a bucket Paja doesn't know, and none failed or was
+    /// cancelled.
+    Unfinished(String),
+}
+
+/// [`Ended`] for `json`, the output of `gh pr checks --json name,bucket,link`; None when it is
+/// not a list of checks.
+pub(super) fn checks_ended(json: &str) -> Option<Ended> {
+    let checks: Vec<CheckRow> = serde_json::from_str(json).ok()?;
+    let rows = |pick: &dyn Fn(Bucket) -> bool| {
+        checks
+            .iter()
+            .filter(|c| pick(c.bucket))
+            .map(|c| {
+                let name = c.name.as_deref().filter(|n| !n.is_empty());
+                let link = c.link.as_deref().unwrap_or_default();
+                format!("{}\t{}\t{link}", name.unwrap_or("check"), c.bucket.word())
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     };
-    checks
-        .iter()
-        .filter(|c| c["bucket"] == "fail")
-        .map(|c| {
-            format!(
-                "{}\tfail\t{}",
-                c["name"].as_str().unwrap_or("check"),
-                c["link"].as_str().unwrap_or("")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let failed = rows(&|b| b == Bucket::Fail);
+    let cancelled = rows(&|b| b == Bucket::Cancel);
+    let unfinished = rows(&|b| matches!(b, Bucket::Pending | Bucket::Other));
+    Some(if !failed.is_empty() {
+        Ended::Failed(failed)
+    } else if !cancelled.is_empty() {
+        Ended::Cancelled(cancelled)
+    } else if !unfinished.is_empty() {
+        Ended::Unfinished(unfinished)
+    } else {
+        Ended::Passed
+    })
 }
 
 /// The id of the first job a failed check's link in `checks` names (`…/job/<id>`).
@@ -331,19 +393,43 @@ mod tests {
     }
 
     #[test]
-    fn only_the_failed_checks_are_read_and_only_the_last_table_kept() {
+    fn a_failed_check_comes_first_and_only_the_last_table_is_kept() {
         let json = r#"[{"name": "lint", "bucket": "pass", "link": "l"},
                        {"name": "test", "bucket": "fail", "link": "https://e/actions/runs/7/job/8"},
                        {"name": "slow", "bucket": "cancel", "link": "c"}]"#;
-        let failed = failed_checks(json);
+        let Some(Ended::Failed(failed)) = checks_ended(json) else {
+            panic!("expected the failed check");
+        };
         assert_eq!(failed, "test\tfail\thttps://e/actions/runs/7/job/8");
         assert_eq!(failed_job(&failed).as_deref(), Some("8"));
         assert_eq!(failed_job("test\tfail\t"), None);
-        assert_eq!(failed_checks("oops"), "");
+        assert_eq!(checks_ended("oops"), None);
+        assert_eq!(checks_ended(r#"{"message": "Not Found"}"#), None);
         let watched = "Refreshing checks status every 10 seconds.\n\ncheck\tpending\t0\n\n\
                        check\tpending\t10s\nlint\tpass\t5s\n";
         assert_eq!(last_table(watched), "check\tpending\t10s\nlint\tpass\t5s");
         assert_eq!(last_table("  \n"), "");
+    }
+
+    #[test]
+    fn only_passed_and_skipped_checks_are_green() {
+        let green = r#"[{"name": "lint", "bucket": "pass", "link": "l"},
+                        {"name": "docs", "bucket": "skipping", "link": ""}]"#;
+        assert_eq!(checks_ended(green), Some(Ended::Passed));
+        let cancelled = r#"[{"name": "lint", "bucket": "pass", "link": "l"},
+                            {"name": "unity", "bucket": "cancel", "link": "https://e/job/9"}]"#;
+        assert_eq!(
+            checks_ended(cancelled),
+            Some(Ended::Cancelled("unity\tcancel\thttps://e/job/9".into()))
+        );
+        // Still pending, or in a bucket a later gh adds: not green either.
+        let pending = r#"[{"name": "lint", "bucket": "pending"}, {"bucket": "stale"}]"#;
+        assert_eq!(
+            checks_ended(pending),
+            Some(Ended::Unfinished(
+                "lint\tpending\t\ncheck\tunknown\t".into()
+            ))
+        );
     }
 
     #[test]

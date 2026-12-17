@@ -294,13 +294,14 @@ pub enum Checks {
     NoneYet,
     /// Still going when the watch ended: the checks as the forge last showed them.
     Running(String),
+    /// Every check passed or was skipped.
     Passed,
     /// At least one failed: one line per failed check with its link, and the end of the first
     /// failed job's log when the forge has it.
-    Failed {
-        checks: String,
-        log: Option<String>,
-    },
+    Failed { checks: String, log: Option<String> },
+    /// None failed, but at least one was cancelled, so CI never finished: one line per cancelled
+    /// check with its link. Never green.
+    Cancelled { checks: String },
 }
 
 /// The checks a pull request had before, and those finished on its head commit, by name: what

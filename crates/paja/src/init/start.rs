@@ -336,6 +336,11 @@ fn land(forge: &dyn Forge, pr: &str, head: &str, wait: bool) -> Result<()> {
                      review: merge it by hand"
                 );
             }
+            Ok(Ci::Cancelled { checks }) => bail!(
+                "Paja's setup pull request {pr} is open, but Paja didn't merge it: these CI \
+                 checks were cancelled, and a cancelled check never counts as passed:\n{checks}\n\
+                 Re-run them on GitHub (or push to {BRANCH} again), then {again}"
+            ),
             Ok(Ci::Conflicts(text)) => bail!(
                 "Paja's setup pull request {pr} is open, but its CI didn't run: {text}; then {again}"
             ),

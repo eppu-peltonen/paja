@@ -22,8 +22,8 @@ mod history;
 mod reads;
 
 use reads::{
-    cut_short, failed_checks, failed_job, is_repo_name, is_user_login, label_missing, last_table,
-    merge_refusal, parse_open_issues, parse_settings, permits_writing, query_value,
+    checks_ended, cut_short, failed_job, is_repo_name, is_user_login, label_missing, last_table,
+    merge_refusal, parse_open_issues, parse_settings, permits_writing, query_value, Ended,
 };
 
 /// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
@@ -450,10 +450,12 @@ impl Forge for GhForge<'_> {
             .map(drop)
     }
 
-    /// One `gh pr checks --watch --fail-fast`. Checks that failed are read from `gh pr checks
+    /// One `gh pr checks --watch --fail-fast`, then how each check ended, read from `gh pr checks
     /// --json` rather than from the watch's text, which is clipped to its last 4000 bytes and
-    /// can lose the failed row. Only the `fail` bucket counts: a cancelled check (`cancel`
-    /// bucket) is not the code's fault, so it is an error.
+    /// can lose the failed row. `gh` exits 0 when none failed and none is pending, so a watch
+    /// that ended well is [`Checks::Passed`] only when every check is in the `pass` or
+    /// `skipping` bucket: one in `cancel` is [`Checks::Cancelled`], and one still pending, or
+    /// checks that can't be read, an error.
     fn watch_checks(&self, pr: &str, until: Instant) -> Result<Checks> {
         let gh = program();
         let args = ["pr", "checks", pr, "--watch", "--fail-fast"];
@@ -471,26 +473,38 @@ impl Forge for GhForge<'_> {
             let table = clip(String::from_utf8_lossy(&ended.output.stdout).trim());
             return Ok(Checks::Running(last_table(&table).to_string()));
         }
-        if ended.output.status.success() {
-            return Ok(Checks::Passed);
-        }
+        let watched = ended.output.status.success();
         let err = format!("`{gh} {}` failed: {}", args.join(" "), tail(&ended.output));
-        if err.contains("no checks reported") {
+        if !watched && err.contains("no checks reported") {
             return Ok(Checks::NoneYet);
         }
-        let failed = self
-            .run(&["pr", "checks", pr, "--json", "name,bucket,link"])
-            .ok()
-            .map(|json| failed_checks(&json))
-            .unwrap_or_default();
-        if failed.is_empty() {
-            bail!(err);
+        let read = ["pr", "checks", pr, "--json", "name,bucket,link"];
+        let listed = self.run(&read);
+        match (listed.as_deref().ok().and_then(checks_ended), watched) {
+            (Some(Ended::Failed(failed)), _) => {
+                let log = self.failed_log(&failed);
+                Ok(Checks::Failed {
+                    checks: failed,
+                    log,
+                })
+            }
+            (Some(Ended::Cancelled(checks)), _) => Ok(Checks::Cancelled { checks }),
+            (Some(Ended::Passed), true) => Ok(Checks::Passed),
+            (Some(Ended::Unfinished(rows)), true) => bail!(
+                "`{gh} {}` ended, but these checks have not finished, so they are not taken \
+                 for passed; Paja waits for CI again:\n\n{rows}",
+                args.join(" ")
+            ),
+            (None, true) => {
+                let why = listed.err().map(|e| format!(": {e:#}")).unwrap_or_default();
+                bail!(
+                    "`{gh} {}` did not say how each check ended{why}; check `{gh} auth status`, \
+                     and Paja waits for CI again",
+                    read.join(" ")
+                )
+            }
+            (_, false) => bail!(err),
         }
-        let log = self.failed_log(&failed);
-        Ok(Checks::Failed {
-            checks: failed,
-            log,
-        })
     }
 
     // The query and how its answer is read are in `gh_forge/history.rs`.

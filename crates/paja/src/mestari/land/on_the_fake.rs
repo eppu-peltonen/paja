@@ -288,6 +288,37 @@ fn an_expected_check_that_ends_red_after_the_watch_is_a_red_ci() {
 }
 
 #[test]
+fn a_cancelled_check_is_never_landed_on_and_asks_the_person() {
+    let forge = FakeForge::default();
+    let cancelled = Checks::Cancelled {
+        checks: "unity\tcancel\thttps://example.com/acme/app/actions/runs/7/job/9".into(),
+    };
+    forge.0.borrow_mut().checks = vec![cancelled];
+    // A wait of no minutes has no room to look again, so nothing sleeps.
+    let flow = pushed_on(&forge, None, |on| {
+        open_and_check(on, &described(&[], CiMode::Required), CiMode::Required, 0).unwrap()
+    });
+    let ControlFlow::Break(Landing::Ask(Ask {
+        question, option, ..
+    })) = flow
+    else {
+        panic!("expected a cancelled CI to ask the person");
+    };
+    let pr = format!("https://example.com/{REPO}/pull/1");
+    assert!(
+        question.starts_with(&format!("CI cancelled on {pr}, so Paja did not land it")),
+        "{question}"
+    );
+    assert!(
+        question.contains("\n```\nunity\tcancel\thttps://"),
+        "{question}"
+    );
+    assert!(option.unwrap().starts_with("Push again to re-run CI"));
+    assert_eq!(forge.0.borrow().watched, 1);
+    assert_eq!(forge.pulls()[&pr].merged, None);
+}
+
+#[test]
 fn a_merge_github_refuses_asks_the_person_and_a_moved_branch_offers_to_try_again() {
     let forge = FakeForge::default();
     forge.0.borrow_mut().unmergeable = Some(Unmergeable::Refused("Allow squash merging.".into()));

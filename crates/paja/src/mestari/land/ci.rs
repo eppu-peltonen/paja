@@ -4,7 +4,7 @@
 
 use anyhow::Result;
 
-use super::{Landing, Pushed};
+use super::{Ask, Landing, Pushed};
 use crate::forge::{CheckHistory, Checks, Forge};
 use crate::mestari::CI_FILE;
 
@@ -26,6 +26,8 @@ pub(crate) enum Ci {
     Passed,
     /// A check failed: the failed checks and the end of the failed job's log.
     Failed { checks: String, log: Option<String> },
+    /// None failed, but these were cancelled, still so after one more look: CI never finished.
+    Cancelled { checks: String },
     /// No checks started, and the default branch moved on in a way the change conflicts with:
     /// what happened, for the builder.
     Conflicts(String),
@@ -60,6 +62,17 @@ const MOVED_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// again: each look is a watch and a query of the check history.
 const LATE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long after the checks were found cancelled Paja looks at them once more: a person may
+/// start the cancelled job again, or a newer push start them all, and either shows by then.
+const CANCELLED_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Whether a wait whose checks were found cancelled looks at them once more, after `waited` of
+/// a wait of at most `limit`, when it `looked_again` already: only once, and only when the look
+/// fits in the wait.
+fn look_again(looked_again: bool, waited: std::time::Duration, limit: std::time::Duration) -> bool {
+    !looked_again && waited + CANCELLED_AGAIN < limit
+}
+
 /// Wait until GitHub has registered checks on the pull request, then until they finish, for
 /// at most `minutes` in all (`.paja/ci`'s `wait`; debug builds: `PAJA_TEST_CI_WAIT_MS`). A
 /// pull request that gets no checks at all is not treated as green, and neither is CI still
@@ -72,8 +85,11 @@ const LATE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// finished on the head too, and a second watch, which lists them all, says they passed; till
 /// then it is CI still going, looked at every [`LATE_AGAIN`].
 ///
-/// How the wait ended, as a [`Ci`], or the question for the person as an error. Checks that end
-/// otherwise (cancelled) are an error and escalate.
+/// A cancelled check is never green: CI didn't finish. Paja starts nothing again itself; it
+/// looks once more after [`CANCELLED_AGAIN`], when that fits in the wait, since a person or a
+/// newer push may have started the checks again, and a check still cancelled then ends the wait.
+///
+/// How the wait ended, as a [`Ci`], or the question for the person as an error.
 pub(crate) fn wait_for_ci(
     forge: &dyn Forge,
     pr: &str,
@@ -92,6 +108,7 @@ pub(crate) fn wait_for_ci(
     let start = std::time::Instant::now();
     let deadline = start + limit;
     let mut looked = std::time::Duration::ZERO;
+    let mut looked_again = false;
     loop {
         let mut checks = forge.watch_checks(pr, deadline)?;
         if checks == Checks::Passed {
@@ -115,6 +132,14 @@ pub(crate) fn wait_for_ci(
         match checks {
             Checks::Passed => return Ok(Ci::Passed),
             Checks::Failed { checks, log } => return Ok(Ci::Failed { checks, log }),
+            Checks::Cancelled { checks } => {
+                if !look_again(looked_again, start.elapsed(), limit) {
+                    return Ok(Ci::Cancelled { checks });
+                }
+                looked_again = true;
+                pause(CANCELLED_AGAIN)?;
+                continue;
+            }
             Checks::Running(table) => {
                 return Err(still_going(pr, limit, minutes, &table, &[]).into())
             }
@@ -215,6 +240,8 @@ pub(super) fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Lan
                 conflict: true,
             }));
         }
+        // Not the builder's to fix, and no agent can start CI again: the person is asked.
+        Ok(Ci::Cancelled { checks }) => return Ok(Some(Landing::Ask(cancelled(pr, &checks)))),
         // `stop now` ended the wait: the run stops, and the next one resumes the item.
         Err(err) if stopped(&err) => return Err(err),
         // A `gh` or network error is not the builder's to fix either.
@@ -230,6 +257,26 @@ pub(super) fn await_ci(on: &Pushed, pr: &str, ci_wait: u64) -> Result<Option<Lan
         why,
         conflict: false,
     }))
+}
+
+/// The question for CI on `pr` whose `checks` were cancelled when the wait ended.
+fn cancelled(pr: &str, checks: &str) -> Ask {
+    Ask {
+        question: format!(
+            "CI cancelled on {pr}, so Paja did not land it: a cancelled check never counts as \
+             passed, and these were still cancelled when Paja last looked:\n\n{}\n\nThe change \
+             itself needs nothing: push again to re-run CI, or re-run the cancelled checks on \
+             GitHub, then answer, and Paja checks this pull request's CI again before it lands.",
+            fenced(checks)
+        ),
+        happened: format!(
+            "The reviewers approved the change and its checks passed, but CI on {pr} was \
+             cancelled before it finished."
+        ),
+        option: Some(
+            "Push again to re-run CI, then wait for it and land the change if it is green.".into(),
+        ),
+    }
 }
 
 /// What a wait whose pull request has no checks yet does next.
@@ -353,6 +400,18 @@ mod tests {
         assert_eq!(none_yet(min(31), min(120), again, min(28)), last);
         assert_eq!(none_yet(min(0), min(0) + again, again, min(0)), last);
         assert_eq!(none_yet(min(10), min(10), again, min(6)), last);
+    }
+
+    #[test]
+    fn cancelled_checks_are_looked_at_once_more_when_the_wait_has_room() {
+        use super::look_again;
+        let min = |m: u64| std::time::Duration::from_secs(m * 60);
+        assert!(look_again(false, min(3), min(30)));
+        // Only once.
+        assert!(!look_again(true, min(3), min(30)));
+        // Not past the wait's end.
+        assert!(!look_again(false, min(29) + min(1) / 2, min(30)));
+        assert!(!look_again(false, min(0), min(0)));
     }
 
     #[test]
