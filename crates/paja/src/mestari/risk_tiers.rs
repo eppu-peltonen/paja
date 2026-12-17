@@ -57,6 +57,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // and the race's rules, and their tests.
         "jono/claims.rs",
         "jono/claims/tests.rs",
+        // `Depends on` lines, moved out of `jono.rs`, and what waiting items are told; asks the
+        // forge only through the `Forge` trait.
+        "jono/deps.rs",
         // The `work.*` events' types and the queue's fold over them, and their tests.
         "jono/events.rs",
         "jono/events/tests.rs",
@@ -87,6 +90,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/board.rs",
         // The board's feed, moved out of `board.rs`; reads the log only.
         "mestari/board/feed.rs",
+        // The board's stage tests, moved out of `board.rs`.
+        "mestari/board/stage_tests.rs",
         "mestari/builder.rs",
         "mestari/follow_ups.rs",
         // Which of triage and the survey an idle pass runs; each runs in its own module.

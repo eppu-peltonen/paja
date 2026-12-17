@@ -171,8 +171,9 @@ fn queue_order(items: &mut [WorkItem]) {
 mod claims;
 mod deps;
 mod events;
-use deps::issue_is_open;
-pub use deps::{cycle_note, dependencies, waiting};
+pub use deps::{cycle_note, dependencies, waiting, waits_on, waits_on_you};
+use deps::{issue_is_open, open_outside};
+pub use deps::{OpenOutside, PersonItem, PersonWait};
 mod queue;
 mod repos;
 pub use crate::events::repos::{Removed, Renamed};
@@ -374,6 +375,10 @@ pub struct WorkItem {
     /// at the last sync. Jono doesn't start an item until this is empty.
     #[serde(default)]
     pub waiting_on: Vec<u64>,
+    /// Those of `waiting_on` that are open issues outside the queue: steps only the person can
+    /// take, each holding the item until they close it. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on_person: Vec<PersonItem>,
     /// `work` for an issue with the work label, `follow-up` for one that only has the follow-up
     /// label. Jono starts every ready `work` item before any `follow-up`.
     #[serde(default)]
@@ -1488,20 +1493,8 @@ fn sync_on(
     let (held, claims_ignored) = holders(forge, labels, &listed)?;
     let issues: Vec<Issue> = listed.into_iter().map(|(issue, _)| issue).collect();
     let seen: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
-    // A dependency outside the queue (another label, or already closed) is asked about once
-    // per sync; one in the queue is open by definition.
-    let queued: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
-    let outside: BTreeSet<u64> = issues
-        .iter()
-        .flat_map(|issue| dependencies(issue.number, &issue.body))
-        .filter(|n| !queued.contains(n))
-        .collect();
-    let mut open_outside = BTreeSet::new();
-    for number in outside {
-        if issue_is_open(forge, number)? {
-            open_outside.insert(number);
-        }
-    }
+    let queued = &seen;
+    let open_outside = open_outside(forge, &issues)?;
     // With follow-ups off, an imported follow-up that wasn't listed is hidden by that rule only
     // while its issue is still open on GitHub; one closed there closes as any item does.
     let mut hidden = BTreeSet::new();
@@ -1743,7 +1736,7 @@ fn still_free(
 /// Bring the queue of `repo` in line with its current open issues. Separate from `sync` so it
 /// can be tested without GitHub.
 pub fn apply(home: &Home, repo: &str, open: &[Issue]) -> Result<SyncReport> {
-    apply_with(home, repo, open, &BTreeSet::new())
+    apply_with(home, repo, open, &OpenOutside::new())
 }
 
 /// [`apply`], where `open_outside` are the dependencies outside `open` that are still open.
@@ -1751,7 +1744,7 @@ pub fn apply_with(
     home: &Home,
     repo: &str,
     open: &[Issue],
-    open_outside: &BTreeSet<u64>,
+    open_outside: &OpenOutside,
 ) -> Result<SyncReport> {
     apply_listed(
         home,
@@ -1853,7 +1846,7 @@ fn apply_listed(
     home: &Home,
     repo: &str,
     open: &[Issue],
-    open_outside: &BTreeSet<u64>,
+    open_outside: &OpenOutside,
     hidden: &BTreeSet<u64>,
     reopened: &BTreeSet<u64>,
 ) -> Result<SyncReport> {
@@ -1915,19 +1908,34 @@ fn apply_listed(
                     && open.iter().any(|i| i.number == *n);
                 let landed = items.get(n).is_some_and(|i| i.status == Status::Landed);
                 (!landed || reopened)
-                    && (open.iter().any(|i| i.number == *n) || open_outside.contains(n))
+                    && (open.iter().any(|i| i.number == *n) || open_outside.contains_key(n))
             })
+            .collect();
+        let person: Vec<PersonItem> = on
+            .iter()
+            .filter_map(|n| open_outside.get(n).cloned().flatten())
             .collect();
         let before = items
             .get(&issue.number)
-            .map(|item| item.waiting_on.as_slice())
+            .map(|item| {
+                (
+                    item.waiting_on.as_slice(),
+                    item.waiting_on_person.as_slice(),
+                )
+            })
             .unwrap_or_default();
         // The first judgement of an item that names dependencies is recorded even when it
         // matches, so replay stops assuming it waits on all of them.
         let first = !recorded.contains(&issue.number) && !named.is_empty();
-        if on != before || first {
+        if (on.as_slice(), person.as_slice()) != before || first {
             let (repo, number) = (repo_named(), issue.number);
-            WorkEvent::Waiting(Waiting { repo, number, on }).append(&log, &lock)?;
+            let waiting = Waiting {
+                repo,
+                number,
+                on,
+                person,
+            };
+            WorkEvent::Waiting(waiting).append(&log, &lock)?;
         }
     }
     for item in items.values() {
@@ -2510,8 +2518,11 @@ mod tests {
         super::apply(home, R, open)
     }
 
+    /// [`super::apply_with`], where `outside` are open dependencies none of which is the
+    /// person's.
     fn apply_with(home: &Home, open: &[Issue], outside: &BTreeSet<u64>) -> Result<SyncReport> {
-        super::apply_with(home, R, open, outside)
+        let outside: OpenOutside = outside.iter().map(|n| (*n, None)).collect();
+        super::apply_with(home, R, open, &outside)
     }
 
     fn get(home: &Home, number: u64) -> Result<WorkItem> {
@@ -2863,7 +2874,7 @@ mod tests {
             &home,
             R,
             &all,
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &BTreeSet::new(),
             &reopened,
         )
@@ -2879,7 +2890,7 @@ mod tests {
             &home,
             R,
             &all,
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &BTreeSet::new(),
             &reopened,
         )
@@ -2906,7 +2917,7 @@ mod tests {
             &home,
             R,
             &both[..1],
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &hidden,
             &BTreeSet::new(),
         )
@@ -2930,7 +2941,15 @@ mod tests {
         apply(&home, &on).unwrap();
         set_status(&home, 1, Status::Landed, None).unwrap();
         let hidden = BTreeSet::from([1, 2, 3]);
-        super::apply_listed(&home, R, &[], &BTreeSet::new(), &hidden, &BTreeSet::new()).unwrap();
+        super::apply_listed(
+            &home,
+            R,
+            &[],
+            &OpenOutside::new(),
+            &hidden,
+            &BTreeSet::new(),
+        )
+        .unwrap();
         apply(&home, &on).unwrap();
         assert_eq!(get(&home, 1).unwrap().status, Status::Queued);
         // A landed follow-up whose issue GitHub closed while follow-ups were off isn't hidden
@@ -2941,7 +2960,7 @@ mod tests {
             &home,
             R,
             &on[..1],
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &only_3,
             &BTreeSet::new(),
         )
@@ -2956,7 +2975,7 @@ mod tests {
             &home,
             R,
             &on[..1],
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &hidden,
             &BTreeSet::new(),
         )
@@ -2965,9 +2984,15 @@ mod tests {
         let hidden_at = super::landed_hidden(&events, R).unwrap();
         assert_eq!(hidden_at.keys().copied().collect::<Vec<_>>(), vec![2]);
         let reopened = BTreeSet::from([2]);
-        let back =
-            super::apply_listed(&home, R, &on, &BTreeSet::new(), &BTreeSet::new(), &reopened)
-                .unwrap();
+        let back = super::apply_listed(
+            &home,
+            R,
+            &on,
+            &OpenOutside::new(),
+            &BTreeSet::new(),
+            &reopened,
+        )
+        .unwrap();
         assert!(back.reopened.contains(&2));
         assert_eq!(get(&home, 2).unwrap().status, Status::Queued);
         let last = home.events().read_all().unwrap();

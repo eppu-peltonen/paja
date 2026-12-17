@@ -975,21 +975,10 @@ mod tests {
         assert!(arbiter_prompt("CASE\n").contains(&report));
         assert!(arbiter_prompt("CASE\n").contains(AGENT_RULES));
         let item = WorkItem {
-            repo: "acme/app".into(),
-            number: 9,
             title: "T".into(),
             body: "B".into(),
-            url: String::new(),
-            open: true,
             status: Status::Escalated,
-            note: None,
-            usage: None,
-            answers: Vec::new(),
-            waiting_on: Vec::new(),
-            priority: Default::default(),
-            claim: None,
-            brief: None,
-            talk: Vec::new(),
+            ..crate::mestari::tests::work_item("acme/app", 9)
         };
         assert!(talk_prompt(&item, &[], None, "base", "Why?").contains(&report));
     }

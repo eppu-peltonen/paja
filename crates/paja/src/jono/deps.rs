@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 
-use super::{list, Status, WorkItem};
+use super::{list, Issue, Status, WorkItem};
 use crate::forge::{Forge, IssueState};
 use crate::home::Home;
 
@@ -108,18 +109,139 @@ pub(super) fn issue_is_open(forge: &dyn Forge, number: u64) -> Result<bool> {
     Ok(forge.state(number)? != IssueState::Closed)
 }
 
-/// Queued items that wait on open dependencies, as `#179 waits on #178`, for a run that found
-/// nothing ready. None when no queued item is waiting.
+/// An open issue outside the queue (it has no work label) that a queued item depends on: a step
+/// only the person can take, such as registering a CI runner or choosing a licence. It holds its
+/// dependents until the person closes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonItem {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+}
+
+/// The dependencies outside the queue a sync found still open, each with the issue the person
+/// closes when it is one; None for a pull request, or an issue the forge couldn't show, which
+/// the dependents wait on all the same.
+pub type OpenOutside = BTreeMap<u64, Option<PersonItem>>;
+
+/// Which of the dependencies `issues` name outside them are still open, asking the forge about
+/// each once. One in `issues` is in the queue, so open by definition.
+pub(super) fn open_outside(forge: &dyn Forge, issues: &[Issue]) -> Result<OpenOutside> {
+    let queued: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
+    let outside: BTreeSet<u64> = issues
+        .iter()
+        .flat_map(|issue| dependencies(issue.number, &issue.body))
+        .filter(|n| !queued.contains(n))
+        .collect();
+    let mut open = OpenOutside::new();
+    for number in outside {
+        if issue_is_open(forge, number)? {
+            open.insert(number, person_item(forge, number));
+        }
+    }
+    Ok(open)
+}
+
+/// Issue `number` as the person's step, or None when the forge can't show it as an open issue
+/// (a pull request, or one it couldn't read): the item waits on it without naming it to them.
+fn person_item(forge: &dyn Forge, number: u64) -> Option<PersonItem> {
+    let issue = forge.issue(number).ok()?;
+    if issue.is_closed() {
+        return None;
+    }
+    Some(PersonItem {
+        number,
+        title: issue.title,
+        url: issue.url,
+    })
+}
+
+/// An open person item that holds queued work, once per person item: what the person closes to
+/// let `holds` start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PersonWait {
+    /// The repository both the person item and the items it holds belong to.
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    /// The queued items it holds, in queue order.
+    pub holds: Vec<u64>,
+}
+
+impl PersonWait {
+    /// One line for the person: `waits on you: close #16 "Register a runner" when it's done
+    /// (<url>, holds #12, #14)`.
+    pub fn describe(&self) -> String {
+        let holds: Vec<String> = self.holds.iter().map(|n| format!("#{n}")).collect();
+        format!(
+            "waits on you: close #{} {:?} when it's done ({}, holds {})",
+            self.number,
+            self.title,
+            self.url,
+            holds.join(", ")
+        )
+    }
+}
+
+/// The open person items that hold the waiting ones of `items` (as `list` or `list_all` returns
+/// them), once each, by repository and number.
+pub fn waits_on_you(items: &[WorkItem]) -> Vec<PersonWait> {
+    let mut waits: BTreeMap<(String, u64), PersonWait> = BTreeMap::new();
+    for item in items.iter().filter(|item| is_waiting(item)) {
+        for person in &item.waiting_on_person {
+            let key = (item.repo.clone(), person.number);
+            let wait = waits.entry(key).or_insert_with(|| PersonWait {
+                repo: item.repo.clone(),
+                number: person.number,
+                title: person.title.clone(),
+                url: person.url.clone(),
+                holds: Vec::new(),
+            });
+            wait.holds.push(item.number);
+        }
+    }
+    waits.into_values().collect()
+}
+
+/// What holds a waiting item back, for its card and a run that found nothing ready: `waits on
+/// #12` for queued or unknown dependencies, `waits on you: close #16 when it's done` for person
+/// items, or both, as `waits on #12, and on you: close #16 when it's done`.
+pub fn waits_on(item: &WorkItem) -> String {
+    let named = |numbers: Vec<u64>| -> String {
+        let shown: Vec<String> = numbers.iter().map(|n| format!("#{n}")).collect();
+        shown.join(", ")
+    };
+    let person: Vec<u64> = item.waiting_on_person.iter().map(|p| p.number).collect();
+    let plain: Vec<u64> = item
+        .waiting_on
+        .iter()
+        .copied()
+        .filter(|n| !person.contains(n))
+        .collect();
+    let yours = match person.len() {
+        1 => format!("close {} when it's done", named(person)),
+        _ => format!("close {} when they're done", named(person)),
+    };
+    match (plain.is_empty(), item.waiting_on_person.is_empty()) {
+        (false, true) => format!("waits on {}", named(plain)),
+        (true, false) => format!("waits on you: {yours}"),
+        (false, false) => format!("waits on {}, and on you: {yours}", named(plain)),
+        (true, true) => String::new(),
+    }
+}
+
+/// Queued items that wait on open dependencies, as `#179 waits on #178`, then each person item
+/// that holds them ([`PersonWait::describe`]), for a run that found nothing ready. None when no
+/// queued item is waiting.
 pub fn waiting(home: &Home, repo: &str) -> Result<Option<String>> {
     let items = list(home, repo)?;
     let mut waiting: Vec<String> = items
         .iter()
         .filter(|item| is_waiting(item))
-        .map(|item| {
-            let on: Vec<String> = item.waiting_on.iter().map(|n| format!("#{n}")).collect();
-            format!("#{} waits on {}", item.number, on.join(", "))
-        })
+        .map(|item| format!("#{} {}", item.number, waits_on(item)))
         .collect();
+    waiting.extend(waits_on_you(&items).iter().map(PersonWait::describe));
     waiting.extend(cycle_note(&items));
     Ok((!waiting.is_empty()).then(|| waiting.join("; ")))
 }

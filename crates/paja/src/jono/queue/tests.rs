@@ -138,6 +138,7 @@ fn waiting_sets_the_dependencies_and_marks_them_judged() {
         repo: None,
         number: 1,
         on: vec![],
+        person: vec![],
     };
     let queue = one().after(&work(WorkEvent::Waiting(waiting))).finish();
     assert!(queue.items[&key()].waiting_on.is_empty());

@@ -49,6 +49,9 @@ pub struct Board {
     /// Escalated items whose issue was closed: their question can still be read, and no run
     /// takes them. Shown folded under the needs you column; not counted as needing the person.
     pub needs_you_closed: Vec<Card>,
+    /// The open issues outside the queue that hold backlog items until the person closes them,
+    /// once each, with the items each holds ([`jono::waits_on_you`]).
+    pub waits_on_you: Vec<jono::PersonWait>,
     /// Items a run is working on (or was, when it stopped without putting them back).
     pub running: Vec<Card>,
     /// The latest landed items, newest first, at most [`DONE_SHOWN`].
@@ -261,6 +264,7 @@ pub fn from_events(
         ready,
         needs_you,
         needs_you_closed,
+        waits_on_you: jono::waits_on_you(items),
         running,
         done,
         done_total,
@@ -704,6 +708,45 @@ mod tests {
                 (Some(1), Some("queued"), "active"),
                 (Some(1), None, "queued")
             ]
+        );
+    }
+
+    #[test]
+    fn a_card_held_by_a_person_item_says_the_person_closes_it() {
+        let mut items = vec![
+            item(1, "queued", true),
+            item(2, "queued", true),
+            item(3, "queued", true),
+        ];
+        let person = |number: u64| jono::PersonItem {
+            number,
+            title: format!("Step {number}"),
+            url: format!("u/{number}"),
+        };
+        items[1].waiting_on = vec![1, 16];
+        items[1].waiting_on_person = vec![person(16)];
+        items[2].waiting_on = vec![16, 18];
+        items[2].waiting_on_person = vec![person(16), person(18)];
+        let status = pool::from_events(&[], "acme/app", true, &items, 1000);
+        let board = from_events(&[], "acme/app", &items, &status, 1000);
+        let blocked: Vec<Option<&str>> =
+            board.backlog.iter().map(|c| c.blocked.as_deref()).collect();
+        assert_eq!(
+            blocked,
+            [
+                Some("waits on #1, and on you: close #16 when it's done"),
+                Some("waits on you: close #16, #18 when they're done")
+            ]
+        );
+        // Each person item once, with the items it holds.
+        let waits: Vec<(u64, &str, Vec<u64>)> = board
+            .waits_on_you
+            .iter()
+            .map(|w| (w.number, w.title.as_str(), w.holds.clone()))
+            .collect();
+        assert_eq!(
+            waits,
+            [(16, "Step 16", vec![2, 3]), (18, "Step 18", vec![3])]
         );
     }
 

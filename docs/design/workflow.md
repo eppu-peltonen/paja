@@ -65,6 +65,14 @@ for Paja to build" and saying what is needed, by when, and the options with a re
 build item that needs that step says `Depends on #N` of it, and Jono holds it, as for any dependency outside the
 queue, until GitHub reports that issue closed; the person closes it once the step is done.
 
+Any open issue outside the queue (no work label) that a queued item depends on is such a step: a person item holds its
+dependents until the person closes it, and Paja says so. Each sync records it with the item's open dependencies
+(`work.waiting`'s `person`, each with its title and link; a pull request, or an issue GitHub can't show, is waited on
+without naming it to the person), and the item carries it as `waiting_on_person`. The backlog card says `waits on
+you: close #16 when it's done` beside the plain `waits on #12` for a queued one; Paja Desk's Needs you notice, the
+board's `waits_on_you`, `paja work list` and a run that finds nothing ready name each such issue once, with its
+title, link and the items it holds. A closed or queued dependency holds nothing for the person.
+
 Agents run with nobody watching, so an agent whose surroundings are broken (a program on the allowed list that
 isn't installed, a check that fails before the change touches anything, a file the issue names that isn't there, a
 command the hook refuses that the task needs) says so: every agent, in an item's run or outside one (triage, a spec draft, Huolto, the interview, `init`), with a

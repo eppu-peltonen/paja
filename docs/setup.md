@@ -370,7 +370,8 @@ issues it needs (a `Depends on` line of the plan's own, which counts by place in
 with the work label from `.paja/labels`; a person item with no label, so Paja never builds it, its body opening with
 "For you, not for Paja to build", then what is needed, its "Done when" and spec links but not the rules, and
 `docs/plan.md` marks it *for you*. A build item that depends on a person item
-waits in the queue (`waiting_on`) until you close that issue, which you do once the step is done; the next milestone,
+waits in the queue (`waiting_on`) until you close that issue, which you do once the step is done; its card, Paja
+Desk's Needs you notice, `paja work list` and a run that finds nothing ready tell you so; the next milestone,
 too, waits for it as for every issue of the current one. Each one filed is recorded as `interview.filed`, with its milestone, its place in it, its
 number and its URL, before the next is filed, so running it again after a failure files only what is missing and never
 one twice. Then one more work issue, "Plan: record milestone 1's issues in docs/plan.md", carries the Milestones

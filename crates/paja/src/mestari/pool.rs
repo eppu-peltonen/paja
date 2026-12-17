@@ -1733,8 +1733,8 @@ pub(super) const NO_POOL: &str = "no pool is running";
 
 /// Why a queued item isn't in a worker, which [`WaitingItem::why`] says in words.
 enum Why {
-    /// It waits on these other items.
-    WaitsOn(Vec<u64>),
+    /// It waits on other issues, as [`jono::waits_on`] says.
+    WaitsOn(String),
     NoPool,
     /// Another factory holds it on GitHub, under this factory id.
     HeldBy(String),
@@ -1753,10 +1753,7 @@ enum Why {
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Why::WaitsOn(on) => {
-                let on: Vec<String> = on.iter().map(|n| format!("#{n}")).collect();
-                write!(f, "waits on {}", on.join(", "))
-            }
+            Why::WaitsOn(text) => f.write_str(text),
             Why::HeldBy(factory) if factory == jono::WAITING_HOLDER => {
                 write!(
                     f,
@@ -2089,7 +2086,7 @@ pub fn from_events(
     let (landing, merging) = land_turns(events, repo, &workers, &begun);
     let why_waiting = |item: &WorkItem| {
         if !item.waiting_on.is_empty() {
-            Why::WaitsOn(item.waiting_on.clone())
+            Why::WaitsOn(jono::waits_on(item))
         } else if let Some(factory) = jono::held_by_other(events, item, jono::now_secs()) {
             Why::HeldBy(factory.to_string())
         } else if !running {

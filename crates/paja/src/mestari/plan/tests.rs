@@ -19,6 +19,7 @@ fn the_planner_is_told_how_to_report_a_problem() {
         usage: None,
         answers: Vec::new(),
         waiting_on: Vec::new(),
+        waiting_on_person: Vec::new(),
         priority: Default::default(),
         claim: None,
         brief: None,

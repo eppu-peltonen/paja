@@ -177,7 +177,9 @@ serves, and nowhere else.
   1. the inline notifications (`#notifications`) that apply to the whole factory, on every page, stacked in this order
      and pushing the page down, never laid over it: the core's error (error), the items that need the person
      (warning, naming the first item and its question in one line, how many with more than one, and an Open button
-     that opens that item), a version mismatch (warning), a usage pause (info, with Check usage now) and a pending
+     that opens that item; then each open issue outside the queue that holds work until the person closes it, the
+     board's `waits_on_you`, once, as `#16 Register the CI runner waits on you: close it when it's done to start
+     #12, #14 (<link>).`, and with no escalated item Open opens the first item it holds), a version mismatch (warning), a usage pause (info, with Check usage now) and a pending
      stop of Desk's run (info, `view.js`'s `stopLine`: what stopping after this step, or now, does). Which ones
      show is `view.js`'s `notifications` and `needsNotice`;
   2. the page title (`#page-title`);
@@ -395,7 +397,8 @@ this order:
 2. **Title** (`card-title`): `heading-compact-01`, `text-primary`, at most three lines, cut with an ellipsis; the
    whole title in its tooltip and the detail.
 3. **Facts line** (`card-facts`): `label-01`, `text-secondary`, what applies of, in order: the repository (with all
-   repositories shown); the stage and round and where it runs (`review, round 2 on worker 1`); what it waits on; what
+   repositories shown); the stage and round and where it runs (`review, round 2 on worker 1`); what it waits on
+   (`waits on #12`, and for an issue only the person can close `waits on you: close #16 when it's done`); what
    it spent (`$0.42 · 1.2M tokens`); how long it took (a landed item). `view.js`'s `cardFacts` writes it.
 4. **Stage bar**, for a running item only, with its text alternative.
 
