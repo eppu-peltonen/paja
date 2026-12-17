@@ -516,15 +516,19 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .activity { display: inline-flex; align-items: flex-end; gap: var(--cds-spacing-01); flex: none; height: var(--cds-spacing-03); }
 .tick { width: var(--cds-spacing-02); height: var(--cds-spacing-01); background: var(--cds-layer-02); }
 .tick.busy { height: var(--cds-spacing-03); background: var(--cds-support-success); }
+/* A feed line: a header row (time, tag or agent, lead, status, repository) that wraps rather than
+   overflows, and under it the report's first line at the line's full width. */
 .feed .feed-repo { color: var(--cds-text-helper); }
 .feed {
-  display: flex;
-  gap: var(--cds-spacing-03);
-  align-items: baseline;
+  min-width: 0;
   font-size: var(--cds-label-01-font-size);
   line-height: var(--cds-label-01-line-height);
   letter-spacing: var(--cds-label-01-letter-spacing);
 }
+.feed + .feed { margin-top: var(--cds-spacing-02); }
+.feed-head { display: flex; flex-wrap: wrap; gap: 0 var(--cds-spacing-03); align-items: baseline; min-width: 0; }
+.feed-head > span { min-width: 0; overflow-wrap: anywhere; }
+.feed-text { overflow-wrap: anywhere; }
 .feed .when { color: var(--cds-text-helper); }
 
 /* Region: a titled part of the page or side panel, with no frame: its title, then a body that

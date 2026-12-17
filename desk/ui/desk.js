@@ -1054,13 +1054,16 @@ function renderSide() {
 
   redraw(feed, ...(board.feed.length ? board.feed.map((line) => {
     const shown = V.feedLine(line);
+    // Two rows: what happened, and under it, at the line's full width, the report if there is one.
     return el("div", { className: "feed" }, [
-      el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
-      line.number == null ? "" : tagText(line.number),
-      el("span", {}, shown.lead),
-      statusEl(shown.state),
-      shown.text ? el("span", { title: line.problem }, shown.text) : "",
-      ui.all ? el("span", { className: "feed-repo" }, line.repo) : "",
+      el("div", { className: "feed-head" }, [
+        el("span", { className: "when num" }, new Date(line.ts_ms).toLocaleTimeString()),
+        line.number == null ? "" : tagText(line.number),
+        el("span", {}, shown.lead),
+        statusEl(shown.state),
+        ui.all ? el("span", { className: "feed-repo" }, line.repo) : "",
+      ]),
+      shown.text ? el("div", { className: "feed-text", title: line.problem }, shown.text) : "",
     ]);
   }) : [emptyLine("Items' status changes appear here.")]));
 }
