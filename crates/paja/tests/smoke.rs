@@ -2766,7 +2766,7 @@ fn allow_unattended_host(home: &Path, cwd: &Path) {
 fn check_history(d: &str) -> String {
     format!(
         "\"api graphql\") cat {d}/history.json 2>/dev/null || echo '{{\"data\": {{\"repository\": \
-         {{\"pullRequest\": {{\"commits\": {{\"nodes\": [{{\"commit\": {{\"statusCheckRollup\": \
+         {{\"pullRequest\": {{\"headRefOid\": \"h1\", \"commits\": {{\"nodes\": [{{\"commit\": {{\"oid\": \"h1\", \"statusCheckRollup\": \
          null}}}}]}}}}}}}}}}' ;;\n"
     )
 }
@@ -2774,7 +2774,7 @@ fn check_history(d: &str) -> String {
 /// The answer to the query of a pull request's check history whose earlier commit had the
 /// checks `checks` and `unity`, both finished, and whose head has `finished` finished.
 fn history_with(finished: &[&str]) -> String {
-    let rollup = |names: &[&str]| {
+    let rollup = |oid: &str, names: &[&str]| {
         let runs: Vec<String> = names
             .iter()
             .map(|n| {
@@ -2782,14 +2782,14 @@ fn history_with(finished: &[&str]) -> String {
             })
             .collect();
         format!(
-            r#"{{"commit": {{"statusCheckRollup": {{"contexts": {{"nodes": [{}]}}}}}}}}"#,
+            r#"{{"commit": {{"oid": "{oid}", "statusCheckRollup": {{"contexts": {{"nodes": [{}]}}}}}}}}"#,
             runs.join(", ")
         )
     };
     format!(
-        r#"{{"data": {{"repository": {{"pullRequest": {{"commits": {{"nodes": [{}, {}]}}}}, "defaultBranchRef": null}}}}}}"#,
-        rollup(&["checks", "unity"]),
-        rollup(finished)
+        r#"{{"data": {{"repository": {{"pullRequest": {{"headRefOid": "h1", "commits": {{"nodes": [{}, {}]}}}}, "defaultBranchRef": null}}}}}}"#,
+        rollup("e1", &["checks", "unity"]),
+        rollup("h1", finished)
     )
 }
 

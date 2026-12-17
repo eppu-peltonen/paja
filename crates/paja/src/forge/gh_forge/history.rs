@@ -15,11 +15,12 @@ use crate::forge::{issue_number, CheckHistory};
 /// statuses both, as `gh pr checks` shows them.
 const QUERY: &str = "query($owner: String!, $repo: String!, $number: Int!) { \
      repository(owner: $owner, name: $repo) { \
-     pullRequest(number: $number) { commits(last: 100) { nodes { commit { ...checks } } } } \
+     pullRequest(number: $number) { headRefOid \
+     commits(last: 100) { nodes { commit { ...checks } } } } \
      defaultBranchRef { target { ... on Commit { history(first: 20) { nodes { oid \
      associatedPullRequests(first: 5) { nodes { mergeCommit { oid } \
      commits(last: 1) { nodes { commit { ...checks } } } } } } } } } } } } \
-     fragment checks on Commit { statusCheckRollup { contexts(first: 100) { nodes { \
+     fragment checks on Commit { oid statusCheckRollup { contexts(first: 100) { nodes { \
      __typename ... on CheckRun { name status } ... on StatusContext { context state } } } } }";
 
 impl GhForge<'_> {
@@ -66,7 +67,11 @@ struct Repository {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PullRequest {
+    /// The commit being merged. GitHub lists the commits by date, not in branch order, so the
+    /// last one listed need not be it.
+    head_ref_oid: String,
     commits: Nodes<CommitNode>,
 }
 
@@ -84,6 +89,7 @@ struct CommitNode {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Commit {
+    oid: String,
     status_check_rollup: Option<Rollup>,
 }
 
@@ -160,11 +166,16 @@ struct Oid {
 }
 
 /// The check history in what the query printed; None when it is not the query's answer or names
-/// no pull request.
+/// no pull request, or none of whose commits listed is the pull request's head.
 fn parse(out: &str) -> Option<CheckHistory> {
     let repository = serde_json::from_str::<Answer>(out).ok()?.data.repository;
-    let commits = repository.pull_request?.commits.nodes;
-    let (head, earlier) = commits.split_last()?;
+    let pull = repository.pull_request?;
+    let (head, earlier): (Vec<_>, Vec<_>) = pull
+        .commits
+        .nodes
+        .into_iter()
+        .partition(|node| node.commit.oid == pull.head_ref_oid);
+    let head = head.first()?;
     // The newest commit on the default branch that a pull request was merged as.
     let last_merged = repository
         .default_branch_ref
@@ -203,29 +214,38 @@ mod tests {
         names.iter().map(|n| n.to_string()).collect()
     }
 
+    fn run(name: &str, status: &str) -> String {
+        format!(r#"{{"__typename": "CheckRun", "name": "{name}", "status": "{status}"}}"#)
+    }
+
+    /// A commit `oid` with the checks `checks`, as the query lists it.
+    fn commit(oid: &str, checks: &[String]) -> String {
+        format!(
+            r#"{{"commit": {{"oid": "{oid}", "statusCheckRollup": {{"contexts": {{"nodes": [{}]}}}}}}}}"#,
+            checks.join(", ")
+        )
+    }
+
     #[test]
     fn the_history_is_read_from_the_pull_request_s_commits_and_the_last_merge() {
-        let run = |name: &str, status: &str| {
-            format!(r#"{{"__typename": "CheckRun", "name": "{name}", "status": "{status}"}}"#)
-        };
-        let commit = |checks: &[String]| {
-            format!(
-                r#"{{"commit": {{"statusCheckRollup": {{"contexts": {{"nodes": [{}]}}}}}}}}"#,
-                checks.join(", ")
-            )
-        };
         let status =
             r#"{"__typename": "StatusContext", "context": "ci/legacy", "state": "PENDING"}"#;
-        let earlier = commit(&[run("checks", "COMPLETED"), run("unity", "COMPLETED")]);
-        let head = commit(&[
-            run("checks", "COMPLETED"),
-            run("lint", "IN_PROGRESS"),
-            status.to_string(),
-        ]);
-        let merged = commit(&[run("deploy-preview", "COMPLETED")]);
+        let earlier = commit(
+            "e1",
+            &[run("checks", "COMPLETED"), run("unity", "COMPLETED")],
+        );
+        let head = commit(
+            "h1",
+            &[
+                run("checks", "COMPLETED"),
+                run("lint", "IN_PROGRESS"),
+                status.to_string(),
+            ],
+        );
+        let merged = commit("p2", &[run("deploy-preview", "COMPLETED")]);
         let out = format!(
             r#"{{"data": {{"repository": {{
-                "pullRequest": {{"commits": {{"nodes": [{earlier}, {{"commit": {{"statusCheckRollup": null}}}}, {head}]}}}},
+                "pullRequest": {{"headRefOid": "h1", "commits": {{"nodes": [{earlier}, {{"commit": {{"oid": "e2", "statusCheckRollup": null}}}}, {head}]}}}},
                 "defaultBranchRef": {{"target": {{"history": {{"nodes": [
                     {{"oid": "direct", "associatedPullRequests": {{"nodes": []}}}},
                     {{"oid": "m2", "associatedPullRequests": {{"nodes": [
@@ -245,14 +265,36 @@ mod tests {
     }
 
     #[test]
+    fn the_head_is_the_commit_being_merged_wherever_github_lists_it() {
+        // Listed by date, a rebased or amended head can come before an older commit.
+        let head = commit("h1", &[run("checks", "COMPLETED")]);
+        let older = commit(
+            "e1",
+            &[run("checks", "COMPLETED"), run("unity", "COMPLETED")],
+        );
+        let out = format!(
+            r#"{{"data": {{"repository": {{"pullRequest": {{"headRefOid": "h1",
+                "commits": {{"nodes": [{head}, {older}]}}}}}}}}}}"#
+        );
+        let history = parse(&out).unwrap();
+        assert_eq!(history.finished, set(&["checks"]));
+        assert_eq!(history.earlier, set(&["checks", "unity"]));
+        // A head none of the commits listed is, is no history.
+        let elsewhere = out.replace(r#""headRefOid": "h1""#, r#""headRefOid": "h2""#);
+        assert!(parse(&elsewhere).is_none());
+    }
+
+    #[test]
     fn an_answer_without_the_pull_request_is_no_history() {
         assert!(parse("").is_none());
         assert!(parse(r#"{"data": {"repository": {"pullRequest": null}}}"#).is_none());
-        let empty = r#"{"data": {"repository": {"pullRequest": {"commits": {"nodes": []}}}}}"#;
+        let empty = r#"{"data": {"repository": {"pullRequest": {"headRefOid": "h1",
+            "commits": {"nodes": []}}}}}"#;
         assert!(parse(empty).is_none());
         // A repository whose default branch has no commit yet has no last merge.
-        let first = r#"{"data": {"repository": {"pullRequest": {"commits": {"nodes": [
-            {"commit": {"statusCheckRollup": null}}]}}, "defaultBranchRef": null}}}"#;
+        let first = r#"{"data": {"repository": {"pullRequest": {"headRefOid": "h1",
+            "commits": {"nodes": [{"commit": {"oid": "h1", "statusCheckRollup": null}}]}},
+            "defaultBranchRef": null}}}"#;
         assert_eq!(parse(first), Some(Default::default()));
     }
 }

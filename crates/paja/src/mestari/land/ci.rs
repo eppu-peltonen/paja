@@ -68,8 +68,9 @@ const LATE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// never appear within [`APPEAR`] are a [`CiTimedOut`] too, unless the default branch moved on
 /// meanwhile (`moved`, asked every [`MOVED_AFTER`] and when the wait ends; a fetch, so at most
 /// seven per wait). `stop now` ends the wait at once, though not in the middle of that fetch.
-/// Every listed check passed is green only once each check that ran before ([`missing`]) has
-/// finished on the head too; till then it is CI still going, looked at every [`LATE_AGAIN`].
+/// Every listed check passed is green only once each check that ran before ([`expected`]) has
+/// finished on the head too, and a second watch, which lists them all, says they passed; till
+/// then it is CI still going, looked at every [`LATE_AGAIN`].
 ///
 /// How the wait ended, as a [`Ci`], or the question for the person as an error. Checks that end
 /// otherwise (cancelled) are an error and escalate.
@@ -92,21 +93,27 @@ pub(crate) fn wait_for_ci(
     let deadline = start + limit;
     let mut looked = std::time::Duration::ZERO;
     loop {
-        match forge.watch_checks(pr, deadline)? {
-            Checks::Passed => {
-                // Every listed check passed, but one that ran before may not be listed yet: a
-                // job queued for a busy runner, or a workflow GitHub hasn't started. It is
-                // still going, never passed.
-                let missing = missing(&forge.check_history(pr)?);
-                if missing.is_empty() {
-                    return Ok(Ci::Passed);
+        let mut checks = forge.watch_checks(pr, deadline)?;
+        if checks == Checks::Passed {
+            // Every listed check passed, but one that ran before may not be listed yet: a job
+            // queued for a busy runner, or a workflow GitHub hasn't started. It is still going,
+            // never passed.
+            match expected(&forge.check_history(pr)?) {
+                Expected::Nothing => return Ok(Ci::Passed),
+                // One may have appeared and ended after the watch, maybe red: a second watch
+                // lists every one of them and says how each ended.
+                Expected::Finished => checks = forge.watch_checks(pr, deadline)?,
+                Expected::Missing(missing) => {
+                    if start.elapsed() + LATE_AGAIN >= limit {
+                        return Err(still_going(pr, limit, minutes, "", &missing).into());
+                    }
+                    pause(LATE_AGAIN)?;
+                    continue;
                 }
-                if start.elapsed() + LATE_AGAIN >= limit {
-                    return Err(still_going(pr, limit, minutes, "", &missing).into());
-                }
-                pause(LATE_AGAIN)?;
-                continue;
             }
+        }
+        match checks {
+            Checks::Passed => return Ok(Ci::Passed),
             Checks::Failed { checks, log } => return Ok(Ci::Failed { checks, log }),
             Checks::Running(table) => {
                 return Err(still_going(pr, limit, minutes, &table, &[]).into())
@@ -148,17 +155,35 @@ fn pause(again: std::time::Duration) -> Result<()> {
     Ok(())
 }
 
-/// The checks `history` expects on a pull request's head that haven't finished there, by name:
-/// each that ran on its earlier commits or on the pull request last merged into the default
-/// branch. A watch of the checks only knows those already created, so one of these that hasn't
-/// appeared would otherwise pass unseen.
-fn missing(history: &CheckHistory) -> Vec<String> {
-    history
-        .earlier
-        .union(&history.last_merged)
+/// How the checks a pull request's history expects on its head stand, once a watch said every
+/// listed check passed.
+#[derive(Debug, PartialEq, Eq)]
+enum Expected {
+    /// The history expects none.
+    Nothing,
+    /// Each has finished on the head; how each ended is the next watch's to say.
+    Finished,
+    /// These, by name, haven't finished on the head.
+    Missing(Vec<String>),
+}
+
+/// [`Expected`] for `history`: each check that ran on the pull request's earlier commits or on
+/// the pull request last merged into the default branch. A watch of the checks only knows those
+/// already created, so one of these that hasn't appeared would otherwise pass unseen.
+fn expected(history: &CheckHistory) -> Expected {
+    let mut expected = history.earlier.union(&history.last_merged).peekable();
+    if expected.peek().is_none() {
+        return Expected::Nothing;
+    }
+    let missing: Vec<String> = expected
         .filter(|name| !history.finished.contains(*name))
         .cloned()
-        .collect()
+        .collect();
+    if missing.is_empty() {
+        Expected::Finished
+    } else {
+        Expected::Missing(missing)
+    }
 }
 
 /// Wait for CI on `pr`: None when it is green, else how the landing ends. A red CI is the
@@ -364,15 +389,22 @@ mod tests {
             last_merged: set(&["checks", "desk"]),
             finished: set(&["checks", "lint"]),
         };
-        assert_eq!(super::missing(&history), ["desk", "unity"]);
+        use super::{expected, Expected};
+        let missing = vec!["desk".to_string(), "unity".to_string()];
+        assert_eq!(expected(&history), Expected::Missing(missing.clone()));
         // A pull request with no history expects nothing beyond what the watch lists.
-        assert!(super::missing(&Default::default()).is_empty());
+        assert_eq!(expected(&Default::default()), Expected::Nothing);
+        let all = crate::forge::CheckHistory {
+            finished: set(&["checks", "desk", "unity"]),
+            ..history
+        };
+        assert_eq!(expected(&all), Expected::Finished);
         let named = super::still_going(
             "https://example.com/pull/1",
             std::time::Duration::from_secs(60),
             1,
             "",
-            &super::missing(&history),
+            &missing,
         )
         .to_string();
         assert!(named.ends_with("\n```\ndesk\nunity\n```"), "{named}");

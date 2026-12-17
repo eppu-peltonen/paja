@@ -254,6 +254,40 @@ fn a_check_that_ran_on_an_earlier_commit_is_waited_for_before_the_merge() {
 }
 
 #[test]
+fn an_expected_check_that_ends_red_after_the_watch_is_a_red_ci() {
+    let forge = FakeForge::default();
+    let unity_red = Checks::Failed {
+        checks: "unity\tfail\thttps://example.com/acme/app/actions/runs/7/job/9".into(),
+        log: None,
+    };
+    // The watch saw only `checks`, passed; `unity` then appeared and failed before the history
+    // was read, which shows it finished.
+    forge.0.borrow_mut().checks = vec![Checks::Passed, unity_red];
+    forge.0.borrow_mut().history = vec![CheckHistory {
+        earlier: ["checks", "unity"].map(String::from).into(),
+        last_merged: Default::default(),
+        finished: ["checks", "unity"].map(String::from).into(),
+    }];
+    let flow = open_and_check_on(
+        &forge,
+        &described(&[], CiMode::Required),
+        CiMode::Required,
+        None,
+    );
+    let ControlFlow::Break(Landing::Retry {
+        why,
+        conflict: false,
+    }) = flow
+    else {
+        panic!("expected the red `unity` to go back to the builder");
+    };
+    assert!(why.contains("unity\tfail"), "{why}");
+    assert_eq!(forge.0.borrow().watched, 2);
+    let pr = format!("https://example.com/{REPO}/pull/1");
+    assert_eq!(forge.pulls()[&pr].merged, None);
+}
+
+#[test]
 fn a_merge_github_refuses_asks_the_person_and_a_moved_branch_offers_to_try_again() {
     let forge = FakeForge::default();
     forge.0.borrow_mut().unmergeable = Some(Unmergeable::Refused("Allow squash merging.".into()));
