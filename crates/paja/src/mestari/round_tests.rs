@@ -91,6 +91,8 @@ fn config() -> Config {
 enum Work {
     /// The builder commits a change to these paths.
     Commit(&'static [&'static str]),
+    /// The builder commits these files, each a path and how many lines it has now.
+    Sized(&'static [(&'static str, usize)]),
     /// The builder finishes the merge under way.
     Resolve,
     /// The default branch moves on to a tip that conflicts on these files.
@@ -121,6 +123,9 @@ impl Agent for Working<'_> {
             Some(Work::Commit(paths)) => {
                 self.vcs.commit(paths);
             }
+            Some(Work::Sized(files)) => {
+                self.vcs.commit_sized(files);
+            }
             Some(Work::Resolve) => self.vcs.resolve(),
             Some(Work::Moves(tip, conflicts)) => self.vcs.move_default_branch(tip, conflicts),
             None => {}
@@ -135,6 +140,8 @@ impl Agent for Working<'_> {
 struct Bench {
     failures: RefCell<VecDeque<String>>,
     checks_run: Cell<usize>,
+    /// The commands handed to the checks, every run's in turn.
+    commands: RefCell<Vec<String>>,
     claims_renewed: Cell<usize>,
     landed: RefCell<Vec<String>>,
     /// How many landings in a row find CI late, before one lands.
@@ -147,7 +154,8 @@ struct Bench {
 }
 
 impl World for Bench {
-    fn run_checks(&self, _dir: &Path, _checks: &[String]) -> Result<Option<String>> {
+    fn run_checks(&self, _dir: &Path, checks: &[String]) -> Result<Option<String>> {
+        self.commands.borrow_mut().extend_from_slice(checks);
         self.checks_run.set(self.checks_run.get() + 1);
         Ok(self.failures.borrow_mut().pop_front())
     }
@@ -205,6 +213,8 @@ struct Table {
     home: Home,
     env: Env,
     item: WorkItem,
+    /// The default branch's configuration the run reads; [`config`] unless a test changes it.
+    config: Config,
 }
 
 fn table() -> Table {
@@ -215,6 +225,7 @@ fn table() -> Table {
         home,
         env: env(),
         item: item(),
+        config: config(),
     }
 }
 
@@ -228,7 +239,7 @@ impl Table {
         bench: &Bench,
         resumed: bool,
     ) -> Result<RunReport> {
-        let config = config();
+        let config = &self.config;
         let gate = Gate {
             checks: &config.checks,
             structure: &config.structure,
@@ -247,7 +258,7 @@ impl Table {
             repo: Path::new("repo"),
             env: &self.env,
             item: &self.item,
-            config: &config,
+            config,
             gate: &gate,
             to_build: &to_build,
             to_review: &to_review,
@@ -528,4 +539,79 @@ fn a_change_held_past_five_rounds_by_a_conflict_round_lands_once_approved() {
     assert_eq!(landed_in(&report), 6);
     assert!(agent.agent.asked().is_empty());
     assert_eq!(*bench.landed.borrow(), [built]);
+}
+
+/// A file budget of ten lines on everything under `src/`, read from `main`.
+fn ten_lines() -> Vec<crate::structure::Rule> {
+    crate::structure::parse("file-lines 10 src/**", "main").unwrap()
+}
+
+#[test]
+fn a_change_that_fails_the_structure_check_goes_back_before_any_check_command_runs() {
+    let mut table = table();
+    table.config.structure = ten_lines();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Sized(&[("src/config.rs", 12)])),
+            ),
+            (
+                finished("s-1", 1.5, "Split it."),
+                Some(Work::Sized(&[("src/config.rs", 6), ("src/parse.rs", 6)])),
+            ),
+            (lands("r-1"), None),
+        ],
+    );
+    let bench = Bench::default();
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 2);
+    let rounds = table.events(EV_ROUND);
+    let verdicts: Vec<&str> = rounds
+        .iter()
+        .map(|r| r["verdict"].as_str().unwrap())
+        .collect();
+    assert_eq!(verdicts, ["structure", "land"]);
+    let feedback = rounds[0]["next"]["feedback"].as_str().unwrap();
+    assert!(
+        feedback.contains("src/config.rs: budget 10 lines; new, not on main; 12 now"),
+        "{feedback}"
+    );
+    // Round 1 ran no check command; only round 2's split did, and only its commit was checked.
+    assert_eq!(bench.checks_run.get(), 1);
+    let checked = table.events(EV_CHECKED);
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0]["commit"], "c2");
+    assert_eq!(*bench.landed.borrow(), ["c2"]);
+}
+
+#[test]
+fn a_change_that_passes_the_structure_check_runs_every_check_command() {
+    let mut table = table();
+    table.config.structure = ten_lines();
+    table.config.checks = vec!["cargo fmt --check".to_string(), "cargo test".to_string()];
+    // Main already holds a file over the budget, which the change doesn't make longer.
+    let vcs = FakeVcs::with_files(BASE, &[("src/old.rs", 40)]);
+    let agent = Working::new(
+        &vcs,
+        vec![
+            (
+                finished("s-1", 1.0, "Built it."),
+                Some(Work::Sized(&[("src/config.rs", 8)])),
+            ),
+            (lands("r-1"), None),
+        ],
+    );
+    let bench = Bench::default();
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    assert_eq!(bench.checks_run.get(), 1);
+    assert_eq!(*bench.commands.borrow(), table.config.checks);
+    let checked = table.events(EV_CHECKED);
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0]["commit"], "c1");
+    assert_eq!(checked[0]["checks_passed"], 2);
+    assert_eq!(checked[0]["structure"], json!({"over": 0, "inherited": 1}));
 }

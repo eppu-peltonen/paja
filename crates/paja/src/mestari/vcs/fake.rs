@@ -1,9 +1,11 @@
-//! An in-memory branch for the round tests: a list of commits, each with the paths it changed,
-//! the default branch's tip on the remote, and whether merging that tip in conflicts. It models
+//! An in-memory branch for the round tests: a list of commits, each with the paths it changed
+//! (and, for Vasara's structure rules, how many lines the files it wrote hold), the default
+//! branch's tip on the remote, and whether merging that tip in conflicts. It models
 //! only what the round loop reads; it is not a git, and a test that needs real merge behaviour
 //! stays a smoke test.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use anyhow::{bail, Result};
 
@@ -19,6 +21,8 @@ struct Commit {
     paths: Vec<String>,
     /// The default branch's tip a merge commit brought in.
     merged: Option<String>,
+    /// The files it wrote, by how many lines each holds, for Vasara's structure rules.
+    sizes: Vec<(String, usize)>,
 }
 
 #[derive(Debug, Default)]
@@ -71,8 +75,20 @@ impl Branch {
             id: id.clone(),
             paths,
             merged,
+            sizes: Vec::new(),
         });
         id
+    }
+
+    /// The files `commit` holds (path to text), as the commits up to it wrote them.
+    fn files_at(&self, commit: &str) -> Result<BTreeMap<String, String>> {
+        let Some(at) = self.at(commit) else {
+            bail!("the fake branch doesn't hold {commit}");
+        };
+        let written = self.commits[..=at].iter().flat_map(|c| c.sizes.iter());
+        Ok(written
+            .map(|(path, lines)| (path.clone(), "line\n".repeat(*lines)))
+            .collect())
     }
 }
 
@@ -84,10 +100,17 @@ pub(in crate::mestari) struct FakeVcs {
 
 impl FakeVcs {
     pub(in crate::mestari) fn new(base: &str) -> Self {
+        Self::with_files(base, &[])
+    }
+
+    /// [`FakeVcs::new`], with the default branch's commit `base` holding `files`, each a path
+    /// and how many lines it has.
+    pub(in crate::mestari) fn with_files(base: &str, files: &[(&str, usize)]) -> Self {
         let base = Commit {
             id: base.to_string(),
             paths: Vec::new(),
             merged: None,
+            sizes: sized(files),
         };
         FakeVcs {
             branch: RefCell::new(Branch {
@@ -102,6 +125,15 @@ impl FakeVcs {
     pub(in crate::mestari) fn commit(&self, paths: &[&str]) -> String {
         let paths = paths.iter().map(|p| p.to_string()).collect();
         self.branch.borrow_mut().add(paths, None)
+    }
+
+    /// The builder commits `files`, each a path and how many lines it has now; its id.
+    pub(in crate::mestari) fn commit_sized(&self, files: &[(&str, usize)]) -> String {
+        let paths: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
+        let id = self.commit(&paths);
+        let mut branch = self.branch.borrow_mut();
+        branch.commits.last_mut().expect("just committed").sizes = sized(files);
+        id
     }
 
     /// The default branch moved on to `tip`, and merging it in conflicts on `conflicts`.
@@ -125,6 +157,11 @@ impl FakeVcs {
     pub(in crate::mestari) fn pushed(&self) -> Vec<(String, String)> {
         self.branch.borrow().pushed.clone()
     }
+}
+
+fn sized(files: &[(&str, usize)]) -> Vec<(String, usize)> {
+    let sized = files.iter().map(|(path, lines)| (path.to_string(), *lines));
+    sized.collect()
 }
 
 /// A watch that never sees a change.
@@ -201,11 +238,13 @@ impl Vcs for FakeVcs {
         Ok(format!("The diff since {from}: {}", paths.join(", ")))
     }
 
-    fn structure(&self, rules: &[Rule], _base: &str, _commit: &str) -> Result<Judgement> {
-        if !rules.is_empty() {
-            bail!("the fake branch holds no files for Vasara's structure rules");
+    fn structure(&self, rules: &[Rule], base: &str, commit: &str) -> Result<Judgement> {
+        if rules.is_empty() {
+            return Ok(Judgement::default());
         }
-        Ok(Judgement::default())
+        let branch = self.branch.borrow();
+        let (before, now) = (branch.files_at(base)?, branch.files_at(commit)?);
+        Ok(crate::structure::judge(rules, &before, &now))
     }
 
     fn remote_tip(&self, branch: &str) -> Result<Option<String>> {

@@ -706,7 +706,9 @@ three more):
    lists each report under its step, the board marks the item's card while its latest run has one and its feed shows
    it, and `paja run --check` warns (Mestari `reported problems`) when the same text, trimmed and lower-cased, was
    reported by two or more runs in the last week. A report is the agent's words: Paja shows it and never acts on it.
-2. Vasara runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, and so
+2. Vasara first judges the commit by its structure rules (below), which read only the committed tree and take moments;
+   a failure there ends the checks with verdict `structure`, and no command runs. Once the structure passes, Vasara
+   runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, and so
    does a check run that changed the worktree, its index or its commits, which are put back first. The checks start from
    a fresh index, so the only assume-unchanged or skip-worktree flags left are the ones git itself puts back (sparse
    checkout's, or the owner's `core.ignoreStat`); a check run that changes those flags changed the index. When the
@@ -718,7 +720,7 @@ three more):
    warning on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside
    the cone isn't in the rebuilt index, so it isn't named.
 
-   Once the commands pass, Vasara runs its structure check (`structure.rs`, with `structure/forbid.rs` for `forbid`
+   Before the commands, Vasara runs its structure check (`structure.rs`, with `structure/forbid.rs` for `forbid`
    rules, `structure/glob.rs` for path globs and `structure/tree.rs` for reading git) on the commit it checked, against
    the default branch tip. `.paja/structure`, read from the default branch like `.paja/checks` (a missing file means no
    rules), holds one rule per line, `#` comments, of three forms. Globs are from the top of the tree, with `*` and `?`
