@@ -2761,6 +2761,38 @@ fn allow_unattended_host(home: &Path, cwd: &Path) {
     assert!(ok, "{report}");
 }
 
+/// A fake `gh`'s case for the query of a pull request's check history: `{d}/history.json`, or a
+/// pull request of one commit with no checks, so nothing that ran before is waited for.
+fn check_history(d: &str) -> String {
+    format!(
+        "\"api graphql\") cat {d}/history.json 2>/dev/null || echo '{{\"data\": {{\"repository\": \
+         {{\"pullRequest\": {{\"commits\": {{\"nodes\": [{{\"commit\": {{\"statusCheckRollup\": \
+         null}}}}]}}}}}}}}}}' ;;\n"
+    )
+}
+
+/// The answer to the query of a pull request's check history whose earlier commit had the
+/// checks `checks` and `unity`, both finished, and whose head has `finished` finished.
+fn history_with(finished: &[&str]) -> String {
+    let rollup = |names: &[&str]| {
+        let runs: Vec<String> = names
+            .iter()
+            .map(|n| {
+                format!(r#"{{"__typename": "CheckRun", "name": "{n}", "status": "COMPLETED"}}"#)
+            })
+            .collect();
+        format!(
+            r#"{{"commit": {{"statusCheckRollup": {{"contexts": {{"nodes": [{}]}}}}}}}}"#,
+            runs.join(", ")
+        )
+    };
+    format!(
+        r#"{{"data": {{"repository": {{"pullRequest": {{"commits": {{"nodes": [{}, {}]}}}}, "defaultBranchRef": null}}}}}}"#,
+        rollup(&["checks", "unity"]),
+        rollup(finished)
+    )
+}
+
 /// A fake `gh`'s case pattern for the REST listing of a label's open issues, any label; the
 /// label is in `$2` as `labels=<label>&`. It skips `gh`'s `{owner}/{repo}` placeholders: on
 /// Windows the shell that runs the fake strips their braces.
@@ -2841,6 +2873,7 @@ impl Factory {
         let d = slash(dir);
         let token = fake_token();
         let (listed, permission) = (list_issues(&d, "issues.json"), permission(&d));
+        let history = check_history(&d);
         let gh = script(
             "gh",
             format!(
@@ -2883,6 +2916,7 @@ impl Factory {
                  if [ \"$3\" = factory-claimed ]; then rm -f {d}/no-claimed-label; fi ;;\n\
                  \"api user\") echo paja-bot ;;\n\
                  {permission}\
+                 {history}\
                  \"api repos/\"*/comments) n=$(echo \"$2\" | sed 's|.*/issues/\\([0-9]*\\)/comments|\\1|'); if [ -f {d}/records-$n ]; then cat {d}/records-$n; fi ;;\n\
                  \"api -X\") body=; for a in \"$@\"; do case \"$a\" in body=@*) body=${{a#body=@}} ;; esac; done\n\
                  if [ -n \"$body\" ]; then if [ -f {d}/record-down ] || {{ [ -f {d}/record-down-later ] && [ -f {d}/record-writes ]; }}; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; cp \"$body\" {d}/record-body; echo \"$3 $4\" >> {d}/record-writes\n\
@@ -17604,6 +17638,7 @@ fn unset_fixture_with(
 ) {
     let (tmp, repo, home, _) = init_fixture(files);
     let d = slash(tmp.path());
+    let history = check_history(&d);
     let gh = program(
         tmp.path(),
         "gh",
@@ -17615,6 +17650,7 @@ fn unset_fixture_with(
              \"pr create\") echo https://example.com/pull/7 ;;\n\
              \"pr merge\") git -C {d}/origin.git update-ref refs/heads/main refs/heads/paja/init ;;\n\
              \"workflow list\") if [ -f {d}/workflows ]; then echo 'CI\tactive\t1'; fi ;;\n\
+             {history}\
              \"pr checks\") if [ -f {d}/ci-none ]; then echo \"no checks reported on the 'paja/init' branch\" >&2; exit 1; fi\n\
              if [ -f {d}/ci-red ]; then case \"$*\" in *--json*) echo '[{{\"name\": \"test\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; exit 0 ;; esac\n\
              echo 'test\tfail\t1m\thttps://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
@@ -21544,6 +21580,41 @@ fn checks_that_never_appear_within_a_short_wait_say_so() {
             && !question.contains("still going"),
         "{question}"
     );
+}
+
+/// A check that ran on the pull request's earlier commit but has no finished run on the commit
+/// being merged is still going, not passed, though every check GitHub lists passed: the run
+/// doesn't merge, and asks naming it. Once it has passed there, the answered item lands.
+#[test]
+fn a_check_that_ran_on_an_earlier_commit_is_waited_for_before_landing() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let history = f.tmp.path().join("history.json");
+    std::fs::write(&history, history_with(&["checks"])).unwrap();
+    let wait = [("PAJA_TEST_CI_WAIT_MS", "1000")];
+    let (report, stderr) = run_with_vars(&f, &wait, &["--json", "run"]);
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let question = report["question"].as_str().unwrap_or_default();
+    assert!(
+        question.starts_with("Paja waited for CI 3 times.")
+            && question.contains("was still going after 1 second")
+            && question.contains("have not finished on this one")
+            && question.contains("\n```\nunity\n```"),
+        "{question}"
+    );
+    assert!(f.gh_log().contains("api graphql"), "{}", f.gh_log());
+    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
+
+    // `unity` passes on the pull request's commit; the answer queues the item again.
+    std::fs::write(&history, history_with(&["checks", "unity"])).unwrap();
+    let (ok, answered) = paja(
+        &f.home,
+        &f.repo,
+        &["work", "answer", "5", "unity ran; land it."],
+    );
+    assert!(ok, "{answered}");
+    let (report, stderr) = run_with_vars(&f, &wait, &["--json", "run"]);
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(f.gh_log().contains("pr merge"), "{}", f.gh_log());
 }
 
 /// `stop now` during the CI wait stops the run at once, leaving the item to resume, rather

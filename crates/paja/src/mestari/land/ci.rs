@@ -5,7 +5,7 @@
 use anyhow::Result;
 
 use super::{Landing, Pushed};
-use crate::forge::{Checks, Forge};
+use crate::forge::{CheckHistory, Checks, Forge};
 use crate::mestari::CI_FILE;
 
 pub(in crate::mestari) mod mode;
@@ -56,6 +56,10 @@ const APPEAR: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// them would only hold up the builder, who merges it in.
 const MOVED_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
+/// How often, while every listed check has passed but one that ran before is missing, Paja looks
+/// again: each look is a watch and a query of the check history.
+const LATE_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Wait until GitHub has registered checks on the pull request, then until they finish, for
 /// at most `minutes` in all (`.paja/ci`'s `wait`; debug builds: `PAJA_TEST_CI_WAIT_MS`). A
 /// pull request that gets no checks at all is not treated as green, and neither is CI still
@@ -64,6 +68,8 @@ const MOVED_AFTER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// never appear within [`APPEAR`] are a [`CiTimedOut`] too, unless the default branch moved on
 /// meanwhile (`moved`, asked every [`MOVED_AFTER`] and when the wait ends; a fetch, so at most
 /// seven per wait). `stop now` ends the wait at once, though not in the middle of that fetch.
+/// Every listed check passed is green only once each check that ran before ([`missing`]) has
+/// finished on the head too; till then it is CI still going, looked at every [`LATE_AGAIN`].
 ///
 /// How the wait ended, as a [`Ci`], or the question for the person as an error. Checks that end
 /// otherwise (cancelled) are an error and escalate.
@@ -87,9 +93,24 @@ pub(crate) fn wait_for_ci(
     let mut looked = std::time::Duration::ZERO;
     loop {
         match forge.watch_checks(pr, deadline)? {
-            Checks::Passed => return Ok(Ci::Passed),
+            Checks::Passed => {
+                // Every listed check passed, but one that ran before may not be listed yet: a
+                // job queued for a busy runner, or a workflow GitHub hasn't started. It is
+                // still going, never passed.
+                let missing = missing(&forge.check_history(pr)?);
+                if missing.is_empty() {
+                    return Ok(Ci::Passed);
+                }
+                if start.elapsed() + LATE_AGAIN >= limit {
+                    return Err(still_going(pr, limit, minutes, "", &missing).into());
+                }
+                pause(LATE_AGAIN)?;
+                continue;
+            }
             Checks::Failed { checks, log } => return Ok(Ci::Failed { checks, log }),
-            Checks::Running(table) => return Err(still_going(pr, limit, minutes, &table).into()),
+            Checks::Running(table) => {
+                return Err(still_going(pr, limit, minutes, &table, &[]).into())
+            }
             Checks::NoneYet => {}
         }
         // No checks yet: GitHub may only be slow to start them, so the wait goes on, but not
@@ -110,15 +131,34 @@ pub(crate) fn wait_for_ci(
                 return Err(no_checks(pr, &long(APPEAR.min(limit))).into());
             }
         }
-        // In short steps, so `stop now` isn't left waiting between two tries.
-        let next = std::time::Instant::now() + AGAIN;
-        while std::time::Instant::now() < next {
-            if crate::platform::interrupts() >= 2 {
-                return Err(crate::platform::stopped_error().into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        pause(AGAIN)?;
     }
+}
+
+/// Sleep for `again` before the next try, in short steps, so `stop now` isn't left waiting
+/// between two tries: an error when it ended the wait.
+fn pause(again: std::time::Duration) -> Result<()> {
+    let next = std::time::Instant::now() + again;
+    while std::time::Instant::now() < next {
+        if crate::platform::interrupts() >= 2 {
+            return Err(crate::platform::stopped_error().into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// The checks `history` expects on a pull request's head that haven't finished there, by name:
+/// each that ran on its earlier commits or on the pull request last merged into the default
+/// branch. A watch of the checks only knows those already created, so one of these that hasn't
+/// appeared would otherwise pass unseen.
+fn missing(history: &CheckHistory) -> Vec<String> {
+    history
+        .earlier
+        .union(&history.last_merged)
+        .filter(|name| !history.finished.contains(*name))
+        .cloned()
+        .collect()
 }
 
 /// Wait for CI on `pr`: None when it is green, else how the landing ends. A red CI is the
@@ -208,8 +248,14 @@ fn no_checks(pr: &str, within: &str) -> CiTimedOut {
 }
 
 /// The question for CI on `pr` still going after `limit`, with the checks as the forge last
-/// showed them.
-fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str) -> CiTimedOut {
+/// showed them and those that ran before but are `missing` here.
+fn still_going(
+    pr: &str,
+    limit: std::time::Duration,
+    minutes: u64,
+    checks: &str,
+    missing: &[String],
+) -> CiTimedOut {
     let mut text = format!(
         "CI on {pr} was still going after {}, so Paja stopped waiting for it and did not land \
          it. Look at the pull request's checks on GitHub: a job may be stuck, or queued with no \
@@ -220,18 +266,34 @@ fn still_going(pr: &str, limit: std::time::Duration, minutes: u64, checks: &str)
         long(limit),
         long(std::time::Duration::from_secs(minutes * 60))
     );
+    if !missing.is_empty() {
+        text.push_str(&format!(
+            "\n\nEvery check GitHub listed passed, but these ran on this pull request's earlier \
+             commits or on the pull request last merged into the default branch, and have not \
+             finished on this one. A job may be queued for a busy runner, or its workflow not \
+             started yet. If one no longer runs on this pull request (it was renamed or removed, \
+             or its workflow runs only for some paths), merge the pull request yourself once \
+             the other checks have passed.\n\n{}",
+            fenced(&missing.join("\n"))
+        ));
+    }
     let checks = checks.trim();
     if !checks.is_empty() {
-        // A fence longer than any run of backticks in the table, so none can end it.
-        let mut fence = "```".to_string();
-        while checks.contains(fence.as_str()) {
-            fence.push('`');
-        }
         text.push_str(&format!(
-            "\n\nThe checks when Paja stopped waiting:\n\n{fence}\n{checks}\n{fence}"
+            "\n\nThe checks when Paja stopped waiting:\n\n{}",
+            fenced(checks)
         ));
     }
     CiTimedOut(text)
+}
+
+/// `text` in a fence longer than any run of backticks in it, so none can end it.
+fn fenced(text: &str) -> String {
+    let mut fence = "```".to_string();
+    while text.contains(fence.as_str()) {
+        fence.push('`');
+    }
+    format!("{fence}\n{text}\n{fence}")
 }
 
 /// `limit` as a person reads it: whole minutes, or seconds below one.
@@ -275,6 +337,7 @@ mod tests {
             std::time::Duration::from_secs(60),
             1,
             "odd ``` name\tpending\t0",
+            &[],
         )
         .to_string();
         assert!(question.contains("after 1 minute,") && question.contains("(it is now 1 minute)"));
@@ -287,8 +350,32 @@ mod tests {
             std::time::Duration::from_secs(1),
             1,
             "",
+            &[],
         );
         assert!(!quiet.to_string().contains("The checks when"), "{quiet}");
         assert!(quiet.to_string().contains("after 1 second,"), "{quiet}");
+    }
+
+    #[test]
+    fn a_check_that_ran_before_and_has_not_finished_here_is_missing() {
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+        let history = crate::forge::CheckHistory {
+            earlier: set(&["checks", "unity"]),
+            last_merged: set(&["checks", "desk"]),
+            finished: set(&["checks", "lint"]),
+        };
+        assert_eq!(super::missing(&history), ["desk", "unity"]);
+        // A pull request with no history expects nothing beyond what the watch lists.
+        assert!(super::missing(&Default::default()).is_empty());
+        let named = super::still_going(
+            "https://example.com/pull/1",
+            std::time::Duration::from_secs(60),
+            1,
+            "",
+            &super::missing(&history),
+        )
+        .to_string();
+        assert!(named.ends_with("\n```\ndesk\nunity\n```"), "{named}");
+        assert!(named.contains("have not finished on this one"), "{named}");
     }
 }

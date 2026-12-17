@@ -3,6 +3,7 @@
 //! the GitHub CLI behind it, and the only code that knows `gh`'s arguments, its JSON, its error
 //! texts and `PAJA_GH`. Tests put an in-memory forge in its place.
 
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -81,6 +82,9 @@ pub trait Forge {
     /// Watch pull request `pr`'s checks until they finish or `until` passes. An error is a
     /// forge that couldn't say, or checks that ended other than passed or failed (cancelled).
     fn watch_checks(&self, pr: &str, until: Instant) -> Result<Checks>;
+    /// The checks that ran on pull request `pr`'s earlier commits and on the pull request last
+    /// merged into the default branch, and those finished on `pr`'s head commit, each by name.
+    fn check_history(&self, pr: &str) -> Result<CheckHistory>;
     /// Merge pull request `pr` with `method` and delete its branch. `repo` (`owner/name`)
     /// names the repository in what the person is told when the forge refuses.
     fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged>;
@@ -297,6 +301,20 @@ pub enum Checks {
         checks: String,
         log: Option<String>,
     },
+}
+
+/// The checks a pull request had before, and those finished on its head commit, by name: what
+/// tells a check that hasn't appeared yet from one that never runs. A watch of the checks only
+/// knows those already created.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckHistory {
+    /// The checks that ran on the pull request's commits before its head.
+    pub earlier: BTreeSet<String>,
+    /// The checks that ran on the head commit of the pull request last merged into the default
+    /// branch; none when no merge commit there is a pull request's.
+    pub last_merged: BTreeSet<String>,
+    /// The checks on the pull request's head commit that have finished, however they ended.
+    pub finished: BTreeSet<String>,
 }
 
 /// A merge that didn't happen: why, and the forge's own error.

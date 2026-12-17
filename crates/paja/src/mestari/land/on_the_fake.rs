@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 use super::ci::{wait_for_ci, Ci, CiTimedOut};
 use super::{merge_method, open_and_check, Description, Landing, Pushed};
 use crate::forge::fake::{FakeForge, REPO};
-use crate::forge::{Checks, MergeMethod, RepoSettings, Unmergeable};
+use crate::forge::{CheckHistory, Checks, MergeMethod, RepoSettings, Unmergeable};
 use crate::home::Home;
 use crate::jono::WorkItem;
 use crate::mestari::decide::CI_WAITS;
@@ -22,14 +22,9 @@ fn home() -> (tempfile::TempDir, Home) {
     (dir, home)
 }
 
-/// [`open_and_check`] of item #5's branch into `main` on `forge`, with `link` as the run
-/// record's comment once published, and the CI `ci` with a one-minute wait.
-fn open_and_check_on(
-    forge: &FakeForge,
-    description: &Description,
-    ci: CiMode,
-    link: Option<&str>,
-) -> ControlFlow<Landing, String> {
+/// `then` with item #5's branch pushed for landing into `main` on `forge`, with `link` as the
+/// run record's comment once published.
+fn pushed_on<T>(forge: &FakeForge, link: Option<&str>, then: impl FnOnce(&Pushed) -> T) -> T {
     let (_dir, home) = home();
     let item: WorkItem = crate::mestari::tests::work_item(REPO, 5);
     let vcs = FakeVcs::new("head1");
@@ -46,7 +41,20 @@ fn open_and_check_on(
         rounds: 1,
         publish: &publish,
     };
-    open_and_check(&on, description, ci, 1).unwrap()
+    then(&on)
+}
+
+/// [`open_and_check`] of item #5's branch into `main` on `forge`, with `link` as the run
+/// record's comment once published, and the CI `ci` with a one-minute wait.
+fn open_and_check_on(
+    forge: &FakeForge,
+    description: &Description,
+    ci: CiMode,
+    link: Option<&str>,
+) -> ControlFlow<Landing, String> {
+    pushed_on(forge, link, |on| {
+        open_and_check(on, description, ci, 1).unwrap()
+    })
 }
 
 fn described(unsettled: &[String], ci: CiMode) -> Description {
@@ -203,24 +211,46 @@ fn with_no_ci_no_check_is_waited_for_and_the_description_says_so() {
 
 /// [`merge`] of pull request #1 on `forge` with `ci`.
 fn merge_on(forge: &FakeForge, ci: CiMode) -> anyhow::Result<Landing> {
-    let (_dir, home) = home();
-    let item: WorkItem = crate::mestari::tests::work_item(REPO, 5);
-    let vcs = FakeVcs::new("head1");
-    let publish = |_: &str| None;
-    let on = Pushed {
-        home: &home,
-        repo: home.root(),
-        item: &item,
-        forge,
-        vcs: &vcs,
-        branch: BRANCH,
-        target: "main",
-        judged: "head1",
-        rounds: 1,
-        publish: &publish,
-    };
     let pr = forge.put_pull(BRANCH, "");
-    super::merge(&on, &pr, MergeMethod::Squash, ci)
+    pushed_on(forge, None, |on| {
+        super::merge(on, &pr, MergeMethod::Squash, ci)
+    })
+}
+
+#[test]
+fn a_check_that_ran_on_an_earlier_commit_is_waited_for_before_the_merge() {
+    let forge = FakeForge::default();
+    let history = |finished: &[&str]| CheckHistory {
+        earlier: ["checks", "unity"].map(String::from).into(),
+        last_merged: Default::default(),
+        finished: finished.iter().map(|n| n.to_string()).collect(),
+    };
+    // The watch lists only `checks`, passed: `unity`, queued for a busy self-hosted runner,
+    // has no check run on this commit yet.
+    forge.0.borrow_mut().history = vec![history(&["checks"])];
+    // Opened and checked within a wait of no minutes, the merge after it on a green CI.
+    let land = || {
+        pushed_on(&forge, None, |on| {
+            let description = described(&[], CiMode::Required);
+            match open_and_check(on, &description, CiMode::Required, 0).unwrap() {
+                ControlFlow::Continue(pr) => {
+                    super::merge(on, &pr, MergeMethod::Squash, CiMode::Required).unwrap()
+                }
+                ControlFlow::Break(landing) => landing,
+            }
+        })
+    };
+    let Landing::Late(why) = land() else {
+        panic!("expected CI still going while `unity` is missing");
+    };
+    assert!(why.contains("was still going after 1 second"), "{why}");
+    assert!(why.contains("\n```\nunity\n```"), "{why}");
+    let pr = format!("https://example.com/{REPO}/pull/1");
+    assert_eq!(forge.pulls()[&pr].merged, None);
+    // Once `unity` has passed on this commit, it lands.
+    forge.0.borrow_mut().history = vec![history(&["checks", "unity"])];
+    assert!(matches!(land(), Landing::Done(_)));
+    assert_eq!(forge.pulls()[&pr].merged, Some(MergeMethod::Squash));
 }
 
 #[test]
