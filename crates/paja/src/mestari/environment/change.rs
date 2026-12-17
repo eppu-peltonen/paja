@@ -215,6 +215,10 @@ fn ci_end(forge: &dyn Forge, pr: &str, ci: (CiMode, u64)) -> Result<CiEnd> {
         Ok(Ci::Passed) => Ok(CiEnd::Passed),
         Ok(Ci::Failed { checks, .. }) => Ok(CiEnd::Red(checks)),
         Ok(Ci::Conflicts(what)) => Ok(CiEnd::Red(what)),
+        Ok(Ci::Cancelled { checks }) => Ok(CiEnd::Red(format!(
+            "CI was cancelled before it finished, and a cancelled check never counts as \
+             passed:\n{checks}"
+        ))),
         Err(err) if stopped(&err) || is_tampered(&err) => Err(err),
         Err(err) => Ok(CiEnd::Red(format!("{err:#}"))),
     }

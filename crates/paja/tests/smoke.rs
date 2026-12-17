@@ -2893,7 +2893,8 @@ impl Factory {
                  \"pr checks\") if [ -f {d}/ci-none ]; then : > {d}/ci-waiting; echo \"no checks reported on the 'work-5' branch\" >&2; exit 1; fi\n\
                  if [ -f {d}/ci-hold ]; then echo $$ > {d}/ci-pid; printf 'check (ubuntu-latest)\\tpending\\t0\\n'; : > {d}/ci-waiting; fi; while [ -f {d}/ci-hold ]; do sleep 0.1; done\n\
                  if [ -f {d}/ci-silent ]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi\n\
-                 case \"$*\" in *--json*) if [ -f {d}/ci-red-seen ] || [ -f {d}/ci-red-always ]; then rm -f {d}/ci-red-seen; echo '[{{\"name\": \"check (ubuntu-latest)\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; else echo '[]'; fi; exit 0 ;; esac\n\
+                 case \"$*\" in *--json*) if [ -f {d}/ci-cancelled ]; then echo '[{{\"name\": \"check (ubuntu-latest)\", \"bucket\": \"pass\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}, {{\"name\": \"unity\", \"bucket\": \"cancel\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/9\"}}]'; exit 0; fi\n\
+                 if [ -f {d}/ci-red-seen ] || [ -f {d}/ci-red-always ]; then rm -f {d}/ci-red-seen; echo '[{{\"name\": \"check (ubuntu-latest)\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; else echo '[]'; fi; exit 0 ;; esac\n\
                  if [ -f {d}/ci-red-always ]; then echo 'check (ubuntu-latest)	fail	1m	https://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi\n\
                  if [ -f {d}/ci-red-once ]; then mv {d}/ci-red-once {d}/ci-red-seen; echo 'check (ubuntu-latest)	fail	1m	https://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
                  \"run view\") echo 'test init_works ... FAILED: Author identity unknown'; if [ -f {d}/log-token ]; then echo \"token {token}\"; fi ;;\n\
@@ -17653,7 +17654,8 @@ fn unset_fixture_with(
              {history}\
              \"pr checks\") if [ -f {d}/ci-none ]; then echo \"no checks reported on the 'paja/init' branch\" >&2; exit 1; fi\n\
              if [ -f {d}/ci-red ]; then case \"$*\" in *--json*) echo '[{{\"name\": \"test\", \"bucket\": \"fail\", \"link\": \"https://example.com/acme/app/actions/runs/7/job/8\"}}]'; exit 0 ;; esac\n\
-             echo 'test\tfail\t1m\thttps://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi ;;\n\
+             echo 'test\tfail\t1m\thttps://example.com/acme/app/actions/runs/7/job/8'; exit 1; fi\n\
+             case \"$*\" in *--json*) echo '[]' ;; esac ;;\n\
              \"run view\") echo 'FAILED: no tests' ;;\n\
              \"label list\") echo '[{{\"name\": \"factory\"}}]' ;;\n\
              *) echo '[]' ;;\nesac\n"
@@ -21579,6 +21581,40 @@ fn checks_that_never_appear_within_a_short_wait_say_so() {
             && !question.contains("CI did not report")
             && !question.contains("still going"),
         "{question}"
+    );
+}
+
+/// `gh pr checks --watch` exits 0 when one check was cancelled and none failed, but a cancelled
+/// check never counts as passed: the run doesn't merge, and asks the person, naming the check.
+#[test]
+fn a_cancelled_ci_check_is_never_landed_on() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("ci-cancelled"), "").unwrap();
+    // Too short a wait to look at the checks again, so the test doesn't sleep.
+    let wait = [("PAJA_TEST_CI_WAIT_MS", "1000")];
+    let (report, stderr) = run_with_vars(&f, &wait, &["--json", "run"]);
+    assert_eq!(report["outcome"], "escalated", "{report}\n{stderr}");
+    let question = report["question"].as_str().unwrap_or_default();
+    assert!(
+        question.starts_with("CI cancelled on https://example.com/pull/1")
+            && question
+                .contains("unity\tcancel\thttps://example.com/acme/app/actions/runs/7/job/9")
+            && !question.contains("check (ubuntu-latest)")
+            && question.contains("push again to re-run CI"),
+        "{question}"
+    );
+    let log = f.gh_log();
+    assert!(
+        log.contains("pr checks https://example.com/pull/1 --json"),
+        "{log}"
+    );
+    assert!(!log.contains("pr merge"), "{log}");
+    // The escalation is recorded: the item waits for the person's answer.
+    let (_, item) = paja(&f.home, &f.repo, &["work", "show", "5"]);
+    assert_eq!(item["status"], "escalated", "{item}");
+    assert!(
+        log.contains("issue edit 5 --add-label factory-needs-answer"),
+        "{log}"
     );
 }
 

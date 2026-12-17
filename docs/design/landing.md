@@ -187,6 +187,15 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   limit, and one still missing at the limit is CI still going, its question naming it. A workflow must therefore
   start its jobs on every pull request (no `paths` filter); a job that has nothing to check passes, as Paja's own CI
   does. A check that no longer runs on the pull request (renamed or removed) is the person's to merge past.
+- **A cancelled check never counts as green.** `gh pr checks --watch` ends well when no check failed and none is
+  pending, so after it Paja reads each check's bucket (`gh pr checks --json name,bucket,link`) and takes CI for
+  passed only when every check passed or was skipped; one still pending, or checks it can't read, is CI that didn't
+  report. A failed check is a red CI as before. A cancelled one, with none failed, is CI that didn't finish: not the
+  builder's to fix, and Paja starts nothing again itself. It looks at the checks once more a minute later, when that
+  fits in the wait, since a person or a newer push may have started them again; still cancelled, the run asks the
+  person straight away (the question starts "CI cancelled"), naming the checks, with one recommended answer (push
+  again to re-run CI), and the arbiter is skipped. The setup pull request of a run's setup stops the same way, and an
+  environment change's cancelled CI is CI that didn't pass.
 
 ## Escalate, don't wait
 
@@ -289,8 +298,9 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   `question`.
 - An arbiter that can't run or gives no usable verdict leaves the escalation as it was, and Mestari writes the brief
   from what it knows: the issue's title and first paragraph, what led to the question, and the question, with no
-  options. Four landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
-  use (a setting only a person can change), CI that is still late after three waits, and a merge GitHub refuses or that
+  options. Five landing problems skip the arbiter and get Mestari's brief: a repository with no merge method Paja can
+  use (a setting only a person can change), CI that is still late after three waits, CI whose checks were
+  cancelled, and a merge GitHub refuses or that
   no longer merges, found after the worktree was freed for the merge, which leaves the arbiter nothing to read. A merge
   that no longer merges offers its one answer, to try again, as the recommended option. A second usage limit with no
   reset time skips the arbiter (it would hit the same limit); its brief offers the one answer, that the window has
