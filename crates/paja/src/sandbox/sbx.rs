@@ -8,9 +8,9 @@ use anyhow::{bail, Context, Result};
 
 use super::{
     draining_stdin, env_of, in_sandbox_path, keep_stdin, probe_fix, redirect_from, script_hash,
-    setup_root, target_key, transcript_script, wrap, Backend, Choice, Run, Sandbox, Step, Why,
-    PROGRAM_VAR, PRUNE_TARGETS, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
-    TARGET_VAR, TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
+    setup_root, transcript_script, worktree, wrap, Backend, Choice, Run, Sandbox, Step, StepEnd,
+    Why, PROGRAM_VAR, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
+    TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
 };
 
 #[derive(Clone, Debug)]
@@ -78,6 +78,28 @@ impl Sandbox for Sbx {
              `paja work answer <number> \"signed in\"`",
             self.program, self.name
         ))
+    }
+
+    /// Ends every process in the sandbox that carries `cmd`'s step tag ([`worktree::end_step`]),
+    /// also ones handed over to the sandbox's first process; no other step's.
+    fn step_end(&self, cmd: &Command) -> StepEnd {
+        let prefix = format!("{}=", worktree::STEP_VAR);
+        let tag = cmd
+            .get_args()
+            .filter_map(|arg| arg.to_str()?.strip_prefix(&prefix).map(String::from))
+            .next();
+        let sbx = self.clone();
+        StepEnd(tag.map(|tag| -> Box<dyn FnOnce() + Send> {
+            Box::new(move || {
+                let _ = sbx.exec_ok(&worktree::end_step(&tag));
+            })
+        }))
+    }
+
+    fn worktree_removed(&self, dir: &Path) {
+        if let Ok(root) = in_sandbox_path(dir) {
+            let _ = self.exec_ok(&worktree::remove_build(&worktree::target_key(&root)));
+        }
     }
 }
 
@@ -168,7 +190,7 @@ pub(super) fn start(
         }
     }
     // Build directories of removed worktrees would otherwise fill the sandbox's disk.
-    let _ = sbx.exec_ok(PRUNE_TARGETS);
+    let _ = sbx.exec_ok(worktree::PRUNE_TARGETS);
     // Before the setup, which downloads from them.
     sbx.allow_registries();
     if let Some(script) = setup {
@@ -290,7 +312,7 @@ impl Sbx {
     }
 
     /// The command that runs `argv` in the sandbox, in `dir`, with exactly `env` set, plus
-    /// [`TARGET_VAR`], which the wrapper turns into `CARGO_TARGET_DIR`. The
+    /// [`worktree::TARGET_VAR`], which the wrapper turns into `CARGO_TARGET_DIR`, and the step's tag ([`worktree::STEP_VAR`]). The
     /// sandbox does not inherit the host's environment, so nothing else reaches it.
     pub(super) fn command(
         &self,
@@ -304,8 +326,13 @@ impl Sbx {
         for (key, value) in env {
             cmd.arg("-e").arg(format!("{key}={value}"));
         }
-        cmd.arg("-e")
-            .arg(format!("{TARGET_VAR}={}", target_key(&root)));
+        let key = worktree::target_key(&root);
+        cmd.arg("-e").arg(format!(
+            "{}={}",
+            worktree::STEP_VAR,
+            worktree::step_tag(&key)
+        ));
+        cmd.arg("-e").arg(format!("{}={key}", worktree::TARGET_VAR));
         // A worktree's `.git` file holds a host path the sandbox can't resolve; the shim
         // gives git the sandbox's spelling of it.
         if let Ok(dot_git) = std::fs::read_to_string(dir.join(".git")) {

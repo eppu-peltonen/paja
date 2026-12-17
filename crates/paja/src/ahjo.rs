@@ -386,6 +386,8 @@ pub(crate) fn remove_unless(
         EV_REMOVED,
         serde_json::to_value(Removed { name: name.into() })?,
     )?;
+    // Its build directory in the sandbox goes now, not an hour later with the prune.
+    crate::sandbox::current().worktree_removed(&env.path);
     Ok(env)
 }
 

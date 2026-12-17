@@ -158,6 +158,28 @@ code. Paja stops and runs no git or gh in that repository, not even to clean up.
 starting a run (`paja run --tamper-checked` clears it and runs). When no stop held the repository it says so and changes
 nothing (`was_locked: false` with `--json`).
 
+### The sandbox's disk is full
+
+```text
+No space left on device
+```
+
+in a check's output means the sandbox's disk filled up, not that the change is wrong. Every item's run shares one
+sandbox, and each worktree has a build directory there (`~/.cache/paja-target/<worktree>-<hash>`) of up to a few
+gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps the disk clear on its own:
+
+- When an item's environment is removed (it landed, was parked or ended), its build directory and temporary folder are
+  removed at once. Another worktree's are never touched.
+- When a check command or an agent's session ends, however it ended, the processes it started that still run in the
+  sandbox (a `paja run --every` a stopped test left behind, say) are ended. Another step's are never touched.
+- Whenever Paja starts the sandbox, it removes the build directories of worktrees that are gone and that nothing used
+  for an hour: what a run that was stopped left behind.
+
+If the disk is still full, look at what takes the room and remove what no running item needs: `sbx exec <name> sh -c
+'du -sh ~/.cache/paja-target/* /tmp/* 2>/dev/null | sort -h | tail'` (the sandbox is `paja` unless `PAJA_SBX_NAME` names
+another). A build directory whose `.paja-dir` names a worktree that no longer exists is safe to remove; so are old
+folders in `/tmp`.
+
 ### An item was escalated
 
 ```text

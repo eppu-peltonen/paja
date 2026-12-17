@@ -1667,7 +1667,16 @@ locks, which a new sandbox holds while it starts.
   `$CARGO_TARGET_DIR` (or `cargo run`), and a `build.target-dir` in `.cargo/config.toml` is overridden there. Each such
   directory holds `.paja-dir`, the directory it builds for, rewritten on every command. Whenever Paja starts the sandbox
   it removes the build directories whose directory is gone and in which nothing near the top (its marker, cargo's
-  `debug/`) changed for an hour, so removed environments don't fill its disk; it never follows a symlink there.
+  `debug/`) changed for an hour, so what a stopped run left doesn't fill its disk; it never follows a symlink there.
+  Commands also get `TMPDIR` set to `.paja-tmp` in that directory, so the test folders of a test run that was stopped
+  go with the build instead of filling the sandbox's shared `/tmp`. When Ahjo removes an environment while the sandbox
+  is in use (an item landed, was parked or ended), the build directory of its worktree, its temporary folder with it,
+  is removed at once (`sandbox/worktree.rs`); another worktree's is never touched. Each command also carries a tag of
+  its own step (`PAJA_STEP`, the worktree's directory name, Paja's process id and a count), which every process it
+  starts inherits. When a check command or an agent's session ends, however it ended (`Sandbox::step_end`'s guard is
+  dropped), Paja ends every process in the sandbox that carries that step's tag, also one that was handed over to the
+  sandbox's first process, such as a `paja run --every` a stopped test left running; another step's or worktree's
+  processes are never touched.
 - **Signing in.** Sign in once for every sandbox with `sbx secret set anthropic`, or inside one: `sbx exec -it
   <name> claude`, then `/login`. When Claude Code in the
   sandbox reports it is not signed in, the item is parked with that command in the question, rather than failing as a

@@ -59,6 +59,7 @@ pub(super) fn usage_check_result(envs: &Path) -> Result<Value> {
         identity: &[],
     };
     let mut cmd = sandbox.command_for(&step, Run::Program(&argv))?;
+    let _ended = sandbox.step_end(&cmd);
     // Stopped with everything it started, if it runs past its time.
     crate::platform::own_process_group(&mut cmd);
     let out = crate::platform::output_within(&mut cmd, USAGE_CHECK_LIMIT)

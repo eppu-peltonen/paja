@@ -561,6 +561,8 @@ fn claude_with(
             return Err(err);
         }
     };
+    // However the session ends, what it left running in the sandbox ends with it.
+    let _ended = sandbox.step_end(&cmd);
     let before = git_head(&env.path);
     let status_before = git_status(&env.path);
     // Inside an item's step, what the session spends is recorded as it runs, so the person
