@@ -1341,6 +1341,102 @@ fn work_waits_on_open_dependencies_until_they_close() {
 }
 
 #[test]
+fn work_held_by_an_issue_only_the_person_can_close_says_so() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    let d = slash(tmp.path());
+    std::fs::write(
+        tmp.path().join("issues.json"),
+        r#"[{"number": 12, "title": "Run CI on the runner", "body": "Depends on #16", "url": "https://example.com/12"},
+            {"number": 14, "title": "Use the new API", "body": "Depends on #20", "url": "https://example.com/14"}]"#,
+    )
+    .unwrap();
+    // #16 has no work label: a step only the person can take.
+    std::fs::write(tmp.path().join("state-16"), "open").unwrap();
+    std::fs::write(
+        tmp.path().join("issue-16"),
+        r#"{"number": 16, "title": "Register the CI runner", "body": "", "author": {"login": "me"}, "url": "https://example.com/16", "state": "OPEN"}"#,
+    )
+    .unwrap();
+    // #20 is an open pull request, which `gh issue view` shows under its `/pull/` URL.
+    std::fs::write(tmp.path().join("state-20"), "open").unwrap();
+    std::fs::write(
+        tmp.path().join("issue-20"),
+        r#"{"number": 20, "title": "New API", "body": "", "author": {"login": "me"}, "url": "https://github.com/acme/app/pull/20", "state": "OPEN"}"#,
+    )
+    .unwrap();
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             {LIST_CALL} {listed} ;;\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             \"issue view\") cat {d}/issue-$3 ;;\n\
+             {permission}\
+             \"api repos/\"*) cat {d}/state-${{2##*/}} ;;\n\
+             *) ;;\nesac\n",
+            listed = list_issues(&d, "issues.json"),
+            permission = permission(&d),
+        ),
+    );
+    let with_gh = [("PAJA_GH", gh.as_path())];
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    assert!(ok, "{report}");
+
+    // The JSON names the person item with its title and link among what the item waits on.
+    let (ok, listed) = paja(&home, &repo, &["work", "list"]);
+    assert!(ok, "{listed}");
+    let person = serde_json::json!([
+        {"number": 16, "title": "Register the CI runner", "url": "https://example.com/16"}
+    ]);
+    assert_eq!(listed[0]["waiting_on"], serde_json::json!([16]), "{listed}");
+    assert_eq!(listed[0]["waiting_on_person"], person, "{listed}");
+    // The pull request holds #14, but is not the person's to close.
+    assert_eq!(listed[1]["waiting_on"], serde_json::json!([20]), "{listed}");
+    assert!(listed[1].get("waiting_on_person").is_none(), "{listed}");
+    // The text says what the person closes, once, with the item it holds; with --all, after
+    // its repository, as each item's line is.
+    let text = |args: &[&str]| {
+        let out = paja_command()
+            .current_dir(&repo)
+            .env("PAJA_HOME", &home)
+            .env("PAJA_GH", &gh)
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let line = "waits on you: close #16 \"Register the CI runner\" when it's done \
+                (https://example.com/16, holds #12)";
+    let one = text(&["work", "list"]);
+    assert_eq!(one.matches(line).count(), 1, "{one}");
+    assert!(!one.contains("close #20"), "{one}");
+    let all = text(&["work", "list", "--all"]);
+    assert_eq!(
+        all.matches(&format!("acme/app\t{line}")).count(),
+        1,
+        "{all}"
+    );
+    // The board's card says it too, and the board lists the person item.
+    let (ok, board) = paja(&home, &repo, &["pool", "board"]);
+    assert!(ok, "{board}");
+    let blocked = &board["backlog"][0]["blocked"];
+    assert_eq!(blocked, "waits on you: close #16 when it's done", "{board}");
+    assert_eq!(board["waits_on_you"][0]["holds"], serde_json::json!([12]));
+
+    // Once the person closes it, the item is ready.
+    std::fs::write(tmp.path().join("state-16"), "closed").unwrap();
+    paja_with(&home, &repo, &["work", "sync"], &with_gh);
+    let (_, listed) = paja(&home, &repo, &["work", "list"]);
+    assert_eq!(listed[0]["waiting_on"], serde_json::json!([]), "{listed}");
+    assert!(listed[0].get("waiting_on_person").is_none(), "{listed}");
+    let (_, next) = paja(&home, &repo, &["work", "next"]);
+    assert_eq!(next["number"], 12);
+}
+
+#[test]
 fn work_answer_says_when_it_cannot_read_the_labels_file() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));

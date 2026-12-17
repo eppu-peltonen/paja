@@ -252,7 +252,10 @@ issue numbers (`Depends on #12, #14`), after optional quote, list or number mark
 count (an unclosed fence hides nothing), and neither do references to another repository (`other/repo#12`), which Jono
 can't check. Each sync records a `work.waiting` event when the set of those still open changes: a dependency in the
 queue is open until it closes or Paja lands it, and one outside the queue, an issue or a pull request (merged counts as
-closed), is asked about with `gh api` (one that can't be read counts as open). A dependency Paja landed counts as done
+closed), is asked about with `gh api` (one that can't be read counts as open). An open issue outside the queue is the
+person's step: the sync reads its title and link (`gh issue view`) and records it in the event's `person`, so the item
+carries it as `waiting_on_person` and Paja tells the person to close it (`docs/design/workflow.md`; the code is
+`jono/deps.rs`). A dependency Paja landed counts as done
 until the same sync sees it reopened. An item with open dependencies is never claimed; `paja work list` shows them as
 `waiting_on`, and `paja run` says which items wait on what when nothing else is ready, naming a dependency cycle as one
 (`paja work list` names it too). An item imported before Jono read dependencies waits on every one its body names until

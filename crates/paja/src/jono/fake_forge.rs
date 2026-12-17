@@ -297,6 +297,95 @@ fn a_dependency_outside_the_queue_that_cannot_be_read_counts_as_open() {
 }
 
 #[test]
+fn an_open_issue_outside_the_queue_is_the_persons_and_a_queued_one_is_not() {
+    let (_dir, home) = home();
+    let forge = FakeForge::default();
+    // #1 waits on #16, an open issue with no work label (the person's), and on #2 (queued).
+    forge.put(1, "Depends on #2, #16", &["factory"]);
+    forge.put(2, "", &["factory"]);
+    forge.put(16, "", &[]);
+    // #3 depends on #17, already closed: nothing holds it.
+    forge.put(3, "Depends on #17", &["factory"]);
+    forge.put(17, "", &[]);
+    forge.close(17);
+    let (labels, rules) = (Labels::default(), QueueRules::default());
+    sync_on(&home, &forge, &labels, &rules).unwrap();
+    let one = get_item(&home, 1);
+    assert_eq!(one.waiting_on, [2, 16]);
+    let person = super::PersonItem {
+        number: 16,
+        title: "Issue 16".into(),
+        url: format!("https://example.com/{REPO}/issues/16"),
+    };
+    assert_eq!(one.waiting_on_person, [person]);
+    assert!(get_item(&home, 2).waiting_on_person.is_empty());
+    let three = get_item(&home, 3);
+    assert!(three.waiting_on.is_empty() && three.waiting_on_person.is_empty());
+    let items: Vec<super::WorkItem> = replay_repo(&home.events().read_all().unwrap(), REPO)
+        .unwrap()
+        .into_values()
+        .collect();
+    let waits = super::waits_on_you(&items);
+    assert_eq!(
+        waits
+            .iter()
+            .map(|w| (w.number, w.holds.clone()))
+            .collect::<Vec<_>>(),
+        [(16, vec![1])]
+    );
+    // Once the person closes it, only the queued dependency holds #1.
+    forge.close(16);
+    sync_on(&home, &forge, &labels, &rules).unwrap();
+    let one = get_item(&home, 1);
+    assert_eq!(one.waiting_on, [2]);
+    assert!(one.waiting_on_person.is_empty());
+}
+
+#[test]
+fn a_run_that_finds_nothing_ready_names_the_person_item_once() {
+    let (_dir, home) = home();
+    let forge = FakeForge::default();
+    forge.put(1, "Depends on #16", &["factory"]);
+    forge.put(16, "", &[]);
+    sync_on(&home, &forge, &Labels::default(), &QueueRules::default()).unwrap();
+    let text = super::waiting(&home, REPO).unwrap().unwrap();
+    assert!(
+        text.contains("#1 waits on you: close #16 when it's done"),
+        "{text}"
+    );
+    let line = format!(
+        "waits on you: close #16 \"Issue 16\" when it's done \
+         (https://example.com/{REPO}/issues/16, holds #1)"
+    );
+    assert_eq!(text.matches(&line).count(), 1, "{text}");
+}
+
+#[test]
+fn an_open_pull_request_is_waited_on_but_not_the_persons() {
+    let (_dir, home) = home();
+    let forge = FakeForge::default();
+    forge.put(1, "Depends on #20", &["factory"]);
+    forge.put_pull_request(20);
+    sync_on(&home, &forge, &Labels::default(), &QueueRules::default()).unwrap();
+    let one = get_item(&home, 1);
+    assert_eq!(one.waiting_on, [20]);
+    assert!(one.waiting_on_person.is_empty());
+}
+
+#[test]
+fn a_dependency_the_forge_cannot_show_as_an_issue_is_waited_on_unnamed() {
+    let (_dir, home) = home();
+    let forge = FakeForge::default();
+    forge.put(1, "Depends on #16", &["factory"]);
+    forge.put(16, "", &[]);
+    forge.fail("issue");
+    sync_on(&home, &forge, &Labels::default(), &QueueRules::default()).unwrap();
+    let one = get_item(&home, 1);
+    assert_eq!(one.waiting_on, [16]);
+    assert!(one.waiting_on_person.is_empty());
+}
+
+#[test]
 fn a_sync_records_who_holds_a_claimed_or_waiting_issue() {
     let (_dir, home) = home();
     let labels = Labels::default();

@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::ahjo::Untampered;
 use crate::events::Event;
 pub(crate) use crate::forge::Outside;
-use crate::forge::{Forge, GhForge, IssueState, NewLabel, Thread as View};
+use crate::forge::{Forge, GhForge, NewLabel, Thread as View};
 use crate::home::{Home, RunLock};
 use crate::run::{RunEvent, StepUsage};
 
@@ -169,7 +169,11 @@ fn queue_order(items: &mut [WorkItem]) {
 }
 
 mod claims;
+mod deps;
 mod events;
+pub use deps::{cycle_note, dependencies, waiting, waits_on, waits_on_you};
+use deps::{issue_is_open, open_outside};
+pub use deps::{OpenOutside, PersonItem, PersonWait};
 mod queue;
 mod repos;
 pub use crate::events::repos::{Removed, Renamed};
@@ -371,6 +375,10 @@ pub struct WorkItem {
     /// at the last sync. Jono doesn't start an item until this is empty.
     #[serde(default)]
     pub waiting_on: Vec<u64>,
+    /// Those of `waiting_on` that are open issues outside the queue: steps only the person can
+    /// take, each holding the item until they close it. Absent when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on_person: Vec<PersonItem>,
     /// `work` for an issue with the work label, `follow-up` for one that only has the follow-up
     /// label. Jono starts every ready `work` item before any `follow-up`.
     #[serde(default)]
@@ -805,171 +813,6 @@ fn no_item(repo: &str, number: u64) -> String {
 
 fn is_ready(item: &WorkItem) -> bool {
     item.open && item.status == Status::Queued && item.waiting_on.is_empty()
-}
-
-/// The issues an issue's body says it depends on: every `#N` on a line that starts with
-/// `Depends on` or `Blocked by` (any case, after optional quote, list or number markers and
-/// bold), for example `Depends on #12, #14`. Lines inside fenced code blocks don't count, and
-/// neither does a reference to another repository (`other/repo#12`), which Jono can't check.
-/// An issue never depends on itself.
-pub fn dependencies(number: u64, body: &str) -> Vec<u64> {
-    let mut found = BTreeSet::new();
-    // Lines outside fenced code blocks. An unclosed fence hides nothing: its lines count too,
-    // so a stray fence can't make an item start early.
-    let mut counted: Vec<&str> = Vec::new();
-    // The open fence's character and length, and the lines inside it so far.
-    let mut fence: Option<(char, usize)> = None;
-    let mut inside: Vec<&str> = Vec::new();
-    for line in body.lines() {
-        let trimmed = line.trim_start();
-        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
-        let run = marker.map_or(0, |m| trimmed.chars().take_while(|c| *c == m).count());
-        match (fence, marker) {
-            // A backtick fence's info string can't hold a backtick (CommonMark), so such a line
-            // is text. The opening line is held with the fence's lines, so it counts too if the
-            // fence never closes.
-            (None, Some(m)) if run >= 3 && !(m == '`' && trimmed[run..].contains('`')) => {
-                fence = Some((m, run));
-                // Its info string, which is what would count.
-                inside.push(&trimmed[run..]);
-            }
-            // Closed only by the same character, at least as many times, and nothing else.
-            (Some((open, len)), Some(m))
-                if m == open && run >= len && trimmed[run..].trim().is_empty() =>
-            {
-                fence = None;
-                inside.clear();
-            }
-            (Some(_), _) => inside.push(line),
-            (None, _) => counted.push(line),
-        }
-    }
-    counted.extend(inside);
-    for line in counted {
-        let trimmed = line.trim_start();
-        // Quote and bullet markers, a numbered-list marker (`1.`, `2)`), then bold or italics.
-        let line = trimmed.trim_start_matches(['>', '-', '*', '+', ' ', '\t']);
-        let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        let line = match line[digits..].chars().next() {
-            Some('.' | ')') if digits > 0 => &line[digits + 1..],
-            _ => line,
-        };
-        let line = line.trim_start_matches([' ', '\t', '*', '_']);
-        let lower = line.to_ascii_lowercase();
-        let Some(rest) = ["depends on", "blocked by"]
-            .iter()
-            .find_map(|lead| lower.strip_prefix(lead))
-            // A whole phrase, not the start of a longer word (`depends onboarding`).
-            .filter(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
-        else {
-            continue;
-        };
-        let mut parts = rest.split('#');
-        let mut before = parts.next().unwrap_or("");
-        for part in parts {
-            // `owner/repo#12` names another repository's issue: the word right before the `#`
-            // has a name on both sides of a `/`. `#12/#14` and `#12-#14` are local.
-            let word = before
-                .rsplit(|c: char| c.is_whitespace() || ",;:()[]".contains(c))
-                .next()
-                .unwrap_or("");
-            let named = |side: &str| {
-                !side.is_empty()
-                    && side
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-            };
-            let other_repo = word
-                .split_once('/')
-                .is_some_and(|(owner, repo)| named(owner) && named(repo));
-            let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
-            if let (Ok(n), false) = (digits.parse::<u64>(), other_repo) {
-                if n != number {
-                    found.insert(n);
-                }
-            }
-            before = part;
-        }
-    }
-    found.into_iter().collect()
-}
-
-/// Queued items that wait on open dependencies, as `#179 waits on #178`, for a run that found
-/// nothing ready. None when no queued item is waiting.
-pub fn waiting(home: &Home, repo: &str) -> Result<Option<String>> {
-    let items = list(home, repo)?;
-    let mut waiting: Vec<String> = items
-        .iter()
-        .filter(|item| is_waiting(item))
-        .map(|item| {
-            let on: Vec<String> = item.waiting_on.iter().map(|n| format!("#{n}")).collect();
-            format!("#{} waits on {}", item.number, on.join(", "))
-        })
-        .collect();
-    waiting.extend(cycle_note(&items));
-    Ok((!waiting.is_empty()).then(|| waiting.join("; ")))
-}
-
-/// An open, queued item held back by open dependencies.
-fn is_waiting(item: &WorkItem) -> bool {
-    item.open && item.status == Status::Queued && !item.waiting_on.is_empty()
-}
-
-/// The "nothing can start" line for a dependency cycle among the waiting ones of `items` (as
-/// `list` returns them), for `paja work list` and for a run that found nothing ready.
-pub fn cycle_note(items: &[WorkItem]) -> Option<String> {
-    let waiting: Vec<&WorkItem> = items.iter().filter(|item| is_waiting(item)).collect();
-    cycle(&waiting).map(|cycle| {
-        let shown: Vec<String> = cycle.iter().map(|n| format!("#{n}")).collect();
-        format!(
-            "{} wait on each other, so none can start; remove one `Depends on` line",
-            shown.join(" -> ")
-        )
-    })
-}
-
-/// A dependency cycle among waiting items, as the numbers along it with the first repeated at
-/// the end (`[3, 5, 3]`), or None.
-fn cycle(items: &[&WorkItem]) -> Option<Vec<u64>> {
-    cycle_search(items, usize::MAX).0
-}
-
-/// `cycle`, with how many times the search entered an item. It gives up, finding nothing, once
-/// it has entered more than `limit`, so a test that bounds the work fails rather than hangs.
-fn cycle_search(items: &[&WorkItem], limit: usize) -> (Option<Vec<u64>>, usize) {
-    let mut entered = 0;
-    let edges: BTreeMap<u64, &[u64]> = items
-        .iter()
-        .map(|item| (item.number, item.waiting_on.as_slice()))
-        .collect();
-    for &start in edges.keys() {
-        // Depth first from `start`, keeping the path.
-        let mut path = vec![start];
-        // Each item is entered once per start, so the search stays linear in the edges.
-        let mut seen = BTreeSet::from([start]);
-        let mut stack = vec![(start, 0usize)];
-        while let Some((node, next)) = stack.pop() {
-            let deps = edges.get(&node).copied().unwrap_or_default();
-            if let Some(&dep) = deps.get(next) {
-                stack.push((node, next + 1));
-                if dep == start {
-                    path.push(start);
-                    return (Some(path), entered);
-                }
-                if edges.contains_key(&dep) && seen.insert(dep) {
-                    entered += 1;
-                    if entered > limit {
-                        return (None, entered);
-                    }
-                    path.push(dep);
-                    stack.push((dep, 0));
-                }
-            } else {
-                path.pop();
-            }
-        }
-    }
-    (None, entered)
 }
 
 /// The next item of `repo` to work on: the oldest ready work item, else the oldest ready
@@ -1650,20 +1493,8 @@ fn sync_on(
     let (held, claims_ignored) = holders(forge, labels, &listed)?;
     let issues: Vec<Issue> = listed.into_iter().map(|(issue, _)| issue).collect();
     let seen: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
-    // A dependency outside the queue (another label, or already closed) is asked about once
-    // per sync; one in the queue is open by definition.
-    let queued: BTreeSet<u64> = issues.iter().map(|issue| issue.number).collect();
-    let outside: BTreeSet<u64> = issues
-        .iter()
-        .flat_map(|issue| dependencies(issue.number, &issue.body))
-        .filter(|n| !queued.contains(n))
-        .collect();
-    let mut open_outside = BTreeSet::new();
-    for number in outside {
-        if issue_is_open(forge, number)? {
-            open_outside.insert(number);
-        }
-    }
+    let queued = &seen;
+    let open_outside = open_outside(forge, &issues)?;
     // With follow-ups off, an imported follow-up that wasn't listed is hidden by that rule only
     // while its issue is still open on GitHub; one closed there closes as any item does.
     let mut hidden = BTreeSet::new();
@@ -1905,7 +1736,7 @@ fn still_free(
 /// Bring the queue of `repo` in line with its current open issues. Separate from `sync` so it
 /// can be tested without GitHub.
 pub fn apply(home: &Home, repo: &str, open: &[Issue]) -> Result<SyncReport> {
-    apply_with(home, repo, open, &BTreeSet::new())
+    apply_with(home, repo, open, &OpenOutside::new())
 }
 
 /// [`apply`], where `open_outside` are the dependencies outside `open` that are still open.
@@ -1913,7 +1744,7 @@ pub fn apply_with(
     home: &Home,
     repo: &str,
     open: &[Issue],
-    open_outside: &BTreeSet<u64>,
+    open_outside: &OpenOutside,
 ) -> Result<SyncReport> {
     apply_listed(
         home,
@@ -2015,7 +1846,7 @@ fn apply_listed(
     home: &Home,
     repo: &str,
     open: &[Issue],
-    open_outside: &BTreeSet<u64>,
+    open_outside: &OpenOutside,
     hidden: &BTreeSet<u64>,
     reopened: &BTreeSet<u64>,
 ) -> Result<SyncReport> {
@@ -2077,19 +1908,34 @@ fn apply_listed(
                     && open.iter().any(|i| i.number == *n);
                 let landed = items.get(n).is_some_and(|i| i.status == Status::Landed);
                 (!landed || reopened)
-                    && (open.iter().any(|i| i.number == *n) || open_outside.contains(n))
+                    && (open.iter().any(|i| i.number == *n) || open_outside.contains_key(n))
             })
+            .collect();
+        let person: Vec<PersonItem> = on
+            .iter()
+            .filter_map(|n| open_outside.get(n).cloned().flatten())
             .collect();
         let before = items
             .get(&issue.number)
-            .map(|item| item.waiting_on.as_slice())
+            .map(|item| {
+                (
+                    item.waiting_on.as_slice(),
+                    item.waiting_on_person.as_slice(),
+                )
+            })
             .unwrap_or_default();
         // The first judgement of an item that names dependencies is recorded even when it
         // matches, so replay stops assuming it waits on all of them.
         let first = !recorded.contains(&issue.number) && !named.is_empty();
-        if on != before || first {
+        if (on.as_slice(), person.as_slice()) != before || first {
             let (repo, number) = (repo_named(), issue.number);
-            WorkEvent::Waiting(Waiting { repo, number, on }).append(&log, &lock)?;
+            let waiting = Waiting {
+                repo,
+                number,
+                on,
+                person,
+            };
+            WorkEvent::Waiting(waiting).append(&log, &lock)?;
         }
     }
     for item in items.values() {
@@ -2494,13 +2340,6 @@ pub(crate) fn outside_issue(home: &Home, repo: &Path, number: u64) -> Result<Out
     Ok(issue)
 }
 
-/// Whether issue or pull request `number` is open (a merged pull request is closed). One that
-/// can't be read (a typo, a deleted issue) counts as open, so the item waits and `paja work
-/// list` shows why.
-fn issue_is_open(forge: &dyn Forge, number: u64) -> Result<bool> {
-    Ok(forge.state(number)? != IssueState::Closed)
-}
-
 #[cfg(test)]
 mod fake_forge;
 #[cfg(test)]
@@ -2679,8 +2518,11 @@ mod tests {
         super::apply(home, R, open)
     }
 
+    /// [`super::apply_with`], where `outside` are open dependencies none of which is the
+    /// person's.
     fn apply_with(home: &Home, open: &[Issue], outside: &BTreeSet<u64>) -> Result<SyncReport> {
-        super::apply_with(home, R, open, outside)
+        let outside: OpenOutside = outside.iter().map(|n| (*n, None)).collect();
+        super::apply_with(home, R, open, &outside)
     }
 
     fn get(home: &Home, number: u64) -> Result<WorkItem> {
@@ -2866,27 +2708,6 @@ mod tests {
     }
 
     #[test]
-    fn the_cycle_search_stays_fast_on_a_dense_graph() {
-        // Every item waits on every later one: no cycle, and many paths.
-        let items: Vec<WorkItem> = (1..=60u64)
-            .map(|n| {
-                serde_json::from_value(serde_json::json!({
-                    "number": n, "title": "", "body": "", "url": "",
-                    "open": true, "status": "queued",
-                    "waiting_on": (n + 1..=60).collect::<Vec<u64>>()
-                }))
-                .unwrap()
-            })
-            .collect();
-        let items: Vec<&WorkItem> = items.iter().collect();
-        // Each start enters every other item at most once; a search that followed every path
-        // would enter them exponentially many times, and stops at the limit.
-        let (found, entered) = cycle_search(&items, 60 * 60);
-        assert!(entered <= 60 * 60, "{entered}");
-        assert!(found.is_none());
-    }
-
-    #[test]
     fn an_item_no_sync_judged_waits_on_every_dependency_it_names() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path()).unwrap();
@@ -3053,7 +2874,7 @@ mod tests {
             &home,
             R,
             &all,
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &BTreeSet::new(),
             &reopened,
         )
@@ -3069,7 +2890,7 @@ mod tests {
             &home,
             R,
             &all,
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &BTreeSet::new(),
             &reopened,
         )
@@ -3096,7 +2917,7 @@ mod tests {
             &home,
             R,
             &both[..1],
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &hidden,
             &BTreeSet::new(),
         )
@@ -3120,7 +2941,15 @@ mod tests {
         apply(&home, &on).unwrap();
         set_status(&home, 1, Status::Landed, None).unwrap();
         let hidden = BTreeSet::from([1, 2, 3]);
-        super::apply_listed(&home, R, &[], &BTreeSet::new(), &hidden, &BTreeSet::new()).unwrap();
+        super::apply_listed(
+            &home,
+            R,
+            &[],
+            &OpenOutside::new(),
+            &hidden,
+            &BTreeSet::new(),
+        )
+        .unwrap();
         apply(&home, &on).unwrap();
         assert_eq!(get(&home, 1).unwrap().status, Status::Queued);
         // A landed follow-up whose issue GitHub closed while follow-ups were off isn't hidden
@@ -3131,7 +2960,7 @@ mod tests {
             &home,
             R,
             &on[..1],
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &only_3,
             &BTreeSet::new(),
         )
@@ -3146,7 +2975,7 @@ mod tests {
             &home,
             R,
             &on[..1],
-            &BTreeSet::new(),
+            &OpenOutside::new(),
             &hidden,
             &BTreeSet::new(),
         )
@@ -3155,9 +2984,15 @@ mod tests {
         let hidden_at = super::landed_hidden(&events, R).unwrap();
         assert_eq!(hidden_at.keys().copied().collect::<Vec<_>>(), vec![2]);
         let reopened = BTreeSet::from([2]);
-        let back =
-            super::apply_listed(&home, R, &on, &BTreeSet::new(), &BTreeSet::new(), &reopened)
-                .unwrap();
+        let back = super::apply_listed(
+            &home,
+            R,
+            &on,
+            &OpenOutside::new(),
+            &BTreeSet::new(),
+            &reopened,
+        )
+        .unwrap();
         assert!(back.reopened.contains(&2));
         assert_eq!(get(&home, 2).unwrap().status, Status::Queued);
         let last = home.events().read_all().unwrap();

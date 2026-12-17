@@ -239,6 +239,7 @@ mod tests {
             usage: None,
             answers: Vec::new(),
             waiting_on: Vec::new(),
+            waiting_on_person: Vec::new(),
             priority: Default::default(),
             claim: None,
             brief: None,

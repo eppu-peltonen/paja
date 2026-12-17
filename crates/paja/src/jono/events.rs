@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
-use super::{Answer, Brief, Issue, Status};
+use super::{Answer, Brief, Issue, PersonItem, Status};
 use crate::events::{Event, EventLog};
 use crate::home::{Home, HomeLock};
 use crate::run::StepUsage;
@@ -130,13 +130,17 @@ pub struct Answered {
     pub answer: Answer,
 }
 
-/// Which of an item's dependencies a sync found still open: `{repo, number, on}`.
+/// Which of an item's dependencies a sync found still open: `{repo, number, on, person}`, where
+/// `person` are those of `on` that are open issues outside the queue, each with its title and
+/// URL (absent when none is, and in older logs).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Waiting {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
     pub number: u64,
     pub on: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub person: Vec<PersonItem>,
 }
 
 /// [`EV_SYNCED`]: `{repo}`.
