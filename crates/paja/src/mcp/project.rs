@@ -9,6 +9,24 @@ use rmcp::{tool, tool_router};
 
 use super::args::{ProjectAnswerArgs, ProjectMakeArgs, ProjectShowArgs, ProjectStartArgs};
 use super::{call, PajaMcp};
+use crate::mestari::interview::{ITEMS, MAX_ROUNDS, MILESTONES};
+
+/// `project_answer`'s description, its numbers taken from the interview's own limits.
+fn answer_description() -> String {
+    format!(
+        "Answer the open round of a new project's interview (paja project answer): records \
+         interview.answered and runs the next round, or writes the plan when nothing is left \
+         open: {} to {} milestones in build order, each of {} to {} items, with Mestari's \
+         technical choices and a coverage map of the spec's parts to the items that build them; \
+         init's connect files only the first milestone. After round {MAX_ROUNDS}, or with rest: \
+         recommend, the open questions take Mestari's recommendations. Returns the same JSON as \
+         project_show.",
+        MILESTONES.start(),
+        MILESTONES.end(),
+        ITEMS.start(),
+        ITEMS.end(),
+    )
+}
 
 #[tool_router(router = project_router, vis = "pub(super)")]
 impl PajaMcp {
@@ -36,9 +54,7 @@ impl PajaMcp {
         .await
     }
 
-    #[tool(
-        description = "Answer the open round of a new project's interview (paja project answer): records interview.answered and runs the next round, or writes the plan (3 to 8 issues in build order, with Mestari's technical choices) when nothing is left open; after round 8, or with rest: recommend, the open questions take Mestari's recommendations. Returns the same JSON as project_show."
-    )]
+    #[tool(description = answer_description())]
     async fn project_answer(
         &self,
         Parameters(args): Parameters<ProjectAnswerArgs>,
@@ -67,7 +83,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Without name, the interview started last. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product, intent or preference), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks (the languages and frameworks its skeleton is made for), technologies (every technology it uses, for the person; its stacks in a plan written before it had them), rules (what every change keeps, written into every build issue), milestones: [{title, goal, items: [{title, build, done_when, spec (the spec headings it implements), depends_on, kind}]}]}), cost_usd}."
+        description = "A new project's interview as it stands (paja project show), read from the event log; no agent runs. Without name, the interview started last. Returns {name, dir, state (asking, stopped, planned or made; stopped: a step's agent failed, and project_answer with answers {} goes on), spec_answers: [{id, title, answer, quote}], decisions: [{id, title, answer, by (person, spec or mestari), why}], round (while asking: {number, questions: [{id, title, body, options, recommended (from 0), kind (product, intent or preference), requires}]}), plan (once planned: {summary, users, stories, out_of_scope, decisions, stacks (the languages and frameworks its skeleton is made for), technologies (every technology it uses, for the person; its stacks in a plan written before it had them), rules (what every change keeps, written into every build issue), milestones: [{title, goal, items: [{title, build, done_when, spec (the spec headings it implements), depends_on, kind}]}], coverage (where each part of the spec is, in the spec's order; empty without a spec): [{part, where (the item that builds it as <milestone>.<item>, out of scope, or not built: <why>)}], not_covered (the spec's parts the plan left without a place)}), cost_usd}."
     )]
     async fn project_show(
         &self,
@@ -82,7 +98,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "The projects interviews made that aren't added to Paja's repositories yet (paja project unconnected), newest first, read from the event log: [{name, dir, connected}], only those whose folder still exists; connected is the GitHub repository it was connected to with every plan issue filed, null before. Connect one with init's connect on its dir once the person has created an empty GitHub repository for it, which files its plan's issues; work_sync in its dir then adds it and takes it off this list."
+        description = "The projects interviews made that aren't added to Paja's repositories yet (paja project unconnected), newest first, read from the event log: [{name, dir, connected}], only those whose folder still exists; connected is the GitHub repository it was connected to with its first milestone's issues filed, null before. Connect one with init's connect on its dir once the person has created an empty GitHub repository for it, which files its plan's first milestone as issues (a run files each next milestone when the one before it is done); work_sync in its dir then adds it and takes it off this list."
     )]
     async fn project_unconnected(&self) -> Result<String, String> {
         let home = self.home.clone();

@@ -734,6 +734,38 @@ fn plugin_skills_name_only_tools_the_mcp_server_provides() {
     }
 }
 
+/// The new project tools describe the plan as milestones, the first of them filed on connect, not
+/// as a few issues in build order.
+#[test]
+fn the_project_tools_describe_the_plan_in_milestones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    let mut mcp = Mcp::start(&home, &repo, &[]);
+    mcp.initialize();
+    let tools = mcp.request("tools/list", serde_json::json!({}));
+    let tools = tools["result"]["tools"].as_array().unwrap();
+    let about = |name: &str| {
+        tools.iter().find(|t| t["name"] == name).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let answer = about("project_answer");
+    assert!(
+        answer.contains("1 to 8 milestones") && answer.contains("each of 2 to 15 items"),
+        "{answer}"
+    );
+    assert!(answer.contains("coverage map"), "{answer}");
+    assert!(answer.contains("only the first milestone"), "{answer}");
+    assert!(about("project_show").contains("not_covered"));
+    assert!(about("project_unconnected").contains("first milestone"));
+    for tool in tools {
+        let text = tool["description"].as_str().unwrap_or_default();
+        assert!(!text.contains("3 to 8 issues"), "{}: {text}", tool["name"]);
+    }
+}
+
 /// Drive `paja mcp` over stdio: initialize, list tools, then create, list and remove an env.
 #[test]
 fn the_mcp_server_serves_the_same_core() {
