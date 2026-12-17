@@ -1019,22 +1019,22 @@ fn run(cli: &Cli) -> Result<()> {
                     let mut items = items.clone();
                     items.sort_by_key(|item| item.status != jono::Status::Escalated);
                     if items.is_empty() {
-                        "no work items; run `paja work sync`".to_string()
-                    } else if *all {
-                        // Each repository's items on their own, with its repository first.
-                        items
-                            .iter()
-                            .map(|item| format!("{}\t{}", item.repo, describe_item(item)))
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    } else {
-                        items
-                            .iter()
-                            .map(describe_item)
-                            .chain(jono::cycle_note(&items))
-                            .collect::<Vec<_>>()
-                            .join("\n")
+                        return "no work items; run `paja work sync`".to_string();
                     }
+                    // With --all, each line's repository first, and no cycle across them.
+                    let at = |repo: &str| {
+                        if *all {
+                            format!("{repo}\t")
+                        } else {
+                            String::new()
+                        }
+                    };
+                    let line = |item: &jono::WorkItem| at(&item.repo) + &describe_item(item);
+                    let yours = jono::waits_on_you(&items);
+                    let yours = yours.iter().map(|wait| at(&wait.repo) + &wait.describe());
+                    let cycle = jono::cycle_note(&items).filter(|_| !*all);
+                    let shown: Vec<_> = items.iter().map(line).chain(yours).chain(cycle).collect();
+                    shown.join("\n")
                 });
             }
             WorkCommand::Show { number, repo } => {

@@ -2722,6 +2722,7 @@ mod tests {
             usage: None,
             answers: Vec::new(),
             waiting_on: Vec::new(),
+            waiting_on_person: Vec::new(),
             priority: crate::jono::Priority::Work,
             claim: None,
             brief: None,
@@ -3432,21 +3433,9 @@ mod tests {
     #[test]
     fn the_review_prompt_names_the_checked_commit_and_skips_the_suite() {
         let item = crate::jono::WorkItem {
-            repo: "acme/app".into(),
-            number: 9,
             title: "T".into(),
             body: "B".into(),
-            url: String::new(),
-            open: true,
-            status: crate::jono::Status::Active,
-            note: None,
-            usage: None,
-            answers: Vec::new(),
-            waiting_on: Vec::new(),
-            priority: Default::default(),
-            claim: None,
-            brief: None,
-            talk: Vec::new(),
+            ..work_item("acme/app", 9)
         };
         let checks: Vec<String> = ["cargo fmt --all --check", "cargo test"]
             .map(String::from)
@@ -3676,21 +3665,9 @@ mod tests {
         .unwrap();
         assert!(!checks.is_empty());
         let item = crate::jono::WorkItem {
-            repo: "acme/app".into(),
-            number: 9,
             title: "T".into(),
             body: "B".into(),
-            url: String::new(),
-            open: true,
-            status: crate::jono::Status::Active,
-            note: None,
-            usage: None,
-            answers: Vec::new(),
-            waiting_on: Vec::new(),
-            priority: Default::default(),
-            claim: None,
-            brief: None,
-            talk: Vec::new(),
+            ..work_item("acme/app", 9)
         };
         let review = super::review_prompt(
             &item,
@@ -3963,21 +3940,9 @@ mod tests {
     #[test]
     fn a_full_review_hears_what_an_earlier_review_noted_outside_the_change() {
         let item = WorkItem {
-            repo: "o/r".into(),
-            number: 7,
             title: "Add a parser".into(),
             body: "Please.".into(),
-            url: String::new(),
-            open: true,
-            status: crate::jono::Status::Active,
-            note: None,
-            usage: None,
-            answers: Vec::new(),
-            waiting_on: Vec::new(),
-            priority: Default::default(),
-            claim: None,
-            brief: None,
-            talk: Vec::new(),
+            ..work_item("o/r", 7)
         };
         let noted = [Finding::new(
             FindingKind::Outside,

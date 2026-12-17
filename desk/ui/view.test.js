@@ -875,6 +875,25 @@ test("the needs-you warning names the first item and its question, and how many 
   assert.equal(v.needsNotice({ needs_you: [{ number: 8, title: "T" }] }, [], "o/r").text, "#8 T: Paja is waiting for your answer.");
 });
 
+test("the needs-you warning names each issue only the person can close, once, with what it holds", () => {
+  const runner = { repo: "o/r", number: 16, title: "Register the CI runner", url: "https://example.com/16", holds: [12, 14] };
+  const licence = { repo: "o/r", number: 18, title: "Pick a licence", url: "https://example.com/18", holds: [14] };
+  // Only person items: the notice opens the first item one holds.
+  assert.deepEqual(v.needsNotice({ needs_you: [], waits_on_you: [runner] }, [], "o/r"), {
+    count: 1, number: 12, repo: "o/r",
+    text: "#16 Register the CI runner waits on you: close it when it's done to start #12, #14 (https://example.com/16).",
+  });
+  const both = v.needsNotice({ needs_you: [{ number: 5, title: "Add a store" }], waits_on_you: [runner, licence] }, [], "o/r");
+  assert.equal(both.count, 3);
+  assert.equal(both.number, 5);
+  assert.equal(both.text, "#5 Add a store: Paja is waiting for your answer. "
+    + "#16 Register the CI runner waits on you: close it when it's done to start #12, #14 (https://example.com/16). "
+    + "#18 Pick a licence waits on you: close it when it's done to start #14 (https://example.com/18).");
+  // Merged boards keep every repository's person items.
+  const merged = v.mergeBoards({ "o/r": { waits_on_you: [runner] }, "o/b": { waits_on_you: [] } });
+  assert.deepEqual(merged.waits_on_you, [runner]);
+});
+
 test("the notifications stack the error, the needs-you and version warnings and the pause, each with its action", () => {
   assert.deepEqual(v.notifications({}), []);
   const needs = { count: 1, number: 5, repo: "o/r", text: "#5 T: Q" };

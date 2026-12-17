@@ -121,6 +121,7 @@ impl Queue {
     fn waiting(&mut self, key: Key, waiting: &Waiting) {
         if let Some(item) = self.items.get_mut(&key) {
             item.waiting_on.clone_from(&waiting.on);
+            item.waiting_on_person.clone_from(&waiting.person);
         }
         self.judged.insert(key);
     }
@@ -193,6 +194,7 @@ fn imported(repo: &str, listed: &Listed) -> WorkItem {
         usage: None,
         answers: Vec::new(),
         waiting_on: Vec::new(),
+        waiting_on_person: Vec::new(),
         priority: issue.priority,
         claim: None,
         brief: None,

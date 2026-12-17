@@ -302,7 +302,7 @@ impl Forge for GhForge<'_> {
             "--json",
             "number,title,body,author,url,state",
         ])?;
-        let issue: Outside = serde_json::from_str(&out).with_context(|| {
+        let mut issue: Outside = serde_json::from_str(&out).with_context(|| {
             format!(
                 "`{} issue view {number}` printed something that is not an issue; check `gh \
                  auth status` and the issue number",
@@ -316,6 +316,8 @@ impl Forge for GhForge<'_> {
                 issue.number
             );
         }
+        // `gh issue view` shows a pull request too, under its `/pull/` URL.
+        issue.pull_request = is_pull_url(&issue.url);
         Ok(issue)
     }
 
@@ -542,4 +544,25 @@ pub(crate) fn gh(ok: &Untampered, args: &[&str]) -> Result<String> {
 /// [`gh`], stopped once it has run for `limit`.
 fn gh_within(ok: &Untampered, args: &[&str], limit: Option<Duration>) -> Result<String> {
     crate::gh::run_within(ok.path(), args, limit)
+}
+
+/// Whether `url`, as `gh issue view` prints it, is a pull request's (`.../pull/12`).
+fn is_pull_url(url: &str) -> bool {
+    url.trim_end_matches('/')
+        .rsplit('/')
+        .nth(1)
+        .is_some_and(|kind| kind == "pull")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_pull_url;
+
+    #[test]
+    fn a_pull_request_is_told_from_an_issue_by_its_url() {
+        assert!(is_pull_url("https://github.com/acme/app/pull/20"));
+        assert!(!is_pull_url("https://github.com/acme/app/issues/16"));
+        assert!(!is_pull_url("https://github.com/pull/app/issues/16"));
+        assert!(!is_pull_url(""));
+    }
 }

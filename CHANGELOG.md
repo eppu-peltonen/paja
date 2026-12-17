@@ -17,6 +17,11 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+- Work that waits on an issue only you can close (an open issue without the work label, such as a person item of a
+  plan) now says so: its card reads `waits on you: close #16 when it's done`, and Paja Desk's Needs you notice,
+  `paja work list` and a run that finds nothing ready name each such issue once, with its title, link and the items
+  it holds. Work items carry them as `waiting_on_person`, and `paja pool board` as `waits_on_you`.
+
 ## 0.10.0
 
 - **A new project's plan comes in milestones.** The planning interview splits the work into up to eight milestones of

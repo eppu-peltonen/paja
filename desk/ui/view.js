@@ -935,18 +935,32 @@ function figureTiles(board, now) {
 }
 
 // The warning that items wait on the person, from `pool_board` and the work items (for the
-// question): null when none waits, else `{ count, number, repo, text }`, `number` and `repo` the
-// first item's (`repo` its card's, else the picked one), `text` one line naming it and its
-// question, and with more than one how many.
+// question): null when none waits, else `{ count, number, repo, text }`. `number` and `repo` are
+// the first escalated item's (`repo` its card's, else the picked one), `text` one line naming it
+// and its question, and with more than one how many. Then each issue outside the queue that holds
+// work until the person closes it (the board's `waits_on_you`), once, with its title, link and
+// the items it holds; with no escalated item, `number` is the first item such an issue holds.
 function needsNotice(board, items, repo) {
   const held = board?.needs_you || [];
-  if (!held.length) return null;
+  const yours = board?.waits_on_you || [];
+  if (!held.length && !yours.length) return null;
+  const close = yours.map(personLine).join(" ");
+  if (!held.length) {
+    return { count: yours.length, number: yours[0].holds[0], repo: yours[0].repo ?? repo, text: close };
+  }
   const first = held[0];
   const from = first.repo ?? repo;
   const item = (items || []).find((i) => i.repo === from && i.number === first.number);
   const about = `#${first.number} ${short(first.title, 60)}: ${short(firstLine(heldPreview(item)), 120)}`;
   const text = held.length === 1 ? about : `${held.length} items wait for you. The first is ${about}`;
-  return { count: held.length, number: first.number, repo: from, text };
+  return { count: held.length + yours.length, number: first.number, repo: from, text: close ? `${text} ${close}` : text };
+}
+
+// One issue only the person can close, from the board's `waits_on_you`: `#16 Register the CI
+// runner waits on you: close it when it's done to start #12, #14 (<url>).`
+function personLine(wait) {
+  const holds = wait.holds.map((n) => `#${n}`).join(", ");
+  return `#${wait.number} ${short(wait.title, 60)} waits on you: close it when it's done to start ${holds} (${wait.url}).`;
 }
 
 // The inline notifications above the page, top first: each `{ key, kind, title, text, action }`,
@@ -1038,6 +1052,7 @@ function mergeBoards(boards) {
     ready: all("ready"),
     needs_you: all("needs_you"),
     needs_you_closed: all("needs_you_closed"),
+    waits_on_you: all("waits_on_you"),
     running: all("running"),
     done: all("done").sort(byNewest).slice(0, DONE_SHOWN),
     done_total: entries.reduce((n, [, b]) => n + (b.done_total ?? (b.done || []).length), 0),

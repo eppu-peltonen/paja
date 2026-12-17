@@ -222,6 +222,10 @@ pub struct Outside {
     pub url: String,
     #[serde(default)]
     pub state: String,
+    /// Whether the number is a pull request's, which the forge looks up as an issue too. Not in
+    /// the forge's JSON: the forge sets it.
+    #[serde(skip)]
+    pub pull_request: bool,
 }
 
 impl Outside {
