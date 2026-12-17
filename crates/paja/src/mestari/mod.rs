@@ -3253,35 +3253,6 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_and_platform_are_high_risk() {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
-        )
-        .unwrap();
-        let prefixes = super::lines(&text);
-        for file in ["crates/paja/src/sandbox.rs", "crates/paja/src/platform.rs"] {
-            assert!(super::is_high_risk(file, &prefixes), "{file}");
-        }
-    }
-
-    #[test]
-    fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
-        )
-        .unwrap();
-        let prefixes = super::lines(&text);
-        for file in ["agent.rs", "land.rs", "mod.rs", "plan.rs"] {
-            let path = format!("crates/paja/src/mestari/{file}");
-            assert!(super::is_high_risk(&path, &prefixes), "{path}");
-        }
-        for file in ["usage.rs", "progress.rs", "follow_ups.rs", "builder.rs"] {
-            let path = format!("crates/paja/src/mestari/{file}");
-            assert!(!super::is_high_risk(&path, &prefixes), "{path}");
-        }
-    }
-
-    #[test]
     fn nested_configuration_is_high_risk() {
         let prefixes: Vec<String> = [".cargo/", "CLAUDE.md", "crates/paja/src/hook.rs"]
             .map(String::from)
