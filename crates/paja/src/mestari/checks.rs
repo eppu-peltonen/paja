@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 
 use super::agent::git_identity;
 use super::vcs::{Index, Vcs};
-use super::{progress, shown_paths, tail};
+use super::{progress, shown_paths};
 use crate::sandbox::{Run, Sandbox, Step};
 
 /// Before the checks: rebuild the index when the branch left files hidden behind
@@ -83,10 +83,47 @@ fn run_checks_in(
         let mut cmd = sandbox.command_for(&step, Run::Script(check))?;
         let output = run(&mut cmd).with_context(|| format!("running check `{check}`"))?;
         if !output.status.success() {
-            return Ok(Some(format!("`{check}` failed:\n\n{}", tail(&output))));
+            return Ok(Some(format!("`{check}` failed:\n\n{}", printed(&output))));
         }
     }
     Ok(None)
+}
+
+/// The most bytes of a failed check's or measure's output its feedback holds.
+const PRINTED_MAX: usize = 8000;
+const STDOUT_LABEL: &str = "stdout:\n";
+const STDERR_LABEL: &str = "\n\nstderr:\n";
+
+/// What a failed check or measure printed, at most [`PRINTED_MAX`] bytes: the end of stdout and
+/// the end of stderr, each cut to its own share so that neither pushes the other out (a test
+/// runner names the failing test on one and logs on the other), labelled when both have text.
+fn printed(output: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (stdout, stderr) = (stdout.trim(), stderr.trim());
+    if stdout.is_empty() || stderr.is_empty() {
+        return crate::gh::clip_to(if stdout.is_empty() { stderr } else { stdout }, PRINTED_MAX);
+    }
+    let budget = PRINTED_MAX - STDOUT_LABEL.len() - STDERR_LABEL.len();
+    let (out_share, err_share) = shares(stdout.len(), stderr.len(), budget);
+    format!(
+        "{STDOUT_LABEL}{}{STDERR_LABEL}{}",
+        crate::gh::clip_to(stdout, out_share),
+        crate::gh::clip_to(stderr, err_share)
+    )
+}
+
+/// How many of `budget` bytes go to each of two texts `a` and `b` bytes long: half each, and
+/// what one needs less than its half goes to the other.
+fn shares(a: usize, b: usize, budget: usize) -> (usize, usize) {
+    let half = budget / 2;
+    if a <= half {
+        (a, budget - a)
+    } else if b <= half {
+        (budget - b, b)
+    } else {
+        (half, budget - half)
+    }
 }
 
 /// Run a Huolto axis's `measure command` (a program and its arguments) in `dir` where the checks
@@ -123,7 +160,7 @@ fn run_measure_in(
     if !output.status.success() {
         anyhow::bail!(
             "the measure `{shown}` failed; fix it or the axis's `measure` line in .paja/huolto:\n\n{}",
-            tail(&output)
+            printed(&output)
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
@@ -313,6 +350,100 @@ mod tests {
             "{failed}"
         );
         assert!(failed.contains(".paja/huolto"), "{failed}");
+        let noise = "log line\n".repeat(3000);
+        let failed = run_measure_in(
+            &Recording::default(),
+            Path::new("/work"),
+            &[],
+            &command,
+            |_| {
+                Ok(Output {
+                    status: exited(1),
+                    stdout: b"counted 3 of 7".to_vec(),
+                    stderr: noise.clone().into_bytes(),
+                })
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            failed.contains("stdout:\ncounted 3 of 7\n\nstderr:\n…"),
+            "{failed}"
+        );
+    }
+
+    /// The feedback of one check, `test`, that fails having printed `stdout` and `stderr`.
+    fn failed_with(stdout: &[u8], stderr: &[u8]) -> String {
+        let checks = ["test".to_string()];
+        run_checks_in(
+            &Recording::default(),
+            Path::new("/work"),
+            &[],
+            &checks,
+            |_| {
+                Ok(Output {
+                    status: exited(101),
+                    stdout: stdout.to_vec(),
+                    stderr: stderr.to_vec(),
+                })
+            },
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    /// The most bytes of output the feedback holds, after its `` `test` failed:`` line.
+    const MAX: usize = 8000;
+    const HEAD: &str = "`test` failed:\n\n";
+
+    #[test]
+    fn a_noisy_stderr_never_pushes_the_failing_test_out() {
+        let mut stdout = "running 900 tests\n".repeat(400);
+        stdout.push_str("---- jono::tests::claims_win stdout ----\npanicked at 'boom'\n");
+        let mut stderr = "paja: building round 1\n".repeat(900);
+        stderr.push_str("error: test failed, to rerun pass `--lib`");
+        assert!(stderr.len() > 20_000);
+        let said = failed_with(stdout.as_bytes(), stderr.as_bytes());
+        assert!(said.contains("jono::tests::claims_win"), "{said}");
+        assert!(said.contains("panicked at 'boom'"), "{said}");
+        assert!(said.ends_with("error: test failed, to rerun pass `--lib`"));
+        assert!(said.contains("stdout:\n…") && said.contains("\n\nstderr:\n…"));
+        assert!(said.len() - HEAD.len() <= MAX, "{}", said.len());
+    }
+
+    #[test]
+    fn a_quiet_stream_leaves_its_share_to_the_other() {
+        let stderr = "x".repeat(20_000);
+        let said = failed_with(b"test a ... FAILED", stderr.as_bytes());
+        assert!(said.contains("stdout:\ntest a ... FAILED\n\nstderr:\n…"));
+        assert_eq!(said.len() - HEAD.len(), MAX);
+    }
+
+    #[test]
+    fn one_stream_alone_gets_the_whole_budget_unlabelled() {
+        let text = "y".repeat(20_000);
+        for said in [
+            failed_with(text.as_bytes(), b""),
+            failed_with(b"  \n", text.as_bytes()),
+        ] {
+            let printed = said.strip_prefix(HEAD).unwrap();
+            assert!(printed.starts_with('…') && !printed.contains("stdout"));
+            assert_eq!(printed.len(), MAX);
+        }
+        assert_eq!(failed_with(b"", b"short\n"), format!("{HEAD}short"));
+    }
+
+    #[test]
+    fn the_cut_never_splits_a_character() {
+        // Two- and three-byte characters on both streams, whatever byte each cut falls on.
+        for pad in 0..3 {
+            let stdout = format!("{}{}", "a".repeat(pad), "ä€".repeat(3000));
+            let stderr = format!("{}{}", "b".repeat(pad), "€ö".repeat(3000));
+            let said = failed_with(stdout.as_bytes(), stderr.as_bytes());
+            assert!(!said.contains('\u{FFFD}'), "{said}");
+            assert!(said.ends_with("€ö") && said.contains("ä€\n\nstderr:\n…"));
+            assert!(said.len() - HEAD.len() <= MAX);
+        }
     }
 
     #[test]
