@@ -9,9 +9,9 @@ use std::time::Instant;
 use anyhow::{anyhow, bail, Result};
 
 use super::{
-    Author, BranchRead, Checks, Comment, Forge, IssueState, Label, MergeMethod, NewLabel,
-    NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread,
-    Unmergeable, Unmerged, TITLED_LIMIT,
+    Author, BranchRead, CheckHistory, Checks, Comment, Forge, IssueState, Label, MergeMethod,
+    NewLabel, NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset,
+    Thread, Unmergeable, Unmerged, TITLED_LIMIT,
 };
 
 pub(crate) const REPO: &str = "acme/app";
@@ -77,6 +77,9 @@ pub(crate) struct State {
     pub(crate) checks: Vec<Checks>,
     /// How many times the checks were watched.
     pub(crate) watched: usize,
+    /// What each read of a pull request's check history finds, in turn; the last stays. None
+    /// before, and nothing finished on the head, when empty.
+    pub(crate) history: Vec<CheckHistory>,
     /// Why the next merge fails, when it does.
     pub(crate) unmergeable: Option<Unmergeable>,
     /// The head commit the last [`Forge::merge_at`] was pinned to.
@@ -436,6 +439,19 @@ impl Forge for FakeForge {
             _ => state.checks.remove(0),
         };
         Ok(found)
+    }
+
+    fn check_history(&self, pr: &str) -> Result<CheckHistory> {
+        self.check("check_history")?;
+        let mut state = self.0.borrow_mut();
+        if !state.pulls.contains_key(pr) {
+            bail!("no pull request {pr}");
+        }
+        Ok(match state.history.len() {
+            0 => CheckHistory::default(),
+            1 => state.history[0].clone(),
+            _ => state.history.remove(0),
+        })
     }
 
     fn merge(&self, _repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged> {

@@ -67,11 +67,29 @@ pub(crate) fn clip(text: &str) -> String {
     if text.len() <= MAX {
         return text.to_string();
     }
-    let mut cut = text.len() - MAX;
+    format!("…{}", last(text, MAX))
+}
+
+/// `text`, or an ellipsis and as much of its end as fits when it is longer than `max` bytes:
+/// never more than `max` bytes, and never a split character.
+pub(crate) fn clip_to(text: &str, max: usize) -> String {
+    const ELLIPSIS: &str = "…";
+    if text.len() <= max {
+        return text.to_string();
+    }
+    format!(
+        "{ELLIPSIS}{}",
+        last(text, max.saturating_sub(ELLIPSIS.len()))
+    )
+}
+
+/// The end of `text`, at most `keep` bytes of it, starting on a character boundary.
+fn last(text: &str, keep: usize) -> &str {
+    let mut cut = text.len().saturating_sub(keep);
     while !text.is_char_boundary(cut) {
         cut += 1;
     }
-    format!("…{}", &text[cut..])
+    &text[cut..]
 }
 
 /// `gh args` in the checkout at `dir`, its trimmed stdout, or an error that names the command

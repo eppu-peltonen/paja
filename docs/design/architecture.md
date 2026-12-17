@@ -706,8 +706,13 @@ three more):
    lists each report under its step, the board marks the item's card while its latest run has one and its feed shows
    it, and `paja run --check` warns (Mestari `reported problems`) when the same text, trimmed and lower-cased, was
    reported by two or more runs in the last week. A report is the agent's words: Paja shows it and never acts on it.
-2. Vasara runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, and so
-   does a check run that changed the worktree, its index or its commits, which are put back first. The checks start from
+2. Vasara runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, its
+   feedback the failing command and the end of what it printed, at most 8,000 bytes: the end of stdout and the end of
+   stderr, each cut to half of that so neither pushes the other out (a test runner names the failing test on one and
+   logs on the other), a stream that needs less leaving the rest to the other, both labelled when both have text,
+   never a split character and nothing parsed from any runner's output; a failed Huolto `measure command` reports the
+   same. A check run that changed the worktree, its index or its commits goes back to the builder too, once they are
+   put back. The checks start from
    a fresh index, so the only assume-unchanged or skip-worktree flags left are the ones git itself puts back (sparse
    checkout's, or the owner's `core.ignoreStat`); a check run that changes those flags changed the index. When the
    branch itself left files hidden behind such flags (flags the rebuilt index doesn't put back), the rebuild drops any
@@ -975,7 +980,10 @@ the builder resolves them and commits, which finishes the merge. A merge it leav
 and goes back to it, naming the files that still conflict and any review blockers.
 
 On `land`, Mestari pushes the exact commit the checks and reviewers judged as the branch, then asks GitHub through
-`forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and merge it, and marks
+`forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and, once every listed
+check passed, for every check that ran on the pull request's earlier commits or on the pull request last merged into
+the default branch to finish on its head too (`Forge::check_history`, `forge/gh_forge/history.rs`;
+[landing](landing.md)), and merge it, and marks
 the item landed. The wait has a limit, 120 minutes unless
 `.paja/ci` names a `wait <minutes>` and counting the wait for checks to appear, since the run holds the repository's
 turn to land through it: CI still going at the limit lets the turn go and waits again from the back, and after the

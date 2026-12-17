@@ -176,6 +176,17 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   answer to is not the builder's to fix: the run lets the turn go and waits again from the back, merging in whatever
   landed meanwhile as before. After the third such wait it asks the person straight away, with Mestari's own brief
   and one recommended answer (wait for CI again); no agent can make GitHub run CI, so the arbiter is skipped.
+- **Green CI means every expected check finished.** GitHub lists only the check runs that exist, and a job queued for
+  a busy self-hosted runner, or a workflow GitHub hasn't started yet, can be missing from that list when the rest has
+  passed. So once every listed check has passed, Paja asks GitHub (`Forge::check_history`, one GraphQL query) which
+  checks ran on the pull request's earlier commits and on the last commit of the pull request last merged into the
+  default branch, and waits for each of them, by name, to have a finished run on the commit being merged (found by its
+  id, not by where GitHub lists it); once they all have, one more watch, which now lists them, says whether they
+  passed, so one that ended red after the first watch is a red CI. One that
+  hasn't appeared is still going, never passed: the wait goes on, looking again every 30 seconds within the same
+  limit, and one still missing at the limit is CI still going, its question naming it. A workflow must therefore
+  start its jobs on every pull request (no `paths` filter); a job that has nothing to check passes, as Paja's own CI
+  does. A check that no longer runs on the pull request (renamed or removed) is the person's to merge past.
 
 ## Escalate, don't wait
 
