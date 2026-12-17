@@ -342,6 +342,25 @@ fn an_open_issue_outside_the_queue_is_the_persons_and_a_queued_one_is_not() {
 }
 
 #[test]
+fn a_run_that_finds_nothing_ready_names_the_person_item_once() {
+    let (_dir, home) = home();
+    let forge = FakeForge::default();
+    forge.put(1, "Depends on #16", &["factory"]);
+    forge.put(16, "", &[]);
+    sync_on(&home, &forge, &Labels::default(), &QueueRules::default()).unwrap();
+    let text = super::waiting(&home, REPO).unwrap().unwrap();
+    assert!(
+        text.contains("#1 waits on you: close #16 when it's done"),
+        "{text}"
+    );
+    let line = format!(
+        "waits on you: close #16 \"Issue 16\" when it's done \
+         (https://example.com/{REPO}/issues/16, holds #1)"
+    );
+    assert_eq!(text.matches(&line).count(), 1, "{text}");
+}
+
+#[test]
 fn an_open_pull_request_is_waited_on_but_not_the_persons() {
     let (_dir, home) = home();
     let forge = FakeForge::default();
