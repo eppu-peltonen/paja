@@ -9,7 +9,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, Result};
 
-use super::checks::run_checks;
+use super::checks::{run_checks, Failed};
 use super::land::{land, Landing};
 use super::vcs::Vcs;
 use super::{Config, Scene};
@@ -32,7 +32,7 @@ pub(super) struct ToLand<'a> {
 pub(super) trait World {
     /// Run Vasara's check commands in the worktree `dir`: the first failure's command and
     /// output, or None when every one passed.
-    fn run_checks(&self, dir: &Path, checks: &[String]) -> Result<Option<String>>;
+    fn run_checks(&self, dir: &Path, checks: &[String]) -> Result<Option<Failed>>;
     /// Renew this factory's claim on the item `number` of the checkout `repo` on GitHub.
     fn renew_claim(&self, home: &Home, repo: &Path, number: u64) -> Result<()>;
     /// Fail, saying why, unless `item`'s issue still has an author who may write work and the
@@ -47,7 +47,7 @@ pub(super) trait World {
 pub(super) struct Live;
 
 impl World for Live {
-    fn run_checks(&self, dir: &Path, checks: &[String]) -> Result<Option<String>> {
+    fn run_checks(&self, dir: &Path, checks: &[String]) -> Result<Option<Failed>> {
         run_checks(dir, checks)
     }
 

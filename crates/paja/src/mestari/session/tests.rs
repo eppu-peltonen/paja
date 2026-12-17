@@ -243,6 +243,7 @@ fn a_reviewer_at_its_turn_limit_gets_one_focused_retry_and_the_other_verdict_sta
         steps: &mut steps,
         reused: None,
         skip_build: false,
+        repeated: None,
     };
     let mut one = |reviewer, role, focused| {
         ask_reviewer(&scene, &[], "Review it.".into(), reviewer, role, focused)

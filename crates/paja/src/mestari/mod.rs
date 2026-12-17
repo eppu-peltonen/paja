@@ -80,8 +80,8 @@ use builder::{builder_prompt, Built};
 use checks::hidden_index_flags;
 pub(crate) use decide::boundary_list;
 use decide::{
-    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
-    Phase, Prior, Reviewed, RoundEnd, RunState, Then,
+    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
+    Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
 pub use detect::{init_agent, scratch_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
@@ -475,6 +475,8 @@ struct Reviewing<'a> {
     /// The `Settled:` lines of the fix's builder, where it settled a step of `prior`'s plan
     /// another way than suggested.
     settled: &'a [String],
+    /// A check that failed and passed when repeated on `checked`.
+    repeated: Option<&'a checks::Repeated>,
 }
 
 pub struct RunOptions<'a> {
@@ -1063,11 +1065,12 @@ struct Round<'r> {
     number: u32,
     /// The steps that ran in it but are not yet in a `run.round` event.
     steps: &'r mut Vec<StepUsage>,
-    /// What the cut-off round had, which only that round may reuse: the commit its checks
-    /// passed on and the default branch's tip they ran against.
-    reused: Option<(String, String)>,
+    /// What the cut-off round had, which only that round may reuse: where its checks passed.
+    reused: Option<CheckedAt>,
     /// The cut-off round's build is committed and untouched since, so it isn't built again.
     skip_build: bool,
+    /// A check that failed and passed when repeated on the commit its reviewers read.
+    repeated: Option<checks::Repeated>,
 }
 
 /// How a pass came to run its item.
@@ -1293,7 +1296,7 @@ fn begin_round<'r>(
     let reused = if cut_off { state.reuse.take() } else { None };
     let approval = if cut_off { state.approved.take() } else { None };
     let skip_build = match &reused {
-        Some((commit, _)) => untouched_at(ctx.vcs, commit)?,
+        Some(at) => untouched_at(ctx.vcs, &at.commit)?,
         None => false,
     };
     // An approval holds only while the build is skipped. Merging the default branch in
@@ -1307,6 +1310,7 @@ fn begin_round<'r>(
         steps,
         reused,
         skip_build,
+        repeated: None,
     })
 }
 
@@ -1560,12 +1564,11 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
     let (vcs, round) = (ctx.vcs, now.number);
     state.checked = vcs.head()?;
     let checked = &state.checked;
-    let skip_checks = match &now.reused {
-        Some((commit, at)) => commit == checked && *at == state.base && untouched_at(vcs, checked)?,
-        None => false,
-    };
-    if skip_checks {
+    // Reused, a check that passed only when repeated is still told to this round's reviewers.
+    let reused = (now.reused.clone()).filter(|at| at.commit == *checked && at.base == state.base);
+    if reused.is_some() && untouched_at(vcs, checked)? {
         progress("Vasara's checks already passed on this commit; skipping them");
+        now.repeated = reused.and_then(|at| at.repeated);
     } else {
         let (hidden, fresh) = hidden_index_flags(vcs, checked)?;
         if let Some(hidden) = hidden {
@@ -1576,6 +1579,7 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
                 let landing = state.approval.is_some();
                 let scene = ctx.scene(&state.base);
                 record_checked(&scene, round, checked, &passed, landing)?;
+                now.repeated = passed.repeated;
             }
             Judged::Failed { verdict, failure } => return Ok(Checks::Failed { verdict, failure }),
         }
@@ -1626,11 +1630,13 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
         None => outside(&state.follow_ups),
     };
     let (scene, round, of) = (ctx.scene(&state.base), now.number, state.reviewers() as u32);
+    let repeated = now.repeated.take();
     let reviewing = Reviewing {
         checked: &state.checked,
         prior: state.fix_only(),
         noted: &noted,
         settled: &state.settled,
+        repeated: repeated.as_ref(),
     };
     // Each review, its transcript published however it ended.
     let mut one = |reviewer: u32, role: &'static str, retried: bool| {
@@ -2428,10 +2434,11 @@ enum Judged {
     },
 }
 
-/// What passed, as `run.checked` records it.
+/// What passed, as `run.checked` records it, and a check that passed only when repeated.
 struct Passed {
     checks: usize,
     structure: crate::structure::Counts,
+    repeated: Option<checks::Repeated>,
 }
 
 /// Judge `checked` by Vasara's structure rules against `base` (quick: it reads the commit), then,
@@ -2480,7 +2487,6 @@ fn vasara(
         ));
     }
     stop_point()?;
-    let guard = vcs.watch()?;
     progress(&format!(
         "running Vasara's checks ({} command{})",
         checks.len(),
@@ -2501,23 +2507,40 @@ fn vasara(
             .then(|| outside.len() - MAX_PATHS_SHOWN),
     };
     RunEvent::Step(step_of(item, round, "checks", on)).record(home)?;
-    let result = ctx.world.run_checks(&env.path, checks);
-    guard.check("Vasara's checks")?;
-    let mut failed = result;
-    let changed = vcs.changed()?;
-    if vcs.head()? != checked || vcs.index()? != flags || !changed.is_empty() {
-        vcs.put_back(checked)?;
-        if let Ok(failure) = &mut failed {
-            failure.get_or_insert_with(|| checks::moved(&changed));
+    let judged = checks::judge(checks, |checks| {
+        let guard = vcs.watch()?;
+        let failed = ctx.world.run_checks(&env.path, checks);
+        guard.check("Vasara's checks")?;
+        let changed = vcs.changed()?;
+        let moved = vcs.head()? != checked || vcs.index()? != flags || !changed.is_empty();
+        if moved {
+            vcs.put_back(checked)?;
         }
+        let moved = moved.then_some(changed);
+        Ok(checks::Ran {
+            failed: failed?,
+            moved,
+        })
+    })?;
+    if let Some(repeated) = &judged.repeated {
+        let (scene, said) = (ctx.scene(base), [checks::problem(repeated)]);
+        problems::report(
+            &scene,
+            (round, "checks", None),
+            &said,
+            &StepUsage::default(),
+        );
     }
-    if let Some(failure) = failed? {
+    if let Some(failure) = judged.failure {
         let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
+    let (checks, structure) = (checks.len(), judgement.counts());
+    let repeated = judged.repeated;
     Ok(Judged::Passed(Passed {
-        checks: checks.len(),
-        structure: judgement.counts(),
+        checks,
+        structure,
+        repeated,
     }))
 }
 
@@ -2625,6 +2648,7 @@ fn record_checked(
         checks_passed: Some(passed.checks),
         structure: Some(passed.structure),
         landing,
+        repeated: passed.repeated.clone(),
     })
     .record(scene.home)?;
     Ok(())
@@ -2685,6 +2709,7 @@ mod tests {
             prior,
             noted,
             settled: &[],
+            repeated: None,
         }
     }
 
@@ -3253,35 +3278,6 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_and_platform_are_high_risk() {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
-        )
-        .unwrap();
-        let prefixes = super::lines(&text);
-        for file in ["crates/paja/src/sandbox.rs", "crates/paja/src/platform.rs"] {
-            assert!(super::is_high_risk(file, &prefixes), "{file}");
-        }
-    }
-
-    #[test]
-    fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
-        let text = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
-        )
-        .unwrap();
-        let prefixes = super::lines(&text);
-        for file in ["agent.rs", "land.rs", "mod.rs", "plan.rs"] {
-            let path = format!("crates/paja/src/mestari/{file}");
-            assert!(super::is_high_risk(&path, &prefixes), "{path}");
-        }
-        for file in ["usage.rs", "progress.rs", "follow_ups.rs", "builder.rs"] {
-            let path = format!("crates/paja/src/mestari/{file}");
-            assert!(!super::is_high_risk(&path, &prefixes), "{path}");
-        }
-    }
-
-    #[test]
     fn nested_configuration_is_high_risk() {
         let prefixes: Vec<String> = [".cargo/", "CLAUDE.md", "crates/paja/src/hook.rs"]
             .map(String::from)
@@ -3772,7 +3768,8 @@ mod tests {
         use serde_json::json;
         let at = |events: &[(&str, serde_json::Value)]| {
             let point = super::resume_point(&item_log(events), "o/r", 7);
-            (point.round, point.feedback, point.checked)
+            let checked = point.checked.map(|c| (c.commit, c.base));
+            (point.round, point.feedback, checked)
         };
         // Nothing yet: round 1.
         assert_eq!(at(&[]), (1, String::new(), None));
@@ -3897,7 +3894,10 @@ mod tests {
             ("c1", "m1")
         );
         assert_eq!(point.round, 5);
-        assert_eq!(point.checked, Some(("m1".into(), "b1".into())));
+        assert_eq!(
+            point.checked.map(|c| (c.commit, c.base)),
+            Some(("m1".into(), "b1".into()))
+        );
         // A rebuild after the approval, checked and then stopped in its review.
         let point = resumed(&[
             checked_as("c1", false),

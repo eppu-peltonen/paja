@@ -17,7 +17,7 @@ mod steps;
 mod tests;
 
 pub(super) use environment::question as environment_question;
-pub(super) use state::{outside, Approval, Prior, RunState};
+pub(super) use state::{outside, Approval, CheckedAt, Prior, RunState};
 pub(super) use steps::{
     Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,
     Then,

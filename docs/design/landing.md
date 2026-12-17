@@ -176,6 +176,19 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   answer to is not the builder's to fix: the run lets the turn go and waits again from the back, merging in whatever
   landed meanwhile as before. After the third such wait it asks the person straight away, with Mestari's own brief
   and one recommended answer (wait for CI again); no agent can make GitHub run CI, so the arbiter is skipped.
+- **A failed check runs once more before it costs a round.** When one of Vasara's check commands fails and its run
+  left the worktree, its index and its commits as they were, Vasara runs that command again on the same commit, then
+  the commands after it. Only the failed command is repeated, and only once per judgement: if it fails again, or a
+  later command fails, the round goes back to the builder with that second run's output; a run that changed the tree
+  is never repeated. This holds for the checks at the turn to land too; a red CI still goes back to the builder. A
+  command that passes the second time isn't hidden: Mestari records a `run.problem` of the `checks` step naming the
+  command, that it failed once and passed on the same commit, and the end of the first run's output, so it shows in
+  the run record and in Desk, and `paja run --check` warns when the same command keeps coming back (problems count as
+  the same by their first line). The round's reviewers are told the same and asked to block the change if it adds or
+  touches what failed, or could have caused the failure; otherwise they judge it as usual. The repeat is kept in the
+  `run.checked` event too (`repeated`: the command and the end of its first output; absent when nothing was
+  repeated), so a resumed run that skips the checks on that commit still tells its reviewers. A check that fails
+  every time still stops the change.
 - **Green CI means every expected check finished.** GitHub lists only the check runs that exist, and a job queued for
   a busy self-hosted runner, or a workflow GitHub hasn't started yet, can be missing from that list when the rest has
   passed. So once every listed check has passed, Paja asks GitHub (`Forge::check_history`, one GraphQL query) which

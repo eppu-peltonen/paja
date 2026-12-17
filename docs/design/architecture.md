@@ -454,7 +454,8 @@ run event of the item since it was last queued, claimed or answered, not only th
 again before it records a round keeps its round count and blockers: the round, the feedback for the builder, and the
 reviewed commit, blockers and follow-ups the next review narrows itself to. When the checks passed on the branch's HEAD
 (`run.checked`, with the default branch tip they ran against) and the worktree is clean, with no index flags, it skips
-the build; if the default branch is also unchanged it skips the checks too and goes straight to the review. When every
+the build; if the default branch is also unchanged it skips the checks too and goes straight to the review, whose
+reviewers are told of a check that passed only when repeated (`run.checked`'s `repeated`, see `landing.md`). When every
 reviewer had already approved that very commit (a run stopped waiting for the turn to land, or in the CI wait), and as
 many reviewers as the change needs now, it skips the review as well ("resuming #5 in round 1: the review approved
 abc1234, which was waiting to land") and goes on to land with the findings that review approved with. If the default
@@ -701,14 +702,17 @@ three more):
    run (`repo` too for the interview and a new project), and Posti sends one notice per such session. Each step's spend (`run.round`'s `steps`) also carries `refused`, the
    program (or tool) of each call the deny-list hook refused in that session, read from the stream where the hook's
    `Blocked by Paja's deny-list` result reaches it (`agent/stream.rs`); three or more in one step are recorded as a
-   `run.problem` of Mestari's own naming the programs. The first `run.problem` of a run sends one Posti notice
+   `run.problem` of Mestari's own naming the programs, as is a check command that failed once and passed when Vasara
+   ran it again on the same commit (`landing.md`). The first `run.problem` of a run sends one Posti notice
    (`problem`), which names the item and round but not the report, since a push leaves the machine. The run record
    lists each report under its step, the board marks the item's card while its latest run has one and its feed shows
-   it, and `paja run --check` warns (Mestari `reported problems`) when the same text, trimmed and lower-cased, was
-   reported by two or more runs in the last week. A report is the agent's words: Paja shows it and never acts on it.
+   it, and `paja run --check` warns (Mestari `reported problems`) when the same first line, trimmed and
+   lower-cased, was reported by two or more runs in the last week, quoting that line. A report is the agent's words:
+   Paja shows it and never acts on it.
 2. Vasara first judges the commit by its structure rules (below), which read only the committed tree and take moments;
    a failure there ends the checks with verdict `structure`, and no command runs. Once the structure passes, Vasara
-   runs each command in `.paja/checks`, read from the default branch. A failure goes back to the builder, its
+   runs each command in `.paja/checks`, read from the default branch. A failed command that left the tree as it was
+   runs once more on the same commit (`landing.md`). A failure goes back to the builder, its
    feedback the failing command and the end of what it printed, at most 8,000 bytes: the end of stdout and the end of
    stderr, each cut to half of that so neither pushes the other out (a test runner names the failing test on one and
    logs on the other), a stream that needs less leaving the rest to the other, both labelled when both have text,

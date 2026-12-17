@@ -6971,6 +6971,48 @@ fn build_prints_refusals(f: &Factory, refused: &[&str], result: &str) {
     std::fs::write(f.tmp.path().join("stream.jsonl"), text).unwrap();
 }
 
+/// A check that fails the first time and passes when Vasara runs it again on the same commit
+/// doesn't cost a round: the change lands, and the run record shows the problem.
+#[test]
+fn a_check_that_fails_once_and_passes_when_repeated_lands_and_is_recorded() {
+    let f = Factory::new("true\n", "land");
+    // The mark it leaves is outside the worktree, so the first run changed nothing there.
+    let d = slash(f.tmp.path());
+    f.on_main(
+        ".paja/checks",
+        &format!(
+            "if [ -f {d}/flaked ]; then true; else touch {d}/flaked; \
+             echo 'timing::waits ... FAILED'; false; fi\n"
+        ),
+    );
+    let (report, stderr) = f.run_with_stderr();
+    assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
+    assert!(stderr.contains("running it once more"), "{stderr}");
+    let rounds = events_of(&f, "run.round");
+    assert_eq!(rounds.len(), 1, "{rounds:?}");
+    assert_eq!(rounds[0]["data"]["verdict"], "land", "{rounds:?}");
+    let problems = events_of(&f, "run.problem");
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0]["data"]["role"], "checks", "{problems:?}");
+    let record = record_of(&f, 5);
+    let steps = record["runs"][0]["rounds"][0]["steps"].as_array().unwrap();
+    let checks = steps
+        .iter()
+        .find(|s| s["role"] == "checks")
+        .unwrap_or_else(|| panic!("{record}"));
+    let problem = checks["problems"][0].as_str().unwrap_or_default();
+    assert!(
+        problem.contains("failed once and passed when run again on the same commit")
+            && problem.contains("timing::waits ... FAILED"),
+        "{record}"
+    );
+    let review = review_prompts(&f).pop().unwrap();
+    assert!(
+        review.contains("failed the first time it ran on this commit"),
+        "{review}"
+    );
+}
+
 #[test]
 fn a_builder_that_reports_a_problem_still_goes_to_checks_and_review_and_the_person_hears_once() {
     let f = Factory::new("true\n", "land");
@@ -7923,6 +7965,22 @@ fn outside_findings_survive_failed_checks_at_the_turn_to_land() {
     );
 }
 
+/// Set main's one check to fail its first two runs, its first and the one Vasara repeats, which
+/// fails the round they are in, and then pass.
+fn fails_one_round(f: &Factory) {
+    let blocks = ["block-1", "block-2"].map(|name| f.tmp.path().join(name));
+    for block in &blocks {
+        std::fs::write(block, "").unwrap();
+    }
+    let [one, two] = blocks.map(|block| slash(&block));
+    f.on_main(
+        ".paja/checks",
+        &format!(
+            "if [ -f {one} ]; then rm {one}; false; elif [ -f {two} ]; then rm {two}; false; fi\n"
+        ),
+    );
+}
+
 /// The review prompts the fake `claude` was given, in order.
 fn review_prompts(f: &Factory) -> Vec<String> {
     f.claude_calls()
@@ -8085,14 +8143,7 @@ fn an_approved_change_whose_checks_fail_after_main_moved_goes_back_and_is_review
     std::fs::write(dir.join("ci-hold"), "").unwrap();
     interrupt_run(&f, "ci-waiting");
     std::fs::remove_file(dir.join("ci-hold")).unwrap();
-    let block = dir.join("block");
-    std::fs::write(&block, "").unwrap();
-    // Fails once, then passes.
-    let b = slash(&block);
-    f.on_main(
-        ".paja/checks",
-        &format!("test ! -f {b} || {{ rm {b}; false; }}\n"),
-    );
+    fails_one_round(&f);
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
     let rounds = events_of(&f, "run.round");
@@ -8120,14 +8171,7 @@ fn a_run_through_failed_checks_and_a_changes_review_records_its_rounds_in_order(
     let f = Factory::new("true\n", "changes");
     let dir = f.tmp.path();
     std::fs::write(dir.join("verdict-second.txt"), "land").unwrap();
-    let block = dir.join("block");
-    std::fs::write(&block, "").unwrap();
-    // Fails once, then passes.
-    let b = slash(&block);
-    f.on_main(
-        ".paja/checks",
-        &format!("test ! -f {b} || {{ rm {b}; false; }}\n"),
-    );
+    fails_one_round(&f);
     let (report, stderr) = f.run_with_stderr();
     assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
     let (_, log) = paja(&f.home, &f.repo, &["log"]);

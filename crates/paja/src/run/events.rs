@@ -124,7 +124,8 @@ pub struct Counts {
 }
 
 /// Vasara's checks passed on a commit: `{repo, number, round, commit, base, checks_passed,
-/// structure, landing}` (`structure` and `landing` on newer events only). `landing`: the commit
+/// structure, landing, repeated}` (`structure` and `landing` on newer events only, `repeated`
+/// only when a check passed when run again). `landing`: the commit
 /// is Paja's own merge of the default branch into an approved change, checked again before it
 /// lands.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +145,17 @@ pub struct Checked {
     pub structure: Option<Counts>,
     #[serde(default)]
     pub landing: bool,
+    /// A check command that passed only when run again; none on older events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeated: Option<Repeated>,
+}
+
+/// A check command that failed, left the worktree as it was and passed when run once more on
+/// the same commit: `{command, first}`, `first` the end of its first run's output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repeated {
+    pub command: String,
+    pub first: String,
 }
 
 /// The files a round's change touches against the default branch, once its checks passed:

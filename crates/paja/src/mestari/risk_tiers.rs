@@ -1,7 +1,7 @@
 //! Every source file is placed in a risk tier on purpose: in `.paja/high-risk`, or in the list
 //! here of the files reviewed at standard risk. High risk itself, so the list can't grow at
 //! standard risk. Every safety boundary entry (`.paja/boundary`) names a path that exists and is
-//! high risk.
+//! high risk. And `is_high_risk` places the files Paja's own safety rests on as high risk.
 
 #[test]
 fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
@@ -228,6 +228,35 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
             src.join(name).is_file(),
             "{name} is listed as standard risk but is gone"
         );
+    }
+}
+
+#[test]
+fn sandbox_and_platform_are_high_risk() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
+    )
+    .unwrap();
+    let prefixes = super::lines(&text);
+    for file in ["crates/paja/src/sandbox.rs", "crates/paja/src/platform.rs"] {
+        assert!(super::is_high_risk(file, &prefixes), "{file}");
+    }
+}
+
+#[test]
+fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.paja/high-risk"),
+    )
+    .unwrap();
+    let prefixes = super::lines(&text);
+    for file in ["agent.rs", "land.rs", "mod.rs", "plan.rs"] {
+        let path = format!("crates/paja/src/mestari/{file}");
+        assert!(super::is_high_risk(&path, &prefixes), "{path}");
+    }
+    for file in ["usage.rs", "progress.rs", "follow_ups.rs", "builder.rs"] {
+        let path = format!("crates/paja/src/mestari/{file}");
+        assert!(!super::is_high_risk(&path, &prefixes), "{path}");
     }
 }
 

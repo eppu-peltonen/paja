@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 
 use super::builder::answers;
+use super::checks::Repeated;
 use super::follow_ups::Finding;
 use super::problems::{property, report_problems, Reports};
 use super::{programs_prose, ReviewVerdict, Reviewing};
@@ -91,9 +92,10 @@ pub(super) fn review_prompt(
          limit are listed in the public pull request, so never copy secrets, environment \
          details or run output into them.\n\n\
          Vasara's checks (every command in `.paja/checks` on the default branch: {checks}) already passed at \
-         {checked}, the commit you are judging, so don't run them again. {probe}Read-only git \
-         is fine; you can't change files.\n\n{report}\n",
+         {checked}, the commit you are judging, so don't run them again. {repeated}{probe}\
+         Read-only git is fine; you can't change files.\n\n{report}\n",
         report = report_problems(Reports::Schema("problems")),
+        repeated = reviewing.repeated.map(repeated_check).unwrap_or_default(),
         rules = DESIGN_RULES,
         agent_rules = AGENT_RULES,
         desk = DESK_BLOCKER,
@@ -120,6 +122,22 @@ pub(super) fn review_prompt(
         title = item.title,
         body = item.body,
         answers = answers(item)
+    )
+}
+
+/// What a reviewer is told of a check that failed on the commit and passed when run again: a
+/// blocker when the change could be why it failed.
+fn repeated_check(repeated: &Repeated) -> String {
+    format!(
+        "But `{command}` failed the first time it ran on this commit and passed when run again \
+         on it, so a test may fail only sometimes. The end of its first run's output:\n\n\
+         {first}\n\n\
+         Find what failed. If the change adds or touches it, or could have caused the failure \
+         (timing, ordering, shared state or files, the environment), that is a blocker: name \
+         what failed in `finding` and how to make it pass every time in `fix`. If the change \
+         has nothing to do with it, judge the change as you would otherwise. ",
+        command = repeated.command,
+        first = repeated.first,
     )
 }
 
@@ -254,6 +272,7 @@ mod tests {
             prior,
             noted: &[],
             settled: &[],
+            repeated: None,
         }
     }
 
@@ -428,6 +447,29 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_passed_only_when_repeated_is_a_blocker_when_the_change_could_cause_it() {
+        assert!(!first_review().contains("passed when run again"));
+        let repeated = Repeated {
+            command: "cargo test".into(),
+            first: "timing::waits ... FAILED".into(),
+        };
+        let reviewing = Reviewing {
+            repeated: Some(&repeated),
+            ..judging("abc123", None)
+        };
+        let prompt = review_prompt(&item(), "base1", &reviewing, "DIFF", &[], &[]);
+        assert!(
+            prompt.contains("`cargo test` failed the first time it ran on this commit"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("timing::waits ... FAILED"), "{prompt}");
+        assert!(
+            prompt.contains("If the change adds or touches it, or could have caused the failure"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
     fn a_re_review_judges_each_step_by_its_check_and_reads_each_settled_line() {
         let prior = Prior {
             reviewed: "old456".into(),
@@ -440,6 +482,7 @@ mod tests {
             prior: Some(&prior),
             noted: &[],
             settled: &settled,
+            repeated: None,
         };
         let prompt = review_prompt(&item(), "b", &reviewing, "D", &[], &[]);
         assert!(prompt.contains(&prior.blockers), "{prompt}");

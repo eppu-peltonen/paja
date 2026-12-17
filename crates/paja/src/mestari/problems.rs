@@ -267,8 +267,9 @@ type Runs = (String, BTreeSet<(String, Option<u64>, u64)>);
 type Pending = BTreeMap<(String, u64), Vec<(String, String, u64)>>;
 
 /// The problems two or more runs reported within the week before `now_ms`, as the latest
-/// report worded them, with how many runs did. The same problem is the same text after
-/// trimming and lower-casing.
+/// report worded them, with how many runs did. The same problem is the same first line after
+/// trimming and lower-casing, and is quoted by it: the lines after it (the output a repeated
+/// check printed) differ from run to run.
 pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
     let mut run_of: BTreeMap<(String, u64), u64> = BTreeMap::new();
     let mut runs: BTreeMap<String, Runs> = BTreeMap::new();
@@ -295,10 +296,14 @@ pub(super) fn repeated(events: &[Event], now_ms: u64) -> Vec<(String, usize)> {
         if event.ts_ms + WEEK_MS < now_ms {
             continue;
         }
-        let (key, text) = (
-            problem.text.trim().to_lowercase(),
-            problem.text.trim().to_string(),
-        );
+        let first = problem
+            .text
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let (key, text) = (first.to_lowercase(), first.to_string());
         let run = match problem.number {
             Some(number) if problem.role == "plan" => {
                 let waiting = pending.entry((repo, number)).or_default();
