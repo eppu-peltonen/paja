@@ -222,7 +222,11 @@ serves, and nowhere else.
 - **Side panel** (`#side`), on the right: spend, workers and the activity feed, the same on every page. A feed line
   is an item's status change (`<before> →` and its new state), or a problem an agent reported: `reported`, the
   `problem` status indicator and the report's first line, the whole report in its tooltip (`view.js`'s `feedLine`). A
-  report from an agent outside an item's run has no item tag and names its agent (`the triage agent reported`). Its button
+  report from an agent outside an item's run has no item tag and names its agent (`the triage agent reported`). A
+  feed line is two rows in `label-01`: a header row with the time, the item tag (or the agent), the lead, the status
+  indicator and, with every repository shown, the repository, which wraps rather than overflows; and under it, only
+  when there is one, the report's first line at the line's full width, wrapping at words and breaking a long word only
+  when it must. A status change takes one row; lines are `spacing-02` apart, and the feed never scrolls sideways. Its button
   (`»`, `«`) folds it to that button alone and opens it again; Desk remembers the choice across restarts (it is how
   the window looks, not Paja's state). Under Carbon's large breakpoint the side panel moves under the page, which keeps
   the window's height, and the two scroll together: nothing overlaps and nothing is cut.
