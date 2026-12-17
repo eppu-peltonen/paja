@@ -1127,6 +1127,7 @@ fn a_closed_stdout_ends_paja_with_its_exit_code_not_a_panic() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let _end_on_panic = EndOnPanic(run.id());
         drop(run.stdout.take());
         let output = output_within(run, std::time::Duration::from_secs(60));
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -5450,6 +5451,7 @@ fn a_run_resumes_an_item_an_interrupted_run_left_active() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     // Stop the run mid-build, as Ctrl-C or a closed terminal would.
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
@@ -5500,6 +5502,7 @@ fn a_run_holds_the_repository_marker_for_its_whole_life() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
         if let Some(status) = run.try_wait().unwrap() {
@@ -5591,6 +5594,7 @@ fn interrupt_run(f: &Factory, marker: &str) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     // Generous: on a loaded Windows CI runner the whole suite runs for minutes, and a run can take
     // a minute to reach its step. A run that already exited fails at once instead of waiting.
@@ -5683,6 +5687,7 @@ fn slow_run(f: &Factory) -> std::process::Child {
         .process_group(0)
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(child.id());
     wait_for_the_builder(&child, dir);
     child
 }
@@ -6023,6 +6028,7 @@ fn an_interrupted_builder_session_is_resumed_by_the_next_run() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
         assert!(
@@ -6276,6 +6282,7 @@ fn lines_to_first_wait_of_every(f: &Factory, vars: &[(&str, &Path)]) -> (String,
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(every.id());
     // Every wait line, whatever its reason, ends the search, so a pass that fails instead of
     // idling can't keep the test reading forever.
     let waiting = BufReader::new(every.stderr.take().unwrap())
@@ -9215,6 +9222,7 @@ fn run_item_says_when_it_skips_an_item_left_active() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     // Stop the run mid-build of #5, so it stays active.
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
@@ -14541,6 +14549,7 @@ fn a_changed_limit_wakes_a_run_every_waiting_on_a_hold() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(every.id());
     let stderr = every.stderr.take().unwrap();
     // A run that never prints a line the test waits for would block it forever: a watchdog ends
     // the run after two minutes, which closes stderr, so the test fails instead of hanging.
@@ -15120,6 +15129,7 @@ fn run_every_waits_for_the_reset_instead_of_polling() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(every.id());
     let waiting = BufReader::new(every.stderr.take().unwrap())
         .lines()
         .map(|line| line.unwrap())
@@ -15899,6 +15909,7 @@ fn a_hook_without_mestaris_list_blocks_everything() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(child.id());
     use std::io::Write;
     let input = serde_json::json!({
         "tool_name": "Bash",
@@ -16909,6 +16920,7 @@ fn started_unconfirmed(
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let _end_on_panic = EndOnPanic(every.id());
         let lines: Vec<String> = BufReader::new(every.stderr.take().unwrap())
             .lines()
             .map(|line| line.unwrap())
@@ -17389,6 +17401,7 @@ fn hook_with(args: &[&str], input: &str) -> (Option<i32>, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(child.id());
     child
         .stdin
         .take()
@@ -21731,6 +21744,7 @@ fn stop_now_in_the_ci_wait(flag: &str) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let guard = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     while !dir.join("ci-waiting").exists() {
