@@ -88,6 +88,46 @@ fn a_check_that_fails_once_and_passes_when_repeated_goes_on_to_review_and_is_rep
 }
 
 #[test]
+fn a_resumed_review_that_skips_the_checks_is_still_told_of_the_repeated_check() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    // The review stops at the usage limit after the checks passed on the repeat.
+    let limit = crate::mestari::session::UsageLimit {
+        result: None,
+        error: None,
+        resets_at: None,
+        nearly: None,
+        nearly_rejected: false,
+    };
+    let stopped = Answer::new(crate::mestari::session::Ended::UsageLimit(limit), "");
+    let agent = Working::new(&vcs, built(vec![(stopped, None)]));
+    let bench = Bench::default();
+    bench.failures.borrow_mut().push_back(FLAKY);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert!(
+        matches!(report, super::RunReport::UsageLimit { .. }),
+        "{report:?}"
+    );
+    assert_eq!(
+        table.events(EV_CHECKED)[0]["repeated"]["command"],
+        "cargo test"
+    );
+    // The resumed run skips the checks, and its reviewer hears of the repeat all the same.
+    let agent = Working::new(&vcs, vec![(lands("r-2"), None)]);
+    let report = table.run(&agent, &vcs, &bench, true).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    assert_eq!(bench.checks_run.get(), 2);
+    let asked = agent.agent.asked();
+    assert_eq!(asked.len(), 1);
+    let prompt = &asked[0].prompt;
+    assert!(
+        prompt.contains("`cargo test` failed the first time it ran on this commit"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("timing::waits ... FAILED"), "{prompt}");
+}
+
+#[test]
 fn a_check_that_fails_again_when_repeated_fails_the_round_with_the_second_output() {
     let table = table();
     let vcs = FakeVcs::new(BASE);

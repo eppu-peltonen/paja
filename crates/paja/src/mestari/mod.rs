@@ -80,8 +80,8 @@ use builder::{builder_prompt, Built};
 use checks::hidden_index_flags;
 pub(crate) use decide::boundary_list;
 use decide::{
-    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, Checks, Happened, Landed,
-    Phase, Prior, Reviewed, RoundEnd, RunState, Then,
+    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
+    Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
 pub use detect::{init_agent, scratch_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
@@ -1065,9 +1065,8 @@ struct Round<'r> {
     number: u32,
     /// The steps that ran in it but are not yet in a `run.round` event.
     steps: &'r mut Vec<StepUsage>,
-    /// What the cut-off round had, which only that round may reuse: the commit its checks
-    /// passed on and the default branch's tip they ran against.
-    reused: Option<(String, String)>,
+    /// What the cut-off round had, which only that round may reuse: where its checks passed.
+    reused: Option<CheckedAt>,
     /// The cut-off round's build is committed and untouched since, so it isn't built again.
     skip_build: bool,
     /// A check that failed and passed when repeated on the commit its reviewers read.
@@ -1297,7 +1296,7 @@ fn begin_round<'r>(
     let reused = if cut_off { state.reuse.take() } else { None };
     let approval = if cut_off { state.approved.take() } else { None };
     let skip_build = match &reused {
-        Some((commit, _)) => untouched_at(ctx.vcs, commit)?,
+        Some(at) => untouched_at(ctx.vcs, &at.commit)?,
         None => false,
     };
     // An approval holds only while the build is skipped. Merging the default branch in
@@ -1565,12 +1564,11 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
     let (vcs, round) = (ctx.vcs, now.number);
     state.checked = vcs.head()?;
     let checked = &state.checked;
-    let skip_checks = match &now.reused {
-        Some((commit, at)) => commit == checked && *at == state.base && untouched_at(vcs, checked)?,
-        None => false,
-    };
-    if skip_checks {
+    // Reused, a check that passed only when repeated is still told to this round's reviewers.
+    let reused = (now.reused.clone()).filter(|at| at.commit == *checked && at.base == state.base);
+    if reused.is_some() && untouched_at(vcs, checked)? {
         progress("Vasara's checks already passed on this commit; skipping them");
+        now.repeated = reused.and_then(|at| at.repeated);
     } else {
         let (hidden, fresh) = hidden_index_flags(vcs, checked)?;
         if let Some(hidden) = hidden {
@@ -2525,7 +2523,7 @@ fn vasara(
         })
     })?;
     if let Some(repeated) = &judged.repeated {
-        let (scene, said) = (ctx.scene(base), [repeated.problem()]);
+        let (scene, said) = (ctx.scene(base), [checks::problem(repeated)]);
         problems::report(
             &scene,
             (round, "checks", None),
@@ -2650,6 +2648,7 @@ fn record_checked(
         checks_passed: Some(passed.checks),
         structure: Some(passed.structure),
         landing,
+        repeated: passed.repeated.clone(),
     })
     .record(scene.home)?;
     Ok(())
@@ -3769,7 +3768,8 @@ mod tests {
         use serde_json::json;
         let at = |events: &[(&str, serde_json::Value)]| {
             let point = super::resume_point(&item_log(events), "o/r", 7);
-            (point.round, point.feedback, point.checked)
+            let checked = point.checked.map(|c| (c.commit, c.base));
+            (point.round, point.feedback, checked)
         };
         // Nothing yet: round 1.
         assert_eq!(at(&[]), (1, String::new(), None));
@@ -3894,7 +3894,10 @@ mod tests {
             ("c1", "m1")
         );
         assert_eq!(point.round, 5);
-        assert_eq!(point.checked, Some(("m1".into(), "b1".into())));
+        assert_eq!(
+            point.checked.map(|c| (c.commit, c.base)),
+            Some(("m1".into(), "b1".into()))
+        );
         // A rebuild after the approval, checked and then stopped in its review.
         let point = resumed(&[
             checked_as("c1", false),

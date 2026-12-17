@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use super::agent::git_identity;
 use super::vcs::{Index, Vcs};
 use super::{progress, shown_paths};
+pub(super) use crate::run::Repeated;
 use crate::sandbox::{Run, Sandbox, Step};
 
 /// Before the checks: rebuild the index when the branch left files hidden behind
@@ -74,32 +75,23 @@ impl Failed {
 /// note carry, so the problem stays whole in the log.
 const REPEATED_MAX: usize = 1500;
 
-/// A check command that failed, left the worktree and its commits as they were, and passed
-/// when run once more on the same commit.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Repeated {
-    pub(super) command: String,
-    /// The end of what its first run printed, at most [`REPEATED_MAX`] bytes.
-    pub(super) first: String,
+/// `failed` as a check that passed when run once more: the end of its output, at most
+/// [`REPEATED_MAX`] bytes.
+fn repeated(failed: &Failed) -> Repeated {
+    Repeated {
+        command: failed.command.clone(),
+        first: crate::gh::clip_to(&failed.printed, REPEATED_MAX),
+    }
 }
 
-impl Repeated {
-    pub(super) fn of(failed: &Failed) -> Self {
-        Self {
-            command: failed.command.clone(),
-            first: crate::gh::clip_to(&failed.printed, REPEATED_MAX),
-        }
-    }
-
-    /// The `run.problem` the checks step records for it. Its first line names only the command,
-    /// so `paja run --check` sees the same check come back across runs.
-    pub(super) fn problem(&self) -> String {
-        format!(
-            "Vasara's check `{}` failed once and passed when run again on the same commit.\n\
-             The end of the first run's output:\n\n{}",
-            self.command, self.first
-        )
-    }
+/// The `run.problem` the checks step records for a check that passed when repeated. Its first
+/// line names only the command, so `paja run --check` sees the same check come back across runs.
+pub(super) fn problem(repeated: &Repeated) -> String {
+    format!(
+        "Vasara's check `{}` failed once and passed when run again on the same commit.\n\
+         The end of the first run's output:\n\n{}",
+        repeated.command, repeated.first
+    )
 }
 
 /// What one run of check commands left: the first that failed, and what the run changed in the
@@ -157,7 +149,7 @@ pub(super) fn judge(
     let passed_again = again.failed.as_ref().is_none_or(|f| f.at > 0);
     Ok(Verdict {
         failure: again.failure(),
-        repeated: passed_again.then(|| Repeated::of(&failed)),
+        repeated: passed_again.then(|| repeated(&failed)),
     })
 }
 
@@ -515,7 +507,7 @@ mod tests {
             command: "cargo test".into(),
             printed: format!("{}timing::waits ... FAILED", "noise\n".repeat(1000)),
         };
-        let problem = super::Repeated::of(&failed).problem();
+        let problem = super::problem(&super::repeated(&failed));
         assert_eq!(
             problem.lines().next(),
             Some(

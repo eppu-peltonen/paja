@@ -7,8 +7,8 @@ mod finding;
 mod verdict;
 pub use events::{
     Approval, Arbitrated, Changed, Checked, Counts, EnvironmentHeld, Escalated, FollowUp, Held,
-    Landed, Next, Prior, Problem, Pushed, Reviewed, Round, RunEvent, Started, Step, StepDiscarded,
-    StepOn, StepStarted, TamperChecked, Tampered, Turn,
+    Landed, Next, Prior, Problem, Pushed, Repeated, Reviewed, Round, RunEvent, Started, Step,
+    StepDiscarded, StepOn, StepStarted, TamperChecked, Tampered, Turn,
 };
 pub use finding::{Finding, FindingKind};
 pub use verdict::{ReviewVerdict, RoundVerdict, RulingVerdict};

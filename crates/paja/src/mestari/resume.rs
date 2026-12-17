@@ -4,8 +4,8 @@
 use anyhow::Result;
 
 use super::{
-    boundary, progress, untouched_at, Approval, Carried, Finding, ItemRun, Prior, RoundVerdict,
-    RunState, EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_ROUND,
+    boundary, progress, untouched_at, Approval, Carried, CheckedAt, Finding, ItemRun, Prior,
+    RoundVerdict, RunState, EV_CHECKED, EV_ESCALATED, EV_LANDED, EV_ROUND,
 };
 use crate::jono;
 
@@ -56,8 +56,8 @@ pub(super) fn resume(
     state.prior = point.prior;
     state.reuse = point.checked;
     // The approval holds only for the very commit it approved, untouched since.
-    if let (Some(approval), Some((commit, _))) = (point.approved, &state.reuse) {
-        if approval.commit == *commit && untouched_at(ctx.vcs, commit)? {
+    if let (Some(approval), Some(at)) = (point.approved, &state.reuse) {
+        if approval.commit == at.commit && untouched_at(ctx.vcs, &at.commit)? {
             state.follow_ups = approval.findings.clone();
             // The approval settled the blockers of the rounds before it: a fix after the
             // default branch is merged in reads the whole change, as at the turn to land.
@@ -70,7 +70,7 @@ pub(super) fn resume(
             "the review approved {}, which was waiting to land",
             short(&approval.reviewed)
         ),
-        (Some((commit, _)), _, _) => format!("the review of {} was interrupted", short(commit)),
+        (Some(at), _, _) => format!("the review of {} was interrupted", short(&at.commit)),
         (None, Some(p), _) => format!(
             "the fix for the review of {} was interrupted",
             short(&p.reviewed)
@@ -110,7 +110,12 @@ fn approved_by_person(state: &mut RunState, ctx: &ItemRun) -> Result<bool> {
     state.start = round.max(1);
     state.merge_rounds = held.merge_rounds;
     state.follow_ups = held.approval.findings.clone();
-    state.reuse = Some((commit, held.base));
+    // Landing it skips the review, so no reviewer needs to hear of a repeated check.
+    state.reuse = Some(CheckedAt {
+        commit,
+        base: held.base,
+        repeated: None,
+    });
     state.approved = Some(held.approval);
     state.person_approved = true;
     Ok(true)
@@ -125,9 +130,8 @@ pub(super) struct ResumePoint {
     pub(super) prior: Option<Prior>,
     /// With no `prior`, the findings outside the change an earlier review noted.
     pub(super) noted: Vec<Finding>,
-    /// The commit the checks passed on in that round, and the default branch's tip they ran
-    /// against.
-    pub(super) checked: Option<(String, String)>,
+    /// Where the checks passed in that round.
+    pub(super) checked: Option<CheckedAt>,
     /// The round's review approved the change, as [`Approval::commit`] stands.
     pub(super) approved: Option<Approval>,
     /// Where the run left off, in words.
@@ -215,7 +219,13 @@ pub(super) fn resume_point(
             EV_CHECKED if data["round"].as_u64() == Some(point.round as u64) => {
                 if let (Some(commit), Some(base)) = (data["commit"].as_str(), data["base"].as_str())
                 {
-                    point.checked = Some((commit.to_string(), base.to_string()));
+                    // No `repeated` (an older log, or checks that passed the first time): none
+                    // was repeated.
+                    point.checked = Some(CheckedAt {
+                        commit: commit.to_string(),
+                        base: base.to_string(),
+                        repeated: serde_json::from_value(data["repeated"].clone()).ok(),
+                    });
                     // Checks on Paja's own merge of the approved change (`landing`) move the
                     // approval to it; checks on any other commit mean the approved one was
                     // built on, so it no longer holds.

@@ -242,11 +242,16 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                     inherited: 2,
                 }),
                 landing: true,
+                repeated: Some(crate::run::Repeated {
+                    command: "cargo test".into(),
+                    first: "a ... FAILED".into(),
+                }),
             }),
             EV_CHECKED,
             key(
                 json!({"round": 2, "commit": "c", "base": "b", "checks_passed": 3,
-                       "structure": {"over": 0, "inherited": 2}, "landing": true}),
+                       "structure": {"over": 0, "inherited": 2}, "landing": true,
+                       "repeated": {"command": "cargo test", "first": "a ... FAILED"}}),
             ),
         ),
         (

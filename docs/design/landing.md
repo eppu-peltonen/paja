@@ -185,8 +185,10 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   command, that it failed once and passed on the same commit, and the end of the first run's output, so it shows in
   the run record and in Desk, and `paja run --check` warns when the same command keeps coming back (problems count as
   the same by their first line). The round's reviewers are told the same and asked to block the change if it adds or
-  touches what failed, or could have caused the failure; otherwise they judge it as usual. A check that fails every
-  time still stops the change.
+  touches what failed, or could have caused the failure; otherwise they judge it as usual. The repeat is kept in the
+  `run.checked` event too (`repeated`: the command and the end of its first output; absent when nothing was
+  repeated), so a resumed run that skips the checks on that commit still tells its reviewers. A check that fails
+  every time still stops the change.
 - **Green CI means every expected check finished.** GitHub lists only the check runs that exist, and a job queued for
   a busy self-hosted runner, or a workflow GitHub hasn't started yet, can be missing from that list when the rest has
   passed. So once every listed check has passed, Paja asks GitHub (`Forge::check_history`, one GraphQL query) which

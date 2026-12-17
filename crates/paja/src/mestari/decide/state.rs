@@ -4,7 +4,16 @@ pub(in crate::mestari) use crate::run::{Approval, Prior};
 
 use crate::mestari::follow_ups::{Finding, FindingKind};
 use crate::mestari::session::carried::Carried;
-use crate::run::StepUsage;
+use crate::run::{Repeated, StepUsage};
+
+/// Where a round's checks passed, which a resumed run of that round may reuse: the commit, the
+/// default branch's tip they ran against, and a check that passed only when run again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::mestari) struct CheckedAt {
+    pub(in crate::mestari) commit: String,
+    pub(in crate::mestari) base: String,
+    pub(in crate::mestari) repeated: Option<Repeated>,
+}
 
 /// What an item's run carries from round to round, and what the round under way has found.
 pub(in crate::mestari) struct RunState {
@@ -18,7 +27,7 @@ pub(in crate::mestari) struct RunState {
     pub(in crate::mestari) follow_ups: Vec<Finding>,
     /// A resumed item goes on in the round that was cut off, with what that round was given.
     pub(in crate::mestari) start: u32,
-    pub(in crate::mestari) reuse: Option<(String, String)>,
+    pub(in crate::mestari) reuse: Option<CheckedAt>,
     /// The findings of a review that approved the cut-off round's change, which goes on to land
     /// without being reviewed again while it is still that change.
     pub(in crate::mestari) approved: Option<Approval>,

@@ -256,7 +256,11 @@ fn resume_point_is_what_the_keys_gave() {
         Some("c1")
     );
     assert_eq!(point.prior.as_ref().map(|p| p.follow_ups.len()), Some(1));
-    assert_eq!(point.checked, Some(("c2".to_string(), "b1".to_string())));
+    let checked = point
+        .checked
+        .as_ref()
+        .map(|c| (c.commit.as_str(), c.base.as_str()));
+    assert_eq!(checked, Some(("c2", "b1")));
     assert!(point.approved.is_none());
     // After the round the review approved.
     let point = resume_point(&events[..17], REPO, 5);
@@ -414,4 +418,35 @@ fn a_resumed_run_shows_the_limit_its_earlier_runs_raised_also_after_an_answer() 
     assert_eq!((live.round, live.max_rounds), (8, super::MAX_ROUNDS + 3));
     // The next run starts from five.
     assert_eq!(merge_rounds_reached(&events, REPO, 8, None), 0);
+}
+
+#[test]
+fn a_resume_point_keeps_a_check_that_passed_only_when_repeated() {
+    let checked = |seq: u64, extra: Value| {
+        let mut data = json!({"repo": REPO, "number": 9, "round": 1, "commit": "c1",
+                              "base": "b1", "checks_passed": 1, "landing": false});
+        data.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        event(seq, "run.checked", data)
+    };
+    let started = event(
+        2,
+        "run.started",
+        json!({"repo": REPO, "number": 9, "env": "app-9", "base": "b1"}),
+    );
+    let imported = event(1, "work.imported", serde_json::to_value(item(9)).unwrap());
+    let repeated = json!({"repeated": {"command": "cargo test", "first": "a ... FAILED"}});
+    let events = [imported.clone(), started.clone(), checked(3, repeated)];
+    let point = resume_point(&events, REPO, 9).checked.unwrap();
+    assert_eq!((point.commit.as_str(), point.base.as_str()), ("c1", "b1"));
+    let repeated = point.repeated.unwrap();
+    assert_eq!(
+        (repeated.command.as_str(), repeated.first.as_str()),
+        ("cargo test", "a ... FAILED")
+    );
+    // Without the field (an older log, or checks that passed the first time): no repeat.
+    let events = [imported, started, checked(3, json!({}))];
+    let point = resume_point(&events, REPO, 9).checked.unwrap();
+    assert_eq!(point.repeated, None);
 }

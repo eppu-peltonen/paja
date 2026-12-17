@@ -454,7 +454,8 @@ run event of the item since it was last queued, claimed or answered, not only th
 again before it records a round keeps its round count and blockers: the round, the feedback for the builder, and the
 reviewed commit, blockers and follow-ups the next review narrows itself to. When the checks passed on the branch's HEAD
 (`run.checked`, with the default branch tip they ran against) and the worktree is clean, with no index flags, it skips
-the build; if the default branch is also unchanged it skips the checks too and goes straight to the review. When every
+the build; if the default branch is also unchanged it skips the checks too and goes straight to the review, whose
+reviewers are told of a check that passed only when repeated (`run.checked`'s `repeated`, see `landing.md`). When every
 reviewer had already approved that very commit (a run stopped waiting for the turn to land, or in the CI wait), and as
 many reviewers as the change needs now, it skips the review as well ("resuming #5 in round 1: the review approved
 abc1234, which was waiting to land") and goes on to land with the findings that review approved with. If the default
