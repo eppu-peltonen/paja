@@ -1,7 +1,9 @@
 //! Whole rounds of an item's run in memory: the branch is an in-memory one ([`FakeVcs`]), the
 //! agent is scripted, and the checks and GitHub are a [`Bench`] that starts nothing. The
 //! environment's worktree doesn't exist, so a step that reached for git or any other program
-//! would fail the test.
+//! would fail the test. What Vasara's checks do in a round is tested in `round_tests/vasara.rs`.
+
+mod vasara;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -91,6 +93,8 @@ fn config() -> Config {
 enum Work {
     /// The builder commits a change to these paths.
     Commit(&'static [&'static str]),
+    /// The builder commits these files, each a path and how many lines it has now.
+    Sized(&'static [(&'static str, usize)]),
     /// The builder finishes the merge under way.
     Resolve,
     /// The default branch moves on to a tip that conflicts on these files.
@@ -121,6 +125,9 @@ impl Agent for Working<'_> {
             Some(Work::Commit(paths)) => {
                 self.vcs.commit(paths);
             }
+            Some(Work::Sized(files)) => {
+                self.vcs.commit_sized(files);
+            }
             Some(Work::Resolve) => self.vcs.resolve(),
             Some(Work::Moves(tip, conflicts)) => self.vcs.move_default_branch(tip, conflicts),
             None => {}
@@ -135,6 +142,8 @@ impl Agent for Working<'_> {
 struct Bench {
     failures: RefCell<VecDeque<String>>,
     checks_run: Cell<usize>,
+    /// The commands handed to the checks, every run's in turn.
+    commands: RefCell<Vec<String>>,
     claims_renewed: Cell<usize>,
     landed: RefCell<Vec<String>>,
     /// How many landings in a row find CI late, before one lands.
@@ -147,7 +156,8 @@ struct Bench {
 }
 
 impl World for Bench {
-    fn run_checks(&self, _dir: &Path, _checks: &[String]) -> Result<Option<String>> {
+    fn run_checks(&self, _dir: &Path, checks: &[String]) -> Result<Option<String>> {
+        self.commands.borrow_mut().extend_from_slice(checks);
         self.checks_run.set(self.checks_run.get() + 1);
         Ok(self.failures.borrow_mut().pop_front())
     }
@@ -205,6 +215,8 @@ struct Table {
     home: Home,
     env: Env,
     item: WorkItem,
+    /// The default branch's configuration the run reads; [`config`] unless a test changes it.
+    config: Config,
 }
 
 fn table() -> Table {
@@ -215,6 +227,7 @@ fn table() -> Table {
         home,
         env: env(),
         item: item(),
+        config: config(),
     }
 }
 
@@ -228,7 +241,7 @@ impl Table {
         bench: &Bench,
         resumed: bool,
     ) -> Result<RunReport> {
-        let config = config();
+        let config = &self.config;
         let gate = Gate {
             checks: &config.checks,
             structure: &config.structure,
@@ -247,7 +260,7 @@ impl Table {
             repo: Path::new("repo"),
             env: &self.env,
             item: &self.item,
-            config: &config,
+            config,
             gate: &gate,
             to_build: &to_build,
             to_review: &to_review,
@@ -285,67 +298,6 @@ fn landed_in(report: &RunReport) -> u32 {
         other => panic!("the change didn't land: {other:?}"),
     }
 }
-
-#[test]
-fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
-    let table = table();
-    let vcs = FakeVcs::new(BASE);
-    let agent = Working::new(
-        &vcs,
-        vec![
-            (
-                finished("s-1", 1.0, "Built it."),
-                Some(Work::Commit(&["src/config.rs"])),
-            ),
-            (
-                finished("s-1", 1.5, "Fixed it."),
-                Some(Work::Commit(&["src/config.rs"])),
-            ),
-            (lands("r-1"), None),
-        ],
-    );
-    let bench = Bench::default();
-    bench
-        .failures
-        .borrow_mut()
-        .push_back("`cargo test` failed:\n\nconfig::parses ... FAILED".into());
-    let report = table.run(&agent, &vcs, &bench, false).unwrap();
-    assert_eq!(landed_in(&report), 2);
-    // Round 1 went back to the builder with the failure; round 2's fix passed and landed.
-    let rounds = table.events(EV_ROUND);
-    let verdicts: Vec<&str> = rounds
-        .iter()
-        .map(|r| r["verdict"].as_str().unwrap())
-        .collect();
-    assert_eq!(verdicts, ["checks_failed", "land"]);
-    assert!(rounds[0]["next"]["feedback"]
-        .as_str()
-        .unwrap()
-        .contains("config::parses ... FAILED"));
-    assert_eq!(bench.checks_run.get(), 2);
-    let checked = table.events(EV_CHECKED);
-    assert_eq!(checked.len(), 1);
-    assert_eq!(checked[0]["commit"], "c2");
-    assert_eq!(bench.claims_renewed.get(), 1);
-    // The issue was read again before the build, before the fix and before landing.
-    assert_eq!(bench.still_asked.get(), 3);
-    // The fix resumed the builder's session with the failure; the reviewer read the whole
-    // change; the commit the checks passed on is the one that landed.
-    let asked = agent.agent.asked();
-    let steps: Vec<(&str, &str)> = asked
-        .iter()
-        .map(|a| (a.role.as_str(), a.start.as_str()))
-        .collect();
-    assert_eq!(steps[1..], [("fix", "resume s-1"), ("review", "fresh")]);
-    assert!(asked[1].prompt.contains("config::parses ... FAILED"));
-    assert!(asked[2].prompt.contains("The diff since b0: src/config.rs"));
-    assert_eq!(*bench.landed.borrow(), ["c2"]);
-    assert_eq!(
-        vcs.pushed(),
-        [("c2".into(), "refs/heads/paja/acme-9".into())]
-    );
-}
-
 #[test]
 fn an_issue_that_is_no_longer_the_runs_work_stops_it_before_the_builder() {
     let table = table();
@@ -468,39 +420,6 @@ fn late_ci_after_a_merge_at_the_turn_to_land_is_waited_for_again_on_that_merge()
     let pushed: Vec<String> = vcs.pushed().into_iter().map(|(commit, _)| commit).collect();
     assert_eq!(pushed, [merge.clone(), merge], "{pushed:?}");
 }
-
-#[test]
-fn a_resumed_run_whose_checked_commit_is_unchanged_skips_the_checks() {
-    let table = table();
-    let vcs = FakeVcs::new(BASE);
-    // An earlier run built c1 and its checks passed there, then it stopped in the review.
-    let built = vcs.commit(&["src/config.rs"]);
-    let (repo, number) = ("acme/app", 9);
-    table.append(
-        EV_STARTED,
-        json!({ "repo": repo, "number": number, "env": "acme-9", "base": BASE }),
-    );
-    table.append(
-        EV_CHECKED,
-        json!({
-            "repo": repo, "number": number, "round": 1, "commit": built, "base": BASE,
-            "checks_passed": 1, "landing": false,
-        }),
-    );
-    let agent = Working::new(&vcs, vec![(lands("r-1"), None)]);
-    let bench = Bench::default();
-    let report = table.run(&agent, &vcs, &bench, true).unwrap();
-    assert_eq!(landed_in(&report), 1);
-    // Neither the build nor the checks ran again: only the review.
-    assert_eq!(bench.checks_run.get(), 0);
-    let asked = agent.agent.asked();
-    let roles: Vec<&str> = asked.iter().map(|a| a.role.as_str()).collect();
-    assert_eq!(roles, ["review"]);
-    assert_eq!(table.events(EV_CHECKED).len(), 1);
-    assert_eq!(bench.claims_renewed.get(), 1);
-    assert_eq!(*bench.landed.borrow(), [built]);
-}
-
 #[test]
 fn a_change_held_past_five_rounds_by_a_conflict_round_lands_once_approved() {
     let table = table();

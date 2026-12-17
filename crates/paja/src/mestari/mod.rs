@@ -2434,11 +2434,11 @@ struct Passed {
     structure: crate::structure::Counts,
 }
 
-/// Run Vasara's checks on `checked` in the environment, under a watch on the repository's
-/// configuration, then, when they pass, its structure check against `base`. The checks run the
-/// branch's code, which could change the tree or even commit: that is put back and fails them,
-/// so nothing lands that they didn't judge. `fresh` is the index when [`hidden_index_flags`]
-/// has just made it hold only sparse checkout's flags, so it isn't rebuilt twice.
+/// Judge `checked` by Vasara's structure rules against `base` (quick: it reads the commit), then,
+/// when it passes, run Vasara's checks on it under a watch on the repository's configuration.
+/// The checks run the branch's code, which could change the tree or even commit: that is put
+/// back and fails them, so nothing lands that they didn't judge. `fresh` is the index when
+/// [`hidden_index_flags`] has just made it hold only sparse checkout's flags, so it isn't rebuilt.
 fn vasara(
     ctx: &ItemRun,
     base: &str,
@@ -2448,6 +2448,12 @@ fn vasara(
 ) -> Result<Judged> {
     let (home, env, item, vcs, gate) = (ctx.home, ctx.env, ctx.item, ctx.vcs, ctx.gate);
     let checks = gate.checks;
+    let judgement = vcs.structure(gate.structure, base, checked)?;
+    if !judgement.failed.is_empty() {
+        let failure = crate::structure::feedback(&judgement, gate.branch);
+        let verdict = RoundVerdict::Structure;
+        return Ok(Judged::Failed { verdict, failure });
+    }
     // Files marked assume-unchanged or skip-worktree hide from `git status`. Sparse checkout
     // marks every file outside its cone skip-worktree, so the checks are judged by whether they
     // changed the flags. Any flag the builder's code set goes first: a fresh index keeps only
@@ -2507,12 +2513,6 @@ fn vasara(
     }
     if let Some(failure) = failed? {
         let verdict = RoundVerdict::ChecksFailed;
-        return Ok(Judged::Failed { verdict, failure });
-    }
-    let judgement = vcs.structure(gate.structure, base, checked)?;
-    if !judgement.failed.is_empty() {
-        let failure = crate::structure::feedback(&judgement, gate.branch);
-        let verdict = RoundVerdict::Structure;
         return Ok(Judged::Failed { verdict, failure });
     }
     Ok(Judged::Passed(Passed {
