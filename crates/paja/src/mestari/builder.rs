@@ -3,7 +3,7 @@
 //!
 //! Used by: `mod`, `arbiter`, `review`.
 
-use super::problems::{problems_in, report_problems, Reports};
+use super::problems::{problems_in, report_problems, Reports, PROBLEM};
 use super::programs_prose;
 use super::session::Answer;
 use super::turns::near_the_limit;
@@ -49,18 +49,11 @@ pub(super) fn builder_prompt(
     checks: &[String],
     structure: bool,
 ) -> String {
-    let checks = checks
-        .iter()
-        .map(|c| format!("`{c}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
     format!(
         "You are Paja's builder. Implement this GitHub issue in the current checkout, following \
          CLAUDE.md.\n\n{design}\n\nPaja's rules for agents, which the reviewers hold the change to \
-         too:\n{AGENT_RULES}\n\nRun the checks \
-         CLAUDE.md lists (Vasara's checks, every command in `.paja/checks` on the default \
-         branch: {checks}), \
-         and commit your work on the current branch (never push, never switch branches). Commit \
+         too:\n{AGENT_RULES}\n\n{checks} \
+         Commit your work on the current branch (never push, never switch branches). Commit \
          with `git add -A && git commit -m '<message>'`, the message one single-quoted argument \
          that ends with `Closes #{number}`. Read and change files with the file tools; Bash is \
          only for {programs}, and Paja's deny-list hook blocks anything else (no `$(`, \
@@ -71,6 +64,7 @@ pub(super) fn builder_prompt(
          question, the options and your recommendation. Paja then asks the person on the \
          issue. {environment} {near} {report}\n\nIssue #{number}: {title}\n\n{body}\n{answers}",
         environment = BUILDER_TELLS,
+        checks = which_checks(checks),
         report = report_problems(Reports::Line),
         design = design_step(structure),
         near = near_the_limit(),
@@ -79,6 +73,45 @@ pub(super) fn builder_prompt(
         title = item.title,
         body = item.body,
         answers = answers(item)
+    )
+}
+
+/// Which checks the builder runs and which it leaves to Vasara, who runs every one of `checks`
+/// (the commands in `.paja/checks`) on its commit after it finishes.
+fn which_checks(checks: &[String]) -> String {
+    let checks = checks
+        .iter()
+        .map(|c| format!("`{c}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "Vasara runs every check in `.paja/checks` on the default branch ({checks}) on your \
+         commit after you finish, and nothing is reviewed or landed unless they all pass there. \
+         Before you commit, run the quick ones (format, lint, build) and the tests that cover \
+         what you changed, not the whole suite; run the whole suite only when you can't tell \
+         which tests cover the change, and then once. When a check fails for a reason that has \
+         nothing to do with your change, don't run the suite in a loop or under load to \
+         reproduce it: fix it when the cause is clear from the output, and otherwise say so on a \
+         line that starts with `{PROBLEM}`. Your final message says which tests you ran."
+    )
+}
+
+/// What a fix round's builder is told when it starts a fresh session: the round, on the
+/// branch based on `base`, and the `feedback` to address first.
+pub(super) fn another_round(base: &str, feedback: &str) -> String {
+    format!(
+        "This is another round on the same branch (based on {base}). Address this first:\n\n\
+         {feedback}\n"
+    )
+}
+
+/// What a fix round's builder is told when it resumes its own session: [`another_round`], and
+/// which checks it runs, since that session may have started under another instruction.
+pub(super) fn resumed_round(base: &str, feedback: &str, checks: &[String]) -> String {
+    format!(
+        "{}\n{}\n",
+        another_round(base, feedback),
+        which_checks(checks)
     )
 }
 
@@ -346,9 +379,51 @@ mod tests {
         assert!(
             prompt.contains(&format!(
                 "Paja's rules for agents, which the reviewers hold the change to too:\n\
-                 {AGENT_RULES}\n\nRun the checks"
+                 {AGENT_RULES}\n\nVasara runs every check"
             )),
             "{prompt}"
+        );
+    }
+
+    /// What every prompt that sets the builder to work says about the checks.
+    fn says_who_runs_which_checks(prompt: &str) {
+        for point in [
+            // Every check, named, and Vasara runs them after the builder.
+            "Vasara runs every check in `.paja/checks` on the default branch (`cargo fmt`, \
+             `cargo test`) on your commit after you finish",
+            // The quick ones and the related tests, not the whole suite.
+            "run the quick ones (format, lint, build) and the tests that cover what you changed, \
+             not the whole suite; run the whole suite only when you can't tell which tests cover \
+             the change, and then once.",
+            // An unrelated failure isn't reproduced in a loop.
+            "When a check fails for a reason that has nothing to do with your change, don't run \
+             the suite in a loop or under load to reproduce it: fix it when the cause is clear \
+             from the output, and otherwise say so on a line that starts with `PAJA-PROBLEM:`.",
+            // The run record stays honest.
+            "Your final message says which tests you ran.",
+        ] {
+            assert!(prompt.contains(point), "{point}\n\n{prompt}");
+        }
+    }
+
+    #[test]
+    fn the_builder_runs_the_tests_its_change_needs_and_leaves_the_suite_to_vasara() {
+        let checks = ["cargo fmt".to_string(), "cargo test".to_string()];
+        says_who_runs_which_checks(&builder_prompt(&item(), &[], &checks, true));
+        let resumed = resumed_round("abc123", "The checks failed.", &checks);
+        assert!(
+            resumed.starts_with(&another_round("abc123", "The checks failed.")),
+            "{resumed}"
+        );
+        says_who_runs_which_checks(&resumed);
+    }
+
+    #[test]
+    fn a_fresh_fix_round_names_its_base_and_its_feedback() {
+        assert_eq!(
+            another_round("abc123", "Fix the parser."),
+            "This is another round on the same branch (based on abc123). Address this \
+             first:\n\nFix the parser.\n"
         );
     }
 

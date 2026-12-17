@@ -76,7 +76,7 @@ use agent::{
 use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
-use builder::{builder_prompt, Built};
+use builder::{another_round, builder_prompt, resumed_round, Built};
 use checks::hidden_index_flags;
 pub(crate) use decide::boundary_list;
 use decide::{
@@ -2185,19 +2185,18 @@ fn build(
     } = *resumable;
     let (programs, gate) = (allowed.programs, allowed.gate);
     let mut prompt = builder_prompt(item, programs, gate.checks, !gate.structure.is_empty());
-    let again = format!(
-        "This is another round on the same branch (based on {base}). Address this first:\n\n{feedback}\n"
-    );
     if !feedback.is_empty() {
-        prompt.push_str(&format!("\n{again}"));
+        prompt.push_str(&format!("\n{}", another_round(base, feedback)));
     }
+    let again = resumed_round(base, feedback, gate.checks);
     let ask = |prompt, start| {
         Request::new(env, base, models, role, prompt, Access::Build(programs))
             .step("build", None)
             .start(start)
     };
     // A fix round resumes the builder's own session, which keeps what it learned and, on a
-    // subscription, reads its earlier turns from the prompt cache. It gets only the feedback.
+    // subscription, reads its earlier turns from the prompt cache. It gets only the feedback and
+    // which checks it runs.
     // Every other flag, the hook included, is the same as for a fresh session.
     // The first build of a run resumes an earlier run's session the same way (an interruption
     // or an answer), with the short prompt `carried` holds instead of the issue.

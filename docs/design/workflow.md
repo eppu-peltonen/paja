@@ -81,6 +81,18 @@ command the hook refuses that the task needs) says so: every agent, in an item's
 one of a run reaches the person through Posti. Three or more hook refusals in one step are reported by Mestari itself.
 The same problem reported by two runs in a week makes `paja run --check` warn, so it is fixed once.
 
+## Who runs the checks
+
+Vasara runs every command in `.paja/checks` on the default branch on the builder's commit, and nothing is reviewed or
+landed unless they all passed on that commit. The builder doesn't run the same suite again before it: its prompt lists
+the checks and says Vasara runs them after it finishes, and asks it to run the quick ones (format, lint, build) and the
+tests that cover what it changed before it commits, the whole suite only when it can't tell which tests cover the
+change, and then once. A check that fails for a reason unrelated to the change isn't reproduced by running the suite
+in a loop or under load: the builder fixes it when the cause is clear from the output, and otherwise reports it with a
+`PAJA-PROBLEM:` line. Its final message says which tests it ran, so the run record shows them. A fix round that resumes
+the builder's session is told the same with its feedback, since the session may have started under another
+instruction. Anyone working in the repository outside Mestari still runs every check, as `CLAUDE.md` says.
+
 ## The turn limit, as an agent sees it
 
 Every session runs under a turn cap (`max-turns` in `.paja/models`), a backstop against a session going in circles.

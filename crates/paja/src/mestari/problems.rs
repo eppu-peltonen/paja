@@ -24,7 +24,7 @@ use crate::run::{Problem, RunEvent, StepUsage, EV_PROBLEM, EV_STARTED};
 
 /// How a free-text agent reports a problem: a line of its final message starting with this,
 /// followed by what is broken and what it tried.
-const PROBLEM: &str = "PAJA-PROBLEM:";
+pub(super) const PROBLEM: &str = "PAJA-PROBLEM:";
 /// How many commands the hook refuses in one step before Mestari reports it itself.
 const REFUSALS: usize = 3;
 /// The most characters of one report kept in the log.

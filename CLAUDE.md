@@ -21,6 +21,13 @@ These cover the core only. A change to the core's public API also has to build P
 does: where WebKitGTK (Linux) or WebView2 (Windows) is available, run `cargo clippy -p paja-desk --all-targets -- -D
 warnings` and `cargo test -p paja-desk` too.
 
+Agents Mestari starts are the exception: Vasara runs all three on their commit after they finish, and nothing lands
+unless they pass there. Before committing, such an agent runs `cargo fmt --all --check`, `cargo clippy --all-targets
+-- -D warnings` and the tests that cover what it changed (`cargo test <name>`), not the whole suite; it runs `cargo
+test` whole only when it can't tell which tests cover the change, and then once. A failure unrelated to the change is
+not reproduced by running the suite in a loop or under load: fix it when the cause is clear from the output, otherwise
+report it with a `PAJA-PROBLEM:` line. Its final message says which tests it ran.
+
 Try the CLI against a throwaway home so you never touch real state:
 
 ```sh
