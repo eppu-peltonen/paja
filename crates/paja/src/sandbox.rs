@@ -1120,8 +1120,18 @@ mod tests {
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
             .envs(env.iter().copied());
-        let out = cmd.output().unwrap();
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
+        // A process another test forked while the fake git was still open for writing holds it
+        // until that process execs, and running it meanwhile fails with "Text file busy": run
+        // the shim again rather than read that as what it sees.
+        for attempt in 1.. {
+            let out = cmd.output().unwrap();
+            let busy = String::from_utf8_lossy(&out.stderr).contains("Text file busy");
+            if !busy || attempt == 50 {
+                return String::from_utf8_lossy(&out.stdout).trim().to_string();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        unreachable!("the loop returns by its 50th attempt")
     }
 
     /// `root` as the shell spells it, so the test doesn't depend on the host's path style.
