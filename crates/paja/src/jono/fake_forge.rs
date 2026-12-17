@@ -16,16 +16,6 @@ fn live_claim(factory: &str) -> String {
     super::claim_text(factory, super::now_secs())
 }
 
-/// The comments on issue `number`, each claim as its factory, so a check doesn't hang on the
-/// second its time was written in; any other comment as its text.
-fn claimants(forge: &FakeForge, number: u64) -> Vec<String> {
-    forge
-        .comments(number)
-        .into_iter()
-        .map(|body| super::claims::parse_claim_comment(&body, "").map_or(body, |c| c.factory))
-        .collect()
-}
-
 /// [`super::sync_on`] of the fake forge's repository.
 fn sync_on(
     home: &Home,
@@ -53,7 +43,7 @@ fn the_first_live_claim_wins_and_the_loser_deletes_its_own() {
         Race::LostTo(Claim { factory, .. }) => assert_eq!(factory, "bbbb"),
         other => panic!("expected a loss, got {other:?}"),
     }
-    assert_eq!(claimants(&forge, 5), ["bbbb"]);
+    assert_eq!(forge.comments(5), [live_claim("bbbb")]);
     // The claimed label is the winner's now, so it stays.
     assert!(forge.labels(5).contains(&labels.claimed()));
 
@@ -66,7 +56,7 @@ fn the_first_live_claim_wins_and_the_loser_deletes_its_own() {
         claim_on_github(&forge, &labels, 5, "aaaa").unwrap(),
         Race::Won
     );
-    assert_eq!(claimants(&forge, 5), ["aaaa", "bbbb"]);
+    assert_eq!(forge.comments(5), [live_claim("aaaa"), live_claim("bbbb")]);
 
     // A stale claim of another factory's doesn't hold the item.
     let forge = FakeForge::default();
@@ -141,7 +131,7 @@ fn two_factories_that_can_write_settle_on_the_earlier_claim() {
         Race::LostTo(Claim { factory, .. }) => assert_eq!(factory, "bbbb"),
         other => panic!("expected a loss, got {other:?}"),
     }
-    assert_eq!(claimants(&forge, 5), ["bbbb"]);
+    assert_eq!(forge.comments(5), [live_claim("bbbb")]);
 }
 
 #[test]
@@ -172,7 +162,7 @@ fn another_factorys_claim_whose_author_cannot_be_looked_up_does_not_win_a_race()
         claim_on_github(&forge, &labels, 5, "aaaa").unwrap(),
         Race::Won
     );
-    assert_eq!(claimants(&forge, 5), ["bbbb", "aaaa"]);
+    assert_eq!(forge.comments(5), [live_claim("bbbb"), live_claim("aaaa")]);
 }
 
 #[test]
