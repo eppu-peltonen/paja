@@ -1,5 +1,5 @@
 //! The Ahjo environment an item's run works in: the one an earlier run left, or a fresh one on
-//! the item's branch, and freeing it after an error.
+//! the item's branch, and freeing it after an error or once the item ends.
 
 use std::path::Path;
 
@@ -10,6 +10,15 @@ use super::vcs::{branch_exists, checked_out_in_a_worktree, on_branch, rename_bra
 use crate::ahjo::{self, CreateOptions, Env};
 use crate::home::Home;
 use crate::jono::{self, WorkItem};
+
+/// Free the item's environment `env` once the item landed or was parked: its worktree and
+/// ports, and at once, not an hour later with the prune, its build directory and temporary
+/// folder in the sandbox in use. The branch keeps the work.
+pub(super) fn free(home: &Home, env: &Env) -> Result<Env> {
+    let removed = ahjo::remove(home, &env.name, true)?;
+    crate::sandbox::current().worktree_removed(&removed.path);
+    Ok(removed)
+}
 
 /// The environment an earlier run made for the item in `repo`, if there is one: the one named
 /// by [`WorkItem::env_name`], else the `work-<n>` one that releases before repositories were

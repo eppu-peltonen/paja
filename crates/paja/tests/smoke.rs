@@ -16068,7 +16068,7 @@ fn agents_and_checks_run_through_the_sandbox() {
     assert_eq!(log.matches("create --name paja-").count(), 1, "{log}");
     assert!(!log.contains("create --name paja claude"), "{log}");
     assert!(log.contains("test -f feature.txt"), "{log}");
-    // The build agent, the check and the reviewer each build with cargo on the sandbox's own
+    // The build agent, the check and the reviewer each built with cargo on the sandbox's own
     // disk, not in the mounted worktree, which on Windows loses the compiler's files.
     assert!(log.matches(" -e PAJA_TARGET=").count() >= 3, "{log}");
     let targets = f.tmp.path().join("sbx-home/.cache/paja-target");
@@ -16076,10 +16076,13 @@ fn agents_and_checks_run_through_the_sandbox() {
         .unwrap_or_else(|e| panic!("{}: {e}", targets.display()))
         .map(|d| d.unwrap().path())
         .collect();
+    // Each built there, and the landed item's build went at once with its environment; every
+    // command carried its step's tag, by which what a step leaves running is ended.
     assert!(
-        built.iter().any(|d| d.join(".paja-dir").is_file()),
+        !built.iter().any(|d| d.join(".paja-dir").is_file()),
         "{built:?}"
     );
+    assert!(log.matches(" -e PAJA_STEP=").count() >= 3, "{log}");
     assert!(
         log.matches("--output-format stream-json").count() >= 2,
         "{log}"
