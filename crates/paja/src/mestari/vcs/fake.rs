@@ -136,6 +136,11 @@ impl FakeVcs {
         id
     }
 
+    /// Something writes `path` in the worktree and doesn't commit it.
+    pub(in crate::mestari) fn write(&self, path: &str) {
+        self.branch.borrow_mut().uncommitted.push(path.to_string());
+    }
+
     /// The default branch moved on to `tip`, and merging it in conflicts on `conflicts`.
     pub(in crate::mestari) fn move_default_branch(&self, tip: &str, conflicts: &[&str]) {
         let mut branch = self.branch.borrow_mut();

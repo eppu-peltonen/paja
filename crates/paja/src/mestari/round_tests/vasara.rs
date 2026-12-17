@@ -1,13 +1,208 @@
 //! What Vasara's checks do in a round, on the in-memory branch: the structure rules first, then
-//! the check commands, a failure of either sent back to the builder, and a resumed run that
-//! skips checks that already passed.
+//! the check commands, a failure of either sent back to the builder, a failed command repeated
+//! once, and a resumed run that skips checks that already passed.
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{
-    finished, landed_in, lands, table, Bench, Work, Working, BASE, EV_CHECKED, EV_ROUND, EV_STARTED,
+    finished, landed_in, lands, table, Bench, Table, Work, Working, BASE, EV_CHECKED, EV_ROUND,
+    EV_STARTED,
 };
+use crate::mestari::session::Answer;
 use crate::mestari::vcs::fake::FakeVcs;
+use crate::run::EV_PROBLEM;
+
+/// The verdict of each round recorded so far.
+fn verdicts(table: &Table) -> Vec<String> {
+    let rounds = table.events(EV_ROUND);
+    let words = rounds
+        .iter()
+        .map(|r| r["verdict"].as_str().unwrap().to_string());
+    words.collect()
+}
+
+/// What the run reported as problems, as `(role, round, text)`.
+fn problems(table: &Table) -> Vec<(String, u64, String)> {
+    let text = |p: &Value, key: &str| p[key].as_str().unwrap().to_string();
+    let problems = table.events(EV_PROBLEM);
+    let each = problems.iter().map(|p| {
+        let round = p["round"].as_u64().unwrap();
+        (text(p, "role"), round, text(p, "text"))
+    });
+    each.collect()
+}
+
+/// A run of the checks where `cargo test` fails on a test that depends on timing.
+const FLAKY: Option<(&str, &str)> = Some(("cargo test", "timing::waits ... FAILED"));
+
+/// One scripted session: its answer, and what it does to the branch.
+type Session = (Answer, Option<Work>);
+
+/// The builder's session that commits a change, and after it `then`.
+fn built(then: Vec<Session>) -> Vec<Session> {
+    let mut sessions = vec![(
+        finished("s-1", 1.0, "Built it."),
+        Some(Work::Commit(&["src/config.rs"])),
+    )];
+    sessions.extend(then);
+    sessions
+}
+
+#[test]
+fn a_check_that_fails_once_and_passes_when_repeated_goes_on_to_review_and_is_reported() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let agent = Working::new(&vcs, built(vec![(lands("r-1"), None)]));
+    let bench = Bench::default();
+    bench.failures.borrow_mut().push_back(FLAKY);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    assert_eq!(verdicts(&table), ["land"]);
+    // The same command ran twice on the same commit, which passed.
+    assert_eq!(*bench.commands.borrow(), ["cargo test", "cargo test"]);
+    let checked = table.events(EV_CHECKED);
+    assert_eq!(checked.len(), 1);
+    assert_eq!(checked[0]["commit"], "c1");
+    let problems = problems(&table);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let (role, round, text) = &problems[0];
+    assert_eq!((role.as_str(), *round), ("checks", 1));
+    assert!(
+        text.starts_with(
+            "Vasara's check `cargo test` failed once and passed when run again on the same \
+             commit."
+        ),
+        "{text}"
+    );
+    assert!(text.ends_with("timing::waits ... FAILED"), "{text}");
+    // The reviewer was told, and asked to block the change if it could be the cause.
+    let asked = agent.agent.asked();
+    assert_eq!(asked[1].role, "review");
+    let prompt = &asked[1].prompt;
+    assert!(
+        prompt.contains("`cargo test` failed the first time it ran on this commit"),
+        "{prompt}"
+    );
+    assert!(prompt.contains("timing::waits ... FAILED"), "{prompt}");
+    assert_eq!(*bench.landed.borrow(), ["c1"]);
+}
+
+#[test]
+fn a_check_that_fails_again_when_repeated_fails_the_round_with_the_second_output() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let fix = (
+        finished("s-1", 1.5, "Fixed it."),
+        Some(Work::Commit(&["src/config.rs"])),
+    );
+    let agent = Working::new(&vcs, built(vec![fix, (lands("r-1"), None)]));
+    let bench = Bench::default();
+    bench.failures.borrow_mut().extend([
+        Some(("cargo test", "first run: parses ... FAILED")),
+        Some(("cargo test", "second run: parses ... FAILED")),
+    ]);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 2);
+    assert_eq!(verdicts(&table), ["checks_failed", "land"]);
+    let rounds = table.events(EV_ROUND);
+    let feedback = rounds[0]["next"]["feedback"].as_str().unwrap();
+    assert!(
+        feedback.contains("`cargo test` failed:\n\nsecond run: parses ... FAILED"),
+        "{feedback}"
+    );
+    assert!(!feedback.contains("first run"), "{feedback}");
+    // Twice in round 1, once on the fix.
+    assert_eq!(bench.checks_run.get(), 3);
+    assert!(problems(&table).is_empty());
+}
+
+#[test]
+fn only_the_failed_check_is_repeated_and_the_checks_after_it_go_on() {
+    let mut table = table();
+    table.config.checks = ["cargo fmt --check", "cargo test", "cargo doc"]
+        .map(String::from)
+        .to_vec();
+    let vcs = FakeVcs::new(BASE);
+    let fix = (
+        finished("s-1", 1.5, "Fixed it."),
+        Some(Work::Commit(&["src/config.rs"])),
+    );
+    let agent = Working::new(&vcs, built(vec![fix, (lands("r-1"), None)]));
+    let bench = Bench::default();
+    // `cargo test` passes when repeated, then `cargo doc` fails: that isn't repeated.
+    let doc = Some(("cargo doc", "unresolved link"));
+    bench.failures.borrow_mut().extend([FLAKY, doc]);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 2);
+    assert_eq!(verdicts(&table), ["checks_failed", "land"]);
+    let commands = bench.commands.borrow();
+    let round_1 = [
+        "cargo fmt --check",
+        "cargo test",
+        "cargo doc",
+        "cargo test",
+        "cargo doc",
+    ];
+    assert_eq!(commands[..5], round_1);
+    let rounds = table.events(EV_ROUND);
+    let feedback = rounds[0]["next"]["feedback"].as_str().unwrap();
+    assert!(
+        feedback.ends_with("`cargo doc` failed:\n\nunresolved link"),
+        "{feedback}"
+    );
+    // The repeat that passed is still reported.
+    let problems = problems(&table);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].2.contains("`cargo test` failed once"));
+}
+
+#[test]
+fn a_failed_check_that_changed_the_tree_is_not_repeated() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let fix = (
+        finished("s-1", 1.5, "Fixed it."),
+        Some(Work::Commit(&["src/config.rs"])),
+    );
+    let agent = Working::new(&vcs, built(vec![fix, (lands("r-1"), None)]));
+    let bench = Bench {
+        strays_in: Some(&vcs),
+        ..Bench::default()
+    };
+    let fails = Some(("cargo test", "parses ... FAILED"));
+    bench.failures.borrow_mut().push_back(fails);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 2);
+    assert_eq!(verdicts(&table), ["checks_failed", "land"]);
+    let rounds = table.events(EV_ROUND);
+    let feedback = rounds[0]["next"]["feedback"].as_str().unwrap();
+    assert!(feedback.contains("parses ... FAILED"), "{feedback}");
+    // Once in round 1, once on the fix: the run that wrote to the tree wasn't repeated.
+    assert_eq!(bench.checks_run.get(), 2);
+    assert!(problems(&table).is_empty());
+}
+
+#[test]
+fn a_check_at_the_turn_to_land_that_passes_when_repeated_lands_and_is_reported() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    // While the review runs, main moves on cleanly: the turn to land merges it in and checks
+    // the merge, where the check fails once.
+    let review = (lands("r-1"), Some(Work::Moves("b1", &[])));
+    let agent = Working::new(&vcs, built(vec![review]));
+    let bench = Bench::default();
+    bench.failures.borrow_mut().extend([None, FLAKY]);
+    let report = table.run(&agent, &vcs, &bench, false).unwrap();
+    assert_eq!(landed_in(&report), 1);
+    assert_eq!(bench.checks_run.get(), 3);
+    let checked = table.events(EV_CHECKED);
+    let merge = checked.last().unwrap()["commit"].as_str().unwrap();
+    assert_eq!(checked.last().unwrap()["base"], "b1");
+    assert_eq!(*bench.landed.borrow(), [merge]);
+    let problems = problems(&table);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!((problems[0].0.as_str(), problems[0].1), ("checks", 1));
+}
 
 #[test]
 fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
@@ -28,10 +223,9 @@ fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
         ],
     );
     let bench = Bench::default();
-    bench
-        .failures
-        .borrow_mut()
-        .push_back("`cargo test` failed:\n\nconfig::parses ... FAILED".into());
+    // It fails again when repeated.
+    let fails = Some(("cargo test", "config::parses ... FAILED"));
+    bench.failures.borrow_mut().extend([fails, fails]);
     let report = table.run(&agent, &vcs, &bench, false).unwrap();
     assert_eq!(landed_in(&report), 2);
     // Round 1 went back to the builder with the failure; round 2's fix passed and landed.
@@ -44,8 +238,8 @@ fn a_build_that_fails_the_checks_is_fixed_in_the_next_round_and_lands() {
     assert!(rounds[0]["next"]["feedback"]
         .as_str()
         .unwrap()
-        .contains("config::parses ... FAILED"));
-    assert_eq!(bench.checks_run.get(), 2);
+        .contains("`cargo test` failed:\n\nconfig::parses ... FAILED"));
+    assert_eq!(bench.checks_run.get(), 3);
     let checked = table.events(EV_CHECKED);
     assert_eq!(checked.len(), 1);
     assert_eq!(checked[0]["commit"], "c2");

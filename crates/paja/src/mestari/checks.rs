@@ -1,4 +1,5 @@
-//! Runs Vasara's checks where the step's agents run ([`crate::sandbox::current`]).
+//! Runs Vasara's checks where the step's agents run ([`crate::sandbox::current`]), a failed one
+//! once more ([`judge`]).
 //!
 //! Used by: `mod`, `detect`.
 
@@ -52,9 +53,117 @@ pub(super) fn builder_programs(repo: &Path, base: &str) -> Result<Vec<String>> {
     Ok(crate::hook::Commands::parse(text.as_deref())?.builder)
 }
 
+/// The first check command that failed in one run of the checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Failed {
+    /// Where the command is in the checks that ran.
+    pub(super) at: usize,
+    pub(super) command: String,
+    /// What it printed, at most [`PRINTED_MAX`] bytes ([`printed`]).
+    pub(super) printed: String,
+}
+
+impl Failed {
+    /// The failure as the builder is told it.
+    pub(super) fn feedback(&self) -> String {
+        format!("`{}` failed:\n\n{}", self.command, self.printed)
+    }
+}
+
+/// The most bytes of the first run's output a repeated check's problem and its reviewers'
+/// note carry, so the problem stays whole in the log.
+const REPEATED_MAX: usize = 1500;
+
+/// A check command that failed, left the worktree and its commits as they were, and passed
+/// when run once more on the same commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Repeated {
+    pub(super) command: String,
+    /// The end of what its first run printed, at most [`REPEATED_MAX`] bytes.
+    pub(super) first: String,
+}
+
+impl Repeated {
+    pub(super) fn of(failed: &Failed) -> Self {
+        Self {
+            command: failed.command.clone(),
+            first: crate::gh::clip_to(&failed.printed, REPEATED_MAX),
+        }
+    }
+
+    /// The `run.problem` the checks step records for it. Its first line names only the command,
+    /// so `paja run --check` sees the same check come back across runs.
+    pub(super) fn problem(&self) -> String {
+        format!(
+            "Vasara's check `{}` failed once and passed when run again on the same commit.\n\
+             The end of the first run's output:\n\n{}",
+            self.command, self.first
+        )
+    }
+}
+
+/// What one run of check commands left: the first that failed, and what the run changed in the
+/// worktree or its commits (`git status --porcelain`), which was put back.
+pub(super) struct Ran {
+    pub(super) failed: Option<Failed>,
+    pub(super) moved: Option<Vec<String>>,
+}
+
+impl Ran {
+    /// The failure the builder is told: the failed command's, or else the change the run made.
+    fn failure(self) -> Option<String> {
+        match (self.failed, self.moved) {
+            (Some(failed), _) => Some(failed.feedback()),
+            (None, Some(changed)) => Some(moved(&changed)),
+            (None, None) => None,
+        }
+    }
+}
+
+/// The check commands' verdict on a commit.
+pub(super) struct Verdict {
+    /// What goes back to the builder; None when the checks passed.
+    pub(super) failure: Option<String>,
+    /// A command that failed and passed when repeated, whatever the verdict.
+    pub(super) repeated: Option<Repeated>,
+}
+
+/// Judge a commit by `checks`, each run of them (all, or the failed one and those after it) made
+/// by `run` on that same commit. A command that fails in a run that left the worktree and its
+/// commits as they were runs once more, and the checks after it go on: the verdict is that
+/// second run's. Only one command is repeated, and only once.
+pub(super) fn judge(
+    checks: &[String],
+    mut run: impl FnMut(&[String]) -> Result<Ran>,
+) -> Result<Verdict> {
+    let failed = match run(checks)? {
+        Ran {
+            failed: Some(failed),
+            moved: None,
+        } => failed,
+        ran => {
+            let failure = ran.failure();
+            return Ok(Verdict {
+                failure,
+                repeated: None,
+            });
+        }
+    };
+    progress(&format!(
+        "`{}` failed; running it once more on the same commit",
+        failed.command
+    ));
+    let again = run(&checks[failed.at..])?;
+    let passed_again = again.failed.as_ref().is_none_or(|f| f.at > 0);
+    Ok(Verdict {
+        failure: again.failure(),
+        repeated: passed_again.then(|| Repeated::of(&failed)),
+    })
+}
+
 /// Run each check in the environment. Returns the first failure's command and output. The
 /// checks run the branch's code, so they get no more credentials than the agent that wrote it.
-pub(super) fn run_checks(dir: &Path, checks: &[String]) -> Result<Option<String>> {
+pub(super) fn run_checks(dir: &Path, checks: &[String]) -> Result<Option<Failed>> {
     // Read before any check runs: later, the branch's code may have changed the configuration.
     let identity = git_identity(dir);
     // Without the sandbox the checks keep the owner's HOME, as agents do: toolchain managers
@@ -72,18 +181,22 @@ fn run_checks_in(
     identity: &[(&str, String)],
     checks: &[String],
     mut run: impl FnMut(&mut Command) -> std::io::Result<Output>,
-) -> Result<Option<String>> {
+) -> Result<Option<Failed>> {
     let home = crate::sandbox::scratch_home(sandbox, dir)?;
     let step = Step {
         dir,
         home: &home,
         identity,
     };
-    for check in checks {
+    for (at, check) in checks.iter().enumerate() {
         let mut cmd = sandbox.command_for(&step, Run::Script(check))?;
         let output = run(&mut cmd).with_context(|| format!("running check `{check}`"))?;
         if !output.status.success() {
-            return Ok(Some(format!("`{check}` failed:\n\n{}", printed(&output))));
+            return Ok(Some(Failed {
+                at,
+                command: check.clone(),
+                printed: printed(&output),
+            }));
         }
     }
     Ok(None)
@@ -286,8 +399,10 @@ mod tests {
                 stderr: Vec::new(),
             })
         })
+        .unwrap()
         .unwrap();
-        assert_eq!(failure.as_deref(), Some("`clippy` failed:\n\na lint"));
+        assert_eq!(failure.at, 1);
+        assert_eq!(failure.feedback(), "`clippy` failed:\n\na lint");
         // `test` is never asked for: the checks stop at the first that fails.
         assert_eq!(ran, ["recorded-fmt", "recorded-clippy"]);
         let asked = sandbox.asked.into_inner().unwrap();
@@ -390,6 +505,27 @@ mod tests {
         )
         .unwrap()
         .unwrap()
+        .feedback()
+    }
+
+    #[test]
+    fn a_repeated_checks_problem_names_the_command_first_and_keeps_the_end_of_its_output() {
+        let failed = super::Failed {
+            at: 0,
+            command: "cargo test".into(),
+            printed: format!("{}timing::waits ... FAILED", "noise\n".repeat(1000)),
+        };
+        let problem = super::Repeated::of(&failed).problem();
+        assert_eq!(
+            problem.lines().next(),
+            Some(
+                "Vasara's check `cargo test` failed once and passed when run again on the same \
+                 commit."
+            )
+        );
+        assert!(problem.ends_with("timing::waits ... FAILED"), "{problem}");
+        // Whole in the log, which keeps 2000 characters of a problem.
+        assert!(problem.chars().count() < 2000, "{}", problem.len());
     }
 
     /// The most bytes of output the feedback holds, after its `` `test` failed:`` line.

@@ -88,6 +88,32 @@ fn a_problem_two_runs_reported_within_a_week_is_repeated() {
 }
 
 #[test]
+fn a_problem_is_the_same_by_its_first_line_and_is_quoted_by_it() {
+    let now = 30 * DAY;
+    let flaky = "Vasara's check `cargo test` failed once and passed when run again on the same \
+                 commit.";
+    let two = vec![
+        event(1, now - DAY, EV_STARTED, Some(5), ""),
+        event(
+            2,
+            now - DAY,
+            EV_PROBLEM,
+            Some(5),
+            &format!("{flaky}\n\na ... FAILED"),
+        ),
+        event(3, now - DAY, EV_STARTED, Some(6), ""),
+        event(
+            4,
+            now - DAY,
+            EV_PROBLEM,
+            Some(6),
+            &format!("{flaky}\n\nb ... FAILED"),
+        ),
+    ];
+    assert_eq!(repeated(&two, now), [(flaky.to_string(), 2)]);
+}
+
+#[test]
 fn each_session_outside_an_item_counts_as_a_run_of_its_own() {
     let now = 30 * DAY;
     let one = vec![event(1, now, EV_PROBLEM, None, "gh is signed out")];

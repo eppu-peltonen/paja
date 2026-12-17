@@ -12,6 +12,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde_json::{json, Value};
 
+use super::checks::Failed;
 use super::land::Landing;
 use super::resume::{resume, resume_point};
 use super::session::scripted::Scripted;
@@ -136,11 +137,14 @@ impl Agent for Working<'_> {
     }
 }
 
-/// Vasara's checks and GitHub, in memory: each run of the checks takes the next failure (none
-/// once they run out), and a landing pushes the commit and merges it.
+/// Vasara's checks and GitHub, in memory: each run of the checks takes the next outcome, None
+/// for a pass or the command that fails and what it printed (a pass once they run out, or when
+/// the run wasn't handed that command), and a landing pushes the commit and merges it.
 #[derive(Default)]
-struct Bench {
-    failures: RefCell<VecDeque<String>>,
+struct Bench<'a> {
+    failures: RefCell<VecDeque<Option<(&'static str, &'static str)>>>,
+    /// The branch a run of the checks that fails leaves a stray file in, when it does.
+    strays_in: Option<&'a FakeVcs>,
     checks_run: Cell<usize>,
     /// The commands handed to the checks, every run's in turn.
     commands: RefCell<Vec<String>>,
@@ -155,11 +159,24 @@ struct Bench {
     changes_after: Cell<Option<usize>>,
 }
 
-impl World for Bench {
-    fn run_checks(&self, _dir: &Path, checks: &[String]) -> Result<Option<String>> {
+impl World for Bench<'_> {
+    fn run_checks(&self, _dir: &Path, checks: &[String]) -> Result<Option<Failed>> {
         self.commands.borrow_mut().extend_from_slice(checks);
         self.checks_run.set(self.checks_run.get() + 1);
-        Ok(self.failures.borrow_mut().pop_front())
+        let fails = self.failures.borrow_mut().pop_front().flatten();
+        let failed = fails.and_then(|(command, printed)| {
+            let at = checks.iter().position(|c| c == command)?;
+            let (command, printed) = (command.to_string(), printed.to_string());
+            Some(Failed {
+                at,
+                command,
+                printed,
+            })
+        });
+        if let (Some(_), Some(vcs)) = (&failed, self.strays_in) {
+            vcs.write("stray.txt");
+        }
+        Ok(failed)
     }
 
     fn renew_claim(&self, _home: &Home, _repo: &Path, _number: u64) -> Result<()> {

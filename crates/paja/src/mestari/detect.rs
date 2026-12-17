@@ -229,7 +229,10 @@ pub fn skeleton_checks(
     let result = run_checks(dir, checks);
     drop(sandbox);
     guard.check("Vasara's checks")?;
-    Ok(result?.map(|output| SkeletonFailure { output, set_up }))
+    Ok(result?.map(|failed| SkeletonFailure {
+        output: failed.feedback(),
+        set_up,
+    }))
 }
 
 /// The scratch repository's folder name for one `scratch_agent` call: the process id and a

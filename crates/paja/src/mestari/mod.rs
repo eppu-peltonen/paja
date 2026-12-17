@@ -475,6 +475,8 @@ struct Reviewing<'a> {
     /// The `Settled:` lines of the fix's builder, where it settled a step of `prior`'s plan
     /// another way than suggested.
     settled: &'a [String],
+    /// A check that failed and passed when repeated on `checked`.
+    repeated: Option<&'a checks::Repeated>,
 }
 
 pub struct RunOptions<'a> {
@@ -1068,6 +1070,8 @@ struct Round<'r> {
     reused: Option<(String, String)>,
     /// The cut-off round's build is committed and untouched since, so it isn't built again.
     skip_build: bool,
+    /// A check that failed and passed when repeated on the commit its reviewers read.
+    repeated: Option<checks::Repeated>,
 }
 
 /// How a pass came to run its item.
@@ -1307,6 +1311,7 @@ fn begin_round<'r>(
         steps,
         reused,
         skip_build,
+        repeated: None,
     })
 }
 
@@ -1576,6 +1581,7 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
                 let landing = state.approval.is_some();
                 let scene = ctx.scene(&state.base);
                 record_checked(&scene, round, checked, &passed, landing)?;
+                now.repeated = passed.repeated;
             }
             Judged::Failed { verdict, failure } => return Ok(Checks::Failed { verdict, failure }),
         }
@@ -1626,11 +1632,13 @@ fn review_phase(ctx: &ItemRun, state: &RunState, now: &mut Round) -> Result<Revi
         None => outside(&state.follow_ups),
     };
     let (scene, round, of) = (ctx.scene(&state.base), now.number, state.reviewers() as u32);
+    let repeated = now.repeated.take();
     let reviewing = Reviewing {
         checked: &state.checked,
         prior: state.fix_only(),
         noted: &noted,
         settled: &state.settled,
+        repeated: repeated.as_ref(),
     };
     // Each review, its transcript published however it ended.
     let mut one = |reviewer: u32, role: &'static str, retried: bool| {
@@ -2428,10 +2436,11 @@ enum Judged {
     },
 }
 
-/// What passed, as `run.checked` records it.
+/// What passed, as `run.checked` records it, and a check that passed only when repeated.
 struct Passed {
     checks: usize,
     structure: crate::structure::Counts,
+    repeated: Option<checks::Repeated>,
 }
 
 /// Judge `checked` by Vasara's structure rules against `base` (quick: it reads the commit), then,
@@ -2480,7 +2489,6 @@ fn vasara(
         ));
     }
     stop_point()?;
-    let guard = vcs.watch()?;
     progress(&format!(
         "running Vasara's checks ({} command{})",
         checks.len(),
@@ -2501,23 +2509,40 @@ fn vasara(
             .then(|| outside.len() - MAX_PATHS_SHOWN),
     };
     RunEvent::Step(step_of(item, round, "checks", on)).record(home)?;
-    let result = ctx.world.run_checks(&env.path, checks);
-    guard.check("Vasara's checks")?;
-    let mut failed = result;
-    let changed = vcs.changed()?;
-    if vcs.head()? != checked || vcs.index()? != flags || !changed.is_empty() {
-        vcs.put_back(checked)?;
-        if let Ok(failure) = &mut failed {
-            failure.get_or_insert_with(|| checks::moved(&changed));
+    let judged = checks::judge(checks, |checks| {
+        let guard = vcs.watch()?;
+        let failed = ctx.world.run_checks(&env.path, checks);
+        guard.check("Vasara's checks")?;
+        let changed = vcs.changed()?;
+        let moved = vcs.head()? != checked || vcs.index()? != flags || !changed.is_empty();
+        if moved {
+            vcs.put_back(checked)?;
         }
+        let moved = moved.then_some(changed);
+        Ok(checks::Ran {
+            failed: failed?,
+            moved,
+        })
+    })?;
+    if let Some(repeated) = &judged.repeated {
+        let (scene, said) = (ctx.scene(base), [repeated.problem()]);
+        problems::report(
+            &scene,
+            (round, "checks", None),
+            &said,
+            &StepUsage::default(),
+        );
     }
-    if let Some(failure) = failed? {
+    if let Some(failure) = judged.failure {
         let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
+    let (checks, structure) = (checks.len(), judgement.counts());
+    let repeated = judged.repeated;
     Ok(Judged::Passed(Passed {
-        checks: checks.len(),
-        structure: judgement.counts(),
+        checks,
+        structure,
+        repeated,
     }))
 }
 
@@ -2685,6 +2710,7 @@ mod tests {
             prior,
             noted,
             settled: &[],
+            repeated: None,
         }
     }
 
