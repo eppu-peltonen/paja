@@ -1912,7 +1912,7 @@ Desk is a workspace member but not a default one, since it needs the webview's d
 on Linux): plain `cargo build` and `cargo test` cover the core, and CI's `desk` job runs fmt, clippy and the tests
 for `-p paja-desk` on Windows and Linux.
 
-CI (`.github/workflows/ci.yml`) splits the core's tests across runners with `cargo nextest run --partition`, four on
+CI (`.github/workflows/ci.yml`) splits the core's tests across runners with `cargo nextest run --partition`, eight on
 Windows and two on Linux, and checks on a pull request only what its files can affect: the first step of every job,
 `.github/ci/affected.sh`, reads the files the pull request's merge commit changes, a moved file by both its paths.
 Markdown and `LICENSE` outside `crates/`, `plugin/` and `desk/` run neither the core's checks nor Desk's, files under
