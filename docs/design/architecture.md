@@ -980,7 +980,10 @@ the builder resolves them and commits, which finishes the merge. A merge it leav
 and goes back to it, naming the files that still conflict and any review blockers.
 
 On `land`, Mestari pushes the exact commit the checks and reviewers judged as the branch, then asks GitHub through
-`forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and merge it, and marks
+`forge::Forge` (`GhForge` below) to open a pull request, wait for CI with `gh pr checks --watch` and, once every listed
+check passed, for every check that ran on the pull request's earlier commits or on the pull request last merged into
+the default branch to finish on its head too (`Forge::check_history`, `forge/gh_forge/history.rs`;
+[landing](landing.md)), and merge it, and marks
 the item landed. The wait has a limit, 120 minutes unless
 `.paja/ci` names a `wait <minutes>` and counting the wait for checks to appear, since the run holds the repository's
 turn to land through it: CI still going at the limit lets the turn go and waits again from the back, and after the

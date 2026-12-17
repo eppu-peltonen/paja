@@ -9,15 +9,16 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    comment_id, BranchRead, Checks, Forge, IssueState, MergeMethod, NewLabel, NewPullRequest,
-    OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread, Unmergeable, Unmerged,
-    TITLED_LIMIT,
+    comment_id, BranchRead, CheckHistory, Checks, Forge, IssueState, MergeMethod, NewLabel,
+    NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread,
+    Unmergeable, Unmerged, TITLED_LIMIT,
 };
 use crate::ahjo::Untampered;
 use crate::comment::body_file;
 use crate::gh::{clip, program, tail};
 use crate::home::Home;
 
+mod history;
 mod reads;
 
 use reads::{
@@ -490,6 +491,11 @@ impl Forge for GhForge<'_> {
             checks: failed,
             log,
         })
+    }
+
+    // The query and how its answer is read are in `gh_forge/history.rs`.
+    fn check_history(&self, pr: &str) -> Result<CheckHistory> {
+        self.read_check_history(pr)
     }
 
     fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged> {
