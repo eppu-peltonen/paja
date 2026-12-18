@@ -78,7 +78,7 @@ pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 use builder::{another_round, builder_prompt, resumed_round, Built};
 use checks::hidden_index_flags;
-pub(crate) use decide::boundary_list;
+pub(crate) use decide::{boundary_list, is_high_risk, names_part};
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
     Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
@@ -2370,26 +2370,6 @@ fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
         return Ok(());
     }
     vcs.commit_all(&format!("{}\n\nCloses #{}", item.title, item.number))
-}
-
-/// Whether a changed path is high risk: it starts with one of `prefixes`, or, for a prefix
-/// that is a single name (`.cargo/`, `CLAUDE.md`), any directory or file in it is that name,
-/// or that name with an extension (`rust-toolchain.toml`), in any letter case, since nested
-/// configuration counts as much as the top level.
-pub(crate) fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
-    prefixes.iter().any(|prefix| {
-        path.to_lowercase().starts_with(&prefix.to_lowercase())
-            || path.split('/').any(|part| names_part(prefix, part))
-    })
-}
-
-/// Whether `prefix` is a single name that `part`, one directory or file name, is at any depth.
-fn names_part(prefix: &str, part: &str) -> bool {
-    let (name, part) = (
-        prefix.trim_end_matches('/').to_lowercase(),
-        part.to_lowercase(),
-    );
-    !name.contains('/') && (part == name || part.starts_with(&format!("{name}.")))
 }
 
 /// The most paths a progress line or the builder's feedback names; the rest are counted.

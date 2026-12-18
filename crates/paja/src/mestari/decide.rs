@@ -8,15 +8,18 @@
 
 use super::builder::{end_with_shape, names_a_design_rule};
 use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, SETTLE_THE_FINDINGS};
-use super::{is_high_risk, lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
+use super::{lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
+mod checked;
 mod environment;
+mod risk;
 mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
 
 pub(super) use environment::question as environment_question;
+pub(crate) use risk::{is_high_risk, names_part};
 pub(super) use state::{outside, Approval, CheckedAt, Prior, RunState};
 pub(super) use steps::{
     Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,
@@ -34,7 +37,7 @@ pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, 
     let then = match happened {
         Happened::Build(build) => built(&mut state, round, build),
         Happened::CatchUp(caught) => caught_up(&mut state, round, caught),
-        Happened::Checks(checks) => checked(&mut state, round, checks),
+        Happened::Checks(checks) => checked::checked(&mut state, round, checks),
         Happened::Review(reviewed) => judged(&mut state, round, reviewed),
         Happened::Landing(landed) => landing(&mut state, round, landed),
     };
@@ -214,76 +217,6 @@ fn caught_up(state: &mut RunState, round: u32, caught: CatchUp) -> Then {
                 state.branch
             ));
             back(round, RoundVerdict::Conflict, files.join(", "), state)
-        }
-    }
-}
-
-/// Vasara's checks: a failure goes back to the builder. A passed change is reviewed by one
-/// reviewer, or two when it is high risk, unless the run that stopped already approved it with
-/// as many.
-fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then {
-    match checks {
-        Checks::Hidden(hidden) => {
-            state.feedback = hidden.clone();
-            state.blockers_too();
-            back(round, RoundVerdict::IndexFlags, hidden, state)
-        }
-        Checks::Failed { verdict, failure } => {
-            let what = failed_check(&verdict);
-            state.feedback = if state.approval.is_some() {
-                format!(
-                    "{} moved on after the review, and with it merged in {what} fail. Fix the \
-                     cause, not the check:\n\n{failure}",
-                    state.branch
-                )
-            } else {
-                format!("{what} failed. Fix the cause, not the check:\n\n{failure}")
-            };
-            state.blockers_too();
-            end_with_shape(&mut state.feedback, verdict.is_structure());
-            state.tell(format!(
-                "{what} failed; sending the failure back to the builder"
-            ));
-            back(round, verdict, failure, state)
-        }
-        Checks::Passed {
-            risky,
-            rewritten,
-            boundary,
-        } => {
-            state.risky = risky;
-            state.boundary = boundary;
-            // The person's approval goes with the review's: taken here, used only with it.
-            let by_person = std::mem::take(&mut state.person_approved);
-            let reviewers = state.reviewers();
-            // `.paja/high-risk` on the default branch may have changed since the approval.
-            if let Some(fewer) = state.approval.as_ref().filter(|a| a.reviewers < reviewers) {
-                let line = format!(
-                    "the change is high risk now and needs {reviewers} reviewers, but {} \
-                     approved it; reviewing it again",
-                    fewer.reviewers
-                );
-                state.tell(line);
-                state.approval = None;
-            }
-            // A fix that merged or rewrote history isn't a plain diff on what was reviewed:
-            // the review reads it all.
-            if rewritten {
-                state.prior = None;
-            }
-            match state.approval.take() {
-                Some(approval) => {
-                    state.tell("the review already approved this change; skipping it");
-                    if by_person && !state.boundary.is_empty() {
-                        state.tell("the person approved it at the safety boundary; landing it");
-                        // Nothing is left to ask in this landing, a wait for late CI included.
-                        state.boundary.clear();
-                    }
-                    state.follow_ups = approval.findings;
-                    to_land(state, None)
-                }
-                None => Then::Run(Phase::Review),
-            }
         }
     }
 }
