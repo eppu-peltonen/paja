@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::script_hash;
+use super::{script_hash, Disk};
 
 /// Names the directory of [`TARGETS`] that cargo builds in for a command's working directory:
 /// [`target_key`] of it. The wrapper turns it into `CARGO_TARGET_DIR` and removes it.
@@ -113,6 +113,45 @@ done
 exit 0"#
     )
 }
+
+/// How many of the largest directories [`disk_script`] names.
+const LARGEST_SHOWN: usize = 5;
+
+/// The script that prints the free space on the disk the builds and test files fill, in KiB, on the first line,
+/// then the largest build directories and folders in `/tmp`, largest first, as `du -sk` does
+/// (KiB, a tab, the path), at most [`LARGEST_SHOWN`] of them. [`disk`] reads it.
+pub(super) fn disk_script() -> String {
+    format!(
+        r#"df -Pk "$HOME" | awk 'NR == 2 {{ print $4 }}'
+du -sk "{TARGETS}"/* /tmp/* /tmp/.[!.]* 2>/dev/null | sort -rn | head -n {LARGEST_SHOWN}"#
+    )
+}
+
+/// What [`disk_script`] printed, as a [`Disk`]; None when the first line is no number.
+pub(super) fn disk(printed: &str) -> Option<Disk> {
+    let mut lines = printed.lines();
+    let free = lines.next()?.trim().parse::<u64>().ok()? * 1024;
+    let largest = lines
+        .filter_map(|line| {
+            let (size, path) = line.split_once('\t')?;
+            Some((path.to_string(), size.trim().parse::<u64>().ok()? * 1024))
+        })
+        .take(LARGEST_SHOWN)
+        .collect();
+    Some(Disk { free, largest })
+}
+
+/// Removes, besides what [`PRUNE_TARGETS`] removes, the test folders older tests left in the
+/// shared `/tmp` (the `.tmp*` ones test runs make) in which nothing changed for an hour: a
+/// running step's test files are in its own temporary folder ([`TMP_DIR`]), never there. Only
+/// real directories of the sandbox's user are touched. It never fails.
+pub(super) const PRUNE_TMP: &str = r#"for d in /tmp/.tmp*; do
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+  recent=$(find "$d" -mmin -60 2>/dev/null) || continue
+  [ -n "$recent" ] && continue
+  rm -rf "$d"
+done
+exit 0"#;
 
 #[cfg(test)]
 mod tests {
@@ -353,5 +392,70 @@ mod tests {
             "removed a symlinked build directory"
         );
         assert!(marked.is_dir(), "pruned by a symlinked marker");
+    }
+
+    #[test]
+    fn the_disk_reads_as_free_space_and_the_largest_directories() {
+        let read =
+            disk("1024\n2048\t/h/.cache/paja-target/w-1\n10\t/tmp/.tmpAb\nbad line\n").unwrap();
+        assert_eq!(read.free, 1024 * 1024);
+        assert_eq!(
+            read.largest,
+            [
+                ("/h/.cache/paja-target/w-1".to_string(), 2048 * 1024),
+                ("/tmp/.tmpAb".to_string(), 10 * 1024)
+            ]
+        );
+        assert_eq!(disk(""), None);
+        assert_eq!(disk("df: no such file\n"), None);
+    }
+
+    /// The script itself, against this machine's disk: a number first, then what it found.
+    #[cfg(unix)]
+    #[test]
+    fn the_disk_script_prints_what_disk_reads() {
+        let home = tempfile::tempdir().unwrap();
+        let out = Command::new("sh")
+            .args(["-c", &disk_script()])
+            .env("HOME", home.path())
+            .output()
+            .unwrap();
+        let printed = String::from_utf8(out.stdout).unwrap();
+        let read = disk(&printed).unwrap_or_else(|| panic!("{printed}"));
+        assert!(read.free > 0, "{printed}");
+        assert!(read.largest.len() <= LARGEST_SHOWN, "{printed}");
+    }
+
+    /// The `/tmp` prune removes an old test folder and keeps one in use and one that isn't a
+    /// test folder; it runs here against a `/tmp` of the test's own.
+    #[cfg(unix)]
+    #[test]
+    fn pruning_tmp_removes_only_old_test_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_string_lossy().into_owned();
+        let script = PRUNE_TMP.replace("/tmp/", &format!("{root}/"));
+        assert_ne!(script, PRUNE_TMP);
+        let sh = |script: &str| {
+            let out = Command::new("sh")
+                .args(["-c", script])
+                .current_dir(tmp.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        };
+        for dir in [".tmpOld/a", ".tmpNew/a", "kept/a"] {
+            std::fs::create_dir_all(tmp.path().join(dir)).unwrap();
+        }
+        sh("touch -t 200001010000 .tmpOld/a .tmpOld kept/a kept");
+        sh(&script);
+        assert!(
+            !tmp.path().join(".tmpOld").exists(),
+            "the old test folder stayed"
+        );
+        assert!(
+            tmp.path().join(".tmpNew").is_dir(),
+            "a test folder in use went"
+        );
+        assert!(tmp.path().join("kept").is_dir(), "another folder went");
     }
 }

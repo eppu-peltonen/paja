@@ -334,6 +334,25 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// Remove at once what the commands run in the worktree at `dir`, just removed, left there:
     /// its build directory and temporary folder. Nothing where they are the host's own.
     fn worktree_removed(&self, _dir: &Path) {}
+
+    /// The disk the builds and test files fill there, when it is Paja's to keep clear; `None`
+    /// on the host, and when it can't be read.
+    fn disk(&self) -> Option<Disk> {
+        None
+    }
+
+    /// Remove what is safe to remove there now: build directories of worktrees that are gone
+    /// and test folders left in the shared `/tmp`, in both of which nothing changed for an hour.
+    /// Nothing a running step uses. Nothing on the host.
+    fn prune(&self) {}
+}
+
+/// The sandbox's disk: the free space and the largest directories on it, largest first, each
+/// with its size, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
+    pub free: u64,
+    pub largest: Vec<(String, u64)>,
 }
 
 /// What [`Sandbox::step_end`] returns: when dropped, it ends what its step left running.

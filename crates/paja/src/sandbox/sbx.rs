@@ -8,8 +8,8 @@ use anyhow::{bail, Context, Result};
 
 use super::{
     draining_stdin, env_of, in_sandbox_path, keep_stdin, probe_fix, redirect_from, script_hash,
-    setup_root, transcript_script, worktree, wrap, Backend, Choice, Run, Sandbox, Step, StepEnd,
-    Why, PROGRAM_VAR, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
+    setup_root, transcript_script, worktree, wrap, Backend, Choice, Disk, Run, Sandbox, Step,
+    StepEnd, Why, PROGRAM_VAR, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
     TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
 };
 
@@ -94,6 +94,18 @@ impl Sandbox for Sbx {
                 let _ = sbx.exec_ok(&worktree::end_step(&tag));
             })
         }))
+    }
+
+    fn disk(&self) -> Option<Disk> {
+        let out = self
+            .exec_output(None, None, &worktree::disk_script())
+            .ok()?;
+        worktree::disk(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    fn prune(&self) {
+        let _ = self.exec_ok(worktree::PRUNE_TARGETS);
+        let _ = self.exec_ok(worktree::PRUNE_TMP);
     }
 
     fn worktree_removed(&self, dir: &Path) {
