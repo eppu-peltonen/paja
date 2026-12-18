@@ -577,6 +577,18 @@ stopped for it; the paths it touched only keep other items off them while it run
 its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja factory status` shows each worker's `paths`
 and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
 
+The factory also admits another item only when the sandbox's disk has room for one more build: `BUILD_ROOM` (4 GB, in
+`mestari/decide/disk.rs`) of free space per item it starts (`pool/admit.rs`'s `disk_allows`), once a `BUILD_ROOM` is set
+aside for each worker started in the last `BUILD_WARM_UP` (15 minutes), whose build doesn't show on the disk yet. It
+reads the free space (`Sandbox::free_space`, a `df`, never a `du`) of the repository's sandbox the workers run in,
+looked up without starting or setting it up (`sandbox::running`), only while an item is queued and a worker is free, and
+at most every 10 seconds, keeping the last reading in between (`pool/disk.rs`). A factory with no item running still
+admits one, after pruning what is safe to remove when the disk has no room (so at most every 10 seconds too), so it never
+stands still. Where the disk isn't Paja's to keep clear (no sandbox, or none started yet), nothing is held back. When
+the factory begins or stops holding queued items back for space it records `pool.disk` (`repo`, `waits`, `free`,
+`needed`), and while the latest one since the factory started `waits`, `paja factory status` and Paja Desk say each such
+item waits for disk space, with the free and the needed space.
+
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the factory, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
 its plan fails. Then, and on every planner when the factory stops, the factory writes `stop now` to the planner's `paja
@@ -712,7 +724,8 @@ three more):
 2. Vasara first judges the commit by its structure rules (below), which read only the committed tree and take moments;
    a failure there ends the checks with verdict `structure`, and no command runs. Once the structure passes, Vasara
    runs each command in `.paja/checks`, read from the default branch. A failed command that left the tree as it was
-   runs once more on the same commit (`landing.md`). A failure goes back to the builder, its
+   runs once more on the same commit (`landing.md`), and checks that failed on a full sandbox disk run again after a
+   prune or a wait for space, never going to the builder (`landing.md`). A failure goes back to the builder, its
    feedback the failing command and the end of what it printed, at most 8,000 bytes: the end of stdout and the end of
    stderr, each cut to half of that so neither pushes the other out (a test runner names the failing test on one and
    logs on the other), a stream that needs less leaving the rest to the other, both labelled when both have text,
@@ -1667,7 +1680,18 @@ locks, which a new sandbox holds while it starts.
   `$CARGO_TARGET_DIR` (or `cargo run`), and a `build.target-dir` in `.cargo/config.toml` is overridden there. Each such
   directory holds `.paja-dir`, the directory it builds for, rewritten on every command. Whenever Paja starts the sandbox
   it removes the build directories whose directory is gone and in which nothing near the top (its marker, cargo's
-  `debug/`) changed for an hour, so removed environments don't fill its disk; it never follows a symlink there.
+  `debug/`) changed for an hour, so what a stopped run left doesn't fill its disk; it never follows a symlink there.
+  Commands also get `TMPDIR` set to `.paja-tmp` in that directory, so the test folders of a test run that was stopped
+  go with the build instead of filling the sandbox's shared `/tmp`. When an item's environment is freed while the sandbox
+  is in use (an item landed, was parked or ended), the build directory of its worktree, its temporary folder with it,
+  is removed at once (`mestari/item_env.rs`, `sandbox/worktree.rs`); so is it when a sync frees the environment of a
+  closed, parked item, in the repository's sandbox if one is running (`mestari/sync.rs`). Another worktree's is never
+  touched. Each command also carries a tag of
+  its own step (`PAJA_STEP`, the worktree's directory name, Paja's process id and a count), which every process it
+  starts inherits. When a check command or an agent's session ends, however it ended (`Sandbox::step_end`'s guard is
+  dropped), Paja ends every process in the sandbox that carries that step's tag, also one that was handed over to the
+  sandbox's first process, such as a `paja run --every` a stopped test left running; another step's or worktree's
+  processes are never touched.
 - **Signing in.** Sign in once for every sandbox with `sbx secret set anthropic`, or inside one: `sbx exec -it
   <name> claude`, then `/login`. When Claude Code in the
   sandbox reports it is not signed in, the item is parked with that command in the question, rather than failing as a

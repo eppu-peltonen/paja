@@ -1,5 +1,5 @@
 //! The Ahjo environment an item's run works in: the one an earlier run left, or a fresh one on
-//! the item's branch, and freeing it after an error.
+//! the item's branch, and freeing it after an error or once the item ends.
 
 use std::path::Path;
 
@@ -10,6 +10,23 @@ use super::vcs::{branch_exists, checked_out_in_a_worktree, on_branch, rename_bra
 use crate::ahjo::{self, CreateOptions, Env};
 use crate::home::Home;
 use crate::jono::{self, WorkItem};
+
+/// Free the item's environment `env` once the item landed or was parked: its worktree and
+/// ports, and at once, not an hour later with the prune, its build directory and temporary
+/// folder in the sandbox in use. The branch keeps the work.
+pub(super) fn free(home: &Home, env: &Env) -> Result<Env> {
+    remove(home, &env.name, true)
+}
+
+/// Remove the item's environment `name` (`force`: uncommitted changes too), and then at once
+/// its build directory and temporary folder in the sandbox in use. Every removal of an item's
+/// environment in a run goes through here; the one a sync makes for a closed, parked item does
+/// the same in `sync.rs`. So none leaves its build to the hourly prune.
+fn remove(home: &Home, name: &str, force: bool) -> Result<Env> {
+    let removed = ahjo::remove(home, name, force)?;
+    crate::sandbox::current().worktree_removed(&removed.path);
+    Ok(removed)
+}
 
 /// The environment an earlier run made for the item in `repo`, if there is one: the one named
 /// by [`WorkItem::env_name`], else the `work-<n>` one that releases before repositories were
@@ -66,7 +83,7 @@ pub(super) fn free_after_error(home: &Home, repo: &Path, item: &WorkItem) {
                 ));
                 return;
             }
-            if let Err(err) = ahjo::remove(home, &env.name, !legacy) {
+            if let Err(err) = remove(home, &env.name, !legacy) {
                 progress(&format!(
                     "kept the environment {}: {err:#}; {fix}",
                     env.name

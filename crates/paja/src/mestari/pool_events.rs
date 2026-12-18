@@ -32,6 +32,8 @@ pub const EV_POOL_ADMITTED: &str = "pool.admitted";
 pub const EV_POOL_DRIFT: &str = "pool.drift";
 /// [`HighRisk`].
 pub const EV_POOL_HIGH_RISK: &str = "pool.high_risk";
+/// [`DiskSpace`].
+pub const EV_POOL_DISK: &str = "pool.disk";
 
 /// A pool started: `{repo, workers, pid}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -193,6 +195,18 @@ pub struct HighRisk {
     pub paths: Vec<String>,
 }
 
+/// The pool began or stopped holding queued items back because the sandbox's disk has no room
+/// for another build: `{repo, waits, free, needed}`, the free space and the room one more build
+/// needs, in bytes. `paja pool status` says the items wait for disk space while the latest one
+/// since the pool started `waits`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiskSpace {
+    pub repo: String,
+    pub waits: bool,
+    pub free: u64,
+    pub needed: u64,
+}
+
 /// A `pool.*` event, typed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PoolEvent {
@@ -205,6 +219,7 @@ pub enum PoolEvent {
     Admitted(Admitted),
     Drift(Drift),
     HighRisk(HighRisk),
+    DiskSpace(DiskSpace),
 }
 
 impl PoolEvent {
@@ -222,6 +237,7 @@ impl PoolEvent {
             EV_POOL_ADMITTED => Deserialize::deserialize(data).map(PoolEvent::Admitted),
             EV_POOL_DRIFT => Deserialize::deserialize(data).map(PoolEvent::Drift),
             EV_POOL_HIGH_RISK => Deserialize::deserialize(data).map(PoolEvent::HighRisk),
+            EV_POOL_DISK => Deserialize::deserialize(data).map(PoolEvent::DiskSpace),
             _ => return None,
         };
         read.ok()
@@ -238,7 +254,8 @@ impl PoolEvent {
             PoolEvent::Started(_)
             | PoolEvent::Workers(_)
             | PoolEvent::Stopped(_)
-            | PoolEvent::HighRisk(_) => None,
+            | PoolEvent::HighRisk(_)
+            | PoolEvent::DiskSpace(_) => None,
         }
     }
 
@@ -254,6 +271,7 @@ impl PoolEvent {
             PoolEvent::Admitted(e) => (EV_POOL_ADMITTED, serde_json::to_value(e)),
             PoolEvent::Drift(e) => (EV_POOL_DRIFT, serde_json::to_value(e)),
             PoolEvent::HighRisk(e) => (EV_POOL_HIGH_RISK, serde_json::to_value(e)),
+            PoolEvent::DiskSpace(e) => (EV_POOL_DISK, serde_json::to_value(e)),
         };
         Ok((kind, data?))
     }

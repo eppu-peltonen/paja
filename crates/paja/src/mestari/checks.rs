@@ -182,6 +182,7 @@ fn run_checks_in(
     };
     for (at, check) in checks.iter().enumerate() {
         let mut cmd = sandbox.command_for(&step, Run::Script(check))?;
+        let _ended = sandbox.step_end(&cmd);
         let output = run(&mut cmd).with_context(|| format!("running check `{check}`"))?;
         if !output.status.success() {
             return Ok(Some(Failed {
@@ -261,6 +262,7 @@ fn run_measure_in(
     };
     let shown = command.join(" ");
     let mut cmd = sandbox.command_for(&step, Run::Program(command))?;
+    let _ended = sandbox.step_end(&cmd);
     let output = run(&mut cmd).with_context(|| format!("running the measure `{shown}`"))?;
     if !output.status.success() {
         anyhow::bail!(

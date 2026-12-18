@@ -78,7 +78,7 @@ pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 use builder::{another_round, builder_prompt, resumed_round, Built};
 use checks::hidden_index_flags;
-pub(crate) use decide::boundary_list;
+pub(crate) use decide::{boundary_list, is_high_risk, names_part};
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
     Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
@@ -116,7 +116,7 @@ use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
 use vcs::{review_diff, section_names};
-use world::{Live, ToLand, World};
+use world::{with_room, Live, Roomy, ToLand, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
 pub use progress::{format_utc, listening, progress};
@@ -712,12 +712,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // The work items of this checkout's repository only: other repositories' items sharing the
     // home are never claimed.
     let name = if opts.sync {
-        sync::synced(
-            home,
-            &repo,
-            &labels,
-            jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,
-        )
+        sync::sync_run(home, &repo, &labels, &queue)?
     } else {
         jono::repo_name(home, &repo)?
     };
@@ -1582,6 +1577,7 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
                 now.repeated = passed.repeated;
             }
             Judged::Failed { verdict, failure } => return Ok(Checks::Failed { verdict, failure }),
+            Judged::DiskFull(largest) => return Ok(Checks::DiskFull(largest)),
         }
     }
     changed(ctx, state, now)
@@ -1822,6 +1818,7 @@ fn merge_at_landing(
                     state.checked.clone_from(&judged);
                     Ok(ControlFlow::Continue(judged))
                 }
+                Judged::DiskFull(largest) => Ok(ControlFlow::Break(Landed::DiskFull(largest))),
                 Judged::Failed { verdict, failure } => {
                     Ok(ControlFlow::Break(Landed::Failed { verdict, failure }))
                 }
@@ -2372,26 +2369,6 @@ fn commit_leftovers(vcs: &dyn Vcs, item: &WorkItem) -> Result<()> {
     vcs.commit_all(&format!("{}\n\nCloses #{}", item.title, item.number))
 }
 
-/// Whether a changed path is high risk: it starts with one of `prefixes`, or, for a prefix
-/// that is a single name (`.cargo/`, `CLAUDE.md`), any directory or file in it is that name,
-/// or that name with an extension (`rust-toolchain.toml`), in any letter case, since nested
-/// configuration counts as much as the top level.
-pub(crate) fn is_high_risk(path: &str, prefixes: &[String]) -> bool {
-    prefixes.iter().any(|prefix| {
-        path.to_lowercase().starts_with(&prefix.to_lowercase())
-            || path.split('/').any(|part| names_part(prefix, part))
-    })
-}
-
-/// Whether `prefix` is a single name that `part`, one directory or file name, is at any depth.
-fn names_part(prefix: &str, part: &str) -> bool {
-    let (name, part) = (
-        prefix.trim_end_matches('/').to_lowercase(),
-        part.to_lowercase(),
-    );
-    !name.contains('/') && (part == name || part.starts_with(&format!("{name}.")))
-}
-
 /// The most paths a progress line or the builder's feedback names; the rest are counted.
 const MAX_PATHS_SHOWN: usize = 20;
 
@@ -2431,6 +2408,8 @@ enum Judged {
         verdict: RoundVerdict,
         failure: String,
     },
+    /// The sandbox's disk stayed full: its largest directories, each a path and its size.
+    DiskFull(Vec<(String, u64)>),
 }
 
 /// What passed, as `run.checked` records it, and a check that passed only when repeated.
@@ -2506,7 +2485,7 @@ fn vasara(
             .then(|| outside.len() - MAX_PATHS_SHOWN),
     };
     RunEvent::Step(step_of(item, round, "checks", on)).record(home)?;
-    let judged = checks::judge(checks, |checks| {
+    let mut run = |checks: &[String]| -> Result<checks::Ran> {
         let guard = vcs.watch()?;
         let failed = ctx.world.run_checks(&env.path, checks);
         guard.check("Vasara's checks")?;
@@ -2520,7 +2499,11 @@ fn vasara(
             failed: failed?,
             moved,
         })
-    })?;
+    };
+    let judged = match with_room(ctx.world, || checks::judge(checks, &mut run))? {
+        Roomy::Judged(judged) => judged,
+        Roomy::Full(largest) => return Ok(Judged::DiskFull(largest)),
+    };
     if let Some(repeated) = &judged.repeated {
         let (scene, said) = (ctx.scene(base), [checks::problem(repeated)]);
         problems::report(
