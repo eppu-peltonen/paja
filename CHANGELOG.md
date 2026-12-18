@@ -32,15 +32,16 @@ release given the wrong number keeps it, and the next one is numbered from it by
   only when there is room for its build; until then `paja factory status` and Paja Desk say it waits for disk space.
 - **Finished items and test runs leave nothing behind in the sandbox.** An item's build and temporary files go as soon
   as it lands or is parked, and programs a check or an agent leaves running are ended with its step.
-- **A flaky test doesn't cost a round.** A failed check command is run once more on the same commit. If it passes then,
-  the change goes on, and the first failure is recorded as a problem in the run record and Desk, and told to the
-  reviewers.
+- **A flaky test doesn't cost a round.** A failed check command that left the worktree as it was is run once more on the
+  same commit. If it passes then, the change goes on, and the first failure is recorded as a problem in the run record
+  and Desk, and told to the reviewers.
 - **Failed checks are faster to fix.** The builder now gets the end of both the check's output and its error output, so
   noise no longer hides the failing test's name. It runs the tests its change needs and leaves the full suite to
   Vasara, and Vasara judges the structure rules before it runs the slow check commands.
 - **"Pool" is now "factory".** Paja Desk, the command line and the docs say "factory" and "workers", and `paja pool` is
   now `paja factory`. The old name keeps working for one release, so change scripts that use it. The MCP tools'
-  names, such as `pool_status`, and the JSON stay as they were.
+  names, such as `pool_status`, and the JSON's keys stay as they were; texts in the JSON, such as a waiting item's
+  `why` (`no factory is running`), now say "factory".
 - **Work that waits on an issue only you can close says so.** Such an issue is an open one without the work label, such
   as your own step in a plan. The waiting item's card reads `waits on you: close #16 when it's done`, and Paja Desk's
   Needs you notice, `paja work list` and a run that finds nothing ready name each such issue once, with its title,
