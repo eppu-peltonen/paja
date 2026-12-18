@@ -86,21 +86,24 @@ enum Command {
         #[arg(long)]
         stop_on_stdin: bool,
         /// With --every: keep up to this many items going at once, each on a worker of its own
-        /// (its own `paja run` and environment). `paja pool workers <N>` changes the number
-        /// while it runs, and `paja pool status` shows the workers.
+        /// (its own `paja run` and environment). `paja factory workers <N>` changes the number
+        /// while it runs, and `paja factory status` shows the workers.
         #[arg(long, value_name = "N", requires = "every", value_parser = clap::value_parser!(u32).range(1..=paja::mestari::pool::MAX_WORKERS as i64))]
         workers: Option<u32>,
-        /// A pool's worker: its pool synced Jono already, so the run doesn't.
-        // `--lane` is the flag's name from before workers were called workers: a pool started
+        /// A factory's worker: its factory synced Jono already, so the run doesn't.
+        // `--lane` is the flag's name from before workers were called workers: a factory started
         // by an older binary launches its runs with it, and keeps doing so if the binary is
-        // replaced while the pool runs.
+        // replaced while the factory runs.
         #[arg(long, alias = "lane", hide = true, requires = "item")]
         worker: bool,
     },
-    /// The worker pool of `paja run --workers`: its worker count and its workers.
-    Pool {
+    /// The factory `paja run --every --workers` keeps running: its worker count and its workers.
+    // `pool` is the command's name from before the factory was called the factory, kept hidden
+    // for one release so scripts and agents written for it keep working.
+    #[command(alias = "pool")]
+    Factory {
         #[command(subcommand)]
-        command: PoolCommand,
+        command: FactoryCommand,
     },
     /// Sort the open follow-up issues: one cheap agent reading the default branch marks each as
     /// keep, duplicate, already fixed or not worth doing. Duplicates and already-fixed issues
@@ -341,9 +344,9 @@ enum HuoltoCommand {
 }
 
 #[derive(Subcommand)]
-enum PoolCommand {
-    /// Set the number of workers the repository's pool keeps busy, or show it. A running pool
-    /// reads it on its next tick: more workers start then; fewer let running items finish and
+enum FactoryCommand {
+    /// Set the number of workers the repository's factory keeps busy, or show it. A running
+    /// factory reads it on its next tick: more workers start then; fewer let running items finish and
     /// start no new ones until the busy workers are under the number.
     // `lanes` is the command's name from before workers were called workers, kept hidden for
     // one release so scripts and agents written for it keep working.
@@ -356,7 +359,7 @@ enum PoolCommand {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// Which files a work item will likely touch, which the pool admits it by: its `Touches:`
+    /// Which files a work item will likely touch, which the factory admits it by: its `Touches:`
     /// line, else what a short read-only planning agent (the `plan` role) finds on the default
     /// branch. Recorded as `pool.planned`.
     Plan {
@@ -365,14 +368,14 @@ enum PoolCommand {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
         repo: PathBuf,
-        /// Read `stop now` lines on stdin, as a pool's planner does: the planning agent is
+        /// Read `stop now` lines on stdin, as a factory's planner does: the planning agent is
         /// ended with every process it started, and no plan is recorded. Stdin closing stops it
         /// the same way.
         #[arg(long)]
         stop_on_stdin: bool,
     },
-    /// The pool: running or stopped, its workers (item, stage, step, time in step, spend, files),
-    /// the items waiting and why, and the latest landings.
+    /// The factory: running or stopped, its workers (item, stage, step, time in step, spend,
+    /// files), the items waiting and why, and the latest landings.
     Status {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
@@ -388,8 +391,8 @@ enum PoolCommand {
     },
     /// Check the usage window now with one tiny Claude Code session (no tools, the cheapest
     /// model) and record what it found. A window under its limit releases a usage pause, so a
-    /// window reset early lets a paused pool go on; a paused pool also checks on its own every
-    /// 30 minutes.
+    /// window reset early lets a paused factory go on; a paused factory also checks on its own
+    /// every 30 minutes.
     CheckUsage {
         /// Any path inside the repository (default: current directory).
         #[arg(long, default_value = ".")]
@@ -540,7 +543,7 @@ enum EnvCommand {
 }
 
 fn main() -> ExitCode {
-    // Before any thread: a pool's choice for its worker's backend, never passed on further.
+    // Before any thread: a factory's choice for its worker's backend, never passed on further.
     paja::sandbox::take_passed();
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
@@ -936,7 +939,7 @@ fn run(cli: &Cli) -> Result<()> {
                     // first, so a change landing during the read below is still seen.
                     let log_size = || home.events().size();
                     let mut size_seen = log_size();
-                    // A usage check that found the window allows work (`paja pool check-usage`)
+                    // A usage check that found the window allows work (`paja factory check-usage`)
                     // ends it too.
                     let releases = |events: &[paja::events::Event]| {
                         (
@@ -1121,8 +1124,8 @@ fn run(cli: &Cli) -> Result<()> {
                 });
             }
         },
-        Command::Pool { command } => match command {
-            PoolCommand::Workers { workers, repo } => {
+        Command::Factory { command } => match command {
+            FactoryCommand::Workers { workers, repo } => {
                 let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
                 let report = mestari::pool::workers(&home, &name, *workers)?;
                 emit(cli, serde_json::to_value(&report)?, || {
@@ -1136,10 +1139,10 @@ fn run(cli: &Cli) -> Result<()> {
                     } else {
                         "not running"
                     };
-                    format!("pool of {}: {count} ({state})", report.repo)
+                    format!("factory of {}: {count} ({state})", report.repo)
                 });
             }
-            PoolCommand::Plan {
+            FactoryCommand::Plan {
                 number,
                 repo,
                 stop_on_stdin,
@@ -1163,20 +1166,20 @@ fn run(cli: &Cli) -> Result<()> {
                     )
                 });
             }
-            PoolCommand::CheckUsage { repo } => {
+            FactoryCommand::CheckUsage { repo } => {
                 let check = mestari::pool::check_usage_now(&home, repo)?;
                 emit(cli, serde_json::to_value(&check)?, || {
                     mestari::pool::describe_check(&check)
                 });
             }
-            PoolCommand::Status { repo } => {
+            FactoryCommand::Status { repo } => {
                 let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
                 let status = mestari::pool::status(&home, &name)?;
                 emit(cli, serde_json::to_value(&status)?, || {
                     mestari::pool::describe(&status, paja::events::now_ms())
                 });
             }
-            PoolCommand::Board { repo } => {
+            FactoryCommand::Board { repo } => {
                 let name = jono::repo_name(&home, &std::path::absolute(repo)?)?;
                 let board = mestari::board::board(&home, &name)?;
                 emit(cli, serde_json::to_value(&board)?, || {

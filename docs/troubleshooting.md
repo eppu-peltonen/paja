@@ -83,7 +83,7 @@ unattended-host allow` (in Paja Desk: Settings, "Unattended runs without a sandb
 ```
 
 `paja run --every`, `--workers`, `--yes`, `--stop-on-stdin`, a run without a terminal and every run Paja Desk starts
-ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a pool ends
+ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a factory ends
 instead of trying again. Two ways out:
 
 - Install [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), so agents and checks run in a sandbox (see

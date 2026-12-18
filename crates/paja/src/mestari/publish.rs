@@ -617,7 +617,7 @@ mod tests {
     fn record_markdown(rounds: &[(usize, u32, String)]) -> String {
         let mut out = String::from(
             "# Run record: #7 A thing\n\nacme/app · status: active · https://example.com/7\n\n\
-             ## Spec\n\n> Please.\n\n## Plan\n\nNo plan: the item ran without a pool.\n\n\
+             ## Spec\n\n> Please.\n\n## Plan\n\nNo plan: the item ran without a factory.\n\n\
              ## Rounds\n",
         );
         let mut run = 0;

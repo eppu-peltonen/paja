@@ -172,7 +172,7 @@ fn usage_check_result(envs: &Path) -> Result<Value> {
 /// How to sign in Claude Code inside, for a usage check: it has no item to answer.
 fn usage_sign_in_hint(hint: &str) -> String {
     let head = hint.split(", then answer").next().unwrap_or(hint);
-    format!("{head}, then check again with `paja pool check-usage` (or Desk's Check usage now)")
+    format!("{head}, then check again with `paja factory check-usage` (or Desk's Check usage now)")
 }
 
 /// A session stopped at its `--max-turns` limit. Carries Claude Code's result, which still

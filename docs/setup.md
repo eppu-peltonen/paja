@@ -128,8 +128,8 @@ it lets agents run on stderr. It opens the pull request into the repository's de
 checkout's `origin/HEAD` names another branch, it stops and says to run `git remote set-head origin --auto`. Stopping
 the run while the init agent works stops the setup before it pushes anything. When CI fails or doesn't report, the pull
 request holds other changes, or the merge is refused, the run stops with what to do (a Start that kept running stops
-too), leaves the pull request open and, when nobody confirmed it, sends a notice; fix it and start again. A pool's
-workers never set up: the pool did.
+too), leaves the pull request open and, when nobody confirmed it, sends a notice; fix it and start again. A factory's
+workers never set up: the factory did.
 `paja run --check` says "Paja isn't set up for this repository yet" as a warning, not a failure, and leaves out the
 checks the setup takes care of (the work label, `.paja/checks`, CI).
 
@@ -302,7 +302,7 @@ says what to build; `done_when` lists its checks, one a line, each stating its i
 that passes (a tolerance, a count, a value; where your spec leaves a value open, the plan decides it and says so,
 never asking you); `spec` names the headings of your spec it implements, as the spec writes them (a heading the spec
 lacks is refused); and `depends_on` names the earlier items it uses something from, as `<milestone>.<item>` (such as
-`1.2`): items that only share a milestone don't depend on each other, so the pool can build them side by side. The
+`1.2`): items that only share a milestone don't depend on each other, so the factory's workers can build them side by side. The
 plan's `rules` are the constraints from your spec and the decisions that every change keeps (licences, what may not
 be copied, target runtimes, units, determinism), one a line. A plan written before these sections reads its item's
 `body` as `build`, with no checks, headings or rules. An item's `kind` is `build`, work Paja builds, or `person`, a step only you can
@@ -380,7 +380,7 @@ section with those numbers for Mestari to write into `docs/plan.md` (`interview.
 `paja run` then builds them in order. A project with no interview behind it files nothing.
 
 The later milestones wait in the log. When every filed issue of the current milestone is closed, the next `paja run`
-(one-shot, `--every` and the pool alike), right after its sync, files the next milestone's items the same way, then
+(one-shot, `--every` and the factory alike), right after its sync, files the next milestone's items the same way, then
 one more work issue, "Plan: record milestone N's issues in docs/plan.md", whose body holds the Milestones section with
 every filed item's number, for Mestari to write into `docs/plan.md`. Mestari builds, reviews and lands it like any docs
 change. The issue is recorded as `interview.plan_filed`, and a milestone counts as filed only once its items and this
@@ -556,7 +556,7 @@ the same JSON. `paja doctor` (MCP `doctor`) is the old name of the same check an
   programs in `.paja/commands`, and fail closed. It is not a sandbox and does not stand in for auto mode.
 - **The sandbox** (Docker Sandboxes, `sbx`). Used whenever `sbx` is installed, unless `PAJA_SBX=off`. Install it
   when people outside your team can write the repository's issues or code, and for long unattended runs (`paja run
-  --every`, `--workers` pools). Nothing requires Docker; see [`safety.md`](./safety.md). In the sandbox the hook does
+  --every`, with or without `--workers`). Nothing requires Docker; see [`safety.md`](./safety.md). In the sandbox the hook does
   not run: the sandbox and auto mode are the guard. On Linux without Docker, `bwrap` confines the checks only; see
   [`safety.md`](./safety.md).
 - **Unattended runs need one of the two.** An unattended run (`--every`, `--workers`, `--yes`, `--stop-on-stdin`, one
@@ -618,7 +618,7 @@ item: its number and title, what holds it back, a stage bar (plan, then build or
 green done, cyan in progress, red failed, grey not started), where it runs, how long it took and what it spent.
 Escalated items whose issue is closed sit folded under **needs you**. Click a card for its detail: an item that needs
 you shows its question, the options to choose, a talk box with Mestari and an answer box, and every card shows its run.
-`paja pool board` prints the same board. Beside every view the side panel shows the **spend** today and yesterday with
+`paja factory board` prints the same board. Beside every view the side panel shows the **spend** today and yesterday with
 the usage windows against the limit Paja stops at (Settings, else the repository's `.paja/models`, else the default),
 the **workers** with what each is on and its last hour, and the **activity** feed of status changes.
 
@@ -628,8 +628,8 @@ and what landed in the last 24 hours. At the bottom of the view, below the fold,
 from and why: the commit, what agents are told, what a change must pass, how work comes in and goes out, and the model
 of each agent. Each worker is a row in the **workers** box with its item, the part holding it and what it is doing,
 round, reviewers' verdicts, clocks, spend and the files it holds (its plan's, and any its checked rounds edited); click
-a row for the item's card. **Add a worker** adds a worker and each row's **−** removes one (as `paja pool workers <N>`
-does: a running pool reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready
+a row for the item's card. **Add a worker** adds a worker and each row's **−** removes one (as `paja factory workers <N>`
+does: a running factory reads it on its next tick, and a stopped one starts with it). The **next** box lists the ready
 items, then those waiting and why, including items set `waiting` with what they wait for (they never show under needs
 you). **Runs / history** shows what left a worker, and how, and what landed; **Events** shows the latest events. You can
 file new work with **New work** (it shows the issue for approval before filing it). Keys: `b`, `f`, `e` the board,
@@ -653,8 +653,8 @@ fill in **GitHub repository** with the empty repository you created for it: Add 
   first, saying what it cuts off.
 - A run started in a terminal shows as running too, and Desk won't start a second one in the same repository; stop it
   where it was started.
-- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the pool's worker count (and the same minutes).
-  A pool started in a terminal shows in the workers too, and its workers can be changed the same way.
+- **Start** in the top bar starts `paja run --every 5 --workers <N>` with the factory's worker count (and the same minutes).
+  A factory started in a terminal shows in the workers too, and its workers can be changed the same way.
 
 Closing Desk while its runs are going asks whether to stop them or leave them running on their own. Stopping
 ends the agent or check each run is on, and ends a run still going after 15 seconds with everything it started.
@@ -739,17 +739,17 @@ queue is empty it checks again every five minutes.
 
 To work several issues at once, give the loop workers: `paja run --every 5 --workers 2` keeps up to two items going,
 each in its own environment, and starts the next one as soon as a worker is free. Change the number while it runs with
-`paja pool workers 3` (lowering it lets the running items finish first), and see the workers, the stage and step each is
-in, what it has spent and what is waiting with `paja pool status`. Every worker uses your Claude subscription at the
+`paja factory workers 3` (lowering it lets the running items finish first), and see the workers, the stage and step each is
+in, what it has spent and what is waiting with `paja factory status`. Every worker uses your Claude subscription at the
 same time, so more workers reach its limits sooner.
 
 Paja keeps workers off each other's files as far as the plans and the changes so far show them. Before an item gets a
 worker, Paja plans which files it will touch: a `Touches: src/a.rs, docs/` line in the issue names them, and otherwise a
 short agent (the `plan` role in `.paja/models`) reads the code and lists them. An item that overlaps a running
-one waits, and `paja pool status` says which one. Two items run side by side whenever their files don't overlap, high
-risk or not, and a running item also keeps others off the files its change has edited beyond its plan. `paja pool plan
-<number>` shows an item's plan. A plan carries over to later pool runs until you edit the item's title or text (say its
-`Touches:` line), which has it planned again; a plan that failed is tried again by each new pool run.
+one waits, and `paja factory status` says which one. Two items run side by side whenever their files don't overlap, high
+risk or not, and a running item also keeps others off the files its change has edited beyond its plan. `paja factory plan
+<number>` shows an item's plan. A plan carries over to later factory runs until you edit the item's title or text (say its
+`Touches:` line), which has it planned again; a plan that failed is tried again by each new factory run.
 
 Stop it with Ctrl+C. The first Ctrl+C lets the step in flight (an agent or a check) finish and keeps it, then stops; the
 item stays active, and the next `paja run` resumes it where its environment left off. Press Ctrl+C again to stop at

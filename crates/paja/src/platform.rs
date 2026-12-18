@@ -728,7 +728,7 @@ pub fn output_until_stopped_or(
 /// [`std::io::ErrorKind::Interrupted`]: for a wait between steps to return the same.
 pub fn stopped_error() -> std::io::Error {
     let why = if STOP_HINT.load(std::sync::atomic::Ordering::SeqCst) == 3 {
-        "stopped by its pool"
+        "stopped by its factory"
     } else {
         "stopped by a second Ctrl-C"
     };

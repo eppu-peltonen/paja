@@ -110,7 +110,7 @@ fn may_set_up(home: &Home, confirmed: bool) -> Result<()> {
     if let Some((resets_at, why)) = crate::mestari::usage_pause_why(&events, now) {
         bail!(
             "Paja doesn't set this repository up until a usage window resets ({why}); start \
-             again at {} (`paja pool check-usage` checks the window now)",
+             again at {} (`paja factory check-usage` checks the window now)",
             crate::mestari::format_utc(resets_at)
         );
     }

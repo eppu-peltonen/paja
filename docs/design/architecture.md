@@ -80,7 +80,7 @@ family of events owns its types: one per kind, exactly its payload, with one fun
 typed value and one that turns the value into the kind and payload to record. Payloads are read only through those
 types, never by key, so a reader and a writer can't disagree on a shape. A field older releases didn't write is
 optional or has a default, a field the type doesn't know is ignored, and a payload that can't be read is skipped,
-never an error that stops a replay. The pool's events (`pool.*`, in `crates/paja/src/mestari/pool_events.rs`) are
+never an error that stops a replay. The factory's events (`pool.*`, in `crates/paja/src/mestari/pool_events.rs`) are
 typed so, and so are the run's (`run.*`, in `crates/paja/src/run/events.rs`, as `RunEvent`, which also reads the
 legacy `pool.merging` and `pool.landing` kinds as `run.merging` and `run.landing`), and so are the queue's
 (`work.*`, in `crates/paja/src/jono/events.rs`, as `WorkEvent`, `work.drafted` and `work.discussed` included). The
@@ -203,7 +203,7 @@ is on the issue (or the issue can't be read). Every sync reads the claimed label
 issue that carries it the first live claim comment (the race's winner; else the latest), and records what changed as
 `work.claim` (`factory`, `stale_after`; `factory` is null once the label is gone). An item whose label names another
 factory is skipped by `paja run` and by `paja run --workers` until that claim is stale; `paja work list|show` show the
-holder as `claim`, and `paja pool status` gives "claimed by factory <id> on GitHub" as why the item waits. A label with
+holder as `claim`, and `paja factory status` gives "claimed by factory <id> on GitHub" as why the item waits. A label with
 no claim comment (put there by hand) holds the item until a person removes it. A run renews its claim at each round by
 editing its claim comment's times (and putting the label back if it was taken off). A claim that went stale is posted
 again and the old comment deleted: edited, it would keep its early place in comment order and win the race back from a
@@ -239,7 +239,7 @@ landed item the log still has open whose issue the sync lists: its pull request 
 it before any sync saw it closed. If its events show a reopen since a minute before the landing (the close comes with
 the landing, so the minute covers clock skew), its `work.reopened` carries `reopened_on_github: true` and it is queued
 again; otherwise it stays landed until a sync sees the issue close. `.paja/queue`'s other rule is `survey = off`
-(`weekly` is the default), which stops an idle `paja run --every` pass or pool, and `paja huolto` without `--axis`,
+(`weekly` is the default), which stops an idle `paja run --every` pass or factory, and `paja huolto` without `--axis`,
 from running Huolto's due axes, each once a week (see `paja huolto` below; the axes are `.paja/huolto`'s, read from the
 default branch like `.paja/queue`). `authors = anyone` (`writers` is the default) takes labelled issues from every author;
 otherwise `sync` lists and imports only those whose author can write to the repository (`jono/trust.rs`, which asks
@@ -275,7 +275,7 @@ and the MCP tools `work_answer` and `work_file` do the same. `paja work draft <t
 drafts spec" step before filing: one fresh read-only agent session on the `spec` role (`mestari::draft`) reads the
 default branch in its own Ahjo checkout (`<repo>-<hash>-draft`, one draft per repository at a time, removed after) and
 turns the person's few words into a spec issue: a title and a body with Goal, What to do, Design, Out of scope, a Done
-when checklist, Assumptions where the words can be read more than one way, and a `Touches:` line the pool plans by.
+when checklist, Assumptions where the words can be read more than one way, and a `Touches:` line the factory plans by.
 Design, grounded in the code and the design rules (Paja's own, which the prompt carries, with any `CLAUDE.md` and
 `.paja/structure` add), says which module owns the change, what its interface gains or loses in the caller's terms, what
 stays hidden, any new dependency between modules and its direction, and what the deciding code must not touch directly;
@@ -343,15 +343,15 @@ last `huolto.ran` or `huolto.failed` (`{repo, axis, error}`, recorded when a due
 item's last `run.changed` named a file the axis covers (or named none the log has) or the item of a proposal citing
 one of its problems landed since, no usage hold is in force and
 `.paja/queue` doesn't say `survey = off`, asked under Huolto's lock. `paja huolto` without `--axis` runs every due axis
-in turn and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. An idle `paja run --every` pass or pool runs the
+in turn and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. An idle `paja run --every` pass or factory runs the
 first due axis (through `mestari::idle_work`, which runs the daily triage first when it is due); a run already going is
-skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a pool tags a failed one's error line. `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's
+skipped unrecorded. It prints `{"outcome": "survey", "survey": {...}}`, and a factory tags a failed one's error line. `paja work discuss <issue> <text>` (and `work_discuss`) talks an escalated item's
 question through with Mestari: one read-only agent call that replies and, for a direction, writes the answer for the
 person to confirm with `paja work answer`. It is recorded as `work.discussed` and replays as the item's `talk` until its
 next status change (see [landing](./landing.md)). `paja work set <issue> waiting --note "<what it waits for>"` (and
 `work_set`) parks an item on something outside the factory, such as a real usage-limit hit to capture, so nobody is
 asked: the note is required, no run of this home claims it, Posti sends nothing, an escalated item's needs-answer label
-comes off, and `paja pool status` lists it after the queued items in `waiting`, with `why` saying what it waits for and
+comes off, and `paja factory status` lists it after the queued items in `waiting`, with `why` saying what it waits for and
 `outside` true (as for an item another home set waiting), so Paja Desk shows it in its Next region and Jono's station
 apart from the queue, and never under needs you. The issue gets the waiting label (the work label and `-waiting`), so no
 factory of any home takes it: a claim on it never goes stale, as with the needs-answer label; a sync records an issue
@@ -380,7 +380,7 @@ as issues), `huolto.rs` (the look's prompt, schema and answer; `huolto/axes.rs`,
 log, pure, and the rules the compare's answer is held to; `huolto/problems.rs`, `paja huolto status` and `paja huolto
 close`), `detect.rs` (the `init` agents' sandboxes and tool lists) and `plan.rs` (the
 planning agent's read-only tools, its sandbox and its checkout of the default branch, and the files an item will touch,
-which the pool admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
+which the factory admits it by, and whether it is high risk). Outside the module, `init/generate.rs` (the programs a
 generated skeleton's agent may run), `init/toolchain.rs` (the script that installs them in the sandbox),
 `init/repair.rs` (the init agent's fixes of that script after a failed check), `init/start.rs` (a run's setup, which
 merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high
@@ -437,7 +437,7 @@ environment a person made.
 A mistake in that configuration stops the pass before it claims anything, with an error naming the file and line, so one
 fix on the default branch is all it takes. That holds even when the queue is empty: the pass reports the error, not
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
-OS file lock, `runs/<owner>@<name>@any.lock`, the repository's run marker: a pool and its workers, or runs on different
+OS file lock, `runs/<owner>@<name>@any.lock`, the repository's run marker: a factory and its workers, or runs on different
 items, hold it together, and it covers the gaps no item's lock does (a loop sleeping between items, a run still
 starting). `Home::repo_run_held` probes it with a brief exclusive try, so Desk can tell that some run is going;
 `Home::hold_repo_run` waits out such a probe for a few seconds before giving up. While it works on an item the run holds
@@ -473,28 +473,28 @@ stdin instead, which counts as the first or second Ctrl-C on every platform (the
 `stop now`, not a second Ctrl-C); stdin closing leaves the run going. A stdout nobody reads any more (that program
 exited) loses the report but not the run: Paja doesn't panic on it, and the exit code still says how the run ended.
 
-`paja run --every M --workers N` runs a pool of workers (`crates/paja/src/mestari/pool.rs`). One process holds
-`runs/<owner>@<name>@pool.lock`, so a repository has one pool, and keeps up to N workers busy. Each worker is a `paja run
---item <issue>` of its own, in its own Ahjo environment, that skips the sync; the pool syncs Jono for all of them, at the
+`paja run --every M --workers N` runs a factory of workers (`crates/paja/src/mestari/pool.rs`). One process holds
+`runs/<owner>@<name>@pool.lock`, so a repository has one factory, and keeps up to N workers busy. Each worker is a `paja run
+--item <issue>` of its own, in its own Ahjo environment, that skips the sync; the factory syncs Jono for all of them, at the
 start, after a worker finishes and every M minutes while a worker is free. Every tick (half a second) it reads the worker
 count, the latest `pool.workers` event (`repo`, `workers`), and hands each free worker the next item a run could take
 (`jono::runnable`: items a stopped run left active first, then ready ones, never one a live run holds). `paja pool
-workers <N>` records a new count, which the running pool reads on its next tick: a higher one starts workers then, and a
+workers <N>` records a new count, which the running factory reads on its next tick: a higher one starts workers then, and a
 lower one lets running items finish and starts none until the busy workers are under it. An item whose worker ended on an
-error waits for the next timed sync or a new pool run, as `--every` waits after a failed pass; `paja pool status`
+error waits for the next timed sync or a new factory run, as `--every` waits after a failed pass; `paja factory status`
 gives that as the item's reason for waiting, with the run's error and what to do (fix it, `paja run --check`, then
-stop and start the pool), and keeps giving it after the sync, since the log doesn't record the sync, so the item may
-then be waiting only for a free worker. The pool records `pool.started` (`repo`, `workers`, `pid`), `pool.worker` (`repo`,
+stop and start the factory), and keeps giving it after the sync, since the log doesn't record the sync, so the item may
+then be waiting only for a free worker. The factory records `pool.started` (`repo`, `workers`, `pid`), `pool.worker` (`repo`,
 `worker`, `number`, `stage`, `step`) for every step a worker's run starts (`stage` is `starting`, `build`, `checks`,
 `review`, `land`, then `done` with the run's `outcome`, and its `error` when the outcome is `error`) and
-`pool.stopped`; `paja pool status` and its MCP tool `pool_status` rebuild the pool from them and the lock alone: its
-`state` is `running` only while a live pool holds `runs/<repo>@pool.lock` and no `pool.stopped` follows the latest
-`pool.started`, so a pool that was killed, which records no `pool.stopped`, reads as stopped and shows no busy workers.
+`pool.stopped`; `paja factory status` and its MCP tool `pool_status` rebuild the factory from them and the lock alone: its
+`state` is `running` only while a live factory holds `runs/<repo>@pool.lock` and no `pool.stopped` follows the latest
+`pool.started`, so a factory that was killed, which records no `pool.stopped`, reads as stopped and shows no busy workers.
 Ctrl-C or a `stop` line stops admitting and is passed on to every worker's run, which finishes its step as one run does;
-the pool stops when the workers have. A tamper stop any worker's run records (`run.tampered` for the checkout) is seen on
-the next tick: every worker is told `stop now`, none starts, and the pool ends with the tamper error, as `--every` would.
-A pool that ends on any other error stops its workers the same way first, and ends a worker's run still going 30 seconds
-after `stop now`, so a stuck run can't hang the pool. Workers fetch in the same checkout at once, so a run reads the
+the factory stops when the workers have. A tamper stop any worker's run records (`run.tampered` for the checkout) is seen on
+the next tick: every worker is told `stop now`, none starts, and the factory ends with the tamper error, as `--every` would.
+A factory that ends on any other error stops its workers the same way first, and ends a worker's run still going 30 seconds
+after `stop now`, so a stuck run can't hang the factory. Workers fetch in the same checkout at once, so a run reads the
 default branch's tip from a ref of its own fetch (`refs/paja/fetch/...`, deleted right after), never from `FETCH_HEAD`
 or `origin/<branch>`, which every fetch there writes; `origin/<branch>` is then moved to that tip, as a plain fetch
 would, also back after a force-push. The fetches in a checkout take turns (`paja-fetch.lock` in its git directory),
@@ -502,13 +502,13 @@ so the last to move it is the newest; a fetch that waited a minute for the lock 
 moves it back onto a commit it holds. A fetch ref a killed run left behind is deleted by the first fetch in that
 checkout once it is over an hour old.
 
-Changes land one at a time per repository, each on the latest default branch, whether from a pool's workers or from runs
+Changes land one at a time per repository, each on the latest default branch, whether from a factory's workers or from runs
 started apart. A run whose reviewers say `land` first takes the repository's turn to land,
 `runs/<owner>@<name>@land.lock`, under the home lock (`land::land_turn`), recording `run.merging` (`repo`, `number`,
 `round`) while another run holds it and `run.landing` once it has it (logs written before these were renamed call them
 `pool.merging` and `pool.landing`, and are read the same); it holds the turn through the push, the pull request, CI and
 the merge, and lets go when the change lands or goes back to its builder. Turns go in the order runs began to wait, a
-pool's workers and single runs alike (`paja pool status` lists a pool's workers in that order): a run takes a free turn only
+factory's workers and single runs alike (`paja factory status` lists a factory's workers in that order): a run takes a free turn only
 when no other run of the repository still waiting has a `run.merging` older than its own, as its item's latest
 `run.started`, `run.merging`, `run.landing`, `run.round` or `run.landed` shows. A run still waits while it holds its
 item's merging lock, `runs/<owner>@<name>@<number>@merging.lock`, taken with its `run.merging` and let go when it takes
@@ -517,18 +517,18 @@ builder after a conflict or failed checks at the turn waits again from the back.
 default branch in again: when that branch moved on while it waited, Vasara's checks run again on the merge commit, and
 only that commit lands. A conflict, or checks that fail on it, sends the item back to its builder for another round
 (`conflict` or `checks_failed`) within the round limit, which a conflict raises by a round (up to three), and the
-next review reads the whole change. A pool admits an
+next review reads the whole change. A factory admits an
 item to a worker only when the files it will touch don't overlap a running item's (`crates/paja/src/mestari/plan.rs`); the choice of which
 items to admit and which to plan is made in `crates/paja/src/mestari/pool/admit.rs`.
-Before a worker starts it, the pool plans the item in a `paja pool plan <number>` of its own, so its ticks go on
+Before a worker starts it, the factory plans the item in a `paja factory plan <number>` of its own, so its ticks go on
 meanwhile, recorded as `pool.planning`. With a worker free, it runs at most as many plans at once as there are free workers.
 With every worker busy, it looks every 5 seconds and plans ahead, in queue order, until the first items a freed worker could
-take, as many as the pool has workers, have a plan ready or on its way, so the next worker to free has its plan waiting. An
+take, as many as the factory has workers, have a plan ready or on its way, so the next worker to free has its plan waiting. An
 item that would still wait whichever one worker ends (two running workers block it: an overlap or a failed plan) isn't one
 of them. An item that one worker blocks counts, though another worker may end first, and that worker then plans its next item
-itself. A look scans at most twice as many items as the pool has workers, no more plans run at once than the pool has
-workers, and none are planned ahead while `pool workers` shrinks the pool. Planning ahead reads the queue as last synced,
-since a busy pool doesn't sync, and a failed plan is retried only after a timed sync, which waits for a free worker. In a
+itself. A look scans at most twice as many items as the factory has workers, no more plans run at once than the factory has
+workers, and none are planned ahead while `factory workers` shrinks the factory. Planning ahead reads the queue as last synced,
+since a busy factory doesn't sync, and a failed plan is retried only after a timed sync, which waits for a free worker. In a
 plan, the item's `Touches:` line names the paths when it has one (`source: spec`; the words `and`, `or`, `none` and
 `nothing` and a sentence's punctuation are skipped, though a bracket pair inside a path such as `src/app/(auth)/` stays,
 and `.` or a path with a `..` part is the whole repository, `./`), else a short read-only agent on the `plan` role, in
@@ -538,25 +538,25 @@ included), not ones it only reads or that only might change, since every extra p
 environment is `<repo>-<hash>-plan-<issue>`, so two repositories sharing a home never plan in one checkout; one of that
 name made from another repository stops the plan with the `paja env remove <name>` fix, and an older release's
 `plan-<issue>` of this repository, left by a killed plan, is removed with its branch. A plan holds an OS lock for its
-item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja pool plan` of the item while one runs is refused
-within a second and records nothing. A pool that finds the lock held (a plan started by hand) starts no planner of its
-own, records `pool.planning`, says so, counts the item as being planned (it takes one of the pool's planning slots), and
+item (`runs/<owner>@<name>@plan-<issue>.lock`), so a second `paja factory plan` of the item while one runs is refused
+within a second and records nothing. A factory that finds the lock held (a plan started by hand) starts no planner of its
+own, records `pool.planning`, says so, counts the item as being planned (it takes one of the factory's planning slots), and
 admits it on the plan that one records, if that is a plan of the item's text as it is now; after 10 minutes it stops
-waiting and the plan fails. A planner of the pool's refused because a plan started by hand took the lock just after the
-pool looked waits the same way. An item that leaves the queue meanwhile is no longer waited for. The pool looks only
+waiting and the plan fails. A planner of the factory's refused because a plan started by hand took the lock just after the
+factory looked waits the same way. An item that leaves the queue meanwhile is no longer waited for. The factory looks only
 when it is about to plan an item: one that already has a plan can be admitted on it while a plan started by hand
 re-plans it. The plan, `pool.planned` (`repo`, `number`, `paths`, `source`, `high_risk`, and `basis`, a fingerprint of
 the item's title and text as the plan read them, which a plan that failed after reading the item has too), holds while
 the item's title and text are what it read: once a sync records them changed (say an edited `Touches:` line, even one
 recorded while the plan ran), the item is planned again when it is next about to be admitted, and a change of only its
-link or priority keeps the plan. A later pool run reuses it, as it does a plan made by hand before the pool started, and
+link or priority keeps the plan. A later factory run reuses it, as it does a plan made by hand before the factory started, and
 so does a reopened item whose text is unchanged; a failed plan, or an older release's plan with no `basis`, holds only
-for the pool run that made it, and until its item's text changes. The pool judges each waiting plan's `high_risk` (which
+for the factory run that made it, and until its item's text changes. The factory judges each waiting plan's `high_risk` (which
 `pool.admitted` records) again by main's `.paja/high-risk` as it reads it at its start and after each sync, from the
 commit of main's tip that sync fetched (the commit, not a ref that could have moved since), keeping the list read last,
 or before any read worked the plan's own judgement, while it can't read it, so a plan made before the list changed is
 recorded by the list as it is. Each list that differs from the one it read last is recorded as `pool.high_risk` (`repo`,
-`base`, the commit read, and `paths`), and `paja pool status` judges the plans by the latest one, as the pool does. Two
+`base`, the commit read, and `paths`), and `paja factory status` judges the plans by the latest one, as the factory does. Two
 plans overlap when they name the same path or one holds the other (`src/` and `src/a.rs`). Being high risk (a path under
 `.paja/high-risk`, or a directory holding one) doesn't make two plans overlap: two high-risk items that touch different
 files run side by side, since each is reviewed on its own and the land turn re-runs Vasara's checks on each on the
@@ -565,27 +565,27 @@ the files its change has touched: every path a `run.changed` of its item since t
 one from before it, since a resumed item keeps its branch; a waiting item likewise holds its latest `run.changed`'s
 files, so it waits for a worker editing one of them. A round records `run.changed` once its checks pass, so a file the
 change edits beyond its plan is held from then on, not before. So an item whose plan names a file a worker went on to edit
-waits for that worker (`overlaps #5: src/b.rs`), in the pool and in `paja pool status`, whose worker `paths` include those
+waits for that worker (`overlaps #5: src/b.rs`), in the factory and in `paja factory status`, whose worker `paths` include those
 files. A plan that failed (`source: failed`, with its `error`) overlaps everything, so its item runs only in an
-otherwise idle pool, unless it is planned again: after the next timed sync, once per pool run. The pool takes items in
+otherwise idle factory, unless it is planned again: after the next timed sync, once per factory run. The factory takes items in
 queue order and admits one only once every item before it has a plan, so a plan that finishes first never puts a later
 item ahead; it skips one that overlaps a busy worker's plan, or one admitted in the same tick, and admits the next that
 doesn't, recording `pool.admitted` (`repo`, `number`, `worker`, `paths`, `source`, `high_risk`, and the failed plan's
 `error`). Each round records the paths its change touches as `run.changed`; when a worker ends, the paths outside its plan
 are recorded as `pool.drift` (`outside`, `admitted`), so the planner's accuracy can be measured. The worker is never
 stopped for it; the paths it touched only keep other items off them while it runs, and while its item waits to resume on
-its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja pool status` shows each worker's `paths`
+its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja factory status` shows each worker's `paths`
 and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
 
-A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
+A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the factory, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
-its plan fails. Then, and on every planner when the pool stops, the pool writes `stop now` to the planner's `paja
-pool plan --stop-on-stdin`. That ends the planning agent with every process it started and records no plan, so the
-pool's own reason stands. If a planner is still running 5 seconds later, the pool kills it (on Windows with every
+its plan fails. Then, and on every planner when the factory stops, the factory writes `stop now` to the planner's `paja
+factory plan --stop-on-stdin`. That ends the planning agent with every process it started and records no plan, so the
+factory's own reason stands. If a planner is still running 5 seconds later, the factory kills it (on Windows with every
 process it started), and it never waits on one while it runs workers. A planner whose stdin closes, because its pool
 is gone, stops the same way.
 
-`paja pool status` shows the worker holding the turn (`landing`) and the merging queue (`merging`, longest waiting first),
+`paja factory status` shows the worker holding the turn (`landing`) and the merging queue (`merging`, longest waiting first),
 from each worker's latest `run.merging`, `run.landing`, `run.round` or `run.landed`.
 
 `pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
@@ -595,11 +595,11 @@ item's finished rounds, counted as `paja usage` does, plus what its round under 
 and `uncosted_tokens` (the part of `tokens` whose cost isn't in `spent_usd` yet), `area` (the longest directory its `paths`
 share, else the first path's top folder, empty without paths) and, in `review`, `reviews`: one `pending`, `pass` or
 `block` per reviewer of the round, from the `reviewers` of the review's `run.step` and each `run.reviewed` (`round`,
-`reviewer`, `verdict`). A waiting item has an `area` too. The pool has `tokens`, `spent_usd` and `uncosted_tokens`,
+`reviewer`, `verdict`). A waiting item has an `area` too. The factory has `tokens`, `spent_usd` and `uncosted_tokens`,
 counting its busy workers' rounds under way too, `out` (the latest
 five items that left a worker, newest first: `number`, `title`, `outcome` and `ts_ms`; the outcome is `landed`, `held`
 for an escalation, `failed` for a run that errored, or `retired` for an item closed without landing, from the worker's
-`done`), `retired_since_start` (the `failed` and `retired` exits since the pool started), `landed_last_day` (the
+`done`), `retired_since_start` (the `failed` and `retired` exits since the factory started), `landed_last_day` (the
 repository's landings in the last 24 hours, running or not; `landed` keeps only the latest five), `target`, 1 for a
 repository that never recorded a worker count, and `envs`: the repository's Ahjo environments Paja made, oldest first
 (`name`, `kind` `work`, `plan` or `triage`, the item's `number`, `port_base`, `port_count`, `created_ms`), those whose
@@ -607,10 +607,10 @@ name is the one Paja gives that repository's environment of that kind. `run.chec
 `structure` (`over` and `inherited`, the counts of findings, files over budget and `forbid` rules, the structure check failed and let pass) and
 `run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
 
-`paja pool board` (`mestari::board`, the `pool_board` MCP tool, Paja Desk's board) puts every work item of the
-repository on a card in the column of its state, replayed from the log with the pool rebuilt as `pool::status` does:
+`paja factory board` (`mestari::board`, the `pool_board` MCP tool, Paja Desk's board) puts every work item of the
+repository on a card in the column of its state, replayed from the log with the factory rebuilt as `pool::status` does:
 `backlog` (open queued items held back by something other than a worker, with `blocked` saying what, from the waiting
-item's `why`, and items set `waiting`), `ready` (waiting only for a free worker, or for a pool to run them), `needs_you`
+item's `why`, and items set `waiting`), `ready` (waiting only for a free worker, or for a factory to run them), `needs_you`
 (open escalated items, with `needs_you_closed` holding those whose issue was closed, which Desk folds under the column
 and doesn't count), `running` (active items and those on a worker, by worker, with `worker` and `stage`: the worker's
 stage, or `fix` for its fix step, else the stage in progress) and `done` (landed items, newest landing first, the
@@ -627,9 +627,9 @@ all five `todo`. Beside the columns: `spend.today` and `spend.yesterday` (UTC da
 `input_tokens` with cache reads and writes, `output_tokens` and `steps` of the repository's `run.round`,
 `run.arbitrated` and `work.discussed` steps that day), `windows` (the usage windows the latest step that named any
 reported, not yet reset, each `session` or `weekly` as the usage limits judge them), `factories` (one per worker up to the
-worker count or the highest busy worker: `up` while a running pool keeps it, the item and stage it is on, and `activity`,
+worker count or the highest busy worker: `up` while a running factory keeps it, the item and stage it is on, and `activity`,
 twelve five-minute slots of the last hour, oldest first, true where a `pool.worker` span from an item's start to its
-`done`, the pool's stop or its next start overlaps) and `feed` (the latest 40 `work.imported` and `work.status`
+`done`, the factory's stop or its next start overlaps) and `feed` (the latest 40 `work.imported` and `work.status`
 changes, newest first, with `from`, the status before, null for an import, and `to`).
 
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
@@ -822,7 +822,7 @@ three more):
    The items stay in the log until `paja init --connect`, which files the first milestone's redacted, with the work
    label, to the connected repository only (`init/first_issues.rs`, `interview/milestones.rs`), recording each as
    `interview.filed` (with its milestone; an older event without one is milestone 1) so a second connect files only
-   what is missing, then milestone 1's plan update (below), then `interview.connected`. After a run's sync (one-shot, `--every` and the pool alike), once every
+   what is missing, then milestone 1's plan update (below), then `interview.connected`. After a run's sync (one-shot, `--every` and the factory alike), once every
    filed issue of the current milestone is closed, the next milestone's items are filed the same way
    (`mestari/sync/next_milestone.rs`), then a work issue carrying `docs/plan.md`'s Milestones section with their
    numbers, which Mestari builds, reviews and lands like any docs change, recorded as `interview.plan_filed`; a
@@ -833,7 +833,7 @@ three more):
    init --new <name> --stack <stack>` still skips planning.
 
    `paja run` (and Desk's Start, which starts it) on a repository whose default branch has no `.paja/checks` sets it
-   up first (`init/start.rs`, called from `main.rs` before the pass or the pool, never by a pool's worker): it opens
+   up first (`init/start.rs`, called from `main.rs` before the pass or the factory, never by a factory's worker): it opens
    the setup pull request as `paja init` does, or takes up the open one from this repository's `paja/init` (a fork's
    branch of that name never counts), refuses one that changes anything but what the setup writes, waits for its CI
    with landing's own wait (`mestari/land/ci.rs`, an hour at most; skipped only when neither the repository nor the
@@ -860,7 +860,7 @@ Each agent runs on the model `.paja/models` names for its role, read from the de
 change can't pick the models that judge it. One line per role, `role model [effort]`, with `#` comment lines: `build`
 (the first build round), `fix` (later build rounds), `review` (the first full review), `re-review` (a normal-risk review
 of only the fix), `review-2` (the second high-risk reviewer), `triage` (`paja triage`), `survey` (`paja survey`),
-`plan` (the pool's planner), `arbiter` (the read-only agent that settles an escalation before it reaches the person, on the `review`
+`plan` (the factory's planner), `arbiter` (the read-only agent that settles an escalation before it reaches the person, on the `review`
 model when it has no line; see `landing.md`) and `init` (`paja init`'s detection agent: it reads the default branch
 under the read-only deny-list hook and proposes the stacks, checks, commands and environment, and `paja init` keeps only
 what files on the default branch back up; it also runs from a checkout that is not yet set up, so it reads
@@ -872,7 +872,7 @@ file keeps going, and `paja run --check` names each skipped role as a `models` w
 stderr would not. Posti tells of each skipped role once per repository (one `skipped_role` notice for the roles a pass
 finds new, each quoted and escaped, cut at 64 characters, ten at most and the rest counted), so an unattended factory's
 person hears of it without running `paja run --check`. A notice that was tried counts, delivered or not, and Posti's
-lock for the repository, held from reading the log until the notice is recorded, keeps a pool's workers starting together
+lock for the repository, held from reading the log until the notice is recorded, keeps a factory's workers starting together
 from each sending it. An unknown effort or a malformed line stops the run with an error naming the line. Each recorded
 step names its `role` and `model`, and the `fallback` it was given; `fell_back: true` marks a step the fallback model
 spent something in (its name, or an alias such as `sonnet`, matches a model in `modelUsage`), so a report can tell when
@@ -911,38 +911,38 @@ resumes it after the reset, and stderr says when. A new item isn't claimed at al
 `paused`; an item to resume is let through. Reviews still start, so a built change isn't left unreviewed. An older Paja
 held builds back on the first warning; its held rounds (no `window_hold`, a detail starting "the usage window is nearly
 used up") pause nothing now, and the next build is judged again by the rule above. A hold with `window_hold` is not
-judged again: it pauses every run (and the pool) until its reset even when `.paja/models` later raises the share, so
+judged again: it pauses every run (and the factory) until its reset even when `.paja/models` later raises the share, so
 workers don't start only to hold again, unless the person changes the `session-limit` or `weekly-limit` setting after it,
 which releases it (see [Settings](#settings)); a hold with `window_rejected` (or, from an older Paja, the `window_why`
 "Claude Code's usage limit is reached") is never released. A window with no known name that resets within about five
 hours of the step is judged on the session share even when it is a weekly window near its reset; such a hold lasts at
 most those five hours.
 
-A pass that finds a window used up to its share before it claims anything records nothing (no round), so a pool's worker
-that ends `paused` can't be told apart from a free queue by the log alone. The pool therefore copies the pass's
+A pass that finds a window used up to its share before it claims anything records nothing (no round), so a factory's worker
+that ends `paused` can't be told apart from a free queue by the log alone. The factory therefore copies the pass's
 `resets_at` and `why` onto that worker's `pool.worker` done event (`outcome: "paused"`), and starts no worker or planner while
 the repository's latest finished worker is such a pause and its reset is ahead, just as for a recorded hold; an item left
 active waits too, since its next build would be held by the same window. A change of the `session-limit` or
 `weekly-limit` setting made after that worker started releases it (a changed `window` line in `.paja/models` doesn't, as
-for a recorded hold), and so does a later worker of the repository that ended otherwise. `paja pool status` (and MCP's
-`pool_status`) carries the pause as `paused: {until_ms, why}`, null while nothing holds the pool back, and its queued
-items wait with "paused until a usage window resets at …"; Paja Desk shows the pool as paused and the line under its bar
+for a recorded hold), and so does a later worker of the repository that ended otherwise. `paja factory status` (and MCP's
+`pool_status`) carries the pause as `paused: {until_ms, why}`, null while nothing holds the factory back, and its queued
+items wait with "paused until a usage window resets at …"; Paja Desk shows the factory as paused and the line under its bar
 says until when and why.
 
 **Usage checks.** Paja learns how much of a window is used only from what a session reports, so a window reset early
-would hold the pool until the reset recorded from an old reading. A paused pool therefore checks the window itself: once
+would hold the factory until the reset recorded from an old reading. A paused factory therefore checks the window itself: once
 the latest reading (a step that reported a window, or an earlier check, a failed one included) is 30 minutes old, it
 runs one tiny headless Claude Code session (`claude -p` with no tools at all, one turn, `--model haiku`, auto mode, no
 settings files or MCP servers, a throwaway `PAJA_HOME`) and reads the window from its `rate_limit_event`. It runs where
 the agents run, in the sandbox when there is one (which has its own sign-in, and may be signed in to another account
 than the host), else on the host in an empty scratch folder; it can't run a command or touch a file, so it needs no
-hook. The check runs on a thread of its own, so the pool's ticks go on meanwhile, and a pool starts at most one a minute
-whatever the log says. `paja pool check-usage` (MCP `pool_check_usage`, Desk's **Check usage now** on the pause line)
+hook. The check runs on a thread of its own, so the factory's ticks go on meanwhile, and a factory starts at most one a minute
+whatever the log says. `paja factory check-usage` (MCP `pool_check_usage`, Desk's **Check usage now** on the pause line)
 runs the same check by hand. Each is recorded as `usage.checked`: `{step, held, resets_at, why, rejected}`, judged by
 the shares of the repository that ran it (the settings, else its `.paja/models` on the default branch's tip), or
 `{error}` (with the step, when there was one). A check's step is the latest reading of the window that later runs judge
 by; a failed check's is not. One with `held: false` releases every usage hold recorded before it (a held round, Claude
-Code's own stop, a paused worker, an earlier held check), so the pool goes on at its next tick and a `paja run --every`
+Code's own stop, a paused worker, an earlier held check), so the factory goes on at its next tick and a `paja run --every`
 waiting for a reset wakes; another repository with a lower share then judges the same reading again and pauses again.
 One with `held: true` pauses like a hold Mestari made (a changed limit releases it, Claude Code's own `rejected`
 doesn't). A check Claude Code refused at its own limit (`rejected`, or a 429) without a reset time ahead is never `held:
@@ -1073,7 +1073,7 @@ queue every five minutes.
 - the spec: the issue's text as Jono last imported or changed it, and whether a `work.drafted` of its title shows `paja
   work draft` drafted it;
 - the plan: the latest `pool.planned`, each `pool.admitted` and `pool.drift`, or "no plan" for an item that ran without
-  a pool, with the planning agent's `account` when one was published;
+  a factory, with the planning agent's `account` when one was published;
 - every run (`run.started`) with its rounds. A round lists its `run.step` roles and models, each step with the
   `problems` its `run.problem` events reported, its `run.checked` commits
   and checks passed, the files `run.changed` names and each `run.reviewed` verdict. From `run.round` it takes the
@@ -1086,7 +1086,7 @@ queue every five minutes.
 - the arbiter's `run.arbitrated` decisions, each with the arbiter's `account` when one was published;
 - the escalations (`work.status` escalated, with `run.escalated`'s round), each with its brief, the person's
   `work.discussed` talk and `work.answered` answer;
-- the discarded steps (`run.step_discarded`) and the failures: rounds ending `error` or `stopped`, and pool workers done
+- the discarded steps (`run.step_discarded`) and the failures: rounds ending `error` or `stopped`, and factory workers done
   with `error`;
 - the reverts (`work.reopened` after `run.landed`) and the landing (the pull request, `run.pushed`, `run.landed`);
 - what was spent, per role and model and in total, over the rounds, the arbiter and the talk. As in `usage.rs`, a step
@@ -1113,7 +1113,7 @@ record](#publishing-the-record-mestaripublish)), and one `sessions = <value>` li
 
 An unknown key or `sessions` value, a line without `=` or a key named twice stops `paja run` before it claims anything, with
 an error naming the file, the line and the accepted values; `paja run --check` reports the same as a failed Mestari
-`open` check with the fix, and a readable file as ok with its mode. `paja pool plan` reads it before it starts a
+`open` check with the fix, and a readable file as ok with its mode. `paja factory plan` reads it before it starts a
 planning agent.
 
 When a step ends, Mestari records its account as `run.account` (`repo`, `number`, `round`, `role`, `reviewer`, `text`,
@@ -1302,7 +1302,7 @@ The hook adds to Claude Code's auto mode (always on, see Permissions below); it 
 base layer, and its safety improvements reach agents through Claude Code updates. The hook is a thin layer for what only
 Paja knows: no `git push`, the programs in `.paja/commands`, and fail closed. A rule goes into the deny-list only when it
 is Paja-specific and auto mode can't know it; broad safety rules belong to Claude Code. For untrusted writers of the
-repository's issues or code, and for long unattended runs (`paja run --every`, pools), the sandbox below is
+repository's issues or code, and for long unattended runs (`paja run --every`, with or without workers), the sandbox below is
 recommended; Paja uses it whenever `sbx` is installed.
 
 - **Tools** are allowed by name: the file tools, Bash, and harmless ones such as `TodoWrite`. Any other tool, MCP
@@ -1432,7 +1432,7 @@ never for a command line, a path or anything that looks like a URL with a user o
 `includeIf.(hidden).path` keep a URL, a local path or a token out; past 20 entries the rest are counted as "and N
 more"), so a person can tell what wrote them (a `--every` loop included), without running git or gh there again, not
 even to clean up or comment on the issue. The guard also notices another environment's links and configuration changing;
-an environment another run (a pool's other worker) is adding while the snapshot is taken, whose `gitdir` and `commondir`
+an environment another run (a factory's other worker) is adding while the snapshot is taken, whose `gitdir` and `commondir`
 aren't both written yet, is left to the next snapshot, and one removed meanwhile doesn't count. Until a person has
 checked that repository (found by its shared git directory, however its path is spelled) and runs `paja tamper-checked`
 (MCP `tamper_checked`; `paja run --tamper-checked` does the same and goes on to run), every command and MCP tool that
@@ -1506,7 +1506,7 @@ repository's `owner/name`, with a null model for back to the file. A role with a
 in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) still apply. Every role but `init`, which
 runs before Paja knows the repository by name, can be chosen, and the model must be a plain name (letters, digits, `.`,
 `-`, `_`, `[`, `]`) and the effort a known one, as in the file. The choices live in the home's log, which agents can't
-reach, so like the file they are out of reach of the change under review. `paja run`, the pool's planner, `paja
+reach, so like the file they are out of reach of the change under review. `paja run`, the factory's planner, `paja
 triage`, `paja work discuss` and `paja work draft` read them with the file (`mestari::models_on`), and Kaava's roles
 say where each model comes from (`set_in`: `models` or `settings`, and the file's `file_model`). This lets a repository
 run on a stronger model while its design is young, say Fable for build and review, and come back to the file's lineup
@@ -1515,7 +1515,7 @@ later without a pull request.
 ### The sandbox
 
 The sandbox is a [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) backend, on by default whenever
-one is available: `paja run` (and the pool's workers, `paja triage`, `paja pool plan` and `paja init`'s agents) runs
+one is available: `paja run` (and the factory's workers, `paja triage`, `paja factory plan` and `paja init`'s agents) runs
 every agent session and every check command of Vasara inside a long-lived sandbox of the repository's own,
 `paja-<folder>-<hash of its git directory>`, which every run of that repository reuses: a sandbox's mounts are fixed
 when it is made, so one shared by every repository could reach only the first one's git data. A sandbox named `paja`
@@ -1537,7 +1537,7 @@ locks, which a new sandbox holds while it starts.
   `without_credentials`, a scratch home in the temporary folder, and the hook required. `Native`
   (`sandbox/native.rs`, below) runs agents as `Host` does and Vasara's checks under `bwrap`. `sandbox::start` returns
   the host for a choice of the host, and `sandbox::current` is the one the step entered (the host when none was). The
-  choice itself (`chosen`, `choose`, `may_start`, passing it to a pool's children) is `sandbox/choice.rs`. A `forbid`
+  choice itself (`chosen`, `choose`, `may_start`, passing it to a factory's children) is `sandbox/choice.rs`. A `forbid`
   rule in `.paja/structure` keeps `sbx` named in `sandbox.rs` and `sandbox/` alone.
 - **Without Docker on Linux: the checks under `bwrap`.** The checks run the branch's tests and build scripts, the code
   most likely to do harm. Where there is no `sbx`, `Native` starts each check command under `bwrap` (bubblewrap), which
@@ -1573,10 +1573,10 @@ locks, which a new sandbox holds while it starts.
   a note when the system restricts unprivileged user namespaces (`bwrap_failed`); none, the host (`not_found`). The
   first progress line of the step says which and why, `paja run --check` reports the same, and `run.started` records it
   as `backend` (`sandbox`, `native` or `host`) and `backend_why` (`detected`, `set`, `bwrap`, `off`, `not_found`,
-  `bwrap_failed`), as the step chose, so the log shows which runs ran on the host. A pool chooses once, before its first worker, and passes the choice to every worker and planner it starts, in
+  `bwrap_failed`), as the step chose, so the log shows which runs ran on the host. A factory chooses once, before its first worker, and passes the choice to every worker and planner it starts, in
   `PAJA_SBX_PASSED` (the reason and the program; the child's `main` takes it out of its environment, so its agents and
   checks never see it, and `PAJA_SBX` stays as the person set it), so no worker runs on the host after another ran in the
-  sandbox. The pool's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
+  sandbox. The factory's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
   run on the host, when a later step finds none on `PATH`, and its run check fails the sandbox check. The probe can't
   tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk
   passes its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the
@@ -1585,7 +1585,7 @@ locks, which a new sandbox holds while it starts.
   chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
   start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
   partway through. `bwrap` fails closed the same way once chosen: it is probed again before each check, and one that
-  stops working, or that worked earlier in the process or that a pool passed down, stops the run (the item is parked
+  stops working, or that worked earlier in the process or that a factory passed down, stops the run (the item is parked
   with the error) rather than run the check on the host. On the host, `paja run` says so on stderr and runs as described above, behind the deny-list hook
   only. The sandbox is named `paja`; `PAJA_SBX_NAME` names another one (the real-`sbx` test uses it, so it never removes
   the person's own). `.paja/setup` runs with stderr merged into stdout, so a failure's last lines keep their order, and
@@ -1601,8 +1601,8 @@ locks, which a new sandbox holds while it starts.
   confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes it with the
   pass's other checks, once the backend is chosen and before anything is claimed, so nothing is claimed on GitHub. The refusal (`mestari::HostRefused`) names both ways out, installing `sbx` or `paja settings set
   unattended-host allow`, and `PAJA_SBX=off` when that is why the host was chosen; `PAJA_SBX=off` alone never allows
-  it, since it is easy to leave set and is not in the log. No wait changes it, so `--every` and a pool end with it
-  (`is_fatal`) rather than trying again. A pool decides once, as it chooses its backend, for itself, its daily triage
+  it, since it is easy to leave set and is not in the log. No wait changes it, so `--every` and a factory end with it
+  (`is_fatal`) rather than trying again. A factory decides once, as it chooses its backend, for itself, its daily triage
   and its workers, which (`--worker`) aren't asked again. A single run that asks is the person's decision for that run.
   `paja run --check`'s sandbox check says, on the host, whether such runs are allowed or will be refused, with the
   same fix, as a warning. Each `run.started` of a run nobody confirmed records `unattended: true`.
@@ -1751,15 +1751,15 @@ right. It shows one repository at a time, or all of them: the repository switche
 Desk knows more than one, `all repositories`. With all, the board, the tiles, the header and the side panel add the
 repositories up (`pool_board` of each, merged in `view.js`: every card names its repository, the columns, counts and
 spend are sums, done is the newest 30 of all, and factories and feed lines name their repository); the Factory, Runs
-and Events views, which show one repository's pool, are unavailable, and so are Start and Stop, until one is picked.
+and Events views, which show one repository's factory, are unavailable, and so are Start and Stop, until one is picked.
 The navigation opens one page at a time beside the side panel: on top the views, **Board** (the default),
 **Factory** (the factory, workers and next boxes), **Runs** and **Events**; at the bottom **Repositories** and
 **Settings**, which are pages too. Under 1056px wide the navigation folds to its icons and the side panel moves under
 the page. Each region of a view has its title above a body that scrolls inside itself, with no frame.
 
-- **Header.** The product name, the repository switcher, the pool's status (`running`, `paused` or `stopped`), and the
+- **Header.** The product name, the repository switcher, the factory's status (`running`, `paused` or `stopped`), and the
   workers on an item of all it has (`1/4 working`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
-  the workers the pool keeps; or `Stop now` and `Stop after this step` while Desk's own pool runs, only `Stop now` once
+  the workers the factory keeps; or `Stop now` and `Stop after this step` while Desk's own factory runs, only `Stop now` once
   a stop after this step was asked; `Stop now` asks once, naming what it cuts off), in one row that never wraps. Which
   buttons show is `view.js`'s `barButtons`; their kinds and order are in [`desk.md`](./desk.md). Dialogs close on
   Escape or a click outside.
@@ -1819,21 +1819,21 @@ the page. Each region of a view has its title above a body that scrolls inside i
   the two regions beside it, moved with Up and Down when it has focus, or double-clicked to put back the default layout;
   no region goes below its title and about two lines, and the regions keep their shares when the window is resized.
 - **Workers**, titled Workers with how many are busy of all and merging: a compact data table, a row per worker the
-  pool keeps, with the columns item (the item's tag: a glyph and its number on its colour, opening the item's detail),
+  factory keeps, with the columns item (the item's tag: a glyph and its number on its colour, opening the item's detail),
   title (cut with an ellipsis, with the files the worker
   holds under it: its plan's, and any its checked rounds edited, or, for a failed plan, `files unknown, runs alone`),
   status, part (the factory part holding it), doing (what it goes through, in plain words: `builder writes the change`,
   `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the reviewers' verdicts
   while in review, one mark each), step and active (clocks for the step and the worker), tokens and cost (with a `+`
   while a running agent's cost isn't known yet), and a `−` that removes a worker. The worker holding the turn to land and
-  those waiting for it say `merging`. An idle worker, and every worker while the pool is stopped, is `waiting`. Under the
-  rows `Add a worker` adds one; both call `pool_workers` with one more or less (a running pool reads it on its next tick,
-  a stopped one starts with it); busy workers beyond the count finish their item first, and the region says the pool is
+  those waiting for it say `merging`. An idle worker, and every worker while the factory is stopped, is `waiting`. Under the
+  rows `Add a worker` adds one; both call `pool_workers` with one more or less (a running factory reads it on its next tick,
+  a stopped one starts with it); busy workers beyond the count finish their item first, and the region says the factory is
   shrinking by that many (the core closes whichever worker frees first, so no row is named). The core's refusal (0 to 32
   workers) shows as the error notification. Clicking a row opens the item's card detail.
 - **Next**, in the factory view, titled Next with how many are ready: the ready items (`ready`, waiting only for a free worker) with
   their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
-  what they wait for (from `pool status`; they never show under needs you).
+  what they wait for (from `factory status`; they never show under needs you).
 - **Needs you**, in an escalated card's detail, on its Question tab under a line that says Paja needs the person's
   decision: the brief (what the item is, what happened, the decision), the raw question behind `Show the raw
   question`, the options as a radio group with the recommended one marked with why, and the answer field, which a
@@ -1914,12 +1914,12 @@ as the run view does. Closing the window while Desk's runs are going asks whethe
 stopping sends each `stop now` and waits for them to end before Desk exits, ending a `paja` still going after the same
 15 seconds the same way, so none is left stuck. The log file holds output only, never state.
 
-The workers, panel and activity are the repository's pool, read from `pool::status` (workers with their item, stage, step,
+The workers, panel and activity are the repository's factory, read from `pool::status` (workers with their item, stage, step,
 round, reviewers' verdicts, time in step and on the worker, spend and admitted files; the worker landing and the merging
-queue; what waits and why; what left a worker; since the pool started, its spend, landings, ready items and items held for
+queue; what waits and why; what left a worker; since the factory started, its spend, landings, ready items and items held for
 an answer) and the repository's newest `pool.*` and `run.*` events. Its worker count calls `pool::workers` (as `paja pool
-workers`). `Start` runs `paja run --every <check-every> --workers N` with the worker count the pool keeps, the same way as a
-run, and Desk refuses it while a pool already runs for the repository. The view keeps nothing of its own: everything it
+workers`). `Start` runs `paja run --every <check-every> --workers N` with the worker count the factory keeps, the same way as a
+run, and Desk refuses it while a factory already runs for the repository. The view keeps nothing of its own: everything it
 shows is the event log's.
 
 Desk is a workspace member but not a default one, since it needs the webview's development files to build (WebKitGTK

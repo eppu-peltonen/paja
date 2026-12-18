@@ -70,8 +70,8 @@ impl Launcher {
     }
 
     /// Start `paja run` for `repo` in `checkout`: one item, or `every` to keep going, with
-    /// `workers` as a pool of that many workers. Refused while a run or pool of `repo` is going,
-    /// from Desk or a terminal.
+    /// `workers` as a factory of that many workers. Refused while a run or factory of `repo` is
+    /// going, from Desk or a terminal.
     pub fn start(
         &self,
         home: &Home,
@@ -81,7 +81,7 @@ impl Launcher {
         workers: Option<u32>,
     ) -> Result<Value> {
         if workers.is_some() && !every {
-            bail!("a pool keeps running: start it with every");
+            bail!("a factory keeps running: start it with every");
         }
         let mut runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
         if runs.get_mut(repo).is_some_and(|run| alive(&mut run.child)) {
@@ -89,7 +89,7 @@ impl Launcher {
         }
         if paja::mestari::pool::status(home, repo)?.state == "running" {
             bail!(
-                "a pool is already running for {repo} (started from a terminal or another \
+                "a factory is already running for {repo} (started from a terminal or another \
                  Paja window); change its workers with the worker count, or stop it there first"
             );
         }
@@ -578,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pool_starts_with_its_workers_and_one_elsewhere_blocks_it() {
+    fn a_factory_starts_with_its_workers_and_one_elsewhere_blocks_it() {
         let dir = tempfile::tempdir().unwrap();
         let home = Home::at(dir.path().join("home")).unwrap();
         let checkout = dir.path().join("app");
@@ -594,13 +594,13 @@ mod tests {
             .unwrap();
         assert_eq!(started["workers"], 3, "{started}");
         launcher.stop("acme/app", false).unwrap();
-        wait_until("the pool ending", || !launcher.is_running("acme/app"));
+        wait_until("the factory ending", || !launcher.is_running("acme/app"));
         let output = launcher.status(&home, "acme/app")["output"]
             .as_str()
             .unwrap()
             .to_string();
         assert!(output.contains("--every 15 --workers 3"), "{output}");
-        // A pool a terminal started holds the pool lock and recorded its start.
+        // A factory a terminal started holds the pool lock and recorded its start.
         {
             let lock = home.lock().unwrap();
             home.events()
@@ -616,7 +616,7 @@ mod tests {
             .start(&home, "acme/app", &checkout, true, Some(2))
             .unwrap_err();
         assert!(
-            format!("{refused:#}").contains("pool is already running"),
+            format!("{refused:#}").contains("factory is already running"),
             "{refused:#}"
         );
         drop(held);

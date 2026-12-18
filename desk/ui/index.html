@@ -13,7 +13,7 @@
     <header id="bar">
       <span id="product">Paja - Software Factory</span>
       <select id="repo-pick" title="Repository" aria-label="Repository"></select>
-      <span id="state" title="The pool's state, how long it has run, and its workers on an item of all it has">
+      <span id="state" title="The factory's state, how long it has run, and its workers on an item of all it has">
         <span id="state-status"></span>
         <span id="state-up" class="muted"></span>
         <span id="state-workers" class="num muted">-</span><span class="muted">working</span>
@@ -22,7 +22,7 @@
         <button id="new-work" type="button" class="ghost" title="New work (n)">New work</button>
         <button id="stop-now" type="button" class="danger" hidden title="End the agent or check each run is in, partway through">Stop now</button>
         <button id="stop" type="button" class="primary" hidden title="Let each run finish the step it is in, then stop">Stop after this step</button>
-        <button id="start" type="button" class="primary" hidden title="Keep running: work through the queue with the workers the pool keeps">Start</button>
+        <button id="start" type="button" class="primary" hidden title="Keep running: work through the queue with the workers the factory keeps">Start</button>
       </div>
     </header>
     <div id="shell">
@@ -92,7 +92,7 @@
           </div>
           <div id="view-events" class="view" hidden>
             <section id="activity" class="region">
-              <h2 class="region-title">Pool and run events <span id="about" class="region-count"></span></h2>
+              <h2 class="region-title">Factory and run events <span id="about" class="region-count"></span></h2>
               <div id="activity-lines" class="region-body"></div>
             </section>
           </div>

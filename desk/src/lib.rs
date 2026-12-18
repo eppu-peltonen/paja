@@ -488,8 +488,8 @@ async fn run_start(
     )
 }
 
-/// [`run_start`] for `home`. `workers` runs a pool of that many workers (`paja run --every
-/// --workers`), with `every`.
+/// [`run_start`] for `home`. `workers` runs a factory of that many workers (`paja run
+/// --every --workers`), with `every`.
 pub fn run_start_in(
     home: &Home,
     launcher: &Launcher,
@@ -528,7 +528,7 @@ pub fn run_start_in(
     started.unwrap_or_else(error)
 }
 
-/// The pool of `repo`, as `paja --json pool status` prints it.
+/// The factory of `repo`, as `paja --json factory status` prints it.
 #[tauri::command]
 async fn pool_status(repo: String) -> Value {
     off_main(move |home| pool_status_in(home, &repo)).await
@@ -541,7 +541,7 @@ pub fn pool_status_in(home: &Home, repo: &str) -> Value {
         .unwrap_or_else(error)
 }
 
-/// The board of `repo`, as `paja --json pool board` prints it.
+/// The board of `repo`, as `paja --json factory board` prints it.
 #[tauri::command]
 async fn pool_board(repo: String) -> Value {
     off_main(move |home| pool_board_in(home, &repo)).await
@@ -554,7 +554,7 @@ pub fn pool_board_in(home: &Home, repo: &str) -> Value {
         .unwrap_or_else(error)
 }
 
-/// Check the usage window now, as `paja --json pool check-usage` does: one tiny Claude Code
+/// Check the usage window now, as `paja --json factory check-usage` does: one tiny Claude Code
 /// session, recorded, which releases a usage pause when the window is under its limit.
 #[tauri::command]
 async fn pool_check_usage(repo: String) -> Value {
@@ -567,8 +567,8 @@ async fn pool_check_usage(repo: String) -> Value {
     .await
 }
 
-/// Set the worker count of `repo`'s pool, as `paja --json pool workers <N>` does, or with null
-/// show it. A running pool reads it on its next tick.
+/// Set the worker count of `repo`'s factory, as `paja --json factory workers <N>` does, or with
+/// null show it. A running factory reads it on its next tick.
 #[tauri::command]
 async fn pool_workers(repo: String, workers: Option<u32>) -> Value {
     off_main(move |home| pool_workers_in(home, &repo, workers)).await
@@ -649,11 +649,11 @@ pub fn settings_set_in(home: &Home, key: &str, value: Option<&str>) -> Value {
         .unwrap_or_else(error)
 }
 
-/// The event kinds the pool view's stream shows: the pool's own and its workers' runs'.
+/// The event kinds the factory view's stream shows: the factory's own and its workers' runs'.
 const STREAM_KINDS: [&str; 2] = ["pool.", "run."];
 
-/// The latest `limit` events of `repo`'s pool and runs, newest first, as `paja --json log`
-/// prints them, for the pool view's live stream.
+/// The latest `limit` events of `repo`'s factory and runs, newest first, as `paja --json log`
+/// prints them, for the factory view's live stream.
 #[tauri::command]
 async fn pool_events(repo: String, limit: usize) -> Value {
     off_main(move |home| pool_events_in(home, &repo, limit)).await
@@ -1641,7 +1641,7 @@ mod tests {
         let set = pool_workers_in(&home, "acme/app", Some(2));
         assert_eq!(set["workers"], 2, "{set}");
         assert_eq!(set["running"], false, "{set}");
-        // The same as `paja pool workers` and `paja pool status` read.
+        // The same as `paja factory workers` and `paja factory status` read.
         let workers = paja::mestari::pool::workers(&home, "acme/app", None).unwrap();
         assert_eq!(workers.workers, Some(2));
         let status = pool_status_in(&home, "acme/app");
@@ -1650,7 +1650,7 @@ mod tests {
         assert_eq!(status["target"], 2, "{status}");
         assert_eq!(status["waiting"][0]["number"], 3, "{status}");
         assert!(pool_workers_in(&home, "acme/app", Some(99))["error"].is_string());
-        // The board Desk draws is `paja pool board`'s: the stopped pool's item is ready.
+        // The board Desk draws is `paja factory board`'s: the stopped factory's item is ready.
         let board = pool_board_in(&home, "acme/app");
         assert_eq!(board["ready"][0]["number"], 3, "{board}");
         assert_eq!(
