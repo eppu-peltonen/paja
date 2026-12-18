@@ -67,7 +67,7 @@ function glyph(number) {
 // ---- Status -----------------------------------------------------------------------------------
 
 // The one status vocabulary (docs/design/desk.md, Status): every state Desk shows, on a card, a
-// worker, a run, an event or the pool, is one of these, with its word, its icon and its tone (the
+// worker, a run, an event or the factory, is one of these, with its word, its icon and its tone (the
 // support colour: `info`, `success`, `warning`, `error` or `gray`). The word is always shown, so
 // no state is told by colour alone.
 const STATUSES = {
@@ -175,15 +175,15 @@ function workersAfter(target, delta) {
   return next < 0 || next > MAX_WORKERS ? null : next;
 }
 
-// How many busy workers are beyond the worker count the pool keeps. The core lets every busy worker
+// How many busy workers are beyond the worker count the factory keeps. The core lets every busy worker
 // finish and closes whichever frees first, so no card is the one that closes.
 function shrinkBy(status) {
   if (status.state !== "running") return 0;
   return Math.max(0, (status.workers || []).length - (status.target ?? 1));
 }
 
-// The cards of the workers region, from `pool_status`: one per worker the pool keeps (at least the
-// busy ones), busy ones first in worker order. While the pool is stopped every card is idle.
+// The cards of the workers region, from `pool_status`: one per worker the factory keeps (at least
+// the busy ones), busy ones first in worker order. While the factory is stopped every card is idle.
 function workerCards(status) {
   const running = status.state === "running";
   const busy = running ? [...status.workers].sort((a, b) => a.worker - b.worker) : [];
@@ -379,7 +379,7 @@ function activityLine(event) {
     case "pool.worker":
       // Only a worker whose run failed: its error, which the queue's line repeats with what to do.
       if (d.stage !== "done" || d.outcome !== "error") return null;
-      return line("failed", `worker ${d.worker ?? "?"}: ${d.error || "the run failed; the pool's output says why"}`);
+      return line("failed", `worker ${d.worker ?? "?"}: ${d.error || "the run failed; the factory's output says why"}`);
     case "run.step":
       return line("step", [d.role, d.model].filter(Boolean).join(" on "));
     case "run.round":
@@ -886,7 +886,7 @@ function boardColumns(board) {
   });
 }
 
-// When the running pool started, for the uptime the header counts from; null while it is
+// When the running factory started, for the uptime the header counts from; null while it is
 // stopped or the core doesn't say.
 function upSince(status) {
   return status?.state === "running" && status.started_ms != null ? status.started_ms : null;
@@ -897,7 +897,7 @@ function onItem(worker) {
   return worker.number != null;
 }
 
-// The header's workers, from `pool_board`: `working/all`, the workers on an item of all the pool
+// The header's workers, from `pool_board`: `working/all`, the workers on an item of all the factory
 // has; `-` before the board is read.
 function workersWorking(board) {
   if (!board) return "-";
@@ -1088,7 +1088,7 @@ function cardMarks(card) {
 }
 
 // A worker's state: running while it is on an item, waiting while it is up and idle, stopped
-// while no pool keeps it.
+// while no factory keeps it.
 function workerState(worker) {
   if (onItem(worker)) return "running";
   return worker.up ? "waiting" : "stopped";
@@ -1143,15 +1143,15 @@ function detailTabs(item) {
   return [...held, { key: "run", label: "Run" }, { key: "record", label: "Run record" }];
 }
 
-// The line that says why the pool starts nothing, from `pool_status`'s `paused`; `at` is its
-// reset time as the person's clock shows it. Empty while nothing holds the pool back.
+// The line that says why the factory starts nothing, from `pool_status`'s `paused`; `at` is its
+// reset time as the person's clock shows it. Empty while nothing holds the factory back.
 function pauseLine(paused, now, at) {
   if (!paused) return "";
   const left = duration(Math.max(0, paused.until_ms - now));
   return `Paused until ${at} (in ${left}), nothing new starts: ${paused.why}. Paja checks the window again every 30 minutes, in case it resets early.`;
 }
 
-// The pool's state in the header: `stopping` while a stop Desk sent its run is pending (the
+// The factory's state in the header: `stopping` while a stop Desk sent its run is pending (the
 // launcher's `runs.stopping`, `after_step` or `now`), else `paused`, `running` or `stopped` from
 // `pool_status`'s `state` and `paused`.
 function barState(state, paused, stopping) {
@@ -1188,17 +1188,17 @@ function repoState(runs, check, at) {
 // Which of the header's run buttons show for the picked repository: `start` (Start, primary)
 // while nothing runs it, `stop` (Stop after this step, primary) while Desk's own run goes and no
 // stop was asked yet, and `stopNow` (Stop now, danger) while Desk's own run goes. So at most one
-// primary shows in every state. `pool` is `{ all, state, checkout, desk, terminal, stopping }`:
-// `all` while every repository is shown, `state` the pool's (`running` or `stopped`; null when
+// primary shows in every state. `factory` is `{ all, state, checkout, desk, terminal, stopping }`:
+// `all` while every repository is shown, `state` the factory's (`running` or `stopped`; null when
 // unknown), `checkout` whether Desk knows the repository's checkout, `desk` whether Desk's own run
 // goes, `terminal` the item a run from a terminal works on, `stopping` whether Stop after this
-// step was asked of Desk's run. A paused pool is a running one.
-function barButtons(pool) {
-  const one = !pool.all;
-  const desk = one && !!pool.desk;
+// step was asked of Desk's run. A paused factory is a running one.
+function barButtons(factory) {
+  const one = !factory.all;
+  const desk = one && !!factory.desk;
   return {
-    start: one && pool.state != null && pool.state !== "running" && !pool.desk && !pool.terminal && !!pool.checkout,
-    stop: desk && !pool.stopping,
+    start: one && factory.state != null && factory.state !== "running" && !factory.desk && !factory.terminal && !!factory.checkout,
+    stop: desk && !factory.stopping,
     stopNow: desk,
   };
 }

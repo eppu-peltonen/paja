@@ -83,7 +83,7 @@ unattended-host allow` (in Paja Desk: Settings, "Unattended runs without a sandb
 ```
 
 `paja run --every`, `--workers`, `--yes`, `--stop-on-stdin`, a run without a terminal and every run Paja Desk starts
-ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a pool ends
+ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a factory ends
 instead of trying again. Two ways out:
 
 - Install [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), so agents and checks run in a sandbox (see
@@ -175,10 +175,10 @@ gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps 
   sandbox (a `paja run --every` a stopped test left behind, say) are ended. Another step's are never touched.
 - Whenever Paja starts the sandbox, it removes the build directories of worktrees that are gone and that nothing used
   for an hour: what a run that was stopped left behind.
-- A pool admits another item only when the disk has room for one more build (4 GB), counting 4 GB as taken for each
-  item started in the last 15 minutes, whose build may not show yet. Until then the item waits, and
-  `paja pool status` and Desk say it `waits for disk space`, with the free and the needed space. A pool with nothing
-  running still admits one, after a prune, so it never stands still.
+- A factory admits another item only when the disk has room for one more build (4 GB), counting 4 GB as taken for
+  each item started in the last 15 minutes, whose build may not show yet. Until then the item waits, and
+  `paja factory status` and Desk say it `waits for disk space`, with the free and the needed space. A factory with
+  nothing running still admits one, after a prune, so it never stands still.
 - When a check fails on a full disk (its output says so, or less than 512 MB is free), the run doesn't send it to the
   builder and uses up no round: Paja removes what is safe to remove (build directories of gone worktrees and test
   folders in `/tmp`, in both of which nothing changed for an hour) and runs the checks again on the same commit. If the

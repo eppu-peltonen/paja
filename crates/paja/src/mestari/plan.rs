@@ -1,4 +1,4 @@
-//! Owns `paja pool plan`: which files a work item will likely touch, so the pool admits to a
+//! Owns `paja factory plan`: which files a work item will likely touch, so the factory admits to a
 //! worker only items that don't overlap a running one. The item's `Touches:` line names them when
 //! it has one; otherwise a short, read-only planning agent reads the default branch and lists
 //! them.
@@ -221,8 +221,8 @@ pub fn plan(home: &Home, repo: &Path, number: u64) -> Result<Plan> {
             bail!("stopped before planning #{number}");
         }
         bail!(
-            "another `paja pool plan {number}` of {name} is running (a pool's planner, or one \
-             started by hand); wait for it, then `paja pool status` shows its plan"
+            "another `paja factory plan {number}` of {name} is running (a factory's planner, or \
+             one started by hand); wait for it, then `paja factory status` shows its plan"
         );
     };
     // The item's title and text as the plan read them, which a failed plan records too: an edit

@@ -45,7 +45,7 @@ pre { white-space: pre-wrap; margin: var(--cds-spacing-02) 0; }
    navigation on the left, then the page and the side panel. */
 
 /* Header: one row of the header's height that never wraps: the product name, the repository
-   switcher, the pool's state, and on the right the actions. */
+   switcher, the factory's state, and on the right the actions. */
 #bar {
   flex: none;
   display: flex;
@@ -644,7 +644,7 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
 .data-table a.tag:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: 1px; }
 .data-table tr[tabindex]:focus-visible { outline: 2px solid var(--cds-focus); outline-offset: -2px; }
 .add-worker { margin-top: var(--cds-spacing-03); }
-/* The pool's shrinking note: helper text under the region title, not a state. */
+/* The factory's shrinking note: helper text under the region title, not a state. */
 .shrink-note {
   margin: 0 0 var(--cds-spacing-02);
   color: var(--cds-text-helper);

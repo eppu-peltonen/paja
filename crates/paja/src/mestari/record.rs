@@ -1194,7 +1194,7 @@ mod tests {
         assert!(record.plan.is_none());
         assert!(record
             .markdown
-            .contains("No plan: the item ran without a pool."));
+            .contains("No plan: the item ran without a factory."));
         assert_eq!(record.runs.len(), 1);
         assert_eq!(record.runs[0].rounds[0].steps[0].model, None);
         assert!(record.runs[0].rounds[0].spent.is_empty());

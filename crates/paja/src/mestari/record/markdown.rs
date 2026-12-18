@@ -289,7 +289,7 @@ pub(super) fn markdown(record: &Record) -> String {
     out.push("## Plan".to_string());
     out.push(String::new());
     match &record.plan {
-        None => out.push("No plan: the item ran without a pool.".to_string()),
+        None => out.push("No plan: the item ran without a factory.".to_string()),
         Some(plan) => {
             out.push(format!("- Files: {}", code_list(&plan.paths)));
             if let Some(source) = &plan.source {

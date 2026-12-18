@@ -53,7 +53,7 @@ Everything Desk does is also a command, and every command takes `--json`:
 paja run --check                 # check that a run can start, with the fix for each problem
 paja work list                   # the queue, imported from issues with the work label
 paja run --every 5               # build, check, review and land queued items; when idle, look again every 5 min
-paja pool board                  # every item in the column of its state
+paja factory board               # every item in the column of its state
 paja usage                       # what the runs spent against your Claude plan
 ```
 

@@ -1,12 +1,12 @@
-//! A pool of workers: `paja run --every M --workers N`. One process keeps up to N workers busy, each
-//! a `paja run --item` of its own (today's build, check, review and land loop for one item, in
-//! its own Ahjo environment), so the workers share nothing but the home and its locks.
+//! The factory and its workers: `paja run --every M --workers N`. One process keeps up to N workers
+//! busy, each a `paja run --item` of its own (today's build, check, review and land loop for one
+//! item, in its own Ahjo environment), so the workers share nothing but the home and its locks.
 //!
-//! The pool syncs Jono once for all workers, at the start, after a worker finishes and every M
+//! The factory syncs Jono once for all workers, at the start, after a worker finishes and every M
 //! minutes while a worker is free, and each tick hands every free worker the next item a run could
 //! take ([`jono::runnable`]). The number of workers is the latest `pool.workers` event, so
-//! `paja pool workers <N>` changes it while the pool runs. Every change of a worker is a `pool.worker`
-//! event, and [`status`] rebuilds the pool from the log alone.
+//! `paja factory workers <N>` changes it while the factory runs. Every change of a worker is a
+//! `pool.worker` event, and [`status`] rebuilds the factory from the log alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -34,8 +34,10 @@ use crate::jono::{self, Status, WorkItem};
 mod admit;
 mod disk;
 mod elsewhere;
+mod text;
 mod why;
 use elsewhere::{give_up, keep_waiting};
+pub use text::{describe, describe_check};
 use why::Why;
 
 /// The most workers one pool runs.
@@ -130,8 +132,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
     };
     let Some(_pool) = pool_lock else {
         bail!(
-            "a pool is already running for {name} (see `paja pool status`); change its workers \
-             with `paja pool workers <N>`, or stop it first"
+            "a factory is already running for {name} (see `paja factory status`); change its \
+             workers with `paja factory workers <N>`, or stop it first"
         );
     };
     // Chosen once, for every worker and planner and the pool's own triage: one that chose for
@@ -149,8 +151,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
     };
     let since = record(home, &PoolEvent::Started(started))?.seq;
     progress(&format!(
-        "pool of {name}: up to {} workers, {} (`paja pool workers <N>` changes it; Ctrl+C \
-         stops)",
+        "factory of {name}: up to {} workers, {} (`paja factory workers <N>` changes it; \
+         Ctrl+C stops)",
         opts.workers,
         backend.describe()
     ));
@@ -189,7 +191,7 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         error: outcome.as_ref().err().map(|err| format!("{err:#}")),
     };
     record(home, &PoolEvent::Stopped(stopped))?;
-    progress(&format!("pool of {name} stopped"));
+    progress(&format!("factory of {name} stopped"));
     outcome
 }
 
@@ -377,12 +379,12 @@ impl Pool<'_> {
         }
     }
 
-    /// Give up on the items another `paja pool plan` held past [`PLAN_LIMIT`]: each gets a
+    /// Give up on the items another `paja factory plan` held past [`PLAN_LIMIT`]: each gets a
     /// failed plan, in `plans` too, so this tick's choice doesn't plan it again at once.
     fn give_up_elsewhere(&mut self, plans: &mut BTreeMap<u64, Plan>) -> Result<()> {
         for number in give_up(&mut self.elsewhere, plans, PLAN_LIMIT) {
             let why = format!(
-                "the other `paja pool plan {number}` took longer than {} minutes",
+                "the other `paja factory plan {number}` took longer than {} minutes",
                 PLAN_LIMIT.as_secs() / 60
             );
             let failed = self.plan_failed(number, &why)?;
@@ -560,7 +562,7 @@ impl Pool<'_> {
                 // Recorded, so `paja pool status` says the item is being planned.
                 record(self.home, &ev_planning(self.name, number))?;
                 progress(&format!(
-                    "#{number} is being planned by another `paja pool plan`; using its plan"
+                    "#{number} is being planned by another `paja factory plan`; using its plan"
                 ));
             }
             return Ok(());
@@ -1163,8 +1165,8 @@ fn tell_planner(child: &mut Child) {
     }
 }
 
-/// `paja pool plan <number>` as a child of the pool, reading `stop now` on stdin; its progress
-/// lines go to the pool's stderr.
+/// `paja factory plan <number>` as a child of the factory, reading `stop now` on stdin; its
+/// progress lines go to the factory's stderr.
 fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> Result<Child> {
     let exe = std::env::current_exe().context("finding the paja program to plan with")?;
     let mut cmd = crate::platform::command(exe);
@@ -1174,7 +1176,7 @@ fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> 
     // stops anyway, when its stdin closes.
     crate::platform::own_process_group(&mut cmd);
     let mut child = cmd
-        .args(["--json", "pool", "plan", "--stop-on-stdin"])
+        .args(["--json", "factory", "plan", "--stop-on-stdin"])
         .arg(number.to_string())
         .arg("--repo")
         .arg(repo)
@@ -1183,7 +1185,7 @@ fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> 
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("starting `paja pool plan {number}`"))?;
+        .with_context(|| format!("starting `paja factory plan {number}`"))?;
     if let Some(stderr) = child.stderr.take() {
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines() {
@@ -1335,15 +1337,16 @@ pub struct Workers {
     pub running: bool,
 }
 
-/// Set the worker count of `repo`'s pool to `workers`, or with None show it. A running pool reads
-/// it on its next tick: more workers start then; fewer let the running items finish and start no
-/// new ones until the busy workers are under the count. Without a running pool, it is the count
-/// the next pool's `--workers` replaces.
+/// Set the worker count of `repo`'s factory to `workers`, or with None show it. A running factory
+/// reads it on its next tick: more workers start then; fewer let the running items finish and
+/// start no new ones until the busy workers are under the count. Without a running factory, it is
+/// the count the next factory's `--workers` replaces.
 pub fn workers(home: &Home, repo: &str, workers: Option<u32>) -> Result<Workers> {
     if let Some(n) = workers {
         if n > MAX_WORKERS {
             bail!(
-                "a pool runs 0 to {MAX_WORKERS} workers; 0 lets the busy workers finish and starts none"
+                "a factory runs 0 to {MAX_WORKERS} workers; 0 lets the busy workers finish and \
+                 starts none"
             );
         }
         record(home, &ev_workers(repo.to_string(), n))?;
@@ -1733,9 +1736,9 @@ fn worker_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
     reviews
 }
 
-/// [`WaitingItem::why`] for an item that waits only for a pool to run it: the board counts it
+/// [`WaitingItem::why`] for an item that waits only for a factory to run it: the board counts it
 /// as ready.
-pub(super) const NO_POOL: &str = "no pool is running";
+pub(super) const NO_POOL: &str = "no factory is running";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Landing {
@@ -2209,112 +2212,6 @@ pub fn from_events(
         envs: Vec::new(),
         paused,
     }
-}
-
-/// `paja pool check-usage` as text: each window's use, then whether it still holds work back.
-pub fn describe_check(check: &super::UsageCheck) -> String {
-    let mut out: Vec<String> = check
-        .windows
-        .iter()
-        .map(|(name, w)| {
-            format!(
-                "{name}: {:.0}% used, resets at {}",
-                w.used_percent,
-                super::format_utc(w.resets_at)
-            )
-        })
-        .collect();
-    out.push(match &check.hold {
-        Some(hold) => format!(
-            "still paused until {}: {}",
-            super::format_utc(hold.resets_at),
-            hold.why
-        ),
-        None => "the usage window allows work: a usage pause is released".to_string(),
-    });
-    out.join("\n")
-}
-
-/// `paja pool status` as text: a line for the pool, a table of its workers, then what waits and
-/// what landed. `now_ms` is the clock the times in step are read against.
-pub fn describe(status: &PoolStatus, now_ms: u64) -> String {
-    let target = format!("{} workers", status.target);
-    let mut out = vec![format!(
-        "pool of {}: {}, {} busy of {target}",
-        status.repo, status.state, status.busy
-    )];
-    if let Some(started) = status.started_ms {
-        let minutes = now_ms.saturating_sub(started) / 60_000;
-        out.push(format!(
-            "running {}h{:02}m: spent ${:.2}{}, landed {}, {} ready, {} held for an answer",
-            minutes / 60,
-            minutes % 60,
-            status.spent_usd,
-            open_cost(status.uncosted_tokens),
-            status.landed_since_start,
-            status.ready,
-            status.held
-        ));
-    }
-    if let Some(pause) = status.paused.as_ref().filter(|_| status.state == "running") {
-        out.push(format!(
-            "paused until {}: {}",
-            super::format_utc(pause.until_ms),
-            pause.why
-        ));
-    }
-    if !status.workers.is_empty() {
-        out.push("worker  item    stage     step      in step  spent".to_string());
-        for worker in &status.workers {
-            let secs = now_ms.saturating_sub(worker.since_ms) / 1000;
-            out.push(format!(
-                "{:<5} {:<7} {:<9} {:<9} {:>7}  ${:.2}{}",
-                worker.worker,
-                format!("#{}", worker.number),
-                worker.stage,
-                worker.step.as_deref().unwrap_or("-"),
-                format!("{}m{:02}s", secs / 60, secs % 60),
-                worker.spent_usd,
-                open_cost(worker.uncosted_tokens)
-            ));
-        }
-    }
-    for worker in status
-        .workers
-        .iter()
-        .filter(|worker| !worker.paths.is_empty())
-    {
-        out.push(format!(
-            "worker {} touches: {}",
-            worker.worker,
-            worker.paths.join(", ")
-        ));
-    }
-    if let Some(number) = status.landing {
-        out.push(format!("landing: #{number}"));
-    }
-    if !status.merging.is_empty() {
-        let queue: Vec<String> = status.merging.iter().map(|n| format!("#{n}")).collect();
-        out.push(format!("waiting to land: {}", queue.join(", ")));
-    }
-    for item in &status.waiting {
-        out.push(format!(
-            "waiting: #{} {} ({})",
-            item.number, item.title, item.why
-        ));
-    }
-    for landing in &status.landed {
-        out.push(format!(
-            "landed: #{}{}",
-            landing.number,
-            landing
-                .pr
-                .as_deref()
-                .map(|pr| format!(" ({pr})"))
-                .unwrap_or_default()
-        ));
-    }
-    out.join("\n")
 }
 
 #[cfg(test)]
@@ -3392,7 +3289,7 @@ mod tests {
         let why = &status.waiting[0].why;
         assert!(
             why.starts_with("its last run failed: no `claude` on PATH. Fix that")
-                && why.contains("stop and start the pool")
+                && why.contains("stop and start the factory")
                 && why.contains("timed sync"),
             "{why}"
         );
@@ -3405,13 +3302,13 @@ mod tests {
             why.starts_with("its last run failed: no `claude` on PATH. Fix"),
             "{why}"
         );
-        // An older release's worker recorded no error: the pool's output has it.
+        // An older release's worker recorded no error: the factory's output has it.
         events[3].data.as_object_mut().unwrap().remove("error");
         let status = from_events(&events, "acme/app", true, &[item(5, &[])], 0);
         assert!(
             status.waiting[0]
                 .why
-                .starts_with("its last run failed (the pool's output says why"),
+                .starts_with("its last run failed (the factory's output says why"),
             "{:?}",
             status.waiting
         );
@@ -3504,7 +3401,7 @@ mod tests {
         // No `pool.stopped`, but no live pool holds the lock: it was killed.
         let died = from_events(&events[..2], "acme/app", false, &[item(9, &[])], 0);
         assert_eq!((died.state.as_str(), died.busy), ("stopped", 0));
-        assert_eq!(died.waiting[0].why, "no pool is running");
+        assert_eq!(died.waiting[0].why, "no factory is running");
     }
 
     #[test]

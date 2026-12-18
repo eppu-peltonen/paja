@@ -154,7 +154,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: one work item's run record, rebuilt from the event log alone (no gh, no git): the spec issue and whether paja work draft drafted it, the plan and how the pool admitted it (and any drift), every run's rounds (each step's role and model, Vasara's checks, the files changed, each reviewer's verdict, the round's verdict, findings and whether the next round settled them, what each step spent), arbiter decisions, escalations with their briefs, talk and the person's answers, discarded steps, failures, reverts, the landing and the spend per role and model, plus all of it as `markdown`, and `published`: that Markdown as Paja publishes it in one comment on the item's pull request or issue (redacted, oldest rounds cut to fit GitHub's comment limit). The same JSON as `paja --json work record`."
+        description = "Mestari: one work item's run record, rebuilt from the event log alone (no gh, no git): the spec issue and whether paja work draft drafted it, the plan and how the factory admitted it (and any drift), every run's rounds (each step's role and model, Vasara's checks, the files changed, each reviewer's verdict, the round's verdict, findings and whether the next round settled them, what each step spent), arbiter decisions, escalations with their briefs, talk and the person's answers, discarded steps, failures, reverts, the landing and the spend per role and model, plus all of it as `markdown`, and `published`: that Markdown as Paja publishes it in one comment on the item's pull request or issue (redacted, oldest rounds cut to fit GitHub's comment limit). The same JSON as `paja --json work record`."
     )]
     async fn work_record(
         &self,
@@ -170,7 +170,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: set the number of workers the repository's worker pool (paja run --workers) keeps busy, or show it without workers. A running pool reads it on its next tick; fewer workers let running items finish. The same JSON as `paja --json pool workers`."
+        description = "Mestari: set the number of workers the repository's factory (paja run --every --workers) keeps busy, or show it without workers. A running factory reads it on its next tick; fewer workers let running items finish. The same JSON as `paja --json factory workers`."
     )]
     async fn pool_workers(
         &self,
@@ -205,7 +205,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: which files a work item will likely touch, which the worker pool admits it by: its Touches: line, else a short read-only planning agent's list. Recorded as pool.planned."
+        description = "Mestari: which files a work item will likely touch, which the factory admits it by: its Touches: line, else a short read-only planning agent's list. Recorded as pool.planned."
     )]
     async fn pool_plan(&self, Parameters(args): Parameters<NumberArgs>) -> Result<String, String> {
         let home = self.home.clone();
@@ -221,7 +221,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: check the account's usage window now with one tiny Claude Code session (no tools, the cheapest model), judged by the repository's usage limits, and record it. Returns the status, each window's used percent and reset time, and `hold` (what still holds new work back, or null). A window under its limit releases a usage pause, so a paused pool goes on."
+        description = "Mestari: check the account's usage window now with one tiny Claude Code session (no tools, the cheapest model), judged by the repository's usage limits, and record it. Returns the status, each window's used percent and reset time, and `hold` (what still holds new work back, or null). A window under its limit releases a usage pause, so a paused factory goes on."
     )]
     async fn pool_check_usage(
         &self,
@@ -231,7 +231,7 @@ impl PajaMcp {
     }
 
     #[tool(
-        description = "Mestari: the repository's worker pool: running or stopped, its workers (item, stage, step, since when, spend, files), the items waiting and why, and the latest landings."
+        description = "Mestari: the repository's factory: running or stopped, its workers (item, stage, step, since when, spend, files), the items waiting and why, and the latest landings."
     )]
     async fn pool_status(&self, Parameters(args): Parameters<RepoArgs>) -> Result<String, String> {
         let home = self.home.clone();

@@ -1,4 +1,4 @@
-//! The items another `paja pool plan` is planning, which the pool waits on rather than planning
+//! The items another `paja factory plan` is planning, which the factory waits on rather than planning
 //! them again: until their plan is in, their lock is let go, or the wait runs too long.
 
 use std::collections::{BTreeMap, BTreeSet};

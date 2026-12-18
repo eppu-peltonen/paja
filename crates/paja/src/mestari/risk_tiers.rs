@@ -78,6 +78,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // forge only through the `Forge` trait.
         "jono/trust.rs",
         "kaava.rs",
+        // `paja factory`, moved out of `main.rs`: parses its subcommands and prints what the
+        // core returns, as the matching tools in `mcp.rs` do; the work is `mestari`'s.
+        "main/factory.rs",
         "mcp.rs",
         "mcp/args.rs",
         // Huolto's tools, as `mcp.rs` holds the rest; the work is `mestari`'s.
@@ -86,7 +89,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mcp/project.rs",
         // The repositories' tools, as `mcp.rs` holds the rest; the work is `jono`'s.
         "mcp/repos.rs",
-        // Reads the log only: the board Desk and `paja pool board` show.
+        // Reads the log only: the board Desk and `paja factory board` show.
         "mestari/board.rs",
         // The board's feed, moved out of `board.rs`; reads the log only.
         "mestari/board/feed.rs",
@@ -126,6 +129,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/pool/admit.rs",
         "mestari/pool/disk.rs",
         "mestari/pool/elsewhere.rs",
+        // `paja factory status` and `check-usage` as text, moved out of `pool.rs`; renders data
+        // only.
+        "mestari/pool/text.rs",
         "mestari/pool/why.rs",
         // The `pool.*` events' types, read and written as `pool.rs` and `plan.rs` did by key; the
         // log's own format is `events.rs`'s. With their tests.

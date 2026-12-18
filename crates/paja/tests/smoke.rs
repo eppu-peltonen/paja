@@ -1453,7 +1453,7 @@ fn work_held_by_an_issue_only_the_person_can_close_says_so() {
         "{all}"
     );
     // The board's card says it too, and the board lists the person item.
-    let (ok, board) = paja(&home, &repo, &["pool", "board"]);
+    let (ok, board) = paja(&home, &repo, &["factory", "board"]);
     assert!(ok, "{board}");
     let blocked = &board["backlog"][0]["blocked"];
     assert_eq!(blocked, "waits on you: close #16 when it's done", "{board}");
@@ -3144,7 +3144,7 @@ fn pool_board_shows_a_landed_item_done_with_every_stage_and_the_mcp_tool_agrees(
     // Before the run: the item waits only for a pool, so it is ready, with nothing done.
     let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
     assert!(ok, "{synced}");
-    let (ok, board) = paja_with(&f.home, &f.repo, &["pool", "board"], &vars);
+    let (ok, board) = paja_with(&f.home, &f.repo, &["factory", "board"], &vars);
     assert!(ok, "{board}");
     assert_eq!(board["ready"][0]["number"], 5, "{board}");
     assert_eq!(board["ready"][0]["stages"][0]["state"], "todo", "{board}");
@@ -3152,7 +3152,7 @@ fn pool_board_shows_a_landed_item_done_with_every_stage_and_the_mcp_tool_agrees(
     let (ok, report) = f.run();
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "landed", "{report}");
-    let (ok, board) = paja_with(&f.home, &f.repo, &["pool", "board"], &vars);
+    let (ok, board) = paja_with(&f.home, &f.repo, &["factory", "board"], &vars);
     assert!(ok, "{board}");
     assert_eq!(board["repo"], "acme/app");
     for column in ["backlog", "ready", "needs_you", "running"] {
@@ -7860,7 +7860,7 @@ fn the_planning_agents_plan_is_published_and_a_touches_line_publishes_none() {
     let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
     assert!(ok, "{synced}");
     for n in ["5", "6"] {
-        let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", n], &vars);
+        let (ok, plan) = paja_with(&f.home, &f.repo, &["factory", "plan", n], &vars);
         assert!(ok, "{plan}");
     }
     let accounts = events_of(&f, "run.account");
@@ -9874,7 +9874,7 @@ fn pool_status_lists_the_repositorys_work_environments_with_their_ports() {
     std::fs::create_dir_all(&f.home).unwrap();
     std::fs::write(f.home.join("events.jsonl"), events.join("\n") + "\n").unwrap();
     let vars = [("PAJA_GH", f.gh.as_path())];
-    let (ok, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
+    let (ok, pool) = paja_with(&f.home, &f.repo, &["factory", "status"], &vars);
     assert!(ok, "{pool}");
     assert_eq!(
         pool["envs"],
@@ -9992,7 +9992,7 @@ fn an_item_waiting_outside_the_factory_asks_nobody_and_no_run_takes_it() {
         "{gh}"
     );
     // The pool lists it with the waiting items, with what it waits for, and never as held.
-    let (ok, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
+    let (ok, pool) = paja_with(&f.home, &f.repo, &["factory", "status"], &vars);
     assert!(ok, "{pool}");
     assert_eq!(pool["held"], 0, "{pool}");
     assert_eq!(pool["waiting"][0]["number"], 5, "{pool}");
@@ -10112,7 +10112,7 @@ fn another_homes_factory_leaves_an_item_labelled_waiting_alone() {
         item["claim"]["factory"], "none (labelled waiting)",
         "{item}"
     );
-    let (_, pool) = paja_with(&f.home, &f.repo, &["pool", "status"], &vars);
+    let (_, pool) = paja_with(&f.home, &f.repo, &["factory", "status"], &vars);
     assert_eq!(
         pool["waiting"][0]["why"],
         "set waiting from another machine (its issue has the waiting label)",
@@ -13707,7 +13707,7 @@ fn an_item_another_factory_claimed_is_skipped_and_says_who_holds_it() {
     let (_, item) = f.with_gh(&["work", "show", "5"]);
     assert_eq!(item["status"], "queued", "{item}");
     assert_eq!(item["claim"]["factory"], "abc123", "{item}");
-    let (_, status) = f.with_gh(&["pool", "status"]);
+    let (_, status) = f.with_gh(&["factory", "status"]);
     let why = status["waiting"][0]["why"].as_str().unwrap();
     assert!(why.contains("claimed by factory abc123"), "{status}");
     // A repository that never recorded a worker count starts with one worker; nothing has left one.
@@ -22176,7 +22176,7 @@ fn a_pool_counts_the_room_of_a_build_just_started_before_its_disk_shows_it() {
     std::thread::sleep(std::time::Duration::from_secs(12));
     assert_eq!(events_of(&f, "pool.admitted").len(), 1);
     assert!(!holding(&f, "Beta"));
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert!(
         status["waiting"]
@@ -22203,7 +22203,7 @@ fn a_pool_counts_the_room_of_a_build_just_started_before_its_disk_shows_it() {
 
 /// A pool admits another item only when the sandbox's disk has room for its build. With too
 /// little room it prunes once with nothing running and still admits one, records `pool.disk`,
-/// and `paja pool status` says the next item waits for disk space; once there is room again,
+/// and `paja factory status` says the next item waits for disk space; once there is room again,
 /// the rest go on.
 #[cfg(unix)]
 #[test]
@@ -22226,7 +22226,7 @@ fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk
         dir.join("pruned-tmp").exists(),
         "the empty pool didn't prune"
     );
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     let waiting = status["waiting"].as_array().unwrap();
     assert!(
@@ -22338,7 +22338,7 @@ fn wait_until(f: &Factory, what: &str, mut done: impl FnMut() -> bool) {
         if started.elapsed().as_secs() >= 90 {
             let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap_or_default();
             let tail: Vec<&str> = err.lines().rev().take(30).collect();
-            let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+            let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
             let held: Vec<String> = std::fs::read_dir(f.tmp.path())
                 .unwrap()
                 .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -22528,7 +22528,7 @@ fn a_pools_worker_never_chooses_the_host_for_itself() {
     });
     // The worker stops on the probe it runs again, at the path the pool found.
     wait_until(&f, "a worker ending", || {
-        let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+        let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
         status["out"].as_array().is_some_and(|out| !out.is_empty())
     });
     for title in ["Alpha", "Beta", "Gamma"] {
@@ -22594,7 +22594,7 @@ fn a_running_workers_tokens_show_before_its_round_ends() {
     // Recorded at the session's next 30-second look at its output.
     let mut status = Value::Null;
     wait_until(&f, "the worker's live tokens", || {
-        status = paja(&f.home, &f.repo, &["pool", "status"]).1;
+        status = paja(&f.home, &f.repo, &["factory", "status"]).1;
         status["uncosted_tokens"] == 550
     });
     let worker = &status["workers"][0];
@@ -22605,7 +22605,7 @@ fn a_running_workers_tokens_show_before_its_round_ends() {
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
-        .args(["pool", "status"])
+        .args(["factory", "status"])
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&shown.stdout);
@@ -22661,7 +22661,7 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     std::thread::sleep(std::time::Duration::from_millis(3000));
     assert_eq!(events_of(&f, "pool.admitted").len(), 1);
     assert!(!holding(&f, "Alpha"));
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert_eq!(status["paused"]["until_ms"], reset, "{status}");
     assert!(
@@ -22681,7 +22681,7 @@ fn a_pool_pauses_on_a_used_up_window_instead_of_admitting_again_and_again() {
     let (ok, set) = paja(&f.home, &f.repo, &["settings", "set", "weekly-limit", "99"]);
     assert!(ok, "{set}");
     wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert!(status["paused"].is_null(), "{status}");
     for t in ["Alpha", "Beta", "Gamma"] {
@@ -22711,7 +22711,7 @@ fn a_pool_records_why_a_worker_failed_and_its_status_says_what_to_do() {
     let error = done["error"].as_str().unwrap_or_default().to_string();
     assert!(!error.is_empty(), "{done}");
     let number = done["number"].as_u64().unwrap();
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     let item = status["waiting"]
         .as_array()
@@ -22723,7 +22723,7 @@ fn a_pool_records_why_a_worker_failed_and_its_status_says_what_to_do() {
     let why = item["why"].as_str().unwrap_or_default();
     assert!(
         why.starts_with(&format!("its last run failed: {error}. Fix that"))
-            && why.contains("stop and start the pool"),
+            && why.contains("stop and start the factory"),
         "{status}"
     );
     stop_pool(&f, pool);
@@ -22764,7 +22764,7 @@ fn usage_check_reply(f: &Factory, used: f64, reset_secs: u64) {
     std::fs::write(f.tmp.path().join("usage-check.json"), reply.to_string()).unwrap();
 }
 
-/// `paja pool check-usage` asks Claude Code with one tool-less session and records what it
+/// `paja factory check-usage` asks Claude Code with one tool-less session and records what it
 /// found: a window still over its limit keeps the pause, one under it releases it.
 #[test]
 fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early() {
@@ -22785,7 +22785,7 @@ fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early
         ("PAJA_CLAUDE", f.claude.as_path()),
         ("PAJA_GH", f.gh.as_path()),
     ];
-    let (ok, check) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    let (ok, check) = paja_with(&f.home, &f.repo, &["factory", "check-usage"], &vars);
     assert!(ok, "{check}");
     assert_eq!(check["hold"]["resets_at"], reset_secs * 1000, "{check}");
     assert!(
@@ -22807,7 +22807,7 @@ fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early
         "rate_limit_info": {"status": "rejected", "unifiedWindows": {
             "seven_day": {"utilization": 0.5, "resetsAt": reset_secs}}}});
     std::fs::write(f.tmp.path().join("usage-check.json"), refused.to_string()).unwrap();
-    let (ok, err) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    let (ok, err) = paja_with(&f.home, &f.repo, &["factory", "check-usage"], &vars);
     assert!(!ok, "{err}");
     assert!(
         err["error"]
@@ -22820,7 +22820,7 @@ fn check_usage_reads_the_window_now_and_releases_a_pause_when_it_was_reset_early
     assert_eq!(paused["outcome"], "paused", "{paused}");
     // Reset early: 1% used. The check releases the pause and the next run builds.
     usage_check_reply(&f, 0.01, reset_secs);
-    let (ok, check) = paja_with(&f.home, &f.repo, &["pool", "check-usage"], &vars);
+    let (ok, check) = paja_with(&f.home, &f.repo, &["factory", "check-usage"], &vars);
     assert!(ok, "{check}");
     assert!(check["hold"].is_null(), "{check}");
     let checks = events_of(&f, "usage.checked");
@@ -22896,7 +22896,7 @@ fn a_pool_of_two_workers_works_two_items_at_once_and_lands_all_three() {
     });
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(!holding(&f, "Gamma"), "a third worker started");
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert_eq!(status["state"], "running", "{status}");
     assert_eq!(status["busy"], 2, "{status}");
@@ -22959,7 +22959,7 @@ fn a_pool_of_two_workers_works_two_items_at_once_and_lands_all_three() {
     numbers.sort();
     assert_eq!(numbers, [5, 6, 7]);
     assert!(reports.iter().all(|r| r["worker"].as_u64().is_some()));
-    let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert_eq!(status["state"], "stopped", "{status}");
     assert_eq!(status["busy"], 0, "{status}");
     assert_eq!(status["landed"].as_array().unwrap().len(), 3, "{status}");
@@ -22998,7 +22998,7 @@ fn a_busy_pool_plans_its_next_item_ahead_and_no_more() {
     // One worker, one plan ahead: Gamma waits unplanned through the next looks.
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert_eq!(planned(7), 0, "{:?}", events_of(&f, "pool.planned"));
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert_eq!(status["waiting"][0]["number"], 6, "{status}");
     assert_eq!(status["waiting"][0]["why"], "no free worker", "{status}");
@@ -23055,7 +23055,7 @@ fn a_pool_reuses_an_earlier_plan_and_plans_an_edited_item_again() {
     let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
     assert!(ok, "{synced}");
     for n in ["5", "6", "7"] {
-        let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", n], &vars);
+        let (ok, plan) = paja_with(&f.home, &f.repo, &["factory", "plan", n], &vars);
         assert!(ok, "{plan}");
         assert!(plan["basis"].is_string(), "{plan}");
     }
@@ -23071,7 +23071,7 @@ fn a_pool_reuses_an_earlier_plan_and_plans_an_edited_item_again() {
             .count()
     };
     wait_until(&f, "Beta planned again", || planned_6() == 2);
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert_eq!(
         status["workers"][0]["paths"],
@@ -23116,7 +23116,7 @@ fn a_pool_judges_reused_plans_by_the_high_risk_list_main_has_now() {
     let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
     assert!(ok, "{synced}");
     for n in ["5", "6"] {
-        let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", n], &vars);
+        let (ok, plan) = paja_with(&f.home, &f.repo, &["factory", "plan", n], &vars);
         assert!(ok, "{plan}");
         assert_eq!(plan["high_risk"], false, "{plan}");
     }
@@ -23216,7 +23216,7 @@ fn a_pool_keeps_an_item_off_a_file_a_running_worker_edited_beyond_its_plan() {
     ];
     let (ok, synced) = paja_with(&f.home, &f.repo, &["work", "sync"], &vars);
     assert!(ok, "{synced}");
-    let (ok, plan) = paja_with(&f.home, &f.repo, &["pool", "plan", "5"], &vars);
+    let (ok, plan) = paja_with(&f.home, &f.repo, &["factory", "plan", "5"], &vars);
     assert!(ok, "{plan}");
     assert_eq!(plan["paths"], serde_json::json!(["Alpha.txt"]), "{plan}");
     // #6's plan waits until Alpha's change has gone past its plan: its first round also edits
@@ -23256,7 +23256,7 @@ fn a_pool_keeps_an_item_off_a_file_a_running_worker_edited_beyond_its_plan() {
             .any(|e| e["data"]["number"] == 6)
     };
     assert!(!admitted(), "#6 ran beside Alpha's edit of extra.txt");
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     let waiting = status["waiting"]
         .as_array()
@@ -23366,7 +23366,7 @@ fn a_stopping_pools_workers_leave_the_stop_now_hint_to_the_pool() {
     }
 }
 
-/// A pool that stops while it plans ends the planning agent too, not only `paja pool plan`.
+/// A pool that stops while it plans ends the planning agent too, not only `paja factory plan`.
 #[cfg(unix)]
 #[test]
 fn a_stopping_pool_ends_its_planners_agents() {
@@ -23422,7 +23422,7 @@ fn a_pool_waits_for_a_plan_started_by_hand_and_uses_it() {
         .env("PAJA_CLAUDE", &f.claude)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
         .env_remove("PAJA_SBX")
-        .args(["--json", "pool", "plan", "5"])
+        .args(["--json", "factory", "plan", "5"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -23435,7 +23435,7 @@ fn a_pool_waits_for_a_plan_started_by_hand_and_uses_it() {
     wait_until(&f, "the pool seeing the hand-run plan", || {
         std::fs::read_to_string(dir.join("pool.err"))
             .unwrap_or_default()
-            .contains("#5 is being planned by another `paja pool plan`")
+            .contains("#5 is being planned by another `paja factory plan`")
     });
     std::thread::sleep(std::time::Duration::from_millis(1500));
     // Recorded once as being planned, so status says so, with no planner of the pool's.
@@ -23443,7 +23443,7 @@ fn a_pool_waits_for_a_plan_started_by_hand_and_uses_it() {
     assert_eq!(planning.len(), 1, "{planning:?}");
     assert_eq!(planning[0]["data"]["number"], 5, "{planning:?}");
     assert!(events_of(&f, "pool.planned").is_empty());
-    let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     let waiting = status["waiting"]
         .as_array()
         .unwrap()
@@ -23546,7 +23546,7 @@ fn a_planner_stopped_now_or_left_by_its_pool_ends_its_agent_and_records_no_plan(
             .env("PAJA_GH", &f.gh)
             .env("PAJA_CLAUDE", &f.claude)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
-            .args(["--json", "pool", "plan", "7", "--stop-on-stdin"])
+            .args(["--json", "factory", "plan", "7", "--stop-on-stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -23608,7 +23608,7 @@ fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_nam
         .env("PAJA_CLAUDE", &f.claude)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
         .env_remove("PAJA_SBX")
-        .args(["--json", "pool", "plan", "7"])
+        .args(["--json", "factory", "plan", "7"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -23632,7 +23632,7 @@ fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_nam
     let (ok, err) = paja_with(
         &f.home,
         &f.repo,
-        &["pool", "plan", "7"],
+        &["factory", "plan", "7"],
         &[
             ("PAJA_GH", f.gh.as_path()),
             ("PAJA_CLAUDE", f.claude.as_path()),
@@ -23640,7 +23640,7 @@ fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_nam
     );
     assert!(!ok, "{err}");
     let msg = err["error"].as_str().unwrap();
-    assert!(msg.contains("another `paja pool plan 7`"), "{msg}");
+    assert!(msg.contains("another `paja factory plan 7`"), "{msg}");
     assert!(events_of(&f, "pool.planned").is_empty());
     // The first plan finishes and is the one recorded.
     std::fs::remove_file(dir.join("plan-hold")).unwrap();
@@ -23666,7 +23666,7 @@ fn pool_workers_changes_a_running_pools_workers() {
     wait_until(&f, "two workers building", || {
         holding(&f, "Alpha") && holding(&f, "Beta")
     });
-    let (ok, workers) = paja(&f.home, &f.repo, &["pool", "workers", "1"]);
+    let (ok, workers) = paja(&f.home, &f.repo, &["factory", "workers", "1"]);
     assert!(ok, "{workers}");
     assert_eq!(workers["workers"], 1);
     assert_eq!(workers["running"], true);
@@ -23678,16 +23678,16 @@ fn pool_workers_changes_a_running_pools_workers() {
         !holding(&f, "Gamma") && !holding(&f, "Delta"),
         "a worker started over the limit"
     );
-    let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert_eq!(status["busy"], 1, "{status}");
     // Raised, the next tick starts the new workers.
-    let (_, shown) = paja(&f.home, &f.repo, &["pool", "workers"]);
+    let (_, shown) = paja(&f.home, &f.repo, &["factory", "workers"]);
     assert_eq!(shown["workers"], 1);
-    paja(&f.home, &f.repo, &["pool", "workers", "3"]);
+    paja(&f.home, &f.repo, &["factory", "workers", "3"]);
     wait_until(&f, "two more workers starting", || {
         holding(&f, "Gamma") && holding(&f, "Delta")
     });
-    let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert_eq!(status["busy"], 3, "{status}");
     for t in ["Beta", "Gamma", "Delta"] {
         release(&f, t);
@@ -23712,7 +23712,7 @@ fn two_workers_at_the_land_turn(f: &Factory) -> (u64, u64) {
     release(f, "Beta");
     let mut turn = (0, 0);
     wait_until(f, "one worker landing and one waiting for its turn", || {
-        let (_, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+        let (_, status) = paja(&f.home, &f.repo, &["factory", "status"]);
         match (status["landing"].as_u64(), status["merging"].as_array()) {
             (Some(landing), Some(merging)) if merging.len() == 1 => {
                 turn = (landing, merging[0].as_u64().unwrap());
@@ -23725,7 +23725,7 @@ fn two_workers_at_the_land_turn(f: &Factory) -> (u64, u64) {
 }
 
 /// Two workers waiting for the turn to land take it in the order they began to wait, the order
-/// `paja pool status` lists them in, not whichever looks first once it is free. The one that
+/// `paja factory status` lists them in, not whichever looks first once it is free. The one that
 /// waited first is paused while the turn comes free, so the other looks first.
 #[cfg(unix)]
 #[test]
@@ -23739,7 +23739,7 @@ fn workers_waiting_to_land_take_the_turn_in_the_order_they_began_to_wait() {
     wait_until(&f, "three workers building", || {
         ["Alpha", "Beta", "Gamma"].iter().all(|t| holding(&f, t))
     });
-    let status = || paja(&f.home, &f.repo, &["pool", "status"]).1;
+    let status = || paja(&f.home, &f.repo, &["factory", "status"]).1;
     let merging = |status: &Value| -> Vec<u64> {
         status["merging"]
             .as_array()
@@ -23979,7 +23979,7 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
     });
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(!holding(&f, "Beta"), "Beta started beside Alpha");
-    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    let (ok, status) = paja(&f.home, &f.repo, &["factory", "status"]);
     assert!(ok, "{status}");
     let worker_of = |n: u64| {
         status["workers"]
@@ -24049,7 +24049,7 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
         let (ok, plan) = paja_with(
             &f.home,
             &f.repo,
-            &["pool", "plan", "7"],
+            &["factory", "plan", "7"],
             &[
                 ("PAJA_GH", f.gh.as_path()),
                 ("PAJA_CLAUDE", f.claude.as_path()),
@@ -24065,8 +24065,8 @@ fn an_item_whose_files_overlap_a_running_one_waits_and_another_runs_instead() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&branches.stdout).trim(), "");
-    // `paja pool plan` and its MCP tool give the same plan.
-    let (ok, plan) = paja(&f.home, &f.repo, &["pool", "plan", "6"]);
+    // `paja factory plan` and its MCP tool give the same plan.
+    let (ok, plan) = paja(&f.home, &f.repo, &["factory", "plan", "6"]);
     assert!(ok, "{plan}");
     assert_eq!(plan["source"], "spec");
     assert_eq!(plan["high_risk"], false);
@@ -24083,51 +24083,80 @@ fn workers_needs_every_and_pool_workers_has_a_limit() {
     let (ok, err) = paja(tmp.path(), tmp.path(), &["run", "--workers", "2"]);
     assert!(!ok);
     assert!(err["error"].as_str().unwrap().contains("--every"), "{err}");
-    let (ok, err) = paja(tmp.path(), tmp.path(), &["pool", "workers", "33"]);
+    let (ok, err) = paja(tmp.path(), tmp.path(), &["factory", "workers", "33"]);
     assert!(!ok);
     assert!(err["error"].as_str().unwrap().contains("33"), "{err}");
 }
 
-/// `paja pool workers` sets and shows the count, and its MCP tool gives the same JSON. The old
-/// names (`pool lanes`, the `pool_lanes` tool, the `lanes` key) still work for one release,
-/// hidden from `--help`.
+/// `paja factory workers` sets and shows the count, and its MCP tool gives the same JSON. The
+/// old names (`paja pool`, `factory lanes`, the `pool_lanes` tool, the `lanes` key) still work
+/// for one release, hidden from `--help`.
 #[test]
-fn pool_workers_sets_and_shows_the_count_and_the_old_names_still_work() {
+fn factory_workers_sets_and_shows_the_count_and_the_old_names_still_work() {
     let tmp = tempfile::tempdir().unwrap();
     let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
     init_repo(&repo);
-    let (ok, set) = paja(&home, &repo, &["pool", "workers", "3"]);
+    let (ok, set) = paja(&home, &repo, &["factory", "workers", "3"]);
     assert!(ok, "{set}");
     assert_eq!(set["workers"], 3, "{set}");
     assert_eq!(set["running"], false, "{set}");
-    let (ok, shown) = paja(&home, &repo, &["pool", "workers"]);
+    let (ok, shown) = paja(&home, &repo, &["factory", "workers"]);
     assert!(ok, "{shown}");
     assert_eq!(shown, set);
     // The old key beside the new one, with the same value.
     assert_eq!(shown["lanes"], 3, "{shown}");
     // The old command name is an alias.
-    let (ok, old) = paja(&home, &repo, &["pool", "lanes", "2"]);
+    let (ok, old) = paja(&home, &repo, &["factory", "lanes", "2"]);
     assert!(ok, "{old}");
     assert_eq!((&old["workers"], &old["lanes"]), (&2.into(), &2.into()));
-    let (_, help) = paja(&home, &repo, &["pool", "--help"]);
+    let (_, help) = paja(&home, &repo, &["factory", "--help"]);
     let help = help["help"].as_str().unwrap();
     assert!(help.contains("workers"), "{help}");
     assert!(!help.contains("lanes"), "the old name is hidden: {help}");
-    let (_, status) = paja(&home, &repo, &["pool", "status"]);
+    let (_, status) = paja(&home, &repo, &["factory", "status"]);
     assert_eq!(status["target"], 2, "{status}");
     assert!(status["workers"].is_array(), "{status}");
     assert_eq!(status["lanes"], status["workers"], "{status}");
+    // `pool` is the command's name from before the factory was called the factory: an alias,
+    // hidden from `paja --help`, which lists `factory`.
+    let (ok, by_old_name) = paja(&home, &repo, &["pool", "status"]);
+    assert!(ok, "{by_old_name}");
+    assert_eq!(by_old_name, status);
+    let (ok, old) = paja(&home, &repo, &["pool", "workers", "2"]);
+    assert!(ok, "{old}");
+    assert_eq!(old["workers"], 2, "{old}");
+    let (_, help) = paja(&home, &repo, &["--help"]);
+    let help = help["help"].as_str().unwrap();
+    let commands: Vec<&str> = help
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next())
+        .collect();
+    assert!(commands.contains(&"factory"), "{help}");
+    assert!(
+        !commands.contains(&"pool"),
+        "the old name is hidden: {help}"
+    );
 
     let gh = program(
         tmp.path(),
         "gh",
         "#!/bin/sh\necho '{\"nameWithOwner\": \"acme/app\"}'\n",
     );
+    let text = paja_command()
+        .current_dir(&repo)
+        .env("PAJA_HOME", &home)
+        .env("PAJA_GH", &gh)
+        .args(["factory", "workers"])
+        .output()
+        .unwrap();
+    let shown = String::from_utf8_lossy(&text.stdout);
+    let err = String::from_utf8_lossy(&text.stderr);
+    assert!(shown.starts_with("factory of acme/app: "), "{shown}{err}");
     let mut mcp = Mcp::start(&home, &repo, &[("PAJA_GH", gh.as_path())]);
     mcp.initialize();
     let (ok, by_mcp) = mcp.call("pool_workers", serde_json::json!({}));
     assert!(ok, "{by_mcp}");
-    let (_, by_cli) = paja(&home, &repo, &["pool", "workers"]);
+    let (_, by_cli) = paja(&home, &repo, &["factory", "workers"]);
     assert_eq!(by_mcp, by_cli, "both doors give the same JSON");
     let (ok, set) = mcp.call("pool_workers", serde_json::json!({"workers": 4}));
     assert!(ok, "{set}");
@@ -24173,10 +24202,10 @@ fn a_log_written_before_the_rename_replays_the_same() {
     ];
     std::fs::write(home.join("events.jsonl"), events.join("\n") + "\n").unwrap();
 
-    let (ok, count) = paja(&home, &repo, &["pool", "workers"]);
+    let (ok, count) = paja(&home, &repo, &["factory", "workers"]);
     assert!(ok, "{count}");
     assert_eq!(count["workers"], 2, "{count}");
-    let (ok, status) = paja(&home, &repo, &["pool", "status"]);
+    let (ok, status) = paja(&home, &repo, &["factory", "status"]);
     assert!(ok, "{status}");
     assert_eq!(status["target"], 2, "{status}");
     assert_eq!(status["out"][0]["number"], 5, "{status}");

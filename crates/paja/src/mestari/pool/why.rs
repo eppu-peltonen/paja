@@ -1,4 +1,4 @@
-//! Why a queued item isn't on a worker, as `paja pool status` and Paja Desk say it.
+//! Why a queued item isn't on a worker, as `paja factory status` and Paja Desk say it.
 
 use super::NO_POOL;
 use crate::jono;
@@ -51,13 +51,14 @@ impl std::fmt::Display for Why {
                         write!(f, "its last run failed: {}. ", error.trim_end_matches('.'))?
                     }
                     None => f.write_str(
-                        "its last run failed (the pool's output says why: Paja Desk keeps it in \
-                         the `desk` folder of Paja's home). ",
+                        "its last run failed (the factory's output says why: Paja Desk keeps it \
+                         in the `desk` folder of Paja's home). ",
                     )?,
                 }
                 f.write_str(
-                    "Fix that (`paja run --check` checks the setup), then stop and start the pool \
-                     to try it again now; otherwise it is tried again at the next timed sync",
+                    "Fix that (`paja run --check` checks the setup), then stop and start the \
+                     factory to try it again now; otherwise it is tried again at the next timed \
+                     sync",
                 )
             }
             Why::DiskSpace { free, needed } => write!(

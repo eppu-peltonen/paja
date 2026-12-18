@@ -71,7 +71,7 @@ const MODELS: &str = "\
 # Mestari reads this file from main, never from the branch under review.
 # Roles: build (first build round), fix (later build rounds), review (first full review),
 # re-review (normal-risk fix-only review), review-2 (second high-risk reviewer), triage
-# (`paja triage`), plan (the pool's planner), init (`paja init`'s detection of the project),
+# (`paja triage`), plan (the factory's planner), init (`paja init`'s detection of the project),
 # arbiter (settles an escalation before it reaches the person), spec (`paja work draft`) and
 # survey (`paja survey`).
 # A `fallback <model>` line names a model to use when the chosen one is busy.

@@ -1,5 +1,5 @@
 // Paja Desk's window, in the shell docs/design/desk.md lays out: a header (the repository, the
-// pool's state and the actions on the whole factory), a navigation of the pages (the board of
+// factory's state and the actions on the whole factory), a navigation of the pages (the board of
 // work items, the factory, runs and history, the events, Huolto, then Repositories and Settings), the
 // open page under its notifications and title, a side panel (spend, workers, the activity feed)
 // and a card's detail, all read from the core's commands (`work_list`, `repos`, `pool_status`,
@@ -85,9 +85,9 @@ function fold(key, summary, children, open = false) {
 // repository), and the last read of the core.
 const ui = { repo: null, all: false, view: "board", card: null, cardRepo: null };
 const ALL = "*";
-// The views that show one repository's pool.
+// The views that show one repository's factory.
 const POOL_VIEWS = ["factory", "runs", "events"];
-// The views of one repository: its pool's, and Huolto's record of its codebase.
+// The views of one repository: its factory's, and Huolto's record of its codebase.
 const ONE_REPO_VIEWS = [...POOL_VIEWS, "huolto"];
 // Every page, as the navigation lists them, with the title it starts with.
 const PAGE_TITLES = { board: "Board", factory: "Factory", runs: "Runs", events: "Events", huolto: "Huolto", repos: "Repositories", settings: "Settings" };
@@ -492,7 +492,7 @@ function render() {
 // Only the open page is drawn; the others are drawn when opened. Settings is drawn when it opens,
 // not on every refresh, so a refresh never undoes what the person is typing in it.
 function renderViews() {
-  // With every repository picked, the views of one repository's pool wait for a repository.
+  // With every repository picked, the views of one repository's factory wait for a repository.
   if (ui.all && ONE_REPO_VIEWS.includes(ui.view)) ui.view = "board";
   for (const entry of document.querySelectorAll(".nav-item[data-view]")) {
     const open = entry.dataset.view === ui.view;
@@ -502,7 +502,7 @@ function renderViews() {
     // The entry's own hint (its name and key) is kept while it says why it is disabled.
     if (entry.dataset.hint === undefined) entry.dataset.hint = entry.title;
     entry.disabled = ui.all && ONE_REPO_VIEWS.includes(entry.dataset.view);
-    entry.title = entry.disabled ? (POOL_VIEWS.includes(entry.dataset.view) ? "Pick one repository to see its pool" : "Pick one repository to see its record") : entry.dataset.hint;
+    entry.title = entry.disabled ? (POOL_VIEWS.includes(entry.dataset.view) ? "Pick one repository to see its factory" : "Pick one repository to see its record") : entry.dataset.hint;
   }
   for (const view of Object.keys(PAGE_TITLES)) byId(`view-${view}`).hidden = view !== ui.view;
   byId("page-title").textContent = PAGE_TITLES[ui.view];
@@ -649,11 +649,11 @@ function renderBar() {
   // The stop Desk sent its run, which the launcher keeps until the run ends, so a reload still
   // shows it: the header says stopping, a notification says what that does.
   const stopping = ui.all ? null : runs.stopping ?? null;
-  // A usage window that is used up holds the pool back until it resets: said here and in a
-  // notification above the page, so a pool that starts nothing doesn't look stuck.
+  // A usage window that is used up holds the factory back until it resets: said here and in a
+  // notification above the page, so a factory that starts nothing doesn't look stuck.
   const paused = status?.state === "running" && status?.paused ? status.paused : null;
   byId("state-status").replaceChildren(statusEl(V.barState(status?.state, paused, stopping)));
-  // How long the running pool has run, ticking with the other clocks.
+  // How long the running factory has run, ticking with the other clocks.
   const since = V.upSince(status);
   byId("state-up").replaceChildren(...(since != null ? ["for ", clock(since), " ·"] : []));
   byId("state-workers").textContent = V.workersWorking(data.board);
@@ -695,7 +695,7 @@ byId("repo-pick").addEventListener("change", () => {
 byId("start").addEventListener("click", async () => {
   const workers = data.status?.target ?? 1;
   if (workers < 1) {
-    showError("The pool has 0 workers: add a worker with Add a worker (or the + key), then Start.");
+    showError("The factory has 0 workers: add a worker with Add a worker (or the + key), then Start.");
     return;
   }
   const repo = ui.repo;
@@ -890,10 +890,10 @@ function renderWorkers() {
   add.disabled = working.has("workers-add") || working.has("workers-remove");
   add.addEventListener("click", () => changeWorkers(1, add));
   // The core lets every busy worker finish and closes whichever frees first, so the note is the
-  // pool's, not a row's.
+  // factory's, not a row's.
   const shrink = V.shrinkBy(data.status);
   const note = shrink > 0
-    ? [el("p", { className: "shrink-note" }, `Pool shrinking by ${shrink}: busy workers finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
+    ? [el("p", { className: "shrink-note" }, `Removing ${shrink} worker${shrink === 1 ? "" : "s"}: busy workers finish their item, then ${shrink === 1 ? "one closes" : `${shrink} close`}.`)]
     : [];
   const table = cards.length
     ? dataTable("Workers", WORKER_COLUMNS, cards.map(workerRow))
@@ -901,15 +901,15 @@ function renderWorkers() {
   redraw(box, ...note, table, add);
 }
 
-// Add or remove a worker: the worker count the pool keeps, one more or less. A running pool picks it
-// up on its next tick, a stopped one starts with it. The core's refusal is shown as it comes.
+// Add or remove a worker: the worker count the factory keeps, one more or less. A running
+// factory picks it up on its next tick, a stopped one starts with it. The core's refusal is shown as it comes.
 // The worker buttons are busy meanwhile, and a second click or `+` does nothing.
 async function changeWorkers(delta, button) {
   if (!data.status || !button || working.has("workers-add") || working.has("workers-remove")) return;
   const target = data.status.target ?? 1;
   const next = V.workersAfter(target, delta) ?? target + delta;
   if (next < 0) {
-    showError(`error: a pool runs 0 to ${V.MAX_WORKERS} workers; there is no worker left to remove`);
+    showError(`error: a factory runs 0 to ${V.MAX_WORKERS} workers; there is no worker left to remove`);
     return;
   }
   const result = await busyKeyed(button, delta > 0 ? "Adding…" : "Removing…", () =>
@@ -1050,7 +1050,7 @@ function renderSide() {
     el("span", { className: "grow" }, r.number != null ? [tagText(r.number), ` ${r.stage ?? ""}`] : ""),
     el("span", { className: "activity", title: "The last hour, five minutes a mark: a tall mark was busy" },
       r.activity.map((busy) => el("span", { className: busy ? "tick busy" : "tick" }))),
-  ])) : [emptyLine("A pool's workers appear here once it runs.")]));
+  ])) : [emptyLine("The factory's workers appear here once it runs.")]));
 
   redraw(feed, ...(board.feed.length ? board.feed.map((line) => {
     const shown = V.feedLine(line);
@@ -1625,7 +1625,7 @@ function renderActivity() {
   );
   const drawn = redraw(box, rows.length
     ? dataTable("Events", EVENT_COLUMNS, rows)
-    : emptyLine("What the pool and its runs do appears here as it happens: admissions, steps, rounds, landings."));
+    : emptyLine("What the factory and its runs do appears here as it happens: admissions, steps, rounds, landings."));
   if (drawn && stuck) box.scrollTop = box.scrollHeight;
 }
 

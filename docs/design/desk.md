@@ -159,17 +159,17 @@ serves, and nowhere else.
   1. the product name, "Paja - Software Factory" (the window title is "Paja");
   2. the repository switcher (`#repo-pick`, a select), shown with one repository too, so the person always sees where
      they are; with two or more it also offers `all repositories`;
-  3. the pool's state: its status indicator (`running`, `paused`, `stopping` or `stopped`, see Status; `view.js`'s
-     `barState`), how long a running pool has run (`for 3h 12m ·`, from the pool's `started_ms`, ticking each second)
+  3. the factory's state: its status indicator (`running`, `paused`, `stopping` or `stopped`, see Status; `view.js`'s
+     `barState`), how long a running factory has run (`for 3h 12m ·`, from the factory's `started_ms`, ticking each second)
      and the workers on an item of all it has (`1/4 working`);
-  4. on the right, the actions on the whole factory: New work, then the pool's run buttons (`barButtons`: Stop now,
+  4. on the right, the actions on the whole factory: New work, then the factory's run buttons (`barButtons`: Stop now,
      then the primary, last).
 
   Figures, notices and errors never go in the header.
 - **Navigation** (`#nav`), Carbon's side navigation on the left, under the header: one entry per page, each an icon and
   a label. The top group is the views of the work: Board, Factory, Runs, Events, Huolto. The bottom group is
   configuration: Repositories, Settings. The open entry is marked as the side navigation marks it and carries
-  `aria-current="page"`. An entry for a view of one repository (its pool's views, and Huolto) is disabled, saying why
+  `aria-current="page"`. An entry for a view of one repository (its factory's views, and Huolto) is disabled, saying why
   in its tooltip, while all repositories are shown. Under Carbon's large breakpoint (1056px) the navigation folds to its icons, the label then
   only in the entry's tooltip and its accessible name. The keys stay: `b`, `f`, `e` and `s` open Board, Factory, Events
   and Settings, `n` New work and `y` the first item that needs the person.
@@ -354,13 +354,13 @@ Each component is built from the tokens as written here. Its colours are the rol
 ## Status
 
 One status vocabulary, used everywhere a state is shown: a card, a worker (in the factory's table and the side
-panel), a run that left a worker, an event, the activity feed and the pool's state in the header. Each state has a
+panel), a run that left a worker, an event, the activity feed and the factory's state in the header. Each state has a
 fixed colour from the support tokens, an icon and a word, and is never told by colour alone. The mapping is one
 function, `view.js`'s `status`, which every view calls; it also reads the core's names for a state (`active`,
 `queued`, `escalated`, `held`, `error`, a board column, a stage's state, a reviewer's verdict: `pass`, `block`,
 `pending`). No other code maps a state to a colour or a word. The factory's workers table shows each reviewer's verdict
 in its Review column as one status indicator (`passed`, `refused` or `waiting`); a worker that is merging reads
-`merging · first` in its Round column's own neutral text, and the pool's shrinking note is helper text, since neither
+`merging · first` in its Round column's own neutral text, and the factory's shrinking note is helper text, since neither
 is a state of its own. A run the Run tab finds interrupted starts its line with `stopped`. The Run tab shows each
 round's verdict as a status indicator after `Round N`: `land` reads `passed` and `changes` `refused`; `escalate` and
 `question` `needs you`; a round that went back to the builder for a failed check, CI, a conflict, no change, index
@@ -370,13 +370,13 @@ verdicts (`land,changes`) read as one: `passed` when every one is `land`, else `
 
 | State | Word | Icon | Colour | For |
 | --- | --- | --- | --- | --- |
-| running | running | `◐` | `support-info` | An item a run works on; a busy worker; a pool that runs; a stage in progress. |
+| running | running | `◐` | `support-info` | An item a run works on; a busy worker; a factory that runs; a stage in progress. |
 | waiting | waiting | `○` | `status-gray` | An item queued, or blocked by another item or its plan; an idle worker; a reviewer that hasn't answered (the core's `pending`). |
 | needs you | needs you | `!` | `support-warning` | An item Paja stopped on until the person answers. |
 | landed | landed | `✓` | `support-success` | An item on the default branch; a stage done. |
 | failed | failed | `✕` | `support-error` | A run or worker that failed; a stage that failed; a repository whose last Check failed. |
-| stopped | stopped | `■` | `status-gray` | A pool or repository that runs nothing; a worker no pool keeps; an escalated item whose issue closed. |
-| paused | paused | `‖` | `support-warning` | A pool a usage window holds back. |
+| stopped | stopped | `■` | `status-gray` | A factory or repository that runs nothing; a worker no factory keeps; an escalated item whose issue closed. |
+| paused | paused | `‖` | `support-warning` | A factory a usage window holds back. |
 | stopping | stopping | `◧` | `support-warning` | A run Desk asked to stop (after this step, or now) that hasn't ended yet: the launcher's `runs.stopping`, kept across a reload. |
 | passed | passed | `✓` | `support-success` | A reviewer that passed the change (the core's `pass`). |
 | refused | refused | `✕` | `support-error` | A reviewer that blocked the change (the core's `block`). |
@@ -584,7 +584,7 @@ and that adding its folder again brings it back.
 ### Placement
 
 - **One primary.** At most one primary button shows in a page, and one in a dialog, in every state; the header's is the
-  shell's (rule 6). Which of the header's run buttons shows for a pool's state is `view.js`'s `barButtons`: Start
+  shell's (rule 6). Which of the header's run buttons shows for a factory's state is `view.js`'s `barButtons`: Start
   while nothing runs; Stop after this step (primary) and Stop now (danger) while Desk's run goes; once Stop after this
   step was asked (the launcher's `runs.stopping`, so a reload keeps it), only Stop now, until the run ends.
 - **Modals.** The buttons sit in the button row at the bottom (`modal-footer actions dialog-actions`), on the right:
@@ -595,7 +595,7 @@ and that adding its folder again brings it back.
 - **Pages.** A page form's buttons sit in its own row (`actions page-actions`) under its fields: Repositories' Add
   under the folder and GitHub repository fields (Enter in either is Add), with New project before it; Settings' Save on the right of the footer that stays in view. A
   page has no Close or Cancel: the navigation leaves it.
-- **Header.** The actions sit on the right after the pool's state: New work, then Stop now, then the primary last.
+- **Header.** The actions sit on the right after the factory's state: New work, then Stop now, then the primary last.
 - **Notifications.** A notification's one button sits at its end.
 - **Rows and cards.** Ghost buttons at the row's end; Stop now stays danger wherever it is.
 

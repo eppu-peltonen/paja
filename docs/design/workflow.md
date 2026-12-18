@@ -213,12 +213,12 @@ hears from each axis at most once a week. Paja reads `huolto.ran` and `huolto.fa
 a broken axis isn't retried every few minutes) to know when an axis last ran; a `survey.ran` or `survey.failed` from
 before Huolto had axes counts as a run of `design`. `paja huolto` without `--axis` (the MCP tool without `axis`) runs
 every due axis, one after the other in the file's order, and prints `{repo, runs: [{axis, survey} | {axis, error}]}`. A
-`paja run --every` pass, or a `paja run --workers` pool, that finds the queue idle and has no triage due (see below)
+`paja run --every` pass, or a factory (`paja run --every --workers`), that finds the queue idle and has no triage due (see below)
 runs the first due axis. When triage and Huolto are both due, triage goes first and Huolto waits for the next idle pass.
 It takes Huolto's lock, so a run already going (started by hand) is this week's and the pass skips it without recording
 anything; the due check is asked under the lock. It doesn't start while a usage window holds builds back, and Ctrl-C or
 a `stop` line stops it like any agent step. The loop prints one more JSON line, `{"outcome": "survey", "survey":
-{...}}`, and a pool tags a failed run's error line too (`{"outcome": "survey", "error": "..."}`). It files its findings
+{...}}`, and a factory tags a failed run's error line too (`{"outcome": "survey", "error": "..."}`). It files its findings
 as issues like a run by hand, and Posti's one notice goes out only when it filed or failed to file any. `survey = off`
 in `.paja/queue` on the default branch turns all of this off (`weekly` is the default); `paja huolto` and `paja survey`
 by hand work either way.
@@ -272,7 +272,7 @@ so each repository has its own and an environment a person made is never reused 
 `owner/name`, so two clones of one repository under one home share the name: a pass reuses a left-over environment
 only when it was made from the same clone, and otherwise stops and names it. One pass runs per repository at a time: a
 pass holds a lock for its whole life, a second `paja triage` (or MCP call) fails while it is held and says to wait,
-and `paja run --every` and an idle pool skip their pass then. Once they hold the lock, they check again that no pass
+and `paja run --every` and an idle factory skip their pass then. Once they hold the lock, they check again that no pass
 ran that day, and a failed pass is recorded before the lock is let go. Its word is not enough to close anything: Paja
 closes a duplicate only when the original is another open issue that stays open, and an already-fixed issue only when
 the evidence has to do with it: a named commit must be on the default branch, committed after the issue was opened,
@@ -301,7 +301,7 @@ with what was closed, kept and left for the person.
 `paja run --every` triages at most once a day, when a pass finds the queue idle. It reads `triage.ran` (and
 `triage.failed`, recorded when a pass fails, so a broken pass isn't retried every few minutes) to know when the last
 one ran, and prints one more JSON line, `{"outcome": "triage", "triage": {...}}`, when it triaged. An idle
-`paja run --workers` pool does the same, and tags a failed pass's error line as well (`{"outcome": "triage", "error":
+factory (`paja run --every --workers`) does the same, and tags a failed pass's error line as well (`{"outcome": "triage", "error":
 "..."}`), so it can't be read as a worker's. An idle pass with no triage due may survey the codebase instead (see
 Survey of the codebase above). With follow-ups
 taken as work (the default), the queue is idle only once they are done, so a repository that wants stale ones closed
