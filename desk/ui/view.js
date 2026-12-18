@@ -886,7 +886,7 @@ function boardColumns(board) {
   });
 }
 
-// When the running pool started, for the uptime the header counts from; null while it is
+// When the running factory started, for the uptime the header counts from; null while it is
 // stopped or the core doesn't say.
 function upSince(status) {
   return status?.state === "running" && status.started_ms != null ? status.started_ms : null;

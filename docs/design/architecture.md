@@ -385,7 +385,7 @@ generated skeleton's agent may run), `init/toolchain.rs` (the script that instal
 `init/repair.rs` (the init agent's fixes of that script after a failed check), `init/start.rs` (a run's setup, which
 merges the setup pull request with no reviewer) and `structure.rs` with `structure/` (Vasara's structure check) are high
 risk too. Usage counting (`usage.rs`), stderr progress text (`progress.rs`),
-follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the pool
+follow-ups (`follow_ups.rs`), the builder's prompt, question and answers (`builder.rs`), where a run is (`live.rs`), the factory
 (`pool.rs`), a new project's planning interview (`interview.rs`, with `interview/`; see below `paja init`) and the
 rest of `init/` are normal risk. A unit test (`risk_tiers.rs`, high risk itself, so its list of
 normal-risk files can't grow at normal risk) walks every source file and fails on one that is neither on the list nor
@@ -478,7 +478,7 @@ exited) loses the report but not the run: Paja doesn't panic on it, and the exit
 --item <issue>` of its own, in its own Ahjo environment, that skips the sync; the factory syncs Jono for all of them, at the
 start, after a worker finishes and every M minutes while a worker is free. Every tick (half a second) it reads the worker
 count, the latest `pool.workers` event (`repo`, `workers`), and hands each free worker the next item a run could take
-(`jono::runnable`: items a stopped run left active first, then ready ones, never one a live run holds). `paja pool
+(`jono::runnable`: items a stopped run left active first, then ready ones, never one a live run holds). `paja factory
 workers <N>` records a new count, which the running factory reads on its next tick: a higher one starts workers then, and a
 lower one lets running items finish and starts none until the busy workers are under it. An item whose worker ended on an
 error waits for the next timed sync or a new factory run, as `--every` waits after a failed pass; `paja factory status`
@@ -582,7 +582,7 @@ planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still
 its plan fails. Then, and on every planner when the factory stops, the factory writes `stop now` to the planner's `paja
 factory plan --stop-on-stdin`. That ends the planning agent with every process it started and records no plan, so the
 factory's own reason stands. If a planner is still running 5 seconds later, the factory kills it (on Windows with every
-process it started), and it never waits on one while it runs workers. A planner whose stdin closes, because its pool
+process it started), and it never waits on one while it runs workers. A planner whose stdin closes, because its factory
 is gone, stops the same way.
 
 `paja factory status` shows the worker holding the turn (`landing`) and the merging queue (`merging`, longest waiting first),
@@ -1917,7 +1917,7 @@ stopping sends each `stop now` and waits for them to end before Desk exits, endi
 The workers, panel and activity are the repository's factory, read from `pool::status` (workers with their item, stage, step,
 round, reviewers' verdicts, time in step and on the worker, spend and admitted files; the worker landing and the merging
 queue; what waits and why; what left a worker; since the factory started, its spend, landings, ready items and items held for
-an answer) and the repository's newest `pool.*` and `run.*` events. Its worker count calls `pool::workers` (as `paja pool
+an answer) and the repository's newest `pool.*` and `run.*` events. Its worker count calls `pool::workers` (as `paja factory
 workers`). `Start` runs `paja run --every <check-every> --workers N` with the worker count the factory keeps, the same way as a
 run, and Desk refuses it while a factory already runs for the repository. The view keeps nothing of its own: everything it
 shows is the event log's.
