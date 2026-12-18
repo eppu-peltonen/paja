@@ -492,4 +492,49 @@ mod tests {
             assert!(safety.contains(&format!("`{host}`")), "{host}");
         }
     }
+
+    /// The guard `step_end` gives for a command `command` made ends that very step: dropped, it
+    /// runs the kill script in the sandbox with the tag the command carries, and only then.
+    #[cfg(unix)]
+    #[test]
+    fn a_step_s_end_runs_the_kill_script_for_the_tag_its_command_carries() {
+        use super::super::{worktree, Sandbox};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("sbx.log");
+        let program = dir.path().join("sbx");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sbx = super::Sbx {
+            program: program.to_string_lossy().into_owned(),
+            name: "paja".into(),
+            why: super::Why::Set,
+        };
+        let cmd = sbx.command(dir.path(), &[], &["true".to_string()]).unwrap();
+        let prefix = format!("{}=", worktree::STEP_VAR);
+        let tag = cmd
+            .get_args()
+            .find_map(|a| a.to_str()?.strip_prefix(&prefix).map(String::from))
+            .expect("the command carries a step tag");
+        // Another command's step, which must not be ended.
+        let other = sbx.command(dir.path(), &[], &["true".to_string()]).unwrap();
+        let other_tag = other
+            .get_args()
+            .find_map(|a| a.to_str()?.strip_prefix(&prefix).map(String::from))
+            .unwrap();
+        let ended = sbx.step_end(&cmd);
+        assert!(
+            !log.exists(),
+            "the step was ended before its guard was dropped"
+        );
+        drop(ended);
+        let logged = std::fs::read_to_string(&log).unwrap();
+        assert!(logged.starts_with("exec "), "{logged}");
+        assert!(logged.contains(&worktree::end_step(&tag)), "{logged}");
+        assert!(!logged.contains(&other_tag), "{logged}");
+    }
 }
