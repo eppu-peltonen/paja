@@ -3,6 +3,7 @@
 //! environment's worktree doesn't exist, so a step that reached for git or any other program
 //! would fail the test. What Vasara's checks do in a round is tested in `round_tests/vasara.rs`.
 
+mod disk;
 mod vasara;
 
 use std::cell::{Cell, RefCell};
@@ -157,6 +158,13 @@ struct Bench<'a> {
     /// After how many of those reads the issue is no longer the work the run started from;
     /// never when None.
     changes_after: Cell<Option<usize>>,
+    /// The sandbox's free space in bytes, when the bench has a disk; a prune sets it to
+    /// `pruned_to` when that is given.
+    free: Cell<Option<u64>>,
+    pruned_to: Cell<Option<u64>>,
+    prunes: Cell<usize>,
+    /// How long the run waited for space, in all.
+    waited: Cell<std::time::Duration>,
 }
 
 impl World for Bench<'_> {
@@ -209,6 +217,24 @@ impl World for Bench<'_> {
             pr: "https://github.com/acme/app/pull/1".to_string(),
             rounds: change.rounds,
         }))
+    }
+
+    fn disk(&self) -> Option<crate::sandbox::Disk> {
+        let free = self.free.get()?;
+        let largest = vec![("/home/agent/.cache/paja-target/w-1".to_string(), free * 4)];
+        Some(crate::sandbox::Disk { free, largest })
+    }
+
+    fn prune(&self) {
+        self.prunes.set(self.prunes.get() + 1);
+        if let Some(free) = self.pruned_to.get() {
+            self.free.set(Some(free));
+        }
+    }
+
+    fn wait(&self, time: std::time::Duration) -> Result<()> {
+        self.waited.set(self.waited.get() + time);
+        Ok(())
     }
 }
 

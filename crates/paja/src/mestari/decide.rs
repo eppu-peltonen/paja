@@ -11,6 +11,7 @@ use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, SETTLE_THE_FIN
 use super::{lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
 mod checked;
+pub(super) mod disk;
 mod environment;
 mod risk;
 mod state;
@@ -431,6 +432,7 @@ fn changes_asked(
 fn landing(state: &mut RunState, round: u32, landed: Landed) -> Then {
     let branch = state.branch.clone();
     match landed {
+        Landed::DiskFull(largest) => disk::parked(&largest),
         Landed::Conflict(files) => {
             state.feedback = conflict_feedback(&branch, true, &files, None);
             state.prior = None;

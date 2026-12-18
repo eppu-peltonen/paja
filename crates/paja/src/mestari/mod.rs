@@ -116,7 +116,7 @@ use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
 use vcs::{review_diff, section_names};
-use world::{Live, ToLand, World};
+use world::{with_room, Live, Roomy, ToLand, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
 pub use progress::{format_utc, listening, progress};
@@ -1582,6 +1582,7 @@ fn check_phase(ctx: &ItemRun, state: &mut RunState, now: &mut Round) -> Result<C
                 now.repeated = passed.repeated;
             }
             Judged::Failed { verdict, failure } => return Ok(Checks::Failed { verdict, failure }),
+            Judged::DiskFull(largest) => return Ok(Checks::DiskFull(largest)),
         }
     }
     changed(ctx, state, now)
@@ -1822,6 +1823,7 @@ fn merge_at_landing(
                     state.checked.clone_from(&judged);
                     Ok(ControlFlow::Continue(judged))
                 }
+                Judged::DiskFull(largest) => Ok(ControlFlow::Break(Landed::DiskFull(largest))),
                 Judged::Failed { verdict, failure } => {
                     Ok(ControlFlow::Break(Landed::Failed { verdict, failure }))
                 }
@@ -2411,6 +2413,8 @@ enum Judged {
         verdict: RoundVerdict,
         failure: String,
     },
+    /// The sandbox's disk stayed full: its largest directories, each a path and its size.
+    DiskFull(Vec<(String, u64)>),
 }
 
 /// What passed, as `run.checked` records it, and a check that passed only when repeated.
@@ -2486,7 +2490,7 @@ fn vasara(
             .then(|| outside.len() - MAX_PATHS_SHOWN),
     };
     RunEvent::Step(step_of(item, round, "checks", on)).record(home)?;
-    let judged = checks::judge(checks, |checks| {
+    let mut run = |checks: &[String]| -> Result<checks::Ran> {
         let guard = vcs.watch()?;
         let failed = ctx.world.run_checks(&env.path, checks);
         guard.check("Vasara's checks")?;
@@ -2500,7 +2504,11 @@ fn vasara(
             failed: failed?,
             moved,
         })
-    })?;
+    };
+    let judged = match with_room(ctx.world, || checks::judge(checks, &mut run))? {
+        Roomy::Judged(judged) => judged,
+        Roomy::Full(largest) => return Ok(Judged::DiskFull(largest)),
+    };
     if let Some(repeated) = &judged.repeated {
         let (scene, said) = (ctx.scene(base), [checks::problem(repeated)]);
         problems::report(

@@ -14,6 +14,7 @@ pub(super) fn checked(state: &mut RunState, round: u32, checks: Checks) -> Then 
             state.blockers_too();
             back(round, RoundVerdict::IndexFlags, hidden, state)
         }
+        Checks::DiskFull(largest) => super::disk::parked(&largest),
         Checks::Failed { verdict, failure } => {
             let what = failed_check(&verdict);
             state.feedback = if state.approval.is_some() {
