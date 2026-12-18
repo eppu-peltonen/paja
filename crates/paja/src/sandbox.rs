@@ -341,6 +341,12 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
         None
     }
 
+    /// The free space, in bytes, on that disk: [`Sandbox::disk`] without its largest
+    /// directories, so cheap enough to ask often.
+    fn free_space(&self) -> Option<u64> {
+        None
+    }
+
     /// Remove what is safe to remove there now: build directories of worktrees that are gone
     /// and test folders left in the shared `/tmp`, in both of which nothing changed for an hour.
     /// Nothing a running step uses. Nothing on the host.
@@ -577,6 +583,16 @@ pub fn start(
         return Ok(Arc::new(native::start(choice, git_dir, programs)?));
     }
     Ok(Arc::new(sbx::start(choice, mounts, setup, git_dir)?))
+}
+
+/// The sandbox [`start`] would use for `choice`, `mounts` and `git_dir`, when it is already
+/// there and runs commands: never created, set up or pruned here. `None` for the host and for
+/// `bwrap`, which keep no disk of Paja's, and before a step has started the sandbox.
+pub fn running(choice: &Choice, mounts: &[PathBuf], git_dir: &Path) -> Option<Arc<dyn Sandbox>> {
+    if choice.host().is_some() || !choice.runs_setup() {
+        return None;
+    }
+    Some(Arc::new(sbx::running(choice, mounts, git_dir)?))
 }
 
 /// `path` as the sandbox spells it. The sandbox is Linux: on Windows `C:\a\b` is `/c/a/b` there

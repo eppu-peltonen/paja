@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use super::steps::{Ask, Then};
-use crate::sandbox::Disk;
 
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
@@ -35,10 +34,10 @@ pub(in crate::mestari) fn is_full(failure: &str, free: Option<u64>) -> bool {
     FULL_SAID.iter().any(|said| failure.contains(said)) || free.is_some_and(|f| f < FULL_FLOOR)
 }
 
-/// Whether `disk` has room for a build. A disk that can't be read (the host) counts as having
-/// room: it isn't Paja's to keep clear.
-pub(in crate::mestari) fn has_room(disk: Option<&Disk>) -> bool {
-    disk.is_none_or(|disk| disk.free >= BUILD_ROOM)
+/// Whether a disk with `free` bytes free has room for a build. A disk that can't be read (the
+/// host) counts as having room: it isn't Paja's to keep clear.
+pub(in crate::mestari) fn has_room(free: Option<u64>) -> bool {
+    free.is_none_or(|free| free >= BUILD_ROOM)
 }
 
 /// What a run has done about a full disk so far.
@@ -131,13 +130,9 @@ mod tests {
 
     #[test]
     fn room_is_one_build_and_an_unknown_disk_has_it() {
-        let disk = |free| Disk {
-            free,
-            largest: Vec::new(),
-        };
         assert!(has_room(None));
-        assert!(has_room(Some(&disk(BUILD_ROOM))));
-        assert!(!has_room(Some(&disk(BUILD_ROOM - 1))));
+        assert!(has_room(Some(BUILD_ROOM)));
+        assert!(!has_room(Some(BUILD_ROOM - 1)));
     }
 
     #[test]

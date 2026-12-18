@@ -103,6 +103,11 @@ impl Sandbox for Sbx {
         worktree::disk(&String::from_utf8_lossy(&out.stdout))
     }
 
+    fn free_space(&self) -> Option<u64> {
+        let out = self.exec_output(None, None, worktree::FREE_SCRIPT).ok()?;
+        worktree::disk(&String::from_utf8_lossy(&out.stdout)).map(|disk| disk.free)
+    }
+
     fn prune(&self) {
         let _ = self.exec_ok(worktree::PRUNE_TARGETS);
         let _ = self.exec_ok(worktree::PRUNE_TMP);
@@ -161,29 +166,7 @@ pub(super) fn start(
     setup: Option<&str>,
     git_dir: &Path,
 ) -> Result<Sbx> {
-    let program = choice
-        .program
-        .as_deref()
-        .context("no sandbox program was chosen")?;
-    let listed = crate::platform::command(program)
-        .args(["ls", "--json"])
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
-    let shared = Sbx {
-        program: program.to_string(),
-        why: choice.why,
-        name: super::NAME.to_string(),
-    };
-    let probe = || {
-        shared.exec_ok("true").is_ok() && mounts.iter().all(|m| shared.exec_in(m, "true").is_ok())
-    };
-    let sbx = Sbx {
-        name: name::choose(listed.as_deref(), mounts, git_dir, probe),
-        ..shared.clone()
-    };
+    let sbx = named(choice, mounts, git_dir)?;
     if sbx.exec_ok("true").is_err() {
         sbx.create(mounts)?;
     }
@@ -226,6 +209,40 @@ pub(super) fn start(
         })?;
     }
     Ok(sbx)
+}
+
+/// The repository's sandbox as [`start`] names it ([`name::choose`]), whether or not it is there.
+fn named(choice: &Choice, mounts: &[PathBuf], git_dir: &Path) -> Result<Sbx> {
+    let program = choice
+        .program
+        .as_deref()
+        .context("no sandbox program was chosen")?;
+    let listed = crate::platform::command(program)
+        .args(["ls", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let shared = Sbx {
+        program: program.to_string(),
+        why: choice.why,
+        name: super::NAME.to_string(),
+    };
+    let probe = || {
+        shared.exec_ok("true").is_ok() && mounts.iter().all(|m| shared.exec_in(m, "true").is_ok())
+    };
+    Ok(Sbx {
+        name: name::choose(listed.as_deref(), mounts, git_dir, probe),
+        ..shared.clone()
+    })
+}
+
+/// The sandbox [`start`] would use, when it is already there and runs commands; it is never
+/// created, set up or pruned here.
+pub(super) fn running(choice: &Choice, mounts: &[PathBuf], git_dir: &Path) -> Option<Sbx> {
+    let sbx = named(choice, mounts, git_dir).ok()?;
+    sbx.exec_ok("true").is_ok().then_some(sbx)
 }
 
 impl Sbx {

@@ -19,7 +19,6 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use super::decide::disk::{has_room, BUILD_ROOM};
 use super::land::{turn_kind, EV_LANDING, EV_MERGING};
 use super::plan::{blocked_by, judge_high_risk, overlap, text_basis, Plan};
 use super::pool_events::{self as ev, Logged, PoolEvent, Stage};
@@ -33,6 +32,7 @@ use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 
 mod admit;
+mod disk;
 mod elsewhere;
 mod why;
 use elsewhere::{give_up, keep_waiting};
@@ -170,6 +170,8 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         retry_failed_to: 0,
         retried: BTreeSet::new(),
         disk_waits: false,
+        sandbox: None,
+        disk_read: None,
         checking: None,
         check_started: None,
     };
@@ -228,6 +230,10 @@ struct Pool<'a> {
     /// Whether the pool holds items back because the sandbox's disk has no room for another
     /// build, as its latest `pool.disk` says.
     disk_waits: bool,
+    /// The sandbox the workers run in, once one is there to read its disk
+    /// ([`crate::mestari::agent::running_sandbox`]), and the latest reading of its free space, with when.
+    sandbox: Option<std::sync::Arc<dyn crate::sandbox::Sandbox>>,
+    disk_read: Option<(Instant, Option<u64>)>,
     /// The usage check running on its own thread, if one is.
     checking: Option<std::thread::JoinHandle<Result<super::UsageCheck>>>,
     /// When the latest usage check started.
@@ -381,42 +387,6 @@ impl Pool<'_> {
             plans.insert(number, failed);
         }
         Ok(())
-    }
-
-    /// How many of `free` workers the sandbox's disk lets start now ([`admit::disk_allows`]),
-    /// with `queued` items waiting for one. A pool with no item running prunes first when the
-    /// disk has no room, and still admits one. Records `pool.disk` when the pool begins or stops
-    /// holding items back for space.
-    fn disk_allows(&mut self, free: usize, queued: usize) -> Result<usize> {
-        if free == 0 {
-            return Ok(0);
-        }
-        let sandbox = crate::sandbox::current();
-        let running = self.workers.len();
-        let mut disk = sandbox.disk();
-        if running == 0 && !has_room(disk.as_ref()) {
-            sandbox.prune();
-            disk = sandbox.disk();
-        }
-        let space = disk.as_ref().map(|disk| disk.free);
-        let allowed = admit::disk_allows(free, space, running);
-        let waits = allowed < free.min(queued);
-        if waits != self.disk_waits {
-            self.disk_waits = waits;
-            let event = ev::DiskSpace {
-                repo: self.name.to_string(),
-                waits,
-                free: space.unwrap_or_default(),
-                needed: BUILD_ROOM,
-            };
-            record(self.home, &PoolEvent::DiskSpace(event))?;
-            if waits {
-                progress(
-                    "the sandbox's disk has no room for another build; queued items wait for space",
-                );
-            }
-        }
-        Ok(allowed)
     }
 
     /// Hand up to `free` workers the next items a run could take whose files don't overlap a

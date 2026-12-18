@@ -90,7 +90,7 @@ pub(super) fn with_room(
                 }
                 Next::Wait(time) => {
                     world.wait(time)?;
-                    if disk::has_room(world.disk().as_ref()) {
+                    if disk::has_room(world.disk().map(|disk| disk.free)) {
                         progress("the sandbox's disk has room again; running the checks again");
                         continue 'checks;
                     }

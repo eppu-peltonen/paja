@@ -117,17 +117,21 @@ exit 0"#
 /// How many of the largest directories [`disk_script`] names.
 const LARGEST_SHOWN: usize = 5;
 
-/// The script that prints the free space on the disk the builds and test files fill, in KiB, on the first line,
-/// then the largest build directories and folders in `/tmp`, largest first, as `du -sk` does
-/// (KiB, a tab, the path), at most [`LARGEST_SHOWN`] of them. [`disk`] reads it.
+/// The script that prints the free space on the disk the builds and test files fill, in KiB, on
+/// one line: all that deciding whether there is room needs, and cheap (no `du`).
+pub(super) const FREE_SCRIPT: &str = r#"df -Pk "$HOME" | awk 'NR == 2 { print $4 }'"#;
+
+/// [`FREE_SCRIPT`], then the largest build directories and folders in `/tmp`, largest first, as
+/// `du -sk` does (KiB, a tab, the path), at most [`LARGEST_SHOWN`] of them. [`disk`] reads it.
 pub(super) fn disk_script() -> String {
     format!(
-        r#"df -Pk "$HOME" | awk 'NR == 2 {{ print $4 }}'
+        r#"{FREE_SCRIPT}
 du -sk "{TARGETS}"/* /tmp/* /tmp/.[!.]* 2>/dev/null | sort -rn | head -n {LARGEST_SHOWN}"#
     )
 }
 
-/// What [`disk_script`] printed, as a [`Disk`]; None when the first line is no number.
+/// What [`disk_script`] (or [`FREE_SCRIPT`], with no directories) printed, as a [`Disk`]; None
+/// when the first line is no number.
 pub(super) fn disk(printed: &str) -> Option<Disk> {
     let mut lines = printed.lines();
     let free = lines.next()?.trim().parse::<u64>().ok()? * 1024;

@@ -578,9 +578,12 @@ its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja 
 and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
 
 The pool also admits another item only when the sandbox's disk has room for one more build: `BUILD_ROOM` (4 GB, in
-`mestari/decide/disk.rs`) of free space per item it starts, as `Sandbox::disk` reads it (`pool/admit.rs`'s
-`disk_allows`). A pool with no item running still admits one, after pruning what is safe to remove when the disk has no
-room, so it never stands still. Where the disk isn't Paja's to keep clear (no sandbox), nothing is held back. When the
+`mestari/decide/disk.rs`) of free space per item it starts (`pool/admit.rs`'s `disk_allows`). It reads the free space
+(`Sandbox::free_space`, a `df`, never a `du`) of the repository's sandbox the workers run in, looked up without starting
+or setting it up (`sandbox::running`), only while an item is queued and a worker is free, and at most every 10 seconds,
+keeping the last reading in between (`pool/disk.rs`). A pool with no item running still admits one, after pruning what is
+safe to remove when the disk has no room (so at most every 10 seconds too), so it never stands still. Where the disk
+isn't Paja's to keep clear (no sandbox, or none started yet), nothing is held back. When the
 pool begins or stops holding queued items back for space it records `pool.disk` (`repo`, `waits`, `free`, `needed`), and
 while the latest one since the pool started `waits`, `paja pool status` and Paja Desk say each such item waits for disk
 space, with the free and the needed space.

@@ -78,6 +78,20 @@ pub(super) fn start_sandbox(home: &Home, repo: &Path, base: &str) -> Result<Arc<
     crate::sandbox::start(&choice, &mounts, setup.as_deref(), &programs, &common)
 }
 
+/// The sandbox `repo`'s steps run in under `choice`, when a step has already started it
+/// ([`crate::sandbox::running`]): looked up without creating or setting it up, so a caller that
+/// only reads it (the pool, its disk) never runs `.paja/setup`. `None` on the host and before.
+pub(super) fn running_sandbox(
+    home: &Home,
+    repo: &Path,
+    choice: &crate::sandbox::Choice,
+) -> Option<Arc<dyn Sandbox>> {
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let common = PathBuf::from(git(repo, &args).ok()?);
+    let mounts = sandbox_mounts(home.envs_dir(), common.clone());
+    crate::sandbox::running(choice, &mounts, &common)
+}
+
 /// The folders the sandbox mounts: the home's environments and the repository's git data. Git
 /// data already under the environments (an `init` agent's scratch repository) is reachable
 /// through them, and a mount of its own would name a folder that is gone once the agent is

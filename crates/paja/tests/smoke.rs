@@ -22014,6 +22014,88 @@ fn pool_factory_with(four: bool, checks: &str) -> Factory {
     f
 }
 
+/// A pool admits another item only when the sandbox's disk has room for its build. With too
+/// little room it prunes once with nothing running and still admits one, records `pool.disk`,
+/// and `paja pool status` says the next item waits for disk space; once there is room again,
+/// the rest go on.
+#[cfg(unix)]
+#[test]
+fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let d = slash(dir);
+    // The fake sandbox: commands run here with `sbx-home` as HOME, a `df` there reports the free
+    // space in `df-free` (KiB), and the prune of `/tmp` is only noted, never run on this machine.
+    let sbx = program(
+        dir,
+        "sbx",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> {d}/sbx.log\n\
+             case \"$1\" in\nexec) shift\n\
+             HOME={d}/sbx-home; export HOME\n\
+             while [ \"$1\" != \"--\" ]; do case \"$1\" in -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
+             shift\n\
+             case \"$*\" in *\"cc --version\"*) exit 0 ;; *'/tmp/.tmp*'*) : > {d}/pruned-tmp; exit 0 ;; esac\n\
+             exec \"$@\" ;;\nesac\n"
+        ),
+    );
+    let bin = dir.join("sbx-home/.local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    program(
+        &bin,
+        "df",
+        &format!(
+            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n\
+             echo \"/dev/x 100 1 $(cat {d}/df-free) 1% /\"\n"
+        ),
+    );
+    // 1 GB free: no room for a build.
+    std::fs::write(dir.join("df-free"), "1048576\n").unwrap();
+    let pool = start_pool_with(&f, "2", |cmd| {
+        cmd.env("PAJA_SBX", &sbx);
+    });
+    let _end_on_panic = EndOnPanic(pool.id());
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    wait_until(&f, "the pool waiting for disk space", || {
+        events_of(&f, "pool.disk")
+            .iter()
+            .any(|e| e["data"]["waits"] == true)
+    });
+    assert!(
+        dir.join("pruned-tmp").exists(),
+        "the empty pool didn't prune"
+    );
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    let waiting = status["waiting"].as_array().unwrap();
+    assert!(
+        waiting.iter().any(|w| w["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("waits for disk space")),
+        "{status}"
+    );
+    // A second worker is free, but the disk holds it back.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(events_of(&f, "pool.admitted").len(), 1);
+    assert!(!holding(&f, "Beta"));
+    // Room for builds again: the rest go on.
+    std::fs::write(dir.join("df-free"), "20971520\n").unwrap();
+    release(&f, "Alpha");
+    wait_until(&f, "Beta building", || holding(&f, "Beta"));
+    release(&f, "Beta");
+    wait_until(&f, "Gamma building", || holding(&f, "Gamma"));
+    release(&f, "Gamma");
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+    let disk = events_of(&f, "pool.disk");
+    assert_eq!(disk.last().unwrap()["data"]["waits"], false, "{disk:?}");
+    // Admission reads only the free space (`df`), never the sizes of directories (`du`).
+    let log = std::fs::read_to_string(dir.join("sbx.log")).unwrap();
+    assert!(log.contains("df -Pk"), "{log}");
+    assert!(!log.contains("du -sk"), "{log}");
+}
+
 #[cfg(unix)]
 fn start_pool(f: &Factory, workers: &str) -> std::process::Child {
     start_pool_with(f, workers, |_| {})
