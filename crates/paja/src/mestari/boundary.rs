@@ -9,7 +9,6 @@ use serde::Serialize;
 
 use super::land::{escalate_as, parked_line};
 use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene, BOUNDARY_FILE};
-use crate::ahjo;
 use crate::events::Event;
 use crate::jono::{self, WorkEvent};
 use crate::run::{Approval, Escalated, Held, RunEvent};
@@ -61,7 +60,7 @@ pub(super) fn hold(
     );
     let mut brief = arbiter::own_brief(item, &question, &happened, round);
     brief.options = vec![APPROVE.to_string(), "reject".to_string()];
-    let _ = ahjo::remove(home, &scene.env.name, true);
+    let _ = super::item_env::free(home, scene.env);
     let mut event = Escalated::new(&item.repo, item.number, round);
     event.boundary = Some(held);
     let failed = escalate_as(home, repo, item, &question, Some(&brief), event)?;

@@ -451,7 +451,7 @@ fn answered(
     } = *scene;
     jono::answer_by_arbiter(home, &item.repo, item.number, question, &answer)?;
     // The branch keeps the work; the worktree and its ports are freed, as for an escalation.
-    let _ = ahjo::remove(home, &env.name, true);
+    let _ = super::item_env::free(home, env);
     let said = comment_answer(home, repo, item, question, &answer, reason);
     progress(&match said {
         Ok(()) => format!(

@@ -5669,7 +5669,8 @@ fn a_run_stopped_twice_in_a_fix_keeps_its_round_and_its_blockers() {
 }
 
 /// Start `paja run` in a process group of its own, as a terminal runs it, with the fake
-/// builder waiting on `slow` until the test lets it finish.
+/// builder waiting on `slow` until the test lets it finish. The caller holds an [`EndOnPanic`]
+/// for it until the test ends; one that never reached the builder is ended here.
 #[cfg(unix)]
 fn slow_run(f: &Factory) -> std::process::Child {
     use std::os::unix::process::CommandExt;
@@ -5687,7 +5688,6 @@ fn slow_run(f: &Factory) -> std::process::Child {
         .process_group(0)
         .spawn()
         .unwrap();
-    let _end_on_panic = EndOnPanic(child.id());
     wait_for_the_builder(&child, dir);
     child
 }
@@ -5893,6 +5893,7 @@ fn the_first_ctrl_c_lets_the_step_finish_and_the_next_run_resumes() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     let mut run = slow_run(&f);
+    let _end_on_panic = EndOnPanic(run.id());
     ctrl_c(&run);
     // The builder isn't in paja's process group, so it is still working, and so is paja.
     assert!(
@@ -5946,6 +5947,7 @@ fn a_second_ctrl_c_stops_at_once_and_ends_the_agent() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     let run = slow_run(&f);
+    let _end_on_panic = EndOnPanic(run.id());
     ctrl_c(&run);
     ctrl_c(&run);
     let started = std::time::Instant::now();
@@ -5974,6 +5976,7 @@ fn closing_the_terminal_ends_the_agent_with_paja() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     let run = slow_run(&f);
+    let _end_on_panic = EndOnPanic(run.id());
     // A closed terminal sends SIGHUP to the whole process group.
     let group = format!("-{}", run.id());
     let sent = Command::new("kill")
@@ -8579,6 +8582,35 @@ fn the_person_s_approval_lands_the_held_commit_without_building_or_reviewing_aga
         "{pushed:?}"
     );
     assert!(f.gh_log().contains("pr merge"), "{}", f.gh_log());
+}
+
+/// An item held at the safety boundary frees its environment, and with it, at once, its build
+/// directory and temporary folder in the sandbox: nothing is left for the hourly prune.
+#[test]
+fn a_change_held_at_the_boundary_leaves_no_build_in_the_sandbox() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    let sbx = fake_sbx(f.tmp.path());
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_SBX", &sbx)
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    held_at_the_boundary(&f, &report, &stderr);
+    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
+    assert!(log.contains(" -e PAJA_TARGET="), "{log}");
+    let targets = f.tmp.path().join("sbx-home/.cache/paja-target");
+    let left: Vec<_> = std::fs::read_dir(&targets)
+        .unwrap_or_else(|e| panic!("{}: {e}", targets.display()))
+        .map(|d| d.unwrap().path())
+        .filter(|d| d.join(".paja-dir").is_file())
+        .collect();
+    assert!(left.is_empty(), "{left:?}\n{stderr}");
 }
 
 #[test]
@@ -21747,7 +21779,6 @@ fn stop_now_in_the_ci_wait(flag: &str) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let _end_on_panic = EndOnPanic(run.id());
     let guard = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     while !dir.join("ci-waiting").exists() {

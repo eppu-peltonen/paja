@@ -15,7 +15,14 @@ use crate::jono::{self, WorkItem};
 /// ports, and at once, not an hour later with the prune, its build directory and temporary
 /// folder in the sandbox in use. The branch keeps the work.
 pub(super) fn free(home: &Home, env: &Env) -> Result<Env> {
-    let removed = ahjo::remove(home, &env.name, true)?;
+    remove(home, &env.name, true)
+}
+
+/// Remove the item's environment `name` (`force`: uncommitted changes too), and then at once
+/// its build directory and temporary folder in the sandbox in use: every removal of an item's
+/// environment goes through here, so none leaves its build to the hourly prune.
+fn remove(home: &Home, name: &str, force: bool) -> Result<Env> {
+    let removed = ahjo::remove(home, name, force)?;
     crate::sandbox::current().worktree_removed(&removed.path);
     Ok(removed)
 }
@@ -75,7 +82,7 @@ pub(super) fn free_after_error(home: &Home, repo: &Path, item: &WorkItem) {
                 ));
                 return;
             }
-            if let Err(err) = ahjo::remove(home, &env.name, !legacy) {
+            if let Err(err) = remove(home, &env.name, !legacy) {
                 progress(&format!(
                     "kept the environment {}: {err:#}; {fix}",
                     env.name
