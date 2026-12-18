@@ -19,6 +19,7 @@ use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::decide::disk::{has_room, BUILD_ROOM};
 use super::land::{turn_kind, EV_LANDING, EV_MERGING};
 use super::plan::{blocked_by, judge_high_risk, overlap, text_basis, Plan};
 use super::pool_events::{self as ev, Logged, PoolEvent, Stage};
@@ -32,6 +33,10 @@ use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
 
 mod admit;
+mod elsewhere;
+mod why;
+use elsewhere::{give_up, keep_waiting};
+use why::Why;
 
 /// The most workers one pool runs.
 pub const MAX_WORKERS: u32 = 32;
@@ -164,6 +169,7 @@ pub fn run(home: &Home, opts: PoolOptions<'_>) -> Result<()> {
         held_back: BTreeSet::new(),
         retry_failed_to: 0,
         retried: BTreeSet::new(),
+        disk_waits: false,
         checking: None,
         check_started: None,
     };
@@ -219,6 +225,9 @@ struct Pool<'a> {
     /// The items planned again that way: once each per pool run, so a plan that keeps failing
     /// doesn't start a planner every sync.
     retried: BTreeSet<u64>,
+    /// Whether the pool holds items back because the sandbox's disk has no room for another
+    /// build, as its latest `pool.disk` says.
+    disk_waits: bool,
     /// The usage check running on its own thread, if one is.
     checking: Option<std::thread::JoinHandle<Result<super::UsageCheck>>>,
     /// When the latest usage check started.
@@ -360,6 +369,56 @@ impl Pool<'_> {
         }
     }
 
+    /// Give up on the items another `paja pool plan` held past [`PLAN_LIMIT`]: each gets a
+    /// failed plan, in `plans` too, so this tick's choice doesn't plan it again at once.
+    fn give_up_elsewhere(&mut self, plans: &mut BTreeMap<u64, Plan>) -> Result<()> {
+        for number in give_up(&mut self.elsewhere, plans, PLAN_LIMIT) {
+            let why = format!(
+                "the other `paja pool plan {number}` took longer than {} minutes",
+                PLAN_LIMIT.as_secs() / 60
+            );
+            let failed = self.plan_failed(number, &why)?;
+            plans.insert(number, failed);
+        }
+        Ok(())
+    }
+
+    /// How many of `free` workers the sandbox's disk lets start now ([`admit::disk_allows`]),
+    /// with `queued` items waiting for one. A pool with no item running prunes first when the
+    /// disk has no room, and still admits one. Records `pool.disk` when the pool begins or stops
+    /// holding items back for space.
+    fn disk_allows(&mut self, free: usize, queued: usize) -> Result<usize> {
+        if free == 0 {
+            return Ok(0);
+        }
+        let sandbox = crate::sandbox::current();
+        let running = self.workers.len();
+        let mut disk = sandbox.disk();
+        if running == 0 && !has_room(disk.as_ref()) {
+            sandbox.prune();
+            disk = sandbox.disk();
+        }
+        let space = disk.as_ref().map(|disk| disk.free);
+        let allowed = admit::disk_allows(free, space, running);
+        let waits = allowed < free.min(queued);
+        if waits != self.disk_waits {
+            self.disk_waits = waits;
+            let event = ev::DiskSpace {
+                repo: self.name.to_string(),
+                waits,
+                free: space.unwrap_or_default(),
+                needed: BUILD_ROOM,
+            };
+            record(self.home, &PoolEvent::DiskSpace(event))?;
+            if waits {
+                progress(
+                    "the sandbox's disk has no room for another build; queued items wait for space",
+                );
+            }
+        }
+        Ok(allowed)
+    }
+
     /// Hand up to `free` workers the next items a run could take whose files don't overlap a
     /// running item's, planning each first, and plan ahead for a pool of `target` workers.
     /// Returns how many started.
@@ -388,15 +447,7 @@ impl Pool<'_> {
         if let Some(high_risk) = &self.high_risk {
             judge_again(&mut plans, high_risk);
         }
-        for number in give_up(&mut self.elsewhere, &plans, PLAN_LIMIT) {
-            let why = format!(
-                "the other `paja pool plan {number}` took longer than {} minutes",
-                PLAN_LIMIT.as_secs() / 60
-            );
-            // Seen by this tick's choice too, so the item isn't planned again at once.
-            let failed = self.plan_failed(number, &why)?;
-            plans.insert(number, failed);
-        }
+        self.give_up_elsewhere(&mut plans)?;
         let retry: BTreeSet<u64> = failed
             .into_iter()
             .filter(|n| !self.retried.contains(n))
@@ -430,7 +481,9 @@ impl Pool<'_> {
         let in_flight = self.planners.len() + self.elsewhere.len();
         // At most as many plans at once as there are free workers to use them.
         let room = free.saturating_sub(in_flight);
-        let (chosen, mut to_plan) = admit::choose(&queue, &held, &running, &planning, free, room);
+        let allowed = self.disk_allows(free, queue.len())?;
+        let (chosen, mut to_plan) =
+            admit::choose(&queue, &held, &running, &planning, allowed, room);
         if free == 0 {
             to_plan = admit::plan_ahead(&queue, &held, &running, &planning, in_flight, target);
         }
@@ -796,35 +849,6 @@ fn reap_stopped(stopped: &mut Vec<(Child, Instant)>, grace: Duration) {
         let _ = child.wait();
         false
     });
-}
-
-/// Keep waiting in `elsewhere` only on items still queued whose other plan still holds its lock.
-fn keep_waiting(
-    elsewhere: &mut BTreeMap<u64, Instant>,
-    queued: &BTreeSet<u64>,
-    held: impl Fn(u64) -> bool,
-) {
-    elsewhere.retain(|&n, _| queued.contains(&n) && held(n));
-}
-
-/// Take out of `elsewhere` the items waited on for longer than `limit`, and return the ones
-/// whose plan failed for it: not one the other plan recorded just now, before letting go.
-fn give_up(
-    elsewhere: &mut BTreeMap<u64, Instant>,
-    plans: &BTreeMap<u64, Plan>,
-    limit: Duration,
-) -> Vec<u64> {
-    let gone: Vec<u64> = elsewhere
-        .iter()
-        .filter(|(_, seen)| seen.elapsed() > limit)
-        .map(|(&n, _)| n)
-        .collect();
-    for number in &gone {
-        elsewhere.remove(number);
-    }
-    gone.into_iter()
-        .filter(|n| !plans.get(n).is_some_and(|plan| plan.source != "failed"))
-        .collect()
 }
 
 /// Take out of `planners` the plans that ended, ending first any going longer than `limit`, and
@@ -1731,64 +1755,6 @@ fn worker_reviews(mine: &[&Event], high_risk: bool) -> Vec<String> {
 /// as ready.
 pub(super) const NO_POOL: &str = "no pool is running";
 
-/// Why a queued item isn't in a worker, which [`WaitingItem::why`] says in words.
-enum Why {
-    /// It waits on other issues, as [`jono::waits_on`] says.
-    WaitsOn(String),
-    NoPool,
-    /// Another factory holds it on GitHub, under this factory id.
-    HeldBy(String),
-    /// Its files overlap this worker's item's, for this reason.
-    Overlaps(u64, String),
-    Planning,
-    /// Its last worker ended on this error (none in logs of older releases); it waits for the next
-    /// timed sync or a new pool run.
-    WorkerErrored(Option<String>),
-    /// Nothing but a busy pool: it is ready.
-    NoFreeWorker,
-    /// The pool starts nothing until a usage window resets at this time.
-    Paused(u64),
-}
-
-impl std::fmt::Display for Why {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Why::WaitsOn(text) => f.write_str(text),
-            Why::HeldBy(factory) if factory == jono::WAITING_HOLDER => {
-                write!(
-                    f,
-                    "set waiting from another machine (its issue has the waiting label)"
-                )
-            }
-            Why::HeldBy(factory) => write!(f, "claimed by factory {factory} on GitHub"),
-            Why::NoPool => f.write_str(NO_POOL),
-            Why::Overlaps(other, why) => write!(f, "overlaps #{other}: {why}"),
-            Why::Planning => f.write_str("planning which files it touches"),
-            Why::WorkerErrored(error) => {
-                match error {
-                    Some(error) => {
-                        write!(f, "its last run failed: {}. ", error.trim_end_matches('.'))?
-                    }
-                    None => f.write_str(
-                        "its last run failed (the pool's output says why: Paja Desk keeps it in \
-                         the `desk` folder of Paja's home). ",
-                    )?,
-                }
-                f.write_str(
-                    "Fix that (`paja run --check` checks the setup), then stop and start the pool \
-                     to try it again now; otherwise it is tried again at the next timed sync",
-                )
-            }
-            Why::NoFreeWorker => f.write_str("no free worker"),
-            Why::Paused(until) => write!(
-                f,
-                "paused until a usage window resets at {}",
-                super::format_utc(*until)
-            ),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Landing {
     pub number: u64,
@@ -1889,6 +1855,29 @@ fn worker_exits(
 const LANDINGS: usize = 5;
 /// A day in milliseconds, for what landed in the last one.
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// A worker shows the files its checked rounds touched too, so an item it keeps off one can be
+/// seen to overlap it.
+fn show_files(workers: &mut [WorkerStatus], plans: &BTreeMap<u64, Plan>) {
+    for worker in workers {
+        if let Some(plan) = plans.get(&worker.number) {
+            worker.paths.clone_from(&plan.paths);
+            worker.paths.sort();
+            worker.area = area(&worker.paths);
+        }
+    }
+}
+
+/// The latest `pool.disk` of `repo`'s pool since it started (`since`, its `pool.started`), when
+/// it says the pool holds queued items back for disk space.
+fn disk_wait(pool: &[Logged], repo: &str, since: u64) -> Option<ev::DiskSpace> {
+    let mut latest = pool.iter().rev().take_while(|e| e.seq > since);
+    let disk = latest.find_map(|e| match &e.event {
+        PoolEvent::DiskSpace(disk) if disk.repo == repo => Some(disk.clone()),
+        _ => None,
+    });
+    disk.filter(|disk| disk.waits)
+}
 
 /// [`status`] over events already read; `running` says whether a live pool holds the lock, and
 /// `items` are the repository's work items in queue order.
@@ -2040,14 +2029,7 @@ pub fn from_events(
             .zip(&worker_plans)
             .filter_map(|(begun, plan)| plan.as_ref().map(|plan| (*begun, plan))),
     );
-    // A worker shows those files too, so an item it keeps off one can be seen to overlap it.
-    for worker in &mut workers {
-        if let Some(plan) = worker_plans.get(&worker.number) {
-            worker.paths.clone_from(&plan.paths);
-            worker.paths.sort();
-            worker.area = area(&worker.paths);
-        }
-    }
+    show_files(&mut workers, &worker_plans);
     let worker_plans: Vec<&Plan> = worker_plans.values().collect();
     let mut plans = current_plans(events, repo, since);
     // Judged by main's `.paja/high-risk` as the pool last read it.
@@ -2083,6 +2065,7 @@ pub fn from_events(
     };
     let admitted: Vec<u64> = workers.iter().map(|worker| worker.number).collect();
     let paused = pause_why(events, repo, now_ms).map(|(until_ms, why)| PoolPause { until_ms, why });
+    let disk = disk_wait(&pool, repo, since);
     let (landing, merging) = land_turns(events, repo, &workers, &begun);
     let why_waiting = |item: &WorkItem| {
         if !item.waiting_on.is_empty() {
@@ -2102,6 +2085,11 @@ pub fn from_events(
             Why::Planning
         } else if let Some(error) = errored(item.number) {
             Why::WorkerErrored(error)
+        } else if let Some(disk) = &disk {
+            Why::DiskSpace {
+                free: disk.free,
+                needed: disk.needed,
+            }
         } else {
             Why::NoFreeWorker
         }

@@ -189,6 +189,16 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   `run.checked` event too (`repeated`: the command and the end of its first output; absent when nothing was
   repeated), so a resumed run that skips the checks on that commit still tells its reviewers. A check that fails
   every time still stops the change.
+- **A full disk is not the builder's to fix.** When the checks fail and the sandbox's disk is full (the output says
+  `No space left on device`, `ENOSPC` or `Disk quota exceeded`, or the free space is under `FULL_FLOOR`, 512 MB),
+  Vasara prunes what is safe to remove (build directories of gone worktrees and test folders in `/tmp`, in both of which
+  nothing changed for an hour) and runs the checks again on the same commit (`world::with_room`, its rules in
+  `mestari/decide/disk.rs`). If the disk is still full, the run waits for space, looking every minute, and runs them
+  again once there is room for a build (`BUILD_ROOM`). None of this is a round or calls the builder, and no check is
+  skipped or counted as passed. Each run of the checks keeps its own repeat of a failed command, above: the one for a
+  full disk doesn't use it up. After 30 minutes (`WAIT_LIMIT`) the item is parked with a question that names the
+  sandbox's largest directories, asked of the person at once (not the arbiter: only they can free the space), and Posti
+  tells them once. Their answer resumes the run as any answer to an escalation does.
 - **Green CI means every expected check finished.** GitHub lists only the check runs that exist, and a job queued for
   a busy self-hosted runner, or a workflow GitHub hasn't started yet, can be missing from that list when the rest has
   passed. So once every listed check has passed, Paja asks GitHub (`Forge::check_history`, one GraphQL query) which

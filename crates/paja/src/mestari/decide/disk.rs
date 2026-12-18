@@ -102,14 +102,14 @@ pub(super) fn parked(largest: &[(String, u64)]) -> Then {
             "The sandbox's disk is full, so Vasara's checks can't run. Paja removed what was safe \
              to remove and waited {minutes} minutes for space. The largest directories: {named}. \
              Free space in the sandbox (see \"The sandbox's disk is full\" in \
-             docs/troubleshooting.md), then answer to run the checks again."
+             docs/troubleshooting.md), then answer, and the run goes on."
         ),
         happened: format!(
             "Vasara's checks failed because the sandbox's disk was full, not because of the \
              change. Pruning and {minutes} minutes of waiting left too little space. No round \
              was used and the builder wasn't called."
         ),
-        option: Some("Space is freed: run the checks again on the same commit.".into()),
+        option: Some("Space is freed in the sandbox: go on with the run.".into()),
     })
 }
 

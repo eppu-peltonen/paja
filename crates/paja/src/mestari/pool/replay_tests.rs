@@ -233,3 +233,29 @@ fn a_pool_payload_that_cant_be_read_is_skipped() {
     let after = serde_json::to_value(from_events(&events, REPO, true, &items, 6_000_000)).unwrap();
     assert_eq!(after, status(true, 6_000_000));
 }
+
+/// A pool that holds queued items back for disk space says so for each, until a later
+/// `pool.disk` says it has room again; an earlier pool's doesn't count.
+#[test]
+fn a_pool_waiting_for_disk_space_says_so_until_it_has_room() {
+    let disk = |seq: u64, waits: bool| {
+        let data = json!({"repo": REPO, "waits": waits, "free": 1u64 << 30, "needed": 4u64 << 30});
+        event(seq, "pool.disk", data)
+    };
+    let started = |seq: u64| event(seq, "pool.started", json!({"repo": REPO, "workers": 2}));
+    let why = |events: &[Event]| {
+        let status = from_events(events, REPO, true, &[item(5)], 0);
+        status.waiting[0].why.clone()
+    };
+    let mut events = vec![imported(1, 5), started(2), disk(3, true)];
+    let said = why(&events);
+    assert!(
+        said.starts_with("waits for disk space: the sandbox has 1.0 GB free"),
+        "{said}"
+    );
+    assert!(said.contains("needs 4.0 GB"), "{said}");
+    events.push(disk(4, false));
+    assert_eq!(why(&events), "no free worker");
+    events.extend([disk(5, true), started(6)]);
+    assert_eq!(why(&events), "no free worker");
+}

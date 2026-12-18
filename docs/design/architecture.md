@@ -577,6 +577,14 @@ stopped for it; the paths it touched only keep other items off them while it run
 its branch; `pool.admitted` and `pool.drift` keep the plan's own `paths`. `paja pool status` shows each worker's `paths`
 and each waiting item's `paths` and why it waits (`overlaps #5: src/a.rs`, `planning which files it touches`).
 
+The pool also admits another item only when the sandbox's disk has room for one more build: `BUILD_ROOM` (4 GB, in
+`mestari/decide/disk.rs`) of free space per item it starts, as `Sandbox::disk` reads it (`pool/admit.rs`'s
+`disk_allows`). A pool with no item running still admits one, after pruning what is safe to remove when the disk has no
+room, so it never stands still. Where the disk isn't Paja's to keep clear (no sandbox), nothing is held back. When the
+pool begins or stops holding queued items back for space it records `pool.disk` (`repo`, `waits`, `free`, `needed`), and
+while the latest one since the pool started `waits`, `paja pool status` and Paja Desk say each such item waits for disk
+space, with the free and the needed space.
+
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the pool, and any interrupt a
 planner does get (a Ctrl-Break on Windows, a hangup) stops it at once. One still going after 10 minutes is ended and
 its plan fails. Then, and on every planner when the pool stops, the pool writes `stop now` to the planner's `paja
@@ -712,7 +720,8 @@ three more):
 2. Vasara first judges the commit by its structure rules (below), which read only the committed tree and take moments;
    a failure there ends the checks with verdict `structure`, and no command runs. Once the structure passes, Vasara
    runs each command in `.paja/checks`, read from the default branch. A failed command that left the tree as it was
-   runs once more on the same commit (`landing.md`). A failure goes back to the builder, its
+   runs once more on the same commit (`landing.md`), and checks that failed on a full sandbox disk run again after a
+   prune or a wait for space, never going to the builder (`landing.md`). A failure goes back to the builder, its
    feedback the failing command and the end of what it printed, at most 8,000 bytes: the end of stdout and the end of
    stderr, each cut to half of that so neither pushes the other out (a test runner names the failing test on one and
    logs on the other), a stream that needs less leaving the rest to the other, both labelled when both have text,

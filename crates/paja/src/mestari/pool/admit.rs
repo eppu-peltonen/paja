@@ -1,9 +1,11 @@
 //! The pool's admission choice: from the runnable queue, the plans, the running plans, the items
-//! being planned and how many workers are free, which items to admit and which to plan. Data in,
-//! data out; the pool reads the log, starts planners and workers and records what it admitted.
+//! being planned, how many workers are free and the sandbox's free space, which items to admit
+//! and which to plan. Data in, data out; the pool reads the log and the disk, starts planners and
+//! workers and records what it admitted.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::mestari::decide::disk::BUILD_ROOM;
 use crate::mestari::plan::{blocked_by, Plan};
 
 /// With every worker busy, the items of the runnable `queue` to start planning, so that the first
@@ -89,11 +91,38 @@ pub(super) fn choose<'p>(
     (chosen, to_plan)
 }
 
+/// How many of `free` workers the sandbox's disk lets the pool start, with `running` items on
+/// workers: one per [`BUILD_ROOM`] of the disk's `free_space` (bytes; None where the disk isn't
+/// Paja's to keep clear, which never holds one back), and always one when nothing runs, so a
+/// pool never stands still.
+pub(super) fn disk_allows(free: usize, free_space: Option<u64>, running: usize) -> usize {
+    let Some(space) = free_space else {
+        return free;
+    };
+    let fits = usize::try_from(space / BUILD_ROOM).unwrap_or(usize::MAX);
+    let fits = if running == 0 { fits.max(1) } else { fits };
+    free.min(fits)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{choose, plan_ahead};
+    use super::{choose, disk_allows, plan_ahead, BUILD_ROOM};
+
+    #[test]
+    fn the_disk_admits_one_item_per_build_it_has_room_for_and_an_empty_pool_one() {
+        // Too little space for another build: no second item.
+        assert_eq!(disk_allows(3, Some(BUILD_ROOM - 1), 1), 0);
+        // An empty pool still admits one, however full the disk.
+        assert_eq!(disk_allows(3, Some(0), 0), 1);
+        // Room for two more builds: two of three free workers.
+        assert_eq!(disk_allows(3, Some(2 * BUILD_ROOM + 1), 1), 2);
+        // Never more than the free workers, and no disk to keep clear holds none back.
+        assert_eq!(disk_allows(1, Some(10 * BUILD_ROOM), 0), 1);
+        assert_eq!(disk_allows(4, None, 2), 4);
+        assert_eq!(disk_allows(0, Some(0), 0), 0);
+    }
     use crate::mestari::plan::Plan;
 
     #[test]

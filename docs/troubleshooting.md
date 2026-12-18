@@ -174,11 +174,19 @@ gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps 
   sandbox (a `paja run --every` a stopped test left behind, say) are ended. Another step's are never touched.
 - Whenever Paja starts the sandbox, it removes the build directories of worktrees that are gone and that nothing used
   for an hour: what a run that was stopped left behind.
+- A pool admits another item only when the disk has room for one more build (4 GB). Until then the item waits, and
+  `paja pool status` and Desk say it `waits for disk space`, with the free and the needed space. A pool with nothing
+  running still admits one, after a prune, so it never stands still.
+- When a check fails on a full disk (its output says so, or less than 512 MB is free), the run doesn't send it to the
+  builder and uses up no round: Paja removes what is safe to remove (build directories of gone worktrees and test
+  folders in `/tmp`, in both of which nothing changed for an hour) and runs the checks again on the same commit. If the
+  disk is still full, the run waits for space, up to 30 minutes, and runs them again once there is room.
 
-If the disk is still full, look at what takes the room and remove what no running item needs: `sbx exec <name> sh -c
-'du -sh ~/.cache/paja-target/* /tmp/* 2>/dev/null | sort -h | tail'` (the sandbox is `paja` unless `PAJA_SBX_NAME` names
-another). A build directory whose `.paja-dir` names a worktree that no longer exists is safe to remove; so are old
-folders in `/tmp`.
+After those 30 minutes the item is parked with a question that names the sandbox's largest directories, and you get one
+notice. Free space, then answer it (`paja work answer <number> "freed"`), and the run goes on. To
+see what takes the room: `sbx exec <name> sh -c 'du -sh ~/.cache/paja-target/* /tmp/* 2>/dev/null | sort -h | tail'`
+(the sandbox is `paja` unless `PAJA_SBX_NAME` names another). Remove only what no running item needs: a build directory
+whose `.paja-dir` names a worktree that no longer exists is safe to remove; so are old folders in `/tmp`.
 
 ### An item was escalated
 
