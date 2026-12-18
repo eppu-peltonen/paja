@@ -124,6 +124,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/pool.rs",
         // The pool's admission choice: which items to admit and plan, from data alone.
         "mestari/pool/admit.rs",
+        "mestari/pool/disk.rs",
+        "mestari/pool/elsewhere.rs",
+        "mestari/pool/why.rs",
         // The `pool.*` events' types, read and written as `pool.rs` and `plan.rs` did by key; the
         // log's own format is `events.rs`'s. With their tests.
         "mestari/pool_events.rs",
@@ -140,6 +143,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "mestari/triage/tests/pass.rs",
         // Vasara's round tests, moved out of `round_tests.rs` to make room; the code they test,
         // `vasara` in `mod.rs`, stays high risk.
+        "mestari/round_tests/disk.rs",
         "mestari/round_tests/vasara.rs",
         "mestari/progress.rs",
         "mestari/ready.rs",

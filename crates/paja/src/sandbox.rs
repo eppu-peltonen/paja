@@ -21,6 +21,7 @@ mod host;
 mod native;
 mod probe;
 mod sbx;
+mod worktree;
 pub use choice::{
     choose, chosen, detected_earlier, host_allowed_fix, lost_sbx, may_start, named_program_fix,
     pass_to, pin, probe, probe_fix, take_passed, unattended_host_fix, Choice, UnattendedHost, Why,
@@ -183,17 +184,14 @@ exec "$PAJA_REAL_GIT" "$@""#;
 const SHIM_LAST: &str = r#"exec "$PAJA_REAL_GIT" "$@""#;
 
 /// Puts `~/.local/bin`, where a `.paja/setup` links the programs it installs, and rustup's
-/// directory on `PATH`, points `CARGO_TARGET_DIR` at the build directory
-/// [`TARGET_VAR`] names, installs the git shim when the worktree needs one, then runs the
+/// directory on `PATH`, gives the command its worktree's build directory and temporary folder
+/// ([`worktree::wrap_build`]), installs the git shim when the worktree needs one, then runs the
 /// command it is given.
 fn wrap() -> String {
+    let build = worktree::wrap_build();
     format!(
         r#"PATH="{SETUP_BIN}:$HOME/.cargo/bin:$PATH"; export PATH
-if [ -n "${{{TARGET_VAR}:-}}" ]; then
-  CARGO_TARGET_DIR="{TARGETS}/${{{TARGET_VAR}}}"; export CARGO_TARGET_DIR
-  mkdir -p "$CARGO_TARGET_DIR" && pwd > "$CARGO_TARGET_DIR/{TARGET_DIR_FILE}" || true
-fi
-unset {TARGET_VAR}
+{build}
 # Run under a shim already (a check whose tests start the wrapper again), `git` on PATH is
 # that shim, known by its last line, which every release's shim ends with: the real git is the
 # one it runs, never the shim itself.
@@ -213,59 +211,6 @@ fi
 unset real_git
 exec "$@""#
     )
-}
-
-/// Names the directory of [`TARGETS`] that cargo builds in for a command's working directory:
-/// [`target_key`] of it. The wrapper turns it into `CARGO_TARGET_DIR` and removes it.
-const TARGET_VAR: &str = "PAJA_TARGET";
-
-/// Where cargo builds in the sandbox, one directory per working directory: on the sandbox's own
-/// disk, never in the mounted worktree. On a Windows host the mount loses files the compiler has
-/// just written (`rust-lld: cannot open ....rcgu.o`), and cargo's file locks there can't be
-/// relied on to keep two cargo processes in one target directory apart.
-const TARGETS: &str = "$HOME/.cache/paja-target";
-
-/// The file in each of [`TARGETS`]' directories that names the working directory it builds for,
-/// so [`PRUNE_TARGETS`] can remove the ones whose worktree is gone.
-const TARGET_DIR_FILE: &str = ".paja-dir";
-
-/// Removes the build directories whose worktree no longer exists. Only real directories (no
-/// symlinks) that name their worktree are touched, and only when nothing in their top two levels
-/// changed for an hour (the wrapper rewrites `.paja-dir` on every command, and cargo writes under
-/// `debug/` while it builds), so a mount that is missing for a moment never costs a worker that is
-/// building its build. A worktree made again at the same path in the instant between the checks
-/// and the removal loses its new build, which costs one rebuild. A `find` that fails keeps the
-/// build. It never fails.
-const PRUNE_TARGETS: &str = r#"t="$HOME/.cache/paja-target"
-if [ -d "$t" ] && [ ! -L "$t" ]; then
-  for d in "$t"/*; do
-    [ -d "$d" ] && [ ! -L "$d" ] && [ -f "$d/.paja-dir" ] && [ ! -L "$d/.paja-dir" ] || continue
-    recent=$(find "$d" -maxdepth 2 -mmin -60 2>/dev/null) || continue
-    [ -n "$recent" ] && continue
-    w=$(cat "$d/.paja-dir")
-    [ -n "$w" ] && [ ! -d "$w" ] && rm -rf "$d"
-  done
-fi
-exit 0"#;
-
-/// The directory name under [`TARGETS`] for the sandbox path `root`: its last component, made
-/// safe for a file name, and a hash of the whole path, so two worktrees never share one.
-fn target_key(root: &str) -> String {
-    let name: String = root
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        // A leading `.` would hide the directory from the prune's `*`.
-        .trim_start_matches('.')
-        .chars()
-        .map(|c| match c {
-            c if c.is_ascii_alphanumeric() || "-_.".contains(c) => c,
-            _ => '_',
-        })
-        .take(64)
-        .collect();
-    format!("{name}-{}", &script_hash(root)[..12])
 }
 
 /// The worktree root and its git directory, both as the sandbox spells them, when `dot_git` (the
@@ -378,6 +323,54 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// What to tell the person when Claude Code inside isn't signed in (output shows it:
     /// [`signed_out`]); `None` where its sign-in is the person's own.
     fn sign_in_hint(&self) -> Option<String>;
+
+    /// What ends, once `cmd` (from [`Sandbox::command_for`]) has ended however it ended, the
+    /// processes it started there that still run: the returned guard, when dropped. Nothing
+    /// where a step's processes end with its process group on the host.
+    fn step_end(&self, _cmd: &Command) -> StepEnd {
+        StepEnd(None)
+    }
+
+    /// Remove at once what the commands run in the worktree at `dir`, just removed, left there:
+    /// its build directory and temporary folder. Nothing where they are the host's own.
+    fn worktree_removed(&self, _dir: &Path) {}
+
+    /// The disk the builds and test files fill there, when it is Paja's to keep clear; `None`
+    /// on the host, and when it can't be read.
+    fn disk(&self) -> Option<Disk> {
+        None
+    }
+
+    /// The free space, in bytes, on that disk: [`Sandbox::disk`] without its largest
+    /// directories, so cheap enough to ask often.
+    fn free_space(&self) -> Option<u64> {
+        None
+    }
+
+    /// Remove what is safe to remove there now: build directories of worktrees that are gone
+    /// and test folders left in the shared `/tmp`, in both of which nothing changed for an hour.
+    /// Nothing a running step uses. Nothing on the host.
+    fn prune(&self) {}
+}
+
+/// The sandbox's disk: the free space and the largest directories on it, largest first, each
+/// with its size, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
+    pub free: u64,
+    pub largest: Vec<(String, u64)>,
+}
+
+/// What [`Sandbox::step_end`] returns: when dropped, it ends what its step left running.
+#[must_use = "the step's processes are ended when this is dropped"]
+pub struct StepEnd(Option<Box<dyn FnOnce() + Send>>);
+
+impl Drop for StepEnd {
+    fn drop(&mut self) {
+        if let Some(end) = self.0.take() {
+            end();
+        }
+    }
 }
 
 /// The kinds of place agents and checks run.
@@ -592,6 +585,16 @@ pub fn start(
     Ok(Arc::new(sbx::start(choice, mounts, setup, git_dir)?))
 }
 
+/// The sandbox [`start`] would use for `choice`, `mounts` and `git_dir`, when it is already
+/// there and runs commands: never created, set up or pruned here. `None` for the host and for
+/// `bwrap`, which keep no disk of Paja's, and before a step has started the sandbox.
+pub fn running(choice: &Choice, mounts: &[PathBuf], git_dir: &Path) -> Option<Arc<dyn Sandbox>> {
+    if choice.host().is_some() || !choice.runs_setup() {
+        return None;
+    }
+    Some(Arc::new(sbx::running(choice, mounts, git_dir)?))
+}
+
 /// `path` as the sandbox spells it. The sandbox is Linux: on Windows `C:\a\b` is `/c/a/b` there
 /// (drive letter lower-cased, backslashes to slashes); elsewhere the path is unchanged. A UNC
 /// path has no such spelling and is refused. Use this for every host path handed to `sbx` for
@@ -705,6 +708,7 @@ pub fn signed_out(stdout: &str, stderr: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::worktree::{target_key, TARGET_VAR};
     use super::*;
 
     fn sbx() -> sbx::Sbx {
@@ -869,150 +873,26 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert_eq!(&args[..5], ["exec", "-w", "/work", "-e", "A=1"]);
+        let key = target_key("/work");
         assert_eq!(args[5], "-e");
-        assert_eq!(args[6], format!("{TARGET_VAR}={}", target_key("/work")));
-        assert_eq!(&args[7..9], ["paja", "--"]);
+        assert!(
+            args[6].starts_with(&format!("{}={key}.", worktree::STEP_VAR)),
+            "{}",
+            args[6]
+        );
+        assert_eq!(args[7], "-e");
+        assert_eq!(args[8], format!("{TARGET_VAR}={key}"));
+        assert_eq!(&args[9..11], ["paja", "--"]);
+        // Each command is a step of its own, with a tag no other has.
+        let again = sbx().command(Path::new("/work"), &[], &[]).unwrap();
+        let tags: Vec<String> = again
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .filter(|a| a.starts_with(worktree::STEP_VAR))
+            .collect();
+        assert_eq!(tags.len(), 1);
+        assert_ne!(tags[0], args[6]);
         assert_eq!(&args[args.len() - 2..], ["cargo", "test"]);
-    }
-
-    #[test]
-    fn pruning_looks_where_the_wrapper_builds() {
-        assert!(
-            PRUNE_TARGETS.contains(&format!("t=\"{TARGETS}\"")),
-            "{PRUNE_TARGETS}"
-        );
-        assert!(
-            PRUNE_TARGETS.contains(&format!("\"$d/{TARGET_DIR_FILE}\"")),
-            "{PRUNE_TARGETS}"
-        );
-    }
-
-    #[test]
-    fn target_keys_differ_per_worktree_and_are_safe_file_names() {
-        let a = target_key("/c/Users/x/.paja/envs/repo-1a2b3c-work-7");
-        assert!(a.starts_with("repo-1a2b3c-work-7-"), "{a}");
-        assert_ne!(a, target_key("/d/other/.paja/envs/repo-1a2b3c-work-7"));
-        assert_eq!(a, target_key("/c/Users/x/.paja/envs/repo-1a2b3c-work-7"));
-        let odd = target_key("/tmp/a b/$(x)\n/");
-        assert!(
-            odd.chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)),
-            "{odd}"
-        );
-        assert!(!target_key("/w/.hidden").starts_with('.'));
-    }
-
-    /// Cargo in the sandbox builds on the sandbox's own disk, one directory per worktree, and the
-    /// directories of removed worktrees are pruned while others stay.
-    #[test]
-    fn cargo_builds_outside_the_mount_and_gone_worktrees_lose_their_build() {
-        let home = tempfile::tempdir().unwrap();
-        let work = tempfile::tempdir().unwrap();
-        let home_s = shell_path(home.path());
-        let run = |cwd: &Path, script: &str, target: Option<&str>| {
-            let mut cmd = Command::new("sh");
-            cmd.args(["-c", &wrap(), "sh", "sh", "-c", script])
-                .current_dir(cwd)
-                .env("HOME", &home_s)
-                .env_remove("CARGO_TARGET_DIR")
-                .env_remove(TARGET_VAR);
-            if let Some(key) = target {
-                cmd.env(TARGET_VAR, key);
-            }
-            let out = cmd.output().unwrap();
-            assert!(out.status.success(), "{out:?}");
-            String::from_utf8(out.stdout).unwrap()
-        };
-        let seen = run(
-            work.path(),
-            "echo \"$CARGO_TARGET_DIR|${PAJA_TARGET-unset}\"",
-            Some("w-1"),
-        );
-        let dir = home.path().join(".cache").join("paja-target").join("w-1");
-        // Git Bash on Windows spells HOME its own way (`/tmp/...` for the temp directory), so
-        // only the part under HOME is compared; the marker below shows where it landed.
-        assert!(
-            seen.trim().ends_with("/.cache/paja-target/w-1|unset"),
-            "{seen}"
-        );
-        assert!(dir.join(TARGET_DIR_FILE).is_file());
-        // Without a key nothing is set: a command outside a worktree builds where it would.
-        assert_eq!(
-            run(work.path(), "echo \"${CARGO_TARGET_DIR-none}\"", None).trim(),
-            "none"
-        );
-
-        let kept = tempfile::tempdir().unwrap();
-        run(kept.path(), "true", Some("w-2"));
-        let unnamed = home.path().join(".cache").join("paja-target").join("w-3");
-        std::fs::create_dir_all(&unnamed).unwrap();
-        let removed = work.path().to_path_buf();
-        drop(work);
-        assert!(!removed.exists());
-        // Used a moment ago, the build stays: the worktree may only look gone for now.
-        run(kept.path(), PRUNE_TARGETS, None);
-        assert!(dir.is_dir(), "a build in use was removed");
-        // Both builds unused since 2000: only whether its worktree is there decides.
-        let targets = home.path().join(".cache").join("paja-target");
-        run(
-            &targets,
-            "touch -t 200001010000 w-1/.paja-dir w-1 w-2/.paja-dir w-2",
-            None,
-        );
-        run(kept.path(), PRUNE_TARGETS, None);
-        assert!(!dir.exists(), "the gone worktree's build stayed");
-        assert!(targets.join("w-2").join(TARGET_DIR_FILE).is_file());
-        assert!(
-            unnamed.is_dir(),
-            "a directory that names no worktree was removed"
-        );
-    }
-
-    /// Pruning never follows a symlink: not the build root, not a build directory, not a
-    /// marker. (Unix only: Windows needs privileges to make symlinks.)
-    #[cfg(unix)]
-    #[test]
-    fn pruning_never_follows_a_symlink() {
-        use std::os::unix::fs::symlink;
-        let home = tempfile::tempdir().unwrap();
-        let sh = |script: &str| {
-            let out = Command::new("sh")
-                .args(["-c", script])
-                .current_dir(home.path())
-                .env("HOME", home.path())
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{out:?}");
-        };
-        // A stale build of a gone worktree, outside the build root.
-        let elsewhere = home.path().join("elsewhere");
-        let stale = elsewhere.join("b");
-        std::fs::create_dir_all(&stale).unwrap();
-        std::fs::write(stale.join(TARGET_DIR_FILE), "/gone/worktree\n").unwrap();
-        sh("touch -t 200001010000 elsewhere/b/.paja-dir elsewhere/b");
-        let root = home.path().join(".cache").join("paja-target");
-        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
-
-        // The build root itself is a symlink.
-        symlink(&elsewhere, &root).unwrap();
-        sh(PRUNE_TARGETS);
-        assert!(stale.is_dir(), "pruned through a symlinked build root");
-        std::fs::remove_file(&root).unwrap();
-
-        // A build directory that is a symlink, and one whose marker is.
-        std::fs::create_dir_all(&root).unwrap();
-        symlink(&stale, root.join("linked")).unwrap();
-        let marked = root.join("marked");
-        std::fs::create_dir_all(&marked).unwrap();
-        symlink(stale.join(TARGET_DIR_FILE), marked.join(TARGET_DIR_FILE)).unwrap();
-        sh("touch -h -t 200001010000 .cache/paja-target/linked .cache/paja-target/marked/.paja-dir .cache/paja-target/marked");
-        sh(PRUNE_TARGETS);
-        assert!(stale.is_dir(), "pruned through a symlinked build directory");
-        assert!(
-            root.join("linked").symlink_metadata().is_ok(),
-            "removed a symlinked build directory"
-        );
-        assert!(marked.is_dir(), "pruned by a symlinked marker");
     }
 
     #[test]
@@ -1125,7 +1005,7 @@ mod tests {
     }
 
     /// `root` as the shell spells it, so the test doesn't depend on the host's path style.
-    fn shell_path(root: &Path) -> String {
+    pub(super) fn shell_path(root: &Path) -> String {
         if cfg!(windows) {
             windows_spelling(&root.to_string_lossy()).unwrap()
         } else {

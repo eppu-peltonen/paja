@@ -82,6 +82,9 @@ pub(in crate::mestari) enum Checks {
         verdict: RoundVerdict,
         failure: String,
     },
+    /// The checks failed because the sandbox's disk stayed full, after a prune and a wait for
+    /// space: its largest directories, each a path and its size in bytes.
+    DiskFull(Vec<(String, u64)>),
 }
 
 /// What the review found.
@@ -103,6 +106,9 @@ pub(in crate::mestari) enum Landed {
         verdict: RoundVerdict,
         failure: String,
     },
+    /// The default branch moved after the review, and the checks on the merge failed because the
+    /// sandbox's disk stayed full: its largest directories, each a path and its size in bytes.
+    DiskFull(Vec<(String, u64)>),
     /// CI failed on `commit` (`why`); `left` is what the change would have landed without.
     CiRed {
         commit: String,

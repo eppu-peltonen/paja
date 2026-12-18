@@ -13,7 +13,7 @@ use super::progress::progress;
 use super::vcs::{choose_lease, Vcs};
 use super::world::ToLand;
 use super::{stop_point, CiMode, RunReport, Scene, CI_FILE};
-use crate::ahjo::{self, Env};
+use crate::ahjo::Env;
 use crate::comment::{redact_for_comment, QUOTED_CHARS};
 use crate::forge::{
     no_merge_method, Forge, MergeMethod, NewPullRequest, RepoSettings, Unmergeable, Unmerged,
@@ -260,7 +260,7 @@ pub(super) fn land(
     }
     // Free the worktree first: gh deletes the local branch too, which git refuses while a
     // worktree has it checked out.
-    ahjo::remove(home, &env.name, true)?;
+    super::item_env::free(home, env)?;
     merge(&on, &pr, method, config.ci)
 }
 
@@ -546,7 +546,7 @@ pub(super) fn escalated(
     rounds: u32,
 ) -> Result<RunReport> {
     // The branch keeps the work; the worktree and its ports are freed.
-    let _ = ahjo::remove(home, &env.name, true);
+    let _ = super::item_env::free(home, env);
     let failed = escalate(home, repo, item, question, brief, rounds)?;
     progress(&parked_line(
         &format!("#{} needs a decision", item.number),

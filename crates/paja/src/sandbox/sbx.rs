@@ -8,9 +8,9 @@ use anyhow::{bail, Context, Result};
 
 use super::{
     draining_stdin, env_of, in_sandbox_path, keep_stdin, probe_fix, redirect_from, script_hash,
-    setup_root, target_key, transcript_script, wrap, Backend, Choice, Run, Sandbox, Step, Why,
-    PROGRAM_VAR, PRUNE_TARGETS, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
-    TARGET_VAR, TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
+    setup_root, transcript_script, worktree, wrap, Backend, Choice, Disk, Run, Sandbox, Step,
+    StepEnd, Why, PROGRAM_VAR, SCRATCH, SETUP_FILE, SETUP_MARKER, SETUP_TAIL_LINES, SETUP_USER,
+    TOOLCHAIN_CHECK, WORKTREE_GITDIR_VAR, WORKTREE_ROOT_VAR,
 };
 
 #[derive(Clone, Debug)]
@@ -79,6 +79,45 @@ impl Sandbox for Sbx {
             self.program, self.name
         ))
     }
+
+    /// Ends every process in the sandbox that carries `cmd`'s step tag ([`worktree::end_step`]),
+    /// also ones handed over to the sandbox's first process; no other step's.
+    fn step_end(&self, cmd: &Command) -> StepEnd {
+        let prefix = format!("{}=", worktree::STEP_VAR);
+        let tag = cmd
+            .get_args()
+            .filter_map(|arg| arg.to_str()?.strip_prefix(&prefix).map(String::from))
+            .next();
+        let sbx = self.clone();
+        StepEnd(tag.map(|tag| -> Box<dyn FnOnce() + Send> {
+            Box::new(move || {
+                let _ = sbx.exec_ok(&worktree::end_step(&tag));
+            })
+        }))
+    }
+
+    fn disk(&self) -> Option<Disk> {
+        let out = self
+            .exec_output(None, None, &worktree::disk_script())
+            .ok()?;
+        worktree::disk(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    fn free_space(&self) -> Option<u64> {
+        let out = self.exec_output(None, None, worktree::FREE_SCRIPT).ok()?;
+        worktree::disk(&String::from_utf8_lossy(&out.stdout)).map(|disk| disk.free)
+    }
+
+    fn prune(&self) {
+        let _ = self.exec_ok(worktree::PRUNE_TARGETS);
+        let _ = self.exec_ok(worktree::PRUNE_TMP);
+    }
+
+    fn worktree_removed(&self, dir: &Path) {
+        if let Ok(root) = in_sandbox_path(dir) {
+            let _ = self.exec_ok(&worktree::remove_build(&worktree::target_key(&root)));
+        }
+    }
 }
 
 mod name;
@@ -127,29 +166,7 @@ pub(super) fn start(
     setup: Option<&str>,
     git_dir: &Path,
 ) -> Result<Sbx> {
-    let program = choice
-        .program
-        .as_deref()
-        .context("no sandbox program was chosen")?;
-    let listed = crate::platform::command(program)
-        .args(["ls", "--json"])
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
-    let shared = Sbx {
-        program: program.to_string(),
-        why: choice.why,
-        name: super::NAME.to_string(),
-    };
-    let probe = || {
-        shared.exec_ok("true").is_ok() && mounts.iter().all(|m| shared.exec_in(m, "true").is_ok())
-    };
-    let sbx = Sbx {
-        name: name::choose(listed.as_deref(), mounts, git_dir, probe),
-        ..shared.clone()
-    };
+    let sbx = named(choice, mounts, git_dir)?;
     if sbx.exec_ok("true").is_err() {
         sbx.create(mounts)?;
     }
@@ -168,7 +185,7 @@ pub(super) fn start(
         }
     }
     // Build directories of removed worktrees would otherwise fill the sandbox's disk.
-    let _ = sbx.exec_ok(PRUNE_TARGETS);
+    let _ = sbx.exec_ok(worktree::PRUNE_TARGETS);
     // Before the setup, which downloads from them.
     sbx.allow_registries();
     if let Some(script) = setup {
@@ -192,6 +209,40 @@ pub(super) fn start(
         })?;
     }
     Ok(sbx)
+}
+
+/// The repository's sandbox as [`start`] names it ([`name::choose`]), whether or not it is there.
+fn named(choice: &Choice, mounts: &[PathBuf], git_dir: &Path) -> Result<Sbx> {
+    let program = choice
+        .program
+        .as_deref()
+        .context("no sandbox program was chosen")?;
+    let listed = crate::platform::command(program)
+        .args(["ls", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+    let shared = Sbx {
+        program: program.to_string(),
+        why: choice.why,
+        name: super::NAME.to_string(),
+    };
+    let probe = || {
+        shared.exec_ok("true").is_ok() && mounts.iter().all(|m| shared.exec_in(m, "true").is_ok())
+    };
+    Ok(Sbx {
+        name: name::choose(listed.as_deref(), mounts, git_dir, probe),
+        ..shared.clone()
+    })
+}
+
+/// The sandbox [`start`] would use, when it is already there and runs commands; it is never
+/// created, set up or pruned here.
+pub(super) fn running(choice: &Choice, mounts: &[PathBuf], git_dir: &Path) -> Option<Sbx> {
+    let sbx = named(choice, mounts, git_dir).ok()?;
+    sbx.exec_ok("true").is_ok().then_some(sbx)
 }
 
 impl Sbx {
@@ -290,7 +341,7 @@ impl Sbx {
     }
 
     /// The command that runs `argv` in the sandbox, in `dir`, with exactly `env` set, plus
-    /// [`TARGET_VAR`], which the wrapper turns into `CARGO_TARGET_DIR`. The
+    /// [`worktree::TARGET_VAR`], which the wrapper turns into `CARGO_TARGET_DIR`, and the step's tag ([`worktree::STEP_VAR`]). The
     /// sandbox does not inherit the host's environment, so nothing else reaches it.
     pub(super) fn command(
         &self,
@@ -304,8 +355,13 @@ impl Sbx {
         for (key, value) in env {
             cmd.arg("-e").arg(format!("{key}={value}"));
         }
-        cmd.arg("-e")
-            .arg(format!("{TARGET_VAR}={}", target_key(&root)));
+        let key = worktree::target_key(&root);
+        cmd.arg("-e").arg(format!(
+            "{}={}",
+            worktree::STEP_VAR,
+            worktree::step_tag(&key)
+        ));
+        cmd.arg("-e").arg(format!("{}={key}", worktree::TARGET_VAR));
         // A worktree's `.git` file holds a host path the sandbox can't resolve; the shim
         // gives git the sandbox's spelling of it.
         if let Ok(dot_git) = std::fs::read_to_string(dir.join(".git")) {
@@ -435,5 +491,50 @@ mod tests {
         for host in super::REGISTRIES {
             assert!(safety.contains(&format!("`{host}`")), "{host}");
         }
+    }
+
+    /// The guard `step_end` gives for a command `command` made ends that very step: dropped, it
+    /// runs the kill script in the sandbox with the tag the command carries, and only then.
+    #[cfg(unix)]
+    #[test]
+    fn a_step_s_end_runs_the_kill_script_for_the_tag_its_command_carries() {
+        use super::super::{worktree, Sandbox};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("sbx.log");
+        let program = dir.path().join("sbx");
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let sbx = super::Sbx {
+            program: program.to_string_lossy().into_owned(),
+            name: "paja".into(),
+            why: super::Why::Set,
+        };
+        let cmd = sbx.command(dir.path(), &[], &["true".to_string()]).unwrap();
+        let prefix = format!("{}=", worktree::STEP_VAR);
+        let tag = cmd
+            .get_args()
+            .find_map(|a| a.to_str()?.strip_prefix(&prefix).map(String::from))
+            .expect("the command carries a step tag");
+        // Another command's step, which must not be ended.
+        let other = sbx.command(dir.path(), &[], &["true".to_string()]).unwrap();
+        let other_tag = other
+            .get_args()
+            .find_map(|a| a.to_str()?.strip_prefix(&prefix).map(String::from))
+            .unwrap();
+        let ended = sbx.step_end(&cmd);
+        assert!(
+            !log.exists(),
+            "the step was ended before its guard was dropped"
+        );
+        drop(ended);
+        let logged = std::fs::read_to_string(&log).unwrap();
+        assert!(logged.starts_with("exec "), "{logged}");
+        assert!(logged.contains(&worktree::end_step(&tag)), "{logged}");
+        assert!(!logged.contains(&other_tag), "{logged}");
     }
 }

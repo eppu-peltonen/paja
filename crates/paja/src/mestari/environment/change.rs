@@ -332,7 +332,7 @@ fn hold(scene: &Scene, round: u32, held: EnvironmentHeld) -> Result<RunReport> {
     );
     let mut brief = own_brief(item, &question, &happened, round);
     brief.options = vec![super::APPROVE.to_string(), "reject".to_string()];
-    let _ = ahjo::remove(home, &scene.env.name, true);
+    let _ = super::super::item_env::free(home, scene.env);
     let mut event = Escalated::new(&item.repo, item.number, round);
     event.environment = Some(held);
     let failed = escalate_as(home, repo, item, &question, Some(&brief), event)?;
@@ -353,7 +353,7 @@ fn hold(scene: &Scene, round: u32, held: EnvironmentHeld) -> Result<RunReport> {
 /// run starts from there with the new toolchain. The branch keeps the work; the worktree is freed.
 fn queued(scene: &Scene, round: u32, pr: &str) -> Result<RunReport> {
     let (home, item) = (scene.home, scene.item);
-    let _ = ahjo::remove(home, &scene.env.name, true);
+    let _ = super::super::item_env::free(home, scene.env);
     let note = format!("the environment change {pr} landed; the item goes on with it");
     jono::set_status(home, &item.repo, item.number, Status::Queued, Some(&note))?;
     progress(&format!("#{}: {note}", item.number));

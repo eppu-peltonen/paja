@@ -1127,6 +1127,7 @@ fn a_closed_stdout_ends_paja_with_its_exit_code_not_a_panic() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let _end_on_panic = EndOnPanic(run.id());
         drop(run.stdout.take());
         let output = output_within(run, std::time::Duration::from_secs(60));
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -4691,6 +4692,113 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
     );
 }
 
+/// The directory name the sandbox builds a worktree at `root` in (`target_key` in
+/// `sandbox/worktree.rs`): its last component and the start of an FNV-1a hash of the path.
+#[cfg(unix)]
+fn target_key(root: &str) -> String {
+    let name: String = root
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('.')
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in root.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{name}-{}", &format!("{hash:016x}")[..12])
+}
+
+/// A sync that frees a closed, parked item's environment removes its build directory and
+/// temporary folder in the repository's sandbox at once, and leaves another worktree's.
+#[cfg(unix)]
+#[test]
+fn a_sync_that_frees_a_closed_parked_items_environment_removes_its_build_in_the_sandbox() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    std::fs::write(
+        tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "T", "body": "", "url": "https://example.com/5"}]"#,
+    )
+    .unwrap();
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             {LIST_CALL} {listed} ;;\n\
+             {permission}\
+             api*) echo closed ;;\n\
+             *) cat {issues} ;;\nesac\n",
+            issues = slash(&tmp.path().join("issues.json")),
+            listed = list_issues(&slash(tmp.path()), "issues.json"),
+            permission = permission(&slash(tmp.path())),
+        ),
+    );
+    // The repository's sandbox is running.
+    let sbx = fake_sbx(tmp.path());
+    std::fs::write(tmp.path().join("created"), "").unwrap();
+    let vars = [("PAJA_GH", gh.as_path()), ("PAJA_SBX", sbx.as_path())];
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &vars);
+    assert!(ok, "{report}");
+    let (ok, set) = paja_with(
+        &home,
+        &repo,
+        &["work", "set", "5", "escalated", "--note", "Which API?"],
+        &vars,
+    );
+    assert!(ok, "{set}");
+    let path = tmp.path().join("tree-5");
+    let branch = format!("paja/{WORK_5}");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &branch,
+            path.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, WORK_5, &repo, &path);
+    // Its build, with its tests' temporary folder, and another worktree's.
+    let targets = tmp.path().join("sbx-home/.cache/paja-target");
+    let key = target_key(path.to_str().unwrap());
+    let build = targets.join(&key);
+    std::fs::create_dir_all(build.join(".paja-tmp/.tmpA")).unwrap();
+    std::fs::write(build.join(".paja-dir"), format!("{}\n", path.display())).unwrap();
+    let other = targets.join("other-0123456789ab");
+    std::fs::create_dir_all(other.join(".paja-tmp")).unwrap();
+    std::fs::write(other.join(".paja-dir"), "/elsewhere\n").unwrap();
+
+    std::fs::write(tmp.path().join("issues.json"), "[]").unwrap();
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &vars);
+    assert!(ok, "{report}");
+    assert_eq!(report["freed"], serde_json::json!([WORK_5]), "{report}");
+    assert!(!path.exists());
+    let log = std::fs::read_to_string(tmp.path().join("sbx.log")).unwrap();
+    assert!(log.contains(&format!("paja-target/{key}")), "{log}");
+    assert!(!build.exists(), "the freed environment's build stayed");
+    assert!(
+        other.join(".paja-tmp").is_dir(),
+        "another worktree's build went"
+    );
+}
+
 #[test]
 fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
     let tmp = tempfile::tempdir().unwrap();
@@ -5450,6 +5558,7 @@ fn a_run_resumes_an_item_an_interrupted_run_left_active() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     // Stop the run mid-build, as Ctrl-C or a closed terminal would.
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
@@ -5500,6 +5609,7 @@ fn a_run_holds_the_repository_marker_for_its_whole_life() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
         if let Some(status) = run.try_wait().unwrap() {
@@ -5591,6 +5701,7 @@ fn interrupt_run(f: &Factory, marker: &str) {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     // Generous: on a loaded Windows CI runner the whole suite runs for minutes, and a run can take
     // a minute to reach its step. A run that already exited fails at once instead of waiting.
@@ -5665,7 +5776,8 @@ fn a_run_stopped_twice_in_a_fix_keeps_its_round_and_its_blockers() {
 }
 
 /// Start `paja run` in a process group of its own, as a terminal runs it, with the fake
-/// builder waiting on `slow` until the test lets it finish.
+/// builder waiting on `slow` until the test lets it finish. The caller holds an [`EndOnPanic`]
+/// for it until the test ends; one that never reached the builder is ended here.
 #[cfg(unix)]
 fn slow_run(f: &Factory) -> std::process::Child {
     use std::os::unix::process::CommandExt;
@@ -5888,6 +6000,7 @@ fn the_first_ctrl_c_lets_the_step_finish_and_the_next_run_resumes() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     let mut run = slow_run(&f);
+    let _end_on_panic = EndOnPanic(run.id());
     ctrl_c(&run);
     // The builder isn't in paja's process group, so it is still working, and so is paja.
     assert!(
@@ -5941,6 +6054,7 @@ fn a_second_ctrl_c_stops_at_once_and_ends_the_agent() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     let run = slow_run(&f);
+    let _end_on_panic = EndOnPanic(run.id());
     ctrl_c(&run);
     ctrl_c(&run);
     let started = std::time::Instant::now();
@@ -5969,6 +6083,7 @@ fn closing_the_terminal_ends_the_agent_with_paja() {
     let f = Factory::new("true\n", "land");
     let dir = f.tmp.path();
     let run = slow_run(&f);
+    let _end_on_panic = EndOnPanic(run.id());
     // A closed terminal sends SIGHUP to the whole process group.
     let group = format!("-{}", run.id());
     let sent = Command::new("kill")
@@ -6023,6 +6138,7 @@ fn an_interrupted_builder_session_is_resumed_by_the_next_run() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
         assert!(
@@ -6276,6 +6392,7 @@ fn lines_to_first_wait_of_every(f: &Factory, vars: &[(&str, &Path)]) -> (String,
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(every.id());
     // Every wait line, whatever its reason, ends the search, so a pass that fails instead of
     // idling can't keep the test reading forever.
     let waiting = BufReader::new(every.stderr.take().unwrap())
@@ -8574,6 +8691,35 @@ fn the_person_s_approval_lands_the_held_commit_without_building_or_reviewing_aga
     assert!(f.gh_log().contains("pr merge"), "{}", f.gh_log());
 }
 
+/// An item held at the safety boundary frees its environment, and with it, at once, its build
+/// directory and temporary folder in the sandbox: nothing is left for the hourly prune.
+#[test]
+fn a_change_held_at_the_boundary_leaves_no_build_in_the_sandbox() {
+    let f = boundary_factory(HOOK_BOUNDARY, true, "");
+    let sbx = fake_sbx(f.tmp.path());
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &f.claude)
+        .env("PAJA_SBX", &sbx)
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    held_at_the_boundary(&f, &report, &stderr);
+    let log = std::fs::read_to_string(f.tmp.path().join("sbx.log")).unwrap();
+    assert!(log.contains(" -e PAJA_TARGET="), "{log}");
+    let targets = f.tmp.path().join("sbx-home/.cache/paja-target");
+    let left: Vec<_> = std::fs::read_dir(&targets)
+        .unwrap_or_else(|e| panic!("{}: {e}", targets.display()))
+        .map(|d| d.unwrap().path())
+        .filter(|d| d.join(".paja-dir").is_file())
+        .collect();
+    assert!(left.is_empty(), "{left:?}\n{stderr}");
+}
+
 #[test]
 fn a_change_held_in_a_later_round_lands_as_that_round_once_approved() {
     let f = boundary_factory(HOOK_BOUNDARY, true, "");
@@ -9215,6 +9361,7 @@ fn run_item_says_when_it_skips_an_item_left_active() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(run.id());
     // Stop the run mid-build of #5, so it stays active.
     let started = std::time::Instant::now();
     while !dir.join("hanging").exists() {
@@ -13331,7 +13478,7 @@ fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
     let mut stdin = pool.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
     stdin.flush().unwrap();
-    let output = pool.wait_with_output().unwrap();
+    let output = pool.take().wait_with_output().unwrap();
     let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap_or_default();
     assert!(output.status.success(), "{err}");
     let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
@@ -14541,6 +14688,7 @@ fn a_changed_limit_wakes_a_run_every_waiting_on_a_hold() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(every.id());
     let stderr = every.stderr.take().unwrap();
     // A run that never prints a line the test waits for would block it forever: a watchdog ends
     // the run after two minutes, which closes stderr, so the test fails instead of hanging.
@@ -15120,6 +15268,7 @@ fn run_every_waits_for_the_reset_instead_of_polling() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(every.id());
     let waiting = BufReader::new(every.stderr.take().unwrap())
         .lines()
         .map(|line| line.unwrap())
@@ -15899,6 +16048,7 @@ fn a_hook_without_mestaris_list_blocks_everything() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(child.id());
     use std::io::Write;
     let input = serde_json::json!({
         "tool_name": "Bash",
@@ -16057,7 +16207,7 @@ fn agents_and_checks_run_through_the_sandbox() {
     assert_eq!(log.matches("create --name paja-").count(), 1, "{log}");
     assert!(!log.contains("create --name paja claude"), "{log}");
     assert!(log.contains("test -f feature.txt"), "{log}");
-    // The build agent, the check and the reviewer each build with cargo on the sandbox's own
+    // The build agent, the check and the reviewer each built with cargo on the sandbox's own
     // disk, not in the mounted worktree, which on Windows loses the compiler's files.
     assert!(log.matches(" -e PAJA_TARGET=").count() >= 3, "{log}");
     let targets = f.tmp.path().join("sbx-home/.cache/paja-target");
@@ -16065,10 +16215,13 @@ fn agents_and_checks_run_through_the_sandbox() {
         .unwrap_or_else(|e| panic!("{}: {e}", targets.display()))
         .map(|d| d.unwrap().path())
         .collect();
+    // Each built there, and the landed item's build went at once with its environment; every
+    // command carried its step's tag, by which what a step leaves running is ended.
     assert!(
-        built.iter().any(|d| d.join(".paja-dir").is_file()),
+        !built.iter().any(|d| d.join(".paja-dir").is_file()),
         "{built:?}"
     );
+    assert!(log.matches(" -e PAJA_STEP=").count() >= 3, "{log}");
     assert!(
         log.matches("--output-format stream-json").count() >= 2,
         "{log}"
@@ -16909,6 +17062,7 @@ fn started_unconfirmed(
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
+        let _end_on_panic = EndOnPanic(every.id());
         let lines: Vec<String> = BufReader::new(every.stderr.take().unwrap())
             .lines()
             .map(|line| line.unwrap())
@@ -17389,6 +17543,7 @@ fn hook_with(args: &[&str], input: &str) -> (Option<i32>, String) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let _end_on_panic = EndOnPanic(child.id());
     child
         .stdin
         .take()
@@ -21966,8 +22121,182 @@ fn pool_factory_with(four: bool, checks: &str) -> Factory {
     f
 }
 
+/// A fake `sbx` for a pool's disk: commands run in `dir` with `sbx-home` as HOME, where a `df`
+/// reports the free space written in `df-free` (KiB), and the prune of `/tmp` is only noted (as
+/// `pruned-tmp`), never run on this machine.
 #[cfg(unix)]
-fn start_pool(f: &Factory, workers: &str) -> std::process::Child {
+fn sbx_with_df(dir: &Path) -> std::path::PathBuf {
+    let d = slash(dir);
+    let sbx = program(
+        dir,
+        "sbx",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> {d}/sbx.log\n\
+             case \"$1\" in\nexec) shift\n\
+             HOME={d}/sbx-home; export HOME\n\
+             while [ \"$1\" != \"--\" ]; do case \"$1\" in -w) cd \"$2\"; shift 2 ;; -e) export \"$2\"; shift 2 ;; *) shift ;; esac; done\n\
+             shift\n\
+             case \"$*\" in *\"cc --version\"*) exit 0 ;; *'/tmp/.tmp*'*) : > {d}/pruned-tmp; exit 0 ;; esac\n\
+             exec \"$@\" ;;\nesac\n"
+        ),
+    );
+    let bin = dir.join("sbx-home/.local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    program(
+        &bin,
+        "df",
+        &format!(
+            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted'\n\
+             echo \"/dev/x 100 1 $(cat {d}/df-free) 1% /\"\n"
+        ),
+    );
+    sbx
+}
+
+/// Room for exactly one more build (5 GB) and two free workers: the pool admits one, and the
+/// next waits for disk space over the ticks that follow, since the build just started doesn't
+/// show on the disk yet.
+#[cfg(unix)]
+#[test]
+fn a_pool_counts_the_room_of_a_build_just_started_before_its_disk_shows_it() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let sbx = sbx_with_df(dir);
+    std::fs::write(dir.join("df-free"), "5242880\n").unwrap();
+    let pool = start_pool_with(&f, "2", |cmd| {
+        cmd.env("PAJA_SBX", &sbx);
+    });
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    wait_until(&f, "the pool waiting for disk space", || {
+        events_of(&f, "pool.disk")
+            .iter()
+            .any(|e| e["data"]["waits"] == true)
+    });
+    // Many ticks, and a fresh reading of the same 5 GB: still only Alpha.
+    std::thread::sleep(std::time::Duration::from_secs(12));
+    assert_eq!(events_of(&f, "pool.admitted").len(), 1);
+    assert!(!holding(&f, "Beta"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert!(
+        status["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["why"]
+                .as_str()
+                .unwrap()
+                .starts_with("waits for disk space")),
+        "{status}"
+    );
+    // The empty pool had room for its one build: nothing was pruned.
+    assert!(!dir.join("pruned-tmp").exists());
+    std::fs::write(dir.join("df-free"), "41943040\n").unwrap();
+    release(&f, "Alpha");
+    wait_until(&f, "Beta building", || holding(&f, "Beta"));
+    release(&f, "Beta");
+    wait_until(&f, "Gamma building", || holding(&f, "Gamma"));
+    release(&f, "Gamma");
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+}
+
+/// A pool admits another item only when the sandbox's disk has room for its build. With too
+/// little room it prunes once with nothing running and still admits one, records `pool.disk`,
+/// and `paja pool status` says the next item waits for disk space; once there is room again,
+/// the rest go on.
+#[cfg(unix)]
+#[test]
+fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let sbx = sbx_with_df(dir);
+    // 1 GB free: no room for a build.
+    std::fs::write(dir.join("df-free"), "1048576\n").unwrap();
+    let pool = start_pool_with(&f, "2", |cmd| {
+        cmd.env("PAJA_SBX", &sbx);
+    });
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    wait_until(&f, "the pool waiting for disk space", || {
+        events_of(&f, "pool.disk")
+            .iter()
+            .any(|e| e["data"]["waits"] == true)
+    });
+    assert!(
+        dir.join("pruned-tmp").exists(),
+        "the empty pool didn't prune"
+    );
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    let waiting = status["waiting"].as_array().unwrap();
+    assert!(
+        waiting.iter().any(|w| w["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("waits for disk space")),
+        "{status}"
+    );
+    // A second worker is free, but the disk holds it back.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(events_of(&f, "pool.admitted").len(), 1);
+    assert!(!holding(&f, "Beta"));
+    // Room for builds again: the rest go on.
+    std::fs::write(dir.join("df-free"), "20971520\n").unwrap();
+    release(&f, "Alpha");
+    wait_until(&f, "Beta building", || holding(&f, "Beta"));
+    release(&f, "Beta");
+    wait_until(&f, "Gamma building", || holding(&f, "Gamma"));
+    release(&f, "Gamma");
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+    let disk = events_of(&f, "pool.disk");
+    assert_eq!(disk.last().unwrap()["data"]["waits"], false, "{disk:?}");
+    // Admission reads only the free space (`df`), never the sizes of directories (`du`).
+    let log = std::fs::read_to_string(dir.join("sbx.log")).unwrap();
+    assert!(log.contains("df -Pk"), "{log}");
+    assert!(!log.contains("du -sk"), "{log}");
+}
+
+/// A pool a test started: it owns the `paja run --every` and ends it when the test panics, as
+/// [`EndOnPanic`] does (closing its stdin doesn't stop a pool); [`stop_pool`] stops it the
+/// usual way.
+#[cfg(unix)]
+struct RunningPool(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl RunningPool {
+    /// The child, which the pool owns until [`stop_pool`] takes it.
+    fn take(mut self) -> std::process::Child {
+        self.0.take().unwrap()
+    }
+}
+
+#[cfg(unix)]
+impl std::ops::Deref for RunningPool {
+    type Target = std::process::Child;
+    fn deref(&self) -> &std::process::Child {
+        self.0.as_ref().unwrap()
+    }
+}
+
+#[cfg(unix)]
+impl std::ops::DerefMut for RunningPool {
+    fn deref_mut(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().unwrap()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RunningPool {
+    fn drop(&mut self) {
+        if let (Some(child), true) = (&self.0, std::thread::panicking()) {
+            end_process(child.id());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn start_pool(f: &Factory, workers: &str) -> RunningPool {
     start_pool_with(f, workers, |_| {})
 }
 
@@ -21977,7 +22306,7 @@ fn start_pool_with(
     f: &Factory,
     workers: &str,
     configure: impl FnOnce(&mut Command),
-) -> std::process::Child {
+) -> RunningPool {
     let log = std::fs::File::create(f.tmp.path().join("pool.err")).unwrap();
     let mut cmd = paja_command();
     configure(&mut cmd);
@@ -21998,6 +22327,7 @@ fn start_pool_with(
         .stdout(Stdio::piped())
         .stderr(log)
         .spawn()
+        .map(|child| RunningPool(Some(child)))
         .unwrap()
 }
 
@@ -22231,8 +22561,9 @@ fn a_pools_worker_never_chooses_the_host_for_itself() {
 /// Stop the pool with a `stop` line and return its stdout lines, one report per item. A pool that
 /// went idle first may also have run the daily triage: that line is not an item's.
 #[cfg(unix)]
-fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
+fn stop_pool(f: &Factory, pool: RunningPool) -> Vec<Value> {
     use std::io::Write as _;
+    let mut pool = pool.take();
     let mut stdin = pool.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
     stdin.flush().unwrap();
@@ -23019,7 +23350,7 @@ fn a_stopping_pools_workers_leave_the_stop_now_hint_to_the_pool() {
     };
     wait_until(&f, "the worker saying it stops", worker_stopping);
     release(&f, "Alpha");
-    let output = output_within(pool, std::time::Duration::from_secs(120));
+    let output = output_within(pool.take(), std::time::Duration::from_secs(120));
     let err = std::fs::read_to_string(&err_path).unwrap();
     assert!(output.status.success(), "{err}");
     assert!(

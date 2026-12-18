@@ -158,6 +158,39 @@ code. Paja stops and runs no git or gh in that repository, not even to clean up.
 starting a run (`paja run --tamper-checked` clears it and runs). When no stop held the repository it says so and changes
 nothing (`was_locked: false` with `--json`).
 
+### The sandbox's disk is full
+
+```text
+No space left on device
+```
+
+in a check's output means the sandbox's disk filled up, not that the change is wrong. Every item's run shares one
+sandbox, and each worktree has a build directory there (`~/.cache/paja-target/<worktree>-<hash>`) of up to a few
+gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps the disk clear on its own:
+
+- When an item's environment is removed (it landed, was parked or ended, or a sync freed it because its parked item's
+  issue was closed), its build directory and temporary folder are removed at once. Another worktree's are never
+  touched.
+- When a check command or an agent's session ends, however it ended, the processes it started that still run in the
+  sandbox (a `paja run --every` a stopped test left behind, say) are ended. Another step's are never touched.
+- Whenever Paja starts the sandbox, it removes the build directories of worktrees that are gone and that nothing used
+  for an hour: what a run that was stopped left behind.
+- A pool admits another item only when the disk has room for one more build (4 GB), counting 4 GB as taken for each
+  item started in the last 15 minutes, whose build may not show yet. Until then the item waits, and
+  `paja pool status` and Desk say it `waits for disk space`, with the free and the needed space. A pool with nothing
+  running still admits one, after a prune, so it never stands still.
+- When a check fails on a full disk (its output says so, or less than 512 MB is free), the run doesn't send it to the
+  builder and uses up no round: Paja removes what is safe to remove (build directories of gone worktrees and test
+  folders in `/tmp`, in both of which nothing changed for an hour) and runs the checks again on the same commit. If the
+  disk is still full, the run waits for space, up to 30 minutes, and runs them again once there is room. A failure
+  that still says the disk is full when it has room for a build (4 GB) is the change's, and goes to the builder.
+
+After those 30 minutes the item is parked with a question that names the sandbox's largest directories, and you get one
+notice. Free space, then answer it (`paja work answer <number> "freed"`), and the run goes on. To
+see what takes the room: `sbx exec <name> sh -c 'du -sh ~/.cache/paja-target/* /tmp/* 2>/dev/null | sort -h | tail'`
+(the sandbox is `paja` unless `PAJA_SBX_NAME` names another). Remove only what no running item needs: a build directory
+whose `.paja-dir` names a worktree that no longer exists is safe to remove; so are old folders in `/tmp`.
+
 ### An item was escalated
 
 ```text

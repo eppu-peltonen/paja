@@ -7,7 +7,6 @@ use anyhow::Result;
 use super::super::progress::progress;
 use super::super::{clip, RunReport, Scene};
 use super::Ruling;
-use crate::ahjo;
 use crate::jono::Status;
 use crate::run::{Arbitrated, RulingVerdict};
 
@@ -41,7 +40,7 @@ pub(super) fn wait(
     } = *scene;
     let note = note(item.number, question, ruling.answer.trim(), why);
     // The branch keeps the work; the worktree and its ports are freed, as for an escalation.
-    let _ = ahjo::remove(home, &env.name, true);
+    let _ = super::super::item_env::free(home, env);
     super::super::set_status(home, repo, item.number, Status::Waiting, Some(&note))?;
     super::super::publish::parked(home, repo, item);
     progress(&format!(
