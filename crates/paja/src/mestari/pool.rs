@@ -89,6 +89,8 @@ struct Worker {
     plan: Plan,
     /// The `pool.worker` event that started it.
     started_seq: u64,
+    /// When it started: its build reaches its size on the disk only some minutes later.
+    started: Instant,
     child: Child,
     stdin: Option<ChildStdin>,
     report: mpsc::Receiver<String>,
@@ -389,6 +391,25 @@ impl Pool<'_> {
         Ok(())
     }
 
+    /// Keep worker `worker`, just spawned (`spawned`) for item `number` and its `plan` after its
+    /// `pool.worker` start event at `seq`.
+    fn hire(&mut self, worker: u32, number: u64, plan: Plan, seq: u64, spawned: Spawned) {
+        let (child, stdin, report) = spawned;
+        let kept = Worker {
+            number,
+            plan,
+            started_seq: seq,
+            started: Instant::now(),
+            child,
+            stdin,
+            report,
+            seen_seq: seq,
+            stage: Stage::Starting,
+            step: None,
+        };
+        self.workers.insert(worker, kept);
+    }
+
     /// Hand up to `free` workers the next items a run could take whose files don't overlap a
     /// running item's, planning each first, and plan ahead for a pool of `target` workers.
     /// Returns how many started.
@@ -490,20 +511,8 @@ impl Pool<'_> {
             match spawn(self.repo, self.backend, worker, item.number) {
                 Ok((child, stdin, report)) => {
                     progress(&format!("worker {worker}: #{} {}", item.number, item.title));
-                    self.workers.insert(
-                        worker,
-                        Worker {
-                            number: item.number,
-                            plan: plan.clone(),
-                            started_seq: start.seq,
-                            child,
-                            stdin,
-                            report,
-                            seen_seq: start.seq,
-                            stage: Stage::Starting,
-                            step: None,
-                        },
-                    );
+                    let spawned = (child, stdin, report);
+                    self.hire(worker, item.number, plan.clone(), start.seq, spawned);
                     started += 1;
                 }
                 Err(err) => {
@@ -1191,12 +1200,15 @@ fn spawn_planner(repo: &Path, backend: &crate::sandbox::Choice, number: u64) -> 
 /// Start worker `worker`'s run of item `number`: `paja --json run --item <number>` in the checkout,
 /// which skips the sync the pool did and reads `stop` lines on stdin. Its progress lines are
 /// passed on to stderr with the worker in front; its report comes back on the channel.
+/// A worker's process as [`spawn`] starts it: the child, its stdin and where its report comes.
+type Spawned = (Child, Option<ChildStdin>, mpsc::Receiver<String>);
+
 fn spawn(
     repo: &Path,
     backend: &crate::sandbox::Choice,
     worker: u32,
     number: u64,
-) -> Result<(Child, Option<ChildStdin>, mpsc::Receiver<String>)> {
+) -> Result<Spawned> {
     let exe = std::env::current_exe().context("finding the paja program to start a worker with")?;
     let mut cmd = crate::platform::command(exe);
     crate::sandbox::pass_to(backend, &mut cmd);

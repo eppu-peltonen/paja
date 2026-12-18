@@ -48,6 +48,9 @@ pub(super) trait World {
     fn land(&self, scene: &Scene, vcs: &dyn Vcs, change: &ToLand) -> Result<Landing>;
     /// The sandbox's disk, when it is Paja's to keep clear ([`crate::sandbox::Sandbox::disk`]).
     fn disk(&self) -> Option<Disk>;
+    /// The free space on the sandbox's disk ([`crate::sandbox::Sandbox::free_space`]): cheap,
+    /// where [`World::disk`] also measures the largest directories.
+    fn free_space(&self) -> Option<u64>;
     /// Remove what is safe to remove from the sandbox's disk ([`crate::sandbox::Sandbox::prune`]).
     fn prune(&self);
     /// Wait `time` for space on the disk: an error when the run is stopped meanwhile.
@@ -62,8 +65,8 @@ pub(super) enum Roomy {
     Full(Vec<(String, u64)>),
 }
 
-/// Judge a commit by Vasara's checks (`judge`) until a failure is not the full disk's: on a full
-/// disk ([`disk::is_full`]) the disk is pruned and the checks run again on the same commit, then
+/// Judge a commit by Vasara's checks (`judge`) until a failure is not the full disk's
+/// ([`disk::still_full`]): on a full disk the disk is pruned and the checks run again on the same commit, then
 /// the run waits for space and runs them again once there is room, until [`disk::WAIT_LIMIT`].
 /// None of it is a round or calls the builder, and a check is never counted as passed: past
 /// the limit the disk [`Roomy::Full`] is the answer. Each run of the checks repeats a failed one
@@ -75,8 +78,9 @@ pub(super) fn with_room(
     let mut tried = Tried::Nothing;
     'checks: loop {
         let verdict = judge()?;
-        let free = || world.disk().map(|disk| disk.free);
-        if !(verdict.failure.as_deref()).is_some_and(|failure| disk::is_full(failure, free())) {
+        let full = (verdict.failure.as_deref())
+            .is_some_and(|failure| disk::still_full(failure, world.free_space(), tried));
+        if !full {
             return Ok(Roomy::Judged(verdict));
         }
         loop {
@@ -90,7 +94,7 @@ pub(super) fn with_room(
                 }
                 Next::Wait(time) => {
                     world.wait(time)?;
-                    if disk::has_room(world.disk().map(|disk| disk.free)) {
+                    if disk::has_room(world.free_space()) {
                         progress("the sandbox's disk has room again; running the checks again");
                         continue 'checks;
                     }
@@ -131,6 +135,10 @@ impl World for Live {
 
     fn disk(&self) -> Option<Disk> {
         crate::sandbox::current().disk()
+    }
+
+    fn free_space(&self) -> Option<u64> {
+        crate::sandbox::current().free_space()
     }
 
     fn prune(&self) {

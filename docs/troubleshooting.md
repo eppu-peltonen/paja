@@ -174,13 +174,15 @@ gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps 
   sandbox (a `paja run --every` a stopped test left behind, say) are ended. Another step's are never touched.
 - Whenever Paja starts the sandbox, it removes the build directories of worktrees that are gone and that nothing used
   for an hour: what a run that was stopped left behind.
-- A pool admits another item only when the disk has room for one more build (4 GB). Until then the item waits, and
+- A pool admits another item only when the disk has room for one more build (4 GB), counting 4 GB as taken for each
+  item started in the last 15 minutes, whose build may not show yet. Until then the item waits, and
   `paja pool status` and Desk say it `waits for disk space`, with the free and the needed space. A pool with nothing
   running still admits one, after a prune, so it never stands still.
 - When a check fails on a full disk (its output says so, or less than 512 MB is free), the run doesn't send it to the
   builder and uses up no round: Paja removes what is safe to remove (build directories of gone worktrees and test
   folders in `/tmp`, in both of which nothing changed for an hour) and runs the checks again on the same commit. If the
-  disk is still full, the run waits for space, up to 30 minutes, and runs them again once there is room.
+  disk is still full, the run waits for space, up to 30 minutes, and runs them again once there is room. A failure
+  that still says the disk is full when it has room for a build (4 GB) is the change's, and goes to the builder.
 
 After those 30 minutes the item is parked with a question that names the sandbox's largest directories, and you get one
 notice. Free space, then answer it (`paja work answer <number> "freed"`), and the run goes on. To

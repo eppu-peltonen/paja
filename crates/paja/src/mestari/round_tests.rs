@@ -163,6 +163,8 @@ struct Bench<'a> {
     free: Cell<Option<u64>>,
     pruned_to: Cell<Option<u64>>,
     prunes: Cell<usize>,
+    /// How many times the disk's largest directories were measured ([`World::disk`]).
+    disk_reads: Cell<usize>,
     /// How long the run waited for space, in all.
     waited: Cell<std::time::Duration>,
 }
@@ -220,9 +222,14 @@ impl World for Bench<'_> {
     }
 
     fn disk(&self) -> Option<crate::sandbox::Disk> {
+        self.disk_reads.set(self.disk_reads.get() + 1);
         let free = self.free.get()?;
         let largest = vec![("/home/agent/.cache/paja-target/w-1".to_string(), free * 4)];
         Some(crate::sandbox::Disk { free, largest })
+    }
+
+    fn free_space(&self) -> Option<u64> {
+        self.free.get()
     }
 
     fn prune(&self) {

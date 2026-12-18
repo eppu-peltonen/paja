@@ -15,6 +15,10 @@ const GIB: u64 = 1024 * MIB;
 /// has this much, and a run waiting for space goes on once it has.
 pub(in crate::mestari) const BUILD_ROOM: u64 = 4 * GIB;
 
+/// How long after a worker starts its build may still be growing toward its size: until then the
+/// pool counts [`BUILD_ROOM`] as taken for it, since a reading of the disk doesn't show it yet.
+pub(in crate::mestari) const BUILD_WARM_UP: Duration = Duration::from_secs(15 * 60);
+
 /// Under this much free space a failed check counts as failed for the disk, whatever it printed.
 pub(in crate::mestari) const FULL_FLOOR: u64 = 512 * MIB;
 
@@ -32,6 +36,18 @@ const FULL_SAID: &[&str] = &["No space left on device", "ENOSPC", "Disk quota ex
 /// because the disk is full, not because of the change.
 pub(in crate::mestari) fn is_full(failure: &str, free: Option<u64>) -> bool {
     FULL_SAID.iter().any(|said| failure.contains(said)) || free.is_some_and(|f| f < FULL_FLOOR)
+}
+
+/// Whether a check's `failure` is still the full disk's after `tried`. At first, what it printed
+/// or the free space says so ([`is_full`]). Once Vasara pruned or waited, only while the disk is
+/// read and still has no room for a build: a failure that still says the disk is full on a disk
+/// with room, or on one that can't be read, is the change's (a test that prints those words) and
+/// goes to the builder.
+pub(in crate::mestari) fn still_full(failure: &str, free: Option<u64>, tried: Tried) -> bool {
+    match tried {
+        Tried::Nothing => is_full(failure, free),
+        Tried::Pruned | Tried::Waited(_) => is_full(failure, free) && !has_room(free),
+    }
 }
 
 /// Whether a disk with `free` bytes free has room for a build. A disk that can't be read (the
@@ -126,6 +142,22 @@ mod tests {
         assert!(is_full("test failed", Some(FULL_FLOOR - 1)));
         assert!(!is_full("test failed", Some(FULL_FLOOR)));
         assert!(!is_full("test failed", None));
+    }
+
+    #[test]
+    fn after_a_prune_a_failure_that_says_full_on_a_disk_with_room_is_the_change_s() {
+        let said = "error: No space left on device (os error 28)";
+        // At first the words are enough, whatever the disk.
+        assert!(still_full(said, Some(2 * BUILD_ROOM), Tried::Nothing));
+        assert!(still_full(said, None, Tried::Nothing));
+        // After a prune or a wait, only a disk read without room for a build is still full.
+        for tried in [Tried::Pruned, Tried::Waited(WAIT_EVERY)] {
+            assert!(!still_full(said, Some(2 * BUILD_ROOM), tried));
+            assert!(!still_full(said, None, tried));
+            assert!(still_full(said, Some(BUILD_ROOM - 1), tried));
+            assert!(still_full("test failed", Some(FULL_FLOOR - 1), tried));
+            assert!(!still_full("test failed", Some(BUILD_ROOM - 1), tried));
+        }
     }
 
     #[test]

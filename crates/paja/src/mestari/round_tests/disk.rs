@@ -81,6 +81,8 @@ fn a_disk_that_stays_full_parks_the_item_naming_the_largest_directories_and_uses
         "{question}"
     );
     assert_eq!(bench.prunes.get(), 1);
+    // The directories are measured once, for the question.
+    assert_eq!(bench.disk_reads.get(), 1);
     assert!(bench.waited.get() >= WAIT_LIMIT);
     // The checks ran before and after the prune (each with its own repeat), never while the
     // disk had no room, and no round went back to the builder.
@@ -110,6 +112,39 @@ fn an_ordinary_failure_on_a_roomy_disk_still_goes_back_to_the_builder() {
     let report = table.run(&agent, &vcs, &bench, false).unwrap();
     assert_eq!(landed_in(&report), 2);
     assert_eq!(bench.prunes.get(), 0);
+    // An ordinary failure measures no directories.
+    assert_eq!(bench.disk_reads.get(), 0);
     let rounds = table.events(EV_ROUND);
     assert_eq!(rounds[0]["verdict"], "checks_failed");
+}
+
+/// A real failure whose output says the disk is full (a test that prints those words), on a disk
+/// with room or one that can't be read: pruned once, then it is the change's and goes to the
+/// builder, with no wait for space.
+#[test]
+fn a_failure_that_says_full_on_a_disk_with_room_goes_back_to_the_builder_after_one_prune() {
+    for free in [Some(BUILD_ROOM * 2), None] {
+        let table = table();
+        let vcs = FakeVcs::new(BASE);
+        let fix = (
+            finished("s-2", 1.0, "Fixed it."),
+            Some(Work::Commit(&["src/config.rs"])),
+        );
+        let agent = Working::new(&vcs, built(vec![fix, (lands("r-1"), None)]));
+        let bench = Bench::default();
+        bench.free.set(free);
+        // Every run of the first commit's checks fails with those words, its repeats too.
+        bench.failures.borrow_mut().extend([FULL, FULL, FULL, FULL]);
+        let report = table.run(&agent, &vcs, &bench, false).unwrap();
+        assert_eq!(landed_in(&report), 2, "{free:?}");
+        assert_eq!(bench.prunes.get(), 1, "{free:?}");
+        assert_eq!(bench.waited.get(), std::time::Duration::ZERO, "{free:?}");
+        assert_eq!(bench.disk_reads.get(), 0, "{free:?}");
+        // Before and after the prune, each with its own repeat; then the fix's run.
+        assert_eq!(bench.checks_run.get(), 5, "{free:?}");
+        let rounds = table.events(EV_ROUND);
+        assert_eq!(rounds[0]["verdict"], "checks_failed", "{free:?}");
+        let roles: Vec<String> = agent.agent.asked().iter().map(|a| a.role.clone()).collect();
+        assert_eq!(roles, ["build", "fix", "review"], "{free:?}");
+    }
 }

@@ -92,14 +92,21 @@ pub(super) fn choose<'p>(
 }
 
 /// How many of `free` workers the sandbox's disk lets the pool start, with `running` items on
-/// workers: one per [`BUILD_ROOM`] of the disk's `free_space` (bytes; None where the disk isn't
-/// Paja's to keep clear, which never holds one back), and always one when nothing runs, so a
-/// pool never stands still.
-pub(super) fn disk_allows(free: usize, free_space: Option<u64>, running: usize) -> usize {
+/// workers, `starting` of them started too recently for their builds to show on the disk: one
+/// per [`BUILD_ROOM`] of the disk's `free_space` (bytes; None where the disk isn't Paja's to keep
+/// clear, which never holds one back) once a `BUILD_ROOM` is set aside for each of those, and
+/// always one when nothing runs, so a pool never stands still.
+pub(super) fn disk_allows(
+    free: usize,
+    free_space: Option<u64>,
+    running: usize,
+    starting: usize,
+) -> usize {
     let Some(space) = free_space else {
         return free;
     };
-    let fits = usize::try_from(space / BUILD_ROOM).unwrap_or(usize::MAX);
+    let reserved = BUILD_ROOM.saturating_mul(u64::try_from(starting).unwrap_or(u64::MAX));
+    let fits = usize::try_from(space.saturating_sub(reserved) / BUILD_ROOM).unwrap_or(usize::MAX);
     let fits = if running == 0 { fits.max(1) } else { fits };
     free.min(fits)
 }
@@ -113,15 +120,25 @@ mod tests {
     #[test]
     fn the_disk_admits_one_item_per_build_it_has_room_for_and_an_empty_pool_one() {
         // Too little space for another build: no second item.
-        assert_eq!(disk_allows(3, Some(BUILD_ROOM - 1), 1), 0);
+        assert_eq!(disk_allows(3, Some(BUILD_ROOM - 1), 1, 0), 0);
         // An empty pool still admits one, however full the disk.
-        assert_eq!(disk_allows(3, Some(0), 0), 1);
+        assert_eq!(disk_allows(3, Some(0), 0, 0), 1);
         // Room for two more builds: two of three free workers.
-        assert_eq!(disk_allows(3, Some(2 * BUILD_ROOM + 1), 1), 2);
+        assert_eq!(disk_allows(3, Some(2 * BUILD_ROOM + 1), 1, 0), 2);
         // Never more than the free workers, and no disk to keep clear holds none back.
-        assert_eq!(disk_allows(1, Some(10 * BUILD_ROOM), 0), 1);
-        assert_eq!(disk_allows(4, None, 2), 4);
-        assert_eq!(disk_allows(0, Some(0), 0), 0);
+        assert_eq!(disk_allows(1, Some(10 * BUILD_ROOM), 0, 0), 1);
+        assert_eq!(disk_allows(4, None, 2, 2), 4);
+        assert_eq!(disk_allows(0, Some(0), 0, 0), 0);
+    }
+
+    #[test]
+    fn a_build_just_started_keeps_its_room_until_the_disk_shows_it() {
+        // Room for exactly one build, one item running and one admitted since: none more.
+        assert_eq!(disk_allows(3, Some(BUILD_ROOM), 1, 1), 0);
+        // Room for two, one of them taken by a build just started: one more.
+        assert_eq!(disk_allows(3, Some(2 * BUILD_ROOM), 1, 1), 1);
+        // A build that has had time to grow shows in the reading itself.
+        assert_eq!(disk_allows(3, Some(BUILD_ROOM), 1, 0), 1);
     }
     use crate::mestari::plan::Plan;
 

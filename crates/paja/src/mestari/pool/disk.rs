@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 
 use super::{admit, ev, record, Pool, PoolEvent};
-use crate::mestari::decide::disk::{has_room, BUILD_ROOM};
+use crate::mestari::decide::disk::{has_room, BUILD_ROOM, BUILD_WARM_UP};
 use crate::mestari::progress;
 
 /// The longest the pool goes on a reading of the sandbox's free space before it reads it again.
@@ -22,7 +22,10 @@ impl Pool<'_> {
         }
         let running = self.workers.len();
         let space = self.free_space(running);
-        let allowed = admit::disk_allows(free, space, running);
+        let starting = (self.workers.values())
+            .filter(|worker| worker.started.elapsed() < BUILD_WARM_UP)
+            .count();
+        let allowed = admit::disk_allows(free, space, running, starting);
         let waits = allowed < free.min(queued);
         if waits != self.disk_waits {
             self.disk_waits = waits;

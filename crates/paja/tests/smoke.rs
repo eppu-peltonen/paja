@@ -22014,18 +22014,12 @@ fn pool_factory_with(four: bool, checks: &str) -> Factory {
     f
 }
 
-/// A pool admits another item only when the sandbox's disk has room for its build. With too
-/// little room it prunes once with nothing running and still admits one, records `pool.disk`,
-/// and `paja pool status` says the next item waits for disk space; once there is room again,
-/// the rest go on.
+/// A fake `sbx` for a pool's disk: commands run in `dir` with `sbx-home` as HOME, where a `df`
+/// reports the free space written in `df-free` (KiB), and the prune of `/tmp` is only noted (as
+/// `pruned-tmp`), never run on this machine.
 #[cfg(unix)]
-#[test]
-fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk() {
-    let f = pool_factory(false);
-    let dir = f.tmp.path();
+fn sbx_with_df(dir: &Path) -> std::path::PathBuf {
     let d = slash(dir);
-    // The fake sandbox: commands run here with `sbx-home` as HOME, a `df` there reports the free
-    // space in `df-free` (KiB), and the prune of `/tmp` is only noted, never run on this machine.
     let sbx = program(
         dir,
         "sbx",
@@ -22049,6 +22043,68 @@ fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk
              echo \"/dev/x 100 1 $(cat {d}/df-free) 1% /\"\n"
         ),
     );
+    sbx
+}
+
+/// Room for exactly one more build (5 GB) and two free workers: the pool admits one, and the
+/// next waits for disk space over the ticks that follow, since the build just started doesn't
+/// show on the disk yet.
+#[cfg(unix)]
+#[test]
+fn a_pool_counts_the_room_of_a_build_just_started_before_its_disk_shows_it() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let sbx = sbx_with_df(dir);
+    std::fs::write(dir.join("df-free"), "5242880\n").unwrap();
+    let pool = start_pool_with(&f, "2", |cmd| {
+        cmd.env("PAJA_SBX", &sbx);
+    });
+    let _end_on_panic = EndOnPanic(pool.id());
+    wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
+    wait_until(&f, "the pool waiting for disk space", || {
+        events_of(&f, "pool.disk")
+            .iter()
+            .any(|e| e["data"]["waits"] == true)
+    });
+    // Many ticks, and a fresh reading of the same 5 GB: still only Alpha.
+    std::thread::sleep(std::time::Duration::from_secs(12));
+    assert_eq!(events_of(&f, "pool.admitted").len(), 1);
+    assert!(!holding(&f, "Beta"));
+    let (ok, status) = paja(&f.home, &f.repo, &["pool", "status"]);
+    assert!(ok, "{status}");
+    assert!(
+        status["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["why"]
+                .as_str()
+                .unwrap()
+                .starts_with("waits for disk space")),
+        "{status}"
+    );
+    // The empty pool had room for its one build: nothing was pruned.
+    assert!(!dir.join("pruned-tmp").exists());
+    std::fs::write(dir.join("df-free"), "41943040\n").unwrap();
+    release(&f, "Alpha");
+    wait_until(&f, "Beta building", || holding(&f, "Beta"));
+    release(&f, "Beta");
+    wait_until(&f, "Gamma building", || holding(&f, "Gamma"));
+    release(&f, "Gamma");
+    wait_until(&f, "all three landing", || landed(&f) == 3);
+    assert_eq!(stop_pool(&f, pool).len(), 3);
+}
+
+/// A pool admits another item only when the sandbox's disk has room for its build. With too
+/// little room it prunes once with nothing running and still admits one, records `pool.disk`,
+/// and `paja pool status` says the next item waits for disk space; once there is room again,
+/// the rest go on.
+#[cfg(unix)]
+#[test]
+fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk() {
+    let f = pool_factory(false);
+    let dir = f.tmp.path();
+    let sbx = sbx_with_df(dir);
     // 1 GB free: no room for a build.
     std::fs::write(dir.join("df-free"), "1048576\n").unwrap();
     let pool = start_pool_with(&f, "2", |cmd| {
