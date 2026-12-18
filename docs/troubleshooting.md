@@ -168,8 +168,9 @@ in a check's output means the sandbox's disk filled up, not that the change is w
 sandbox, and each worktree has a build directory there (`~/.cache/paja-target/<worktree>-<hash>`) of up to a few
 gigabytes, with its tests' temporary folder (`.paja-tmp`) inside it. Paja keeps the disk clear on its own:
 
-- When an item's environment is removed (it landed, was parked or ended), its build directory and temporary folder are
-  removed at once. Another worktree's are never touched.
+- When an item's environment is removed (it landed, was parked or ended, or a sync freed it because its parked item's
+  issue was closed), its build directory and temporary folder are removed at once. Another worktree's are never
+  touched.
 - When a check command or an agent's session ends, however it ended, the processes it started that still run in the
   sandbox (a `paja run --every` a stopped test left behind, say) are ended. Another step's are never touched.
 - Whenever Paja starts the sandbox, it removes the build directories of worktrees that are gone and that nothing used

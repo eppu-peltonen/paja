@@ -19,8 +19,9 @@ pub(super) fn free(home: &Home, env: &Env) -> Result<Env> {
 }
 
 /// Remove the item's environment `name` (`force`: uncommitted changes too), and then at once
-/// its build directory and temporary folder in the sandbox in use: every removal of an item's
-/// environment goes through here, so none leaves its build to the hourly prune.
+/// its build directory and temporary folder in the sandbox in use. Every removal of an item's
+/// environment in a run goes through here; the one a sync makes for a closed, parked item does
+/// the same in `sync.rs`. So none leaves its build to the hourly prune.
 fn remove(home: &Home, name: &str, force: bool) -> Result<Env> {
     let removed = ahjo::remove(home, name, force)?;
     crate::sandbox::current().worktree_removed(&removed.path);

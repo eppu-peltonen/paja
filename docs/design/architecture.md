@@ -1684,7 +1684,9 @@ locks, which a new sandbox holds while it starts.
   Commands also get `TMPDIR` set to `.paja-tmp` in that directory, so the test folders of a test run that was stopped
   go with the build instead of filling the sandbox's shared `/tmp`. When an item's environment is freed while the sandbox
   is in use (an item landed, was parked or ended), the build directory of its worktree, its temporary folder with it,
-  is removed at once (`mestari/item_env.rs`, `sandbox/worktree.rs`); another worktree's is never touched. Each command also carries a tag of
+  is removed at once (`mestari/item_env.rs`, `sandbox/worktree.rs`); so is it when a sync frees the environment of a
+  closed, parked item, in the repository's sandbox if one is running (`mestari/sync.rs`). Another worktree's is never
+  touched. Each command also carries a tag of
   its own step (`PAJA_STEP`, the worktree's directory name, Paja's process id and a count), which every process it
   starts inherits. When a check command or an agent's session ends, however it ended (`Sandbox::step_end`'s guard is
   dropped), Paja ends every process in the sandbox that carries that step's tag, also one that was handed over to the

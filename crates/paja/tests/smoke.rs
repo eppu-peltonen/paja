@@ -4692,6 +4692,113 @@ fn a_sync_deletes_what_a_failed_worktree_removal_left_of_a_closed_parked_items_e
     );
 }
 
+/// The directory name the sandbox builds a worktree at `root` in (`target_key` in
+/// `sandbox/worktree.rs`): its last component and the start of an FNV-1a hash of the path.
+#[cfg(unix)]
+fn target_key(root: &str) -> String {
+    let name: String = root
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('.')
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in root.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{name}-{}", &format!("{hash:016x}")[..12])
+}
+
+/// A sync that frees a closed, parked item's environment removes its build directory and
+/// temporary folder in the repository's sandbox at once, and leaves another worktree's.
+#[cfg(unix)]
+#[test]
+fn a_sync_that_frees_a_closed_parked_items_environment_removes_its_build_in_the_sandbox() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, home) = (tmp.path().join("app"), tmp.path().join("home"));
+    init_repo(&repo);
+    std::fs::write(
+        tmp.path().join("issues.json"),
+        r#"[{"number": 5, "title": "T", "body": "", "url": "https://example.com/5"}]"#,
+    )
+    .unwrap();
+    let gh = program(
+        tmp.path(),
+        "gh",
+        &format!(
+            "#!/bin/sh\ncase \"$1 $2\" in\n\
+             \"repo view\") echo '{{\"nameWithOwner\": \"acme/app\"}}' ;;\n\
+             {LIST_CALL} {listed} ;;\n\
+             {permission}\
+             api*) echo closed ;;\n\
+             *) cat {issues} ;;\nesac\n",
+            issues = slash(&tmp.path().join("issues.json")),
+            listed = list_issues(&slash(tmp.path()), "issues.json"),
+            permission = permission(&slash(tmp.path())),
+        ),
+    );
+    // The repository's sandbox is running.
+    let sbx = fake_sbx(tmp.path());
+    std::fs::write(tmp.path().join("created"), "").unwrap();
+    let vars = [("PAJA_GH", gh.as_path()), ("PAJA_SBX", sbx.as_path())];
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &vars);
+    assert!(ok, "{report}");
+    let (ok, set) = paja_with(
+        &home,
+        &repo,
+        &["work", "set", "5", "escalated", "--note", "Which API?"],
+        &vars,
+    );
+    assert!(ok, "{set}");
+    let path = tmp.path().join("tree-5");
+    let branch = format!("paja/{WORK_5}");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &branch,
+            path.to_str().unwrap(),
+        ],
+    );
+    record_env(&home, WORK_5, &repo, &path);
+    // Its build, with its tests' temporary folder, and another worktree's.
+    let targets = tmp.path().join("sbx-home/.cache/paja-target");
+    let key = target_key(path.to_str().unwrap());
+    let build = targets.join(&key);
+    std::fs::create_dir_all(build.join(".paja-tmp/.tmpA")).unwrap();
+    std::fs::write(build.join(".paja-dir"), format!("{}\n", path.display())).unwrap();
+    let other = targets.join("other-0123456789ab");
+    std::fs::create_dir_all(other.join(".paja-tmp")).unwrap();
+    std::fs::write(other.join(".paja-dir"), "/elsewhere\n").unwrap();
+
+    std::fs::write(tmp.path().join("issues.json"), "[]").unwrap();
+    let (ok, report) = paja_with(&home, &repo, &["work", "sync"], &vars);
+    assert!(ok, "{report}");
+    assert_eq!(report["freed"], serde_json::json!([WORK_5]), "{report}");
+    assert!(!path.exists());
+    let log = std::fs::read_to_string(tmp.path().join("sbx.log")).unwrap();
+    assert!(log.contains(&format!("paja-target/{key}")), "{log}");
+    assert!(!build.exists(), "the freed environment's build stayed");
+    assert!(
+        other.join(".paja-tmp").is_dir(),
+        "another worktree's build went"
+    );
+}
+
 #[test]
 fn a_sync_frees_a_closed_parked_items_environment_unless_it_has_changes() {
     let tmp = tempfile::tempdir().unwrap();
@@ -13371,7 +13478,7 @@ fn an_idle_pool_surveys_once_and_tags_a_failed_surveys_line() {
     let mut stdin = pool.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
     stdin.flush().unwrap();
-    let output = pool.wait_with_output().unwrap();
+    let output = pool.take().wait_with_output().unwrap();
     let err = std::fs::read_to_string(f.tmp.path().join("pool.err")).unwrap_or_default();
     assert!(output.status.success(), "{err}");
     let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
@@ -22059,7 +22166,6 @@ fn a_pool_counts_the_room_of_a_build_just_started_before_its_disk_shows_it() {
     let pool = start_pool_with(&f, "2", |cmd| {
         cmd.env("PAJA_SBX", &sbx);
     });
-    let _end_on_panic = EndOnPanic(pool.id());
     wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
     wait_until(&f, "the pool waiting for disk space", || {
         events_of(&f, "pool.disk")
@@ -22110,7 +22216,6 @@ fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk
     let pool = start_pool_with(&f, "2", |cmd| {
         cmd.env("PAJA_SBX", &sbx);
     });
-    let _end_on_panic = EndOnPanic(pool.id());
     wait_until(&f, "Alpha building", || holding(&f, "Alpha"));
     wait_until(&f, "the pool waiting for disk space", || {
         events_of(&f, "pool.disk")
@@ -22152,8 +22257,46 @@ fn a_pool_admits_no_second_item_without_room_for_its_build_on_the_sandbox_s_disk
     assert!(!log.contains("du -sk"), "{log}");
 }
 
+/// A pool a test started: it owns the `paja run --every` and ends it when the test panics, as
+/// [`EndOnPanic`] does (closing its stdin doesn't stop a pool); [`stop_pool`] stops it the
+/// usual way.
 #[cfg(unix)]
-fn start_pool(f: &Factory, workers: &str) -> std::process::Child {
+struct RunningPool(Option<std::process::Child>);
+
+#[cfg(unix)]
+impl RunningPool {
+    /// The child, which the pool owns until [`stop_pool`] takes it.
+    fn take(mut self) -> std::process::Child {
+        self.0.take().unwrap()
+    }
+}
+
+#[cfg(unix)]
+impl std::ops::Deref for RunningPool {
+    type Target = std::process::Child;
+    fn deref(&self) -> &std::process::Child {
+        self.0.as_ref().unwrap()
+    }
+}
+
+#[cfg(unix)]
+impl std::ops::DerefMut for RunningPool {
+    fn deref_mut(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().unwrap()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for RunningPool {
+    fn drop(&mut self) {
+        if let (Some(child), true) = (&self.0, std::thread::panicking()) {
+            end_process(child.id());
+        }
+    }
+}
+
+#[cfg(unix)]
+fn start_pool(f: &Factory, workers: &str) -> RunningPool {
     start_pool_with(f, workers, |_| {})
 }
 
@@ -22163,7 +22306,7 @@ fn start_pool_with(
     f: &Factory,
     workers: &str,
     configure: impl FnOnce(&mut Command),
-) -> std::process::Child {
+) -> RunningPool {
     let log = std::fs::File::create(f.tmp.path().join("pool.err")).unwrap();
     let mut cmd = paja_command();
     configure(&mut cmd);
@@ -22184,6 +22327,7 @@ fn start_pool_with(
         .stdout(Stdio::piped())
         .stderr(log)
         .spawn()
+        .map(|child| RunningPool(Some(child)))
         .unwrap()
 }
 
@@ -22417,8 +22561,9 @@ fn a_pools_worker_never_chooses_the_host_for_itself() {
 /// Stop the pool with a `stop` line and return its stdout lines, one report per item. A pool that
 /// went idle first may also have run the daily triage: that line is not an item's.
 #[cfg(unix)]
-fn stop_pool(f: &Factory, mut pool: std::process::Child) -> Vec<Value> {
+fn stop_pool(f: &Factory, pool: RunningPool) -> Vec<Value> {
     use std::io::Write as _;
+    let mut pool = pool.take();
     let mut stdin = pool.stdin.take().unwrap();
     writeln!(stdin, "stop").unwrap();
     stdin.flush().unwrap();
@@ -23205,7 +23350,7 @@ fn a_stopping_pools_workers_leave_the_stop_now_hint_to_the_pool() {
     };
     wait_until(&f, "the worker saying it stops", worker_stopping);
     release(&f, "Alpha");
-    let output = output_within(pool, std::time::Duration::from_secs(120));
+    let output = output_within(pool.take(), std::time::Duration::from_secs(120));
     let err = std::fs::read_to_string(&err_path).unwrap();
     assert!(output.status.success(), "{err}");
     assert!(

@@ -712,12 +712,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     // The work items of this checkout's repository only: other repositories' items sharing the
     // home are never claimed.
     let name = if opts.sync {
-        sync::synced(
-            home,
-            &repo,
-            &labels,
-            jono::sync_with(home, &repo, Some(&labels), Some(&queue))?,
-        )
+        sync::sync_run(home, &repo, &labels, &queue)?
     } else {
         jono::repo_name(home, &repo)?
     };
