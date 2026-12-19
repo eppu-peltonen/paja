@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::{
     after_session, config_on, last_in_transcript, nothing_to_check, quick_commands, respond,
-    stop_marked, stopped_in, verdict, Config, Stopped, Verdict, CONFIG_NAME, QUICK_FILE,
+    stop_marked, stopped_in, verdict, Stopped, Verdict, CONFIG_NAME, QUICK_FILE,
 };
 use crate::mestari::git;
 
@@ -31,14 +31,16 @@ fn repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
 }
 
 /// The hook's configuration for `commands` in `root`, written to a fresh private directory as
-/// Mestari writes it; returns that directory and the file.
+/// Mestari writes it; returns that directory and the file. Only the tests that run shell
+/// commands use it, which run on Unix.
+#[cfg(unix)]
 fn configured(
     root: &Path,
     base: &str,
     commands: &[&str],
     limits: (u64, u64),
 ) -> (tempfile::TempDir, std::path::PathBuf) {
-    let config = Config {
+    let config = super::Config {
         root: root.to_path_buf(),
         base: base.to_string(),
         commands: commands.iter().map(|c| (*c).to_string()).collect(),
