@@ -65,7 +65,8 @@ pub(in crate::mestari) struct Config {
 /// The stop hook's configuration for a builder in `root` that may run `programs`, when
 /// `.paja/quick` is on `base`; `None` without it, or in a sandbox, where no hook runs.
 pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<Option<Config>> {
-    let Some(text) = read_from_base(root, base, QUICK_FILE)? else {
+    let kaava = leima::kaava::read(root, base, base)?;
+    if !kaava.has(leima::kaava::File::Quick) {
         return Ok(None);
     };
     let sandbox = crate::sandbox::current();
@@ -87,8 +88,8 @@ pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<
     Ok(Some(Config {
         root: root.to_path_buf(),
         base: base.to_string(),
-        commands: quick_commands(&text),
-        structure: read_from_base(root, base, crate::structure::STRUCTURE_FILE)?,
+        commands: kaava.quick.clone(),
+        structure: read_from_base(root, base, &kaava.path(leima::kaava::File::Structure))?,
         bwrap,
         programs: programs.to_vec(),
         limits: (COMMAND_SECS, HOOK_SECS),

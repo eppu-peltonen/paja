@@ -280,26 +280,25 @@ fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
 #[test]
 fn every_boundary_entry_exists_and_is_high_risk() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
-    let high_risk = super::lines(&read(super::HIGH_RISK_FILE));
-    let boundary = super::boundary_list(Some(&read(super::BOUNDARY_FILE)));
+    let kaava = leima::kaava::read(&root, "HEAD", "HEAD").unwrap();
+    let (high_risk, boundary) = (&kaava.high_risk, &kaava.boundary);
     assert!(
         !boundary.is_empty(),
         "{} lists nothing",
-        super::BOUNDARY_FILE
+        kaava.path(leima::kaava::File::Boundary)
     );
-    for entry in &boundary {
+    for entry in boundary {
         // A renamed or removed file would leave the boundary silently open.
         assert!(
             root.join(entry).exists(),
             "{entry} is in {} but doesn't exist; name it as it is now",
-            super::BOUNDARY_FILE
+            kaava.path(leima::kaava::File::Boundary)
         );
         assert!(
-            super::is_high_risk(entry, &high_risk),
+            super::is_high_risk(entry, high_risk),
             "{entry} is in {} but not in {}; every boundary path is high risk",
-            super::BOUNDARY_FILE,
-            super::HIGH_RISK_FILE
+            kaava.path(leima::kaava::File::Boundary),
+            kaava.path(leima::kaava::File::HighRisk)
         );
     }
 }

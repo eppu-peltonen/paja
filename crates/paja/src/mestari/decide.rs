@@ -8,7 +8,7 @@
 
 use super::builder::{end_with_shape, names_a_design_rule};
 use super::follow_ups::{plan, to_fix, Finding, FindingKind, Step, SETTLE_THE_FINDINGS};
-use super::{lines, Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
+use super::{Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 
 mod checked;
 pub(super) mod disk;
@@ -20,7 +20,7 @@ mod steps;
 mod tests;
 
 pub(super) use environment::question as environment_question;
-pub(crate) use risk::{is_high_risk, names_part};
+pub(crate) use risk::{boundary_touched, is_high_risk, names_part};
 pub(super) use state::{outside, Approval, CheckedAt, Prior, RunState};
 pub(super) use steps::{
     Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,
@@ -43,25 +43,6 @@ pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, 
         Happened::Landing(landed) => landing(&mut state, round, landed),
     };
     (then, state)
-}
-
-/// The safety boundary as `.paja/boundary` on the default branch lists it (`file`, None when it
-/// is missing): path prefixes, one per line, in the format of `.paja/high-risk`. A missing or
-/// empty file names no path.
-pub(crate) fn boundary_list(file: Option<&str>) -> Vec<String> {
-    file.map(lines).unwrap_or_default()
-}
-
-/// The safety boundary paths among `paths`, the files a change touches: each that an entry of
-/// `list` ([`boundary_list`]) names, matched as a high-risk path is. A change that touches any
-/// lands only once the person approves it.
-pub(super) fn boundary_touched(paths: &[impl AsRef<str>], list: &[String]) -> Vec<String> {
-    paths
-        .iter()
-        .map(AsRef::as_ref)
-        .filter(|path| is_high_risk(path, list))
-        .map(str::to_string)
-        .collect()
 }
 
 /// The turn to land an approved change, after recording `end`: one that touches the safety

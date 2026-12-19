@@ -15,7 +15,6 @@ pub use stop::{quick_commands, stop_hook, QUICK_FILE};
 
 use super::hook_binary;
 use crate::home::Home;
-use crate::mestari::read_from_base;
 
 /// Keeps stamp directory names unique within one process.
 static STAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -74,14 +73,13 @@ fn hook_settings_for(
     agent: &HookedAgent,
 ) -> Result<(Value, PathBuf, PathBuf)> {
     let read_only = agent.read_only;
+    let kaava = leima::kaava::read(root, base, base)?;
     let programs = match agent.programs {
-        Some(given) => Ok(given.to_vec()),
-        None => read_from_base(root, base, crate::hook::COMMANDS_FILE)
-            .and_then(|text| crate::hook::Commands::parse(text.as_deref()))
-            .map(|c| if read_only { c.reviewer } else { c.builder }),
-    }?;
-    let protected = read_from_base(root, base, crate::hook::PROTECTED_FILE)
-        .and_then(|text| crate::hook::parse_protected(text.as_deref()))?;
+        Some(given) => given.to_vec(),
+        None if read_only => kaava.commands.reviewer,
+        None => kaava.commands.builder,
+    };
+    let protected = kaava.protected;
     let allowed = Allowed {
         programs: &programs,
         protected: &protected,

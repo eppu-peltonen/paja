@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::{failed, lines, ok, run, show, text, warning, Check, SANDBOX};
+use super::{failed, ok, run, text, warning, Check, SANDBOX};
 use crate::sandbox::{UnattendedHost, Why};
 
 /// Where `paja run` would put agents and checks now, and whether the program for it works.
@@ -114,11 +114,11 @@ pub(super) fn unreadable(repo: &Path, commit: &str, rev: &str) -> Option<Check> 
     if crate::sandbox::chosen().why != Why::Bwrap {
         return None;
     }
-    let checks = lines(&show(repo, commit, crate::mestari::CHECKS_FILE).ok()??);
-    let commands = show(repo, commit, crate::hook::COMMANDS_FILE).ok()?;
-    let programs = crate::hook::Commands::parse(commands.as_deref())
-        .ok()?
-        .builder;
+    let kaava = leima::kaava::read(repo, commit, rev).ok()?;
+    if !kaava.has(leima::kaava::File::Checks) {
+        return None;
+    }
+    let (checks, programs) = (kaava.checks, kaava.commands.builder);
     let out_of_reach = crate::sandbox::unreadable_checks(&checks, &programs);
     (!out_of_reach.is_empty()).then(|| {
         warning(

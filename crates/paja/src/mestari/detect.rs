@@ -30,7 +30,7 @@ pub(super) fn not_set_up(branch: &str) -> String {
     format!(
         "Paja isn't set up for this repository yet: {} isn't on {branch}; run `paja run` (or press \
          Start in Paja Desk), which sets it up first, or `paja init`",
-        super::CHECKS_FILE
+        leima::kaava::File::Checks.path_in(leima::kaava::Folder::Paja)
     )
 }
 

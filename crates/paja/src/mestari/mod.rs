@@ -80,11 +80,11 @@ pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;
 use builder::{another_round, builder_prompt, resumed_round, Built};
 use checks::hidden_index_flags;
-pub(crate) use decide::{boundary_list, is_high_risk, names_part};
 use decide::{
     boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
     Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
 };
+pub(crate) use decide::{is_high_risk, names_part};
 pub use detect::{init_agent, scratch_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
 use follow_ups::FindingKind;
@@ -129,13 +129,7 @@ pub use usage::{
 
 /// Most build rounds before a run escalates instead of trying again.
 pub const MAX_ROUNDS: u32 = 5;
-/// Vasara's checks: one shell command per line, read from the base commit.
-pub const CHECKS_FILE: &str = ".paja/checks";
-/// Path prefixes that make a change high risk (two reviewers), read from the base commit.
-pub const HIGH_RISK_FILE: &str = ".paja/high-risk";
-/// The safety boundary's path prefixes: a change touching one lands only once the person
-/// approves it. Each is high risk too. Read from the base commit.
-pub const BOUNDARY_FILE: &str = ".paja/boundary";
+use leima::kaava::File;
 /// The model and effort for each agent role, read from the base commit.
 pub const MODELS_FILE: &str = ".paja/models";
 /// How much of each agent session behind a change is published (`sessions = summary`, `full`
@@ -944,21 +938,26 @@ fn read_config(
     target: RepoSettings,
 ) -> Result<Config> {
     let branch = target.branch.as_str();
-    let checks =
-        read_from_base(repo, base, CHECKS_FILE)?.with_context(|| detect::not_set_up(branch))?;
-    let checks: Vec<String> = lines(&checks);
-    if checks.is_empty() {
-        // An empty gate would pass everything; that is never what the branch meant.
-        bail!("{CHECKS_FILE} on {branch} has no commands; add the check commands there");
+    let kaava = leima::kaava::read(repo, base, branch)?;
+    if !kaava.has(File::Checks) {
+        bail!(detect::not_set_up(branch));
     }
-    let structure = read_from_base(repo, base, crate::structure::STRUCTURE_FILE)?;
-    let structure = crate::structure::parse(structure.as_deref().unwrap_or_default(), branch)?;
-    let high_risk = lines(&read_from_base(repo, base, HIGH_RISK_FILE)?.unwrap_or_default());
-    let boundary = boundary_list(read_from_base(repo, base, BOUNDARY_FILE)?.as_deref());
+    if kaava.checks.is_empty() {
+        // An empty gate would pass everything; that is never what the branch meant.
+        bail!(
+            "{} on {branch} has no commands; add the check commands there",
+            kaava.path(File::Checks)
+        );
+    }
+    let leima::kaava::Kaava {
+        checks,
+        structure,
+        high_risk,
+        boundary,
+        commands,
+        ..
+    } = kaava;
     let models = models_on(home, name, repo, base, branch)?;
-    let commands = crate::hook::Commands::parse(
-        read_from_base(repo, base, crate::hook::COMMANDS_FILE)?.as_deref(),
-    )?;
     let (ci, ci_wait) = CiMode::parse(read_from_base(repo, base, CI_FILE)?.as_deref(), branch)?;
     let open = open_on(repo, base, branch)?;
     Ok(Config {

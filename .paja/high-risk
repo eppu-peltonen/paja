@@ -67,6 +67,9 @@ crates/paja/src/lib.rs
 crates/paja/Cargo.toml
 crates/leima/src/lib.rs
 crates/leima/src/main.rs
+crates/leima/src/git.rs
+crates/leima/src/kaava.rs
+crates/leima/src/kaava/
 crates/leima/Cargo.toml
 Cargo.toml
 build.rs

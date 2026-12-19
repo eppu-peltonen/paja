@@ -165,15 +165,6 @@ fn text(output: &Output) -> String {
     text.lines().take(4).collect::<Vec<_>>().join(" ")
 }
 
-/// Non-empty lines that are not `#` comments.
-fn lines(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_string)
-        .collect()
-}
-
 /// Run every check for the repository at `repo`.
 pub fn check(home: &Home, repo: &Path) -> Result<Report> {
     let repo = std::path::absolute(repo)?;

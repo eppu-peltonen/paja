@@ -4,13 +4,10 @@
 
 use std::path::Path;
 
-use super::{failed, lines, ok, show, warning, Check, Name, Part};
-use crate::hook::PROTECTED_FILE;
-use crate::mestari::{
-    boundary_list, is_high_risk, quick_commands, BOUNDARY_FILE, CHECKS_FILE, HIGH_RISK_FILE,
-    QUICK_FILE,
-};
-use crate::structure::STRUCTURE_FILE;
+use leima::kaava::{File, Folder, Kaava};
+
+use super::{failed, ok, show, warning, Check, Name, Part};
+use crate::mestari::is_high_risk;
 
 const CHECKS: Name = (Part::Vasara, "checks");
 const STRUCTURE: Name = (Part::Vasara, "structure");
@@ -21,8 +18,13 @@ const CI: Name = (Part::Vasara, "ci");
 /// Whether Paja is set up for the repository: `commit` (the default branch, `rev` by name) has
 /// `.paja/checks`. None when it is; else the warning that says a run sets it up first.
 pub(super) fn set_up(repo: &Path, commit: &str, rev: &str) -> Option<Check> {
-    let file = crate::mestari::CHECKS_FILE;
-    if !matches!(show(repo, commit, file), Ok(None)) {
+    let file = File::Checks.path_in(Folder::Paja);
+    if !matches!(show(repo, commit, &file), Ok(None))
+        || !matches!(
+            show(repo, commit, &File::Checks.path_in(Folder::Leima)),
+            Ok(None)
+        )
+    {
         return None;
     }
     Some(warning(
@@ -78,46 +80,45 @@ pub(super) fn ci(
     }
 }
 
-/// Each of Vasara's files as `commit` (the default branch, `rev` by name) has it.
+/// Each of Vasara's files as `commit` (the default branch, `rev` by name) has it, judged from
+/// the standard read once ([`leima::kaava::read`]): one that can't be read fails every check.
 pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 5] {
-    [checks, structure, boundary, protected, quick].map(|check| check(repo, commit, rev))
+    let names = [CHECKS, STRUCTURE, BOUNDARY, PROTECTED, QUICK];
+    match leima::kaava::read(repo, commit, rev) {
+        Ok(kaava) => {
+            [checks, structure, boundary, protected, quick].map(|check| check(&kaava, rev))
+        }
+        Err(err) => names.map(|name| {
+            failed(
+                name,
+                format!("reading the standard on {rev}: {err:#}"),
+                "fix the file it names on the default branch (`leima kaava` shows the standard)",
+            )
+        }),
+    }
 }
 
-/// `.paja/boundary` as `commit` has it: none means no change waits for the person, and every
-/// entry it has must be high risk in `.paja/high-risk` there, so two reviewers read a change to
-/// it before the person does.
-fn boundary(repo: &Path, commit: &str, rev: &str) -> Check {
-    let unreadable = |file: &str, err: String| {
-        failed(
-            BOUNDARY,
-            format!("reading {file} on {rev}: {err}"),
-            "check that the repository is intact (`git status`)",
-        )
-    };
-    let list = match show(repo, commit, BOUNDARY_FILE) {
-        Ok(file) => boundary_list(file.as_deref()),
-        Err(err) => return unreadable(BOUNDARY_FILE, err),
-    };
+/// The boundary list: none means no change waits for the person, and every entry it has must
+/// be high risk too, so two reviewers read a change to it before the person does.
+fn boundary(kaava: &Kaava, rev: &str) -> Check {
+    let (file, high) = (kaava.path(File::Boundary), kaava.path(File::HighRisk));
+    let list = &kaava.boundary;
     if list.is_empty() {
         return ok(
             BOUNDARY,
-            format!("no paths in {BOUNDARY_FILE} on {rev}, so no change waits for the person"),
+            format!("no paths in {file} on {rev}, so no change waits for the person"),
         );
     }
-    let high_risk = match show(repo, commit, HIGH_RISK_FILE) {
-        Ok(file) => lines(&file.unwrap_or_default()),
-        Err(err) => return unreadable(HIGH_RISK_FILE, err),
-    };
     let open: Vec<&str> = list
         .iter()
-        .filter(|entry| !is_high_risk(entry, &high_risk))
+        .filter(|entry| !is_high_risk(entry, &kaava.high_risk))
         .map(String::as_str)
         .collect();
     if open.is_empty() {
         return ok(
             BOUNDARY,
             format!(
-                "{} path(s) in {BOUNDARY_FILE} on {rev} land only once the person approves",
+                "{} path(s) in {file} on {rev} land only once the person approves",
                 list.len()
             ),
         );
@@ -125,35 +126,26 @@ fn boundary(repo: &Path, commit: &str, rev: &str) -> Check {
     failed(
         BOUNDARY,
         format!(
-            "{} in {BOUNDARY_FILE} on {rev} {} not high risk in {HIGH_RISK_FILE}",
+            "{} in {file} on {rev} {} not high risk in {high}",
             open.join(", "),
             if open.len() == 1 { "is" } else { "are" }
         ),
-        format!("add each to {HIGH_RISK_FILE} on {rev}, commit and push"),
+        format!("add each to {high} on {rev}, commit and push"),
     )
 }
 
 const PROTECTED: Name = (Part::Vasara, "protected");
 
-/// `.paja/protected` as `commit` has it: one Paja can't read stops every agent, and each name in
-/// it must be high risk too, since in a sandbox, where the hook doesn't run, the reviewers are
-/// the only guard of those files.
-fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
-    let read = show(repo, commit, PROTECTED_FILE).and_then(|text| {
-        let missing = text.is_none();
-        let names = crate::hook::parse_protected(text.as_deref()).map_err(|e| format!("{e:#}"))?;
-        let high_risk = lines(&show(repo, commit, HIGH_RISK_FILE)?.unwrap_or_default());
-        Ok((missing, names, high_risk))
-    });
-    let (missing, names, high_risk) = match read {
-        Ok(read) => read,
-        Err(err) => return failed(PROTECTED, err, format!("fix {PROTECTED_FILE} on {rev}")),
-    };
-    if missing {
+/// The protected names: each must be high risk too, since in a sandbox, where the hook doesn't
+/// run, the reviewers are the only guard of those files.
+fn protected(kaava: &Kaava, rev: &str) -> Check {
+    let (file, high) = (kaava.path(File::Protected), kaava.path(File::HighRisk));
+    let names = &kaava.protected;
+    if !kaava.has(File::Protected) {
         return ok(
             PROTECTED,
             format!(
-                "no {PROTECTED_FILE} on {rev}: agents never write Rust's check configuration ({})",
+                "no {file} on {rev}: agents never write Rust's check configuration ({})",
                 names.join(", ")
             ),
         );
@@ -161,7 +153,8 @@ fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
     let uncovered: Vec<&str> = names
         .iter()
         .filter(|name| {
-            !high_risk
+            !kaava
+                .high_risk
                 .iter()
                 .any(|p| crate::mestari::names_part(p, name))
         })
@@ -170,59 +163,43 @@ fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
     if uncovered.is_empty() {
         return ok(
             PROTECTED,
-            format!(
-                "{} name(s) in {PROTECTED_FILE} on {rev}, each high risk",
-                names.len()
-            ),
+            format!("{} name(s) in {file} on {rev}, each high risk", names.len()),
         );
     }
     warning(
         PROTECTED,
         format!(
-            "{PROTECTED_FILE} on {rev} names {}, which {HIGH_RISK_FILE} doesn't cover, so in a \
-             sandbox, where the hook doesn't run, a change to it gets one reviewer",
+            "{file} on {rev} names {}, which {high} doesn't cover, so in a sandbox, where the \
+             hook doesn't run, a change to it gets one reviewer",
             uncovered.join(", ")
         ),
-        format!("add each name as a line of its own to {HIGH_RISK_FILE} on the default branch"),
+        format!("add each name as a line of its own to {high} on the default branch"),
     )
 }
 
 const QUICK: Name = (Part::Vasara, "quick");
 
-/// `.paja/quick` as `commit` has it: a warning for each command that isn't in `.paja/checks`
-/// too, since the stop hook would hold builders to a check Vasara never runs.
-fn quick(repo: &Path, commit: &str, rev: &str) -> Check {
-    let read = show(repo, commit, QUICK_FILE).and_then(|quick| {
-        let checks = lines(&show(repo, commit, CHECKS_FILE)?.unwrap_or_default());
-        Ok((quick, checks))
-    });
-    let (quick, checks) = match read {
-        Ok(read) => read,
-        Err(err) => {
-            return failed(
-                QUICK,
-                format!("reading {QUICK_FILE} on {rev}: {err}"),
-                "check that the repository is intact (`git status`)",
-            )
-        }
-    };
-    let Some(quick) = quick else {
+/// The quick checks: a warning for each command that isn't a check too, since the stop hook
+/// would hold builders to a check Vasara never runs.
+fn quick(kaava: &Kaava, rev: &str) -> Check {
+    let (file, checks) = (kaava.path(File::Quick), kaava.path(File::Checks));
+    if !kaava.has(File::Quick) {
         return ok(
             QUICK,
-            format!("no {QUICK_FILE} on {rev}, so builders stop without the quick checks"),
+            format!("no {file} on {rev}, so builders stop without the quick checks"),
         );
-    };
-    let commands = quick_commands(&quick);
+    }
+    let commands = &kaava.quick;
     let extra: Vec<String> = commands
         .iter()
-        .filter(|command| !checks.contains(command))
+        .filter(|command| !kaava.checks.contains(command))
         .map(|command| format!("`{command}`"))
         .collect();
     if extra.is_empty() {
         return ok(
             QUICK,
             format!(
-                "{} command(s) in {QUICK_FILE} on {rev} run when a builder stops",
+                "{} command(s) in {file} on {rev} run when a builder stops",
                 commands.len()
             ),
         );
@@ -230,74 +207,58 @@ fn quick(repo: &Path, commit: &str, rev: &str) -> Check {
     warning(
         QUICK,
         format!(
-            "{} in {QUICK_FILE} on {rev} {} not in {CHECKS_FILE}, so builders are held to a check \
-             Vasara doesn't run",
+            "{} in {file} on {rev} {} not in {checks}, so builders are held to a check Vasara \
+             doesn't run",
             extra.join(", "),
             if extra.len() == 1 { "is" } else { "are" }
         ),
-        format!("add each to {CHECKS_FILE}, or take it out of {QUICK_FILE}, on {rev}"),
+        format!("add each to {checks}, or take it out of {file}, on {rev}"),
     )
 }
 
-/// `.paja/checks` as `commit` (the default branch, `rev` by name) has it: a run needs a command.
-fn checks(repo: &Path, commit: &str, rev: &str) -> Check {
-    let file = crate::mestari::CHECKS_FILE;
-    match show(repo, commit, file) {
-        Ok(Some(t)) if !lines(&t).is_empty() => ok(
-            CHECKS,
-            format!("{} command(s) in {file} on {rev}", lines(&t).len()),
-        ),
-        Ok(Some(_)) => failed(
-            CHECKS,
-            format!("{file} on {rev} has no commands"),
-            "put one check command per line in it (for example `cargo test`), commit and push",
-        ),
+/// The checks: a run needs a command.
+fn checks(kaava: &Kaava, rev: &str) -> Check {
+    let file = kaava.path(File::Checks);
+    if !kaava.has(File::Checks) {
         // Only asked of a repository Paja is set up for ([`set_up`]).
-        Ok(None) => failed(
+        return failed(
             CHECKS,
             format!("Paja isn't set up for this repository yet: {file} isn't on {rev}"),
             "press Start in Paja Desk, or run `paja run`, which sets it up first",
-        ),
-        Err(err) => failed(
-            CHECKS,
-            format!("reading {file} on {rev}: {err}"),
-            "check that the repository is intact (`git status`)",
-        ),
+        );
     }
+    if kaava.checks.is_empty() {
+        return failed(
+            CHECKS,
+            format!("{file} on {rev} has no commands"),
+            "put one check command per line in it (for example `cargo test`), commit and push",
+        );
+    }
+    ok(
+        CHECKS,
+        format!("{} command(s) in {file} on {rev}", kaava.checks.len()),
+    )
 }
 
-/// `.paja/structure` as `commit` has it: none is a warning, since Paja then builds with no
-/// budgets; one Paja can't read stops every run.
-fn structure(repo: &Path, commit: &str, rev: &str) -> Check {
-    match show(repo, commit, STRUCTURE_FILE) {
-        Ok(None) => warning(
+/// The structure rules: none is a warning, since Paja then builds with no budgets.
+fn structure(kaava: &Kaava, rev: &str) -> Check {
+    let file = kaava.path(File::Structure);
+    if kaava.has(File::Structure) {
+        return ok(
             STRUCTURE,
-            format!(
-                "no {STRUCTURE_FILE} on {rev}, so no change is held to file budgets or kept \
-                 from adding suppression comments"
-            ),
-            format!(
-                "run `paja init --force` to propose one in a pull request (on an older setup it \
-                 adds {STRUCTURE_FILE} and takes the rules an older `paja init` wrote out of \
-                 CLAUDE.md), or write it by hand as \
-                 docs/setup.md describes"
-            ),
-        ),
-        Ok(Some(text)) => match crate::structure::parse(&text, rev) {
-            Ok(rules) => ok(
-                STRUCTURE,
-                format!("{} rule(s) in {STRUCTURE_FILE} on {rev}", rules.len()),
-            ),
-            Err(err) => failed(
-                STRUCTURE,
-                format!("{err:#}"),
-                format!("fix {STRUCTURE_FILE} on {rev}"),
-            ),
-        },
-        Err(err) => failed(
-            STRUCTURE,
-            format!("reading {STRUCTURE_FILE} on {rev}: {err}"),
-            "check that the repository is intact (`git status`)",
-        ),
+            format!("{} rule(s) in {file} on {rev}", kaava.structure.len()),
+        );
     }
+    warning(
+        STRUCTURE,
+        format!(
+            "no {file} on {rev}, so no change is held to file budgets or kept from adding \
+             suppression comments"
+        ),
+        format!(
+            "run `paja init --force` to propose one in a pull request (on an older setup it adds \
+             {file} and takes the rules an older `paja init` wrote out of CLAUDE.md), or write it \
+             by hand as docs/setup.md describes"
+        ),
+    )
 }

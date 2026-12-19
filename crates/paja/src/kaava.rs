@@ -15,9 +15,9 @@ use crate::home::Home;
 /// the order Paja Desk shows them.
 pub const FILES: [&str; 13] = [
     "CLAUDE.md",
-    crate::mestari::CHECKS_FILE,
-    crate::mestari::HIGH_RISK_FILE,
-    crate::mestari::BOUNDARY_FILE,
+    ".paja/checks",
+    ".paja/high-risk",
+    ".paja/boundary",
     crate::structure::STRUCTURE_FILE,
     crate::mestari::MODELS_FILE,
     crate::hook::COMMANDS_FILE,
@@ -147,8 +147,8 @@ fn summary_with(
             count = roles.len();
             models_text = text.clone();
         }
-        if path == crate::mestari::BOUNDARY_FILE {
-            boundary = crate::mestari::boundary_list(text.as_deref());
+        if path == ".paja/boundary" {
+            boundary = leima::kaava::lines(text.as_deref().unwrap_or_default());
         }
         if path == crate::jono::QUEUE_FILE {
             let rules = text.as_deref().map(crate::jono::QueueRules::parse);

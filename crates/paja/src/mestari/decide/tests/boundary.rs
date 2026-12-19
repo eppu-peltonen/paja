@@ -3,11 +3,11 @@
 
 use super::{approval, land, reviewed, state};
 use crate::mestari::decide::{
-    boundary_list, boundary_touched, decide, Checks, Happened, Landed, Phase, RoundEnd, Then,
+    boundary_touched, decide, Checks, Happened, Landed, Phase, RoundEnd, Then,
 };
 
 fn touched(paths: &[&str], file: Option<&str>) -> Vec<String> {
-    boundary_touched(paths, &boundary_list(file))
+    boundary_touched(paths, &leima::kaava::lines(file.unwrap_or_default()))
 }
 
 const BOUNDARY: &str =

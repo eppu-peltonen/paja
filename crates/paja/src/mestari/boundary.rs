@@ -8,7 +8,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use super::land::{escalate_as, parked_line};
-use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene, BOUNDARY_FILE};
+use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene};
 use crate::events::Event;
 use crate::jono::{self, WorkEvent};
 use crate::run::{Approval, Escalated, Held, RunEvent};
@@ -80,7 +80,7 @@ pub(super) fn hold(
 /// What the person is asked about a held change.
 fn question(held: &Held) -> String {
     format!(
-        "This change touches the safety boundary ({BOUNDARY_FILE} on the default branch): {}. \
+        "This change touches the safety boundary (the standard's boundary file on the default branch): {}. \
          Its reviewers approved it and the checks and CI passed on {}, but a change to what an \
          agent may do lands only once a person approves it. Read the pull request, then answer \
          `{APPROVE}` to land commit {} as it is, or `reject` with what should change, which the \
