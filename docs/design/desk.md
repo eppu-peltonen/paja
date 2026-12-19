@@ -95,8 +95,11 @@ Carbon's spacing scale, every step a multiple of 2px and the main steps of 8px:
 ### Type
 
 One interface font, **IBM Plex Sans**, and **IBM Plex Mono** only for code-like text: code, commit hashes, paths, file
-lists, item numbers in tags, and numbers in figures and tables (with tabular figures). Weights are regular (400) and
-semibold (600); `font-weight-regular` and `font-weight-semibold` name them.
+lists, item numbers in tags, and numbers in figures and tables (with tabular figures). A mono span (`num`, `mono`,
+`code`) sets only the family and takes the type size of the text it sits in: a time in a `label-01` feed line is
+12px; a block of code (`pre`) sets `code-02` itself. A line that is a sentence is sans even where the same place
+holds code-like text at other times (a ready item's "files not planned yet"). Weights are regular (400) and semibold
+(600); `font-weight-regular` and `font-weight-semibold` name them.
 
 Each type style is four tokens, `--cds-<style>-font-size`, `-line-height`, `-font-weight` and `-letter-spacing`, and
 a rule takes the ones it needs from one style:
@@ -217,7 +220,7 @@ serves, and nowhere else.
      (`pickedAxis`); Run now's error, an inline error notification; Run now, the page's one primary, which runs the
      picked axis (`paja huolto --axis`) and says `Running <axis>…` until it ends; then the region Open problems along
      the picked axis, with their count: a data table of them (`problemRows`), regressed first: the locus in mono, the
-     kind (after the regressed tag on a regressed one), the summary with its id and rule under it, since when (how long
+     kind (after the regressed tag on a regressed one), the summary with its id (in mono) and rule (in sans) under it, since when (how long
      ago it was found, the time in its tooltip), what introduced it (`Introduced by`: the commit
      that brought its locus in, in mono, then the item tag of the Paja run that landed it, if one did; `-` when
      unknown), the `Huolto:` issue citing it as a link, and at the row's end Close, a ghost button that
@@ -433,7 +436,10 @@ workers, Runs' "Left a worker" and "Landed", Events, and Huolto's open problems.
   is named for a screen reader (`aria-label`).
 - **Rows:** `layer-01`, a `border-subtle-00` divider, `spacing-02` above and below and `spacing-04` each side,
   `body-compact-01`, `text-secondary`; the title cell `text-primary`.
-- **Numbers and times** (`cell-num`): right-aligned in mono `code-01` with tabular figures, the header too.
+- **Numbers and times** (`cell-num`): right-aligned in mono `code-01` with tabular figures, the header too: a
+  numeric column's header is right-aligned mono `code-01` in `text-primary`, not `heading-compact-01`.
+- **A title's helper line** (`cell-under`): `helper-text-01` `text-helper` in sans, its code-like part (a problem's
+  id, a worker's files) in mono at its start.
 - **Long text** (`cell-title`): the title column takes the width left and its text is cut with an ellipsis, whole in
   its tooltip and while its row has the focus.
 - **A row that opens something** (`opens`): its first cell is the link (the item tag, opening the item's detail); a

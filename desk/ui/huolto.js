@@ -145,7 +145,7 @@ function huoltoRow(row) {
   return el("tr", {}, [
     el("td", { className: "mono" }, row.locus),
     el("td", {}, kind),
-    titleCell(row.summary, `${row.id} · rule ${row.rule}`),
+    titleCell(row.summary, `rule ${row.rule}`, row.id),
     numCell(row.since, row.sinceTitle),
     introducedCell(row),
     el("td", {}, row.issue == null ? "-" : huoltoIssueLink(row.issue)),
