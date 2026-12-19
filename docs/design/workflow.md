@@ -108,9 +108,9 @@ Vasara's alone.
 When the session wants to stop, the hook passes at once when there is nothing to check: no change against the base
 (committed, staged or a new file), or a last message (Claude Code's `last_assistant_message`, else the last assistant
 text in the transcript) that asks a question (`PAJA-QUESTION:`) or reports a problem (`PAJA-PROBLEM:`). Otherwise it
-judges the worktree's commit by the structure rules, when the base has `.paja/structure`, and then runs each quick check
-where Vasara would run it for this backend (on the host with no credentials, or under `bwrap`), each within 180 seconds
-and all within 300, well under Claude Code's own ten minutes. A failure exits 2 with the failure (the end of the
+judges the worktree as it stands, uncommitted edits too, by the structure rules read from the base, when the base has
+`.paja/structure`, and then runs each quick check where Vasara would run it for this backend (on the host with no
+credentials, or under `bwrap`), each within 180 seconds and all within 300, well under Claude Code's own ten minutes. A failure exits 2 with the failure (the end of the
 command's output, or the structure check's findings) on stderr, which sends the session back to fix it, at the cost of
 turns from its own cap. The third failure in a session lets it stop, with one line saying so, and Vasara judges the
 commit as ever. A check that runs out of time counts as passed, and a hook that can't run lets the session stop; either

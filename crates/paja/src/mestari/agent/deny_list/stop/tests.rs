@@ -202,3 +202,59 @@ fn no_change_or_a_question_passes_without_running_the_checks() {
     assert_eq!(respond(&config, &asked), (0, None));
     assert_eq!(respond(&config, &Value::Null).0, 2);
 }
+
+/// A repository whose base has `.paja/quick` with no command and the structure rule
+/// `file-lines 3 big.txt`, with `big.txt` two lines long there; returns it, its base, and the
+/// hook's configuration as Mestari writes it, with its directory.
+fn with_structure_rules() -> (
+    tempfile::TempDir,
+    String,
+    tempfile::TempDir,
+    std::path::PathBuf,
+) {
+    let (repo, base) = repo(&[
+        (QUICK_FILE, "# none yet\n"),
+        (".paja/structure", "file-lines 3 big.txt\n"),
+        ("big.txt", "1\n2\n"),
+    ]);
+    let config = config_on(repo.path(), &base, &[]).unwrap().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut hooks = json!({});
+    super::add_stop_hook(&mut hooks, Path::new("paja"), dir.path(), &config).unwrap();
+    let path = dir.path().join(CONFIG_NAME);
+    (repo, base, dir, path)
+}
+
+#[test]
+fn an_uncommitted_file_over_its_budget_sends_the_session_back_with_the_structure_feedback() {
+    let (repo, _base, _dir, config) = with_structure_rules();
+    std::fs::write(repo.path().join("big.txt"), "1\n2\n3\n4\n5\n").unwrap();
+    let (code, said) = respond(&config, &Value::Null);
+    let said = said.unwrap_or_default();
+    assert_eq!(code, 2, "{said}");
+    assert!(
+        said.contains("big.txt") && said.contains("try 1 of 3"),
+        "{said}"
+    );
+}
+
+#[test]
+fn an_uncommitted_file_within_its_budget_passes() {
+    let (repo, _base, dir, config) = with_structure_rules();
+    std::fs::write(repo.path().join("big.txt"), "1\n2\n3\n").unwrap();
+    assert_eq!(respond(&config, &Value::Null), (0, None));
+    assert_eq!(after_session(dir.path()), Stopped::default());
+}
+
+#[test]
+fn the_branchs_own_structure_rules_do_not_change_the_hooks_verdict() {
+    let (repo, _base, _dir, config) = with_structure_rules();
+    std::fs::write(
+        repo.path().join(".paja/structure"),
+        "file-lines 100 big.txt\n",
+    )
+    .unwrap();
+    std::fs::write(repo.path().join("big.txt"), "1\n2\n3\n4\n5\n").unwrap();
+    let (code, said) = respond(&config, &Value::Null);
+    assert_eq!(code, 2, "{said:?}");
+}

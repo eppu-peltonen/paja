@@ -7275,6 +7275,50 @@ fn a_builder_sent_back_by_a_failed_quick_check_fixes_it_and_lands_in_one_round()
     assert!(!review.contains("hook --stop"), "{review}");
 }
 
+/// A quick check that runs out of time in the stop hook counts as passed, and the hook's account
+/// of it reaches the log as the step's `run.problem`. The fake `claude` shortens the hook's limits
+/// in the configuration Mestari wrote, so the check runs out in a second.
+#[cfg(unix)]
+#[test]
+fn a_quick_check_out_of_time_in_the_stop_hook_is_recorded_as_a_problem() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/quick", "sleep 5\n");
+    let d = f.tmp.path().display();
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        format!(
+            "stop=$(grep -o \"[^\\\"]*hook --stop [^\\\"]*\" {d}/claude-args.log | tail -n 1)\n\
+             config=$(echo \"$stop\" | sed -n \"s/.*--stop '\\([^']*\\)'.*/\\1/p\")\n\
+             sed 's/\"limits\":\\[[0-9]*,[0-9]*\\]/\"limits\":[1,1]/' \"$config\" > {d}/quick.json\n\
+             cat {d}/quick.json > \"$config\"\n\
+             echo '{{}}' | sh -c \"$stop\" 2> {d}/stop.txt; echo $? > {d}/stop.code\n"
+        ),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let read = |name: &str| std::fs::read_to_string(f.tmp.path().join(name)).unwrap();
+    assert!(
+        read("quick.json").contains("\"limits\":[1,1]"),
+        "{}",
+        read("quick.json")
+    );
+    assert_eq!(read("stop.code").trim(), "0", "{}", read("stop.txt"));
+    let problems = events_of(&f, "run.problem");
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    let text = problems[0]["data"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("`sleep 5` ran out of time in the stop hook"),
+        "{text}"
+    );
+    let rounds = events_of(&f, "run.round");
+    assert_eq!(
+        rounds[0]["data"]["steps"][0]["stop_problems"][0], problems[0]["data"]["text"],
+        "{rounds:?}"
+    );
+}
+
 /// A branch that edits `.paja/quick` doesn't change what its own builder is held to: the stop
 /// hook has no quick checks while main has no `.paja/quick`.
 #[test]

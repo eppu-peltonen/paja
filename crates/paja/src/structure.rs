@@ -287,6 +287,17 @@ pub(crate) fn check_commit(
     Ok(judge(rules, &before, &now))
 }
 
+/// Judge the worktree at `repo` as it stands, edits not yet committed included, against `base`
+/// (a commit id or a name git resolves): for a builder's stop hook, before it commits.
+pub(crate) fn check_worktree(repo: &Path, rules: &[Rule], base: &str) -> Result<Judgement> {
+    if rules.is_empty() {
+        return Ok(Judgement::default());
+    }
+    let before = tree::files_at(repo, base, |path| judged(rules, path))?;
+    let now = tree::files_in_worktree(repo, |path| judged(rules, path))?;
+    Ok(judge(rules, &before, &now))
+}
+
 /// `paja structure` and its MCP tool: the checkout's HEAD judged against `base`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {

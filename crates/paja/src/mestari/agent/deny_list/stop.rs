@@ -302,13 +302,14 @@ fn changed(config: &Config) -> Result<bool> {
     Ok(!diff.trim().is_empty() || !new.trim().is_empty())
 }
 
-/// Vasara's structure check of the worktree's commit, by the rules on the base.
+/// Vasara's structure check of the worktree as it stands, uncommitted edits included, by the
+/// rules on the base.
 fn structure_failure(config: &Config) -> Result<Option<String>> {
     let Some(text) = &config.structure else {
         return Ok(None);
     };
     let rules = crate::structure::parse(text, BASE_NAME)?;
-    let judgement = crate::structure::check_commit(&config.root, &rules, &config.base, "HEAD")?;
+    let judgement = crate::structure::check_worktree(&config.root, &rules, &config.base)?;
     Ok((!judgement.failed.is_empty()).then(|| crate::structure::feedback(&judgement, BASE_NAME)))
 }
 
