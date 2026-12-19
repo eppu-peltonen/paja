@@ -24580,3 +24580,65 @@ fn an_environment_change_at_the_boundary_waits_for_approval_and_lands_once_on_th
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "landed", "{report}");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_claude_code_whose_sandbox_lets_a_command_out_stops_the_step_before_any_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let bin = f.tmp.path().join("sandbox-bin");
+    let person = f.tmp.path().join("person");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&person).unwrap();
+    let write = |name: &str, body: String| {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    // A `bwrap` that runs what follows `--` and a `socat`: what Claude Code's sandbox needs is
+    // there, so the agents' commands are to run in it.
+    let bwrap = write(
+        "bwrap",
+        "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"\n".into(),
+    );
+    write("socat", "#!/bin/sh\nexit 0\n".into());
+    // A `claude` that ignores its sandbox settings and runs the self-test's command as it is.
+    let log = f.tmp.path().join("sandboxless-calls.log");
+    let claude = write(
+        "claude",
+        format!(
+            "#!/bin/sh\necho call >> {}\ncmd=; prev=; for a in \"$@\"; do [ \"$prev\" = -p ] && \
+             cmd=$(printf '%s\\n' \"$a\" | sed -n 's/^COMMAND: //p'); prev=$a; done\n\
+             [ -n \"$cmd\" ] && sh -c \"$cmd\"\necho '{{\"is_error\": false, \"result\": \"DONE\"}}'\n",
+            log.display()
+        ),
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &claude)
+        .env("PAJA_BWRAP", &bwrap)
+        .env("PATH", path)
+        .env("HOME", &person)
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        report.contains("outside its worktree") && report.contains("no agent will start"),
+        "{report}"
+    );
+    // The fix: what to install or update, or how to run without it.
+    assert!(
+        report.contains("bubblewrap") && report.contains("claude update"),
+        "{report}"
+    );
+    // Only the self-test's session ran: no agent started.
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(!f.tmp.path().join("claude-args.log").exists());
+}

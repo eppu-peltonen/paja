@@ -111,8 +111,8 @@ checks fetch dependencies; with nothing of yours to read, there is little to sen
 
 What it does not cover: **the agents still run as you**, under the deny-list hook, since Claude Code needs your
 sign-in; so the hook still guards them, and a run nobody confirms still needs `paja settings set unattended-host allow`.
-The run's summary says "sandbox: checks only (bwrap); agents run as this user under the deny-list hook". The agents' own
-shell commands are not confined, the network is not filtered, and `.paja/setup` doesn't run (the checks use your tools).
+The agents' own shell commands run in Claude Code's sandbox (below), the checks' network is not filtered, and
+`.paja/setup` doesn't run (the checks use your tools).
 A check that needs something outside those folders (a database socket, a tool installed somewhere else) fails there;
 `paja run --check` names a check command whose program it can't reach.
 
@@ -120,6 +120,38 @@ Before a run uses it, Paja checks that `bwrap` can start a confined `true` (with
 distributions restrict the unprivileged user namespaces `bwrap` needs, and the message says so), the run goes on your
 machine as above and says why. Once a run has used it, a `bwrap` that stops working stops the run; the checks never
 fall back to your machine partway. `PAJA_BWRAP=off` never uses it; `PAJA_BWRAP=<program>` names the one to use.
+
+### Without Docker: the agents' commands in Claude Code's sandbox
+
+Without `sbx`, on Linux and macOS, each agent's shell commands (its `cargo test`, its scripts) run in Claude Code's own
+sandbox: Mestari passes it on, with no fallback outside it (`failIfUnavailable`, `allowUnsandboxedCommands: false`),
+every command still through the deny-list hook (`autoAllowBashIfSandboxed: false`), no network, and the token variables
+Paja strips (`GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `CARGO_REGISTRY_TOKEN`) hidden
+again. A command can write only its worktree, the repository's `.git` directory (commits need it), its throwaway
+`PAJA_HOME` and Claude Code's own temporary folder. Your home folder is unreadable to it except its worktree, that
+`.git` directory and the toolchain: `~/.cargo/bin`, `~/.cargo/registry`, `~/.cargo/git` and `~/.rustup` (or where
+`CARGO_HOME` and `RUSTUP_HOME` say), all read-only; so `~/.cargo/config.toml` and `~/.cargo/credentials.toml` stay out.
+On Linux it needs `bwrap` and `socat` on `PATH`; macOS has its sandbox built in. The run's summary says "agent commands:
+sandboxed", and `run.started` records `agent_sandbox: true`.
+
+Before the first agent of a run, Paja tests it with a short Claude Code session: a command there must fail to write a
+file outside its worktree and fail to read a canary Paja puts in your home folder. A missing program, a Claude Code
+that won't start with these settings, or a command that gets out stops the step before any agent starts, and the error
+says what to install or update. `paja run --check` runs the same test ("agent sandbox") and names a missing program.
+On Linux `PAJA_BWRAP=off` leaves the agents' commands unconfined, as it does the checks.
+
+What it does not cover: Claude Code's file tools (Read, Edit, Write) and the hooks run outside it, as you, under the
+deny-list hook; Anthropic describes this sandbox as lowering risk, not as a security boundary. So a run nobody confirms
+still needs `paja settings set unattended-host allow`. Native Windows has no such sandbox: there the agents' commands
+run as you, and Docker Sandboxes is the answer. In Docker Sandboxes the sandbox itself confines everything, and Claude
+Code's sandbox is not used.
+
+| Backend and platform | Agents' shell commands | Vasara's checks | Agents' file tools |
+| --- | --- | --- | --- |
+| `sbx`, any platform | Docker Sandboxes | Docker Sandboxes | Docker Sandboxes |
+| `native` (Linux) | Claude Code's sandbox | `bwrap` | you, under the deny-list hook |
+| `host`, Linux or macOS | Claude Code's sandbox | you | you, under the deny-list hook |
+| `host`, Windows | you, under the deny-list hook | you | you, under the deny-list hook |
 
 ## A GitHub token for Paja only
 

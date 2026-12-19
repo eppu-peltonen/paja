@@ -1592,10 +1592,21 @@ locks, which a new sandbox holds while it starts.
   dependencies. `.paja/setup` doesn't run: the checks use the host's tools. Agent sessions still run on the host under
   the hook, since Claude Code needs the person's sign-in, so `Native` answers that code inside reaches the person's
   files, the hook guards the agents, and a run nobody confirms still needs the person's leave. The run's summary says
-  "sandbox: checks only (bwrap); agents run as this user under the deny-list hook". A check that needs something
+  "sandbox: checks (bwrap); agent commands: sandboxed". A check that needs something
   outside those folders (a database socket, a tool installed elsewhere) fails there; `paja run --check` names a check
   command whose program isn't under a readable folder. It is chosen on Linux only (`cfg!` in `native.rs`, not in its
-  callers); macOS and Windows go on to the host. Not covered: the agents' own shell commands, and the network.
+  callers); macOS and Windows go on to the host. Not covered: the checks' network.
+- **The agents' commands on the host.** On `Native` and `Host`, on Linux (`bwrap` and `socat`) and macOS, an agent's
+  shell commands run in Claude Code's own sandbox. `sandbox/agent_commands.rs` decides where it applies (`confines`:
+  not `Sbx`, not Windows, not on Linux with `PAJA_BWRAP=off`) and what the commands may read (`AgentReach`: the
+  toolchain folders the `bwrap` checks read, and `~/.cargo/bin`; the token variables `host.rs` strips).
+  `mestari/agent/deny_list/confine.rs` owns Claude Code's settings for it, the `sandbox` part added beside the hook's
+  `hooks` in `settings_on` (no network, no unsandboxed retry, every command through the hook, the home folder denied
+  but for the worktree, the git directory and the toolchain, writes only there and in the scratch `PAJA_HOME`), and the
+  self-test before the first agent of a process: a session whose command must fail to write outside its worktree and
+  fail to read a canary in the home folder, else the step stops saying what to install or update. `paja run --check`
+  runs it as "agent sandbox". `run.started` records `agent_sandbox`, and the summary says "agent commands: sandboxed".
+  The file tools and hooks run outside it, so `reaches_host_files` stays true and `unattended-host` still decides.
 - **What the code can reach.** Only what is mounted: the factory's `envs/` directory (the worktrees) and the
   repository's own `.git` directory, which commits in a worktree need (unless it is already under `envs/`, as an `init`
   agent's scratch repository is, which is then reached through that mount). The owner's `HOME`, its credential files,
