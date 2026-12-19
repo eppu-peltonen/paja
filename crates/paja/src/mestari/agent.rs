@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 pub(super) mod claude_code;
 mod deny_list;
+mod harness;
 pub(super) mod spent;
 mod stream;
 mod usage_check;
@@ -32,6 +33,9 @@ pub(super) use deny_list::check_hook;
 #[cfg(test)]
 use deny_list::Allowed;
 use deny_list::{settings_on, HookedAgent};
+#[cfg(test)]
+use harness::{command_line_length, COMMAND_LINE_BUDGET};
+use harness::{fit_harness, RemoveOnDrop};
 pub(super) use stream::{fold_stream, BLOCKED};
 use usage_check::usage_check_result;
 
@@ -386,10 +390,6 @@ fn keep_stream(stdout: &[u8], scratch: Option<&Path>) {
     });
 }
 
-/// The most characters a `claude` command line may hold: well under Windows' 32,767, since
-/// the harness (`CLAUDE.md`), the hook settings and the schema all travel on it.
-const COMMAND_LINE_BUDGET: usize = 30_000;
-
 /// How a `claude -p` session starts: what it is asked, the built-in tools defined for it at all
 /// and those it may use without asking, the schema its answer is held to (if any), whether it
 /// only reads, its model's arguments and its turn limit (for the progress hook).
@@ -402,60 +402,6 @@ struct Session<'a> {
     read_only: bool,
     model_args: &'a [String],
     max_turns: u32,
-}
-
-/// The length of `cmd`'s command line as Windows quotes it for an `.exe`, with the sandbox's
-/// wrapping when there is one: at most each argument in quotes and a space, and a `\` before
-/// every `"` or `\`. A `.cmd` or `.bat` goes through `cmd.exe`, which escapes differently.
-fn command_line_length(cmd: &Command) -> usize {
-    std::iter::once(cmd.get_program())
-        .chain(cmd.get_args())
-        .map(|arg| {
-            let arg = arg.to_string_lossy();
-            arg.len() + 3 + arg.matches(['"', '\\']).count()
-        })
-        .sum()
-}
-
-/// The `claude` command for `harness`, the system-prompt text from the default branch's
-/// `CLAUDE.md`: with `--append-system-prompt` when the whole command line fits Paja's budget,
-/// else with `--append-system-prompt-file` and a file `write` makes of it (returning its path as
-/// the command sees it), so a project's long `CLAUDE.md` still reaches the system prompt. A
-/// command line over the budget even then is refused before anything starts.
-fn fit_harness(
-    harness: &str,
-    write: impl FnOnce(&str) -> Result<String>,
-    build: impl Fn([String; 2]) -> Result<Command>,
-) -> Result<Command> {
-    let mut cmd = build(["--append-system-prompt".to_string(), harness.to_string()])?;
-    if command_line_length(&cmd) > COMMAND_LINE_BUDGET && !harness.is_empty() {
-        cmd = build(["--append-system-prompt-file".to_string(), write(harness)?])?;
-    }
-    let line = command_line_length(&cmd);
-    if line > COMMAND_LINE_BUDGET {
-        let longest = cmd
-            .get_args()
-            .max_by_key(|arg| arg.len())
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        bail!(
-            "the `claude` command line would be {line} characters, over Paja's budget of \
-             {COMMAND_LINE_BUDGET} (Windows allows 32,767); its longest argument starts `{}`",
-            longest.chars().take(60).collect::<String>()
-        );
-    }
-    Ok(cmd)
-}
-
-/// A file removed when dropped: the harness file of one agent's session.
-struct RemoveOnDrop(Option<PathBuf>);
-
-impl Drop for RemoveOnDrop {
-    fn drop(&mut self) {
-        if let Some(path) = &self.0 {
-            let _ = std::fs::remove_file(path);
-        }
-    }
 }
 
 /// Run headless Claude Code in the environment and return its JSON result. The programs it may
