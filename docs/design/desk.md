@@ -118,8 +118,11 @@ selects. `header-height` (48px) is the header's. A control picks one size for it
 
 Grid tracks, position offsets and height caps take the scale too: a fixed row or column is a spacing or size token, an
 offset is a token or a percentage (a line centred in its row sits at `top: 50%` with a translate), and a box that
-scrolls past a height is capped in rem on the 8px grid (the progress list's 14rem, the run record's 22.5rem). The
-structure check holds every pixel value in them, so a raw size there needs no one's eye. Borders, outlines and the
+scrolls past a height is capped in rem on the 8px grid (the progress list's 14rem, the run record's 22.5rem, an error
+text's 4.5rem). The structure check holds every pixel value in them, every height or height cap in `em`, `vh` or `vw`
+(the modal's 88% and the narrow-window page height are inherited), and every pixel value a Desk script writes: a size
+`desk.js` builds, such as the factory view's minimum row, is a token in the CSS it writes, with the number it stands
+for kept beside it in `view.js` (`BOX_MIN`). So a raw size there needs no one's eye. Borders, outlines and the
 inherited pixel sizes above stay as they are.
 
 ## Rules
