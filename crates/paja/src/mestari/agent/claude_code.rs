@@ -55,11 +55,18 @@ impl Agent for ClaudeCode<'_> {
             read_only: request.access.read_only(),
             model_args: &args,
             max_turns: request.max_turns(),
+            quick: checks_on_stop(request.role),
         };
         let (env, base) = (request.env, request.base);
         let ran = claude_with(self.home, env, base, &session, programs, request.harness);
         answer_of(request, ran)
     }
+}
+
+/// Whether a session on `role` runs the quick checks when it stops: a builder's, `build` and
+/// `fix`, and no other.
+fn checks_on_stop(role: &str) -> bool {
+    matches!(role, "build" | "fix")
 }
 
 /// The flags `claude -p` gets for a role: its turn limit, and its model, effort and fallback

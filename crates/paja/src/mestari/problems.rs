@@ -167,14 +167,15 @@ pub(super) fn report_at(at: &At, said: &[String], spent: &StepUsage) {
     }
 }
 
-/// What the step reports: the problems it `said`, and one for the hook's refusals in `spent`
-/// when there were [`REFUSALS`] or more.
+/// What the step reports: the problems it `said`, those its stop hook met (in `spent`), and one
+/// for the hook's refusals in `spent` when there were [`REFUSALS`] or more.
 fn reported(said: &[String], spent: &StepUsage) -> Vec<String> {
     let mut all: Vec<String> = said
         .iter()
         .map(|p| p.trim().chars().take(KEPT_CHARS).collect::<String>())
         .filter(|p| !p.is_empty())
         .collect();
+    all.extend(spent.stop_problems.iter().cloned());
     if spent.refused.len() >= REFUSALS {
         let programs: BTreeSet<&str> = spent.refused.iter().map(String::as_str).collect();
         let named: Vec<String> = programs.iter().map(|p| format!("`{p}`")).collect();

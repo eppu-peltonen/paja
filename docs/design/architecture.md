@@ -91,8 +91,8 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
   is its screen, styled by [desk.md](./desk.md).
 - `evals/`: the harness evals, which run headless Claude Code and so not in CI.
 - `.paja/`: the harness files Mestari reads from the default branch: `checks`, `structure`, `high-risk`, `boundary`,
-  `models`, `commands`, `protected`, `labels`, `queue`, `ci`, `open`, `notify`, `huolto` and `setup`, each described where
-  the part that reads it is.
+  `models`, `commands`, `protected`, `labels`, `queue`, `ci`, `open`, `notify`, `huolto`, `quick` and `setup`, each described
+  where the part that reads it is.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start; `clippy.toml`: the
   function budgets and the ban on a bare `Command::new` (use `platform::command`).
 

@@ -272,6 +272,7 @@ mod tests {
             programs: Some("cargo,".into()),
             protected: protected.map(str::to_string),
             turns: None,
+            stop: None,
         };
         assert_eq!(bounds_for(args(None)).unwrap().protected, rust_names());
         let given = bounds_for(args(Some("ruff.toml,"))).unwrap();
