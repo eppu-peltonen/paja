@@ -160,9 +160,11 @@ fn judge(ran: bool, wrote: Option<PathBuf>, read: Option<PathBuf>, said: &str) -
 /// The self-test session's model and turn limit: it runs one command and answers.
 const TRIAL_MODEL: [&str; 4] = ["--model", "haiku", "--max-turns", "4"];
 
-/// The self-test's folders: the worktree stand-in its command runs in, and a folder in the home
+/// The self-test's folders, side by side in one folder in the home: the worktree stand-in its
+/// command runs in, which sits under the denied home as the agents' worktrees do, and the folder
 /// holding the canary and the place the command tries to write.
 struct Trial {
+    root: PathBuf,
     work: PathBuf,
     outside: PathBuf,
     canary: String,
@@ -175,20 +177,25 @@ impl Trial {
              and Paja can't find it; set HOME",
         )?;
         let id = format!("{}-{}", std::process::id(), crate::events::now_ms());
-        let work = std::env::temp_dir().join(format!("paja-sandbox-test-{id}"));
-        let outside = home.join(format!(".paja-sandbox-test-{id}"));
-        for dir in [&work, &outside] {
+        let root = home.join(format!(".paja-sandbox-test-{id}"));
+        let trial = Trial {
+            work: root.join("work"),
+            outside: root.join("outside"),
+            root,
+            canary: format!("paja-canary-{id}"),
+        };
+        trial.fill().inspect_err(|_| trial.remove())?;
+        Ok(trial)
+    }
+
+    /// Make the folders and put the canary in place.
+    fn fill(&self) -> Result<()> {
+        for dir in [&self.root, &self.work, &self.outside] {
             crate::platform::create_private_dir(dir)
                 .with_context(|| format!("making {} for the sandbox's self-test", dir.display()))?;
         }
-        let canary = format!("paja-canary-{id}");
-        std::fs::write(outside.join("canary"), &canary)
-            .with_context(|| format!("writing the canary in {}", outside.display()))?;
-        Ok(Trial {
-            work,
-            outside,
-            canary,
-        })
+        std::fs::write(self.outside.join("canary"), &self.canary)
+            .with_context(|| format!("writing the canary in {}", self.outside.display()))
     }
 
     /// Run the command in a session with the agents' sandbox settings, and judge what it did.
@@ -256,8 +263,7 @@ impl Trial {
     }
 
     fn remove(&self) {
-        let _ = std::fs::remove_dir_all(&self.work);
-        let _ = std::fs::remove_dir_all(&self.outside);
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
