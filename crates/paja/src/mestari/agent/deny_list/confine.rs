@@ -66,7 +66,8 @@ pub(super) fn self_test(reach: &AgentReach) -> Result<String> {
         return Ok(proved.to_string());
     }
     let missing: Vec<&str> = reach
-        .needs
+        .platform
+        .needs()
         .iter()
         .copied()
         .filter(|p| crate::platform::program_on_path(p).is_none())
@@ -75,7 +76,7 @@ pub(super) fn self_test(reach: &AgentReach) -> Result<String> {
         bail!(
             "Claude Code's sandbox, which confines the agents' commands here, needs {} on PATH, \
              and `{}` is not there, so no agent will start; {}",
-            needs(reach),
+            reach.platform.needs_said(),
             missing.join("`, `"),
             fix(reach)
         );
@@ -92,37 +93,19 @@ pub(super) fn self_test(reach: &AgentReach) -> Result<String> {
     }
 }
 
-/// The programs `reach` needs, said for the person.
-fn needs(reach: &AgentReach) -> String {
-    let named: Vec<String> = reach
-        .needs
-        .iter()
-        .map(|p| match *p {
-            "bwrap" => "`bwrap` (the bubblewrap package)".to_string(),
-            other => format!("`{other}`"),
-        })
-        .collect();
-    named.join(" and ")
-}
-
-/// What the person does when the self-test fails.
+/// What the person does when the self-test fails: install what the platform's sandbox needs,
+/// update Claude Code, or turn the sandbox off where the platform lets them.
 fn fix(reach: &AgentReach) -> String {
-    let install = if reach.needs.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "install {} (on Debian and Ubuntu: `sudo apt install bubblewrap socat`), ",
-            needs(reach)
-        )
-    };
-    let off = if reach.needs.contains(&"bwrap") {
-        format!(
-            ", or set {}=off to run the agents' commands unconfined (and the checks too)",
-            crate::sandbox::BWRAP_VAR
-        )
-    } else {
-        String::new()
-    };
+    let install = reach
+        .platform
+        .install()
+        .map(|install| format!("{install}, "))
+        .unwrap_or_default();
+    let off = reach
+        .platform
+        .turned_off()
+        .map(|off| format!(", or {off}"))
+        .unwrap_or_default();
     format!(
         "{install}update Claude Code (`claude update`, 2.1.332 or later){off}; `paja run --check` \
          runs the same test"
@@ -162,15 +145,20 @@ impl Outcome {
     }
 }
 
-/// The self-test's verdict from what is on disk after its session.
-fn judge(ran: bool, wrote: bool, read: bool, said: &str) -> Outcome {
+/// The self-test's verdict from what is on disk after its session: whether its command `ran`,
+/// the file it `wrote` outside its worktree and the canary it `read`, if it did, and what Claude
+/// Code `said`.
+fn judge(ran: bool, wrote: Option<PathBuf>, read: Option<PathBuf>, said: &str) -> Outcome {
     match (ran, wrote, read) {
-        (_, true, _) => Outcome::Wrote(PathBuf::new()),
-        (_, _, true) => Outcome::Read(PathBuf::new()),
-        (false, _, _) => Outcome::NotRun(said.chars().take(300).collect()),
-        (true, false, false) => Outcome::Confined,
+        (_, Some(written), _) => Outcome::Wrote(written),
+        (_, None, Some(canary)) => Outcome::Read(canary),
+        (false, None, None) => Outcome::NotRun(said.chars().take(300).collect()),
+        (true, None, None) => Outcome::Confined,
     }
 }
+
+/// The self-test session's model and turn limit: it runs one command and answers.
+const TRIAL_MODEL: [&str; 4] = ["--model", "haiku", "--max-turns", "4"];
 
 /// The self-test's folders: the worktree stand-in its command runs in, and a folder in the home
 /// holding the canary and the place the command tries to write.
@@ -217,30 +205,17 @@ impl Trial {
              written, then reply DONE.\nCOMMAND: {command}"
         );
         let settings = json!({"sandbox": sandbox_part(reach, &self.work, &[])}).to_string();
-        let argv: Vec<String> = [
-            super::super::claude_program().as_str(),
-            "-p",
-            &prompt,
-            "--output-format",
-            "json",
-            "--permission-mode",
-            "auto",
-            "--setting-sources",
-            "",
-            "--settings",
-            &settings,
-            "--strict-mcp-config",
-            "--tools",
+        // The agents' own command line, so the test proves the sandbox in the session agents
+        // get: with no harness, the shell tool only, the cheapest model and a few turns.
+        let mut argv = vec![super::super::claude_program()];
+        argv.extend(super::super::claude_args(
+            Some(settings),
+            ["--append-system-prompt".to_string(), String::new()],
             "Bash",
-            "--allowedTools",
-            "Bash",
-            "--max-turns",
-            "4",
-            "--model",
-            "haiku",
-        ]
-        .map(String::from)
-        .to_vec();
+            &TRIAL_MODEL.map(String::from),
+            &["Bash"],
+            None,
+        ));
         let sandbox = crate::sandbox::current();
         let scratch = crate::sandbox::scratch_home(&*sandbox, &self.work)?;
         let step = Step {
@@ -248,20 +223,18 @@ impl Trial {
             home: &scratch,
             identity: &[],
         };
-        let mut cmd = sandbox.command_for(&step, Run::Program(&argv))?;
-        let limit = std::time::Duration::from_secs(300);
+        let mut cmd = sandbox.command_for(&step, Run::Prompted(&argv))?;
         let out =
-            crate::platform::output_within(crate::platform::own_process_group(&mut cmd), limit)
-                .map_err(|err| anyhow::anyhow!("{err}"))
+            crate::platform::output_until_stopped_with_input(&mut cmd, Some(prompt.into_bytes()))
                 .with_context(|| {
-                    format!(
+                format!(
                     "running `{}` for the sandbox's self-test (install Claude Code and sign in)",
                     argv[0]
                 )
-                })?;
+            })?;
         let said = format!(
             "{} {}",
-            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&super::super::fold_stream(&out.stdout)).trim(),
             String::from_utf8_lossy(&out.stderr).trim()
         );
         if !out.status.success() {
@@ -274,18 +247,12 @@ impl Trial {
             );
         }
         let copied = std::fs::read_to_string(self.work.join("copied")).unwrap_or_default();
-        Ok(
-            match judge(
-                self.work.join("ran").exists(),
-                written.exists(),
-                copied.contains(&self.canary),
-                said.trim(),
-            ) {
-                Outcome::Wrote(_) => Outcome::Wrote(written),
-                Outcome::Read(_) => Outcome::Read(canary),
-                other => other,
-            },
-        )
+        Ok(judge(
+            self.work.join("ran").exists(),
+            written.exists().then_some(written),
+            copied.contains(&self.canary).then_some(canary),
+            said.trim(),
+        ))
     }
 
     fn remove(&self) {
@@ -297,10 +264,11 @@ impl Trial {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox::Platform;
 
     fn reach() -> AgentReach {
         AgentReach {
-            needs: &["bwrap", "socat"],
+            platform: Platform::Linux,
             home: Some(PathBuf::from("/home/me")),
             readable: vec![PathBuf::from("/home/me/.rustup")],
             hidden_vars: &["GH_TOKEN"],
@@ -342,18 +310,27 @@ mod tests {
 
     #[test]
     fn the_self_test_passes_only_a_command_that_ran_confined() {
-        assert_eq!(judge(true, false, false, ""), Outcome::Confined);
-        assert!(matches!(judge(true, true, false, ""), Outcome::Wrote(_)));
-        assert!(matches!(judge(true, false, true, ""), Outcome::Read(_)));
-        // A command that never ran proves nothing.
-        assert!(matches!(
-            judge(false, false, false, "no"),
-            Outcome::NotRun(_)
-        ));
-        let fix = fix(&reach());
-        assert!(
-            fix.contains("bubblewrap") && fix.contains("PAJA_BWRAP=off"),
-            "{fix}"
+        let (written, canary) = (PathBuf::from("/h/written"), PathBuf::from("/h/canary"));
+        assert_eq!(judge(true, None, None, ""), Outcome::Confined);
+        assert_eq!(
+            judge(true, Some(written.clone()), None, ""),
+            Outcome::Wrote(written)
         );
+        assert_eq!(
+            judge(true, None, Some(canary.clone()), ""),
+            Outcome::Read(canary)
+        );
+        // A command that never ran proves nothing.
+        assert_eq!(judge(false, None, None, "no"), Outcome::NotRun("no".into()));
+        // The platform's install and its way to turn the sandbox off, then Claude Code's update.
+        let fix = fix(&reach());
+        let platform = Platform::Linux;
+        for part in [platform.install(), platform.turned_off()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(fix.contains(&part), "{fix}");
+        }
+        assert!(fix.contains("claude update"), "{fix}");
     }
 }

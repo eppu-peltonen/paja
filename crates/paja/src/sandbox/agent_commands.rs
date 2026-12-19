@@ -32,11 +32,51 @@ impl Platform {
     /// The programs Claude Code's sandbox needs on `PATH` here.
     pub fn needs(self) -> &'static [&'static str] {
         match self {
-            Platform::Linux => &["bwrap", "socat"],
+            Platform::Linux => &[native::DEFAULT_PROGRAM, SOCAT],
             Platform::MacOs | Platform::Other => &[],
         }
     }
+
+    /// [`Platform::needs`] as the person reads it: each program, with its package where that
+    /// is named otherwise.
+    pub fn needs_said(self) -> String {
+        let said: Vec<String> = self
+            .needs()
+            .iter()
+            .map(|program| match *program {
+                native::DEFAULT_PROGRAM => format!("`{program}` ({})", native::PACKAGE),
+                other => format!("`{other}`"),
+            })
+            .collect();
+        said.join(" and ")
+    }
+
+    /// How to install what the sandbox needs here, when it needs anything.
+    pub fn install(self) -> Option<String> {
+        match self {
+            Platform::Linux => Some(format!(
+                "install {} (on Debian and Ubuntu: `sudo apt install bubblewrap {SOCAT}`)",
+                self.needs_said()
+            )),
+            Platform::MacOs | Platform::Other => None,
+        }
+    }
+
+    /// How the person runs the agents' commands unconfined here instead, when they can
+    /// ([`confines`]).
+    pub fn turned_off(self) -> Option<String> {
+        match self {
+            Platform::Linux => Some(format!(
+                "set {}=off to run the agents' commands unconfined (and the checks too)",
+                native::PROGRAM_VAR
+            )),
+            Platform::MacOs | Platform::Other => None,
+        }
+    }
 }
+
+/// The program Claude Code's sandbox relays the network through on Linux.
+const SOCAT: &str = "socat";
 
 /// Whether Claude Code's sandbox confines an agent's commands for `backend` on `platform`. On
 /// Linux `bwrap_off` (`PAJA_BWRAP=off`, never to use `bwrap`) leaves them unconfined, as it does
@@ -54,8 +94,8 @@ pub fn confines(backend: Backend, platform: Platform, bwrap_off: bool) -> bool {
 /// What an agent's commands may reach under Claude Code's sandbox, besides their worktree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AgentReach {
-    /// The programs the sandbox needs on `PATH` ([`Platform::needs`]).
-    pub needs: &'static [&'static str],
+    /// Where it runs: what the sandbox needs there, and how to install it or turn it off.
+    pub platform: Platform,
     /// The person's home, which the commands may not read outside `readable` and their worktree.
     pub home: Option<PathBuf>,
     /// The toolchain and dependency folders in it they may read: the folders Vasara's checks
@@ -93,7 +133,7 @@ fn reach_for(backend: Backend) -> Option<AgentReach> {
         .collect();
     readable.extend(crate::platform::dependency_roots());
     Some(AgentReach {
-        needs: platform.needs(),
+        platform,
         home: crate::platform::home_dir(),
         readable,
         hidden_vars: &super::host::TOKENS,
@@ -118,5 +158,22 @@ mod tests {
             assert!(!confines(Backend::Sandbox, platform, false));
         }
         assert_eq!(Platform::Linux.needs(), ["bwrap", "socat"]);
+    }
+
+    #[test]
+    fn the_fix_names_the_programs_their_install_and_the_way_to_turn_it_off() {
+        let said = Platform::Linux.needs_said();
+        assert_eq!(said, "`bwrap` (the bubblewrap package) and `socat`");
+        let install = Platform::Linux.install().unwrap();
+        assert!(
+            install.contains(&said) && install.contains("apt install"),
+            "{install}"
+        );
+        let off = Platform::Linux.turned_off().unwrap();
+        assert!(off.contains("PAJA_BWRAP=off"), "{off}");
+        // macOS has its sandbox built in, and no switch of Paja's turns it off.
+        assert_eq!(Platform::MacOs.install(), None);
+        assert_eq!(Platform::MacOs.turned_off(), None);
+        assert_eq!(Platform::MacOs.needs_said(), "");
     }
 }

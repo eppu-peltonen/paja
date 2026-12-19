@@ -24,7 +24,7 @@ mod native;
 mod probe;
 mod sbx;
 mod worktree;
-pub use agent_commands::{agent_reach, agent_reach_for, AgentReach};
+pub use agent_commands::{agent_reach, agent_reach_for, AgentReach, Platform};
 pub use backend::Backend;
 pub use choice::{
     choose, chosen, detected_earlier, host_allowed_fix, lost_sbx, may_start, named_program_fix,

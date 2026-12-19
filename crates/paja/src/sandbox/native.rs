@@ -23,7 +23,10 @@ use super::{Backend, Choice, Run, Sandbox, Step, Why, PROBE_LIMIT};
 pub const PROGRAM_VAR: &str = "PAJA_BWRAP";
 
 /// The program looked for on `PATH` when [`PROGRAM_VAR`] is unset.
-const DEFAULT_PROGRAM: &str = "bwrap";
+pub(super) const DEFAULT_PROGRAM: &str = "bwrap";
+
+/// The package [`DEFAULT_PROGRAM`] comes in, as the person is told.
+pub(super) const PACKAGE: &str = "the bubblewrap package";
 
 /// The system folders a check reads, where they exist; a symlink (`/bin` to `usr/bin`) stays one.
 const SYSTEM: [&str; 8] = [
@@ -67,8 +70,7 @@ pub(super) fn is_off(var: Option<OsString>) -> bool {
 pub fn bwrap_hint() -> Option<String> {
     cfg!(target_os = "linux").then(|| {
         format!(
-            "to confine Vasara's checks without Docker, install `{DEFAULT_PROGRAM}` (the \
-             bubblewrap package)"
+            "to confine Vasara's checks without Docker, install `{DEFAULT_PROGRAM}` ({PACKAGE})"
         )
     })
 }
