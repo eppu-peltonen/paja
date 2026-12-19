@@ -23648,6 +23648,8 @@ fn a_pool_waits_for_a_plan_started_by_hand_and_uses_it() {
         .env("PAJA_CLAUDE", &f.claude)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
         .env_remove("PAJA_SBX")
+        // As `paja_command` has it: no sandbox the machine happens to have installed.
+        .env("PAJA_BWRAP", "off")
         .args(["--json", "factory", "plan", "5"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -23834,6 +23836,8 @@ fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_nam
         .env("PAJA_CLAUDE", &f.claude)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
         .env_remove("PAJA_SBX")
+        // As `paja_command` has it: no sandbox the machine happens to have installed.
+        .env("PAJA_BWRAP", "off")
         .args(["--json", "factory", "plan", "7"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
