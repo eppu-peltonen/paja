@@ -91,8 +91,13 @@ pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 5] {
         Err(err) => names.map(|name| {
             failed(
                 name,
-                format!("reading the standard on {rev}: {err:#}"),
-                "fix the file it names on the default branch (`leima kaava` shows the standard)",
+                format!("reading the standard on {rev}: {err}"),
+                match &err.path {
+                    Some(path) => format!("fix {path} on {rev} (`leima kaava` shows the standard)"),
+                    None => format!(
+                        "fix the standard on {rev} as the error says (`leima kaava` shows it)"
+                    ),
+                },
             )
         }),
     }

@@ -110,6 +110,9 @@ fn a_malformed_line_names_the_file_and_line() {
     let err = format!("{:#}", read(dir.path(), "main", "main").unwrap_err());
     assert!(err.contains(".paja/commands on main"), "{err}");
     assert!(err.contains("`run all the things`"), "{err}");
+    let dir = repo(&[(".paja/protected", "a/b\n")]);
+    let err = read(dir.path(), "main", "main").unwrap_err();
+    assert_eq!(err.path.as_deref(), Some(".paja/protected"), "{err}");
 }
 
 #[test]
@@ -131,7 +134,9 @@ fn leima_only_is_read_from_leima_and_paja_only_from_paja() {
 #[test]
 fn the_standard_in_both_folders_says_to_move_it() {
     let dir = repo(&[(".leima/checks", "make\n"), (".paja/high-risk", "src/\n")]);
-    let err = format!("{:#}", read(dir.path(), "main", "main").unwrap_err());
+    let err = read(dir.path(), "main", "main").unwrap_err();
+    assert_eq!(err.path, None, "{err}");
+    let err = err.to_string();
     assert!(
         err.contains(".paja/high-risk") && err.contains("move"),
         "{err}"

@@ -164,38 +164,55 @@ pub struct Shown {
     pub holds: serde_json::Value,
 }
 
+/// Why the standard at a commit couldn't be read: the file at fault, when one file is, and
+/// what is wrong with it.
+#[derive(Debug)]
+pub struct Unreadable {
+    /// The file to fix (`.paja/protected`), None when the fault is no one file's (the commit,
+    /// or the standard in both folders).
+    pub path: Option<String>,
+    error: anyhow::Error,
+}
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.error)
+    }
+}
+
+impl std::error::Error for Unreadable {}
+
 /// The standard at `commit` (a commit id or a ref name) of the repository at `repo`. Errors
 /// name the commit as `on` (a branch name, say). A missing file holds its default; a file that
 /// can't be read or parsed is an error naming it and its line. A commit with standard files in
 /// both `.leima/` and `.paja/` is an error, since which is meant can't be told.
-pub fn read(repo: &Path, commit: &str, on: &str) -> Result<Kaava> {
+pub fn read(repo: &Path, commit: &str, on: &str) -> Result<Kaava, Unreadable> {
+    let whole = |error| Unreadable { path: None, error };
     let commit = git::commit_of(repo, commit)
-        .with_context(|| format!("reading the standard on {on} in {}", repo.display()))?;
-    let folder = folder_of(repo, &commit, on)?;
-    let mut found = Vec::new();
-    let mut text = |file: File| -> Result<Option<String>> {
-        let path = file.path_in(folder);
-        let text = git::show_at(repo, &commit, &path)
-            .with_context(|| format!("reading {path} on {on}"))?;
-        if text.is_some() {
-            found.push(file);
-        }
-        Ok(text)
-    };
-    let checks = lines(&text(File::Checks)?.unwrap_or_default());
-    let quick = lines(&text(File::Quick)?.unwrap_or_default());
-    let structure = structure::parse(
-        &text(File::Structure)?.unwrap_or_default(),
-        &File::Structure.path_in(folder),
+        .with_context(|| format!("reading the standard on {on} in {}", repo.display()))
+        .map_err(whole)?;
+    let folder = folder_of(repo, &commit, on).map_err(whole)?;
+    let at = At {
+        repo,
+        commit: &commit,
+        folder,
         on,
-    )?;
-    let at = |file: File| format!("{} on {on}", file.path_in(folder));
-    let protected = crate::hook::parse_protected(text(File::Protected)?.as_deref())
-        .with_context(|| at(File::Protected))?;
-    let high_risk = lines(&text(File::HighRisk)?.unwrap_or_default());
-    let boundary = lines(&text(File::Boundary)?.unwrap_or_default());
-    let commands =
-        Commands::parse(text(File::Commands)?.as_deref()).with_context(|| at(File::Commands))?;
+    };
+    let mut found = Vec::new();
+    let listed = |text: Option<&str>, _: &str| Ok(lines(text.unwrap_or_default()));
+    let checks = at.part(File::Checks, &mut found, listed)?;
+    let quick = at.part(File::Quick, &mut found, listed)?;
+    let structure = at.part(File::Structure, &mut found, |text, path| {
+        structure::parse(text.unwrap_or_default(), path, on)
+    })?;
+    let protected = at.part(File::Protected, &mut found, |text, path| {
+        crate::hook::parse_protected(text).with_context(|| format!("{path} on {on}"))
+    })?;
+    let high_risk = at.part(File::HighRisk, &mut found, listed)?;
+    let boundary = at.part(File::Boundary, &mut found, listed)?;
+    let commands = at.part(File::Commands, &mut found, |text, path| {
+        Commands::parse(text).with_context(|| format!("{path} on {on}"))
+    })?;
     Ok(Kaava {
         commit,
         folder,
@@ -208,6 +225,39 @@ pub fn read(repo: &Path, commit: &str, on: &str) -> Result<Kaava> {
         boundary,
         commands,
     })
+}
+
+/// Where [`read`] reads the files of one standard from.
+struct At<'a> {
+    repo: &'a Path,
+    commit: &'a str,
+    folder: Folder,
+    on: &'a str,
+}
+
+impl At<'_> {
+    /// `file` as `parse` reads its text (None when missing) at its path, noting in `found`
+    /// that the commit has it. Any fault is that file's.
+    fn part<T>(
+        &self,
+        file: File,
+        found: &mut Vec<File>,
+        parse: impl FnOnce(Option<&str>, &str) -> Result<T>,
+    ) -> Result<T, Unreadable> {
+        let path = file.path_in(self.folder);
+        let read = git::show_at(self.repo, self.commit, &path)
+            .with_context(|| format!("reading {path} on {}", self.on))
+            .and_then(|text| {
+                if text.is_some() {
+                    found.push(file);
+                }
+                parse(text.as_deref(), &path)
+            });
+        read.map_err(|error| Unreadable {
+            path: Some(path),
+            error,
+        })
+    }
 }
 
 /// The folder the standard at `commit` is in: `.leima/` when the commit has it, else `.paja/`.
