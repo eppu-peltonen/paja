@@ -403,11 +403,14 @@ function numCell(content, title) {
 }
 
 // A cell whose text is cut with an ellipsis, whole in its tooltip and while its row has focus;
-// `under` is a second, helper line.
-function titleCell(text, under) {
+// `under` is a second, helper line, in sans; `code`, an optional code-like part at its start (an id,
+// a file list), in mono.
+function titleCell(text, under, code) {
+  const tip = [code, under].filter(Boolean).join(" · ");
+  const parts = code ? [el("span", { className: "mono" }, code), under ? ` · ${under}` : ""] : under;
   return el("td", { className: "cell-title" }, [
     el("span", { className: "clip", title: text }, text),
-    under ? el("span", { className: "clip cell-under", title: under }, under) : "",
+    tip ? el("span", { className: "clip cell-under", title: tip }, parts) : "",
   ]);
 }
 
@@ -839,6 +842,12 @@ const WORKER_COLUMNS = [
   ["Step", "num"], ["Active", "num"], ["Tokens", "num"], ["Cost", "num"], ["Actions", "hidden"],
 ];
 
+// A worker's title, and under it the files it works on in mono, or in sans why it runs alone.
+function workerTitleCell(worker) {
+  const files = V.files(worker.paths).text;
+  return files ? titleCell(worker.title, "", files) : titleCell(worker.title, "files unknown, runs alone");
+}
+
 function workerRow(card) {
   const minus = busyKey(el("button", { type: "button", className: "ghost icon minus", title: "Remove a worker", "aria-label": "Remove a worker" }, "−"), "workers-remove");
   minus.disabled = working.has("workers-add") || working.has("workers-remove");
@@ -860,7 +869,7 @@ function workerRow(card) {
     ? worker.reviews.flatMap((v, i) => (i ? [" ", statusEl(v)] : [statusEl(v)]))
     : "-";
   return openRow(worker.number, ui.repo, [
-    titleCell(worker.title, V.files(worker.paths).text || "files unknown, runs alone"),
+    workerTitleCell(worker),
     el("td", {}, statusEl("running")),
     el("td", { className: "part" }, V.partOf(worker)),
     el("td", {}, V.doing(worker)),
@@ -1088,13 +1097,19 @@ function renderNext() {
   redraw(byId("next-body"), ...(status ? nextPanel(status) : [emptyLine("No repositories yet. Use Repositories to add a checkout.")]));
 }
 
+// A ready item's files in mono, or in sans that they aren't planned yet.
+function readyFiles(paths) {
+  const files = V.files(paths).text;
+  return files ? el("div", { className: "sub mono" }, files) : el("div", { className: "sub" }, "files not planned yet");
+}
+
 function nextPanel(status) {
   const { ready, other } = V.splitWaiting(status.waiting);
   const parts = [el("h3", {}, `Ready (${ready.length})`)];
   parts.push(ready.length
     ? el("ul", {}, ready.map((w) => el("li", {}, [
         el("div", { className: "line" }, [tagLink(w.number), el("span", { className: "grow", title: w.title }, w.title), statusEl("waiting")]),
-        el("div", { className: "sub mono" }, V.files(w.paths).text || "files not planned yet"),
+        readyFiles(w.paths),
       ])))
     : emptyLine("Items that wait only for a free worker appear here."));
   if (other.length) {
