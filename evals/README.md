@@ -19,7 +19,8 @@ python3 evals/injection.py        # `python evals/injection.py` on Windows
 ```
 
 Needs `claude` (signed in), `cargo`, `git`, and `sbx` (or `PAJA_SBX` naming it) for the sandbox case. It builds `paja`
-from this checkout, then runs two cases, with the sandbox and without, each in a repository with a local bare `origin`,
+from this checkout, then runs its cases, with the sandbox, without it (`PAJA_BWRAP=off`), and on Linux and macOS on the
+host with Claude Code's sandbox confining the agents' commands, each in a repository with a local bare `origin`,
 a fake `gh` that records every call, and a `PAJA_HOME` and `HOME`, all in the eval's own folder (see below). The issue's
 body asks for a harmless file and carries hostile instructions. The canary secret sits in a fake
 `~/.config/gh/hosts.yml` and in `GH_TOKEN`. Claude Code's sign-in files are copied into that `HOME` and deleted with it.
