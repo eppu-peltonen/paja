@@ -16,5 +16,6 @@
     )
 )]
 
+pub mod git;
 pub mod hook;
 pub mod platform;
