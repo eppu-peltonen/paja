@@ -93,6 +93,34 @@ in a loop or under load: the builder fixes it when the cause is clear from the o
 the builder's session is told the same with its feedback, since the session may have started under another
 instruction. Anyone working in the repository outside Mestari still runs every check, as `CLAUDE.md` says.
 
+### The quick checks when a builder stops
+
+A request in a prompt can be forgotten; a hook always runs. `.paja/quick`, an optional file read from the default
+branch like the other harness files (never from the branch under review), lists the checks cheap enough to run every
+time a builder stops, one shell command per line (here `cargo fmt --all --check` and `cargo clippy --all-targets -- -D
+warnings`). When it is there, the settings Mestari gives a `build` or `fix` session on Claude Code gain a `Stop` hook,
+`paja hook --stop <file>`, whose configuration Mestari writes in the session's private directory beside the deny-list
+hook's stamp: the worktree, the base, the quick checks and the structure rules read from the base, and where the checks
+run. Read-only roles get none, and neither does a session in the sandbox, where no host hook runs. The prompt says the
+quick checks run when the builder finishes, and still asks it for the tests that cover its change; the test suite stays
+Vasara's alone.
+
+When the session wants to stop, the hook passes at once when there is nothing to check: no change against the base
+(committed, staged or a new file), or a last message (Claude Code's `last_assistant_message`, else the last assistant
+text in the transcript) that asks a question (`PAJA-QUESTION:`) or reports a problem (`PAJA-PROBLEM:`). Otherwise it
+judges the worktree's commit by the structure rules, when the base has `.paja/structure`, and then runs each quick check
+where Vasara would run it for this backend (on the host with no credentials, or under `bwrap`), each within 180 seconds
+and all within 300, well under Claude Code's own ten minutes. A failure exits 2 with the failure (the end of the
+command's output, or the structure check's findings) on stderr, which sends the session back to fix it, at the cost of
+turns from its own cap. The third failure in a session lets it stop, with one line saying so, and Vasara judges the
+commit as ever. A check that runs out of time counts as passed, and a hook that can't run lets the session stop; either
+is recorded as a `run.problem` for the step. The step's usage in `run.round` records how many times it was sent back
+(`sent_back`), so the log shows whether the hook pays for itself. `run.checked` and what makes a round pass are
+unchanged.
+
+`paja init` writes `.paja/quick` with the checks that run a formatter or linter it recognises, and `paja run --check`
+warns about a line of `.paja/quick` that isn't in `.paja/checks`.
+
 ## The turn limit, as an agent sees it
 
 Every session runs under a turn cap (`max-turns` in `.paja/models`), a backstop against a session going in circles.

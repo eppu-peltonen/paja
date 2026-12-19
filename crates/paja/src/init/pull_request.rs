@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 
 use super::claude::{claude_file, CLAUDE_FILE};
-use super::files::{checks_file, commands_file, high_risk_file, protected_file};
+use super::files::{checks_file, commands_file, high_risk_file, protected_file, quick_file};
 use super::{
     create_labels, find_stacks, git, shape, structure_file, table, workflow_file, Detected,
     Options, Report, Source, BRANCH, CHECKS_FILE, CI_FILE, COMMANDS_FILE, HIGH_RISK_FILE, MODELS,
@@ -104,6 +104,9 @@ pub(super) fn prepare_and_open(
         (crate::hook::PROTECTED_FILE, protected_file(&stacks)),
         (STRUCTURE_FILE, structure_file(&stacks)),
     ];
+    if let Some(text) = quick_file(&d) {
+        files.push((crate::mestari::QUICK_FILE, text));
+    }
     let existing_claude = std::fs::read_to_string(work.join(CLAUDE_FILE)).ok();
     // Named after the person's checkout, not the temporary worktree.
     if let Some(text) = claude_file(top, existing_claude, &d, &labels) {

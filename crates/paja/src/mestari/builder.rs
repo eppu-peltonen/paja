@@ -4,9 +4,9 @@
 //! Used by: `mod`, `arbiter`, `review`.
 
 use super::problems::{problems_in, report_problems, Reports, PROBLEM};
-use super::programs_prose;
 use super::session::Answer;
 use super::turns::near_the_limit;
+use super::{programs_prose, QUICK_FILE};
 use crate::design::{AGENT_RULES, DESIGN_RULES};
 use crate::jono::{self, WorkItem};
 use crate::run::StepUsage;
@@ -87,6 +87,8 @@ fn which_checks(checks: &[String]) -> String {
     format!(
         "Vasara runs every check in `.paja/checks` on the default branch ({checks}) on your \
          commit after you finish, and nothing is reviewed or landed unless they all pass there. \
+         Where the default branch lists quick checks in `{QUICK_FILE}`, Paja also runs them when \
+         you finish, and a failure sends you back to fix it. \
          Before you commit, run the quick ones (format, lint, build) and the tests that cover \
          what you changed, not the whole suite; run the whole suite only when you can't tell \
          which tests cover the change, and then once. When a check fails for a reason that has \
@@ -399,6 +401,9 @@ mod tests {
             "When a check fails for a reason that has nothing to do with your change, don't run \
              the suite in a loop or under load to reproduce it: fix it when the cause is clear \
              from the output, and otherwise say so on a line that starts with `PAJA-PROBLEM:`.",
+            // The quick checks run when it stops; the tests are still its to run.
+            "Where the default branch lists quick checks in `.paja/quick`, Paja also runs them when \
+             you finish, and a failure sends you back to fix it.",
             // The run record stays honest.
             "Your final message says which tests you ran.",
         ] {

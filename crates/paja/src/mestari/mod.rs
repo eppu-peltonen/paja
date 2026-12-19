@@ -368,10 +368,9 @@ fn open_on(repo: &Path, base: &str, branch: &str) -> Result<Sessions> {
 /// The run of an item, which each of its steps is given: the factory's home, the repository,
 /// the item's environment, the item, its models, how much of each session is published, the
 /// agent its sessions run on, and `base`, the default branch's commit the change is judged
-/// against. `base` moves during a run
-/// (when the default branch is merged in), so a scene only borrows it: each phase makes its
-/// scene from the run's state (`ItemRun::scene`), and the borrow keeps a scene from outliving
-/// a move.
+/// against. `base` moves during a run (when the default branch is merged in), so a scene only
+/// borrows it: each phase makes its scene from the run's state (`ItemRun::scene`), and the
+/// borrow keeps a scene from outliving a move.
 #[derive(Clone, Copy)]
 struct Scene<'a> {
     home: &'a Home,

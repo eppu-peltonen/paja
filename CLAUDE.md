@@ -119,7 +119,10 @@ the real repository, to the smoke tests.
   account in the run record; `full`, also a transcript on `paja-records`; or `off`; `summary` when missing).
   `paja run` reads them from `main`, never from the branch under review. `.paja/huolto`, read from `main` too: Huolto's
   axes (`axis <slug>`, then `paths <glob>...`, `rules <path>[#<heading>]` and `measure findings` or `measure command
-  <program> <args>...`; the `design` axis alone when missing).
+  <program> <args>...`; the `design` axis alone when missing). `.paja/quick`, read from `main` too: the checks cheap
+  enough to run each time a builder stops, one command per line, which a builder's `Stop` hook (`paja hook --stop`,
+  `mestari/agent/deny_list/stop.rs`) runs with the structure rules, sending the session back on a failure; no hook
+  when missing.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start (no CRLF warnings on
   Windows, no automatic `git maintenance`).
 - `crates/paja/src/hook.rs`: the deny-list hook (`paja hook`) every agent Mestari starts runs under. It allows local

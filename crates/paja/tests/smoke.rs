@@ -4219,6 +4219,38 @@ fn run_check_reports_protected_names_that_are_not_high_risk() {
     );
 }
 
+/// `paja run --check` warns about a line of main's `.paja/quick` that isn't in `.paja/checks`,
+/// since the stop hook would hold builders to a check Vasara never runs.
+#[test]
+fn run_check_warns_about_a_quick_check_vasara_does_not_run() {
+    let f = Factory::new("true\n", "land");
+    let check = || {
+        let output = paja_command()
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .env("PAJA_GH", &f.gh)
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value =
+            serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+        let checks = report["checks"].as_array().unwrap();
+        let found = checks.iter().find(|c| c["name"] == "quick");
+        found.unwrap_or_else(|| panic!("{report}")).clone()
+    };
+    assert_eq!(check()["status"], "ok");
+    f.on_main(".paja/quick", "# fast ones\ntrue\n");
+    let listed = check();
+    assert_eq!(listed["status"], "ok", "{listed}");
+    f.on_main(".paja/quick", "true\nmake lint\n");
+    let warned = check();
+    assert_eq!(warned["status"], "warning", "{warned}");
+    let detail = warned["detail"].as_str().unwrap();
+    assert!(detail.contains("`make lint` in .paja/quick"), "{warned}");
+}
+
 #[test]
 fn run_check_points_to_the_troubleshooting_guide_in_both_outputs() {
     let tmp = tempfile::tempdir().unwrap();
@@ -7202,6 +7234,61 @@ fn three_hook_refusals_in_one_session_are_reported_naming_the_programs() {
         json!(["curl", "wget", "curl"]),
         "{round:?}"
     );
+}
+
+/// A builder whose first stop fails a quick check from main's `.paja/quick` is sent back by the
+/// stop hook, fixes it in the same session and lands in one round; the step records it. The
+/// fake `claude` runs the `Stop` hook Mestari put in its `--settings`, as Claude Code would.
+#[cfg(unix)]
+#[test]
+fn a_builder_sent_back_by_a_failed_quick_check_fixes_it_and_lands_in_one_round() {
+    let f = Factory::new("true\n", "land");
+    f.on_main(".paja/quick", "# cheap ones\ntest -f fixed.txt\n");
+    let d = f.tmp.path().display();
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        format!(
+            "stop=$(grep -o \"[^\\\"]*hook --stop [^\\\"]*\" {d}/claude-args.log | tail -n 1)\n\
+             echo '{{}}' | sh -c \"$stop\" 2> {d}/stop-1.txt; echo $? > {d}/stop-1.code\n\
+             : > fixed.txt; git add fixed.txt\n\
+             echo '{{}}' | sh -c \"$stop\" 2> {d}/stop-2.txt; echo $? > {d}/stop-2.code\n"
+        ),
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let read = |name: &str| std::fs::read_to_string(f.tmp.path().join(name)).unwrap();
+    assert_eq!(read("stop-1.code").trim(), "2");
+    let told = read("stop-1.txt");
+    assert!(
+        told.contains("`test -f fixed.txt` failed") && told.contains("try 1 of 3"),
+        "{told}"
+    );
+    assert_eq!(read("stop-2.code").trim(), "0", "{}", read("stop-2.txt"));
+    let rounds = events_of(&f, "run.round");
+    assert_eq!(rounds.len(), 1, "{rounds:?}");
+    assert_eq!(rounds[0]["data"]["steps"][0]["sent_back"], 1, "{rounds:?}");
+    // A reviewer's session gets no stop hook.
+    let calls = f.claude_calls();
+    let review = calls.iter().find(|c| c.contains("--json-schema")).unwrap();
+    assert!(!review.contains("hook --stop"), "{review}");
+}
+
+/// A branch that edits `.paja/quick` doesn't change what its own builder is held to: the stop
+/// hook has no quick checks while main has no `.paja/quick`.
+#[test]
+fn a_branchs_own_quick_file_gives_its_builder_no_stop_hook() {
+    let f = Factory::new("true\n", "land");
+    std::fs::write(
+        f.tmp.path().join("build-extra.sh"),
+        "mkdir -p .paja; echo false > .paja/quick; git add .paja/quick\n",
+    )
+    .unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    assert!(f.claude_calls().iter().all(|c| !c.contains("hook --stop")));
 }
 
 #[test]
