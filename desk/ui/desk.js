@@ -1129,7 +1129,8 @@ function applyFactoryBoxes() {
   if (factoryRule !== null) sheet.deleteRule(factoryRule);
   factoryRule = null;
   if (!factoryBoxes) return;
-  const rows = factoryBoxes.map((h) => `minmax(${V.BOX_MIN}px, ${h}fr)`).join(" var(--cds-spacing-05) ");
+  // The minimum track is view.js's BOX_MIN, its 64 pixels taken from the spacing scale.
+  const rows = factoryBoxes.map((h) => `minmax(calc(2 * var(--cds-spacing-07)), ${h}fr)`).join(" var(--cds-spacing-05) ");
   factoryRule = sheet.insertRule(`#factory-boxes { grid-template-rows: ${rows}; }`, sheet.cssRules.length);
 }
 

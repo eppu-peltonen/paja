@@ -221,11 +221,11 @@ body.side-folded #content { grid-template-columns: minmax(0, 1fr) auto; }
 .notification-success { border-left-color: var(--cds-support-success); }
 /* On a modal's layer-01 surface, a notification is one layer up. */
 .modal .notification { background: var(--cds-layer-02); }
-.inline-errors .notification-text { white-space: pre-wrap; overflow: auto; max-height: 4.5em; padding: var(--cds-spacing-03) 0; }
+.inline-errors .notification-text { white-space: pre-wrap; overflow: auto; max-height: 4.5rem; padding: var(--cds-spacing-03) 0; }
 .notification-title { flex: none; font-weight: var(--cds-font-weight-semibold); }
 .notification-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The core's error is read whole: it wraps, up to about three lines, then scrolls. */
-.notification-error .notification-text { white-space: pre-wrap; overflow: auto; max-height: 4.5em; padding: var(--cds-spacing-03) 0; }
+.notification-error .notification-text { white-space: pre-wrap; overflow: auto; max-height: 4.5rem; padding: var(--cds-spacing-03) 0; }
 
 .error {
   margin: 0;
@@ -233,7 +233,7 @@ body.side-folded #content { grid-template-columns: minmax(0, 1fr) auto; }
   color: var(--cds-text-error);
   padding: var(--cds-spacing-02) var(--cds-spacing-04);
   white-space: pre-wrap;
-  max-height: 4.5em;
+  max-height: 4.5rem;
   overflow: auto;
 }
 
@@ -368,8 +368,8 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1rem;
-  height: 1rem;
+  width: var(--cds-spacing-05);
+  height: var(--cds-spacing-05);
   border-radius: 50%;
   background: var(--cds-support-error);
   color: var(--cds-text-inverse);
@@ -489,7 +489,7 @@ input[type="radio"]:focus-visible { outline-color: var(--cds-focus); outline-off
    only that button is left, at the panel's edge. */
 #side { min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: var(--cds-spacing-03); }
 #side-body { align-self: stretch; flex: 1; min-height: 0; display: grid; gap: var(--cds-spacing-05); padding-top: var(--cds-spacing-03); grid-template-rows: auto auto minmax(0, 1fr); }
-#side .region-body { max-height: 34vh; }
+#side .region-body { max-height: 19rem; }
 #feed-box .region-body { max-height: none; }
 #side .label { color: var(--cds-text-secondary); width: 9ch; flex: none; }
 .window { margin: var(--cds-spacing-02) 0; }
@@ -805,8 +805,8 @@ button.modal-close { min-width: var(--cds-size-large); min-height: var(--cds-siz
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1rem;
-  height: 1rem;
+  width: var(--cds-spacing-05);
+  height: var(--cds-spacing-05);
   border-radius: 50%;
   border: 1px solid var(--cds-text-secondary);
   font-size: var(--cds-label-01-font-size);

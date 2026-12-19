@@ -1236,8 +1236,10 @@ async function busy(button, label, call) {
 
 // The fewest pixels any of the factory view's stacked boxes (factory, workers, next) keeps when
 // the person drags the handles between them: its title and about two lines. Their default
-// layout, the factory box capped at 40% of the view, is desk.css's.
-const BOX_MIN = 60;
+// layout, the factory box capped at 40% of the view, is desk.css's. The pixels of
+// `calc(2 * var(--cds-spacing-07))`, the minimum row desk.js's applyFactoryBoxes writes: change
+// the two together.
+const BOX_MIN = 64;
 
 // `sizes` made to fill `total` with every box at least `min`: scaled to the total, then any
 // box under the minimum raised to it, taken from the largest. A view too short for every
