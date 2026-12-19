@@ -29,7 +29,8 @@ struct KaavaArgs {
     /// The repository.
     #[arg(long, default_value = ".")]
     repo: PathBuf,
-    /// The branch or commit to read, instead of the default branch (`origin/HEAD`).
+    /// The branch or commit to read, instead of the default branch (`origin/HEAD`, else
+    /// `origin/main`, else `main`).
     #[arg(long)]
     at: Option<String>,
     /// Print one JSON value on stdout, errors as `{"error": "..."}`.
@@ -60,7 +61,14 @@ fn kaava(args: &KaavaArgs) -> ExitCode {
     let read = || -> anyhow::Result<(String, leima::kaava::Kaava)> {
         let on = match &args.at {
             Some(at) => at.clone(),
-            None => leima::git::default_branch(&args.repo)?,
+            None => match leima::git::default_branch(&args.repo, None)? {
+                Some((_, name)) => name,
+                None => anyhow::bail!(
+                    "{} has no default branch (no origin/HEAD, origin/main or main); fetch it \
+                     (`git fetch origin`), or name the commit with `--at <branch>`",
+                    args.repo.display()
+                ),
+            },
         };
         let kaava = leima::kaava::read(&args.repo, &on, &on)?;
         Ok((on, kaava))

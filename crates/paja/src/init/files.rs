@@ -226,7 +226,7 @@ mod tests {
         let rust = tempfile::tempdir().unwrap();
         std::fs::write(rust.path().join("Cargo.toml"), "{}").unwrap();
         let text = quick_file(&detected(&detect_stacks(rust.path()))).unwrap();
-        let commands = crate::mestari::quick_commands(&text);
+        let commands = leima::kaava::lines(&text);
         assert_eq!(
             commands,
             [

@@ -650,53 +650,16 @@ fn validate_name(name: &str) -> Result<()> {
 
 /// Git as Paja runs it, and a file as it is at one commit, are Leima's: the standard is read
 /// with the same git.
-pub(crate) use leima::git::{command as git_command, show_at};
-
-/// Run git in `repo`.
-fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
-    git_command()
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .output()
-        .context("running git (is it installed?)")
-}
-
-/// The commit the ref named exactly `full` (`refs/remotes/origin/main`, say) points at, or None
-/// when there is no such ref. Exactly: `git rev-parse` would fall back to a tag or branch named
-/// `refs/remotes/origin/main` (`refs/tags/refs/remotes/origin/main`) when the ref is missing.
-pub(crate) fn ref_commit(repo: &Path, full: &str) -> Result<Option<String>> {
-    let found = run_git(repo, &["show-ref", "--verify", "--hash", full])?;
-    if !found.status.success() {
-        return Ok(None);
-    }
-    let object = String::from_utf8_lossy(&found.stdout).trim().to_string();
-    let commit = run_git(
-        repo,
-        &[
-            "rev-parse",
-            "--verify",
-            "-q",
-            &format!("{object}^{{commit}}"),
-        ],
-    )?;
-    Ok(commit
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&commit.stdout).trim().to_string()))
-}
-
-/// The refs that name the default branch, in the order Paja tries them, each with the short name
-/// messages use.
-pub(crate) const DEFAULT_REFS: [(&str, &str); 3] = [
-    ("refs/remotes/origin/HEAD", "origin/HEAD"),
-    ("refs/remotes/origin/main", "origin/main"),
-    ("refs/heads/main", "main"),
-];
+pub(crate) use leima::git::{command as git_command, ref_commit, show_at};
 
 /// The prefix of the branches Paja itself creates and pushes (`paja/<name>`), the change under
 /// review among them.
 const BRANCH_PREFIX: &str = "paja/";
+/// Paja's own branches, which never name the default branch.
+const OWN: leima::git::Own = leima::git::Own {
+    prefix: BRANCH_PREFIX,
+    whose: "Paja's",
+};
 
 /// The default branch of the checkout `ok` proved safe, as its commit and the short name
 /// messages use, or None when no ref names it. Never the branch checked out, which may be the
@@ -722,59 +685,14 @@ pub(crate) fn default_branch(ok: &Untampered) -> Result<Option<(String, String)>
             ),
         };
     }
-    trusted_origin_head(ok)?;
-    // Full ref names: a short one such as `origin/main` would let a tag or branch of that name
-    // (`refs/tags/origin/main`) stand in for the default branch.
-    for (full, rev) in DEFAULT_REFS {
-        if let Some(commit) = ref_commit(ok.path(), full)? {
-            return Ok(Some((commit, rev.to_string())));
-        }
-    }
-    Ok(None)
+    leima::git::default_branch(ok.path(), Some(OWN))
 }
 
-/// Errors when `origin/HEAD` exists but can't be trusted to name the default branch: when it
-/// isn't a symbolic ref (one written with `git update-ref`), or points outside
-/// `refs/remotes/origin/` or at one of Paja's own branches.
+/// Errors when `origin/HEAD` exists but can't be trusted to name the default branch (see
+/// [`leima::git::trusted_origin_head`]), Paja's own branches (`paja/...`) among those it
+/// never names.
 pub(crate) fn trusted_origin_head(ok: &Untampered) -> Result<()> {
-    let git = |args: &[&str]| {
-        git_command()
-            .arg("-C")
-            .arg(ok.path())
-            .args(args)
-            .output()
-            .context("running git (is it installed?)")
-    };
-    let fix = "fix it with `git remote set-head origin -a`";
-    let head = git(&["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
-    if !head.status.success() {
-        // Not symbolic: refused if it exists at all.
-        let exists = git(&["show-ref", "--verify", "-q", "refs/remotes/origin/HEAD"])?;
-        if exists.status.success() {
-            bail!(
-                "origin/HEAD in {} is not a symbolic ref, so it is not trusted as the default \
-                 branch; {fix}",
-                ok.path().display()
-            );
-        }
-        return Ok(());
-    }
-    let target = String::from_utf8_lossy(&head.stdout).trim().to_string();
-    let Some(branch) = target.strip_prefix("refs/remotes/origin/") else {
-        bail!(
-            "origin/HEAD in {} points at {target}, outside refs/remotes/origin/, so it is not \
-             trusted as the default branch; {fix}",
-            ok.path().display()
-        );
-    };
-    if branch.starts_with(BRANCH_PREFIX) {
-        bail!(
-            "origin/HEAD in {} points at {target}, one of Paja's own branches, so it is not \
-             trusted as the default branch; {fix}",
-            ok.path().display()
-        );
-    }
-    Ok(())
+    leima::git::trusted_origin_head(ok.path(), Some(OWN))
 }
 
 /// A file as it is on the default branch (see [`default_branch`]) of the checkout `ok` proved

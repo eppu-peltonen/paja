@@ -365,17 +365,102 @@ fn git_failed(spec: &str, repo: &Path, what: &str, output: &std::process::Output
     )
 }
 
-/// The default branch as the repository's origin names it (`origin/main`), from
-/// `refs/remotes/origin/HEAD`.
-pub fn default_branch(repo: &Path) -> Result<String> {
-    let out = run_git(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
-    let full = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    match full.strip_prefix("refs/remotes/") {
-        Some(branch) if out.status.success() => Ok(branch.to_string()),
-        _ => bail!(
-            "{} has no default branch (refs/remotes/origin/HEAD); run `git remote set-head \
-             origin --auto` there, or name the commit with `--at <branch>`",
-            repo.display()
-        ),
+/// The commit the ref named exactly `full` (`refs/remotes/origin/main`, say) points at, or None
+/// when there is no such ref. Exactly: `git rev-parse` would fall back to a tag or branch named
+/// `refs/remotes/origin/main` (`refs/tags/refs/remotes/origin/main`) when the ref is missing.
+pub fn ref_commit(repo: &Path, full: &str) -> Result<Option<String>> {
+    let found = run_git(repo, &["show-ref", "--verify", "--hash", full])?;
+    if !found.status.success() {
+        return Ok(None);
     }
+    let object = String::from_utf8_lossy(&found.stdout).trim().to_string();
+    let commit = run_git(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "-q",
+            &format!("{object}^{{commit}}"),
+        ],
+    )?;
+    Ok(commit
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&commit.stdout).trim().to_string()))
+}
+
+/// The refs that name the default branch, in the order they are tried, each with the short
+/// name messages use.
+pub const DEFAULT_REFS: [(&str, &str); 3] = [
+    ("refs/remotes/origin/HEAD", "origin/HEAD"),
+    ("refs/remotes/origin/main", "origin/main"),
+    ("refs/heads/main", "main"),
+];
+
+/// The default branch of `repo` as git alone tells it, as its commit and the short name
+/// messages use, or None when no ref names it: `origin/HEAD` (the remote's default branch,
+/// whatever its name), else `origin/main`, else a local `main`. Never the branch checked out,
+/// which may be the change under review. `origin/HEAD` must be trusted
+/// ([`trusted_origin_head`]), or this errors. A harness that knows better (the forge's own
+/// name for the branch) asks that first.
+pub fn default_branch(repo: &Path, own: Option<Own>) -> Result<Option<(String, String)>> {
+    trusted_origin_head(repo, own)?;
+    // Full ref names: a short one such as `origin/main` would let a tag or branch of that name
+    // (`refs/tags/origin/main`) stand in for the default branch.
+    for (full, rev) in DEFAULT_REFS {
+        if let Some(commit) = ref_commit(repo, full)? {
+            return Ok(Some((commit, rev.to_string())));
+        }
+    }
+    Ok(None)
+}
+
+/// Errors when `origin/HEAD` exists but can't be trusted to name the default branch: when it
+/// isn't a symbolic ref (one written with `git update-ref`), or points outside
+/// `refs/remotes/origin/` or at a branch the harness makes itself (`own`, such as Paja's
+/// `paja/...`), which code in a worktree could push and point it at.
+pub fn trusted_origin_head(repo: &Path, own: Option<Own>) -> Result<()> {
+    let fix = "fix it with `git remote set-head origin -a`";
+    let head = run_git(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
+    if !head.status.success() {
+        // Not symbolic: refused if it exists at all.
+        let exists = run_git(
+            repo,
+            &["show-ref", "--verify", "-q", "refs/remotes/origin/HEAD"],
+        )?;
+        if exists.status.success() {
+            bail!(
+                "origin/HEAD in {} is not a symbolic ref, so it is not trusted as the default \
+                 branch; {fix}",
+                repo.display()
+            );
+        }
+        return Ok(());
+    }
+    let target = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    let Some(branch) = target.strip_prefix("refs/remotes/origin/") else {
+        bail!(
+            "origin/HEAD in {} points at {target}, outside refs/remotes/origin/, so it is not \
+             trusted as the default branch; {fix}",
+            repo.display()
+        );
+    };
+    if let Some(own) = own.filter(|own| branch.starts_with(own.prefix)) {
+        bail!(
+            "origin/HEAD in {} points at {target}, one of {} own branches, so it is \
+             not trusted as the default branch; {fix}",
+            repo.display(),
+            own.whose
+        );
+    }
+    Ok(())
+}
+
+/// The branches a harness makes and pushes itself, which never name the default branch.
+#[derive(Debug, Clone, Copy)]
+pub struct Own<'a> {
+    /// Their names' prefix (`paja/`).
+    pub prefix: &'a str,
+    /// Whose they are, as errors say it (`Paja's`).
+    pub whose: &'a str,
 }

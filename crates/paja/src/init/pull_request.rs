@@ -96,6 +96,9 @@ pub(super) fn prepare_and_open(
     };
     let (stacks, d) = find_stacks(home, top, work, base, branch, options)?;
 
+    // `paja init` writes the standard in `.paja/`, where every reader looks when there is no
+    // `.leima/`.
+    let quick = leima::kaava::File::Quick.path_in(leima::kaava::Folder::Paja);
     let mut files: Vec<(&str, String)> = vec![
         (CHECKS_FILE, checks_file(&d)),
         (COMMANDS_FILE, commands_file(&d)),
@@ -105,7 +108,7 @@ pub(super) fn prepare_and_open(
         (STRUCTURE_FILE, structure_file(&stacks)),
     ];
     if let Some(text) = quick_file(&d) {
-        files.push((crate::mestari::QUICK_FILE, text));
+        files.push((&quick, text));
     }
     let existing_claude = std::fs::read_to_string(work.join(CLAUDE_FILE)).ok();
     // Named after the person's checkout, not the temporary worktree.

@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 
 mod confine;
 mod stop;
+pub use stop::stop_hook;
 pub(super) use stop::{after_session, stop_marked, stopped_in};
-pub use stop::{quick_commands, stop_hook, QUICK_FILE};
 
 use super::hook_binary;
 use crate::home::Home;
