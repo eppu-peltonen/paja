@@ -133,34 +133,32 @@ pub fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
     Ok(file)
 }
 
-/// Whether `commit` (a commit id) has a folder at `path`, a name at the top of the tree. A
-/// file, link or submodule there is an error, since a checkout would not have the folder.
-pub fn has_folder(repo: &Path, commit: &str, path: &str) -> Result<bool> {
-    let spec = format!("{commit}:{path}");
+/// The names in the folder `folder` at `commit` (a commit id), a path from the top of the tree;
+/// none when the commit has no such folder.
+pub fn names_in(repo: &Path, commit: &str, folder: &str) -> Result<Vec<String>> {
+    let spec = format!("{commit}:{folder}");
+    let inside = format!("{folder}/");
     let listed = run_git(
         repo,
         &[
             "--literal-pathspecs",
             "ls-tree",
             "--full-tree",
+            "--name-only",
             "-z",
             commit,
             "--",
-            path,
+            &inside,
         ],
     )?;
     if !listed.status.success() {
         return Err(git_failed(&spec, repo, "git ls-tree", &listed));
     }
-    let entry = String::from_utf8_lossy(&listed.stdout);
-    match entry.split(' ').nth(1) {
-        None => Ok(false),
-        Some("tree") => Ok(true),
-        Some(_) => bail!(
-            "reading {spec}: {path} is a symbolic link, file or submodule, not a folder; commit \
-             the folder itself in its place"
-        ),
-    }
+    Ok(String::from_utf8_lossy(&listed.stdout)
+        .split('\0')
+        .filter_map(|path| path.strip_prefix(inside.as_str()))
+        .map(str::to_string)
+        .collect())
 }
 
 /// [`show_at`] once `rev` is resolved to `commit`, a commit id.
@@ -365,4 +363,19 @@ fn git_failed(spec: &str, repo: &Path, what: &str, output: &std::process::Output
         repo.display(),
         String::from_utf8_lossy(&output.stderr).trim()
     )
+}
+
+/// The default branch as the repository's origin names it (`origin/main`), from
+/// `refs/remotes/origin/HEAD`.
+pub fn default_branch(repo: &Path) -> Result<String> {
+    let out = run_git(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
+    let full = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    match full.strip_prefix("refs/remotes/") {
+        Some(branch) if out.status.success() => Ok(branch.to_string()),
+        _ => bail!(
+            "{} has no default branch (refs/remotes/origin/HEAD); run `git remote set-head \
+             origin --auto` there, or name the commit with `--at <branch>`",
+            repo.display()
+        ),
+    }
 }

@@ -8,7 +8,7 @@ pub const COMMANDS_FILE: &str = ".paja/commands";
 
 /// The programs `.paja/commands` allows: the builder (build and fix roles) gets every line,
 /// reviewers only the `review <program>` lines.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Commands {
     pub builder: Vec<String>,
     pub reviewer: Vec<String>,
