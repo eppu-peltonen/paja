@@ -1,9 +1,16 @@
 //! Paja core. See `docs/glossary.md` for what each part is.
 
-// Tests start programs directly; the core makes them with `platform::command` (clippy.toml).
-#![cfg_attr(test, allow(clippy::disallowed_methods))]
-// The function budgets (Cargo.toml, clippy.toml) hold the core's code, not its tests.
-#![cfg_attr(test, allow(clippy::too_many_lines, clippy::cognitive_complexity))]
+// Tests start programs directly, while the core makes them with `platform::command`
+// (clippy.toml); and the function budgets (Cargo.toml, clippy.toml) hold the core's code, not
+// its tests.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::too_many_lines,
+        clippy::cognitive_complexity
+    )
+)]
 
 pub mod ahjo;
 mod comment;

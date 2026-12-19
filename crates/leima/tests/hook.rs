@@ -1,11 +1,10 @@
 //! End-to-end: drive the real `leima hook` with tool calls on stdin.
 
-// A test runs programs directly; only the code must use `platform::command` (clippy.toml).
-#![allow(clippy::disallowed_methods)]
-
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+
+use leima::platform::command;
 
 /// `path` (`/w/...`) as an absolute path on this platform: on a drive on Windows.
 fn w(path: &str) -> String {
@@ -18,7 +17,7 @@ fn w(path: &str) -> String {
 
 /// Run `leima hook <args>` with `input` on stdin; returns its exit code and stderr.
 fn hook(args: &[&str], input: &str) -> (Option<i32>, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_leima"))
+    let mut child = command(env!("CARGO_BIN_EXE_leima"))
         .arg("hook")
         .args(args)
         .stdin(Stdio::piped())
