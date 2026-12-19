@@ -17796,7 +17796,8 @@ fn leima_hook_answers_the_self_test_as_paja_hook_does() {
         .with_file_name(format!("leima{}", std::env::consts::EXE_SUFFIX));
     assert!(
         leima.is_file(),
-        "{} is missing; run all of `cargo test`, which builds it",
+        "{} is missing; run `cargo test` at the workspace root, which builds it, or \
+         `cargo build -p leima` first",
         leima.display()
     );
     let (root, home) = (w("/w/env"), w("/w/home"));
