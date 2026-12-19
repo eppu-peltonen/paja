@@ -1,12 +1,15 @@
 //! Vasara's files on the default branch: the check commands, the structure rules, the safety
-//! boundary, and the names of the files that configure the checks, which the hook keeps agents
-//! from writing.
+//! boundary, the quick checks, and the names of the files that configure the checks, which the
+//! hook keeps agents from writing.
 
 use std::path::Path;
 
 use super::{failed, lines, ok, show, warning, Check, Name, Part};
 use crate::hook::PROTECTED_FILE;
-use crate::mestari::{boundary_list, is_high_risk, BOUNDARY_FILE, HIGH_RISK_FILE};
+use crate::mestari::{
+    boundary_list, is_high_risk, quick_commands, BOUNDARY_FILE, CHECKS_FILE, HIGH_RISK_FILE,
+    QUICK_FILE,
+};
 use crate::structure::STRUCTURE_FILE;
 
 const CHECKS: Name = (Part::Vasara, "checks");
@@ -76,8 +79,8 @@ pub(super) fn ci(
 }
 
 /// Each of Vasara's files as `commit` (the default branch, `rev` by name) has it.
-pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 4] {
-    [checks, structure, boundary, protected].map(|check| check(repo, commit, rev))
+pub(super) fn files(repo: &Path, commit: &str, rev: &str) -> [Check; 5] {
+    [checks, structure, boundary, protected, quick].map(|check| check(repo, commit, rev))
 }
 
 /// `.paja/boundary` as `commit` has it: none means no change waits for the person, and every
@@ -181,6 +184,58 @@ fn protected(repo: &Path, commit: &str, rev: &str) -> Check {
             uncovered.join(", ")
         ),
         format!("add each name as a line of its own to {HIGH_RISK_FILE} on the default branch"),
+    )
+}
+
+const QUICK: Name = (Part::Vasara, "quick");
+
+/// `.paja/quick` as `commit` has it: a warning for each command that isn't in `.paja/checks`
+/// too, since the stop hook would hold builders to a check Vasara never runs.
+fn quick(repo: &Path, commit: &str, rev: &str) -> Check {
+    let read = show(repo, commit, QUICK_FILE).and_then(|quick| {
+        let checks = lines(&show(repo, commit, CHECKS_FILE)?.unwrap_or_default());
+        Ok((quick, checks))
+    });
+    let (quick, checks) = match read {
+        Ok(read) => read,
+        Err(err) => {
+            return failed(
+                QUICK,
+                format!("reading {QUICK_FILE} on {rev}: {err}"),
+                "check that the repository is intact (`git status`)",
+            )
+        }
+    };
+    let Some(quick) = quick else {
+        return ok(
+            QUICK,
+            format!("no {QUICK_FILE} on {rev}, so builders stop without the quick checks"),
+        );
+    };
+    let commands = quick_commands(&quick);
+    let extra: Vec<String> = commands
+        .iter()
+        .filter(|command| !checks.contains(command))
+        .map(|command| format!("`{command}`"))
+        .collect();
+    if extra.is_empty() {
+        return ok(
+            QUICK,
+            format!(
+                "{} command(s) in {QUICK_FILE} on {rev} run when a builder stops",
+                commands.len()
+            ),
+        );
+    }
+    warning(
+        QUICK,
+        format!(
+            "{} in {QUICK_FILE} on {rev} {} not in {CHECKS_FILE}, so builders are held to a check \
+             Vasara doesn't run",
+            extra.join(", "),
+            if extra.len() == 1 { "is" } else { "are" }
+        ),
+        format!("add each to {CHECKS_FILE}, or take it out of {QUICK_FILE}, on {rev}"),
     )
 }
 

@@ -47,6 +47,42 @@ pub(super) fn files_at(
         .collect())
 }
 
+/// The text of each file in the worktree at `repo` for which `wanted` holds, by path, as it is
+/// on disk: the files git tracks or would add (`ls-files --cached --others
+/// --exclude-standard`), those deleted since left out. Symbolic links aren't read, as at a
+/// commit. Bytes that aren't UTF-8 are replaced.
+pub(super) fn files_in_worktree(
+    repo: &Path,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<String, String>> {
+    let listed = git(
+        repo,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        None,
+    )?;
+    let mut files = BTreeMap::new();
+    for path in listed.split(|&b| b == 0).filter(|p| !p.is_empty()) {
+        let path = String::from_utf8_lossy(path).into_owned();
+        if !wanted(&path) || files.contains_key(&path) {
+            continue;
+        }
+        let full = repo.join(&path);
+        let is_file = std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file());
+        if !is_file {
+            continue;
+        }
+        let bytes = std::fs::read(&full).with_context(|| format!("reading {}", full.display()))?;
+        files.insert(path, String::from_utf8_lossy(&bytes).into_owned());
+    }
+    Ok(files)
+}
+
 /// The text of each blob, read in one `git cat-file --batch`.
 fn blobs<'a>(repo: &Path, objects: &[&'a str]) -> Result<BTreeMap<&'a str, String>> {
     let mut texts = BTreeMap::new();

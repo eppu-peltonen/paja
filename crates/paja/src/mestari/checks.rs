@@ -167,7 +167,7 @@ pub(super) fn run_checks(dir: &Path, checks: &[String]) -> Result<Option<Failed>
 
 /// [`run_checks`] in `sandbox`, each check's command run by `run`, with the owner's git
 /// `identity`. The throwaway home the checks share is removed once they are done.
-fn run_checks_in(
+pub(super) fn run_checks_in(
     sandbox: &dyn Sandbox,
     dir: &Path,
     identity: &[(&str, String)],

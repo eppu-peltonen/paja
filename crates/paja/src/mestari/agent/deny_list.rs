@@ -1,11 +1,16 @@
 //! The deny-list hook as Claude Code runs it: the settings that put every tool call through
 //! `paja hook`, the hook's command line, and the self-test it passes before any agent starts;
-//! and the progress hook after each call, which tells the agent how many turns it has used.
+//! and the progress hook after each call, which tells the agent how many turns it has used; and
+//! for a builder, the stop hook (`stop.rs`).
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+
+mod stop;
+pub(super) use stop::{after_session, stop_marked, stopped_in};
+pub use stop::{quick_commands, stop_hook, QUICK_FILE};
 
 use super::hook_binary;
 use crate::home::Home;
@@ -23,15 +28,18 @@ pub(in crate::mestari) struct Allowed<'a> {
 }
 
 /// The agent a session's hooks are for: the programs it may run when given (for a repository
-/// with no `.paja/commands` yet), whether it only reads, and its turn limit.
+/// with no `.paja/commands` yet), whether it only reads, its turn limit, and whether the quick
+/// checks run when it stops (a builder's session).
 pub(super) struct HookedAgent<'a> {
     pub(super) programs: Option<&'a [String]>,
     pub(super) read_only: bool,
     pub(super) max_turns: u32,
+    pub(super) quick: bool,
 }
 
 /// [`hook_settings`] for `agent` in `root`, with the programs `.paja/commands` on `base` lists
-/// for its role unless it was given its own, and the names `.paja/protected` on `base` protects.
+/// for its role unless it was given its own, and the names `.paja/protected` on `base` protects;
+/// for a builder, with the stop hook when `.paja/quick` is on `base` ([`stop_on`]).
 /// A file that can't be read or parsed stops the agent before it starts.
 pub(super) fn settings_on(
     home: &Home,
@@ -52,7 +60,50 @@ pub(super) fn settings_on(
         programs: &programs,
         protected: &protected,
     };
-    hook_settings(root, home, read_only, &allowed, Some(agent.max_turns))
+    let (settings, stamp, exe) =
+        hook_settings(root, home, read_only, &allowed, Some(agent.max_turns))?;
+    let config = match agent.quick.then(|| stop::config_on(root, base, &programs)) {
+        Some(Ok(config)) => config,
+        Some(Err(err)) => {
+            remove_stamp_dir(&stamp);
+            return Err(err);
+        }
+        None => None,
+    };
+    match stop_on(settings, &exe, &stamp, config.as_ref()) {
+        Ok(settings) => Ok((settings, stamp, exe)),
+        Err(err) => {
+            remove_stamp_dir(&stamp);
+            Err(err)
+        }
+    }
+}
+
+/// `settings` with the stop hook given `config` when there is one, its configuration written
+/// beside `stamp`.
+fn stop_on(
+    settings: String,
+    exe: &Path,
+    stamp: &Path,
+    config: Option<&stop::Config>,
+) -> Result<String> {
+    let Some(config) = config else {
+        return Ok(settings);
+    };
+    let mut value: Value = serde_json::from_str(&settings)?;
+    let dir = stamp
+        .parent()
+        .context("the hook's stamp has no directory")?;
+    stop::add_stop_hook(&mut value["hooks"], exe, dir, config)?;
+    Ok(value.to_string())
+}
+
+/// Remove the private directory of `stamp`, with what the stop hook wrote there.
+fn remove_stamp_dir(stamp: &Path) {
+    if let Some(dir) = stamp.parent() {
+        let _ = after_session(dir);
+        let _ = std::fs::remove_dir(dir);
+    }
 }
 
 /// Claude Code settings that run every tool call through `paja hook`, bounded to `root`, and

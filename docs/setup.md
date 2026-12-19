@@ -166,6 +166,10 @@ and none of the agent's toolchains or services are kept.
 - `.paja/protected`, the names of the files that only configure the stack's checks, which agents never write (see
   [safety.md](./safety.md)); each is in `.paja/high-risk` too.
 - `.paja/structure`, Vasara's structure rules (see [Structure rules](#structure-rules)).
+- `.paja/quick`, when it recognises the stack's formatter or linter among the checks (`cargo fmt`, `cargo clippy`, a
+  `lint` script, `ruff check`): the checks cheap enough to run each time a builder stops. Paja's `Stop` hook runs them,
+  with the structure rules, when a builder's session wants to stop, and sends it back to fix a failure (at most twice);
+  without the file there is no such hook. Each line should be in `.paja/checks` too. See `design/workflow.md`.
 - `CLAUDE.md`: a starter titled with the checkout's name, with a "Working with Paja" section that says how Paja works
   there and lists the project's checks, or, when the repository has one, that section appended to it, the rest
   untouched. Paja's own rules for its agents, the design rules among them, are not written into the project: Paja
@@ -536,7 +540,7 @@ failure says how to fix it. The report lists them part by part:
     file turns off publishing each item's run record as a comment on its pull request or issue (see
     `design/architecture.md`); any other value, or no line, leaves it on.
 - **Vasara**: `.paja/checks` on the default branch has commands, and CI is set up (a workflow exists) or `.paja/ci`
-  says `none`.
+  says `none`. A line of `.paja/quick` that isn't in `.paja/checks` is a warning.
 
 The files on the default branch are read as your checkout has it (`origin/main`, else `main`); push first, or
 `paja run` will not see what you changed.

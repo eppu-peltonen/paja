@@ -23,6 +23,40 @@ pub(super) fn checks_file(d: &Detected) -> String {
     text
 }
 
+/// The formatters and linters Paja recognises in a check command: cheap enough to run each time
+/// a builder stops. Not `go vet`, which builds and type-checks every package.
+const QUICK_TOOLS: [&str; 6] = [
+    "cargo fmt",
+    "cargo clippy",
+    "run lint",
+    "ruff check",
+    "eslint",
+    "prettier",
+];
+
+/// `.paja/quick`: the checks that run a formatter or linter Paja recognises, which the stop hook
+/// runs each time a builder stops; `None` when there is none.
+pub(super) fn quick_file(d: &Detected) -> Option<String> {
+    let quick: Vec<&str> = d
+        .checks
+        .iter()
+        .map(|check| check.command.as_str())
+        .filter(|command| QUICK_TOOLS.iter().any(|tool| command.contains(tool)))
+        .collect();
+    if quick.is_empty() {
+        return None;
+    }
+    let mut text = String::from(
+        "# Paja's quick checks: the checks cheap enough to run each time a builder stops, one per\n\
+         # line; each is in .paja/checks too. Mestari reads this file from main.\n",
+    );
+    for command in quick {
+        text.push_str(command);
+        text.push('\n');
+    }
+    Some(text)
+}
+
 pub(super) fn commands_file(d: &Detected) -> String {
     let mut text = String::from(
         "# Programs agents may run besides local git, one per line. `review <program>` lets reviewers run it too.\n",
@@ -103,7 +137,7 @@ pub(super) fn protected_file(stacks: &[Stack]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::table::detect_stacks;
+    use super::super::{detected, table::detect_stacks};
     use super::*;
 
     #[test]
@@ -185,5 +219,22 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Old.Solver"), "{text}");
+    }
+
+    #[test]
+    fn the_quick_checks_are_the_formatter_and_linter_paja_recognises() {
+        let rust = tempfile::tempdir().unwrap();
+        std::fs::write(rust.path().join("Cargo.toml"), "{}").unwrap();
+        let text = quick_file(&detected(&detect_stacks(rust.path()))).unwrap();
+        let commands = crate::mestari::quick_commands(&text);
+        assert_eq!(
+            commands,
+            [
+                "cargo fmt --all --check",
+                "cargo clippy --all-targets -- -D warnings"
+            ]
+        );
+        let none = tempfile::tempdir().unwrap();
+        assert_eq!(quick_file(&detected(&detect_stacks(none.path()))), None);
     }
 }
