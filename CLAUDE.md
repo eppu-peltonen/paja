@@ -25,15 +25,15 @@ prompt names instead, since Vasara runs all three on their commit.
 Try the CLI against a throwaway home so you never touch real state:
 
 ```sh
-PAJA_HOME=$(mktemp -d) cargo run -q -- --json env create demo
+PAJA_HOME=$(mktemp -d) cargo run -q -p paja -- --json env create demo
 ```
 
 In PowerShell on Windows: `$env:PAJA_HOME = (New-Item -ItemType Directory (Join-Path $env:TEMP (New-Guid))).FullName;
-cargo run -q -- --json env create demo`.
+cargo run -q -p paja -- --json env create demo`.
 
 Agents Mestari starts already have a throwaway `PAJA_HOME` (the deny-list hook keeps them from setting one). They try
-read-only commands such as `cargo run -q -- --json work list` and leave `env create` to the smoke tests, since it adds
-a worktree to the real repository.
+read-only commands such as `cargo run -q -p paja -- --json work list` and leave `env create` to the smoke tests, since
+it adds a worktree to the real repository.
 
 ## Rules
 

@@ -2137,6 +2137,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "leima"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "libappindicator"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2636,6 +2649,7 @@ version = "0.11.0"
 dependencies = [
  "anyhow",
  "clap",
+ "leima",
  "libc",
  "regex",
  "rmcp",
@@ -2643,7 +2657,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

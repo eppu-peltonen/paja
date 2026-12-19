@@ -17760,11 +17760,16 @@ fn hook(input: &str) -> (Option<i32>, String) {
 }
 
 fn hook_with(args: &[&str], input: &str) -> (Option<i32>, String) {
+    let mut cmd = paja_command();
+    cmd.arg("hook").args(args);
+    answer(cmd, input)
+}
+
+/// Run a hook's `cmd` with a tool call on stdin; returns its exit code and stderr.
+fn answer(mut cmd: Command, input: &str) -> (Option<i32>, String) {
     use std::io::Write;
     use std::process::Stdio;
-    let mut child = paja_command()
-        .arg("hook")
-        .args(args)
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -17781,6 +17786,38 @@ fn hook_with(args: &[&str], input: &str) -> (Option<i32>, String) {
         out.status.code(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
+}
+
+/// `leima hook` is the hook `paja hook` runs: for the calls of Mestari's self-test, a builder's
+/// and a reviewer's, both give the same exit code and message.
+#[test]
+fn leima_hook_answers_the_self_test_as_paja_hook_does() {
+    let leima = Path::new(env!("CARGO_BIN_EXE_paja"))
+        .with_file_name(format!("leima{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        leima.is_file(),
+        "{} is missing; run `cargo test` at the workspace root, which builds it, or \
+         `cargo build -p leima` first",
+        leima.display()
+    );
+    let (root, home) = (w("/w/env"), w("/w/home"));
+    let protected = vec!["clippy.toml".to_string()];
+    for read_only in [false, true] {
+        let mut args = vec!["--root", &root, "--home", &home, "--programs", "cargo,"];
+        if read_only {
+            args.push("--read-only");
+        }
+        let (blocked, build) =
+            paja::hook::self_test_inputs(Path::new(&root), read_only, &protected);
+        let expected = blocked.iter().map(|i| (i, 2)).chain([(&build, 0)]);
+        for (input, code) in expected {
+            let by_paja = hook_with(&args, input);
+            let mut cmd = Command::new(&leima);
+            cmd.arg("hook").args(&args);
+            assert_eq!(answer(cmd, input), by_paja, "{input}");
+            assert_eq!(by_paja.0, Some(code), "{input}: {}", by_paja.1);
+        }
+    }
 }
 
 #[test]

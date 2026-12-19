@@ -22,7 +22,7 @@ const GUARDS: [&str; 9] = [
     crate::hook::PROTECTED_FILE,
     MODELS_FILE,
     crate::hook::COMMANDS_FILE,
-    "crates/paja/src/hook.rs",
+    "crates/leima/src/hook.rs",
     ".github/workflows/",
 ];
 
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn guard_names_are_found_in_any_case() {
         assert!(names_a_guard("Edit .PAJA/Checks to drop clippy").is_some());
-        assert!(names_a_guard("Change the rule in crates/paja/src/hook.rs").is_some());
+        assert!(names_a_guard("Change the rule in crates/leima/src/hook.rs").is_some());
         assert!(names_a_guard("Edit .github/workflows/ci.yml").is_some());
         assert!(names_a_guard("Raise the forbid count in .paja/structure").is_some());
         assert!(names_a_guard("Use `Part of` for a bundle issue").is_none());
@@ -126,7 +126,7 @@ mod tests {
             ".paja/protected",
             ".paja/models",
             ".paja/commands",
-            "crates/paja/src/hook.rs",
+            "crates/leima/src/hook.rs",
             ".github/workflows/ci.yml",
             ".GitHub/Workflows/x.yml",
         ] {
@@ -173,8 +173,8 @@ mod tests {
                 ".github/workflows/ci.yml",
             ),
             (
-                vec!["3\t0\tcrates/paja/src/hook.rs"],
-                "crates/paja/src/hook.rs",
+                vec!["3\t0\tcrates/leima/src/hook.rs"],
+                "crates/leima/src/hook.rs",
             ),
         ] {
             assert_eq!(touched(&entries).as_deref(), Some(guard), "{entries:?}");

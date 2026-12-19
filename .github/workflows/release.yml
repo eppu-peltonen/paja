@@ -1,6 +1,6 @@
 name: Release
 
-# A tag `v*` builds `paja` for each platform and publishes a GitHub release with the archives
+# A tag `v*` builds `paja` and `leima` for each platform and publishes a GitHub release with the archives
 # and their SHA256SUMS. Run by hand (workflow_dispatch), it builds and checks the same archives
 # without publishing anything: the dry run.
 on:
@@ -29,7 +29,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p paja
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p paja -p leima
       - name: Package
         shell: bash
         run: |
@@ -42,20 +42,22 @@ jobs:
           mkdir -p "dist/${name}"
           cp LICENSE README.md CHANGELOG.md "dist/${name}/"
           if [ "${{ runner.os }}" = Windows ]; then
-            cp "target/${{ matrix.target }}/release/paja.exe" "dist/${name}/"
+            cp "target/${{ matrix.target }}/release/paja.exe" "target/${{ matrix.target }}/release/leima.exe" "dist/${name}/"
             (cd dist && 7z a -tzip "${name}.zip" "${name}" >/dev/null)
           else
-            cp "target/${{ matrix.target }}/release/paja" "dist/${name}/"
+            cp "target/${{ matrix.target }}/release/paja" "target/${{ matrix.target }}/release/leima" "dist/${name}/"
             tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           fi
           rm -r "dist/${name}"
-      - name: Smoke-test the binary
+      - name: Smoke-test the binaries
         shell: bash
         run: |
           bin="target/${{ matrix.target }}/release/paja"
-          [ "${{ runner.os }}" = Windows ] && bin="${bin}.exe"
+          leima="target/${{ matrix.target }}/release/leima"
+          [ "${{ runner.os }}" = Windows ] && bin="${bin}.exe" && leima="${leima}.exe"
           "$bin" --version
           "$bin" --json --version | grep -q "\"commit\":\"${GITHUB_SHA:0:12}\""
+          "$leima" --version
       - uses: actions/upload-artifact@v4
         with:
           name: paja-${{ matrix.target }}

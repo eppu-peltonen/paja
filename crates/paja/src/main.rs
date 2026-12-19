@@ -240,7 +240,7 @@ enum Command {
     /// builder's `Stop` hook). Reads the call on stdin; exits 2 to block (the deny-list also on
     /// any error) and 0 to allow. No JSON: Claude Code reads only its exit code and stderr.
     #[command(hide = true)]
-    Hook(paja::hook::Args),
+    Hook(leima::hook::Args),
     /// Serve the same commands as MCP tools on stdin/stdout, for Claude Code.
     ///
     /// stdout carries the MCP protocol, so this is the one command that never prints a
@@ -530,7 +530,7 @@ fn main() -> ExitCode {
     if let Command::Hook(args) = &cli.command {
         return match &args.stop {
             Some(config) => mestari::stop_hook(config),
-            None => paja::hook::run(args.clone()),
+            None => leima::hook::run(args.clone()),
         };
     }
     match run(&cli) {
