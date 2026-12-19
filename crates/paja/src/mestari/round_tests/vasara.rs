@@ -337,7 +337,7 @@ fn a_resumed_run_whose_checked_commit_is_unchanged_skips_the_checks() {
 
 /// A file budget of ten lines on everything under `src/`, read from `main`.
 fn ten_lines() -> Vec<crate::structure::Rule> {
-    crate::structure::parse("file-lines 10 src/**", "main").unwrap()
+    leima::kaava::structure::parse("file-lines 10 src/**", "s", "main").unwrap()
 }
 
 #[test]

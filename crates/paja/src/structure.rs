@@ -1,5 +1,5 @@
-//! Vasara's structure check: the rules in `.paja/structure`, read from the default branch like
-//! `.paja/checks`, judged as a ratchet. A change may not make a file worse than its size budget
+//! Vasara's structure check: the standard's structure rules (`structure` in
+//! `.leima/` or `.paja/`), read from the default branch by Leima's reader, judged as a ratchet. A change may not make a file worse than its size budget
 //! allows, nor raise the number of lines a `forbid` rule counts; what was already so on the
 //! default branch passes as long as it doesn't get worse.
 //!
@@ -17,7 +17,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 pub use forbid::{ForbidFinding, Place};
-/// The path globs of [`STRUCTURE_FILE`], which `.paja/huolto` writes its paths in too.
+/// The path globs of the structure rules, which `.paja/huolto` writes its paths in too.
 pub(crate) use leima::kaava::glob::{invalid as invalid_glob, matches as glob_matches};
 use leima::kaava::structure::skip_from;
 pub use leima::kaava::structure::{Forbid, Pattern, Rule};
@@ -26,15 +26,6 @@ pub use standing::{FileSize, Standing};
 
 use crate::ahjo;
 use crate::home::Home;
-
-/// The structure rules: one per line, `#` comments, read from the base commit.
-pub const STRUCTURE_FILE: &str = ".paja/structure";
-
-/// The rules of a [`STRUCTURE_FILE`] text read from `branch` (see
-/// [`leima::kaava::structure::parse`]).
-pub fn parse(text: &str, branch: &str) -> Result<Vec<Rule>> {
-    leima::kaava::structure::parse(text, STRUCTURE_FILE, branch)
-}
 
 /// The budget the first matching rule gives `path`, if any rule matches it.
 fn budget_of(rules: &[Rule], path: &str) -> Option<usize> {
@@ -140,8 +131,8 @@ pub fn judge(
 
 /// What the builder is told when the change fails the check: each file, its budget, its size
 /// on `branch` and now, and how to get under the budget; each `forbid` rule, its counts, its
-/// fix and the lines added.
-pub fn feedback(judgement: &Judgement, branch: &str) -> String {
+/// fix and the lines added. `file` is where the rules were read from (`.paja/structure`).
+pub fn feedback(judgement: &Judgement, file: &str, branch: &str) -> String {
     let mut files = Vec::new();
     let mut forbids = Vec::new();
     for finding in &judgement.failed {
@@ -163,7 +154,7 @@ pub fn feedback(judgement: &Judgement, branch: &str) -> String {
     if !files.is_empty() {
         parts.push(format!(
             "Vasara's structure check: the change leaves these files over their line budget in \
-             {STRUCTURE_FILE} on {branch}:\n\n{}\n\nSplit each one by responsibility (rule 6 of \
+             {file} on {branch}:\n\n{}\n\nSplit each one by responsibility (rule 6 of \
              the design rules): move a part with one job of its own into its own file. Don't trim \
              lines, squeeze code together or drop comments and tests to get under the budget.",
             files.join("\n")
@@ -172,7 +163,7 @@ pub fn feedback(judgement: &Judgement, branch: &str) -> String {
     if !forbids.is_empty() {
         parts.push(format!(
             "Vasara's structure check: the change adds lines that these `forbid` rules in \
-             {STRUCTURE_FILE} on {branch} count, each more than on {branch}:\n\n{}\n\nDo what \
+             {file} on {branch} count, each more than on {branch}:\n\n{}\n\nDo what \
              each rule's fix says at the lines named. \
              Don't reword a line only so the rule no longer matches it. If the change can't do \
              without one, ask the person instead.",
@@ -180,7 +171,7 @@ pub fn feedback(judgement: &Judgement, branch: &str) -> String {
         ));
     }
     parts.push(format!(
-        "Don't edit {STRUCTURE_FILE}, which is read from {branch}, never from this branch."
+        "Don't edit {file}, which is read from {branch}, never from this branch."
     ));
     parts.join("\n\n")
 }
@@ -244,9 +235,7 @@ pub fn report(home: &Home, repo: &Path, base: Option<&str>) -> Result<Report> {
             )
         })?,
     };
-    let text = ahjo::show_at(&top, &commit, STRUCTURE_FILE)
-        .with_context(|| format!("reading {STRUCTURE_FILE} from {name}"))?;
-    let rules = parse(text.as_deref().unwrap_or_default(), &name)?;
+    let rules = leima::kaava::read(&top, &commit, &name)?.structure;
     let head = tree::resolve(&top, "HEAD")?;
     let Judgement { failed, inherited } = check_commit(&top, &rules, &commit, &head)?;
     Ok(Report {
@@ -379,7 +368,7 @@ mod tests {
                     forbid src/** #\\[allow\\( -- fix the lint\n\
                     forbid src/** use super::\\* -- import by name\n\
                     skip-from ^#\\[cfg\\(test\\)\\]\n";
-        let rules = parse(text, "main").unwrap();
+        let rules = leima::kaava::structure::parse(text, ".paja/structure", "main").unwrap();
         let text = |s: &str| s.to_string();
         let base = BTreeMap::from([(text("src/a.rs"), text("use super::*;\n"))]);
         let now = BTreeMap::from([(
@@ -404,7 +393,7 @@ mod tests {
             rules_of(&judgement.inherited),
             ["forbid src/** use super::\\* 1/1"]
         );
-        let told = feedback(&judgement, "main");
+        let told = feedback(&judgement, ".paja/structure", "main");
         assert!(told.contains("Split each one by responsibility"), "{told}");
         assert!(
             told.contains("- `forbid src/** #\\[allow\\(`: 0 on main; 1 now. Fix: fix the lint\n  - src/a.rs:2"),
@@ -431,7 +420,7 @@ mod tests {
             ],
             inherited: vec![finding("src/c.rs", 10, Some(20), 20)],
         };
-        let text = feedback(&judgement, "origin/main");
+        let text = feedback(&judgement, ".paja/structure", "origin/main");
         assert!(
             text.contains("- src/a.rs: budget 10 lines; 8 on origin/main; 11 now"),
             "{text}"

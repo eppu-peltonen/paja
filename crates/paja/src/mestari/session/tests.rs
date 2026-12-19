@@ -110,6 +110,7 @@ fn built(
     let gate = Gate {
         checks: &checks,
         structure: &[],
+        structure_file: ".paja/structure",
         branch: "main",
     };
     let allowed = Allowed {

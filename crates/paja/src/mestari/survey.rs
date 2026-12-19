@@ -147,11 +147,11 @@ fn measure_allowed(axis: &Axis, allowed: &[String], branch: &str) -> Result<()> 
     if let Measure::Command(command) = &axis.measure {
         if !allowed.contains(&command[0]) {
             bail!(
-                "axis `{}` measures with `{}`, which {} on {branch} doesn't allow; add it \
-                 there, or change the axis's `measure` line in {HUOLTO_FILE}",
+                "axis `{}` measures with `{}`, which the standard's commands file on {branch} \
+                 (`commands` in .leima/ or .paja/) doesn't allow; add it there, or change the \
+                 axis's `measure` line in {HUOLTO_FILE}",
                 axis.slug,
                 command[0],
-                crate::hook::COMMANDS_FILE
             );
         }
     }
@@ -309,7 +309,7 @@ mod tests {
             .to_string();
         for part in [
             "`count`",
-            crate::hook::COMMANDS_FILE,
+            "commands file",
             "add it there",
             "change the axis's `measure` line",
         ] {

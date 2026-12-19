@@ -225,8 +225,14 @@ pub(in crate::mestari) fn check_hook(home: &Home, root: &Path) -> Result<String>
     // Where the list can't be read (no repository, a malformed file) the Rust names stand in,
     // so the hook itself is still tried; the `protected` check reports what is wrong with it.
     let protected = crate::ahjo::untampered(home, root)
-        .and_then(|ok| crate::ahjo::show_on_default_branch(&ok, crate::hook::PROTECTED_FILE))
-        .and_then(|text| crate::hook::parse_protected(text.as_deref()))
+        .and_then(|ok| {
+            Ok(match crate::ahjo::default_branch(&ok)? {
+                Some((commit, branch)) => {
+                    leima::kaava::read(ok.path(), &commit, &branch)?.protected
+                }
+                None => crate::hook::parse_protected(None)?,
+            })
+        })
         .or_else(|_| crate::hook::parse_protected(None))?;
     let allowed = Allowed {
         programs: &[],

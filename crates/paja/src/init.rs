@@ -19,8 +19,6 @@ use crate::ahjo::{self, git_command};
 use crate::home::Home;
 use crate::jono::{Labels, LABELS_FILE};
 
-use crate::structure::STRUCTURE_FILE;
-
 mod claude;
 mod connect;
 mod detect;
@@ -63,6 +61,7 @@ const CHECKS_FILE: &str = ".paja/checks";
 const COMMANDS_FILE: &str = ".paja/commands";
 const MODELS_FILE: &str = ".paja/models";
 const HIGH_RISK_FILE: &str = ".paja/high-risk";
+const STRUCTURE_FILE: &str = ".paja/structure";
 const CI_FILE: &str = ".paja/ci";
 const WORKFLOW_FILE: &str = ".github/workflows/paja.yml";
 

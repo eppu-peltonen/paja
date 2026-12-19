@@ -11,12 +11,11 @@ use super::files::{checks_file, commands_file, high_risk_file, protected_file, q
 use super::{
     create_labels, find_stacks, git, shape, structure_file, table, workflow_file, Detected,
     Options, Report, Source, BRANCH, CHECKS_FILE, CI_FILE, COMMANDS_FILE, HIGH_RISK_FILE, MODELS,
-    MODELS_FILE, WORKFLOW_FILE,
+    MODELS_FILE, STRUCTURE_FILE, WORKFLOW_FILE,
 };
 use crate::ahjo;
 use crate::home::Home;
 use crate::jono::{Labels, LABELS_FILE};
-use crate::structure::STRUCTURE_FILE;
 
 /// What the pull request body shows for review: what the agent found, each item with the file
 /// that backs it, and what was dropped.

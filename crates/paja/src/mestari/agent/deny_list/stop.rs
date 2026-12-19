@@ -298,9 +298,12 @@ fn changed(config: &Config) -> Result<bool> {
 /// Vasara's structure check of the worktree as it stands, uncommitted edits included, by the
 /// standard's rules on the base.
 fn structure_failure(config: &Config) -> Result<Option<String>> {
-    let rules = leima::kaava::read(&config.root, &config.base, BASE_NAME)?.structure;
-    let judgement = crate::structure::check_worktree(&config.root, &rules, &config.base)?;
-    Ok((!judgement.failed.is_empty()).then(|| crate::structure::feedback(&judgement, BASE_NAME)))
+    let kaava = leima::kaava::read(&config.root, &config.base, BASE_NAME)?;
+    let rules = &kaava.structure;
+    let judgement = crate::structure::check_worktree(&config.root, rules, &config.base)?;
+    let file = kaava.path(File::Structure);
+    Ok((!judgement.failed.is_empty())
+        .then(|| crate::structure::feedback(&judgement, &file, BASE_NAME)))
 }
 
 /// Where the checks run: under `bwrap` when Vasara's do, else on the host.

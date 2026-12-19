@@ -917,6 +917,8 @@ struct Config {
     checks: Vec<String>,
     /// Vasara's structure rules (`.paja/structure`), none when the file is missing.
     structure: Vec<crate::structure::Rule>,
+    /// Where the structure rules are read from (`.paja/structure` or `.leima/structure`).
+    structure_file: String,
     high_risk: Vec<String>,
     /// The safety boundary's path prefixes (`.paja/boundary`), none when the file is missing.
     boundary: Vec<String>,
@@ -949,6 +951,7 @@ fn read_config(
             kaava.path(File::Checks)
         );
     }
+    let structure_file = kaava.path(File::Structure);
     let leima::kaava::Kaava {
         checks,
         structure,
@@ -965,6 +968,7 @@ fn read_config(
         ci_wait,
         checks,
         structure,
+        structure_file,
         high_risk,
         boundary,
         models,
@@ -1079,6 +1083,7 @@ fn run_item(
     let gate = Gate {
         checks: &config.checks,
         structure: &config.structure,
+        structure_file: &config.structure_file,
         branch: &config.target.branch,
     };
     let to_build = Allowed {
@@ -2378,6 +2383,8 @@ struct Allowed<'a> {
 struct Gate<'a> {
     checks: &'a [String],
     structure: &'a [crate::structure::Rule],
+    /// Where `structure` was read from (`.paja/structure`), for the feedback.
+    structure_file: &'a str,
     branch: &'a str,
 }
 
@@ -2416,7 +2423,7 @@ fn vasara(
     let checks = gate.checks;
     let judgement = vcs.structure(gate.structure, base, checked)?;
     if !judgement.failed.is_empty() {
-        let failure = crate::structure::feedback(&judgement, gate.branch);
+        let failure = crate::structure::feedback(&judgement, gate.structure_file, gate.branch);
         let verdict = RoundVerdict::Structure;
         return Ok(Judged::Failed { verdict, failure });
     }

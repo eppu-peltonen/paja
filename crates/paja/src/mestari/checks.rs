@@ -47,11 +47,10 @@ pub(super) fn hidden_index_flags(vcs: &dyn Vcs, checked: &str) -> Result<(Option
     ))
 }
 
-/// The programs the checks may run (all the builder's, from `.paja/commands` on `base`), whose
+/// The programs the checks may run (all the builder's, from the standard's commands on `base`), whose
 /// folders `bwrap` lets them read.
 pub(super) fn builder_programs(repo: &Path, base: &str) -> Result<Vec<String>> {
-    let text = super::read_from_base(repo, base, crate::hook::COMMANDS_FILE)?;
-    Ok(crate::hook::Commands::parse(text.as_deref())?.builder)
+    Ok(leima::kaava::read(repo, base, base)?.commands.builder)
 }
 
 /// The first check command that failed in one run of the checks.

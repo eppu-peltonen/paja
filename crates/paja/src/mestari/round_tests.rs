@@ -74,6 +74,7 @@ fn config() -> Config {
         ci_wait: 1,
         checks: vec!["cargo test".to_string()],
         structure: Vec::new(),
+        structure_file: ".paja/structure".into(),
         high_risk: Vec::new(),
         boundary: Vec::new(),
         models: Models::default(),
@@ -295,6 +296,7 @@ impl Table {
         let gate = Gate {
             checks: &config.checks,
             structure: &config.structure,
+            structure_file: &config.structure_file,
             branch: &config.target.branch,
         };
         let to_build = Allowed {

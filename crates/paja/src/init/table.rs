@@ -310,7 +310,7 @@ pub(super) fn detect_stacks(root: &Path) -> Vec<Stack> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::{self, Rule};
+    use crate::structure::Rule;
 
     #[test]
     fn each_built_in_stack_yields_structure_rules_that_parse() {
@@ -322,7 +322,8 @@ mod tests {
         ] {
             let shape = shape_of(manifest).unwrap();
             let text = super::super::shape::structure_file(&[(".", shape)]);
-            let rules = structure::parse(&text, "main").unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+            let rules = leima::kaava::structure::parse(&text, crate::init::STRUCTURE_FILE, "main")
+                .unwrap_or_else(|e| panic!("{e:#}\n{text}"));
             let count = |f: fn(&Rule) -> bool| rules.iter().filter(|r| f(r)).count();
             assert_eq!(count(|r| matches!(r, Rule::FileLines { .. })), 1, "{text}");
             assert_eq!(
