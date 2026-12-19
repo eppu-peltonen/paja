@@ -85,28 +85,27 @@ fn entries(numstat: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// The files and rules that judge a change, named in Paja's own words of the question or in the
-/// answer: an answer about them gets a second arbiter. What reviewers or a check wrote (`context`, and
-/// the part of the question that quotes them) is not searched for them, because it names them
-/// only to say what the change is about or where a test failed; touching them is caught from
-/// the diff. `.paja/models` is left out: Paja's own turn-limit question names it as the place to
-/// raise a limit, which weakens no check.
-const GUARD_NAMES: [&str; 9] = [
-    ".paja/checks",
-    ".paja/structure",
-    ".paja/high-risk",
-    ".paja/boundary",
-    ".paja/protected",
-    ".paja/commands",
-    "deny-list",
-    "hook.rs",
-    ".github/workflows",
-];
+/// Besides the standard's files, the rules that judge a change, named in Paja's own words of
+/// the question or in the answer: an answer about them gets a second arbiter. What reviewers or
+/// a check wrote (`context`, and the part of the question that quotes them) is not searched for
+/// them, because it names them only to say what the change is about or where a test failed;
+/// touching them is caught from the diff. `.paja/models` is left out: Paja's own turn-limit
+/// question names it as the place to raise a limit, which weakens no check.
+const GUARD_NAMES: [&str; 3] = ["deny-list", "hook.rs", ".github/workflows"];
 
-/// The guard file or rule `text` names, if any.
-pub(super) fn names_a_guard(text: &str) -> Option<&'static str> {
+/// The guard file or rule `text` names, if any: a file of the standard, in either folder
+/// ([`File::paths`]), or one of [`GUARD_NAMES`].
+pub(super) fn names_a_guard(text: &str) -> Option<String> {
     let text = text.to_lowercase();
-    GUARD_NAMES.iter().copied().find(|g| text.contains(g))
+    File::paths()
+        .into_iter()
+        .find(|path| text.contains(path.as_str()))
+        .or_else(|| {
+            GUARD_NAMES
+                .iter()
+                .find(|g| text.contains(*g))
+                .map(|g| (*g).to_string())
+        })
 }
 
 #[cfg(test)]
