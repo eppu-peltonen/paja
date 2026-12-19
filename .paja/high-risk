@@ -54,6 +54,7 @@ crates/paja/src/structure.rs
 crates/paja/src/structure/
 crates/paja/src/main.rs
 .paja/
+.leima/
 evals/
 CLAUDE.md
 .github/

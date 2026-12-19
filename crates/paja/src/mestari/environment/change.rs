@@ -21,7 +21,9 @@ use crate::home::Home;
 use crate::jono::{self, Status};
 use crate::mestari::arbiter::{own_brief, settle};
 use crate::mestari::boundary::EscalationReason;
-use crate::mestari::decide::{boundary_touched, environment_question};
+use leima::kaava::boundary_touched;
+
+use crate::mestari::decide::environment_question;
 use crate::mestari::land::ci::{stopped, wait_for_ci, Ci};
 use crate::mestari::land::{escalate_as, parked_line};
 use crate::mestari::review::review_schema;

@@ -225,20 +225,10 @@ fn standard_file(standard: Option<&leima::kaava::Kaava>, file: File) -> KaavaFil
             entries: 0,
         };
     };
-    let entries = match file {
-        File::Checks => kaava.checks.len(),
-        File::Quick => kaava.quick.len(),
-        File::Structure => kaava.structure.len(),
-        File::Protected => kaava.protected.len(),
-        File::HighRisk => kaava.high_risk.len(),
-        File::Boundary => kaava.boundary.len(),
-        // Every line names a program the builder may run.
-        File::Commands => kaava.commands.builder.len(),
-    };
     KaavaFile {
         path: kaava.path(file),
         present: true,
-        entries,
+        entries: kaava.entries(file),
     }
 }
 

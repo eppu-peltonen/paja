@@ -85,7 +85,7 @@ pub(super) fn skeleton_high_risk_file(stacks: &[Stack], files: &[String]) -> Str
         let entry = [entry.to_string()];
         files
             .iter()
-            .any(|file| crate::mestari::is_high_risk(file, &entry))
+            .any(|file| leima::kaava::is_high_risk(file, &entry))
     })
 }
 

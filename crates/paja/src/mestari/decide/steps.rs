@@ -68,7 +68,7 @@ pub(in crate::mestari) enum Checks {
     /// They passed on the round's commit, or already had. `risky`: the change touches a
     /// high-risk path. `rewritten`: the fix after a review merged or rewrote history, so it
     /// isn't a plain diff on what was reviewed. `boundary`: the safety boundary paths it
-    /// touches ([`super::boundary_touched`]).
+    /// touches ([`leima::kaava::boundary_touched`]).
     Passed {
         risky: bool,
         rewritten: bool,

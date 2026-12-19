@@ -18,6 +18,11 @@ impl Commands {
     /// Parse the file's text, `None` when it is missing: then the list is `cargo` for every
     /// role, as it was before the file existed.
     pub fn parse(text: Option<&str>) -> Result<Commands> {
+        Self::parse_in(text, COMMANDS_FILE)
+    }
+
+    /// [`Commands::parse`] of the file at `path` (`.leima/commands`, say), which its errors name.
+    pub fn parse_in(text: Option<&str>, path: &str) -> Result<Commands> {
         let Some(text) = text else {
             return Ok(Commands {
                 builder: vec!["cargo".into()],
@@ -36,25 +41,25 @@ impl Commands {
                 // `review` alone is a role with no program, not a program named review.
                 [name] if *name != "review" => (false, *name),
                 _ => bail!(
-                    "{COMMANDS_FILE} line `{line}` is not `<program>` or `review <program>`; fix \
+                    "{path} line `{line}` is not `<program>` or `review <program>`; fix \
                      it on the default branch"
                 ),
             };
             if !valid_program(name) {
                 bail!(
-                    "{COMMANDS_FILE} names `{name}`, which is not a plain program name (letters, \
+                    "{path} names `{name}`, which is not a plain program name (letters, \
                      digits, `_`, `-`, `.` or `+`); fix it on the default branch"
                 );
             }
             if ["git", "cd", "pwd"].contains(&name) {
                 bail!(
-                    "{COMMANDS_FILE} line `{line}` has no effect: the hook has its own rules for \
+                    "{path} line `{line}` has no effect: the hook has its own rules for \
                      `{name}`; remove the line from the default branch"
                 );
             }
             if !seen.insert((review, name)) {
                 bail!(
-                    "{COMMANDS_FILE} line `{line}` is listed twice; remove the repeat from the \
+                    "{path} line `{line}` is listed twice; remove the repeat from the \
                      default branch"
                 );
             }

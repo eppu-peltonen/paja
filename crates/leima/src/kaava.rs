@@ -128,25 +128,45 @@ impl Kaava {
         self.found.contains(&file)
     }
 
+    /// What `file` holds, as `leima kaava --json` shows it: the one place a file of the
+    /// standard is mapped to its field.
+    pub fn holds(&self, file: File) -> serde_json::Value {
+        let value = match file {
+            File::Checks => serde_json::to_value(&self.checks),
+            File::Quick => serde_json::to_value(&self.quick),
+            File::Structure => serde_json::to_value(&self.structure),
+            File::Protected => serde_json::to_value(&self.protected),
+            File::HighRisk => serde_json::to_value(&self.high_risk),
+            File::Boundary => serde_json::to_value(&self.boundary),
+            File::Commands => serde_json::to_value(&self.commands),
+        };
+        value.unwrap_or_default()
+    }
+
+    /// How many entries `file` holds: its commands, rules, names or prefixes, and for the
+    /// commands file the programs the builder may run (one a line).
+    pub fn entries(&self, file: File) -> usize {
+        match self.holds(file) {
+            serde_json::Value::Array(items) => items.len(),
+            serde_json::Value::Object(roles) => roles
+                .get("builder")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len),
+            _ => 0,
+        }
+    }
+
     /// Each file as `leima kaava` shows it: where it was read from and what it holds.
     pub fn shown(&self) -> Vec<Shown> {
         File::ALL
             .iter()
             .map(|&file| {
-                let holds = match file {
-                    File::Checks => serde_json::to_value(&self.checks),
-                    File::Quick => serde_json::to_value(&self.quick),
-                    File::Structure => serde_json::to_value(&self.structure),
-                    File::Protected => serde_json::to_value(&self.protected),
-                    File::HighRisk => serde_json::to_value(&self.high_risk),
-                    File::Boundary => serde_json::to_value(&self.boundary),
-                    File::Commands => serde_json::to_value(&self.commands),
-                };
+                let holds = self.holds(file);
                 Shown {
                     file,
                     path: self.path(file),
                     found: self.has(file),
-                    holds: holds.unwrap_or_default(),
+                    holds,
                 }
             })
             .collect()
@@ -206,12 +226,12 @@ pub fn read(repo: &Path, commit: &str, on: &str) -> Result<Kaava, Unreadable> {
         structure::parse(text.unwrap_or_default(), path, on)
     })?;
     let protected = at.part(File::Protected, &mut found, |text, path| {
-        crate::hook::parse_protected(text).with_context(|| format!("{path} on {on}"))
+        crate::hook::parse_protected_in(text, path).with_context(|| format!("on {on}"))
     })?;
     let high_risk = at.part(File::HighRisk, &mut found, listed)?;
     let boundary = at.part(File::Boundary, &mut found, listed)?;
     let commands = at.part(File::Commands, &mut found, |text, path| {
-        Commands::parse(text).with_context(|| format!("{path} on {on}"))
+        Commands::parse_in(text, path).with_context(|| format!("on {on}"))
     })?;
     Ok(Kaava {
         commit,

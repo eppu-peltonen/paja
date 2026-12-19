@@ -13,14 +13,12 @@ use super::{Review, ReviewVerdict, RoundVerdict, MAX_ROUNDS, MODELS_FILE};
 mod checked;
 pub(super) mod disk;
 mod environment;
-mod risk;
 mod state;
 mod steps;
 #[cfg(test)]
 mod tests;
 
 pub(super) use environment::question as environment_question;
-pub(crate) use risk::{boundary_touched, is_high_risk, names_part};
 pub(super) use state::{outside, Approval, CheckedAt, Prior, RunState};
 pub(super) use steps::{
     Ask, Back, Build, CatchUp, Checks, Escalation, Happened, Landed, Phase, Reviewed, RoundEnd,

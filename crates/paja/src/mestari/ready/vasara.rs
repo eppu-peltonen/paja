@@ -4,10 +4,9 @@
 
 use std::path::Path;
 
-use leima::kaava::{File, Folder, Kaava};
+use leima::kaava::{is_high_risk, names_part, File, Folder, Kaava};
 
 use super::{failed, ok, show, warning, Check, Name, Part};
-use crate::mestari::is_high_risk;
 
 const CHECKS: Name = (Part::Vasara, "checks");
 const STRUCTURE: Name = (Part::Vasara, "structure");
@@ -157,12 +156,7 @@ fn protected(kaava: &Kaava, rev: &str) -> Check {
     }
     let uncovered: Vec<&str> = names
         .iter()
-        .filter(|name| {
-            !kaava
-                .high_risk
-                .iter()
-                .any(|p| crate::mestari::names_part(p, name))
-        })
+        .filter(|name| !kaava.high_risk.iter().any(|p| names_part(p, name)))
         .map(String::as_str)
         .collect();
     if uncovered.is_empty() {

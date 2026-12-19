@@ -83,10 +83,9 @@ use builder::{another_round, builder_prompt, resumed_round, Built};
 use checks::hidden_index_flags;
 use config::{read_config, Config};
 use decide::{
-    boundary_touched, decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened,
-    Landed, Phase, Prior, Reviewed, RoundEnd, RunState, Then,
+    decide, outside, Approval, Back, Build, CatchUp, CheckedAt, Checks, Happened, Landed, Phase,
+    Prior, Reviewed, RoundEnd, RunState, Then,
 };
-pub(crate) use decide::{is_high_risk, names_part};
 pub use detect::{init_agent, scratch_agent, skeleton_agent, skeleton_checks, INIT_BRANCH};
 #[cfg(test)]
 use follow_ups::FindingKind;
@@ -100,6 +99,7 @@ pub use land::ci::mode::CI_FILE;
 pub(crate) use land::ci::mode::{parse_ci, CiMode};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 use land::{comment, land_turn, parked_line, tell, Landing};
+use leima::kaava::{boundary_touched, is_high_risk};
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
@@ -3179,17 +3179,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_configuration_is_high_risk() {
-        let prefixes: Vec<String> = [".cargo/", "CLAUDE.md", "crates/paja/src/hook.rs"]
-            .map(String::from)
-            .to_vec();
-        assert!(super::is_high_risk(
-            "crates/x/.Cargo/config.toml",
-            &prefixes
-        ));
-        assert!(super::is_high_risk("docs/CLAUDE.md", &prefixes));
-        let names: Vec<String> = ["rust-toolchain", ".paja/"].map(String::from).to_vec();
-        assert!(super::is_high_risk("rust-toolchain.toml", &names));
+    fn a_branch_section_in_git_config_is_not_a_configuration_change() {
         let dir = std::env::temp_dir().join(format!("paja-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("config");
@@ -3215,13 +3205,6 @@ mod tests {
             plain
         );
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(!super::is_high_risk("src/.pajarc", &names));
-        assert!(super::is_high_risk("crates/paja/src/hook.rs", &prefixes));
-        assert!(!super::is_high_risk("crates/paja/src/jono.rs", &prefixes));
-        assert!(!super::is_high_risk(
-            "other/crates/paja/src/hook.rs",
-            &prefixes
-        ));
     }
 
     use super::*;

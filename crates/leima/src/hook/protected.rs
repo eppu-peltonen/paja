@@ -34,6 +34,11 @@ pub fn rust_names() -> Vec<String> {
 /// Parse `.paja/protected`'s text, `None` when the file is missing: then the list is the Rust
 /// names, as it was before the file existed. One name per line, `#` comments.
 pub fn parse(text: Option<&str>) -> Result<Vec<String>> {
+    parse_in(text, PROTECTED_FILE)
+}
+
+/// [`parse`] of the file at `path` (`.leima/protected`, say), which its errors name.
+pub fn parse_in(text: Option<&str>, path: &str) -> Result<Vec<String>> {
     let Some(text) = text else {
         return Ok(rust_names());
     };
@@ -44,13 +49,13 @@ pub fn parse(text: Option<&str>) -> Result<Vec<String>> {
         }
         if !valid_name(line) {
             bail!(
-                "{PROTECTED_FILE} line `{line}` is not one file or directory name (letters, \
+                "{path} line `{line}` is not one file or directory name (letters, \
                  digits, `.`, `_`, `-` or `+`; no path); fix it on the default branch"
             );
         }
         if names.iter().any(|n| n.eq_ignore_ascii_case(line)) {
             bail!(
-                "{PROTECTED_FILE} line `{line}` is listed twice; remove the repeat from the \
+                "{path} line `{line}` is listed twice; remove the repeat from the \
                  default branch"
             );
         }

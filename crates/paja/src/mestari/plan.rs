@@ -14,13 +14,14 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::problems::{self, property, report_problems, Reports};
 use super::session::{Access, Agent, Request};
 use super::{
-    account_data, fetch_tip, git, is_high_risk, is_tampered, models_on, open_on, record, Account,
-    Models, Sessions,
+    account_data, fetch_tip, git, is_tampered, models_on, open_on, record, Account, Models,
+    Sessions,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono::{self, WorkItem};
 use crate::run::EV_ACCOUNT;
+use leima::kaava::is_high_risk;
 
 use super::pool_events::PoolEvent;
 pub use super::pool_events::{Plan, EV_POOL_PLANNED};

@@ -2,9 +2,9 @@
 //! for them at its merge.
 
 use super::{approval, land, reviewed, state};
-use crate::mestari::decide::{
-    boundary_touched, decide, Checks, Happened, Landed, Phase, RoundEnd, Then,
-};
+use leima::kaava::boundary_touched;
+
+use crate::mestari::decide::{decide, Checks, Happened, Landed, Phase, RoundEnd, Then};
 
 fn touched(paths: &[&str], file: Option<&str>) -> Vec<String> {
     boundary_touched(paths, &leima::kaava::lines(file.unwrap_or_default()))

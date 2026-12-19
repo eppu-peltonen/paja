@@ -84,16 +84,7 @@ fn each_missing_file_holds_its_default() {
         assert_eq!(file.name(), *name);
         assert!(!kaava.has(file), "{name}");
         assert_eq!(kaava.found.len(), 6, "{name}");
-        let default = |k: &super::Kaava| match file {
-            File::Checks => serde_json::to_value(&k.checks),
-            File::Quick => serde_json::to_value(&k.quick),
-            File::Structure => serde_json::to_value(&k.structure),
-            File::Protected => serde_json::to_value(&k.protected),
-            File::HighRisk => serde_json::to_value(&k.high_risk),
-            File::Boundary => serde_json::to_value(&k.boundary),
-            File::Commands => serde_json::to_value(&k.commands),
-        };
-        assert_eq!(default(&kaava).unwrap(), default(&empty).unwrap(), "{name}");
+        assert_eq!(kaava.holds(file), empty.holds(file), "{name}");
     }
     assert!(empty.found.is_empty());
     assert!(empty.checks.is_empty() && empty.boundary.is_empty());
@@ -108,11 +99,28 @@ fn a_malformed_line_names_the_file_and_line() {
     assert!(err.contains(".leima/structure on main, line 2"), "{err}");
     let dir = repo(&[(".paja/commands", "cargo\nrun all the things\n")]);
     let err = format!("{:#}", read(dir.path(), "main", "main").unwrap_err());
-    assert!(err.contains(".paja/commands on main"), "{err}");
+    assert!(err.contains("on main: .paja/commands line"), "{err}");
     assert!(err.contains("`run all the things`"), "{err}");
     let dir = repo(&[(".paja/protected", "a/b\n")]);
     let err = read(dir.path(), "main", "main").unwrap_err();
     assert_eq!(err.path.as_deref(), Some(".paja/protected"), "{err}");
+    for (name, text, says) in [
+        (
+            "commands",
+            "cargo\nrun all the things\n",
+            "`run all the things`",
+        ),
+        ("protected", "a/b\n", "`a/b`"),
+    ] {
+        let leima = format!(".leima/{name}");
+        let dir = repo(&[(leima.as_str(), text)]);
+        let err = read(dir.path(), "main", "main").unwrap_err();
+        assert_eq!(err.path.as_deref(), Some(leima.as_str()), "{err}");
+        let err = err.to_string();
+        assert!(err.contains(&format!("on main: {leima} line")), "{err}");
+        assert!(err.contains(says), "{err}");
+        assert!(!err.contains(&format!(".paja/{name}")), "{err}");
+    }
 }
 
 #[test]
@@ -172,4 +180,27 @@ fn nested_configuration_and_boundary_paths_match_as_high_risk() {
     );
     assert!(boundary_touched(&paths, &[]).is_empty());
     assert_eq!(File::paths().len(), 14);
+}
+
+#[test]
+fn a_list_file_is_one_entry_a_line_without_comments_or_blanks() {
+    assert_eq!(
+        super::lines("# q\ncargo fmt --all --check\n\n  cargo clippy -- -D warnings  \n"),
+        ["cargo fmt --all --check", "cargo clippy -- -D warnings"]
+    );
+}
+
+#[test]
+fn nested_configuration_is_high_risk() {
+    let prefixes: Vec<String> = [".cargo/", "CLAUDE.md", "crates/paja/src/hook.rs"]
+        .map(String::from)
+        .to_vec();
+    assert!(is_high_risk("crates/x/.Cargo/config.toml", &prefixes));
+    assert!(is_high_risk("docs/CLAUDE.md", &prefixes));
+    let names: Vec<String> = ["rust-toolchain", ".paja/"].map(String::from).to_vec();
+    assert!(is_high_risk("rust-toolchain.toml", &names));
+    assert!(!is_high_risk("src/.pajarc", &names));
+    assert!(is_high_risk("crates/paja/src/hook.rs", &prefixes));
+    assert!(!is_high_risk("crates/paja/src/jono.rs", &prefixes));
+    assert!(!is_high_risk("other/crates/paja/src/hook.rs", &prefixes));
 }

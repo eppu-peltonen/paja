@@ -3,6 +3,8 @@
 //! standard risk. Every safety boundary entry (`.paja/boundary`) names a path that exists and is
 //! high risk. And `is_high_risk` places the files Paja's own safety rests on as high risk.
 
+use leima::kaava::is_high_risk;
+
 #[test]
 fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
     // A new module has to be placed in `.paja/high-risk` or in this list, so it can't land
@@ -225,7 +227,7 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
                 let full = format!("{crate_src}/{relative}");
                 let standard = top == src && STANDARD.contains(&relative.as_str());
                 assert!(
-                    super::is_high_risk(&full, &prefixes) || standard,
+                    is_high_risk(&full, &prefixes) || standard,
                     "{full} is neither in .paja/high-risk nor in this test's standard-risk \
                      list; decide which it is"
                 );
@@ -256,7 +258,7 @@ fn sandbox_and_platform_are_high_risk() {
     .unwrap();
     let prefixes = super::lines(&text);
     for file in ["crates/paja/src/sandbox.rs", "crates/leima/src/platform.rs"] {
-        assert!(super::is_high_risk(file, &prefixes), "{file}");
+        assert!(is_high_risk(file, &prefixes), "{file}");
     }
 }
 
@@ -269,36 +271,36 @@ fn the_high_risk_mestari_files_are_listed_and_the_rest_are_not() {
     let prefixes = super::lines(&text);
     for file in ["agent.rs", "land.rs", "mod.rs", "plan.rs"] {
         let path = format!("crates/paja/src/mestari/{file}");
-        assert!(super::is_high_risk(&path, &prefixes), "{path}");
+        assert!(is_high_risk(&path, &prefixes), "{path}");
     }
     for file in ["usage.rs", "progress.rs", "follow_ups.rs", "builder.rs"] {
         let path = format!("crates/paja/src/mestari/{file}");
-        assert!(!super::is_high_risk(&path, &prefixes), "{path}");
+        assert!(!is_high_risk(&path, &prefixes), "{path}");
     }
 }
 
 #[test]
 fn every_boundary_entry_exists_and_is_high_risk() {
+    // Read from the working tree, so an edit is judged before it is committed.
+    const HIGH_RISK_FILE: &str = ".paja/high-risk";
+    const BOUNDARY_FILE: &str = ".paja/boundary";
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let kaava = leima::kaava::read(&root, "HEAD", "HEAD").unwrap();
-    let (high_risk, boundary) = (&kaava.high_risk, &kaava.boundary);
-    assert!(
-        !boundary.is_empty(),
-        "{} lists nothing",
-        kaava.path(leima::kaava::File::Boundary)
-    );
-    for entry in boundary {
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let high_risk = leima::kaava::lines(&read(HIGH_RISK_FILE));
+    let boundary = leima::kaava::lines(&read(BOUNDARY_FILE));
+    assert!(!boundary.is_empty(), "{} lists nothing", BOUNDARY_FILE);
+    for entry in &boundary {
         // A renamed or removed file would leave the boundary silently open.
         assert!(
             root.join(entry).exists(),
             "{entry} is in {} but doesn't exist; name it as it is now",
-            kaava.path(leima::kaava::File::Boundary)
+            BOUNDARY_FILE
         );
         assert!(
-            super::is_high_risk(entry, high_risk),
+            is_high_risk(entry, &high_risk),
             "{entry} is in {} but not in {}; every boundary path is high risk",
-            kaava.path(leima::kaava::File::Boundary),
-            kaava.path(leima::kaava::File::HighRisk)
+            BOUNDARY_FILE,
+            HIGH_RISK_FILE
         );
     }
 }
