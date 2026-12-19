@@ -23,5 +23,5 @@ pub(super) fn summary(item: &WorkItem, target: &RepoSettings, ci: CiMode, backen
             "CI: not required ({CI_FILE} says none); Vasara's checks and the reviewers decide"
         ),
     });
-    progress(backend.summary());
+    progress(backend.summary(crate::sandbox::agent_reach().is_some()));
 }

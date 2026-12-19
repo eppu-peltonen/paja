@@ -29,7 +29,8 @@ mod problem;
 pub use problem::Problem;
 
 /// A run of an item started: `{repo, number, env, base, backend, backend_why}`, with
-/// `unattended` when nobody confirmed it. `backend` is the sandbox it runs in, `backend_why` why.
+/// `unattended` when nobody confirmed it. `backend` is the sandbox it runs in, `backend_why` why,
+/// and `agent_sandbox` (when true) says Claude Code's sandbox confines the agents' own commands.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Started {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,6 +44,8 @@ pub struct Started {
     pub backend: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backend_why: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_sandbox: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unattended: bool,
 }

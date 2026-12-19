@@ -28,9 +28,9 @@ pub(super) mod spent;
 mod stream;
 mod usage_check;
 pub(super) use claude_code::{usage_check, ClaudeCode};
-pub(super) use deny_list::check_hook;
 #[cfg(test)]
 use deny_list::Allowed;
+pub(super) use deny_list::{check_agent_sandbox, check_hook};
 use deny_list::{settings_on, HookedAgent};
 pub(super) use stream::{fold_stream, BLOCKED};
 use usage_check::usage_check_result;
@@ -507,7 +507,7 @@ fn claude_with(
             read_only,
             max_turns,
         };
-        settings_on(home, &env.path, base, &agent)?
+        settings_on(home, &env.path, base, &agent, scratch.path())?
     };
     // The prompt goes on stdin, not the command line: a review prompt holds the diff, and
     // Windows refuses a command line over 32,767 characters (os error 206).

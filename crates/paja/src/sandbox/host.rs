@@ -106,13 +106,8 @@ pub fn without_credentials(cmd: &mut Command, scratch: &Path, git_identity: Vec<
         .env("GIT_GRAFT_FILE", "/dev/null")
         // A pool's choice for its worker's backend is the worker's alone (`main` already took it).
         .env_remove(PASSED_VAR)
-        .env_remove("GH_TOKEN")
-        .env_remove("GITHUB_TOKEN")
-        .env_remove("GH_ENTERPRISE_TOKEN")
-        .env_remove("GITHUB_ENTERPRISE_TOKEN")
         .env_remove("PAJA_GH")
         .env_remove("SSH_AUTH_SOCK")
-        .env_remove("CARGO_REGISTRY_TOKEN")
         .env("GH_CONFIG_DIR", scratch)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -131,4 +126,17 @@ pub fn without_credentials(cmd: &mut Command, scratch: &Path, git_identity: Vec<
         .env("GIT_CONFIG_VALUE_2", "false")
         // Without the global config, commits still need the owner's name and email.
         .envs(git_identity);
+    for token in TOKENS {
+        cmd.env_remove(token);
+    }
 }
+
+/// The token variables every step loses ([`without_credentials`]), which Claude Code's sandbox
+/// also hides from an agent's commands.
+pub(super) const TOKENS: [&str; 5] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "CARGO_REGISTRY_TOKEN",
+];

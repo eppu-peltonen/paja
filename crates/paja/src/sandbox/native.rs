@@ -47,12 +47,20 @@ pub(super) fn program(var: Option<OsString>) -> Option<String> {
     }
     match var {
         Some(value) => {
-            let value = value.to_string_lossy().trim().to_string();
-            (!value.is_empty() && !value.eq_ignore_ascii_case("off")).then_some(value)
+            (!is_off(Some(value.clone()))).then(|| value.to_string_lossy().trim().into())
         }
         None => crate::platform::program_on_path(DEFAULT_PROGRAM)
             .map(|path| path.to_string_lossy().into_owned()),
     }
+}
+
+/// Whether [`PROGRAM_VAR`]'s value `var` says never to use `bwrap`: `off`, or empty.
+pub(super) fn is_off(var: Option<OsString>) -> bool {
+    var.is_some_and(|value| {
+        let value = value.to_string_lossy();
+        let value = value.trim();
+        value.is_empty() || value.eq_ignore_ascii_case("off")
+    })
 }
 
 /// What `paja run --check` suggests on Linux where there is no sandbox at all.

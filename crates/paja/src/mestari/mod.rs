@@ -1108,6 +1108,7 @@ fn run_item(
         base: Some(base.to_string()),
         backend: Some(sandbox.backend().as_str().to_string()),
         backend_why: Some(sandbox.why().as_str().to_string()),
+        agent_sandbox: crate::sandbox::agent_reach().is_some(),
         unattended: start.unattended,
     })
     .record(home)?;

@@ -16,6 +16,7 @@
 //! the Docker engine it needs are working, and that a mounted path has the same absolute path
 //! inside the sandbox.
 
+mod agent_commands;
 mod backend;
 mod choice;
 mod host;
@@ -23,6 +24,7 @@ mod native;
 mod probe;
 mod sbx;
 mod worktree;
+pub use agent_commands::{agent_reach, agent_reach_for, AgentReach};
 pub use backend::Backend;
 pub use choice::{
     choose, chosen, detected_earlier, host_allowed_fix, lost_sbx, may_start, named_program_fix,

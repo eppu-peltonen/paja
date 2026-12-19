@@ -46,7 +46,19 @@ pub(super) fn sandbox(checks: &mut Vec<Check>, unattended: UnattendedHost) {
         )),
         (None, why) => checks.push(on_host(why, &said, unattended)),
     }
+    match crate::mestari::agent::check_agent_sandbox(&choice) {
+        Ok(None) => {}
+        Ok(Some(proved)) => checks.push(ok(AGENT_SANDBOX, format!("Claude Code's: {proved}"))),
+        Err(err) => checks.push(failed(
+            AGENT_SANDBOX,
+            format!("{err:#}"),
+            "install or update what the detail names, then run `paja run --check` again",
+        )),
+    }
 }
+
+/// Claude Code's sandbox for the agents' own commands on the host.
+const AGENT_SANDBOX: super::Name = (super::Part::Ahjo, "agent sandbox");
 
 /// The check for `bwrap` (`program`): a probe that fails puts a run on the host, which a run the
 /// person confirms still starts on; one that works confines the checks, and the agents are on
