@@ -16,12 +16,17 @@
 //! the Docker engine it needs are working, and that a mounted path has the same absolute path
 //! inside the sandbox.
 
+mod agent_commands;
+mod backend;
 mod choice;
+mod git_dir;
 mod host;
 mod native;
 mod probe;
 mod sbx;
 mod worktree;
+pub use agent_commands::{agent_reach, agent_reach_for, AgentReach, Platform};
+pub use backend::Backend;
 pub use choice::{
     choose, chosen, detected_earlier, host_allowed_fix, lost_sbx, may_start, named_program_fix,
     pass_to, pin, probe, probe_fix, take_passed, unattended_host_fix, Choice, UnattendedHost, Why,
@@ -317,6 +322,12 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// must guard their tool calls and a run nobody confirms needs the person's leave.
     fn reaches_host_files(&self) -> bool;
 
+    /// What the agents' commands reach where Claude Code's sandbox confines them, fixed when the
+    /// run started; `None` where it doesn't confine them.
+    fn agent_reach(&self) -> Option<AgentReach> {
+        None
+    }
+
     /// Whether Claude Code's transcript of session `id` is still there to resume.
     fn has_transcript(&self, id: &str) -> bool;
 
@@ -369,40 +380,6 @@ impl Drop for StepEnd {
     fn drop(&mut self) {
         if let Some(end) = self.0.take() {
             end();
-        }
-    }
-}
-
-/// The kinds of place agents and checks run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
-    Sandbox,
-    /// The host, with Vasara's checks under `bwrap`.
-    Native,
-    Host,
-}
-
-impl Backend {
-    /// The word `run.started` records.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Backend::Sandbox => "sandbox",
-            Backend::Native => "native",
-            Backend::Host => "host",
-        }
-    }
-
-    /// The run's summary line about it.
-    pub fn summary(self) -> &'static str {
-        match self {
-            Backend::Sandbox => "sandbox: in use",
-            Backend::Native => {
-                "sandbox: checks only (bwrap); agents run as this user under the deny-list hook"
-            }
-            Backend::Host => {
-                "no sandbox: agents and the checks run as this user, with this user's files and \
-                 sign-ins, and the deny-list hook is a guardrail, not a sandbox"
-            }
         }
     }
 }
@@ -494,7 +471,7 @@ fn active() -> Option<Arc<dyn Sandbox>> {
 pub fn current() -> Arc<dyn Sandbox> {
     active().unwrap_or_else(|| {
         let why = choice::last_host_why().unwrap_or_else(|| chosen().why);
-        Arc::new(Host { why })
+        Arc::new(Host::unstarted(why))
     })
 }
 
@@ -517,7 +494,7 @@ impl Choice {
     pub fn host(&self) -> Option<Arc<dyn Sandbox>> {
         match self.program {
             Some(_) => None,
-            None => Some(Arc::new(Host { why: self.why })),
+            None => Some(Arc::new(Host::unstarted(self.why))),
         }
     }
 }
@@ -566,9 +543,11 @@ fn script_hash(text: &str) -> String {
 /// a silent fallback, when it can't start. `setup` is the project's `.paja/setup` from the
 /// default branch; without it the sandbox gets the Rust toolchain.
 /// For a choice of the host ([`Choice::host`]), nothing is started and `mounts` and `setup` are
-/// not used. For `bwrap` ([`Why::Bwrap`]) neither is either: its checks use the host's tools,
+/// not used; the agents' commands, where Claude Code's sandbox confines them, may write
+/// `git_dir`. For `bwrap` ([`Why::Bwrap`]) neither is either: its checks use the host's tools,
 /// read-only, from the system, the toolchain and the folders of `programs` (`.paja/commands`),
-/// and write `git_dir`, the repository's git directory, wherever it is (also under a mount).
+/// and they and the agents' commands write `git_dir`, the repository's git directory, wherever
+/// it is (also under a mount). Mestari finds `git_dir` from the repository's own path.
 pub fn start(
     choice: &Choice,
     mounts: &[PathBuf],
@@ -576,8 +555,8 @@ pub fn start(
     programs: &[String],
     git_dir: &Path,
 ) -> Result<Arc<dyn Sandbox>> {
-    if let Some(host) = choice.host() {
-        return Ok(host);
+    if choice.program.is_none() {
+        return Ok(Arc::new(Host::start(choice.why, git_dir)?));
     }
     if !choice.runs_setup() {
         return Ok(Arc::new(native::start(choice, git_dir, programs)?));

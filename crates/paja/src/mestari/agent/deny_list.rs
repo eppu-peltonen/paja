@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
+mod confine;
 mod stop;
 pub(super) use stop::{after_session, stop_marked, stopped_in};
 pub use stop::{quick_commands, stop_hook, QUICK_FILE};
@@ -39,14 +40,39 @@ pub(super) struct HookedAgent<'a> {
 
 /// [`hook_settings`] for `agent` in `root`, with the programs `.paja/commands` on `base` lists
 /// for its role unless it was given its own, and the names `.paja/protected` on `base` protects;
-/// for a builder, with the stop hook when `.paja/quick` is on `base` ([`stop_on`]).
-/// A file that can't be read or parsed stops the agent before it starts.
+/// for a builder, with the stop hook when `.paja/quick` is on `base` ([`stop_on`]); and where
+/// Claude Code's sandbox confines the agent's commands, its `sandbox` part, letting them write
+/// the repository's git directory the run found when it started and `scratch` (the throwaway
+/// `PAJA_HOME`), once its self-test passed. Nothing in it is read from the worktree, whose files
+/// the commands can change. A file that can't be read or parsed stops the agent before it
+/// starts.
 pub(super) fn settings_on(
     home: &Home,
     root: &Path,
     base: &str,
     agent: &HookedAgent,
+    scratch: &Path,
 ) -> Result<(String, PathBuf, PathBuf)> {
+    let reach = crate::sandbox::agent_reach();
+    let writable = match &reach {
+        Some(reach) => {
+            confine::self_test(reach)?;
+            confine::writable(reach, scratch)
+        }
+        None => Vec::new(),
+    };
+    let (hooks, stamp, exe) = hook_settings_for(home, root, base, agent)?;
+    let settings = confine::agent_settings(hooks, reach.as_ref(), root, &writable);
+    Ok((settings.to_string(), stamp, exe))
+}
+
+/// [`hook_settings`] for `agent` in `root`, as [`settings_on`] gives them.
+fn hook_settings_for(
+    home: &Home,
+    root: &Path,
+    base: &str,
+    agent: &HookedAgent,
+) -> Result<(Value, PathBuf, PathBuf)> {
     let read_only = agent.read_only;
     let programs = match agent.programs {
         Some(given) => Ok(given.to_vec()),
@@ -82,20 +108,19 @@ pub(super) fn settings_on(
 /// `settings` with the stop hook given `config` when there is one, its configuration written
 /// beside `stamp`.
 fn stop_on(
-    settings: String,
+    mut settings: Value,
     exe: &Path,
     stamp: &Path,
     config: Option<&stop::Config>,
-) -> Result<String> {
+) -> Result<Value> {
     let Some(config) = config else {
         return Ok(settings);
     };
-    let mut value: Value = serde_json::from_str(&settings)?;
     let dir = stamp
         .parent()
         .context("the hook's stamp has no directory")?;
-    stop::add_stop_hook(&mut value["hooks"], exe, dir, config)?;
-    Ok(value.to_string())
+    stop::add_stop_hook(&mut settings["hooks"], exe, dir, config)?;
+    Ok(settings)
 }
 
 /// Remove the private directory of `stamp`, with what the stop hook wrote there.
@@ -117,7 +142,7 @@ pub(in crate::mestari) fn hook_settings(
     read_only: bool,
     allowed: &Allowed,
     progress: Option<u32>,
-) -> Result<(String, PathBuf, PathBuf)> {
+) -> Result<(Value, PathBuf, PathBuf)> {
     refuse_hook_policies()?;
     let exe = hook_binary(home)?;
     // The stamp sits in a fresh directory only this user can enter, so nobody can plant it
@@ -178,8 +203,7 @@ pub(in crate::mestari) fn hook_settings(
             "hooks": [{"type": "command", "command": command, "timeout": PROGRESS_TIMEOUT_SECS}]
         }]);
     }
-    let settings = json!({ "hooks": hooks }).to_string();
-    Ok((settings, stamp, exe))
+    Ok((json!({ "hooks": hooks }), stamp, exe))
 }
 
 /// How long Claude Code waits for the progress hook. It only adds a line, so a slow one is cut
@@ -219,6 +243,17 @@ pub(in crate::mestari) fn check_hook(home: &Home, root: &Path) -> Result<String>
         .map(|name| format!("; refuses a write to `{name}`"))
         .unwrap_or_default();
     Ok(format!("blocks `git push` and allows `git status`{write}"))
+}
+
+/// For `paja run --check`: where Claude Code's sandbox would confine the agents' commands under
+/// `choice`, its self-test passes; returns what it proved, or `None` where it wouldn't confine
+/// them.
+pub(in crate::mestari) fn check_agent_sandbox(
+    choice: &crate::sandbox::Choice,
+) -> Result<Option<String>> {
+    crate::sandbox::agent_reach_for(choice)
+        .map(|reach| confine::self_test(&reach))
+        .transpose()
 }
 
 /// The shell command Claude Code runs for every tool call. It only blocks on exit 2, so a

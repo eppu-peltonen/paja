@@ -158,6 +158,7 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                 base: Some("b".into()),
                 backend: Some("host".into()),
                 backend_why: Some("w".into()),
+                agent_sandbox: false,
                 unattended: false,
             }),
             EV_STARTED,
@@ -171,11 +172,12 @@ fn written_before() -> Vec<(RunEvent, &'static str, Value)> {
                 base: Some("b".into()),
                 backend: Some("host".into()),
                 backend_why: Some("w".into()),
+                agent_sandbox: true,
                 unattended: true,
             }),
             EV_STARTED,
             key(
-                json!({"env": "e", "base": "b", "backend": "host", "backend_why": "w", "unattended": true}),
+                json!({"env": "e", "base": "b", "backend": "host", "backend_why": "w", "agent_sandbox": true, "unattended": true}),
             ),
         ),
         (

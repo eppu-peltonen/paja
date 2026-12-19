@@ -169,6 +169,8 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // The error types a run stops with because of how it was started; whether it may run on
         // the host is decided in `mod.rs` and `sandbox`.
         "mestari/started.rs",
+        // The run's summary on stderr, moved out of `mod.rs`: it prints lines and decides nothing.
+        "mestari/summary.rs",
         // Reads the log only, as `live.rs` does, and starts no process.
         "mestari/record.rs",
         // The record's Markdown, moved out of `record.rs`; renders data only.

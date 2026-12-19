@@ -29,10 +29,10 @@ pub(super) mod spent;
 mod stream;
 mod usage_check;
 pub(super) use claude_code::{usage_check, ClaudeCode};
-pub(super) use deny_list::check_hook;
 #[cfg(test)]
 use deny_list::Allowed;
 use deny_list::{after_session, settings_on, stop_marked, HookedAgent};
+pub(super) use deny_list::{check_agent_sandbox, check_hook};
 pub use deny_list::{quick_commands, stop_hook, QUICK_FILE};
 #[cfg(test)]
 use harness::{command_line_length, COMMAND_LINE_BUDGET};
@@ -65,20 +65,18 @@ pub(super) fn choose_backend() -> Result<crate::sandbox::Choice> {
 /// is none. `base` is the default branch's commit, which `.paja/setup` is read from.
 pub(super) fn start_sandbox(home: &Home, repo: &Path, base: &str) -> Result<Arc<dyn Sandbox>> {
     let choice = choose_backend()?;
+    // The worktrees keep their git data in the repository's own `.git`, which commits need.
+    // Found here, once, from the repository: never from a worktree, whose files code can change.
+    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let common = PathBuf::from(git(repo, &args)?);
     // The host has nothing to mount or set up.
-    if let Some(host) = choice.host() {
-        return Ok(host);
+    if choice.host().is_some() {
+        return crate::sandbox::start(&choice, &[], None, &[], &common);
     }
     let envs = home.envs_dir();
     std::fs::create_dir_all(&envs).with_context(|| format!("creating {}", envs.display()))?;
-    // The worktrees keep their git data in the repository's own `.git`, which commits need.
-    let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-    let common = git(repo, &args)?;
     let setup = read_from_base(repo, base, crate::sandbox::SETUP_FILE)?;
-    let (common, programs) = (
-        PathBuf::from(common),
-        super::checks::builder_programs(repo, base)?,
-    );
+    let programs = super::checks::builder_programs(repo, base)?;
     let mounts = sandbox_mounts(envs, common.clone());
     crate::sandbox::start(&choice, &mounts, setup.as_deref(), &programs, &common)
 }
@@ -458,7 +456,7 @@ fn claude_with(
             max_turns,
             quick,
         };
-        settings_on(home, &env.path, base, &agent)?
+        settings_on(home, &env.path, base, &agent, scratch.path())?
     };
     // The prompt goes on stdin, not the command line: a review prompt holds the diff, and
     // Windows refuses a command line over 32,767 characters (os error 206).

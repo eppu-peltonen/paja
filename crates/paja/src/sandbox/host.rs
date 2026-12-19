@@ -7,12 +7,50 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
-use super::{Backend, Run, Sandbox, Step, Why, PASSED_VAR};
+use super::git_dir::{self, kept_out, GivenTo};
+use super::{agent_commands, AgentReach, Backend, Run, Sandbox, Step, Why, PASSED_VAR};
 
 /// Agents and checks on the host, chosen for `why` (`off` or `not_found`).
 #[derive(Clone, Debug)]
 pub(super) struct Host {
-    pub(super) why: Why,
+    why: Why,
+    /// What the agents' commands reach in Claude Code's sandbox, where it confines them.
+    agent: Option<AgentReach>,
+}
+
+impl Host {
+    /// The host for a run of the repository whose git directory is `git_dir`, found from the
+    /// repository's own path when the run started. Where Claude Code's sandbox confines the
+    /// agents' commands, they may write it, so it is checked here and held for the whole run:
+    /// never read again from files their commands can change (a worktree's `.git`, a
+    /// `commondir`). One that isn't a git directory, or is or holds a home, stops the run.
+    pub(super) fn start(why: Why, git_dir: &Path) -> Result<Host> {
+        let agent = match agent_commands::reach_for(Backend::Host, Vec::new()) {
+            Some(reach) => {
+                let or = reach.platform.turned_off();
+                let given = GivenTo {
+                    who: "the agents' commands in Claude Code's sandbox can't be given it to write",
+                    or: or.as_deref(),
+                };
+                let git_dirs = git_dir::checked(git_dir, &kept_out(), &given)?;
+                Some(AgentReach { git_dirs, ..reach })
+            }
+            None => None,
+        };
+        Ok(Host { why, agent })
+    }
+
+    /// The host where no run started one ([`Host::start`]): the agents' commands, where they are
+    /// confined, may write no git directory.
+    pub(super) fn unstarted(why: Why) -> Host {
+        let agent = agent_commands::reach_for(Backend::Host, Vec::new());
+        Host { why, agent }
+    }
+
+    /// The host only to run commands with ([`Sandbox::command_for`]), as `bwrap` runs agents.
+    pub(super) fn running(why: Why) -> Host {
+        Host { why, agent: None }
+    }
 }
 
 impl Sandbox for Host {
@@ -51,6 +89,10 @@ impl Sandbox for Host {
 
     fn reaches_host_files(&self) -> bool {
         true
+    }
+
+    fn agent_reach(&self) -> Option<AgentReach> {
+        self.agent.clone()
     }
 
     fn has_transcript(&self, _id: &str) -> bool {
@@ -106,13 +148,8 @@ pub fn without_credentials(cmd: &mut Command, scratch: &Path, git_identity: Vec<
         .env("GIT_GRAFT_FILE", "/dev/null")
         // A pool's choice for its worker's backend is the worker's alone (`main` already took it).
         .env_remove(PASSED_VAR)
-        .env_remove("GH_TOKEN")
-        .env_remove("GITHUB_TOKEN")
-        .env_remove("GH_ENTERPRISE_TOKEN")
-        .env_remove("GITHUB_ENTERPRISE_TOKEN")
         .env_remove("PAJA_GH")
         .env_remove("SSH_AUTH_SOCK")
-        .env_remove("CARGO_REGISTRY_TOKEN")
         .env("GH_CONFIG_DIR", scratch)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -131,4 +168,17 @@ pub fn without_credentials(cmd: &mut Command, scratch: &Path, git_identity: Vec<
         .env("GIT_CONFIG_VALUE_2", "false")
         // Without the global config, commits still need the owner's name and email.
         .envs(git_identity);
+    for token in TOKENS {
+        cmd.env_remove(token);
+    }
 }
+
+/// The token variables every step loses ([`without_credentials`]), which Claude Code's sandbox
+/// also hides from an agent's commands.
+pub(super) const TOKENS: [&str; 5] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "CARGO_REGISTRY_TOKEN",
+];

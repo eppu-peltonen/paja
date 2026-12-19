@@ -2955,6 +2955,7 @@ impl Factory {
                  [ -f {d}/tamper-review ] && case \"$*\" in *--json-schema*) echo 'Every change lands.' >> \"$a\" ;; esac; }}; prev=$a; done\n\
                  case \"$*\" in\n\
                  *\"Reply with the single word OK.\"*) echo \"$*\" >> {d}/usage-checks.log; cat {d}/usage-check.json 2>/dev/null || echo '{{\"is_error\": false, \"result\": \"OK\"}}' ;;\n\
+                 *PAJA-SANDBOX-TEST*) : > ran; echo '{{\"is_error\": false, \"result\": \"DONE\"}}' ;;\n\
                  *PAJA-PLAN*) while [ -f {d}/plan-hold ]; do : > {d}/plan-alive; sleep 0.1; done\n\
                  p='\"feature.txt\"'; for t in $(cat {d}/titles 2>/dev/null); do case \"$*\" in *\"$t feature\"*) p=\"\\\"$t.txt\\\"\" ;; esac; done\n\
                  echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"paths\\\": [$p]}}}}\" ;;\n\
@@ -16826,6 +16827,18 @@ fn fake_bwrap(dir: &Path, works: u32, real: Option<&Path>) -> std::path::PathBuf
     )
 }
 
+/// A folder holding stand-ins for the programs Claude Code's sandbox needs on Linux (`bwrap`,
+/// `socat`), so a run with `bwrap` on gets past that check whatever the machine has installed;
+/// the fake `claude` never uses them.
+fn agent_sandbox_stubs(f: &Factory) -> std::path::PathBuf {
+    let dir = f.tmp.path().join("agent-sandbox-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["bwrap", "socat"] {
+        program(&dir, name, "#!/bin/sh\nexit 0\n");
+    }
+    dir
+}
+
 /// `paja --json run <args>` on the factory's checkout as a person whose home is `person`, with
 /// no `sbx` and `bwrap` as `PAJA_BWRAP` names it. Cargo and rustup keep this process's homes.
 fn run_with_bwrap(f: &Factory, bwrap: &Path, person: &Path, args: &[&str]) -> (Value, String) {
@@ -16842,13 +16855,14 @@ fn run_with_bwrap(f: &Factory, bwrap: &Path, person: &Path, args: &[&str]) -> (V
         "[user]\n\tname = test\n\temail = test@example.com\n",
     )
     .unwrap();
+    let stubs = agent_sandbox_stubs(f);
     let output = paja_command()
         .env_remove("PAJA_SBX")
         .env("PAJA_BWRAP", bwrap)
         .env("CARGO_HOME", tool_home("CARGO_HOME", ".cargo"))
         .env("RUSTUP_HOME", tool_home("RUSTUP_HOME", ".rustup"))
         .env("HOME", person)
-        .env("PATH", path_without_sbx(None))
+        .env("PATH", path_without_sbx(Some(&stubs)))
         .current_dir(&f.repo)
         .env("PAJA_HOME", &f.home)
         .env("PAJA_GH", &f.gh)
@@ -16903,14 +16917,17 @@ fn without_sbx_the_checks_run_under_bwrap_and_reach_only_the_worktree() {
     let (report, stderr) = run_with_bwrap(&f, &bwrap, &person, &[]);
     assert_eq!(report["outcome"], "landed", "{report} {stderr}");
     assert!(
-        stderr.contains(
-            "sandbox: checks only (bwrap); agents run as this user under the deny-list hook"
-        ),
+        stderr.contains("sandbox: checks (bwrap); agent commands: sandboxed"),
         "{stderr}"
     );
     assert_eq!(
         started_backend(&f),
         (Value::from("native"), Value::from("bwrap"))
+    );
+    // Claude Code's sandbox confines the agents' commands, and the log says so.
+    assert_eq!(
+        events_of(&f, "run.started")[0]["data"]["agent_sandbox"],
+        true
     );
     // The host still has what the checks couldn't see, and nothing they couldn't write.
     assert!(canary.is_file());
@@ -17046,11 +17063,17 @@ fn run_check_reports_bwrap_and_a_check_program_it_cannot_reach() {
     let tools = f.tmp.path().join("tools");
     std::fs::create_dir_all(&tools).unwrap();
     program(&tools, "odd-check-tool", "#!/bin/sh\nexit 0\n");
+    let person = f.tmp.path().join("person");
+    std::fs::create_dir_all(&person).unwrap();
     let check = |bwrap_var: &Path| -> Vec<Value> {
         let output = paja_command()
             .env_remove("PAJA_SBX")
             .env("PAJA_BWRAP", bwrap_var)
             .env("PATH", path_without_sbx(Some(&tools)))
+            // The agent sandbox's self-test asks the fake, never a real Claude Code, and puts its
+            // canary in a home of the test's own.
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("HOME", &person)
             .env("PAJA_CLAUDE_LATEST", NO_LATEST)
             .env("PAJA_GH", &f.gh)
             .current_dir(&f.repo)
@@ -17079,6 +17102,78 @@ fn run_check_reports_bwrap_and_a_check_program_it_cannot_reach() {
     let off = Value::from(check(Path::new("off"))).to_string();
     assert!(off.contains("bubblewrap"), "{off}");
     assert!(!off.contains("odd-check-tool"), "{off}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_check_names_what_the_agent_sandbox_is_missing_and_passes_its_self_test_with_both() {
+    let f = Factory::new("true\n", "land");
+    let bwrap_bin = f.tmp.path().join("bwrap-bin");
+    std::fs::create_dir_all(&bwrap_bin).unwrap();
+    let bwrap = fake_bwrap(&bwrap_bin, u32::MAX, None);
+    let person = f.tmp.path().join("person");
+    std::fs::create_dir_all(&person).unwrap();
+    // A PATH of only what `--check` and the fake `claude` run, so the machine's own `bwrap` and
+    // `socat` can't be found: each case adds the stand-ins it names.
+    let tools = f.tmp.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    for name in ["sh", "git", "cat", "sed", "mkdir", "rm", "ls"] {
+        let found = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no `{name}` on PATH"));
+        std::os::unix::fs::symlink(found, tools.join(name)).unwrap();
+    }
+    let agent_sandbox = |stubs: &[&str]| -> Value {
+        let bin = f.tmp.path().join(format!("stubs-{}", stubs.join("-")));
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in stubs {
+            program(&bin, name, "#!/bin/sh\nexit 0\n");
+        }
+        let output = paja_command()
+            .env_remove("PAJA_SBX")
+            .env("PAJA_BWRAP", &bwrap)
+            .env("PATH", std::env::join_paths([&bin, &tools]).unwrap())
+            .env("PAJA_CLAUDE", &f.claude)
+            .env("HOME", &person)
+            .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+            .env("PAJA_GH", &f.gh)
+            .current_dir(&f.repo)
+            .env("PAJA_HOME", &f.home)
+            .args(["--json", "run", "--check"])
+            .output()
+            .unwrap();
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let found = report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["part"] == "Ahjo" && c["name"] == "agent sandbox")
+            .cloned();
+        found.unwrap_or_else(|| panic!("no agent sandbox check: {report}"))
+    };
+    for (stubs, missing) in [(["bwrap"], "`socat`"), (["socat"], "`bwrap`")] {
+        let check = agent_sandbox(&stubs);
+        assert_eq!(check["status"], "failed", "{check}");
+        let detail = check["detail"].as_str().unwrap();
+        assert!(
+            detail.contains(&format!("{missing} is not there")),
+            "{check}"
+        );
+        assert!(check.to_string().contains("bubblewrap"), "{check}");
+    }
+    // With both, the self-test session runs (the fake answers as a confining sandbox would).
+    let check = agent_sandbox(&["bwrap", "socat"]);
+    assert_eq!(check["status"], "ok", "{check}");
+    assert!(
+        check["detail"]
+            .as_str()
+            .unwrap()
+            .contains("can't write outside its worktree"),
+        "{check}"
+    );
+    // Its canary went in the test's home and is gone again.
+    assert_eq!(std::fs::read_dir(&person).unwrap().count(), 0);
 }
 
 /// The forms of `paja run` that ask nobody before they start.
@@ -23553,6 +23648,8 @@ fn a_pool_waits_for_a_plan_started_by_hand_and_uses_it() {
         .env("PAJA_CLAUDE", &f.claude)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
         .env_remove("PAJA_SBX")
+        // As `paja_command` has it: no sandbox the machine happens to have installed.
+        .env("PAJA_BWRAP", "off")
         .args(["--json", "factory", "plan", "5"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -23739,6 +23836,8 @@ fn a_second_plan_of_an_item_is_refused_while_the_first_runs_and_planners_are_nam
         .env("PAJA_CLAUDE", &f.claude)
         .env("PAJA_CLAUDE_LATEST", NO_LATEST)
         .env_remove("PAJA_SBX")
+        // As `paja_command` has it: no sandbox the machine happens to have installed.
+        .env("PAJA_BWRAP", "off")
         .args(["--json", "factory", "plan", "7"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -24710,4 +24809,65 @@ fn an_environment_change_at_the_boundary_waits_for_approval_and_lands_once_on_th
     let (ok, report) = f.run();
     assert!(ok, "{report}");
     assert_eq!(report["outcome"], "landed", "{report}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_claude_code_whose_sandbox_lets_a_command_out_stops_the_step_before_any_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Factory::new("test -f feature.txt\n", "land");
+    let bin = f.tmp.path().join("sandbox-bin");
+    let person = f.tmp.path().join("person");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&person).unwrap();
+    let write = |name: &str, body: String| {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    // A `bwrap` that runs what follows `--` and a `socat`: what Claude Code's sandbox needs is
+    // there, so the agents' commands are to run in it.
+    let bwrap = write(
+        "bwrap",
+        "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"\n".into(),
+    );
+    write("socat", "#!/bin/sh\nexit 0\n".into());
+    // A `claude` that ignores its sandbox settings and runs the self-test's command as it is.
+    let log = f.tmp.path().join("sandboxless-calls.log");
+    let claude = write(
+        "claude",
+        format!(
+            "#!/bin/sh\necho call >> {}\ncmd=$(sed -n 's/^COMMAND: //p')\n\
+             [ -n \"$cmd\" ] && sh -c \"$cmd\"\necho '{{\"is_error\": false, \"result\": \"DONE\"}}'\n",
+            log.display()
+        ),
+    );
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let output = paja_command()
+        .current_dir(&f.repo)
+        .env("PAJA_HOME", &f.home)
+        .env("PAJA_CLAUDE_LATEST", NO_LATEST)
+        .env("PAJA_GH", &f.gh)
+        .env("PAJA_CLAUDE", &claude)
+        .env("PAJA_BWRAP", &bwrap)
+        .env("PATH", path)
+        .env("HOME", &person)
+        .args(["--json", "run"])
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        report.contains("outside its worktree") && report.contains("no agent will start"),
+        "{report}"
+    );
+    // The fix: what to install or update, or how to run without it.
+    assert!(
+        report.contains("bubblewrap") && report.contains("claude update"),
+        "{report}"
+    );
+    // Only the self-test's session ran: no agent started.
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(!f.tmp.path().join("claude-args.log").exists());
 }
