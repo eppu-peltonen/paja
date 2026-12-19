@@ -1603,8 +1603,9 @@ locks, which a new sandbox holds while it starts.
   `mestari/agent/deny_list/confine.rs` owns Claude Code's settings for it, the `sandbox` part added beside the hook's
   `hooks` in `settings_on` (no network, no unsandboxed retry, every command through the hook, the home folder denied
   but for the worktree, the git directory and the toolchain, writes only there and in the scratch `PAJA_HOME`), and the
-  self-test before the first agent of a process: a session whose command must fail to write outside its worktree and
-  fail to read a canary in the home folder, else the step stops saying what to install or update. `paja run --check`
+  self-test before the first agent of a process: a session working in a folder under the home folder, as worktrees
+  are, whose command must write there, fail to write beside it and fail to read a canary beside it, else the step
+  stops saying what to install or update. `paja run --check`
   runs it as "agent sandbox". `run.started` records `agent_sandbox`, and the summary says "agent commands: sandboxed".
   The file tools and hooks run outside it, so `reaches_host_files` stays true and `unattended-host` still decides.
 - **What the code can reach.** Only what is mounted: the factory's `envs/` directory (the worktrees) and the

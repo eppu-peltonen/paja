@@ -127,15 +127,23 @@ Without `sbx`, on Linux and macOS, each agent's shell commands (its `cargo test`
 sandbox: Mestari passes it on, with no fallback outside it (`failIfUnavailable`, `allowUnsandboxedCommands: false`),
 every command still through the deny-list hook (`autoAllowBashIfSandboxed: false`), no network, and the token variables
 Paja strips (`GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `CARGO_REGISTRY_TOKEN`) hidden
-again. A command can write only its worktree, the repository's `.git` directory (commits need it), its throwaway
-`PAJA_HOME` and Claude Code's own temporary folder. Your home folder is unreadable to it except its worktree, that
-`.git` directory and the toolchain: `~/.cargo/bin`, `~/.cargo/registry`, `~/.cargo/git` and `~/.rustup` (or where
-`CARGO_HOME` and `RUSTUP_HOME` say), all read-only; so `~/.cargo/config.toml` and `~/.cargo/credentials.toml` stay out.
-On Linux it needs `bwrap` and `socat` on `PATH`; macOS has its sandbox built in. The run's summary says "agent commands:
+again. Mestari gives these as `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands`,
+`autoAllowBashIfSandboxed`, `credentials.envVars` (each `mode: "deny"`), `network.allowedDomains` with
+`network.strictAllowlist`, and `filesystem.denyRead`, `filesystem.allowRead` and `filesystem.allowWrite`, in the
+`--settings` of a session that loads no settings files (Claude Code 2.1.332 honours them there). A command can write
+only its worktree, the repository's `.git` directory (commits need it), its throwaway `PAJA_HOME` and the temporary
+folder Claude Code names in its `TMPDIR`; `/tmp` itself is read-only to it. Your home folder is unreadable to it
+except its worktree, that `.git` directory and the toolchain: `~/.cargo/bin`, `~/.cargo/registry`, `~/.cargo/git` and
+`~/.rustup` (or where `CARGO_HOME` and `RUSTUP_HOME` say), all read-only; so `~/.cargo/config.toml` and
+`~/.cargo/credentials.toml` stay out. Nothing of the toolchain needs to be writable: with its sources already
+downloaded, cargo builds and tests with its home read-only, without the `.package-cache` lock it can't create there.
+A build that has to download a dependency fails, as it has no network: build once outside the run first. On Linux it
+needs `bwrap` and `socat` on `PATH`; macOS has its sandbox built in. The run's summary says "agent commands:
 sandboxed", and `run.started` records `agent_sandbox: true`.
 
-Before the first agent of a run, Paja tests it with a short Claude Code session: a command there must fail to write a
-file outside its worktree and fail to read a canary Paja puts in your home folder. A missing program, a Claude Code
+Before the first agent of a run, Paja tests it with a short Claude Code session whose working folder sits in your home
+folder, as the agents' worktrees do: a command there must be able to write that folder, and must fail to write a file
+beside it and fail to read a canary Paja puts beside it. A missing program, a Claude Code
 that won't start with these settings, or a command that gets out stops the step before any agent starts, and the error
 says what to install or update. `paja run --check` runs the same test ("agent sandbox") and names a missing program.
 On Linux `PAJA_BWRAP=off` leaves the agents' commands unconfined, as it does the checks.
