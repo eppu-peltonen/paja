@@ -32,16 +32,19 @@ flowchart TB
 
 The workspace has two crates, and the dependency goes one way: `crates/paja` (the core and the `paja` binary) depends
 on `crates/leima` (**Leima**, with the `leima` binary), and Leima names nothing in Paja. Leima holds the repository's
-standard during a session, for any agent harness to call; its first part is **Portti**, the deny-list hook, with the
-platform layer (`platform`) below it. `paja hook` and `leima hook` run the same hook with the same arguments, apart from
-`--stop`, Mestari's stop hook, which only `paja hook` runs. A `forbid` rule in `.paja/structure` holds Leima to naming
-nothing in Paja, and the core names Leima's modules as its own `hook` and `platform` (`pub use` in `lib.rs`).
+standard during a session, for any agent harness to call. Its parts are **Portti**, the deny-list hook (`hook`), and
+**Kaava**, the standard's one reader (`kaava`, see [The standard](#the-standard-kaava)), with git as Leima runs it
+(`git`: the hardened git command, a file at a commit, the default branch) and the platform layer (`platform`) below
+them. `paja hook` and `leima hook` run the same hook with the same arguments, apart from `--stop`, Mestari's stop hook,
+which only `paja hook` runs. A `forbid` rule in `.paja/structure` holds Leima to naming nothing in Paja, and the core
+names Leima's modules as its own `hook` and `platform` (`pub use` in `lib.rs`); Ahjo re-exports Leima's git command,
+`show_at` and `ref_commit`, and asks `leima::git::default_branch` once GitHub has no answer.
 
 The core's modules have one dependency order, lowest first, all above Leima; a module names only modules before it, and
 `forbid` rules in `.paja/structure` (zero each) hold it:
 
 ```
-leima: platform, then hook
+leima: platform, git, hook, then kaava
 events (with its submodules compat and repos), home
 sandbox, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
   public comment's quoted text and body file), design (Paja's design rules and rules for agents), run (the
@@ -68,7 +71,7 @@ never reaches up into Mestari.
 | **Jono** (queue and scheduler) | Work items with dependencies (`Depends on #N`); lease each chunk to one worker; pick the next one with plain rules; enforce a diff-size budget per chunk; pace work to the account's usage limits | GitHub issues with the work label (`.paja/labels`, `paja` in this repository), event log |
 | Agent interface (`mestari/session.rs`) | What Mestari's steps ask of an agent, in Mestari's terms: a `Request` (the checkout, the role and models (`session/models.rs`, `.paja/models` with the person's choices over it), the prompt, what the session may do (`Access`: read, build, review, a skeleton, or nothing), an output schema, a session to start, name or resume) and an `Answer` (the final text, the structured output, the session id, what it spent as `StepUsage` with the usage window it reported, and how it ended: finished, turn limit, usage limit with its reset time, refused sign-in, failed). The build, the reviews, the arbiter, triage, the planner, the spec writer, the survey and the `init` agents take `&dyn Agent`. Their tests use a scripted agent (`session/scripted.rs`) that gives answers in order and records each request, so no process starts | `ClaudeCode` (`mestari/agent/`): `PAJA_CLAUDE`, the flags, the hook settings and self-test, the sandbox, `GitGuard`, the stream folding, and reading the limit from each result format Claude Code has used; the only code that knows them |
 | Forge interface (`forge.rs`) | What Jono and landing ask of the place their issues and pull requests live, in their own terms and as typed values: the repository's name, what it calls a repository by an old name now, the open issues with a label, the open issues whose title starts with a prefix (for the survey), an issue's labels and comments, whether an issue or pull request is open, its reopen times, adding (creating when missing) and removing a label, posting, editing and deleting a comment, opening an issue with a label or none, reading an issue to draft a spec from, and, for landing, the default branch and allowed merge methods, whether a workflow exists, a branch's open pull request, opening one and replacing its description, the state of its checks (none yet, running, passed, failed with the failed job's log), merging with a method (also only while the head is a given commit, which the setup of `paja run` uses), and why a merge was refused; and, for `paja run --check`, the rules that hold for the default branch (rulesets and classic branch protection together), the first release tag and the active tag rulesets, read in `forge/rules.rs`, or `RulesUnreadable`. Every Jono function that reaches GitHub takes `&dyn Forge`; the public ones build a `GhForge`. Jono's tests use an in-memory forge, so its claim race, sync limit and dependency rules run with no process. `paja init --connect` and `paja init`'s labels ask `GhForge` directly (`forge/setup.rs`: find the repository a person names, the protocol `gh` clones with, create a label). `paja triage`, the rest of `init`, `run --check` and the run record move behind it one module per change | `GhForge`: the GitHub CLI (`gh`, or `PAJA_GH`), the only code that knows its arguments, JSON and error texts; a body with a line break or over 1,000 characters goes in a file |
-| **Kaava** (specs and harness) | Versioned specs with acceptance criteria and a risk tier; held-out scenarios the builder never sees; an eval suite of real chunks that tests the harness itself; the domain harness and canon rules (Paja's own in [`canon.md`](./canon.md)), the `CLAUDE.md` and skills each environment reads from the project's default branch rather than from outside the repository | Markdown in the repo |
+| **Kaava** (specs and harness) | Versioned specs with acceptance criteria and a risk tier; held-out scenarios the builder never sees; an eval suite of real chunks that tests the harness itself; the domain harness and canon rules (Paja's own in [`canon.md`](./canon.md)), the `CLAUDE.md` and skills each environment reads from the project's default branch rather than from outside the repository, and the repository's standard Leima reads ([below](#the-standard-kaava)) | Markdown in the repo; the standard's reader in Leima |
 | Vcs interface (`mestari/vcs.rs`) | What the round loop asks of the item's branch, in the loop's terms: the commit it is at, whether it is clean, its index flags, the paths a change touches, the diff for a review, bringing the default branch's tip in (current, merged, or conflict with the files), committing leftovers, putting the worktree back at a commit, watching the configuration while checks run, and pushing. `run_item`'s phases, `vasara`, `review`, the catch-up and the landing take `&dyn Vcs`; the checks and the landing itself sit behind `mestari/world.rs`. The round tests (`mestari/round_tests.rs`) run whole rounds against an in-memory branch (`vcs/fake.rs`: commits with changed paths, a moved default branch, conflicting files) with the scripted agent, so no process starts. `forbid` rules hold `mestari/mod.rs` and `land.rs` to no `git(` calls | `GitVcs` (`mestari/vcs/git.rs`): the only round-loop code that knows a git argument or parses git's output; `vcs/fetch.rs` keeps the fetch lock and the fetch refs |
 | **Mestari** (orchestrator) | Run workflow graphs: spec, plan, build, verify, review, land, post-land verify. Fix loops are capped at three rounds, after which the builder rethinks the approach instead of patching. Planner, builder, reviewer and evaluator are separate roles. A learn step after landing drafts harness rules from failures. Before a run, `paja run --check` asks every part whether the run can start (Jono's `gh` and work label, Ahjo's git, checkout, environments and sandbox, Mestari's `claude`, hook, usage window and models, Vasara's checks and CI, Paja's home folder), each check tagged with its part and carrying its fix. It fetches the default branch first, so a pull request merged on GitHub (`paja init`'s, say) counts before anything else fetched it | YAML graphs; `claude -p` subprocesses |
 | **Vasara** (verifier) | Load rules and scenarios from the default branch, never from the branch under review; boot the environment and run deterministic and end-to-end checks; an independent, skeptical evaluator agent grades the running app against the acceptance criteria and held-out scenarios; after landing, re-run on `main` and revert on failure | The app's own test commands, Playwright |
@@ -77,13 +80,41 @@ never reaches up into Mestari.
 | Claude Code plugin | `plugin/`: the MCP server config (`paja mcp`) and the skills `/paja:status` (the queue, latest events, open questions), `/paja:answer` (answer an escalation and requeue it) and `/paja:spec` (turn a conversation into a `paja` issue after the person approves it). The skills change Paja's state only through its MCP tools. Agents Mestari starts load no plugins; their deny-list hook is set by Mestari itself | Claude Code plugin, installed from this repository's marketplace |
 | **Paja Desk** | Board of chunks, Posti inbox, outcome metrics, spend and history, usable from a phone | Desktop app (Tauri 2) calling the core in-process; the HTTP API, for the phone, comes after v0.1 |
 
+### The standard: Kaava
+
+A repository's standard is seven files on its default branch, read by `leima::kaava::read(repo, commit, on)` into one
+`Kaava` and by nothing else (a `forbid` rule in `.paja/structure` keeps their names to the reader; `paja init`, which
+writes them, and test code are exempt):
+
+| File | Holds | When missing |
+| --- | --- | --- |
+| `checks` | Vasara's checks, one shell command per line | none |
+| `quick` | the checks cheap enough for the builder's stop hook | none |
+| `structure` | the structure rules (`kaava::structure`, with `kaava::glob`) | none |
+| `protected` | names no agent may write (the hook's parser) | Rust's names |
+| `high-risk` | path prefixes reviewed by two (`kaava::is_high_risk`) | none |
+| `boundary` | path prefixes that wait for the person (`kaava::boundary_touched`) | none |
+| `commands` | the programs agents may run (the hook's `Commands`) | `cargo` for every role |
+
+`read` takes the repository and a commit, nothing of Paja's, and reads every file from that one commit with git, never
+from a worktree. It looks in `.leima/`, and in `.paja/` when the commit has no `.leima/`; Paja's own files (`models`,
+`labels`, `queue`, `ci`, `notify`, `setup`, `huolto`, `open`) stay in `.paja/` either way. A commit with standard files
+in both folders is an error that says to move them into `.leima/`. A missing file holds its default and
+`Kaava::has` says it is missing; a file that can't be read or parsed is an `Unreadable` error naming the file (its
+`path`) and the line. `Kaava::path` (and `File::path_in`) names a file where it is, for messages. `leima kaava [--repo]
+[--at <rev>] [--json]` prints the standard on the default branch (`origin/HEAD`, else `origin/main`, else `main`,
+`leima::git::default_branch`): each file, where it was read from, whether it was there and what it holds.
+
 ### Where things are
 
 A map of the repository for someone looking for where a concern lives; each file's own doc comment says what it holds.
 Which files are high risk is `.paja/high-risk`'s list, and which of them need the person is `.paja/boundary`'s.
 
-- `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook, `platform.rs` what differs between
-  Windows and Unix, and `main.rs` the `leima` CLI; `crates/leima/tests/` runs the real `leima hook`.
+- `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook, `kaava.rs` and `kaava/` the
+  standard's reader (`structure.rs` the structure rules' parser, `glob.rs` their path globs, `risk.rs` the high-risk
+  and boundary match), `git.rs` git as Leima runs it (a file at a commit, the default branch), `platform.rs` what
+  differs between Windows and Unix, and `main.rs` the `leima` CLI; `crates/leima/tests/` runs the real `leima hook`
+  and `leima kaava`.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
   environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `forge.rs` and `forge/` GitHub behind the
   `Forge` trait (`forge/fake.rs` the in-memory forge tests use), `sandbox.rs` and `sandbox/` where agents and checks
@@ -680,14 +711,17 @@ changes, newest first, with `from`, the status before, null for an import, and `
 
 `paja kaava` (and the `kaava` MCP tool) says what every agent of a repository works from: the harness files `paja run`
 reads from the default branch, all read from one commit of it as last fetched (`paja run` fetches before each item). It
-gives `commit` and `branch`, then `files` (`CLAUDE.md`, `.paja/checks`, `.paja/high-risk`, `.paja/boundary`, `.paja/structure`, `.paja/models`,
-`.paja/commands`, `.paja/protected`, `.paja/labels`, `.paja/queue`, `.paja/ci`, `.paja/notify` and `.paja/setup`, each with `present` and
-`entries`: its lines that aren't blank or `#` comments, every non-blank line for `CLAUDE.md`, the roles for
-`.paja/models`; a missing file means Paja's defaults) and `roles`, each role `.paja/models` names with its model (the
-`max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out) and `limits` (`session` and
-`weekly`, the usage limits in percent a run of the repository stops at: Paja's `session-limit` and `weekly-limit`
-settings, else the `window` lines of `.paja/models`, else 90 and 95, as `Models::window_shares` judges) and `boundary`,
-the path prefixes `.paja/boundary` lists, whose changes land only once the person approves them. It only reads,
+gives `commit` and `branch`, then `files` (`CLAUDE.md`, the standard's `checks`, `high-risk`, `boundary` and
+`structure`, `.paja/models`, the standard's `commands` and `protected`, `.paja/labels`, `.paja/queue`, `.paja/ci`,
+`.paja/notify` and `.paja/setup`, each with `present` and `entries`; a missing file means Paja's defaults). The
+standard's files come from one `leima::kaava::read` of that commit, so each `path` is in the folder it was read from
+(`.leima/` or `.paja/`) and its `entries` are what the reader made of it (the commands, rules, names or prefixes); a
+standard that can't be read is an error naming the file. Paja's own files count their lines that aren't blank or `#`
+comments, every non-blank line for `CLAUDE.md` and the roles for `.paja/models`. Then `roles`, each role `.paja/models`
+names with its model (the `max-turns`, `window` and `fallback` lines and roles Paja doesn't know are left out), `limits`
+(`session` and `weekly`, the usage limits in percent a run of the repository stops at: Paja's `session-limit` and
+`weekly-limit` settings, else the `window` lines of `.paja/models`, else 90 and 95, as `Models::window_shares` judges)
+and `boundary`, the standard's boundary prefixes, whose changes land only once the person approves them. It only reads,
 and checks nothing: `paja run --check` and `paja run` do. Without a default branch every file is a default, unless the
 checkout has an origin remote, which is an error that says what to fetch.
 

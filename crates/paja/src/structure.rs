@@ -1,7 +1,8 @@
-//! Vasara's structure check: the standard's structure rules (`structure` in
-//! `.leima/` or `.paja/`), read from the default branch by Leima's reader, judged as a ratchet. A change may not make a file worse than its size budget
-//! allows, nor raise the number of lines a `forbid` rule counts; what was already so on the
-//! default branch passes as long as it doesn't get worse.
+//! Vasara's structure check: the standard's structure rules (`structure` in `.leima/` or
+//! `.paja/`), read from the default branch by Leima's reader (`leima::kaava::read`), judged as a
+//! ratchet. A change may not make a file worse than its size budget allows, nor raise the number
+//! of lines a `forbid` rule counts; what was already so on the default branch passes as long as
+//! it doesn't get worse.
 //!
 //! The rules and the judgement take and return data; only [`check_commit`], [`report`] and
 //! [`standing`] run git, to read the files git tracks at one commit or two.
