@@ -73,6 +73,7 @@ use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
     keep_streams, live_scope, live_step, start_sandbox, take_streams, ClaudeCode, HookNeverRan,
 };
+pub use agent::{quick_commands, stop_hook, QUICK_FILE};
 use arbiter::{ask_person, settle};
 pub use arbiter::{discuss, Discussion};
 pub use boundary::EscalationReason;

@@ -13,7 +13,7 @@ use crate::run::StepUsage;
 
 /// How the builder asks the person for a decision: a line of its final message starting with
 /// this, followed by the question.
-const ASK: &str = "PAJA-QUESTION:";
+pub(super) const ASK: &str = "PAJA-QUESTION:";
 
 /// How the builder says the checks can't run because the environment installs the wrong
 /// toolchain: a line of its final message starting with this, followed by what the checks need.

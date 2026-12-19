@@ -175,6 +175,7 @@ fn reported(said: &[String], spent: &StepUsage) -> Vec<String> {
         .map(|p| p.trim().chars().take(KEPT_CHARS).collect::<String>())
         .filter(|p| !p.is_empty())
         .collect();
+    all.extend(spent.stop_problems.iter().cloned());
     if spent.refused.len() >= REFUSALS {
         let programs: BTreeSet<&str> = spent.refused.iter().map(String::as_str).collect();
         let named: Vec<String> = programs.iter().map(|p| format!("`{p}`")).collect();
