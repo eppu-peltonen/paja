@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 
 use super::{
-    count_lines, glob, judge, judged, parse, tree, Finding, Judgement, Rule, STRUCTURE_FILE,
+    count_lines, glob_matches, judge, judged, parse, tree, Finding, Judgement, Rule, STRUCTURE_FILE,
 };
 use crate::ahjo;
 
@@ -45,7 +45,7 @@ pub(crate) fn standing(
     let rules = parse(text.as_deref().unwrap_or_default(), branch)?;
     let reads_files = rules.iter().any(|r| !matches!(r, Rule::SkipFrom { .. }));
     let files = tree::files_at(repo, commit, |path| {
-        (!reads_files || judged(&rules, path)) && within.iter().any(|g| glob::matches(g, path))
+        (!reads_files || judged(&rules, path)) && within.iter().any(|g| glob_matches(g, path))
     })?;
     let Judgement { inherited, .. } = judge(&rules, &files, &files);
     Ok(Standing {

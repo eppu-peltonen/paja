@@ -1,8 +1,8 @@
-//! The path globs of `.paja/structure`: from the top of the tree, written with `/`; `*` and `?`
-//! within one folder, `**` for any number of folders.
+//! The path globs of the structure rules (and of `.paja/huolto`): from the top of the tree,
+//! written with `/`; `*` and `?` within one folder, `**` for any number of folders.
 
 /// Why `glob` is not a path from the top of the tree written with `/`, if it isn't.
-pub(crate) fn invalid(glob: &str) -> Option<String> {
+pub fn invalid(glob: &str) -> Option<String> {
     (glob.starts_with('/')
         || glob.contains('\\')
         || glob.split('/').any(|p| matches!(p, "" | "." | "..")))
@@ -11,7 +11,7 @@ pub(crate) fn invalid(glob: &str) -> Option<String> {
 
 /// Whether `path` matches `glob`: `**` is any number of folders, `*` any characters within
 /// one name and `?` one character.
-pub(crate) fn matches(glob: &str, path: &str) -> bool {
+pub fn matches(glob: &str, path: &str) -> bool {
     let glob: Vec<&str> = glob.split('/').collect();
     let path: Vec<&str> = path.split('/').collect();
     parts_match(&glob, &path)

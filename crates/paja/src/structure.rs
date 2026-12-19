@@ -7,7 +7,6 @@
 //! [`standing`] run git, to read the files git tracks at one commit or two.
 
 mod forbid;
-mod glob;
 mod standing;
 mod tree;
 
@@ -17,9 +16,11 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-pub use forbid::{Forbid, ForbidFinding, Pattern, Place};
+pub use forbid::{ForbidFinding, Place};
 /// The path globs of [`STRUCTURE_FILE`], which `.paja/huolto` writes its paths in too.
-pub(crate) use glob::{invalid as invalid_glob, matches as glob_matches};
+pub(crate) use leima::kaava::glob::{invalid as invalid_glob, matches as glob_matches};
+use leima::kaava::structure::skip_from;
+pub use leima::kaava::structure::{Forbid, Pattern, Rule};
 pub(crate) use standing::standing;
 pub use standing::{FileSize, Standing};
 
@@ -29,82 +30,10 @@ use crate::home::Home;
 /// The structure rules: one per line, `#` comments, read from the base commit.
 pub const STRUCTURE_FILE: &str = ".paja/structure";
 
-/// How the lines of [`STRUCTURE_FILE`] are written, for the errors that say how to fix one.
-const FORMAT: &str = "`file-lines <most lines> <path glob> [<path glob>...]`, \
-                      `forbid <path glob> [!<path glob>...] <regex> -- <what to do instead>` or `skip-from <regex>`";
-
-/// One rule of [`STRUCTURE_FILE`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "rule", rename_all = "kebab-case")]
-pub enum Rule {
-    /// A file matching one of `globs` (from the top of the tree; `*` and `?` within one folder,
-    /// `**` for any number of folders) has at most `budget` lines. The first rule with a
-    /// matching glob decides a file's budget.
-    FileLines { budget: usize, globs: Vec<String> },
-    /// The lines a regex matches in the files a glob matches may not grow in number.
-    Forbid(Forbid),
-    /// In every file, the lines from the first one `pattern` matches on are left out of every
-    /// `forbid` count (a file's own tests). At most one per file.
-    SkipFrom { pattern: Pattern },
-}
-
-/// The rules of a [`STRUCTURE_FILE`] text read from `branch`. A line Paja can't read is an
-/// error naming the file, the branch and the line, so a mistake stops the pass rather than
-/// judging by fewer rules than the branch meant.
+/// The rules of a [`STRUCTURE_FILE`] text read from `branch` (see
+/// [`leima::kaava::structure::parse`]).
 pub fn parse(text: &str, branch: &str) -> Result<Vec<Rule>> {
-    let mut rules = Vec::new();
-    for (index, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let rule = parse_line(line)
-            .and_then(|rule| match rule {
-                Rule::SkipFrom { .. } if skip_from(&rules).is_some() => {
-                    Err("a second `skip-from`; the file has at most one".into())
-                }
-                rule => Ok(rule),
-            })
-            .map_err(|why| {
-                anyhow::anyhow!(
-                    "{STRUCTURE_FILE} on {branch}, line {}: {why}; write {FORMAT} there",
-                    index + 1
-                )
-            })?;
-        rules.push(rule);
-    }
-    Ok(rules)
-}
-
-fn parse_line(line: &str) -> std::result::Result<Rule, String> {
-    let (keyword, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-    match keyword {
-        "file-lines" => parse_file_lines(rest),
-        "forbid" => forbid::parse(rest).map(Rule::Forbid),
-        "skip-from" => match rest.trim() {
-            "" => Err("the rule has no regex".into()),
-            pattern => Pattern::parse(pattern).map(|pattern| Rule::SkipFrom { pattern }),
-        },
-        other => Err(format!("`{other}` is not a rule Paja knows")),
-    }
-}
-
-fn parse_file_lines(rest: &str) -> std::result::Result<Rule, String> {
-    let mut words = rest.split_whitespace();
-    let budget = words.next().ok_or("the rule has no budget")?;
-    let budget: usize = budget
-        .parse()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| format!("`{budget}` is not a number of lines, 1 or more"))?;
-    let globs: Vec<String> = words.map(str::to_string).collect();
-    if globs.is_empty() {
-        return Err("the rule names no path glob".into());
-    }
-    if let Some(why) = globs.iter().find_map(|g| glob::invalid(g)) {
-        return Err(why);
-    }
-    Ok(Rule::FileLines { budget, globs })
+    leima::kaava::structure::parse(text, STRUCTURE_FILE, branch)
 }
 
 /// The budget the first matching rule gives `path`, if any rule matches it.
@@ -112,16 +41,8 @@ fn budget_of(rules: &[Rule], path: &str) -> Option<usize> {
     rules.iter().find_map(|rule| match rule {
         Rule::FileLines { budget, globs } => globs
             .iter()
-            .any(|g| glob::matches(g, path))
+            .any(|g| glob_matches(g, path))
             .then_some(*budget),
-        _ => None,
-    })
-}
-
-/// The `skip-from` pattern, if the rules have one.
-fn skip_from(rules: &[Rule]) -> Option<&Pattern> {
-    rules.iter().find_map(|rule| match rule {
-        Rule::SkipFrom { pattern } => Some(pattern),
         _ => None,
     })
 }
@@ -490,51 +411,6 @@ mod tests {
             "{told}"
         );
         assert!(!told.contains("use super"), "{told}");
-    }
-
-    #[test]
-    fn the_file_is_read_line_by_line_and_a_bad_line_names_itself() {
-        let text =
-            "# budgets\n\nfile-lines 800 crates/paja/src/**\n  file-lines 400 a/*.js b/*.js\n\
-                    forbid src/a.rs  crate::b  -- move it down\nskip-from ^#\\[cfg\\(test\\)\\]\n";
-        let parsed = parse(text, "origin/main").unwrap();
-        assert_eq!(
-            parsed[..2],
-            [
-                rule(800, &["crates/paja/src/**"]),
-                rule(400, &["a/*.js", "b/*.js"])
-            ]
-        );
-        assert_eq!(
-            serde_json::to_value(&parsed[2..]).unwrap(),
-            serde_json::json!([
-                {"rule": "forbid", "glob": "src/a.rs", "except": [], "pattern": "crate::b", "fix": "move it down"},
-                {"rule": "skip-from", "pattern": "^#\\[cfg\\(test\\)\\]"}
-            ])
-        );
-        for (line, says) in [
-            ("file-lines lots src/**", "`lots` is not a number"),
-            ("file-lines 0 src/**", "`0` is not a number"),
-            ("file-lines 10", "no path glob"),
-            ("file-lines", "no budget"),
-            ("max-lines 10 src/**", "`max-lines` is not a rule"),
-            ("file-lines 10 /src/**", "`/src/**` is not a path"),
-            ("file-lines 10 src\\x.rs", "is not a path"),
-            ("forbid src/** crate::x", "no ` -- `"),
-            ("forbid src/** a(b -- fix it", "`a(b` is not a regex"),
-            ("skip-from (", "`(` is not a regex"),
-            ("skip-from", "no regex"),
-        ] {
-            let err = parse(&format!("# c\n{line}\n"), "main")
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains(".paja/structure on main, line 2: "), "{err}");
-            assert!(err.contains(says), "{line}: {err}");
-            assert!(err.contains(FORMAT), "{err}");
-        }
-        let twice = parse("skip-from a\nskip-from b\n", "main").unwrap_err();
-        assert!(twice.to_string().contains("line 2: a second `skip-from`"));
-        assert!(parse("", "main").unwrap().is_empty());
     }
 
     #[test]

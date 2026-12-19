@@ -4,115 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Serialize, Serializer};
-
-use super::glob;
-
-/// A regex matched against one line at a time, kept as it is written.
-#[derive(Debug, Clone)]
-pub struct Pattern(regex::Regex);
-
-impl Pattern {
-    /// The regex `text` compiles to, or why it doesn't.
-    pub(super) fn parse(text: &str) -> Result<Self, String> {
-        regex::Regex::new(text)
-            .map(Pattern)
-            .map_err(|e| format!("`{text}` is not a regex: {e}"))
-    }
-
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
-    }
-
-    fn is_match(&self, line: &str) -> bool {
-        self.0.is_match(line)
-    }
-}
-
-impl PartialEq for Pattern {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_str() == other.as_str()
-    }
-}
-
-impl Eq for Pattern {}
-
-impl Serialize for Pattern {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-/// `forbid <path glob> [!<path glob>...] <regex> -- <fix>`: the lines `pattern` matches in the
-/// files `glob` matches and no glob of `except` does may not grow in number, and `fix` tells the
-/// builder what to do instead.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Forbid {
-    pub glob: String,
-    pub except: Vec<String>,
-    pub pattern: Pattern,
-    pub fix: String,
-}
-
-impl Forbid {
-    /// The rule as the findings name it.
-    fn name(&self) -> String {
-        let except: String = self.except.iter().map(|g| format!(" !{g}")).collect();
-        format!("forbid {}{except} {}", self.glob, self.pattern.as_str())
-    }
-
-    pub(super) fn covers(&self, path: &str) -> bool {
-        glob::matches(&self.glob, path) && !self.except.iter().any(|g| glob::matches(g, path))
-    }
-}
-
-/// The rule written after `forbid` on a line.
-pub(super) fn parse(rest: &str) -> Result<Forbid, String> {
-    let (glob, mut rest) = first_word(rest);
-    if glob.is_empty() {
-        return Err("the rule names no path glob".into());
-    }
-    let mut except = Vec::new();
-    while let Some(word) = first_word(rest).0.strip_prefix('!') {
-        except.push(word.to_string());
-        rest = first_word(rest).1;
-    }
-    if let Some(why) = std::iter::once(glob)
-        .chain(except.iter().map(String::as_str))
-        .find_map(glob::invalid)
-    {
-        return Err(why);
-    }
-    let (pattern, fix) = split_fix(rest).ok_or(
-        "the rule has no ` -- ` after its regex; follow it with what to do instead".to_string(),
-    )?;
-    if pattern.is_empty() {
-        return Err("the rule has no regex before ` -- `".into());
-    }
-    if fix.is_empty() {
-        return Err("the rule says nothing after ` -- `; say what to do instead".into());
-    }
-    Ok(Forbid {
-        glob: glob.to_string(),
-        except,
-        pattern: Pattern::parse(pattern)?,
-        fix: fix.to_string(),
-    })
-}
-
-/// The first word of `text` and what follows it.
-fn first_word(text: &str) -> (&str, &str) {
-    let text = text.trim_start();
-    text.split_once(char::is_whitespace).unwrap_or((text, ""))
-}
-
-/// The regex and the fix either side of the first `--` that stands on its own.
-fn split_fix(rest: &str) -> Option<(&str, &str)> {
-    let alone = |c: Option<char>| c.is_none_or(char::is_whitespace);
-    rest.match_indices("--")
-        .find(|(i, _)| alone(rest[..*i].chars().last()) && alone(rest[i + 2..].chars().next()))
-        .map(|(i, _)| (rest[..i].trim(), rest[i + 2..].trim()))
-}
+use leima::kaava::structure::{Forbid, Pattern};
+use serde::Serialize;
 
 /// A line a rule counted: its file and its number, from 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -250,7 +143,14 @@ mod tests {
     use super::*;
 
     fn rule(glob: &str, pattern: &str) -> Forbid {
-        parse(&format!("{glob} {pattern} -- do it another way")).unwrap()
+        let line = format!("forbid {glob} {pattern} -- do it another way");
+        match leima::kaava::structure::parse(&line, "s", "main")
+            .unwrap()
+            .remove(0)
+        {
+            leima::kaava::structure::Rule::Forbid(forbid) => forbid,
+            other => panic!("{other:?}"),
+        }
     }
 
     fn files(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -268,26 +168,8 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_reads_its_glob_regex_and_fix() {
-        let forbid = parse("  src/**   #\\[(allow|expect)\\(   --  fix the lint ").unwrap();
-        assert_eq!(forbid.glob, "src/**");
-        assert_eq!(forbid.pattern.as_str(), "#\\[(allow|expect)\\(");
-        assert_eq!(forbid.fix, "fix the lint");
-        let spaced = parse("a.rs use a--b -- move it -- down").unwrap();
-        assert_eq!(spaced.pattern.as_str(), "use a--b");
-        assert_eq!(spaced.fix, "move it -- down");
-        assert!(spaced.except.is_empty());
-    }
-
-    #[test]
     fn a_rule_leaves_out_the_files_its_bang_globs_match() {
-        let forbid = parse("src/** !src/env.rs !src/main.rs env::var -- ask env.rs").unwrap();
-        assert_eq!(forbid.except, ["src/env.rs", "src/main.rs"]);
-        assert_eq!(forbid.pattern.as_str(), "env::var");
-        assert_eq!(
-            forbid.name(),
-            "forbid src/** !src/env.rs !src/main.rs env::var"
-        );
+        let forbid = rule("src/** !src/env.rs !src/main.rs", "env::var");
         let now = files(&[
             ("src/env.rs", "env::var\n"),
             ("src/main.rs", "env::var\n"),
@@ -295,23 +177,6 @@ mod tests {
         ]);
         let found = judge(&forbid, None, &files(&[]), &now).unwrap();
         assert_eq!(found.added, [at("src/a.rs", 1)]);
-        let err = parse("src/** !/x.rs a -- b").unwrap_err();
-        assert!(err.contains("`/x.rs` is not a path"), "{err}");
-    }
-
-    #[test]
-    fn a_rule_without_a_fix_or_with_a_bad_regex_says_why() {
-        for (rest, says) in [
-            ("src/** crate::mestari", "no ` -- `"),
-            ("src/** crate::mestari --", "nothing after ` -- `"),
-            ("src/** -- fix it", "no regex"),
-            ("src/** ( -- fix it", "`(` is not a regex"),
-            ("/src/** x -- fix it", "is not a path"),
-            ("", "no path glob"),
-        ] {
-            let err = parse(rest).unwrap_err();
-            assert!(err.contains(says), "{rest}: {err}");
-        }
     }
 
     #[test]
@@ -381,7 +246,14 @@ mod tests {
     #[test]
     fn skip_from_leaves_each_files_tests_out_of_the_count() {
         let forbid = rule("**", "use super::\\*");
-        let skip = Pattern::parse("^#\\[cfg\\(test\\)\\]").unwrap();
+        let skip =
+            match leima::kaava::structure::parse("skip-from ^#\\[cfg\\(test\\)\\]", "s", "main")
+                .unwrap()
+                .remove(0)
+            {
+                leima::kaava::structure::Rule::SkipFrom { pattern } => pattern,
+                other => panic!("{other:?}"),
+            };
         let text = "use super::*;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n";
         let now = files(&[("a.rs", text), ("b.rs", "#[cfg(test)]\nuse super::*;\n")]);
         let found = judge(&forbid, Some(&skip), &files(&[]), &now).unwrap();
