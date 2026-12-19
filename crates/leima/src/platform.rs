@@ -885,7 +885,7 @@ fn output_until(
 /// that group: on Windows every process it started (`taskkill /T`), on Unix the processes still
 /// in its group, not the ones it put in groups of their own. A second Ctrl-C leaves nothing
 /// running, since each of those is ended the same way by its own parent.
-pub(crate) fn kill_tree(child: &mut std::process::Child) {
+pub fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
         extern "C" {

@@ -7,7 +7,8 @@
 fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
     // A new module has to be placed in `.paja/high-risk` or in this list, so it can't land
     // at standard risk by being forgotten.
-    // Paths are relative to `crates/paja/src`, and every directory under it is read.
+    // Paths are relative to `crates/paja/src`, and every directory under it and under
+    // `crates/leima/src` is read; every file of Leima is high risk.
     const STANDARD: &[&str] = &[
         // Old names read as new ones, and old JSON keys printed beside new ones; no state.
         "events/compat.rs",
@@ -199,33 +200,37 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let prefixes = super::lines(&std::fs::read_to_string(root.join(".paja/high-risk")).unwrap());
     let src = root.join("crates/paja/src");
-    let mut dirs = vec![src.clone()];
     let mut seen = 0;
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-                continue;
+    for crate_src in ["crates/paja/src", "crates/leima/src"] {
+        let top = root.join(crate_src);
+        let mut dirs = vec![top.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                // Always `/`, as `.paja/high-risk` writes paths, on Windows too.
+                let relative = path
+                    .strip_prefix(&top)
+                    .unwrap()
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let full = format!("{crate_src}/{relative}");
+                let standard = top == src && STANDARD.contains(&relative.as_str());
+                assert!(
+                    super::is_high_risk(&full, &prefixes) || standard,
+                    "{full} is neither in .paja/high-risk nor in this test's standard-risk \
+                     list; decide which it is"
+                );
+                seen += 1;
             }
-            if path.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            // Always `/`, as `.paja/high-risk` writes paths, on Windows too.
-            let relative = path
-                .strip_prefix(&src)
-                .unwrap()
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
-            let full = format!("crates/paja/src/{relative}");
-            assert!(
-                super::is_high_risk(&full, &prefixes) || STANDARD.contains(&relative.as_str()),
-                "{full} is neither in .paja/high-risk nor in this test's standard-risk list; \
-                 decide which it is"
-            );
-            seen += 1;
         }
     }
     // The walk reached the subdirectories, where most of Mestari's code is.
@@ -250,7 +255,7 @@ fn sandbox_and_platform_are_high_risk() {
     )
     .unwrap();
     let prefixes = super::lines(&text);
-    for file in ["crates/paja/src/sandbox.rs", "crates/paja/src/platform.rs"] {
+    for file in ["crates/paja/src/sandbox.rs", "crates/leima/src/platform.rs"] {
         assert!(super::is_high_risk(file, &prefixes), "{file}");
     }
 }

@@ -106,7 +106,7 @@ jobs:
 
   desk:
     # Paja Desk needs a webview to build: WebView2 on Windows, WebKitGTK on Linux. It isn't a
-    # default workspace member, so `check` above covers the core only.
+    # default workspace member, so `check` above covers Leima and the core only.
     strategy:
       fail-fast: false
       matrix:

@@ -15,6 +15,8 @@ Paja's parts have Finnish names from the smithy. Use them in code, docs and comm
 | Vasara | hammer | Verifier |
 | Huolto | maintenance, upkeep | The standing check of the whole codebase, one axis of `.paja/huolto` at a time (`paja huolto`) |
 | Paja Desk | workshop desk | App for watching and steering the fleet |
+| Leima | stamp, hallmark | What holds a repository's standard, as a crate and a `leima` binary any agent harness can call (`crates/leima`); names nothing in Paja |
+| Portti | gate | Leima's deny-list hook, the gate each tool call passes during a session (`leima hook`, which `paja hook` runs) |
 
 Other terms:
 

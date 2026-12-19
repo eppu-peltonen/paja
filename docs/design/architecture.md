@@ -30,13 +30,20 @@ flowchart TB
 
 ## Units
 
-The core's modules have one dependency order, lowest first; a module names only modules before it, and `forbid` rules
-in `.paja/structure` (zero each) hold it:
+The workspace has two crates, and the dependency goes one way: `crates/paja` (the core and the `paja` binary) depends
+on `crates/leima` (**Leima**, with the `leima` binary), and Leima names nothing in Paja. Leima holds the repository's
+standard during a session, for any agent harness to call; its first part is **Portti**, the deny-list hook, with the
+platform layer (`platform`) below it. `paja hook` and `leima hook` run the same hook with the same arguments, apart from
+`--stop`, Mestari's stop hook, which only `paja hook` runs. A `forbid` rule in `.paja/structure` holds Leima to naming
+nothing in Paja, and the core names Leima's modules as its own `hook` and `platform` (`pub use` in `lib.rs`).
+
+The core's modules have one dependency order, lowest first, all above Leima; a module names only modules before it, and
+`forbid` rules in `.paja/structure` (zero each) hold it:
 
 ```
-platform
+leima: platform, then hook
 events (with its submodules compat and repos), home
-sandbox, hook, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
+sandbox, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
   public comment's quoted text and body file), design (Paja's design rules and rules for agents), run (the
   `run.*` event names
   and what a step spent)
@@ -75,13 +82,14 @@ never reaches up into Mestari.
 A map of the repository for someone looking for where a concern lives; each file's own doc comment says what it holds.
 Which files are high risk is `.paja/high-risk`'s list, and which of them need the person is `.paja/boundary`'s.
 
+- `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook, `platform.rs` what differs between
+  Windows and Unix, and `main.rs` the `leima` CLI; `crates/leima/tests/` runs the real `leima hook`.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
   environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `forge.rs` and `forge/` GitHub behind the
   `Forge` trait (`forge/fake.rs` the in-memory forge tests use), `sandbox.rs` and `sandbox/` where agents and checks
-  run, `hook.rs` the deny-list hook, `structure.rs` and `structure/` Vasara's structure check, `posti.rs` the notices,
-  `settings.rs` the person's settings, `design.rs` the rules Paja gives its own agents, `mcp.rs` the MCP server,
-  `describe.rs` the text commands print without `--json`, `platform.rs` what differs between Windows and Unix, and
-  `main.rs` the CLI, which holds no library code.
+  run, `structure.rs` and `structure/` Vasara's structure check, `posti.rs` the notices, `settings.rs` the person's
+  settings, `design.rs` the rules Paja gives its own agents, `mcp.rs` the MCP server, `describe.rs` the text commands
+  print without `--json`, and `main.rs` the CLI, which holds no library code.
 - `crates/paja/src/mestari/`: `paja run` and every agent step, `paja project`'s interview (`interview.rs`) included.
   [The run loop](#the-run-loop) lists its high-risk files and the run's main steps; the rest are described by their
   own doc comments. `crates/paja/src/init/` is `paja init` and `paja project make`.
@@ -1315,6 +1323,8 @@ minute and three quarters at most, and a skipped-role notice up to 15 seconds mo
 calls that read `.paja/notify` from the default branch have no limit of their own.
 
 ## The deny-list hook
+
+The hook is Portti, in Leima (`crates/leima/src/hook.rs` and `hook/`); `paja hook` runs it, and so does `leima hook`.
 
 Every agent Mestari starts runs with `--setting-sources ""`, `--strict-mcp-config`, `--tools` naming only the built-in
 tools its role uses (`Read,Edit,Write,Glob,Grep,Bash` for builders, `Read,Glob,Grep,Bash` for reviewers, so no subagent
