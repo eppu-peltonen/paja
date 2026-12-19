@@ -57,6 +57,7 @@ mod run_replay_tests;
 mod session;
 mod spec;
 mod started;
+mod summary;
 mod survey;
 mod sync;
 mod triage;
@@ -576,26 +577,6 @@ pub fn set_status(
     Ok(item)
 }
 
-/// What a run is about to do, on stderr, before the first agent starts.
-fn summary(item: &jono::WorkItem, target: &RepoSettings, ci: CiMode, backend: Backend) {
-    progress(&format!("repository: {}", item.repo));
-    progress(&format!("item: #{} {}", item.number, item.title));
-    let method = target
-        .merge_method()
-        .map_or("no merge method allowed, so landing escalates", land::by);
-    progress(&format!(
-        "merges into: {} (default branch), {method}",
-        target.branch
-    ));
-    progress(&match ci {
-        CiMode::Required => "CI: required before landing".to_string(),
-        CiMode::None => format!(
-            "CI: not required ({CI_FILE} says none); Vasara's checks and the reviewers decide"
-        ),
-    });
-    progress(backend.summary());
-}
-
 /// Ask on stderr and read a yes or no from stdin. `PAJA_TEST_ANSWER` stands in for the person
 /// in tests (the smoke harness has no terminal).
 pub(crate) fn confirmed() -> Result<bool> {
@@ -810,7 +791,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
             ));
         }
     }
-    summary(
+    summary::summary(
         &item,
         &config.target,
         config.ci,

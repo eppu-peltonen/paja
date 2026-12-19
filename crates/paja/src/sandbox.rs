@@ -16,12 +16,14 @@
 //! the Docker engine it needs are working, and that a mounted path has the same absolute path
 //! inside the sandbox.
 
+mod backend;
 mod choice;
 mod host;
 mod native;
 mod probe;
 mod sbx;
 mod worktree;
+pub use backend::Backend;
 pub use choice::{
     choose, chosen, detected_earlier, host_allowed_fix, lost_sbx, may_start, named_program_fix,
     pass_to, pin, probe, probe_fix, take_passed, unattended_host_fix, Choice, UnattendedHost, Why,
@@ -369,40 +371,6 @@ impl Drop for StepEnd {
     fn drop(&mut self) {
         if let Some(end) = self.0.take() {
             end();
-        }
-    }
-}
-
-/// The kinds of place agents and checks run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
-    Sandbox,
-    /// The host, with Vasara's checks under `bwrap`.
-    Native,
-    Host,
-}
-
-impl Backend {
-    /// The word `run.started` records.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Backend::Sandbox => "sandbox",
-            Backend::Native => "native",
-            Backend::Host => "host",
-        }
-    }
-
-    /// The run's summary line about it.
-    pub fn summary(self) -> &'static str {
-        match self {
-            Backend::Sandbox => "sandbox: in use",
-            Backend::Native => {
-                "sandbox: checks only (bwrap); agents run as this user under the deny-list hook"
-            }
-            Backend::Host => {
-                "no sandbox: agents and the checks run as this user, with this user's files and \
-                 sign-ins, and the deny-list hook is a guardrail, not a sandbox"
-            }
         }
     }
 }
