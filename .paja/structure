@@ -6,6 +6,9 @@
 # A file over its budget fails a change that adds it, takes it past the budget or makes it
 # longer. Split a file over budget by responsibility (docs/design/canon.md, rule 6).
 file-lines 600 crates/paja/src/**
+# Every agent session Mestari starts is given all of CLAUDE.md: it holds only what the code can't
+# show, and the map of the source tree is docs/design/architecture.md's.
+file-lines 140 CLAUDE.md
 
 # forbid <path glob> [!<path glob>...] <regex> -- <what to do instead>
 # Counts the lines the regex matches, a line at a time, in the files the first glob matches and

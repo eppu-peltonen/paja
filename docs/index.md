@@ -11,7 +11,7 @@ owns it. Instructions for agents working on Paja's own code live in [`../CLAUDE.
 | [`usage.md`](./usage.md) | You want to know what a work item costs against your Claude plan, and how to lower it |
 | [`troubleshooting.md`](./troubleshooting.md) | Paja printed an error, or you want to update or uninstall it |
 | [`design/overview.md`](./design/overview.md) | You want to know what Paja is for and the principles every part follows |
-| [`design/architecture.md`](./design/architecture.md) | You need the parts (Jono, Kaava, Posti, Mestari, Ahjo, Vasara, Paja Desk), what each does and how they connect |
+| [`design/architecture.md`](./design/architecture.md) | You need the parts (Jono, Kaava, Posti, Mestari, Ahjo, Vasara, Paja Desk), what each does and how they connect, or the map of where each concern lives in the source tree |
 | [`design/workflow.md`](./design/workflow.md) | You want to follow one piece of work from an issue to verified code on `main` |
 | [`design/landing.md`](./design/landing.md) | You need to know who decides whether a change lands, the risk tiers, and when a person is asked |
 | [`design/canon.md`](./design/canon.md) | You are building or reviewing a change and need the design rules code is shaped by, and where Paja breaks them today |

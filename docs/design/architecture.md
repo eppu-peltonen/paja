@@ -55,6 +55,31 @@ lets only `home.rs` call it, and a `compile_fail` doc test shows it can't be for
 still doesn't compile. `paja work show` joins Jono's item with Mestari's live view (`mestari::live::show`), so Jono
 never reaches up into Mestari.
 
+### Where things are
+
+A map of the repository for someone looking for where a concern lives; each file's own doc comment says what it holds.
+Which files are high risk is `.paja/high-risk`'s list, and which of them need the person is `.paja/boundary`'s.
+
+- `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
+  environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `forge.rs` and `forge/` GitHub behind the
+  `Forge` trait (`forge/fake.rs` the in-memory forge tests use), `sandbox.rs` and `sandbox/` where agents and checks
+  run, `hook.rs` the deny-list hook, `structure.rs` and `structure/` Vasara's structure check, `posti.rs` the notices,
+  `settings.rs` the person's settings, `design.rs` the rules Paja gives its own agents, `mcp.rs` the MCP server,
+  `describe.rs` the text commands print without `--json`, `platform.rs` what differs between Windows and Unix, and
+  `main.rs` the CLI, which holds no library code.
+- `crates/paja/src/mestari/`: `paja run` and every agent step; its files are listed under [The run loop](#the-run-loop).
+  `crates/paja/src/init/` is `paja init` and `paja project`.
+- `crates/paja/tests/smoke.rs`: the end-to-end test that drives the real binary with fake `gh` and `claude` shell
+  scripts; on Windows `crates/paja/examples/fake_tool.rs` runs them.
+- `desk/`: Paja Desk, a Tauri 2 app (`paja-desk`, not a default workspace member) calling the core in-process; `desk/ui/`
+  is its screen, styled by [desk.md](./desk.md).
+- `evals/`: the harness evals, which run headless Claude Code and so not in CI.
+- `.paja/`: the harness files Mestari reads from the default branch: `checks`, `structure`, `high-risk`, `boundary`,
+  `models`, `commands`, `protected`, `labels`, `queue`, `ci`, `open`, `notify`, `huolto` and `setup`, each described where
+  the part that reads it is.
+- `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start; `clippy.toml`: the
+  function budgets and the ban on a bare `Command::new` (use `platform::command`).
+
 | Unit | Job | First version built with |
 | --- | --- | --- |
 | **Ahjo** (environments) | An isolated environment per chunk: git worktree, ports, database, services, seed data. Each one sandboxed and failing closed (no run if the sandbox can't start, hooks block when they fail), with a GitHub token that reaches only the repository being worked on | git worktrees, Docker Compose |
