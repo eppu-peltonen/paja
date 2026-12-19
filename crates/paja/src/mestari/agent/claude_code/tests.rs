@@ -1,7 +1,9 @@
 use anyhow::anyhow;
 use serde_json::{json, Value};
 
-use super::{allowed_tools, answer_of, defined_tools, model_args, ClaudeFailed, TurnLimit};
+use super::{
+    allowed_tools, answer_of, checks_on_stop, defined_tools, model_args, ClaudeFailed, TurnLimit,
+};
 use crate::ahjo::Env;
 use crate::mestari::agent::fold_stream;
 use crate::mestari::session::{Access, Ended, Request};
@@ -151,4 +153,20 @@ fn an_agent_that_answers_from_its_prompt_has_no_tools_at_all() {
     let at = args.iter().position(|a| a == "--tools").unwrap();
     assert_eq!(args[at + 1], "", "{args:?}");
     assert!(!args.iter().any(|a| a == "--allowedTools"), "{args:?}");
+}
+
+#[test]
+fn only_a_builders_session_gets_the_stop_hook() {
+    assert!(checks_on_stop("build") && checks_on_stop("fix"));
+    for role in [
+        "review",
+        "re-review",
+        "plan",
+        "arbiter",
+        "spec",
+        "survey",
+        "triage",
+    ] {
+        assert!(!checks_on_stop(role), "{role}");
+    }
 }

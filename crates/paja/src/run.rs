@@ -134,6 +134,18 @@ pub struct StepUsage {
     /// entry per refusal, so its length is how many were refused.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<String>,
+    /// How many times the stop hook sent the session back because a quick check (`.paja/quick`)
+    /// or the structure check failed when it wanted to stop.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sent_back: u32,
+    /// What went wrong in the stop hook (a quick check out of time, a hook that couldn't run),
+    /// each reported as a `run.problem`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stop_problems: Vec<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// One usage window's state as a step recorded it.

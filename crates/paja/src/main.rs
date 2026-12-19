@@ -236,9 +236,9 @@ enum Command {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
     },
-    /// The deny-list hook Mestari runs agents under (Claude Code `PreToolUse`). Reads the
-    /// tool call on stdin; exits 2 to block, also on any error, and 0 to allow. Prints no
-    /// JSON: Claude Code reads only its exit code and stderr.
+    /// The deny-list hook Mestari runs agents under (Claude Code `PreToolUse`; with `--stop`, a
+    /// builder's `Stop` hook). Reads the call on stdin; exits 2 to block (the deny-list also on
+    /// any error) and 0 to allow. No JSON: Claude Code reads only its exit code and stderr.
     #[command(hide = true)]
     Hook(paja::hook::Args),
     /// Serve the same commands as MCP tools on stdin/stdout, for Claude Code.
@@ -528,7 +528,10 @@ fn main() -> ExitCode {
         }
     };
     if let Command::Hook(args) = &cli.command {
-        return paja::hook::run(args.clone());
+        return match &args.stop {
+            Some(config) => mestari::stop_hook(config),
+            None => paja::hook::run(args.clone()),
+        };
     }
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -1192,18 +1195,15 @@ fn emit_as_is(cli: &Cli, value: Value, text: impl FnOnce() -> String) {
 /// The run's report, with whether a sandbox was in use.
 fn run_json(pass: &mestari::Pass) -> Result<serde_json::Value> {
     let mut value = serde_json::to_value(&pass.report)?;
-    if let Some(fields) = value.as_object_mut() {
-        fields.insert("sandbox".to_string(), json!(pass.sandbox));
-    }
+    value["sandbox"] = json!(pass.sandbox);
     Ok(value)
 }
 
 /// `paja run --check` (and its old name, `paja doctor`): exits non-zero when a check failed.
 fn check_run(cli: &Cli, home: &Home, repo: &std::path::Path) -> Result<()> {
     let report = mestari::ready::check(home, repo)?;
-    emit(cli, serde_json::to_value(&report)?, || {
-        paja::describe::check(&report)
-    });
+    let value = serde_json::to_value(&report)?;
+    emit(cli, value, || paja::describe::check(&report));
     if !report.ok {
         std::process::exit(1);
     }

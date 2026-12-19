@@ -34,11 +34,13 @@ use serde_json::Value;
 mod commands;
 pub mod progress;
 mod protected;
+mod words;
 use commands::{decode_programs, valid_program};
 pub use commands::{encode_programs, Commands, COMMANDS_FILE};
 pub use protected::{
     encode as encode_protected, parse as parse_protected, PROTECTED_FILE, RUST_NAMES,
 };
+use words::{is_assignment, is_name, is_plain};
 
 /// What Claude Code sends a `PreToolUse` hook on stdin.
 #[derive(Debug, Deserialize)]
@@ -129,6 +131,10 @@ pub struct Args {
     /// judges nothing and only tells the agent how many it has used (`progress.rs`).
     #[arg(long, conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected"])]
     pub turns: Option<u32>,
+    /// Run as a builder's stop hook instead, with the configuration Mestari wrote to this file:
+    /// the quick checks run when the session wants to stop (`mestari/agent/deny_list/stop.rs`).
+    #[arg(long, conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected", "turns"])]
+    pub stop: Option<PathBuf>,
 }
 
 /// The boundary `args` describe. No `--programs` means no way to tell what is allowed, so it
@@ -1325,31 +1331,6 @@ fn check_pipe_target(words: &[&str]) -> Option<String> {
         }
     };
     (!ok).then(|| format!("`{program}` may only filter the pipe, not read files; {SHAPE}"))
-}
-
-/// A package, target, test filter or lint name: nothing a shell or a program would read as a
-/// path or an option.
-fn is_name(word: &str) -> bool {
-    !word.is_empty()
-        && !word.starts_with('-')
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-:,".contains(c))
-}
-
-/// A revision or a path, with nothing a shell would expand (`~` or `=` at the start).
-fn is_plain(word: &str) -> bool {
-    !word.is_empty()
-        && !word.starts_with(['-', '~', '='])
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-./:,+@^~".contains(c))
-}
-
-fn is_assignment(word: &str) -> bool {
-    word.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
 }
 
 /// Whether `text` names a credential path as whole path components, so `.ssh/id_rsa` matches
