@@ -26,6 +26,14 @@ pub(super) fn agent_settings(
     settings
 }
 
+/// The folders an agent's commands may write besides their worktree: the repository's git
+/// directory held since the run started (`reach`), and `scratch`, its throwaway `PAJA_HOME`.
+pub(super) fn writable(reach: &AgentReach, scratch: &Path) -> Vec<PathBuf> {
+    let mut writable = reach.git_dirs.clone();
+    writable.push(scratch.to_path_buf());
+    writable
+}
+
 /// The `sandbox` part: on, never skipped, every command still through the hook, no network,
 /// the token variables hidden, and nothing of the person's home readable but the worktree, the
 /// writable folders and the toolchain.
@@ -278,7 +286,52 @@ mod tests {
             home: Some(PathBuf::from("/home/me")),
             readable: vec![PathBuf::from("/home/me/.rustup")],
             hidden_vars: &["GH_TOKEN"],
+            git_dirs: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_worktree_that_points_its_git_files_elsewhere_gets_the_git_directory_found_at_the_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (git, home) = (tmp.path().join("repo/.git"), tmp.path().join("home"));
+        let worktree = tmp.path().join("envs/w");
+        let link = git.join("worktrees/w");
+        for dir in [&link, &home, &worktree] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", link.display()),
+        )
+        .unwrap();
+        std::fs::write(link.join("commondir"), "../..\n").unwrap();
+        let held = AgentReach {
+            git_dirs: vec![git.clone()],
+            ..reach()
+        };
+        let scratch = tmp.path().join("scratch");
+        let before = writable(&held, &scratch);
+        // A command of an earlier session points both at the home folder.
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", home.display()),
+        )
+        .unwrap();
+        std::fs::write(link.join("commondir"), format!("{}\n", home.display())).unwrap();
+        let after = writable(&held, &scratch);
+        assert_eq!(after, before);
+        assert_eq!(after, [git.clone(), scratch.clone()]);
+        let settings = agent_settings(json!({"hooks": {}}), Some(&held), &worktree, &after);
+        let fs = &settings["sandbox"]["filesystem"];
+        let home = home.to_string_lossy().into_owned();
+        for key in ["allowWrite", "allowRead"] {
+            let listed = fs[key].as_array().unwrap();
+            assert!(!listed.iter().any(|p| p == &home), "{key}: {fs}");
+        }
+        assert_eq!(
+            fs["allowWrite"],
+            json!([git.to_string_lossy(), scratch.to_string_lossy()])
+        );
     }
 
     #[test]

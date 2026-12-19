@@ -14,10 +14,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 
+use super::git_dir::{self, kept_out, GivenTo, KeepOut};
 use super::host::Host;
-use super::{Backend, Choice, Run, Sandbox, Step, Why, PROBE_LIMIT};
+use super::{AgentReach, Backend, Choice, Run, Sandbox, Step, Why, PROBE_LIMIT};
 
 /// The environment variable that names the `bwrap` program, or is `off` never to use one.
 pub const PROGRAM_VAR: &str = "PAJA_BWRAP";
@@ -82,6 +83,8 @@ pub(super) struct Native {
     reach: Reach,
     /// The git directories every check may write, fixed when the run started.
     git_dirs: Vec<PathBuf>,
+    /// What the agents' commands reach in Claude Code's sandbox, with the same git directories.
+    agent: Option<AgentReach>,
 }
 
 /// What a check may read besides the system, and the variables that say where it is.
@@ -121,31 +124,6 @@ impl Reach {
         [program, &real]
             .iter()
             .all(|p| in_system(p) || self.readable.iter().any(|r| p.starts_with(r)))
-    }
-}
-
-/// What no program's folder may expose, each as spelled and with links resolved: the person's
-/// home (which a folder may not be or hold, but may be inside: `~/.cargo/bin`), and Paja's home
-/// (which it may not be, hold or be inside).
-#[derive(Debug, Default)]
-struct KeepOut {
-    home: Vec<PathBuf>,
-    paja_home: Vec<PathBuf>,
-}
-
-fn kept_out() -> KeepOut {
-    let spelled = |dir: Option<PathBuf>| -> Vec<PathBuf> {
-        let dir = dir.into_iter();
-        dir.flat_map(|d| [d.canonicalize().ok(), Some(d)])
-            .flatten()
-            .collect()
-    };
-    let paja_home = crate::home::Home::from_env()
-        .ok()
-        .map(|h| h.root().to_path_buf());
-    KeepOut {
-        home: spelled(crate::platform::home_dir()),
-        paja_home: spelled(paja_home),
     }
 }
 
@@ -215,46 +193,23 @@ pub(super) fn start(choice: &Choice, git_dir: &Path, programs: &[String]) -> Res
         .program
         .clone()
         .context("no bwrap program was chosen")?;
+    let git_dirs = git_dirs(git_dir, &kept_out())?;
     Ok(Native {
         program,
         reach: Reach::find(programs),
-        git_dirs: git_dirs(git_dir, &kept_out())?,
+        agent: super::agent_commands::reach_for(Backend::Native, git_dirs.clone()),
+        git_dirs,
     })
 }
 
-/// `git_dir` (a `HEAD` file and an `objects` folder), as spelled and with links resolved; an
-/// error when it isn't a git directory, or is or holds a folder of `keep_out`.
+/// `git_dir` checked for the checks under `bwrap` ([`git_dir::checked`]).
 fn git_dirs(git_dir: &Path, keep_out: &KeepOut) -> Result<Vec<PathBuf>> {
-    let mut dirs = Vec::new();
-    if !(git_dir.join("HEAD").is_file() && git_dir.join("objects").is_dir()) {
-        bail!(
-            "{} is not a git directory (no HEAD and objects in it), so Vasara's checks can't be \
-             given it to write under `bwrap`; run Paja in a checkout of a repository, or set \
-             {PROGRAM_VAR}=off to run the checks on the host",
-            git_dir.display()
-        );
-    }
-    {
-        for dir in [git_dir.canonicalize().ok(), Some(git_dir.to_path_buf())]
-            .into_iter()
-            .flatten()
-        {
-            let holds = |k: &PathBuf| k.starts_with(&dir);
-            if !dir.is_absolute() || keep_out.home.iter().chain(&keep_out.paja_home).any(holds) {
-                bail!(
-                    "the repository's git directory {} is, or holds, your home folder or Paja's \
-                     home, so Vasara's checks can't be given it to write under `bwrap`; move the \
-                     repository into a folder of its own, or set {PROGRAM_VAR}=off to run the \
-                     checks on the host",
-                    dir.display()
-                );
-            }
-            if !dirs.contains(&dir) {
-                dirs.push(dir);
-            }
-        }
-    }
-    Ok(dirs)
+    let or = format!("set {PROGRAM_VAR}=off to run the checks on the host");
+    let given = GivenTo {
+        who: "Vasara's checks can't be given it to write under `bwrap`",
+        or: Some(&or),
+    };
+    git_dir::checked(git_dir, keep_out, &given)
 }
 
 impl Sandbox for Native {
@@ -273,7 +228,7 @@ impl Sandbox for Native {
     fn command_for(&self, step: &Step<'_>, run: Run<'_>) -> Result<Command> {
         match run {
             Run::Script(script) => self.confined(step, script),
-            Run::Program(_) | Run::Prompted(_) => Host { why: Why::Bwrap }.command_for(step, run),
+            Run::Program(_) | Run::Prompted(_) => Host::running(Why::Bwrap).command_for(step, run),
         }
     }
 
@@ -284,6 +239,10 @@ impl Sandbox for Native {
     fn reaches_host_files(&self) -> bool {
         // The agents run on the host; only the checks are confined.
         true
+    }
+
+    fn agent_reach(&self) -> Option<AgentReach> {
+        self.agent.clone()
     }
 
     fn has_transcript(&self, _id: &str) -> bool {

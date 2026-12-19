@@ -103,12 +103,17 @@ pub struct AgentReach {
     pub readable: Vec<PathBuf>,
     /// The token-shaped variables Paja strips, which the sandbox hides too.
     pub hidden_vars: &'static [&'static str],
+    /// The repository's git directory, as spelled and with links resolved, which the commands
+    /// may read and write (commits need it): found from the repository and checked when the run
+    /// started (`git_dir.rs`), never from a worktree. Empty where no run started.
+    pub git_dirs: Vec<PathBuf>,
 }
 
-/// The reach of an agent's commands under the sandbox in use, or `None` where Claude Code's
-/// sandbox doesn't confine them.
+/// The reach of an agent's commands under the sandbox in use, as it was fixed when the run
+/// started ([`super::Sandbox::agent_reach`]), or `None` where Claude Code's sandbox doesn't
+/// confine them.
 pub fn agent_reach() -> Option<AgentReach> {
-    reach_for(super::current().backend())
+    super::current().agent_reach()
 }
 
 /// [`agent_reach`] for the place `choice` would start, for `paja run --check`.
@@ -118,10 +123,12 @@ pub fn agent_reach_for(choice: &Choice) -> Option<AgentReach> {
         (Some(_), _) => Backend::Sandbox,
         (None, _) => Backend::Host,
     };
-    reach_for(backend)
+    reach_for(backend, Vec::new())
 }
 
-fn reach_for(backend: Backend) -> Option<AgentReach> {
+/// The reach for `backend` here, writing `git_dirs` (already checked), or `None` where Claude
+/// Code's sandbox doesn't confine the agents' commands.
+pub(super) fn reach_for(backend: Backend, git_dirs: Vec<PathBuf>) -> Option<AgentReach> {
     let off = native::is_off(crate::platform::env_os(native::PROGRAM_VAR));
     let platform = Platform::this();
     if !confines(backend, platform, off) {
@@ -137,6 +144,7 @@ fn reach_for(backend: Backend) -> Option<AgentReach> {
         home: crate::platform::home_dir(),
         readable,
         hidden_vars: &super::host::TOKENS,
+        git_dirs,
     })
 }
 

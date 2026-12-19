@@ -35,8 +35,10 @@ pub(super) struct HookedAgent<'a> {
 /// [`hook_settings`] for `agent` in `root`, with the programs `.paja/commands` on `base` lists
 /// for its role unless it was given its own, and the names `.paja/protected` on `base` protects;
 /// and where Claude Code's sandbox confines the agent's commands, its `sandbox` part, letting
-/// them write the repository's git directory and `scratch` (the throwaway `PAJA_HOME`), once
-/// its self-test passed. A file that can't be read or parsed stops the agent before it starts.
+/// them write the repository's git directory the run found when it started and `scratch` (the
+/// throwaway `PAJA_HOME`), once its self-test passed. Nothing in it is read from the worktree,
+/// whose files the commands can change. A file that can't be read or parsed stops the agent
+/// before it starts.
 pub(super) fn settings_on(
     home: &Home,
     root: &Path,
@@ -48,11 +50,7 @@ pub(super) fn settings_on(
     let writable = match &reach {
         Some(reach) => {
             confine::self_test(reach)?;
-            let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-            vec![
-                PathBuf::from(super::git(root, &args)?),
-                scratch.to_path_buf(),
-            ]
+            confine::writable(reach, scratch)
         }
         None => Vec::new(),
     };

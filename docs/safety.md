@@ -132,7 +132,10 @@ again. Mestari gives these as `sandbox.enabled`, `failIfUnavailable`, `allowUnsa
 `network.strictAllowlist`, and `filesystem.denyRead`, `filesystem.allowRead` and `filesystem.allowWrite`, in the
 `--settings` of a session that loads no settings files (Claude Code 2.1.332 honours them there). A command can write
 only its worktree, the repository's `.git` directory (commits need it), its throwaway `PAJA_HOME` and the temporary
-folder Claude Code names in its `TMPDIR`; `/tmp` itself is read-only to it. Your home folder is unreadable to it
+folder Claude Code names in its `TMPDIR`; `/tmp` itself is read-only to it. Paja finds that `.git` directory once, from
+the repository, when the run starts, and holds it for the whole run, so a command can't widen what the next session
+may write by changing a worktree's `.git` file; as with `bwrap`, a run whose `.git` directory is, or holds, your home
+folder or Paja's home stops and says to move the repository. Your home folder is unreadable to it
 except its worktree, that `.git` directory and the toolchain: `~/.cargo/bin`, `~/.cargo/registry`, `~/.cargo/git` and
 `~/.rustup` (or where `CARGO_HOME` and `RUSTUP_HOME` say), all read-only; so `~/.cargo/config.toml` and
 `~/.cargo/credentials.toml` stay out. Nothing of the toolchain needs to be writable: with its sources already

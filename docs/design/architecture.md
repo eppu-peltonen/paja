@@ -1599,8 +1599,12 @@ locks, which a new sandbox holds while it starts.
 - **The agents' commands on the host.** On `Native` and `Host`, on Linux (`bwrap` and `socat`) and macOS, an agent's
   shell commands run in Claude Code's own sandbox. `sandbox/agent_commands.rs` decides where it applies (`confines`:
   not `Sbx`, not Windows, not on Linux with `PAJA_BWRAP=off`) and what the commands may read (`AgentReach`: the
-  toolchain folders the `bwrap` checks read, and `~/.cargo/bin`; the token variables `host.rs` strips).
-  `mestari/agent/deny_list/confine.rs` owns Claude Code's settings for it, the `sandbox` part added beside the hook's
+  toolchain folders the `bwrap` checks read, and `~/.cargo/bin`; the token variables `host.rs` strips; the git
+  directory). The git directory is `start_sandbox`'s, found once from the repository's path when the run starts and
+  checked by `sandbox/git_dir.rs` (the check the `bwrap` checks' writable git directory also gets: a `HEAD` and
+  `objects`, absolute, neither being nor holding the person's home or Paja's); `Host::start` and `native::start` hold
+  the result in the run's `Sandbox` value (`Sandbox::agent_reach`), so `settings_on` reads nothing from a worktree's
+  files. `mestari/agent/deny_list/confine.rs` owns Claude Code's settings for it, the `sandbox` part added beside the hook's
   `hooks` in `settings_on` (no network, no unsandboxed retry, every command through the hook, the home folder denied
   but for the worktree, the git directory and the toolchain, writes only there and in the scratch `PAJA_HOME`), and the
   self-test before the first agent of a process: a session working in a folder under the home folder, as worktrees

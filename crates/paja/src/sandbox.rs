@@ -19,6 +19,7 @@
 mod agent_commands;
 mod backend;
 mod choice;
+mod git_dir;
 mod host;
 mod native;
 mod probe;
@@ -321,6 +322,12 @@ pub trait Sandbox: std::fmt::Debug + Send + Sync {
     /// must guard their tool calls and a run nobody confirms needs the person's leave.
     fn reaches_host_files(&self) -> bool;
 
+    /// What the agents' commands reach where Claude Code's sandbox confines them, fixed when the
+    /// run started; `None` where it doesn't confine them.
+    fn agent_reach(&self) -> Option<AgentReach> {
+        None
+    }
+
     /// Whether Claude Code's transcript of session `id` is still there to resume.
     fn has_transcript(&self, id: &str) -> bool;
 
@@ -464,7 +471,7 @@ fn active() -> Option<Arc<dyn Sandbox>> {
 pub fn current() -> Arc<dyn Sandbox> {
     active().unwrap_or_else(|| {
         let why = choice::last_host_why().unwrap_or_else(|| chosen().why);
-        Arc::new(Host { why })
+        Arc::new(Host::unstarted(why))
     })
 }
 
@@ -487,7 +494,7 @@ impl Choice {
     pub fn host(&self) -> Option<Arc<dyn Sandbox>> {
         match self.program {
             Some(_) => None,
-            None => Some(Arc::new(Host { why: self.why })),
+            None => Some(Arc::new(Host::unstarted(self.why))),
         }
     }
 }
@@ -536,9 +543,11 @@ fn script_hash(text: &str) -> String {
 /// a silent fallback, when it can't start. `setup` is the project's `.paja/setup` from the
 /// default branch; without it the sandbox gets the Rust toolchain.
 /// For a choice of the host ([`Choice::host`]), nothing is started and `mounts` and `setup` are
-/// not used. For `bwrap` ([`Why::Bwrap`]) neither is either: its checks use the host's tools,
+/// not used; the agents' commands, where Claude Code's sandbox confines them, may write
+/// `git_dir`. For `bwrap` ([`Why::Bwrap`]) neither is either: its checks use the host's tools,
 /// read-only, from the system, the toolchain and the folders of `programs` (`.paja/commands`),
-/// and write `git_dir`, the repository's git directory, wherever it is (also under a mount).
+/// and they and the agents' commands write `git_dir`, the repository's git directory, wherever
+/// it is (also under a mount). Mestari finds `git_dir` from the repository's own path.
 pub fn start(
     choice: &Choice,
     mounts: &[PathBuf],
@@ -546,8 +555,8 @@ pub fn start(
     programs: &[String],
     git_dir: &Path,
 ) -> Result<Arc<dyn Sandbox>> {
-    if let Some(host) = choice.host() {
-        return Ok(host);
+    if choice.program.is_none() {
+        return Ok(Arc::new(Host::start(choice.why, git_dir)?));
     }
     if !choice.runs_setup() {
         return Ok(Arc::new(native::start(choice, git_dir, programs)?));
