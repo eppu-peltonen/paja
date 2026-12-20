@@ -114,13 +114,17 @@ A map of the repository for someone looking for where a concern lives; each file
 Which files are high risk is `.paja/high-risk`'s list, and which of them need the person is `.paja/boundary`'s.
 
 - `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook (`entry.rs` its command line and
-  run, `open.rs` what open mode allows besides sealed mode's rules, `notes.rs` the session notes), `session.rs` open
+  run, `open.rs` what open mode allows besides sealed mode's rules, `notes.rs` the session notes and the ticket a
+  `leima review` is left), `ticket.rs` the ticket's format and its taking, `review.rs` and `review/` the verdicts, when
+  one counts and what a change needs (`store.rs` where verdicts and the owner's approvals are kept, `status.rs` `leima
+  status`), `session.rs` open
   mode's bounds from the worktree and the default branch's standard, `kaava.rs` and `kaava/` the standard's reader (`structure.rs` the structure rules' parser, `glob.rs` their path globs, `risk.rs` the high-risk
   and boundary match), `structure.rs` and `structure/` Vasara's structure check (the judgement, `forbid` rules and
   reading the files at a commit), `check.rs` and `check/` Vasara's verdict (`run.rs` the running of check commands
   through the caller's `Shell`, `here.rs` `leima check`'s checkout and its stamp), `git.rs` git as Leima runs it (a
   file at a commit, the default branch), `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
-  CLI; `crates/leima/tests/` runs the real `leima hook`, `leima kaava` and `leima check`.
+  CLI (`review`, `approve` and `status` among its commands); `crates/leima/tests/` runs the real `leima hook`, `leima
+  kaava` and `leima check`, and `crates/paja/tests/smoke.rs` `leima review`, `leima status` and `leima approve`.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
   environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `forge.rs` and `forge/` GitHub behind the
   `Forge` trait (`forge/fake.rs` the in-memory forge tests use), `sandbox.rs` and `sandbox/` where agents and checks
@@ -442,7 +446,7 @@ lands and how hard it is judged: `mod.rs` (the round loop, main's configuration,
 verdicts), `decide.rs` (what a round does next), `resume.rs` (where a stopped run goes on, and whether an earlier approval still holds), `agent.rs` (how agents are started: flags, hook settings, self-test, sandbox glue, `GitGuard`), `arbiter.rs`
 (the arbiter that settles an escalation, and the few rules that overrule it; `arbiter/second.rs`, the second arbiter
 that reads an answer that may change a test or a check; `arbiter/touches.rs` and `arbiter/guards.rs`, what sends an
-answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI; `land/ci/mode.rs`, `.paja/ci`: whether and how long landing waits for CI, and the workflow required CI needs), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
+answer to it), `land.rs` (landing and escalation; `land/ci.rs`, the wait for CI; `land/ci/mode.rs`, `.paja/ci`: whether and how long landing waits for CI, and the workflow required CI needs), `verdict.rs` (a reviewer's verdict, kept in the event log and as Leima keeps verdicts), `boundary.rs` (a change held at the safety boundary for the person, and their approval read back from
 the log; see [The safety boundary](landing.md#the-safety-boundary)), `item_env.rs` (the environment an item's run
 works in), `triage.rs` (`paja triage`), `survey.rs` (`paja huolto` and `paja survey`: one axis's run, its agent's
 sandbox and the filing of its specs; `survey/given.rs`, what the look is given; `huolto/issues.rs`, its proposals filed

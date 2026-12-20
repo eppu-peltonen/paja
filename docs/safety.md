@@ -75,7 +75,11 @@ refuses a call with no session id, and refuses a subagent's writes and commits (
 subagent's calls carry the session's own id is not confirmed, and if they didn't, its writes would escape the notes.
 A subagent there reads and runs commands; the main session makes the change. The notes are evidence, not a boundary: a command the hook allows (a build script,
 `cargo fmt`) can write files in ways the hook can't see, so the harness's sandbox and the review of the diff stand
-behind them.
+behind them. A commit is noted with the commit it was made on, and a `leima review` the hook allows is noted too and
+left a ticket, so the verdict names its session; a review counts only from a session that wrote and committed nothing
+(`docs/design/landing.md`, When a review counts in Leima). That proves sessions were apart, not that the review was
+good: a harness that lets one session drive another could still coordinate them, and a session you fork from the
+builder's has a new id and looks clean.
 
 What the hook can't see: it judges a command's text, not what the program it starts does, so what a test or build
 script does is the sandbox's to confine. A session forked or cleared by you (`/clear`, `/branch`, `--fork-session`)
