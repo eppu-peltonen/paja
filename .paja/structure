@@ -47,13 +47,15 @@ forbid **/*.rs !archive/** (^|[^.\w])(allow|expect)\( -- fix what the lint found
 
 # The crates' order: Leima (crates/leima) is below Paja's core (crates/paja) and names nothing
 # in it, so Leima stays a tool any harness can call. Within Leima: platform, git, hook, kaava
-# (the standard's reader, which calls the hook's parsers), structure (Vasara's structure check),
+# (the standard's reader, which calls the hook's parsers), session (the hook's bounds in open
+# mode, from the standard), structure (Vasara's structure check),
 # then check (Vasara's verdict, which judges by both).
 forbid crates/leima/** \bpaja::|^\s*paja\s*=|\bpaja\.workspace\b|dependencies\.paja\b|\.\./paja\b -- Leima names nothing in Paja; move what both need into Leima
-forbid crates/leima/src/platform.rs crate::(git|hook|kaava|structure|check)\b -- platform.rs is Leima's lowest module; move what both need below both
-forbid crates/leima/src/git.rs crate::(hook|kaava|structure|check)\b -- git.rs is below that module; move what both need below both
-forbid crates/leima/src/hook*/** crate::(kaava|structure|check)\b -- the hook is below that module; move what both need below both
-forbid crates/leima/src/kaava*/** crate::(structure|check)\b -- the standard's reader is below that module; move what both need below both
+forbid crates/leima/src/platform.rs crate::(git|hook|kaava|session|structure|check)\b -- platform.rs is Leima's lowest module; move what both need below both
+forbid crates/leima/src/git.rs crate::(hook|kaava|session|structure|check)\b -- git.rs is below that module; move what both need below both
+forbid crates/leima/src/hook*/** crate::(kaava|session|structure|check)\b -- the hook is below that module; move what both need below both
+forbid crates/leima/src/kaava*/** crate::(session|structure|check)\b -- the standard's reader is below that module; move what both need below both
+forbid crates/leima/src/session*/** crate::(structure|check)\b -- open mode's bounds are below that module; move what both need below both
 forbid crates/leima/src/structure*/** crate::check\b -- the structure check is below Vasara's verdict; move what both need below both
 # The core's dependency order (docs/design/architecture.md, Units), lowest first, all above
 # Leima: events, home; sandbox, gh, redact, comment, design, run; ahjo; forge; jono; settings,

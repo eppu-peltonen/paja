@@ -2,9 +2,9 @@
 //! under. It keeps an agent inside its Ahjo environment: no pushing or GitHub, no network, no
 //! credentials, no factory state, and no changes to files outside its worktree.
 //!
-//! Mestari passes the environment's root, the factory's home and the programs agents may run
-//! explicitly (`paja hook --root <env> --home <home> --programs <list>`), because the `cwd`
-//! Claude Code reports moves when the agent runs `cd`.
+//! Sealed mode: Mestari passes the root, the home and the programs (`paja hook --root <env> --home
+//! <home> --programs <list>`), as the `cwd` Claude Code reports moves on `cd`. With none of them it
+//! is open mode, a session the person started (`open.rs`); allowed writes are noted (`notes.rs`).
 //!
 //! Shell commands are not parsed in general, since a shell has too many ways to hide a denied
 //! command. Instead a command must have one plain shape: an optional `cd` to the worktree's
@@ -25,19 +25,23 @@
 //! refuses to start one unless the hook both blocks a push and allows `git status`.
 
 use std::path::{Component, Path, PathBuf};
-use std::process::ExitCode;
 
 use anyhow::{bail, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
 mod commands;
+mod entry;
+mod notes;
+mod open;
 pub mod progress;
 mod protected;
 mod tokens;
 mod words;
 use commands::{decode_programs, valid_program};
 pub use commands::{encode_programs, Commands, COMMANDS_FILE};
+pub use entry::{run, run_open, Args, OpenBounds, HOOK_DEADLINE_SECS};
+pub use open::{self_test_open, Open};
 pub use protected::{
     encode as encode_protected, parse as parse_protected, parse_in as parse_protected_in,
     PROTECTED_FILE, RUST_NAMES,
@@ -60,8 +64,8 @@ pub struct HookInput {
 pub struct Bounds {
     /// The environment's worktree: the only place the agent may change files.
     pub root: PathBuf,
-    /// The factory's state directory. Agents never touch it, apart from `root` inside it.
-    pub home: PathBuf,
+    /// Who set the boundary: Mestari (sealed), or the session's own worktree (open).
+    pub mode: Mode,
     /// A reviewer: it reads the change and changes nothing, not even inside the worktree.
     pub read_only: bool,
     /// Dependency sources and the toolchain, readable although they sit outside the worktree:
@@ -76,13 +80,25 @@ pub struct Bounds {
     pub protected: Vec<String>,
 }
 
+/// The hook's two modes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// A session Mestari started, with the factory's state directory (`home`), which agents
+    /// never touch apart from `root` inside it.
+    Sealed { home: PathBuf },
+    /// A session the person started, and what open mode knows of it (`open.rs`).
+    Open(Open),
+}
+
 impl Bounds {
     /// Both paths must be absolute; Mestari always passes them.
     pub fn new(root: Option<PathBuf>, home: Option<PathBuf>) -> Result<Bounds> {
         match (root, home) {
             (Some(root), Some(home)) if root.is_absolute() && home.is_absolute() => Ok(Bounds {
                 root: resolve(&root),
-                home: resolve(&home),
+                mode: Mode::Sealed {
+                    home: resolve(&home),
+                },
                 read_only: false,
                 deps: dependency_roots(),
                 programs: vec!["cargo".into()],
@@ -104,42 +120,6 @@ fn dependency_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// How long the hook may take before it blocks. Mestari gives Claude Code a longer timeout.
-pub const HOOK_DEADLINE_SECS: u64 = 20;
-
-/// `paja hook`'s command line, which Mestari writes.
-#[derive(Debug, Clone, clap::Args)]
-pub struct Args {
-    /// The agent's environment: the only place it may change files.
-    #[arg(long)]
-    pub root: Option<PathBuf>,
-    /// The factory's home, which agents never touch.
-    #[arg(long)]
-    pub home: Option<PathBuf>,
-    /// A file the hook touches on every call, so Mestari can tell it really ran.
-    #[arg(long)]
-    pub stamp: Option<PathBuf>,
-    /// For reviewers: block every change, inside the worktree too.
-    #[arg(long)]
-    pub read_only: bool,
-    /// The programs besides local git the agent may run, comma-terminated (`cargo,npm,`;
-    /// `,` for none). Without it the hook blocks every call.
-    #[arg(long)]
-    pub programs: Option<String>,
-    /// The names no write may reach besides the built-in ones, from `.paja/protected` on the
-    /// default branch, comma-terminated as `--programs`. Without it: the Rust names.
-    #[arg(long)]
-    pub protected: Option<String>,
-    /// Run as the progress hook after a tool call instead, for a session of this many turns: it
-    /// judges nothing and only tells the agent how many it has used (`progress.rs`).
-    #[arg(long, conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected"])]
-    pub turns: Option<u32>,
-    /// Run as a stop hook instead: `leima check --quick` here, or given a file (`-` when not),
-    /// Mestari's, with the configuration it wrote there (`mestari/agent/deny_list/stop.rs`).
-    #[arg(long, num_args = 0..=1, default_missing_value = "-", conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected", "turns"])]
-    pub stop: Option<PathBuf>,
-}
-
 /// The boundary `args` describe. No `--programs` means no way to tell what is allowed, so it
 /// is an error, and the hook blocks everything.
 fn bounds_for(args: Args) -> Result<Bounds> {
@@ -159,53 +139,6 @@ fn bounds_for(args: Args) -> Result<Bounds> {
         },
         ..bounds
     })
-}
-
-/// `paja hook`: read one tool call on stdin and answer with an exit code Claude Code
-/// understands. 0 allows; 2 blocks, with the reason on stderr. Anything but a clear "allow"
-/// blocks, a panic included. With `--turns` it is the progress hook instead, which never blocks.
-pub fn run(args: Args) -> ExitCode {
-    if let Some(cap) = args.turns {
-        return progress::run(cap);
-    }
-    // A hook that runs past Claude Code's timeout counts as "allow"; block well before it.
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(HOOK_DEADLINE_SECS));
-        eprintln!("Blocked: Paja's deny-list hook took too long to decide, so it fails closed");
-        std::process::exit(2);
-    });
-    // A panic would exit 101, which Claude Code treats as "allow"; block instead.
-    std::panic::set_hook(Box::new(|info| {
-        eprintln!("Blocked: Paja's deny-list hook crashed ({info}), so it fails closed");
-        std::process::exit(2);
-    }));
-    // Proof for Mestari that Claude Code called the hook and it judged the call.
-    if let Some(stamp) = &args.stamp {
-        let _ = std::fs::write(stamp, b"");
-    }
-    let decision = (|| -> Result<Option<String>> {
-        // Read the call first, so the caller's write never meets a closed pipe.
-        let mut input = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        let bounds = bounds_for(args)?;
-        let input: HookInput = serde_json::from_str(&input)?;
-        check(&input, &bounds)
-    })();
-    match decision {
-        Ok(None) => ExitCode::SUCCESS,
-        Ok(Some(reason)) => {
-            eprintln!("Blocked by Paja's deny-list: {reason}");
-            ExitCode::from(2)
-        }
-        Err(err) => {
-            eprintln!(
-                "Blocked: Paja's deny-list hook couldn't decide ({err:#}), so it fails closed. \
-                 This is a hook setup problem, not the agent's: rebuild paja from main and \
-                 restart `paja run`"
-            );
-            ExitCode::from(2)
-        }
-    }
 }
 
 /// Cargo subcommands an agent may run, and the flags each accepts. The subcommand comes
@@ -677,7 +610,7 @@ fn check_read(path: &Path, b: &Bounds) -> Option<String> {
             crate::platform::shown(&full)
         ));
     }
-    if full.starts_with(&b.home) {
+    if matches!(&b.mode, Mode::Sealed { home } if full.starts_with(home)) {
         return Some(format!(
             "{} is the factory's own state; agents never touch it",
             crate::platform::shown(&full)
@@ -822,6 +755,9 @@ fn check_simple(
             crate::platform::shown(here),
             crate::platform::shown(&b.root)
         ));
+    }
+    if let Some(decision) = open::judge(program, args, here, b) {
+        return decision;
     }
     match *program {
         "cargo" if listed => check_cargo(args, b.read_only),

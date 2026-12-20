@@ -4,6 +4,8 @@
 # under review.
 crates/leima/src/hook.rs
 crates/leima/src/hook/
+crates/leima/src/session.rs
+crates/leima/src/session/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/paja/src/mestari/agent.rs
