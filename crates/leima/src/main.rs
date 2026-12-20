@@ -17,11 +17,16 @@ struct Cli {
 enum Command {
     /// Portti, the deny-list hook (Claude Code `PreToolUse`), with the arguments `paja hook`
     /// takes. Reads the call on stdin; exits 2 to block (also on any error) and 0 to allow. No
-    /// JSON: Claude Code reads only its exit code and stderr.
+    /// JSON: Claude Code reads only its exit code and stderr. With `--stop`, the stop hook:
+    /// `leima check --quick` in the current folder, exiting 2 with what failed on stderr.
     Hook(leima::hook::Args),
     /// Kaava, the standard in effect on the default branch: each file, where it was read from
     /// and what it holds.
     Kaava(KaavaArgs),
+    /// Vasara's verdict on the commit checked out: the structure rules, then each check, by the
+    /// standard on the default branch. Exits 0 when all passed, 2 when one failed (its last
+    /// lines on stderr) and 1 on any other error. A pass is stamped in the git directory.
+    Check(CheckArgs),
 }
 
 #[derive(clap::Args)]
@@ -38,23 +43,109 @@ struct KaavaArgs {
     json: bool,
 }
 
+#[derive(clap::Args)]
+struct CheckArgs {
+    /// The checkout.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// The default branch to read the standard from and judge against (a pull request's base,
+    /// `origin/main`), instead of `origin/HEAD`, else `origin/main`, else `main`.
+    #[arg(long)]
+    base: Option<String>,
+    /// The structure rules and the quick checks only, on the worktree as it stands, uncommitted
+    /// edits included. Never stamped.
+    #[arg(long)]
+    quick: bool,
+    /// Print one JSON value on stdout, errors as `{"error": "..."}`.
+    #[arg(long)]
+    json: bool,
+}
+
+/// How many of a failure's last lines `leima check` puts on stderr.
+const TAIL_LINES: usize = 40;
+
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Hook(args) => hook(args),
         Command::Kaava(args) => kaava(&args),
+        Command::Check(args) => check(&args),
     }
 }
 
 fn hook(args: leima::hook::Args) -> ExitCode {
-    if args.stop.is_some() {
-        // The builder's stop hook runs Mestari's quick checks, which are Paja's.
-        eprintln!(
-            "`leima hook --stop` is Mestari's stop hook, which runs as `paja hook --stop \
-             <config>`; point the Stop hook at paja"
-        );
-        return ExitCode::FAILURE;
+    match &args.stop {
+        Some(config) if config.as_os_str() == "-" => stop_hook(),
+        Some(_) => {
+            // Given a file, it is Mestari's stop hook, whose configuration is Paja's.
+            eprintln!(
+                "`leima hook --stop <config>` is Mestari's stop hook, which runs as `paja hook \
+                 --stop <config>`; point the Stop hook at paja, or run `leima hook --stop` with no \
+                 file"
+            );
+            ExitCode::FAILURE
+        }
+        None => leima::hook::run(args),
     }
-    leima::hook::run(args)
+}
+
+/// `leima hook --stop`: the quick check of the current folder. 2 sends the session back, with
+/// what failed on stderr; 0 lets it stop; 1 is any other error, which Claude Code shows and
+/// lets the session stop.
+fn stop_hook() -> ExitCode {
+    // Claude Code's input names the session; the verdict needs none of it.
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
+    match leima::check::check(std::path::Path::new("."), None, true) {
+        Ok(report) if report.passed => ExitCode::SUCCESS,
+        Ok(report) => {
+            eprintln!(
+                "Leima's quick check failed. Fix this, commit, and finish again:\n\n{}",
+                report.failure.unwrap_or_default()
+            );
+            ExitCode::from(2)
+        }
+        Err(err) => {
+            eprintln!("error: leima's stop hook could not run the quick check: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn check(args: &CheckArgs) -> ExitCode {
+    let checked = leima::check::check(&args.repo, args.base.as_deref(), args.quick);
+    let report = match checked {
+        Ok(report) => report,
+        Err(err) => return failed(&err, args.json),
+    };
+    if report.passed && !report.quick {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if let Err(err) = leima::check::stamp(&args.repo, &report, at) {
+            return failed(&err, args.json);
+        }
+    }
+    if args.json {
+        println!("{}", serde_json::json!(report));
+    } else {
+        println!("{}", leima::check::describe(&report));
+    }
+    if report.passed {
+        return ExitCode::SUCCESS;
+    }
+    if let Some(tail) = report.failure_tail(TAIL_LINES) {
+        eprintln!("{tail}");
+    }
+    ExitCode::from(2)
+}
+
+/// An error that kept a command from answering: as JSON on stdout or on stderr, exit 1.
+fn failed(err: &anyhow::Error, json: bool) -> ExitCode {
+    if json {
+        println!("{}", serde_json::json!({ "error": format!("{err:#}") }));
+    } else {
+        eprintln!("error: {err:#}");
+    }
+    ExitCode::FAILURE
 }
 
 fn kaava(args: &KaavaArgs) -> ExitCode {
@@ -73,8 +164,8 @@ fn kaava(args: &KaavaArgs) -> ExitCode {
         let kaava = leima::kaava::read(&args.repo, &on, &on)?;
         Ok((on, kaava))
     };
-    match (read(), args.json) {
-        (Ok((on, kaava)), true) => {
+    match read() {
+        Ok((on, kaava)) if args.json => {
             let value = serde_json::json!({
                 "on": on,
                 "commit": kaava.commit,
@@ -84,7 +175,7 @@ fn kaava(args: &KaavaArgs) -> ExitCode {
             println!("{value}");
             ExitCode::SUCCESS
         }
-        (Ok((on, kaava)), false) => {
+        Ok((on, kaava)) => {
             println!(
                 "Kaava on {on} ({}), from {}/",
                 kaava.commit,
@@ -100,13 +191,6 @@ fn kaava(args: &KaavaArgs) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        (Err(err), true) => {
-            println!("{}", serde_json::json!({ "error": format!("{err:#}") }));
-            ExitCode::FAILURE
-        }
-        (Err(err), false) => {
-            eprintln!("error: {err:#}");
-            ExitCode::FAILURE
-        }
+        Err(err) => failed(&err, args.json),
     }
 }

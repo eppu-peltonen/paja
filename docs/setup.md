@@ -585,6 +585,26 @@ claude plugin install paja --marketplace eppu-peltonen/paja
 Inside Claude Code, `/plugin install paja --marketplace eppu-peltonen/paja` does the same. Start Claude Code from inside
 the repository's checkout, because the MCP tools work on the checkout they run in.
 
+## Checking a commit yourself: `leima check`
+
+`leima check`, run in a checkout, gives Vasara's verdict on the commit checked out without starting Paja: the structure
+rules, then each command in `.paja/checks` (or `.leima/checks`), all read from the default branch as last fetched, so a
+branch that edits them is still judged by the default branch's. It prints each check with its result and the verdict
+(`--json` for one JSON value), and exits 0 when all passed, 2 when one failed (the end of what failed on stderr) and 1 on
+any other error.
+
+```sh
+git fetch origin
+leima check                      # the commit checked out; refuses uncommitted changes
+leima check --quick              # the worktree as it stands: the structure rules and .paja/quick only
+leima check --base origin/main   # judge against another branch, such as a pull request's base
+```
+
+The commands run directly in the checkout, with no sandbox: run it only where you would run the checks yourself. A full
+check that passes is stamped in the git directory (`leima/passed/<commit>` under `git rev-parse --git-common-dir`).
+In another harness, `leima hook --stop` as Claude Code's `Stop` hook runs `leima check --quick` each time a session
+wants to stop and sends it back while it fails. `docs/design/workflow.md` has the detail.
+
 ## CI
 
 Paja waits for the pull request's CI before it lands. `.paja/ci`, read from the default branch next to `.paja/checks`,

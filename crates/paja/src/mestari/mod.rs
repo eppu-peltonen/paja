@@ -2436,7 +2436,7 @@ fn vasara(
         let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
-    let (checks, structure) = (checks.len(), judgement.counts());
+    let (checks, structure) = (checks.len(), crate::structure::counts(&judgement));
     let repeated = judged.repeated;
     Ok(Judged::Passed(Passed {
         checks,

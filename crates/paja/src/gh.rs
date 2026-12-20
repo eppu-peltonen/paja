@@ -71,17 +71,8 @@ pub(crate) fn clip(text: &str) -> String {
 }
 
 /// `text`, or an ellipsis and as much of its end as fits when it is longer than `max` bytes:
-/// never more than `max` bytes, and never a split character.
-pub(crate) fn clip_to(text: &str, max: usize) -> String {
-    const ELLIPSIS: &str = "…";
-    if text.len() <= max {
-        return text.to_string();
-    }
-    format!(
-        "{ELLIPSIS}{}",
-        last(text, max.saturating_sub(ELLIPSIS.len()))
-    )
-}
+/// never more than `max` bytes, and never a split character ([`leima::check::clip_to`]).
+pub(crate) use leima::check::clip_to;
 
 /// The end of `text`, at most `keep` bytes of it, starting on a character boundary.
 fn last(text: &str, keep: usize) -> &str {

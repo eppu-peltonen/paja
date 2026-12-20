@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use leima::kaava::structure::{Forbid, Pattern};
+use crate::kaava::structure::{Forbid, Pattern};
 use serde::Serialize;
 
 /// A line a rule counted: its file and its number, from 1.
@@ -144,11 +144,11 @@ mod tests {
 
     fn rule(glob: &str, pattern: &str) -> Forbid {
         let line = format!("forbid {glob} {pattern} -- do it another way");
-        match leima::kaava::structure::parse(&line, "s", "main")
+        match crate::kaava::structure::parse(&line, "s", "main")
             .unwrap()
             .remove(0)
         {
-            leima::kaava::structure::Rule::Forbid(forbid) => forbid,
+            crate::kaava::structure::Rule::Forbid(forbid) => forbid,
             other => panic!("{other:?}"),
         }
     }
@@ -247,11 +247,11 @@ mod tests {
     fn skip_from_leaves_each_files_tests_out_of_the_count() {
         let forbid = rule("**", "use super::\\*");
         let skip =
-            match leima::kaava::structure::parse("skip-from ^#\\[cfg\\(test\\)\\]", "s", "main")
+            match crate::kaava::structure::parse("skip-from ^#\\[cfg\\(test\\)\\]", "s", "main")
                 .unwrap()
                 .remove(0)
             {
-                leima::kaava::structure::Rule::SkipFrom { pattern } => pattern,
+                crate::kaava::structure::Rule::SkipFrom { pattern } => pattern,
                 other => panic!("{other:?}"),
             };
         let text = "use super::*;\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n";

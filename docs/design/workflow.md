@@ -121,6 +121,35 @@ unchanged.
 `paja init` writes `.paja/quick` with the checks that run a formatter or linter it recognises, and `paja run --check`
 warns about a line of `.paja/quick` that isn't in `.paja/checks`.
 
+### The same verdict without the factory: `leima check`
+
+Vasara's judgement is Leima's (`crates/leima/src/structure.rs` and `check.rs`), so a harness session, a person and CI get
+the answer Mestari gets with one command. `leima check`, run in a checkout, judges the commit checked out (`HEAD`) by the
+standard on the default branch (`origin/HEAD`, else `origin/main`, else `main`, as last fetched; `--base <ref>` names
+another, such as a pull request's base; with none it stops and says to `git fetch origin`). It runs the structure rules
+first, then each command in the standard's `checks` in order: a structure failure runs no command, the first command
+that fails stops the rest, and a failed command that left the checkout as it was runs once more, its second run
+deciding. A run that changes the tree or its commits (`git status --porcelain` not empty, or `HEAD` moved) fails, and
+`leima check` leaves the change for you to look at, where Mestari puts it back. It prints each check with its result and
+one final verdict (`--json` prints the same as one value) and exits 0 when all passed, 2 when one failed, with the last
+40 lines of what failed on stderr, and 1 on any other error. It refuses to run with uncommitted changes, since it judges
+the commit, and says so. Commands run directly in the checkout with a POSIX shell, with no sandbox and no time limit:
+in CI, in a harness's own sandbox or on the host, wherever it was started.
+
+A full check that passes leaves a stamp in the git directory the repository's worktrees share (`git rev-parse
+--git-common-dir`), outside every worktree: `leima/passed/<commit>`, a JSON object with the `commit`, the default
+branch's commit whose standard judged it (`standard`), its name (`on`) and when it passed (`at`, seconds since the Unix
+epoch).
+
+`leima check --quick` judges the worktree as it stands, uncommitted edits included, by the structure rules and the quick
+checks only, and writes no stamp, so a session can run it when it wants to stop. `leima hook --stop` is that check as a
+Claude Code `Stop` hook in any harness: 2 sends the session back with what failed on stderr. Mestari's `paja hook --stop
+<file>` calls the same code, with each command run where Vasara runs it and the limits, the count and the
+nothing-to-check rule above kept by the hook. Where a command runs is always the caller's (`leima::check::Shell`).
+
+This repository's CI runs `leima check --base <the pull request's base>` as a job of its own, with `leima` built from the
+base, so a change can't alter the tool that judges it.
+
 ## The turn limit, as an agent sees it
 
 Every session runs under a turn cap (`max-turns` in `.paja/models`), a backstop against a session going in circles.

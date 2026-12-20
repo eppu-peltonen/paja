@@ -453,6 +453,20 @@ fn run_git(repo: &Path, args: &[&str]) -> Result<std::process::Output> {
         .context("running git (is it installed?)")
 }
 
+/// What `git args` printed in `repo`, trimmed, or an error naming the command and the folder.
+pub fn stdout_of(repo: &Path, args: &[&str]) -> Result<String> {
+    let output = run_git(repo, args)?;
+    if !output.status.success() {
+        bail!(
+            "git {} failed in {}: {}; run it from a git checkout",
+            args.join(" "),
+            repo.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 /// The error for a git command that failed while reading `spec`.
 fn git_failed(spec: &str, repo: &Path, what: &str, output: &std::process::Output) -> anyhow::Error {
     anyhow::anyhow!(

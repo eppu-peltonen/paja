@@ -16,7 +16,9 @@
     )
 )]
 
+pub mod check;
 pub mod git;
 pub mod hook;
 pub mod kaava;
 pub mod platform;
+pub mod structure;

@@ -7,7 +7,8 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-use super::{count_lines, glob_matches, judge, judged, tree, Finding, Judgement, Rule};
+use super::{glob_matches, Finding, Judgement, Rule};
+use leima::structure::{count_lines, files_at, judge, judged};
 
 /// A file and its lines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -39,7 +40,7 @@ pub(crate) fn standing(
 ) -> Result<Standing> {
     let rules = leima::kaava::read(repo, commit, branch)?.structure;
     let reads_files = rules.iter().any(|r| !matches!(r, Rule::SkipFrom { .. }));
-    let files = tree::files_at(repo, commit, |path| {
+    let files = files_at(repo, commit, |path| {
         (!reads_files || judged(&rules, path)) && within.iter().any(|g| glob_matches(g, path))
     })?;
     let Judgement { inherited, .. } = judge(&rules, &files, &files);

@@ -16,11 +16,12 @@ use serde_json::{json, Value};
 
 use crate::mestari::agent::git_identity;
 use crate::mestari::builder::ASK;
-use crate::mestari::checks::run_checks_in;
+use crate::mestari::checks::InSandbox;
 use crate::mestari::git;
 use crate::mestari::problems::PROBLEM;
 use crate::sandbox::{Backend, Choice, Sandbox, Why};
-use leima::kaava::File;
+use leima::check::{Ended, Outcome};
+use leima::kaava::{File, Kaava};
 
 /// How many failures in one session send it back; the last lets it stop.
 const TRIES: u32 = 3;
@@ -279,9 +280,6 @@ fn judge(config: &Path, input: &Value, problems: &mut Vec<String>) -> Result<Opt
     if nothing_to_check(changed(&config)?, last_message(input).as_deref()) {
         return Ok(None);
     }
-    if let Some(failure) = structure_failure(&config)? {
-        return Ok(Some(failure));
-    }
     quick_failure(&config, started, problems)
 }
 
@@ -293,17 +291,6 @@ fn changed(config: &Config) -> Result<bool> {
         &["ls-files", "--others", "--exclude-standard"],
     )?;
     Ok(!diff.trim().is_empty() || !new.trim().is_empty())
-}
-
-/// Vasara's structure check of the worktree as it stands, uncommitted edits included, by the
-/// standard's rules on the base.
-fn structure_failure(config: &Config) -> Result<Option<String>> {
-    let kaava = leima::kaava::read(&config.root, &config.base, BASE_NAME)?;
-    let rules = &kaava.structure;
-    let judgement = crate::structure::check_worktree(&config.root, rules, &config.base)?;
-    let file = kaava.path(File::Structure);
-    Ok((!judgement.failed.is_empty())
-        .then(|| crate::structure::feedback(&judgement, &file, BASE_NAME)))
 }
 
 /// Where the checks run: under `bwrap` when Vasara's do, else on the host.
@@ -323,43 +310,49 @@ fn sandbox_for(config: &Config) -> Result<std::sync::Arc<dyn Sandbox>> {
     crate::sandbox::start(&choice, &[], None, &config.programs, Path::new(&common))
 }
 
-/// The first quick check that fails, run where Vasara runs its checks, each within its own time
-/// and the hook's.
+/// What `leima check --quick` finds in the worktree ([`leima::check::quick`]): the structure
+/// check's failure, else the first quick check's, each check run where Vasara runs its checks
+/// within its own time and the hook's.
 fn quick_failure(
     config: &Config,
     started: Instant,
     problems: &mut Vec<String>,
 ) -> Result<Option<String>> {
+    // The structure rules from the base's standard; the quick checks Mestari gave the session.
+    let kaava = leima::kaava::read(&config.root, &config.base, BASE_NAME)?;
+    let kaava = Kaava {
+        quick: config.commands.clone(),
+        ..kaava
+    };
     let sandbox = sandbox_for(config)?;
     let identity = git_identity(&config.root);
     let (command_secs, hook_secs) = config.limits;
     let hook_ends = started + Duration::from_secs(hook_secs);
-    for check in &config.commands {
+    let mut shell = InSandbox::new(&*sandbox, &config.root, &identity, |cmd| {
+        if Instant::now() >= hook_ends {
+            return Ok(Ended::NoTimeLeft);
+        }
         let ends = hook_ends.min(Instant::now() + Duration::from_secs(command_secs));
-        let mut timed_out = false;
-        let checks = std::slice::from_ref(check);
-        let failed = run_checks_in(&*sandbox, &config.root, &identity, checks, |cmd| {
-            let ended = crate::platform::output_until_stopped_or(cmd, ends)?;
-            timed_out = ended.timed_out;
-            Ok(ended.output)
-        })?;
-        if timed_out {
-            problems.push(format!(
-                "Paja's quick check `{check}` ran out of time in the stop hook ({command_secs} s \
-                 a check, {hook_secs} s in all) and counted as passed; make it quicker or take it \
-                 out of {}",
-                config.quick
-            ));
-            if Instant::now() >= hook_ends {
-                return Ok(None);
-            }
-            continue;
-        }
-        if let Some(failed) = failed {
-            return Ok(Some(failed.feedback()));
-        }
+        let ended = crate::platform::output_until_stopped_or(cmd, ends)?;
+        Ok(match ended.timed_out {
+            true => Ended::TimedOut(ended.output),
+            false => Ended::Exited(ended.output),
+        })
+    })?;
+    let head = leima::git::commit_of(&config.root, "HEAD")?;
+    let report = leima::check::quick(&config.root, &head, (&kaava, BASE_NAME), &mut shell)?;
+    let timed_out = report
+        .checks
+        .iter()
+        .filter(|c| c.outcome == Outcome::TimedOut);
+    for checked in timed_out {
+        problems.push(format!(
+            "Paja's quick check `{}` ran out of time in the stop hook ({command_secs} s a check, \
+             {hook_secs} s in all) and counted as passed; make it quicker or take it out of {}",
+            checked.command, config.quick
+        ));
     }
-    Ok(None)
+    Ok(report.failure)
 }
 
 #[cfg(test)]

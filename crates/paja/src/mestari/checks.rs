@@ -1,5 +1,6 @@
 //! Runs Vasara's checks where the step's agents run ([`crate::sandbox::current`]), a failed one
-//! once more ([`judge`]).
+//! once more ([`judge`]). The running and the verdict are Leima's ([`leima::check`]); the
+//! sandbox each command runs in is Mestari's ([`InSandbox`]).
 //!
 //! Used by: `mod`, `detect`.
 
@@ -7,12 +8,14 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use anyhow::{Context, Result};
+use leima::check::{Ended, Shell};
+pub(super) use leima::check::{Failed, Ran};
 
 use super::agent::git_identity;
 use super::vcs::{Index, Vcs};
 use super::{progress, shown_paths};
 pub(super) use crate::run::Repeated;
-use crate::sandbox::{Run, Sandbox, Step};
+use crate::sandbox::{Run, Sandbox, ScratchHome, Step};
 
 /// Before the checks: rebuild the index when the branch left files hidden behind
 /// assume-unchanged or skip-worktree flags that sparse checkout doesn't set. The feedback for
@@ -53,23 +56,6 @@ pub(super) fn builder_programs(repo: &Path, base: &str) -> Result<Vec<String>> {
     Ok(leima::kaava::read(repo, base, base)?.commands.builder)
 }
 
-/// The first check command that failed in one run of the checks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Failed {
-    /// Where the command is in the checks that ran.
-    pub(super) at: usize,
-    pub(super) command: String,
-    /// What it printed, at most [`PRINTED_MAX`] bytes ([`printed`]).
-    pub(super) printed: String,
-}
-
-impl Failed {
-    /// The failure as the builder is told it.
-    pub(super) fn feedback(&self) -> String {
-        format!("`{}` failed:\n\n{}", self.command, self.printed)
-    }
-}
-
 /// The most bytes of the first run's output a repeated check's problem and its reviewers'
 /// note carry, so the problem stays whole in the log.
 const REPEATED_MAX: usize = 1500;
@@ -93,24 +79,6 @@ pub(super) fn problem(repeated: &Repeated) -> String {
     )
 }
 
-/// What one run of check commands left: the first that failed, and what the run changed in the
-/// worktree or its commits (`git status --porcelain`), which was put back.
-pub(super) struct Ran {
-    pub(super) failed: Option<Failed>,
-    pub(super) moved: Option<Vec<String>>,
-}
-
-impl Ran {
-    /// The failure the builder is told: the failed command's, or else the change the run made.
-    fn failure(self) -> Option<String> {
-        match (self.failed, self.moved) {
-            (Some(failed), _) => Some(failed.feedback()),
-            (None, Some(changed)) => Some(moved(&changed)),
-            (None, None) => None,
-        }
-    }
-}
-
 /// The check commands' verdict on a commit.
 pub(super) struct Verdict {
     /// What goes back to the builder; None when the checks passed.
@@ -119,36 +87,26 @@ pub(super) struct Verdict {
     pub(super) repeated: Option<Repeated>,
 }
 
-/// Judge a commit by `checks`, each run of them (all, or the failed one and those after it) made
-/// by `run` on that same commit. A command that fails in a run that left the worktree and its
-/// commits as they were runs once more, and the checks after it go on: the verdict is that
-/// second run's. Only one command is repeated, and only once.
+/// Judge a commit by `checks`, each run of them made by `run` on that same commit, which puts
+/// back what a run changed ([`leima::check::judge`]: a failed command runs once more).
 pub(super) fn judge(
     checks: &[String],
     mut run: impl FnMut(&[String]) -> Result<Ran>,
 ) -> Result<Verdict> {
-    let failed = match run(checks)? {
-        Ran {
-            failed: Some(failed),
-            moved: None,
-        } => failed,
-        ran => {
-            let failure = ran.failure();
-            return Ok(Verdict {
-                failure,
-                repeated: None,
-            });
+    let mut runs = 0;
+    let verdict = leima::check::judge(checks, |part| {
+        if runs > 0 {
+            progress(&format!(
+                "`{}` failed; running it once more on the same commit",
+                part[0]
+            ));
         }
-    };
-    progress(&format!(
-        "`{}` failed; running it once more on the same commit",
-        failed.command
-    ));
-    let again = run(&checks[failed.at..])?;
-    let passed_again = again.failed.as_ref().is_none_or(|f| f.at > 0);
+        runs += 1;
+        run(part)
+    })?;
     Ok(Verdict {
-        failure: again.failure(),
-        repeated: passed_again.then(|| repeated(&failed)),
+        failure: verdict.failure(true),
+        repeated: verdict.repeated.as_ref().map(repeated),
     })
 }
 
@@ -173,61 +131,48 @@ pub(super) fn run_checks_in(
     checks: &[String],
     mut run: impl FnMut(&mut Command) -> std::io::Result<Output>,
 ) -> Result<Option<Failed>> {
-    let home = crate::sandbox::scratch_home(sandbox, dir)?;
-    let step = Step {
-        dir,
-        home: &home,
-        identity,
-    };
-    for (at, check) in checks.iter().enumerate() {
-        let mut cmd = sandbox.command_for(&step, Run::Script(check))?;
-        let _ended = sandbox.step_end(&cmd);
-        let output = run(&mut cmd).with_context(|| format!("running check `{check}`"))?;
-        if !output.status.success() {
-            return Ok(Some(Failed {
-                at,
-                command: check.clone(),
-                printed: printed(&output),
-            }));
-        }
-    }
-    Ok(None)
+    let mut shell = InSandbox::new(sandbox, dir, identity, |cmd| run(cmd).map(Ended::Exited))?;
+    leima::check::run_each(&mut shell, checks)
 }
 
-/// The most bytes of a failed check's or measure's output its feedback holds.
-const PRINTED_MAX: usize = 8000;
-const STDOUT_LABEL: &str = "stdout:\n";
-const STDERR_LABEL: &str = "\n\nstderr:\n";
-
-/// What a failed check or measure printed, at most [`PRINTED_MAX`] bytes: the end of stdout and
-/// the end of stderr, each cut to its own share so that neither pushes the other out (a test
-/// runner names the failing test on one and logs on the other), labelled when both have text.
-fn printed(output: &Output) -> String {
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let (stdout, stderr) = (stdout.trim(), stderr.trim());
-    if stdout.is_empty() || stderr.is_empty() {
-        return crate::gh::clip_to(if stdout.is_empty() { stderr } else { stdout }, PRINTED_MAX);
-    }
-    let budget = PRINTED_MAX - STDOUT_LABEL.len() - STDERR_LABEL.len();
-    let (out_share, err_share) = shares(stdout.len(), stderr.len(), budget);
-    format!(
-        "{STDOUT_LABEL}{}{STDERR_LABEL}{}",
-        crate::gh::clip_to(stdout, out_share),
-        crate::gh::clip_to(stderr, err_share)
-    )
+/// Where Vasara's checks run: each command made by `sandbox` for the worktree `dir`, with a
+/// throwaway home they share and the owner's git `identity`, and run by `run`.
+pub(in crate::mestari) struct InSandbox<'a, F> {
+    sandbox: &'a dyn Sandbox,
+    dir: &'a Path,
+    home: ScratchHome,
+    identity: &'a [(&'a str, String)],
+    run: F,
 }
 
-/// How many of `budget` bytes go to each of two texts `a` and `b` bytes long: half each, and
-/// what one needs less than its half goes to the other.
-fn shares(a: usize, b: usize, budget: usize) -> (usize, usize) {
-    let half = budget / 2;
-    if a <= half {
-        (a, budget - a)
-    } else if b <= half {
-        (budget - b, b)
-    } else {
-        (half, budget - half)
+impl<'a, F: FnMut(&mut Command) -> std::io::Result<Ended>> InSandbox<'a, F> {
+    pub(in crate::mestari) fn new(
+        sandbox: &'a dyn Sandbox,
+        dir: &'a Path,
+        identity: &'a [(&'a str, String)],
+        run: F,
+    ) -> Result<Self> {
+        let home = crate::sandbox::scratch_home(sandbox, dir)?;
+        Ok(InSandbox {
+            sandbox,
+            dir,
+            home,
+            identity,
+            run,
+        })
+    }
+}
+
+impl<F: FnMut(&mut Command) -> std::io::Result<Ended>> Shell for InSandbox<'_, F> {
+    fn run(&mut self, check: &str) -> Result<Ended> {
+        let step = Step {
+            dir: self.dir,
+            home: &self.home,
+            identity: self.identity,
+        };
+        let mut cmd = self.sandbox.command_for(&step, Run::Script(check))?;
+        let _ended = self.sandbox.step_end(&cmd);
+        Ok((self.run)(&mut cmd)?)
     }
 }
 
@@ -266,43 +211,10 @@ fn run_measure_in(
     if !output.status.success() {
         anyhow::bail!(
             "the measure `{shown}` failed; fix it or the axis's `measure` line in .paja/huolto:\n\n{}",
-            printed(&output)
+            leima::check::printed(&output)
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// The most `git status` lines [`moved`] shows.
-const MOVED_SHOWN: usize = 20;
-
-/// Vasara's failure when running the checks changed the worktree or its commits. `changed` is
-/// `git status --porcelain` afterwards: naming the files lets the builder find what wrote them
-/// (a build that regenerates a tracked file, say) instead of guessing.
-pub(super) fn moved(changed: &[String]) -> String {
-    let mut text =
-        "Running the checks changed the worktree or its commits; the change was put back. \
-                    Tests and builds must not write to the source tree or commit."
-            .to_string();
-    if changed.is_empty() {
-        return text;
-    }
-    text.push_str(
-        " What the checks left changed (`git status --porcelain`; git-ignored files don't count):\n\n",
-    );
-    for line in changed.iter().take(MOVED_SHOWN) {
-        text.push_str(&format!("    {line}\n"));
-    }
-    if changed.len() > MOVED_SHOWN {
-        text.push_str(&format!(
-            "    ... and {} more\n",
-            changed.len() - MOVED_SHOWN
-        ));
-    }
-    text.push_str(
-        "\nA tracked file a check regenerates (generated code, a lockfile) must be committed as the \
-         check writes it, or the check must write it outside the tree.",
-    );
-    text
 }
 
 #[cfg(test)]
@@ -407,23 +319,6 @@ mod tests {
             assert_eq!(home, Path::new("/inside/home"));
             assert_eq!(identity, &["GIT_AUTHOR_NAME=Ann"]);
         }
-    }
-
-    #[test]
-    fn a_check_that_changes_the_tree_names_what_it_changed() {
-        assert!(!super::moved(&[]).contains("git status"));
-        let said = super::moved(&["M frontend/src/routeTree.gen.ts".into()]);
-        assert!(
-            said.contains("    M frontend/src/routeTree.gen.ts\n"),
-            "{said}"
-        );
-        let many: Vec<String> = (0..25).map(|n| format!("?? f{n}")).collect();
-        let said = super::moved(&many);
-        assert!(
-            said.contains("?? f19") && !said.contains("?? f20"),
-            "{said}"
-        );
-        assert!(said.contains("... and 5 more"), "{said}");
     }
 
     #[test]
