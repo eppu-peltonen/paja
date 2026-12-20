@@ -401,7 +401,8 @@ next steps: file an issue with `/paja:spec` (left out once the plan's issues are
 MCP tool `init` takes `connect` (and `repo`) for the same, `issues` too. It works for any local git project with commits, not only one `--new` made; one that already has a GitHub remote
 is set up with plain `paja init` instead.
 
-Paja Desk, which ran the same interview without a terminal, is archived: see [`archive/docs/desk.md`](../archive/docs/desk.md).
+Paja Desk, which ran the same interview without a terminal, is archived: see
+[`archive/docs/desk.md`](../archive/docs/desk.md).
 
 ### Generated skeletons
 
@@ -440,7 +441,7 @@ and a linter per language, each run by `.paja/checks`. `--json` prints `stack` a
 
 When a check fails, or the detection finds no check, nothing is committed: the folder stays with the files, the error
 names the check that failed (with its output) and says so, and you fix it there and commit by hand, or empty or remove
-the folder. A project made from a plan (`paja project make`, Desk's Make project) is different: its folder was empty or
+the folder. A project made from a plan (`paja project make`) is different: its folder was empty or
 missing before, so Paja empties it again (the folder stays) and the error says so; make it again, or send the plan back
 with a note first. The agent sessions (three, and one more for each fix asked for) each spend usage on the `init`
 model of `.paja/models` (the account's default here, as the new project has no such file yet). With a sandbox (`sbx`
@@ -629,8 +630,9 @@ review findings still open, listed in its pull request, or `.paja/models` names 
 role). Run in a terminal, it shows a desktop notification. Set `paja settings set notifications desktop` to get one
 without a terminal, or `off` to turn them off; `PAJA_NOTIFIER` overrides it for one shell: `desktop`, `none`, or a
 program of your own, which gets the title and the text as two arguments. To hear about it on your phone, put an
-`https://` URL, such as an ntfy topic, in the `push-url` setting (`paja settings set push-url <url>`), in `PAJA_NOTIFY` (which wins), or as the one line of
-`.paja/notify` on the default branch (used when neither is set); Paja POSTs a short text there with `curl`: the
+`https://` URL, such as an ntfy topic, in the `push-url` setting (`paja settings set push-url <url>`), in
+`PAJA_NOTIFY` (which wins), or as the one line of `.paja/notify` on the default branch (used when neither is set);
+Paja POSTs a short text there with `curl`: the
 repository, the issue's number and title (for a skipped role, the default branch and the role names from `.paja/models`,
 escaped and cut short), never the question or any local detail. A notice that can't be shown is reported once on stderr
 and the run carries on. An issue waiting for your answer also carries the `needs-answer` label of `.paja/labels`

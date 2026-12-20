@@ -17,8 +17,8 @@ cargo test
 ```
 
 They cover Leima and the core; nothing under `archive/` is built or checked. On Windows run the whole `cargo test`,
-since it builds the `fake_tool` example the smoke test's fake `gh` and `claude` run through. Agents Mestari starts run the checks their
-prompt names instead, since Vasara runs all three on their commit.
+since it builds the `fake_tool` example the smoke test's fake `gh` and `claude` run through. Agents Mestari starts run
+the checks their prompt names instead, since Vasara runs all three on their commit.
 
 Try the CLI against a throwaway home so you never touch real state:
 

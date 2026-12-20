@@ -6,7 +6,8 @@ ones equally well, and it is built by itself.
 
 Its heart is a headless core that holds environments, work, specs and orchestration. Everything else connects to it
 through one interface: Claude Code (desktop or CLI) for working hands-on, and the CLI for watching and steering the
-fleet (Paja Desk, the desktop app that did that, is archived in `archive/desk`). Claude Code is also the worker that writes the code, so Paja never reimplements an agent.
+fleet (Paja Desk, the desktop app that did that, is archived in `archive/desk`). Claude Code is also the worker that
+writes the code, so Paja never reimplements an agent.
 
 ## Principles
 

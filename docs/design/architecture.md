@@ -199,9 +199,9 @@ run starts in one named for the new name. A sync frees a closed, parked item's e
 repository had (`events::repos::former`). A rename also brings back a repository removed under its old name, since
 the sync that records it records the checkout too.
 
-`paja repo remove <owner/name>` (MCP `repo_remove`, Desk's Remove) takes a stale repository off the lists: it records
-`repo.removed` (`repo`), and `jono::removed` leaves the repository and its items out of Desk's repository list and every
-list of all repositories' items (`paja work list --all`, Desk's board) until a `work.*` event names it again. Nothing
+`paja repo remove <owner/name>` (MCP `repo_remove`) takes a stale repository off the lists: it records
+`repo.removed` (`repo`), and `jono::removed` leaves the repository and its items out of the repository list and every
+list of all repositories' items (`paja work list --all`) until a `work.*` event names it again. Nothing
 is deleted. A sync in a removed repository's checkout always records `work.checkout`, so adding its folder again brings
 it back. A name the log has no `work.*` event for is refused, so a typo removes nothing.
 
@@ -402,7 +402,7 @@ next weekly run (`survey/due.rs`). Each run is recorded as `huolto.ran` (`{repo,
 proposals: [{kind, title, problems, number, issue}], refused, model, steps, measure, new, seen, gone}`, with `too_big`
 when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
 events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
-measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`, Desk's Huolto page) prints `{repo, axes:
+measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`) prints `{repo, axes:
 [{axis, open, measures}]}`, replayed from the log, each axis the default branch declares first, then any other with a record; each open problem carries `found_ms`, when it was first found, and `issue`, the unanswered proposal citing it. Posti sends one `surveyed` notice when a run filed or failed
 to file any. `--json` with `--axis` prints `{repo, base, findings, measure, new, seen, gone}` (and `measured`,
 `too_big`) with each finding's full spec and its `issue`: `{state: "filed" |
@@ -421,8 +421,8 @@ next status change (see [landing](./landing.md)). `paja work set <issue> waiting
 `work_set`) parks an item on something outside the factory, such as a real usage-limit hit to capture, so nobody is
 asked: the note is required, no run of this home claims it, Posti sends nothing, an escalated item's needs-answer label
 comes off, and `paja factory status` lists it after the queued items in `waiting`, with `why` saying what it waits for and
-`outside` true (as for an item another home set waiting), so Paja Desk shows it in its Next region and Jono's station
-apart from the queue, and never under needs you. The issue gets the waiting label (the work label and `-waiting`), so no
+`outside` true (as for an item another home set waiting), so it shows apart from the queue, and never under
+needs you. The issue gets the waiting label (the work label and `-waiting`), so no
 factory of any home takes it: a claim on it never goes stale, as with the needs-answer label; a sync records an issue
 with the label and no claim as held by `none (labelled waiting)`; and a factory that claims an issue which got the label
 since its last sync finds it on the read-back, deletes its own claim comment and records the item as held. Stop a run
@@ -508,7 +508,7 @@ fix on the default branch is all it takes. That holds even when the queue is emp
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
 OS file lock, `runs/<owner>@<name>@any.lock`, the repository's run marker: a factory and its workers, or runs on different
 items, hold it together, and it covers the gaps no item's lock does (a loop sleeping between items, a run still
-starting). `Home::repo_run_held` probes it with a brief exclusive try, so Desk can tell that some run is going;
+starting). `Home::repo_run_held` probes it with a brief exclusive try, so a caller can tell that some run is going;
 `Home::hold_repo_run` waits out such a probe for a few seconds before giving up. While it works on an item the run holds
 an OS file lock, `runs/<owner>@<name>@<issue>.lock` in the home, which the operating system releases however the process
 ends. An
@@ -537,7 +537,7 @@ the checks or the review; a change both reviewers passed still lands): the round
 `stopped`, the item stays active for the next run, and the run reports `{"outcome": "stopped"}`; `--every` stops its
 loop too. Any error after a Ctrl-C ends the same way rather than parking the item, unless the repository was tampered
 with. A second Ctrl-C ends the running agent or check with every process it started and stops at once. A program that
-starts `paja run` without a terminal (Paja Desk) passes `--stop-on-stdin` and writes a `stop` or `stop now` line to its
+starts `paja run` without a terminal passes `--stop-on-stdin` and writes a `stop` or `stop now` line to its
 stdin instead, which counts as the first or second Ctrl-C on every platform (the first stop's message then names
 `stop now`, not a second Ctrl-C); stdin closing leaves the run going. A stdout nobody reads any more (that program
 exited) loses the report but not the run: Paja doesn't panic on it, and the exit code still says how the run ended.
@@ -655,7 +655,7 @@ at most every 10 seconds, keeping the last reading in between (`pool/disk.rs`). 
 admits one, after pruning what is safe to remove when the disk has no room (so at most every 10 seconds too), so it never
 stands still. Where the disk isn't Paja's to keep clear (no sandbox, or none started yet), nothing is held back. When
 the factory begins or stops holding queued items back for space it records `pool.disk` (`repo`, `waits`, `free`,
-`needed`), and while the latest one since the factory started `waits`, `paja factory status` and Paja Desk say each such
+`needed`), and while the latest one since the factory started `waits`, `paja factory status` says each such
 item waits for disk space, with the free and the needed space.
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the factory, and any interrupt a
@@ -669,8 +669,8 @@ is gone, stops the same way.
 `paja factory status` shows the worker holding the turn (`landing`) and the merging queue (`merging`, longest waiting first),
 from each worker's latest `run.merging`, `run.landing`, `run.round` or `run.landed`.
 
-`pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
-MCP tool and Paja Desk, which only draws it. Each worker has `round` (1 up to the eight rounds a change can get: the review round, from `run.step` and the
+`pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI and the
+MCP tool. Each worker has `round` (1 up to the eight rounds a change can get: the review round, from `run.step` and the
 `next` of a `run.round` that goes on), `admitted_ms` (its `pool.admitted`), `tokens` (input, output and cache of the
 item's finished rounds, counted as `paja usage` does, plus what its round under way spent so far) next to `spent_usd`
 and `uncosted_tokens` (the part of `tokens` whose cost isn't in `spent_usd` yet), `area` (the longest directory its `paths`
@@ -688,13 +688,13 @@ name is the one Paja gives that repository's environment of that kind. `run.chec
 `structure` (`over` and `inherited`, the counts of findings, files over budget and `forbid` rules, the structure check failed and let pass) and
 `run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
 
-`paja factory board` (`mestari::board`, the `pool_board` MCP tool, Paja Desk's board) puts every work item of the
+`paja factory board` (`mestari::board`, the `pool_board` MCP tool) puts every work item of the
 repository on a card in the column of its state, replayed from the log with the factory rebuilt as `pool::status` does:
 `backlog` (open queued items held back by something other than a worker, with `blocked` saying what, from the waiting
 item's `why`, and items set `waiting`), `ready` (waiting only for a free worker, or for a factory to run them), `needs_you`
-(open escalated items, with `needs_you_closed` holding those whose issue was closed, which Desk folds under the column
-and doesn't count), `running` (active items and those on a worker, by worker, with `worker` and `stage`: the worker's
-stage, or `fix` for its fix step, else the stage in progress) and `done` (landed items, newest landing first, the
+(open escalated items, with `needs_you_closed` holding those whose issue was closed, which aren't counted), `running`
+(active items and those on a worker, by worker, with `worker` and `stage`: the worker's stage, or `fix` for its fix
+step, else the stage in progress) and `done` (landed items, newest landing first, the
 latest 30, with `done_total` counting them all). A card has `number`, `title`, `url`, `cost_usd` and `tokens` (the
 item's `usage`, every run), `started_ms` (its first `run.started`), `landed_ms`, `took_ms` (from one to the other) and
 `stages`, from the item's latest run: `plan` (`now` while its latest `pool.planning` has no `pool.planned` after it,
@@ -876,7 +876,7 @@ three more):
    A new project is planned before it is made, by Mestari's planning interview (`mestari/interview.rs`): `paja project
    start | answer | show | make` and the MCP tools `project_start`, `project_answer`, `project_show`, `project_make` and
    `project_unconnected`, which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a
-   loop, and Desk's New project steps through them. The interview is a tree of open decisions, kept only in the event
+   loop. The interview is a tree of open decisions, kept only in the event
    log (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
    `interview.filed`, `interview.plan_filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
    folder and name, each written under the home lock. What happens next (ask a round, settle the rest by Mestari's
@@ -895,7 +895,7 @@ three more):
    problem, who uses it, v1 stories, what is left out, every decision with who made it, the stacks (the languages and
    frameworks only, at most four, which the skeleton is made for; `init` makes each a usable `--stack` name before it is
    checked, a character a name can't hold, such as a comma or a bracket, becoming a space), the technologies (a short
-   name for every one the plan uses, which Desk's Review plan and `docs/plan.md` show; a plan written before them shows
+   name for every one the plan uses, which `docs/plan.md` shows; a plan written before them shows
    its stacks) and one to eight milestones (`interview/plan.rs`), each a goal and two to fifteen items, one spec item
    or one pull request's change each, depending on earlier items as `<milestone>.<item>`; a plan recorded with a flat
    `issues` list replays as one milestone. With a spec, the plan maps each of its parts (headings `#` to `####` and the
@@ -913,11 +913,11 @@ three more):
    numbers, which Mestari builds, reviews and lands like any docs change, recorded as `interview.plan_filed`; a
    milestone is filed once its items and that issue are, so a run after a failure files only what is missing.
    Nothing waits for the person. A made project with no checkout recorded in its folder (connected or not) is unconnected
-   (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), and Desk's Repositories lists it until it is
+   (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), which lists it until it is
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.
 
-   `paja run` (and Desk's Start, which starts it) on a repository whose default branch has no `.paja/checks` sets it
+   `paja run` on a repository whose default branch has no `.paja/checks` sets it
    up first (`init/start.rs`, called from `main.rs` before the pass or the factory, never by a factory's worker): it opens
    the setup pull request as `paja init` does, or takes up the open one from this repository's `paja/init` (a fork's
    branch of that name never counts), refuses one that changes anything but what the setup writes, waits for its CI
@@ -1011,8 +1011,7 @@ active waits too, since its next build would be held by the same window. A chang
 `weekly-limit` setting made after that worker started releases it (a changed `window` line in `.paja/models` doesn't, as
 for a recorded hold), and so does a later worker of the repository that ended otherwise. `paja factory status` (and MCP's
 `pool_status`) carries the pause as `paused: {until_ms, why}`, null while nothing holds the factory back, and its queued
-items wait with "paused until a usage window resets at …"; Paja Desk shows the factory as paused and the line under its bar
-says until when and why.
+items wait with "paused until a usage window resets at …".
 
 **Usage checks.** Paja learns how much of a window is used only from what a session reports, so a window reset early
 would hold the factory until the reset recorded from an old reading. A paused factory therefore checks the window itself: once
@@ -1022,7 +1021,7 @@ settings files or MCP servers, a throwaway `PAJA_HOME`) and reads the window fro
 the agents run, in the sandbox when there is one (which has its own sign-in, and may be signed in to another account
 than the host), else on the host in an empty scratch folder; it can't run a command or touch a file, so it needs no
 hook. The check runs on a thread of its own, so the factory's ticks go on meanwhile, and a factory starts at most one a minute
-whatever the log says. `paja factory check-usage` (MCP `pool_check_usage`, Desk's **Check usage now** on the pause line)
+whatever the log says. `paja factory check-usage` (MCP `pool_check_usage`)
 runs the same check by hand. Each is recorded as `usage.checked`: `{step, held, resets_at, why, rejected}`, judged by
 the shares of the repository that ran it (the settings, else its `.paja/models` on the default branch's tip), or
 `{error}` (with the step, when there was one). A check's step is the latest reading of the window that later runs judge
@@ -1115,7 +1114,7 @@ remote-tracking ref, which a merged pull request's deleted branch or any `git fe
 that Vasara's checks passed on a commit. A round can be recorded twice in one run: a later `run.round` for the same
 `round` is how that round ended, such as a round approved for landing that then fails at the turn to land (a conflict or
 failed checks on the latest default branch, or failed CI) or errors. Readers take the later record: the `run` of `paja
-work show` (and Paja Desk's run view) shows the round once, with the later verdict and detail in place of the earlier
+work show` shows the round once, with the later verdict and detail in place of the earlier
 ones and the steps of both. A `run.round` of a round after which the loop goes on carries `next`: the `feedback` for the
 next build and the `prior` review (`reviewed` commit, `blockers`, `follow_ups`, clipped like `detail`) or null, and with
 no `prior` the `noted` findings outside the change the latest review named, for the next review. A round whose review
@@ -1137,7 +1136,7 @@ session ends, one more event holds its result's own totals and, for a session th
 (Claude Code says what a session cost only in its result, and a resumed one's result counts the earlier rounds too).
 Only an item's run records these (an agent outside a step, such as a planner or a spec draft, records none, nor does
 the arbiter, whose spend `run.arbitrated` keeps rather than a `run.round`), and
-they aren't `run.` events, so they stay out of the activity Desk streams. `pool::status` counts, for each worker, the
+they aren't `run.` events, so they stay out of the run's activity. `pool::status` counts, for each worker, the
 latest event of each session recorded after the item's latest `run.round`; that round's own figures replace them once
 it is recorded. A round that stops on an error still records the steps that
 already ran, as a `run.round` with verdict `error` and the error as its detail, before the item is parked. A field the
@@ -1249,8 +1248,7 @@ A post or edit is recorded as `record.posted` (`repo`, `number`, `target` `pr` o
 failed `gh` call (the lookup, the post, the edit or the pull request body's link) is recorded as `record.failed`
 (`repo`, `number`, `target`, the redacted `error`) and said on stderr, and never stops a round, an escalation or a
 landing. `record = off` in `.paja/open` on the default branch, read through `ahjo::show_on_default_branch`, turns
-publishing off: nothing is posted, edited or linked. Paja Desk's item view shows the same published text read-only,
-whatever `.paja/open` says.
+publishing off: nothing is posted, edited or linked.
 
 #### Transcripts: `paja-records`
 
@@ -1352,7 +1350,7 @@ and its failure to say for 30 seconds. `paja run --check` finds the branch the s
 
 Each attempt appends `notify.sent` or `notify.failed` (`repo`, `number`, `kind`: `escalated`, `left_findings`,
 `pass_failed`, `stopped` or `skipped_role`, `channel`, the `error`, and for `skipped_role` the roles it named as
-`subject`), so Paja Desk can show the same inbox. A notice that can't be delivered never stops the run: it says so on
+`subject`), so a front end can show the same inbox. A notice that can't be delivered never stops the run: it says so on
 stderr once per channel, and every notifier is stopped after 15 seconds. The other waits are 15 seconds too: the
 repository name Jono asks `gh` for (the notice goes without it after that), the default branch's name Posti asks `gh`
 for when it reads `.paja/notify`, and the home lock its record waits for (the record is skipped after that), and a `gh`
@@ -1481,7 +1479,7 @@ recommended; Paja uses it whenever `sbx` is installed.
   with a protected, owner-only ACL in one step (no window where the parent's applies), and the factory's hook
   directory is created that way or, if it exists, checked before every run to be owned by this user and closed to
   everyone else. Keep `PAJA_HOME` under the user profile (the default), so nobody else can rename the hook directory
-  away. `paja run --check` (and Paja Desk's Start, which runs it) checks the home itself less strictly: owned by this
+  away. `paja run --check` checks the home itself less strictly: owned by this
   user and open to no account but this user, SYSTEM, Administrators and CREATOR OWNER (which stands for whoever creates
   something in it), set on it or inherited, as a folder in the profile is. SYSTEM and Administrators can take any
   folder anyway. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for hooks on Windows, and Git Bash
@@ -1559,8 +1557,8 @@ sandbox below closes when it is on.
 
 ### Settings
 
-The person's own choices for this machine are Paja's settings (`settings.rs`), so setting Paja up is filling in Paja
-Desk's **Settings** or running `paja settings set <key> <value>` (`paja settings reset <key>` for the default; MCP
+The person's own choices for this machine are Paja's settings (`settings.rs`), so setting Paja up is running
+`paja settings set <key> <value>` (`paja settings reset <key>` for the default; MCP
 tools `settings` and `settings_set`), not editing files or variables. Each change is a `settings.set` event,
 `{key, value}`, with a null value for back to the default; the latest one for a key decides, and a value that no
 longer fits its setting (written by another Paja) or a key this Paja doesn't know counts as unset, so the log stays the
@@ -1571,7 +1569,7 @@ and agents run with a throwaway home, so they can't change them.
 | --- | --- | --- | --- |
 | `session-limit` | 1 to 100 (percent) | 90 | The session (five-hour) window's share from which Mestari starts no build or claim. Set, it wins over `window` in `.paja/models` |
 | `weekly-limit` | 1 to 100 (percent) | 95 | The same for a weekly (seven-day) window. Set, it wins over `window weekly` |
-| `check-every` | 1 to 1440 (minutes) | 5 | How often a run Desk keeps going (**Keep running**, **Start**) checks an empty queue: Desk passes it as `--every` |
+| `check-every` | 1 to 1440 (minutes) | 5 | How often a kept-running run checks an empty queue, for a program that starts `paja run --every` with it |
 | `notifications` | `auto`, `desktop`, `off` | `auto` | Posti's local channel when `PAJA_NOTIFIER` is unset |
 | `push-url` | an `https://` URL (`http://` only for this machine) | none | Posti's push channel when `PAJA_NOTIFY` is unset; it wins over `.paja/notify` |
 | `unattended-host` | `refuse`, `allow` | `refuse` | Whether a run nobody confirms may start on the host (see The sandbox) |
@@ -1585,9 +1583,9 @@ a repository decides for itself (its checks, high-risk paths, models and turn ca
 from the default branch, out of reach of the change under review.
 
 One choice is a repository's rather than the machine's: the model an agent role runs on there. The person picks it in
-Desk's Settings, under **Models for** the repository chosen in Desk (a dropdown per role: the file's model, then
-`suggested`, Paja's list of models; and one of `efforts`), or with `paja settings model <role> <model>
-[--effort <effort>]` (`--reset` to hand the role back to the file; `paja settings models` lists them; MCP tools
+the settings (from the file's model, then `suggested`, Paja's list of models; and one of `efforts`), with
+`paja settings model <role> <model> [--effort <effort>]` (`--reset` to hand the role back to the file; `paja settings
+models` lists them; MCP tools
 `models` and `models_set`). Each choice is a `settings.model` event, `{repo, role, model, effort}`, keyed by the
 repository's `owner/name`, with a null model for back to the file. A role with a choice runs on it instead of its line
 in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) still apply. Every role but `init`, which
@@ -1681,9 +1679,8 @@ locks, which a new sandbox holds while it starts.
   checks never see it, and `PAJA_SBX` stays as the person set it), so no worker runs on the host after another ran in the
   sandbox. The factory's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
   run on the host, when a later step finds none on `PATH`, and its run check fails the sandbox check. The probe can't
-  tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk
-  passes its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the
-  progress line) and in its Check (the run check's sandbox check), and a failing check stops it starting a run.
+  tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). A run
+  shows the backend in its output (the progress line), and `paja run --check` in its sandbox check.
 - **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If a sandbox was
   chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
   start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
@@ -1698,7 +1695,7 @@ locks, which a new sandbox holds while it starts.
   own `sbx` is never used). The `bwrap` tests use the real one on Linux, which CI's Linux job installs, and are skipped
   with a message elsewhere.
 - **Unattended on the host.** A run nobody confirms (`confirm` is false in `main.rs`: `--every`, `--yes`,
-  `--stop-on-stdin`, or no terminal, which covers every run Paja Desk starts) starts with its agents on the host
+  `--stop-on-stdin`, or no terminal) starts with its agents on the host
   (`backend_why` `off`, `not_found`, `bwrap_failed`, or `bwrap`, which confines the checks only) only when the `unattended-host` setting is `allow`. Mestari asks the sandbox whether code inside can
   reach the person's files; when it can, the decision is `sandbox::may_start`, which takes whether the run is
   confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes it with the

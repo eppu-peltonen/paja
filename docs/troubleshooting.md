@@ -82,14 +82,16 @@ Docker Sandboxes (`sbx`) so runs are sandboxed, or let unattended runs start wit
 unattended-host allow` (in Paja Desk: Settings, "Unattended runs without a sandbox")
 ```
 
-`paja run --every`, `--workers`, `--yes`, `--stop-on-stdin` and a run without a terminal ask nobody before they start. Without a sandbox they stop here, before anything is claimed; a loop or a factory ends
-instead of trying again. Two ways out:
+`paja run --every`, `--workers`, `--yes`, `--stop-on-stdin` and a run without a terminal ask nobody before they
+start. Without a sandbox they stop here, before anything is claimed; a loop or a factory ends instead of trying again.
+Two ways out:
 
 - Install [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`), so agents and checks run in a sandbox (see
   [`safety.md`](./safety.md)). When the error says `PAJA_SBX is off`, unset `PAJA_SBX` too: `off` keeps runs on your
   machine even with `sbx` installed.
-- Or let unattended runs start without a sandbox: `paja settings set unattended-host allow`. Agents and the code they write then run directly on your computer, as you, with
-  your files and sign-ins, without asking. `paja settings reset unattended-host` takes it back.
+- Or let unattended runs start without a sandbox: `paja settings set unattended-host allow`. Agents and the code they
+  write then run directly on your computer, as you, with your files and sign-ins, without asking. `paja settings reset
+  unattended-host` takes it back.
 
 A single `paja run` on a terminal still asks "Go ahead?" and starts when you answer yes. `paja run --check` says which
 it will be.
