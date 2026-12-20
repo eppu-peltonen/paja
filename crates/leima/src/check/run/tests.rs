@@ -7,7 +7,7 @@ fn exited(code: i32) -> ExitStatus {
     #[cfg(unix)]
     let status = std::os::unix::process::ExitStatusExt::from_raw(code << 8);
     #[cfg(windows)]
-    let status = std::os::windows::process::ExitStatusExt::from_raw(u32::try_from(code).unwrap());
+    let status = std::os::windows::process::ExitStatusExt::from_raw(code.cast_unsigned());
     status
 }
 
