@@ -1,10 +1,9 @@
 use std::path::Path;
-use std::process::Command;
 
 use super::{boundary_touched, is_high_risk, read, File, Folder};
 
 fn git(repo: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = crate::platform::command("git")
         .arg("-C")
         .arg(repo)
         .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
@@ -149,6 +148,41 @@ fn the_standard_in_both_folders_says_to_move_it() {
         err.contains(".paja/high-risk") && err.contains("move"),
         "{err}"
     );
+}
+
+/// Commit `path` as a symbolic link to `target`, whatever the file system can hold.
+fn commit_link(repo: &Path, path: &str, target: &str) {
+    std::fs::write(repo.join("target.txt"), target).unwrap();
+    let out = crate::platform::command("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["hash-object", "-w", "target.txt"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let blob = String::from_utf8(out.stdout).unwrap();
+    let cacheinfo = format!("120000,{},{path}", blob.trim());
+    git(repo, &["update-index", "--add", "--cacheinfo", &cacheinfo]);
+    git(repo, &["commit", "-q", "-m", "link"]);
+}
+
+#[test]
+fn a_linked_file_is_followed_and_a_linked_folder_is_refused() {
+    let dir = repo(&[
+        (".paja/checks", "cargo test\n"),
+        ("ci/quick", "cargo fmt\n"),
+    ]);
+    commit_link(dir.path(), ".paja/quick", "../ci/quick");
+    let kaava = read(dir.path(), "main", "main").unwrap();
+    assert_eq!(kaava.checks, ["cargo test"]);
+    assert_eq!(kaava.quick, ["cargo fmt"]);
+    assert!(kaava.has(File::Quick));
+
+    let dir = repo(&[("elsewhere/checks", "cargo test\n")]);
+    commit_link(dir.path(), ".paja", "elsewhere");
+    let err = read(dir.path(), "main", "main").unwrap_err();
+    assert_eq!(err.path.as_deref(), Some(".paja/checks"), "{err}");
+    assert!(err.to_string().contains("not a folder"), "{err}");
 }
 
 #[test]

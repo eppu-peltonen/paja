@@ -97,7 +97,10 @@ writes them, and test code are exempt):
 | `commands` | the programs agents may run (the hook's `Commands`) | `cargo` for every role |
 
 `read` takes the repository and a commit, nothing of Paja's, and reads every file from that one commit with git, never
-from a worktree. It looks in `.leima/`, and in `.paja/` when the commit has no `.leima/`; Paja's own files (`models`,
+from a worktree, with a few gits for the whole standard: one `ls-tree` lists both folders and one `cat-file --batch`
+reads the files there (`git::listed`, `git::blobs`), since starting a process is slow on Windows; a link, or a folder
+that isn't one, goes through `show_at`, which follows or refuses it. It looks in `.leima/`, and in `.paja/` when the
+commit has no `.leima/`; Paja's own files (`models`,
 `labels`, `queue`, `ci`, `notify`, `setup`, `huolto`, `open`) stay in `.paja/` either way. A commit with standard files
 in both folders is an error that says to move them into `.leima/`. A missing file holds its default and
 `Kaava::has` says it is missing; a file that can't be read or parsed is an `Unreadable` error naming the file (its

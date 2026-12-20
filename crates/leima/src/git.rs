@@ -133,32 +133,130 @@ pub fn show_at(repo: &Path, rev: &str, path: &str) -> Result<Option<String>> {
     Ok(file)
 }
 
-/// The names in the folder `folder` at `commit` (a commit id), a path from the top of the tree;
-/// none when the commit has no such folder.
-pub fn names_in(repo: &Path, commit: &str, folder: &str) -> Result<Vec<String>> {
-    let spec = format!("{commit}:{folder}");
-    let inside = format!("{folder}/");
-    let listed = run_git(
-        repo,
-        &[
-            "--literal-pathspecs",
-            "ls-tree",
-            "--full-tree",
-            "--name-only",
-            "-z",
-            commit,
-            "--",
-            &inside,
-        ],
-    )?;
-    if !listed.status.success() {
-        return Err(git_failed(&spec, repo, "git ls-tree", &listed));
+/// What a path in a commit's tree is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A regular file, executable or not.
+    File,
+    /// A symbolic link.
+    Link,
+    Folder,
+    /// A submodule's commit, or anything else that is not one of the above.
+    Other,
+}
+
+/// One path in a commit's tree, as [`listed`] lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    /// From the top of the tree, written with `/`.
+    pub path: String,
+    pub kind: Kind,
+    /// The object it names, for [`blobs`].
+    pub object: String,
+}
+
+/// Every path at and below each of `folders` (paths from the top of the tree) at `commit` (a
+/// commit id), the folders' own entries among them: one git for what would be a git a path.
+/// A folder the commit lacks lists nothing.
+pub fn listed(repo: &Path, commit: &str, folders: &[&str]) -> Result<Vec<Listed>> {
+    let spec = format!("{commit}:{}", folders.join(","));
+    let mut args = vec![
+        "--literal-pathspecs",
+        "ls-tree",
+        "-r",
+        "-t",
+        "--full-tree",
+        "-z",
+        commit,
+        "--",
+    ];
+    args.extend_from_slice(folders);
+    let output = run_git(repo, &args)?;
+    if !output.status.success() {
+        return Err(git_failed(&spec, repo, "git ls-tree", &output));
     }
-    Ok(String::from_utf8_lossy(&listed.stdout)
+    String::from_utf8_lossy(&output.stdout)
         .split('\0')
-        .filter_map(|path| path.strip_prefix(inside.as_str()))
-        .map(str::to_string)
-        .collect())
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            // `<mode> <type> <object>\t<path>`.
+            let parsed = entry.split_once('\t').and_then(|(head, path)| {
+                let mut fields = head.split(' ');
+                let (mode, object) = (fields.next()?, fields.nth(1)?);
+                let kind = match mode {
+                    "100644" | "100755" => Kind::File,
+                    "120000" => Kind::Link,
+                    "040000" => Kind::Folder,
+                    _ => Kind::Other,
+                };
+                Some(Listed {
+                    path: path.to_string(),
+                    kind,
+                    object: object.to_string(),
+                })
+            });
+            parsed.with_context(|| format!("reading {spec}: git ls-tree printed {entry:?}"))
+        })
+        .collect()
+}
+
+/// The content of each blob in `objects` (ids [`listed`] gave), in order, read by one git.
+/// `spec` names what is read, for errors.
+pub fn blobs(repo: &Path, objects: &[&str], spec: &str) -> Result<Vec<Vec<u8>>> {
+    use std::io::Write;
+    if objects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut child = command()
+        .arg("-C")
+        .arg(repo)
+        .args(["cat-file", "--batch"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .context("running git (is it installed?)")?;
+    // A few ids a line each: small enough to write whole before reading the answer.
+    let input = objects
+        .iter()
+        .map(|id| format!("{id}\n"))
+        .collect::<String>();
+    child
+        .stdin
+        .take()
+        .context("git cat-file has no input")?
+        .write_all(input.as_bytes())
+        .with_context(|| format!("reading {spec}: writing to git cat-file"))?;
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(git_failed(spec, repo, "git cat-file --batch", &output));
+    }
+    let mut rest = output.stdout.as_slice();
+    objects
+        .iter()
+        .map(|id| {
+            let (content, after) = batch_entry(rest, id).with_context(|| {
+                format!("reading {spec}: git cat-file --batch gave no blob {id}; check the repository with `git fsck`")
+            })?;
+            rest = after;
+            Ok(content)
+        })
+        .collect()
+}
+
+/// The first answer of `git cat-file --batch` in `out` (`<id> blob <size>\n<content>\n`), if it
+/// is blob `id`, and what follows it.
+fn batch_entry<'a>(out: &'a [u8], id: &str) -> Option<(Vec<u8>, &'a [u8])> {
+    let end = out.iter().position(|b| *b == b'\n')?;
+    let head = std::str::from_utf8(&out[..end]).ok()?;
+    let mut fields = head.split(' ');
+    if fields.next()? != id || fields.next()? != "blob" {
+        return None;
+    }
+    let size: usize = fields.next()?.parse().ok()?;
+    let body = out.get(end + 1..end + 1 + size)?;
+    let after = out.get(end + 1 + size..)?.strip_prefix(b"\n")?;
+    Some((body.to_vec(), after))
 }
 
 /// [`show_at`] once `rev` is resolved to `commit`, a commit id.

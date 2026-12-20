@@ -10,6 +10,7 @@ pub mod structure;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -17,7 +18,7 @@ use serde::Serialize;
 
 pub use risk::{boundary_touched, is_high_risk, names_part};
 
-use crate::git;
+use crate::git::{self, Kind};
 use crate::hook::Commands;
 
 /// The folder a commit keeps its standard in.
@@ -211,12 +212,18 @@ pub fn read(repo: &Path, commit: &str, on: &str) -> Result<Kaava, Unreadable> {
     let commit = git::commit_of(repo, commit)
         .with_context(|| format!("reading the standard on {on} in {}", repo.display()))
         .map_err(whole)?;
-    let folder = folder_of(repo, &commit, on).map_err(whole)?;
+    // Both folders listed once and the files read in one batch: a few gits for the whole
+    // standard, where a git or two a file would be slow where starting a process is (Windows).
+    let tree = git::listed(repo, &commit, &Folder::ALL.map(Folder::name)).map_err(whole)?;
+    let folder = folder_of(&tree, on).map_err(whole)?;
+    let texts = texts_of(repo, &commit, folder, &tree).map_err(whole)?;
     let at = At {
         repo,
         commit: &commit,
         folder,
         on,
+        tree: &tree,
+        texts,
     };
     let mut found = Vec::new();
     let listed = |text: Option<&str>, _: &str| Ok(lines(text.unwrap_or_default()));
@@ -253,6 +260,10 @@ struct At<'a> {
     commit: &'a str,
     folder: Folder,
     on: &'a str,
+    /// What the commit has at and below both folders.
+    tree: &'a [git::Listed],
+    /// The content of each file of the standard the commit has as a regular file, by path.
+    texts: BTreeMap<String, Vec<u8>>,
 }
 
 impl At<'_> {
@@ -265,7 +276,8 @@ impl At<'_> {
         parse: impl FnOnce(Option<&str>, &str) -> Result<T>,
     ) -> Result<T, Unreadable> {
         let path = file.path_in(self.folder);
-        let read = git::show_at(self.repo, self.commit, &path)
+        let read = self
+            .text(&path)
             .with_context(|| format!("reading {path} on {}", self.on))
             .and_then(|text| {
                 if text.is_some() {
@@ -278,20 +290,72 @@ impl At<'_> {
             error,
         })
     }
+
+    /// The text at `path`, None when the commit hasn't it. A regular file comes from the batch
+    /// read; a link to follow, a folder or submodule in a file's place, or a folder that is not
+    /// a folder is left to [`git::show_at`], which follows the link or says what is wrong.
+    fn text(&self, path: &str) -> Result<Option<String>> {
+        let entry = |path: &str| self.tree.iter().find(|listed| listed.path == path);
+        match entry(path) {
+            Some(listed) if listed.kind == Kind::File => {
+                let bytes = self.texts.get(path).cloned().unwrap_or_default();
+                String::from_utf8(bytes).map(Some).map_err(|_| {
+                    anyhow::anyhow!(
+                        "reading {}:{path}: it is not UTF-8 text; save it as UTF-8",
+                        self.commit
+                    )
+                })
+            }
+            Some(_) => git::show_at(self.repo, self.commit, path),
+            None => match entry(self.folder.name()) {
+                None => Ok(None),
+                Some(folder) if folder.kind == Kind::Folder => Ok(None),
+                Some(_) => git::show_at(self.repo, self.commit, path),
+            },
+        }
+    }
 }
 
-/// The folder the standard at `commit` is in: `.leima/` when the commit has it, else `.paja/`.
-/// Standard files in both is an error that says to move them.
-fn folder_of(repo: &Path, commit: &str, on: &str) -> Result<Folder> {
-    let leima = git::names_in(repo, commit, Folder::Leima.name())?;
-    if leima.is_empty() {
+/// The content of each file of the standard that `tree` has as a regular file in `folder`, by
+/// path, read by one git.
+fn texts_of(
+    repo: &Path,
+    commit: &str,
+    folder: Folder,
+    tree: &[git::Listed],
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    let files: Vec<&git::Listed> = File::ALL
+        .iter()
+        .filter_map(|file| {
+            let path = file.path_in(folder);
+            tree.iter()
+                .find(|listed| listed.path == path && listed.kind == Kind::File)
+        })
+        .collect();
+    let objects: Vec<&str> = files.iter().map(|listed| listed.object.as_str()).collect();
+    let spec = format!("{commit}:{}", folder.name());
+    let blobs = git::blobs(repo, &objects, &spec)?;
+    Ok(files
+        .iter()
+        .map(|listed| listed.path.clone())
+        .zip(blobs)
+        .collect())
+}
+
+/// The folder the standard is in, by what the commit has in both (`tree`): `.leima/` when it
+/// has anything there, else `.paja/`. Standard files in both is an error that says to move them.
+fn folder_of(tree: &[git::Listed], on: &str) -> Result<Folder> {
+    let inside_leima = format!("{}/", Folder::Leima.name());
+    if !tree
+        .iter()
+        .any(|listed| listed.path.starts_with(&inside_leima))
+    {
         return Ok(Folder::Paja);
     }
-    let paja = git::names_in(repo, commit, Folder::Paja.name())?;
     let both: Vec<String> = File::ALL
         .iter()
-        .filter(|file| paja.iter().any(|name| name == file.name()))
         .map(|file| file.path_in(Folder::Paja))
+        .filter(|path| tree.iter().any(|listed| &listed.path == path))
         .collect();
     if !both.is_empty() {
         bail!(
