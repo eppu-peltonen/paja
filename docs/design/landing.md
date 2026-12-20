@@ -56,8 +56,8 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   catch-up, at the turn to land, a merge the builder left unfinished, which it is still merging in, or CI that GitHub
   didn't run because of a conflict) adds a round to the limit, up to three in all, since the default branch moving on is
   no sign the review isn't converging; past three, a conflict uses up a round like any other. The count holds across a
-  resumed run and starts over when the item is answered, as the rounds do, and `paja work show` and Paja Desk show the
-  raised limit.
+  resumed run and starts over when the item is answered, as the rounds do, and `paja work show` shows the raised
+  limit.
 - **Every finding in the change is fixed in it.** A reviewer judges the change against its item. It answers `changes`
   for a blocker (a bug in what the issue asks for, a security hole the change opens, a broken `CLAUDE.md` rule,
   missing tests for the new behaviour, or a design rule the change breaks) and lists every finding beside its
@@ -183,7 +183,7 @@ Review has to converge, or a fresh reviewer finding one more edge case each time
   is never repeated. This holds for the checks at the turn to land too; a red CI still goes back to the builder. A
   command that passes the second time isn't hidden: Mestari records a `run.problem` of the `checks` step naming the
   command, that it failed once and passed on the same commit, and the end of the first run's output, so it shows in
-  the run record and in Desk, and `paja run --check` warns when the same command keeps coming back (problems count as
+  the run record, and `paja run --check` warns when the same command keeps coming back (problems count as
   the same by their first line). The round's reviewers are told the same and asked to block the change if it adds or
   touches what failed, or could have caused the failure; otherwise they judge it as usual. The repeat is kept in the
   `run.checked` event too (`repeated`: the command and the end of its first output; absent when nothing was
@@ -274,7 +274,7 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   a bundle issue), a builder question, one more round after a failure that can be retried, how to fix a failing test
   or check, or whether a test, a check or CI configuration should change. Mestari records the
   text as the item's answer, marked `by: arbiter`, queues the item again and comments once on the issue with what was
-  decided and why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` and Paja Desk say
+  decided and why. Posti sends nothing and the issue gets no needs-answer label. `paja work show` says
   `answered by arbiter`, and `paja work answer N "..."` overrides the answer until the item runs again; the later answer
   comes last in the agents' prompts.
 - **`RulingVerdict::Escalate`** goes to the person as before, but the arbiter's question replaces the raw one: what is
@@ -283,8 +283,7 @@ verdicts), the diff stat, earlier answers, main's `CLAUDE.md` and Paja's rules f
   did and why it couldn't settle it), `decision` (what is undecided and why it is the person's) and `options`, each an
   answer the person can send as it is, with `recommended` (counted from 0 in the brief) and `why`. The brief rides on
   the escalation's `work.status` event and is the item's `brief` in `paja work show` and `work_list` until the item's
-  status changes; Paja Desk shows the four parts with the options as choices, the recommended one marked; a chosen
-  option fills the answer, which Send answer and requeue sends, and the raw question is one click away.
+  status changes.
 - **A second arbiter, not the person, for tests and checks.** An answer that may change a test or a check is a
   technical call, so agents make it, with a second look as a high-risk change gets a second reviewer: a second fresh
   read-only `arbiter` session reads the escalation, the first answer, its reasons and why it gets a second look, and
@@ -343,12 +342,12 @@ was asked. The prompts say
 that the repository's own rules on tests hold over theirs: where CLAUDE.md keeps a failing test out of the change that
 fixes it, the answer fixes the code, not the test.
 
-The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`, the
-MCP tool `work_discuss`, or the talk box in Paja Desk's needs-you view. Each message is one fresh read-only session on
-the arbiter's model and tools, in a checkout of the default branch of its own that is removed after; it sees the issue,
+The person can talk an escalated item's question through with Mestari before answering: `paja work discuss N "..."`
+or the MCP tool `work_discuss`. Each message is one fresh read-only session on the arbiter's model and tools, in a
+checkout of the default branch of its own that is removed after; it sees the issue,
 the answers so far, the brief, the item's latest five rounds, the change on the item's kept branch and the talk so far.
 Mestari replies in plain words, and when the person says what Paja should do it also writes that as the `answer` to the
-question. It never sends it: the person confirms it with `paja work answer`, or Desk's "Use this answer" button. Each
+question. It never sends it: the person confirms it with `paja work answer`. Each
 exchange is recorded as `work.discussed` (`said`, `reply`, `answer`, `model` and the step under `steps`, which `paja
 usage` counts with the arbiter's role) and is the item's `talk` until its next status change, so an answer ends it. Only
 one reply about an item runs at a time, and one that returns after the item was answered or escalated again is not kept.

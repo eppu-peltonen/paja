@@ -1,13 +1,13 @@
 # Architecture
 
-One headless core, Paja, with Claude Code and Paja Desk as two doors into it. The front ends never talk to each other,
-only to the core, so either can be added, replaced or left out. Claude Code appears twice on purpose: once as a front
-end a person types into, and once as the worker that Mestari starts on its own.
+One headless core, Paja, with Claude Code as its door: a front end talks only to the core, so one can be added,
+replaced or left out. Paja Desk, the desktop app that was a second door, is archived (`archive/desk`, see
+[`archive/README.md`](../../archive/README.md)). Claude Code appears twice on purpose: once as a front end a person
+types into, and once as the worker that Mestari starts on its own.
 
 ```mermaid
 flowchart TB
     cc["Claude Code (desktop or CLI)<br/>plugin: skills, deny-list hook, MCP config"]
-    desk["Paja Desk<br/>board, inbox, metrics, history"]
     iface["Interface: CLI with --json · MCP server · HTTP API"]
     subgraph core["Paja core"]
         jono["Jono<br/>work queue"]
@@ -22,7 +22,6 @@ flowchart TB
     repos["App repos, new or existing<br/>Paja files (.paja/, CLAUDE.md) on the default branch"]
 
     cc -- "MCP, CLI" --> iface
-    desk -- "in-process (HTTP API after v0.1)" --> core
     iface --> core
     mestari -- starts --> workers
     workers -- "land verified changes" --> repos
@@ -78,7 +77,6 @@ never reaches up into Mestari.
 | **Posti** (inbox) | Collect every agent question and escalation; send one digest, each item with options and a recommendation; mirror status to the issue | Issue comments, event log |
 | Interface | One set of core functions exposed three ways, all reading from the event log | CLI (`paja ... --json`), MCP server (official Rust MCP SDK), HTTP API |
 | Claude Code plugin | `plugin/`: the MCP server config (`paja mcp`) and the skills `/paja:status` (the queue, latest events, open questions), `/paja:answer` (answer an escalation and requeue it) and `/paja:spec` (turn a conversation into a `paja` issue after the person approves it). The skills change Paja's state only through its MCP tools. Agents Mestari starts load no plugins; their deny-list hook is set by Mestari itself | Claude Code plugin, installed from this repository's marketplace |
-| **Paja Desk** | Board of chunks, Posti inbox, outcome metrics, spend and history, usable from a phone | Desktop app (Tauri 2) calling the core in-process; the HTTP API, for the phone, comes after v0.1 |
 
 ### The standard: Kaava
 
@@ -131,8 +129,9 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
   own doc comments. `crates/paja/src/init/` is `paja init` and `paja project make`.
 - `crates/paja/tests/smoke.rs`: the end-to-end test that drives the real binary with fake `gh` and `claude` shell
   scripts; on Windows `crates/paja/examples/fake_tool.rs` runs them.
-- `desk/`: Paja Desk, a Tauri 2 app (`paja-desk`, not a default workspace member) calling the core in-process; `desk/ui/`
-  is its screen, styled by [desk.md](./desk.md).
+- `archive/`: parts set aside, kept as they were and never built, checked or released, in a workspace of their own
+  (`archive/Cargo.toml`): Paja Desk in `archive/desk`, its docs in `archive/docs/`, and its old CI jobs in
+  `archive/ci/`. A change there waits for the person (`.paja/boundary`).
 - `evals/`: the harness evals, which run headless Claude Code and so not in CI.
 - `.paja/`: the harness files Mestari reads from the default branch: `checks`, `structure`, `high-risk`, `boundary`,
   `models`, `commands`, `protected`, `labels`, `queue`, `ci`, `open`, `notify`, `huolto`, `quick` and `setup`, each described
@@ -200,9 +199,9 @@ run starts in one named for the new name. A sync frees a closed, parked item's e
 repository had (`events::repos::former`). A rename also brings back a repository removed under its old name, since
 the sync that records it records the checkout too.
 
-`paja repo remove <owner/name>` (MCP `repo_remove`, Desk's Remove) takes a stale repository off the lists: it records
-`repo.removed` (`repo`), and `jono::removed` leaves the repository and its items out of Desk's repository list and every
-list of all repositories' items (`paja work list --all`, Desk's board) until a `work.*` event names it again. Nothing
+`paja repo remove <owner/name>` (MCP `repo_remove`) takes a stale repository off the lists: it records
+`repo.removed` (`repo`), and `jono::removed` leaves the repository and its items out of the repository list and every
+list of all repositories' items (`paja work list --all`) until a `work.*` event names it again. Nothing
 is deleted. A sync in a removed repository's checkout always records `work.checkout`, so adding its folder again brings
 it back. A name the log has no `work.*` event for is refused, so a typo removes nothing.
 
@@ -403,7 +402,7 @@ next weekly run (`survey/due.rs`). Each run is recorded as `huolto.ran` (`{repo,
 proposals: [{kind, title, problems, number, issue}], refused, model, steps, measure, new, seen, gone}`, with `too_big`
 when the look found the axis too big to cover, or `failed` with what a run without an answer spent); the `survey.ran`
 events written before axes stay readable and count as runs of `design`, and a `huolto.ran` without `new` has no
-measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`, Desk's Huolto page) prints `{repo, axes:
+measure. `paja huolto status [--axis <slug>]` (MCP `huolto_status`, `mestari::huolto_status`) prints `{repo, axes:
 [{axis, open, measures}]}`, replayed from the log, each axis the default branch declares first, then any other with a record; each open problem carries `found_ms`, when it was first found, and `issue`, the unanswered proposal citing it. Posti sends one `surveyed` notice when a run filed or failed
 to file any. `--json` with `--axis` prints `{repo, base, findings, measure, new, seen, gone}` (and `measured`,
 `too_big`) with each finding's full spec and its `issue`: `{state: "filed" |
@@ -422,8 +421,8 @@ next status change (see [landing](./landing.md)). `paja work set <issue> waiting
 `work_set`) parks an item on something outside the factory, such as a real usage-limit hit to capture, so nobody is
 asked: the note is required, no run of this home claims it, Posti sends nothing, an escalated item's needs-answer label
 comes off, and `paja factory status` lists it after the queued items in `waiting`, with `why` saying what it waits for and
-`outside` true (as for an item another home set waiting), so Paja Desk shows it in its Next region and Jono's station
-apart from the queue, and never under needs you. The issue gets the waiting label (the work label and `-waiting`), so no
+`outside` true (as for an item another home set waiting), so it shows apart from the queue, and never under
+needs you. The issue gets the waiting label (the work label and `-waiting`), so no
 factory of any home takes it: a claim on it never goes stale, as with the needs-answer label; a sync records an issue
 with the label and no claim as held by `none (labelled waiting)`; and a factory that claims an issue which got the label
 since its last sync finds it on the read-back, deletes its own claim comment and records the item as held. Stop a run
@@ -509,7 +508,7 @@ fix on the default branch is all it takes. That holds even when the queue is emp
 `idle`. A `--every` loop reports it and tries again after its wait. For its whole life a `paja run` also holds a shared
 OS file lock, `runs/<owner>@<name>@any.lock`, the repository's run marker: a factory and its workers, or runs on different
 items, hold it together, and it covers the gaps no item's lock does (a loop sleeping between items, a run still
-starting). `Home::repo_run_held` probes it with a brief exclusive try, so Desk can tell that some run is going;
+starting). `Home::repo_run_held` probes it with a brief exclusive try, so a caller can tell that some run is going;
 `Home::hold_repo_run` waits out such a probe for a few seconds before giving up. While it works on an item the run holds
 an OS file lock, `runs/<owner>@<name>@<issue>.lock` in the home, which the operating system releases however the process
 ends. An
@@ -538,7 +537,7 @@ the checks or the review; a change both reviewers passed still lands): the round
 `stopped`, the item stays active for the next run, and the run reports `{"outcome": "stopped"}`; `--every` stops its
 loop too. Any error after a Ctrl-C ends the same way rather than parking the item, unless the repository was tampered
 with. A second Ctrl-C ends the running agent or check with every process it started and stops at once. A program that
-starts `paja run` without a terminal (Paja Desk) passes `--stop-on-stdin` and writes a `stop` or `stop now` line to its
+starts `paja run` without a terminal passes `--stop-on-stdin` and writes a `stop` or `stop now` line to its
 stdin instead, which counts as the first or second Ctrl-C on every platform (the first stop's message then names
 `stop now`, not a second Ctrl-C); stdin closing leaves the run going. A stdout nobody reads any more (that program
 exited) loses the report but not the run: Paja doesn't panic on it, and the exit code still says how the run ended.
@@ -656,7 +655,7 @@ at most every 10 seconds, keeping the last reading in between (`pool/disk.rs`). 
 admits one, after pruning what is safe to remove when the disk has no room (so at most every 10 seconds too), so it never
 stands still. Where the disk isn't Paja's to keep clear (no sandbox, or none started yet), nothing is held back. When
 the factory begins or stops holding queued items back for space it records `pool.disk` (`repo`, `waits`, `free`,
-`needed`), and while the latest one since the factory started `waits`, `paja factory status` and Paja Desk say each such
+`needed`), and while the latest one since the factory started `waits`, `paja factory status` says each such
 item waits for disk space, with the free and the needed space.
 
 A planner runs in a process group of its own, so a terminal's Ctrl-C reaches only the factory, and any interrupt a
@@ -670,8 +669,8 @@ is gone, stops the same way.
 `paja factory status` shows the worker holding the turn (`landing`) and the merging queue (`merging`, longest waiting first),
 from each worker's latest `run.merging`, `run.landing`, `run.round` or `run.landed`.
 
-`pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI, the
-MCP tool and Paja Desk, which only draws it. Each worker has `round` (1 up to the eight rounds a change can get: the review round, from `run.step` and the
+`pool::status` carries everything a live dashboard shows, all replayed from the log and the same through the CLI and the
+MCP tool. Each worker has `round` (1 up to the eight rounds a change can get: the review round, from `run.step` and the
 `next` of a `run.round` that goes on), `admitted_ms` (its `pool.admitted`), `tokens` (input, output and cache of the
 item's finished rounds, counted as `paja usage` does, plus what its round under way spent so far) next to `spent_usd`
 and `uncosted_tokens` (the part of `tokens` whose cost isn't in `spent_usd` yet), `area` (the longest directory its `paths`
@@ -689,13 +688,13 @@ name is the one Paja gives that repository's environment of that kind. `run.chec
 `structure` (`over` and `inherited`, the counts of findings, files over budget and `forbid` rules, the structure check failed and let pass) and
 `run.landed` the `checks_passed` and `merge_commit` of the change, on new events only.
 
-`paja factory board` (`mestari::board`, the `pool_board` MCP tool, Paja Desk's board) puts every work item of the
+`paja factory board` (`mestari::board`, the `pool_board` MCP tool) puts every work item of the
 repository on a card in the column of its state, replayed from the log with the factory rebuilt as `pool::status` does:
 `backlog` (open queued items held back by something other than a worker, with `blocked` saying what, from the waiting
 item's `why`, and items set `waiting`), `ready` (waiting only for a free worker, or for a factory to run them), `needs_you`
-(open escalated items, with `needs_you_closed` holding those whose issue was closed, which Desk folds under the column
-and doesn't count), `running` (active items and those on a worker, by worker, with `worker` and `stage`: the worker's
-stage, or `fix` for its fix step, else the stage in progress) and `done` (landed items, newest landing first, the
+(open escalated items, with `needs_you_closed` holding those whose issue was closed, which aren't counted), `running`
+(active items and those on a worker, by worker, with `worker` and `stage`: the worker's stage, or `fix` for its fix
+step, else the stage in progress) and `done` (landed items, newest landing first, the
 latest 30, with `done_total` counting them all). A card has `number`, `title`, `url`, `cost_usd` and `tokens` (the
 item's `usage`, every run), `started_ms` (its first `run.started`), `landed_ms`, `took_ms` (from one to the other) and
 `stages`, from the item's latest run: `plan` (`now` while its latest `pool.planning` has no `pool.planned` after it,
@@ -877,7 +876,7 @@ three more):
    A new project is planned before it is made, by Mestari's planning interview (`mestari/interview.rs`): `paja project
    start | answer | show | make` and the MCP tools `project_start`, `project_answer`, `project_show`, `project_make` and
    `project_unconnected`, which return the same JSON; `paja init --new` without `--stack` on a terminal runs them in a
-   loop, and Desk's New project steps through them. The interview is a tree of open decisions, kept only in the event
+   loop. The interview is a tree of open decisions, kept only in the event
    log (`interview.started`, `interview.asked`, `interview.answered`, `interview.planned`, `interview.made`,
    `interview.filed`, `interview.plan_filed`, `interview.connected`) and replayed into `interview/tree.rs`'s `Tree`, one interview per project
    folder and name, each written under the home lock. What happens next (ask a round, settle the rest by Mestari's
@@ -896,7 +895,7 @@ three more):
    problem, who uses it, v1 stories, what is left out, every decision with who made it, the stacks (the languages and
    frameworks only, at most four, which the skeleton is made for; `init` makes each a usable `--stack` name before it is
    checked, a character a name can't hold, such as a comma or a bracket, becoming a space), the technologies (a short
-   name for every one the plan uses, which Desk's Review plan and `docs/plan.md` show; a plan written before them shows
+   name for every one the plan uses, which `docs/plan.md` shows; a plan written before them shows
    its stacks) and one to eight milestones (`interview/plan.rs`), each a goal and two to fifteen items, one spec item
    or one pull request's change each, depending on earlier items as `<milestone>.<item>`; a plan recorded with a flat
    `issues` list replays as one milestone. With a spec, the plan maps each of its parts (headings `#` to `####` and the
@@ -914,11 +913,11 @@ three more):
    numbers, which Mestari builds, reviews and lands like any docs change, recorded as `interview.plan_filed`; a
    milestone is filed once its items and that issue are, so a run after a failure files only what is missing.
    Nothing waits for the person. A made project with no checkout recorded in its folder (connected or not) is unconnected
-   (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), and Desk's Repositories lists it until it is
+   (`interview/filing.rs`'s `unconnected`, `paja project unconnected`), which lists it until it is
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.
 
-   `paja run` (and Desk's Start, which starts it) on a repository whose default branch has no `.paja/checks` sets it
+   `paja run` on a repository whose default branch has no `.paja/checks` sets it
    up first (`init/start.rs`, called from `main.rs` before the pass or the factory, never by a factory's worker): it opens
    the setup pull request as `paja init` does, or takes up the open one from this repository's `paja/init` (a fork's
    branch of that name never counts), refuses one that changes anything but what the setup writes, waits for its CI
@@ -1012,8 +1011,7 @@ active waits too, since its next build would be held by the same window. A chang
 `weekly-limit` setting made after that worker started releases it (a changed `window` line in `.paja/models` doesn't, as
 for a recorded hold), and so does a later worker of the repository that ended otherwise. `paja factory status` (and MCP's
 `pool_status`) carries the pause as `paused: {until_ms, why}`, null while nothing holds the factory back, and its queued
-items wait with "paused until a usage window resets at …"; Paja Desk shows the factory as paused and the line under its bar
-says until when and why.
+items wait with "paused until a usage window resets at …".
 
 **Usage checks.** Paja learns how much of a window is used only from what a session reports, so a window reset early
 would hold the factory until the reset recorded from an old reading. A paused factory therefore checks the window itself: once
@@ -1023,7 +1021,7 @@ settings files or MCP servers, a throwaway `PAJA_HOME`) and reads the window fro
 the agents run, in the sandbox when there is one (which has its own sign-in, and may be signed in to another account
 than the host), else on the host in an empty scratch folder; it can't run a command or touch a file, so it needs no
 hook. The check runs on a thread of its own, so the factory's ticks go on meanwhile, and a factory starts at most one a minute
-whatever the log says. `paja factory check-usage` (MCP `pool_check_usage`, Desk's **Check usage now** on the pause line)
+whatever the log says. `paja factory check-usage` (MCP `pool_check_usage`)
 runs the same check by hand. Each is recorded as `usage.checked`: `{step, held, resets_at, why, rejected}`, judged by
 the shares of the repository that ran it (the settings, else its `.paja/models` on the default branch's tip), or
 `{error}` (with the step, when there was one). A check's step is the latest reading of the window that later runs judge
@@ -1116,7 +1114,7 @@ remote-tracking ref, which a merged pull request's deleted branch or any `git fe
 that Vasara's checks passed on a commit. A round can be recorded twice in one run: a later `run.round` for the same
 `round` is how that round ended, such as a round approved for landing that then fails at the turn to land (a conflict or
 failed checks on the latest default branch, or failed CI) or errors. Readers take the later record: the `run` of `paja
-work show` (and Paja Desk's run view) shows the round once, with the later verdict and detail in place of the earlier
+work show` shows the round once, with the later verdict and detail in place of the earlier
 ones and the steps of both. A `run.round` of a round after which the loop goes on carries `next`: the `feedback` for the
 next build and the `prior` review (`reviewed` commit, `blockers`, `follow_ups`, clipped like `detail`) or null, and with
 no `prior` the `noted` findings outside the change the latest review named, for the next review. A round whose review
@@ -1138,7 +1136,7 @@ session ends, one more event holds its result's own totals and, for a session th
 (Claude Code says what a session cost only in its result, and a resumed one's result counts the earlier rounds too).
 Only an item's run records these (an agent outside a step, such as a planner or a spec draft, records none, nor does
 the arbiter, whose spend `run.arbitrated` keeps rather than a `run.round`), and
-they aren't `run.` events, so they stay out of the activity Desk streams. `pool::status` counts, for each worker, the
+they aren't `run.` events, so they stay out of the run's activity. `pool::status` counts, for each worker, the
 latest event of each session recorded after the item's latest `run.round`; that round's own figures replace them once
 it is recorded. A round that stops on an error still records the steps that
 already ran, as a `run.round` with verdict `error` and the error as its detail, before the item is parked. A field the
@@ -1250,8 +1248,7 @@ A post or edit is recorded as `record.posted` (`repo`, `number`, `target` `pr` o
 failed `gh` call (the lookup, the post, the edit or the pull request body's link) is recorded as `record.failed`
 (`repo`, `number`, `target`, the redacted `error`) and said on stderr, and never stops a round, an escalation or a
 landing. `record = off` in `.paja/open` on the default branch, read through `ahjo::show_on_default_branch`, turns
-publishing off: nothing is posted, edited or linked. Paja Desk's item view shows the same published text read-only,
-whatever `.paja/open` says.
+publishing off: nothing is posted, edited or linked.
 
 #### Transcripts: `paja-records`
 
@@ -1353,7 +1350,7 @@ and its failure to say for 30 seconds. `paja run --check` finds the branch the s
 
 Each attempt appends `notify.sent` or `notify.failed` (`repo`, `number`, `kind`: `escalated`, `left_findings`,
 `pass_failed`, `stopped` or `skipped_role`, `channel`, the `error`, and for `skipped_role` the roles it named as
-`subject`), so Paja Desk can show the same inbox. A notice that can't be delivered never stops the run: it says so on
+`subject`), so a front end can show the same inbox. A notice that can't be delivered never stops the run: it says so on
 stderr once per channel, and every notifier is stopped after 15 seconds. The other waits are 15 seconds too: the
 repository name Jono asks `gh` for (the notice goes without it after that), the default branch's name Posti asks `gh`
 for when it reads `.paja/notify`, and the home lock its record waits for (the record is skipped after that), and a `gh`
@@ -1482,7 +1479,7 @@ recommended; Paja uses it whenever `sbx` is installed.
   with a protected, owner-only ACL in one step (no window where the parent's applies), and the factory's hook
   directory is created that way or, if it exists, checked before every run to be owned by this user and closed to
   everyone else. Keep `PAJA_HOME` under the user profile (the default), so nobody else can rename the hook directory
-  away. `paja run --check` (and Paja Desk's Start, which runs it) checks the home itself less strictly: owned by this
+  away. `paja run --check` checks the home itself less strictly: owned by this
   user and open to no account but this user, SYSTEM, Administrators and CREATOR OWNER (which stands for whoever creates
   something in it), set on it or inherited, as a folder in the profile is. SYSTEM and Administrators can take any
   folder anyway. Hook command lines are quoted so `cmd.exe`, which Claude Code uses for hooks on Windows, and Git Bash
@@ -1560,8 +1557,8 @@ sandbox below closes when it is on.
 
 ### Settings
 
-The person's own choices for this machine are Paja's settings (`settings.rs`), so setting Paja up is filling in Paja
-Desk's **Settings** or running `paja settings set <key> <value>` (`paja settings reset <key>` for the default; MCP
+The person's own choices for this machine are Paja's settings (`settings.rs`), so setting Paja up is running
+`paja settings set <key> <value>` (`paja settings reset <key>` for the default; MCP
 tools `settings` and `settings_set`), not editing files or variables. Each change is a `settings.set` event,
 `{key, value}`, with a null value for back to the default; the latest one for a key decides, and a value that no
 longer fits its setting (written by another Paja) or a key this Paja doesn't know counts as unset, so the log stays the
@@ -1572,7 +1569,7 @@ and agents run with a throwaway home, so they can't change them.
 | --- | --- | --- | --- |
 | `session-limit` | 1 to 100 (percent) | 90 | The session (five-hour) window's share from which Mestari starts no build or claim. Set, it wins over `window` in `.paja/models` |
 | `weekly-limit` | 1 to 100 (percent) | 95 | The same for a weekly (seven-day) window. Set, it wins over `window weekly` |
-| `check-every` | 1 to 1440 (minutes) | 5 | How often a run Desk keeps going (**Keep running**, **Start**) checks an empty queue: Desk passes it as `--every` |
+| `check-every` | 1 to 1440 (minutes) | 5 | How often a kept-running run checks an empty queue, for a program that starts `paja run --every` with it |
 | `notifications` | `auto`, `desktop`, `off` | `auto` | Posti's local channel when `PAJA_NOTIFIER` is unset |
 | `push-url` | an `https://` URL (`http://` only for this machine) | none | Posti's push channel when `PAJA_NOTIFY` is unset; it wins over `.paja/notify` |
 | `unattended-host` | `refuse`, `allow` | `refuse` | Whether a run nobody confirms may start on the host (see The sandbox) |
@@ -1586,9 +1583,9 @@ a repository decides for itself (its checks, high-risk paths, models and turn ca
 from the default branch, out of reach of the change under review.
 
 One choice is a repository's rather than the machine's: the model an agent role runs on there. The person picks it in
-Desk's Settings, under **Models for** the repository chosen in Desk (a dropdown per role: the file's model, then
-`suggested`, Paja's list of models; and one of `efforts`), or with `paja settings model <role> <model>
-[--effort <effort>]` (`--reset` to hand the role back to the file; `paja settings models` lists them; MCP tools
+the settings (from the file's model, then `suggested`, Paja's list of models; and one of `efforts`), with
+`paja settings model <role> <model> [--effort <effort>]` (`--reset` to hand the role back to the file; `paja settings
+models` lists them; MCP tools
 `models` and `models_set`). Each choice is a `settings.model` event, `{repo, role, model, effort}`, keyed by the
 repository's `owner/name`, with a null model for back to the file. A role with a choice runs on it instead of its line
 in `.paja/models`; the file's other lines (`fallback`, `max-turns`, `window`) still apply. Every role but `init`, which
@@ -1682,9 +1679,8 @@ locks, which a new sandbox holds while it starts.
   checks never see it, and `PAJA_SBX` stays as the person set it), so no worker runs on the host after another ran in the
   sandbox. The factory's own daily triage uses the same choice. A process that has used a detected `sbx` stops, rather than
   run on the host, when a later step finds none on `PATH`, and its run check fails the sandbox check. The probe can't
-  tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). Paja Desk
-  passes its environment, `PAJA_SBX` included, to the runs it starts; it shows the backend in a run's output (the
-  progress line) and in its Check (the run check's sandbox check), and a failing check stops it starting a run.
+  tell whether Claude Code is signed in inside the sandbox; the first agent finds that out (see Signing in). A run
+  shows the backend in its output (the progress line), and `paja run --check` in its sandbox check.
 - **Fail closed.** `paja run` starts (creating, if needed) the sandbox before it touches the queue. If a sandbox was
   chosen (`set` or `detected`) and it can't start, or the probe fails, it stops with an error that says what to install,
   start or sign in to, and that `PAJA_SBX=off` runs on the host. It never falls back to running on the host, then or
@@ -1699,7 +1695,7 @@ locks, which a new sandbox holds while it starts.
   own `sbx` is never used). The `bwrap` tests use the real one on Linux, which CI's Linux job installs, and are skipped
   with a message elsewhere.
 - **Unattended on the host.** A run nobody confirms (`confirm` is false in `main.rs`: `--every`, `--yes`,
-  `--stop-on-stdin`, or no terminal, which covers every run Paja Desk starts) starts with its agents on the host
+  `--stop-on-stdin`, or no terminal) starts with its agents on the host
   (`backend_why` `off`, `not_found`, `bwrap_failed`, or `bwrap`, which confines the checks only) only when the `unattended-host` setting is `allow`. Mestari asks the sandbox whether code inside can
   reach the person's files; when it can, the decision is `sandbox::may_start`, which takes whether the run is
   confirmed, why the backend was chosen and the setting, and returns go or the refusal; Mestari makes it with the
@@ -1848,138 +1844,9 @@ tool returns the JSON the matching `paja --json` command prints, and a failure i
 Under `--json` every command prints exactly one JSON value on stdout. Failures, usage errors included, carry an
 `error` key and exit non-zero; `--help` prints `{"help": ...}` and `--version` prints `{"version": ..., "commit": ...}`.
 
-## Paja Desk
+## The run view
 
-Paja Desk (`desk/`, the `paja-desk` crate) is a Tauri 2 desktop app: a native window (WebView2 on Windows, WebKitGTK on
-Linux) with a plain HTML, CSS and JavaScript front end in `desk/ui/`, so `cargo build -p paja-desk` builds all of it
-with no npm step. Its Rust side depends on the `paja` crate and calls the same library functions as the CLI and the MCP
-server, in-process, through Tauri commands that return the JSON `paja --json` prints: it is another door to the one
-core. Desk keeps no state of its own. Everything it shows comes from replaying `$PAJA_HOME`'s event log, and any write
-it makes later goes through the core and holds the home lock. The HTTP API, so Desk's view reaches a phone, comes after
-v0.1.
-
-The window opens at 1440×900 (the screen's size when that is smaller; `desk/tauri.conf.json` and `fit_window`), is
-resizable, and is one screen with no window scroll above Carbon's large breakpoint (1056px): each region sizes to the
-window and scrolls inside itself. It follows Carbon's UI shell, four regions whose rules are in
-[`desk.md`](./desk.md) (Where things go): a header, a side navigation on the left, the page, and a side panel on the
-right. It shows one repository at a time, or all of them: the repository switcher in the header picks one, or, when
-Desk knows more than one, `all repositories`. With all, the board, the tiles, the header and the side panel add the
-repositories up (`pool_board` of each, merged in `view.js`: every card names its repository, the columns, counts and
-spend are sums, done is the newest 30 of all, and factories and feed lines name their repository); the Factory, Runs
-and Events views, which show one repository's factory, are unavailable, and so are Start and Stop, until one is picked.
-The navigation opens one page at a time beside the side panel: on top the views, **Board** (the default),
-**Factory** (the factory, workers and next boxes), **Runs** and **Events**; at the bottom **Repositories** and
-**Settings**, which are pages too. Under 1056px wide the navigation folds to its icons and the side panel moves under
-the page. Each region of a view has its title above a body that scrolls inside itself, with no frame.
-
-- **Header.** The product name, the repository switcher, the factory's status (`running`, `paused` or `stopped`), and the
-  workers on an item of all it has (`1/4 working`, from `pool_board`); then the actions: `New work`, then `Start` (keep running, with
-  the workers the factory keeps; or `Stop now` and `Stop after this step` while Desk's own factory runs, only `Stop now` once
-  a stop after this step was asked; `Stop now` asks once, naming what it cuts off), in one row that never wraps. Which
-  buttons show is `view.js`'s `barButtons`; their kinds and order are in [`desk.md`](./desk.md). Dialogs close on
-  Escape or a click outside.
-- **Page.** Above every page's title, inline notifications, stacked and pushing the page down: the core's error
-  (with the text the CLI prints; an action's error can be dismissed, a refresh's goes with the next good refresh),
-  `Needs you` while any item waits for the person (the first item and its question in one line, how many with more,
-  and Open, which opens that item's card), a version mismatch and a usage pause (with Check usage now). Under the
-  title of Board and Factory, figure tiles from `pool_board`: Needs you, Running, Ready, Landed today (the done cards
-  landed on today's UTC day; `30+` when every done card the board returns landed today and there are more) and Spend
-  today with yesterday's.
-- **Board**: five columns, Backlog, Ready, Needs you (its heading marked with the warning colour and icon while it
-  holds any), Running and Done, each a heading with its count over its cards. Every state Desk shows, here and in
-  every view, is a status indicator from one vocabulary (`view.js`'s `status`: running, waiting, needs you, landed,
-  failed, stopped, paused, each with a colour, an icon and a word; [`desk.md`](./desk.md), Status). A card, in a
-  fixed order: the item's tag (linking to its issue), its risk and label tags (high risk, follow-up, blocked) and its
-  status; its title, wrapped to three lines (the card's detail has all of it); a facts line with what applies of the
-  stage and round and the worker (or `its own run`), what holds a backlog item back, what it spent in dollars and
-  tokens, and how long a done item took; and for a running item the stage bar (one segment per stage, in the colour of
-  its state's status, each named with its round in its tooltip, the bar named for a screen reader by where the run
-  is). Done is a group that folds, newest first, saying how many of all it shows. A column with no card says what
-  would appear in it. Clicking a card, or Enter while it has the focus, opens its detail in a dialog: the whole title,
-  the stage bar, for an escalated item what it asks of the person (below), and the item's run view.
-- **Side panel**, beside every page (under it in a narrow window), folded to its button and opened again by it:
-  **spend** (today and yesterday in dollars, tokens in and out, then each usage
-  window the latest step reported with how much is used, a bar, the limit Paja stops at (the repository's Kaava
-  `limits`: the setting, else its `.paja/models` line, else the default; with all repositories shown, only a limit set
-  in Settings, since the repositories' files may differ), amber and `at the limit` at or over it, and when it resets),
-  **Workers**, with how many are up of all (each worker: its status, running, waiting while idle or stopped while
-  down, the item and stage it is on, and twelve marks of the last hour, tall and green where it worked) and
-  **Activity** (the feed, one line each: time, the item's tag and the change, its state before in words and the status
-  after: `waiting → running`, `running → needs you`, `new → waiting`).
-
-- **Runs**: two compact data tables, each row opening the item's detail from its first cell: the latest items that
-  left a worker with their outcome as a status (`landed`, `needs you` for the core's `held`, `waiting` for one set
-  waiting since, `failed` for an error) and how long ago, then the landed items with how long each took, what it
-  spent and how long ago it landed.
-- **Factory**: one station per part, in the order work flows, each a tile with its name, the count it holds as its
-  number, what it does in a few words and the items it holds now, as tags with a line each: **Jono** (the queued items;
-  items set `waiting` under them with what they wait for), **Ahjo** (the repository's environments from `pool_status`'s
-  `envs`, with their port blocks), **Mestari** (workers building, fixing or landing, and what the agent does),
-  **Vasara** (workers in checks or review, with which reviewer of how many reads the diff, and workers waiting for CI),
-  **Posti** (the items that need the person, with the first line of each question; the needs-you status while above 0)
-  and **Main** (`landed_last_day`, the items landed in the last 24 hours, and the last one); a station with nothing in
-  it says what would appear there. At the bottom of the view, under the workers and next regions and below the fold, the
-  **Kaava** region says what every agent works from and why: the default branch's commit, the files on it grouped by
-  what they do for a run (what agents are told, what a change must pass, how work comes in and goes out), each as a
-  count in plain words with the file's name, the model of each role, and, for the files that aren't there, what Paja's
-  defaults set and what there is none of, from `paja kaava` (read when the repository changes, after a landing, and at
-  most every five minutes, since it asks git and `gh`). A worker's part comes from its stage: `starting` is Ahjo,
-  `build` and `land` are Mestari, `checks`, `review` and the `ci` step of `land` are Vasara. The events strip has a line
-  for each `pool.admitted` (the worker and its files, or, for a failed plan, that its files are unknown and why) and
-  each worker that ended on an error (`failed`, with the error). An event's part: `pool.admitted` is Jono, a `run.step`
-  of checks, CI or a reviewer and `run.round` are Vasara, `run.escalated` is Posti, the rest Mestari. The stations,
-  workers and next regions fill the view's height; the stations region is as tall as its stations up to 40% of it, past
-  that its stations scroll inside it, and the rest is split equally between the workers and next regions; the view
-  scrolls down to Kaava. A handle on each border between the view's three regions can be dragged to move height between
-  the two regions beside it, moved with Up and Down when it has focus, or double-clicked to put back the default layout;
-  no region goes below its title and about two lines, and the regions keep their shares when the window is resized.
-- **Workers**, titled Workers with how many are busy of all and merging: a compact data table, a row per worker the
-  factory keeps, with the columns item (the item's tag: a glyph and its number on its colour, opening the item's detail),
-  title (cut with an ellipsis, with the files the worker
-  holds under it: its plan's, and any its checked rounds edited, or, for a failed plan, `files unknown, runs alone`),
-  status, part (the factory part holding it), doing (what it goes through, in plain words: `builder writes the change`,
-  `reviewer 2 of 2 reads the diff`, `waits for CI`), round (`first`, `rework 1`, ...), review (the reviewers' verdicts
-  while in review, one mark each), step and active (clocks for the step and the worker), tokens and cost (with a `+`
-  while a running agent's cost isn't known yet), and a `−` that removes a worker. The worker holding the turn to land and
-  those waiting for it say `merging`. An idle worker, and every worker while the factory is stopped, is `waiting`. Under the
-  rows `Add a worker` adds one; both call `pool_workers` with one more or less (a running factory reads it on its next tick,
-  a stopped one starts with it); busy workers beyond the count finish their item first, and the region says the factory is
-  shrinking by that many (the core closes whichever worker frees first, so no row is named). The core's refusal (0 to 32
-  workers) shows as the error notification. Clicking a row opens the item's card detail.
-- **Next**, in the factory view, titled Next with how many are ready: the ready items (`ready`, waiting only for a free worker) with
-  their files, then, dimmed, the items waiting for another reason and that reason, including items set `waiting` with
-  what they wait for (from `factory status`; they never show under needs you).
-- **Needs you**, in an escalated card's detail, on its Question tab under a line that says Paja needs the person's
-  decision: the brief (what the item is, what happened, the decision), the raw question behind `Show the raw
-  question`, the options as a radio group with the recommended one marked with why, and the answer field, which a
-  picked option fills and the person may edit (the text survives refreshes); Send answer and requeue sends it. The
-  talk with Mestari is the Talk with Mestari tab; its Use this answer fills the answer field. An item with no brief
-  shows its full question. Escalated items whose issue is closed sit in a folded `Closed issues` group under the needs
-  you column and open the same way (they aren't counted as needing the person). Nothing the person needs to read is
-  cut. After an answer the card stays open and shows the item back in the queue.
-- **Events**, the events view, with Desk's version and its `paja` beside its title: a compact data table of the
-  newest `pool.*` and `run.*` events, newest at the bottom (kept scrolled there unless the person scrolled up), with
-  time, the part that did it (`Jono` admits, `Vasara` checks and reviews and ends
-  rounds, `Posti` asks the person, `Mestari` the rest), what happened (`admitted`, `step`, `round`, `landed`, `needs
-  you`, `workers`), the item's tag and the detail.
-
-Everything comes from `pool_status`, `pool_board`, `pool_events`, `work_list`, `repos`, `work_run` and `kaava` (and
-`settings`, every minute, for the limits), read again every two seconds and whenever `events.jsonl` changes (polling
-its size and time); only the open view is drawn. The commands run off the window's thread, and a refresh that finishes
-late never draws over a newer one. Desk holds only the picked repository, the open page, card and dialog, whether done
-is folded, the answers being typed, and the factory view's region sizes once the person drags them, only while the
-window is open. The one thing it keeps across restarts is whether the side panel is folded, in the webview's
-`localStorage`: how the window looks, never Paja's state, which stays in the event log. Numbers are monospace, right aligned and fixed width; durations read `7m 13s`
-and tokens `2.6M`; each item number has a colour and a glyph picked from it. The screen is dark whatever the system's
-theme. Keys `b`, `f`, `e` and `s` (the board, factory, events and settings pages), `n` (new work), `+` (add a worker)
-and `y` (the first card that needs the person) do nothing while a text box has focus or a modal is open; Escape
-closes a card or modal. What finished (filed, saved, added, answered) is a toast in the top right; what failed is an
-inline error notification in the modal or page where it happened (`docs/design/desk.md`, Notifications). What is computed from the core's JSON (durations, token counts, file lists, colour tags and
-glyphs, the workers, columns, tiles and notifications, the card and spend lines, the windows against the limits, the activity and
-feed lines) is plain functions in `desk/ui/view.js`, tested by `desk/ui/view.test.js` under Node, which a test of
-`cargo test -p paja-desk` runs (it is skipped, saying so, where Node isn't installed; CI's runners have it).
-
-A card's run view is filled by `mestari::live` from the item's latest `run.started` on: the run's
+An item's run view is filled by `mestari::live` from the item's latest `run.started` on: the run's
 environment, the round of three, the step it is in (role and model) with a clock since its `run.step`, each finished
 round's verdict and what every step spent (tokens, cost, turns, time, from `run.round`), and the pull request once
 `run.step` names it. The view is read again on every refresh, since a run that is killed writes no event. An active item that no `paja run` holds (its
@@ -1991,75 +1858,15 @@ claimed, unless a `paja run` holds the item: then only a run's own claim counts,
 that holds the item keeps that run's steps in the view. `paja work show` and its MCP tool add the same view as `run`
 for an active item.
 
-The person's two jobs are answering and writing work, and Desk does both through the core: an escalated item has a
-talk box that calls `mestari::discuss` (as `paja work discuss`, with "Use this answer" on an answer Mestari offers) and an
-answer box that calls `jono::answer` (as `paja work answer`: it records `work.answered`, queues the item and posts the
-answer on the issue), and "New work" takes a repository, a title and a body, offers Write spec (`mestari::draft`, as
-`paja work draft`, which replaces the words in the form with the drafted spec to edit; Write spec on a drafted spec
-writes it again from the words quoted under its "Asked for as:", and the form is held while Claude writes), shows them
-for approval, then calls `jono::file` (as `paja work file`: an issue with the work label). Both run where `gh` finds
-the repository: the newest checkout Paja synced in or made an environment from for it that `gh` still names as that
-repository (`jono::known_checkouts`, newest first, from the log's `work.checkout` and `env.created`
-events, each folder once in its newest spelling; each sync records `work.checkout` with its checkout's top level, the nearest folder holding `.git` (its path's `..` parts folded first), when it
-is another folder than the last one, and skips a path that isn't UTF-8; Desk asks `gh` about the newest three at most), else the directory Desk
-started in when it is a checkout of that repository, else an error that says where to start. The repository list
-shows the checkout by the same lookup, with each `gh` call limited to 10 s. When `gh` fails (offline, signed out,
-rate-limited, timed out) rather than naming another repository, the row keeps the newest remembered checkout and
-carries the error in `checkout_error`, which the window shows beside the path. Desk reuses a repository's answer for
-30 s as long as its remembered checkouts are the same, so the refreshing window doesn't ask `gh` on every tick. The
-person's text stays in the window across refreshes and errors. Desk's Tauri permissions
-(`desk/capabilities/`, `desk/tauri.conf.json`) are high risk: the window may listen for Desk's events and open
-`https://github.com/` links, nothing else.
-
-Desk also starts and stops runs (`desk/src/runs.rs`). It lists every repository with a work item or a `work.checkout`
-that the person didn't remove (`repo_remove`, as `paja repo remove`),
-adds one by syncing in a checkout folder the person names, and shows `mestari::ready::check` for it. A run is the
-installed `paja` as a child process (`paja run --once --yes` or `paja run --every <check-every>`, the setting's minutes,
-5 by default, with `--stop-on-stdin`) in the repository's
-checkout, so it is the CLI's run with its own lock and hook. "Stop after this step" and "Stop now" write `stop` and
-`stop now` to its stdin; after "Stop now" Desk ends a `paja` still going 15 seconds later, with every process it started
-(`platform::kill_with_descendants`: `taskkill /T` on Windows; on Unix it freezes the tree top down with `SIGSTOP`, found
-with `ps`, and then kills it bottom up; a process already reparented away is out of reach), since a run's agents and
-checks are in process groups of their own. The run's output goes to `desk/<owner>@<name>.log` in the home, not to a
-pipe, so a run left going when Desk closes still has somewhere to write; Desk shows its end. Desk refuses to start a run
-while `paja run --check` has a failing check, while its own run of the repository is going, while the repository's run
-marker is held (a `paja run` started from a terminal, even one sleeping between items of `--every` or still starting,
-which holds no item's run lock), or while any active item's run lock is held, probing the item locks under the home lock
-as the run view does. Closing the window while Desk's runs are going asks whether to stop them or leave them running;
-stopping sends each `stop now` and waits for them to end before Desk exits, ending a `paja` still going after the same
-15 seconds the same way, so none is left stuck. The log file holds output only, never state.
-
-The workers, panel and activity are the repository's factory, read from `pool::status` (workers with their item, stage, step,
-round, reviewers' verdicts, time in step and on the worker, spend and admitted files; the worker landing and the merging
-queue; what waits and why; what left a worker; since the factory started, its spend, landings, ready items and items held for
-an answer) and the repository's newest `pool.*` and `run.*` events. Its worker count calls `pool::workers` (as `paja factory
-workers`). `Start` runs `paja run --every <check-every> --workers N` with the worker count the factory keeps, the same way as a
-run, and Desk refuses it while a factory already runs for the repository. The view keeps nothing of its own: everything it
-shows is the event log's.
-
-Desk is a workspace member but not a default one, since it needs the webview's development files to build (WebKitGTK
-on Linux): plain `cargo build` and `cargo test` cover the core, and CI's `desk` job runs fmt, clippy and the tests
-for `-p paja-desk` on Windows and Linux.
+## CI and releases
 
 CI (`.github/workflows/ci.yml`) splits the core's tests across runners with `cargo nextest run --partition`, eight on
 Windows and two on Linux, and checks on a pull request only what its files can affect: the first step of every job,
 `.github/ci/affected.sh`, reads the files the pull request's merge commit changes, a moved file by both its paths.
-Markdown and `LICENSE` outside `crates/`, `plugin/` and `desk/` run neither the core's checks nor Desk's, files under
-`desk/` run only Desk's, and any other file runs both. A job whose files didn't change still starts and passes without
+Markdown and `LICENSE` outside `crates/` and `plugin/`, and every file under `archive/`, run none of the checks; any
+other file runs them. A job whose files didn't change still starts and passes without
 building, never skipped as a whole, since Mestari's CI wait reads a pull request's checks as GitHub creates them, and a
 job that only started after another finished would let the wait end early. Every push to `main` runs everything.
 
-Each `v*` release also builds Desk's installers with Tauri's bundler (the `desk` job in `release.yml`): NSIS on Windows,
-an AppImage and a deb on Linux, unsigned for now (no macOS builds). The installer carries the `paja` built from the same
-commit as a Tauri sidecar (`desk/tauri.bundle.json`, which only the release build merges in, names
-`desk/binaries/paja-<target>`), next to `paja-desk`: in the install folder on Windows, which the NSIS hooks in
-`desk/installer.nsh` put on the user's `PATH`, and in `/usr/bin` from the deb. The installed app is named "Paja"
-(`productName`: the install folder, the Start menu shortcut, the uninstall entry, the desktop entry and the installers'
-names); its executable stays `paja-desk`, so it never clashes with `paja.exe` in the same folder, and its identifier
-stays `paja.desk`, so its data folder survives the rename. Up to 0.6.0 the product was "Paja Desk": the NSIS hook
-before installing says so (unless silent or passive), runs that install's uninstaller silently, which closes the old
-app and takes its folder off `PATH`, and stops the install if that fails; the deb conflicts with and replaces the
-`paja-desk` package. Either way an upgrade leaves one install. Desk's activity strip header runs that
-`paja` (next to its own executable, else on `PATH`) with `--json --version`, shows its full path (a bare name is looked
-up on `PATH`), and warns when its version differs from Desk's; a test keeps `desk/tauri.conf.json`, Desk's crate and the
-core's crate at one version.
+A `v*` release (`.github/workflows/release.yml`) publishes the `paja` and `leima` archives for each platform and their
+`SHA256SUMS`, nothing else.

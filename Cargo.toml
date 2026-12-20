@@ -1,9 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/leima", "crates/paja", "desk"]
-# Desk needs a webview (WebKitGTK on Linux) to build, so plain `cargo build` and `cargo test`
-# cover Leima and the core only; `-p paja-desk` or `--workspace` builds Desk too.
-default-members = ["crates/leima", "crates/paja"]
+members = ["crates/leima", "crates/paja"]
+exclude = ["archive"]
 
 [workspace.package]
 edition = "2021"

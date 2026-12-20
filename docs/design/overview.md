@@ -5,8 +5,9 @@ environments, verifies the result and lands it. It builds new projects from thei
 ones equally well, and it is built by itself.
 
 Its heart is a headless core that holds environments, work, specs and orchestration. Everything else connects to it
-through one interface: Claude Code (desktop or CLI) for working hands-on, and Paja Desk for watching and steering the
-fleet. Claude Code is also the worker that writes the code, so Paja never reimplements an agent.
+through one interface: Claude Code (desktop or CLI) for working hands-on, and the CLI for watching and steering the
+fleet (Paja Desk, the desktop app that did that, is archived in `archive/desk`). Claude Code is also the worker that
+writes the code, so Paja never reimplements an agent.
 
 ## Principles
 
@@ -15,7 +16,7 @@ fleet. Claude Code is also the worker that writes the code, so Paja never reimpl
   private files, the shell for checks, hook quoting) live in one module, `platform.rs`; the rest of the core is the same
   everywhere. Shell commands use the POSIX shell that Git for Windows brings, which Claude Code on Windows needs too.
 - **One core, many front ends.** The core has no UI of its own. A CLI with JSON output, an MCP server and an HTTP API
-  are three doors to the same functions, so Claude Code, scripts and Paja Desk all see the same state.
+  are three doors to the same functions, so Claude Code and scripts all see the same state.
 - **Claude Code does the coding; the core does the plumbing.** Workers are Claude Code runs started headless
   (`claude -p` as a subprocess of the Rust core) inside an environment the core prepared. The core decides what runs
   where; Claude Code decides how to write it.

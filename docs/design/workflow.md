@@ -28,9 +28,9 @@ flowchart TB
     class approve,posti human
 ```
 
-The spec step runs before the issue is filed: the person says in a few words what they want (Paja Desk's New work, or
-`paja work draft`), a read-only agent on the `spec` role reads the default branch and drafts the spec issue, and the
-person edits it and files it, which approves it. An issue filed without a draft is built from its text as written, so a
+The spec step runs before the issue is filed: the person says in a few words what they want (`paja work draft`), a
+read-only agent on the `spec` role reads the default branch and drafts the spec issue, and the person edits it and
+files it, which approves it. An issue filed without a draft is built from its text as written, so a
 thin issue gets a thin spec.
 
 An outside idea takes the same step: `paja work draft --from <n>` reads open issue n (title and body only, never its
@@ -69,7 +69,7 @@ Any open issue outside the queue (no work label) that a queued item depends on i
 dependents until the person closes it, and Paja says so. Each sync records it with the item's open dependencies
 (`work.waiting`'s `person`, each with its title and link; a pull request, or an issue GitHub can't show, is waited on
 without naming it to the person), and the item carries it as `waiting_on_person`. The backlog card says `waits on
-you: close #16 when it's done` beside the plain `waits on #12` for a queued one; Paja Desk's Needs you notice, the
+you: close #16 when it's done` beside the plain `waits on #12` for a queued one; the
 board's `waits_on_you`, `paja work list` and a run that finds nothing ready name each such issue once, with its
 title, link and the items it holds. A closed or queued dependency holds nothing for the person.
 
@@ -77,7 +77,7 @@ Agents run with nobody watching, so an agent whose surroundings are broken (a pr
 isn't installed, a check that fails before the change touches anything, a file the issue names that isn't there, a
 command the hook refuses that the task needs) says so: every agent, in an item's run or outside one (triage, a spec draft, Huolto, the interview, `init`), with a
 `PAJA-PROBLEM:` line in its final message or a list in its answer. The report doesn't stop the round or change its verdict; it is recorded as
-`run.problem`, shown under its step in the run record and in Paja Desk's feed and on the item's card, and the first
+`run.problem`, shown under its step in the run record, and the first
 one of a run reaches the person through Posti. Three or more hook refusals in one step are reported by Mestari itself.
 The same problem reported by two runs in a week makes `paja run --check` warn, so it is fixed once.
 
@@ -175,9 +175,9 @@ declares what it wants checked as **axes** in `.paja/huolto` on the default bran
 review), one block per axis:
 
 ```
-axis desk
-  paths desk/ui/**
-  rules docs/design/desk.md
+axis design
+  paths crates/**
+  rules CLAUDE.md#Design rules
   measure findings
 ```
 
@@ -257,7 +257,7 @@ than ten landings, and its compare is told which problems that change should hav
 <slug>]` (the MCP tool `huolto_status`) replays these into each axis's open problems, regressed first, each with when it
 was found, the unanswered proposal citing it, its `introduced` commit and the `run` (`{number, pr, rounds}`) that landed
 it when known, and its last twenty measures, newest last, for every axis the default branch declares and any other with
-a record; Paja Desk's Huolto page shows the same, with Run now and a problem's Close. The person closes a problem by
+a record. The person closes a problem by
 hand with `paja huolto close <id> --note <why>` (the MCP tool `huolto_close`), recorded as `huolto.closed`; a later run
 that finds it again reopens it with `huolto.seen`.
 

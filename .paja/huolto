@@ -6,11 +6,6 @@
 #   rules <path>[#<heading>]           where its standard lives; with a heading, that section
 #   measure findings | command <program> <args>...
 axis design
-  paths crates/** desk/src/**
+  paths crates/**
   rules CLAUDE.md#Design rules
-  measure findings
-
-axis desk
-  paths desk/ui/**
-  rules docs/design/desk.md
   measure findings
