@@ -55,6 +55,43 @@ fn leima_hook_blocks_a_push_and_allows_local_git() {
     assert!(why.contains("--root"), "{why}");
 }
 
+/// `leima hook` with no arguments, in a worktree on `work`: open mode's self-test passes, and an
+/// allowed write is noted under the session.
+#[test]
+fn leima_hook_in_open_mode_pushes_only_the_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let ok = command("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "start"]);
+    git(&["checkout", "-q", "-b", "work"]);
+    let (blocked, push) = leima::hook::self_test_open(&repo, "work", "main", "s1");
+    for input in &blocked {
+        let (code, why) = hook(&[], input);
+        assert_eq!(code, Some(2), "{input}: {why}");
+    }
+    let (code, why) = hook(&[], &push);
+    assert_eq!(code, Some(0), "{why}");
+    let write = serde_json::json!({"session_id": "s1", "tool_name": "Write",
+        "tool_input": {"file_path": repo.join("a.txt")}, "cwd": repo});
+    let (code, why) = hook(&[], &write.to_string());
+    assert_eq!(code, Some(0), "{why}");
+    let notes = repo.join(".git").join("leima").join("sessions").join("s1");
+    let text = std::fs::read_to_string(notes).unwrap();
+    assert!(text.contains("a.txt"), "{text}");
+}
+
 #[test]
 fn leima_hook_leaves_the_stop_hook_to_paja() {
     let (code, why) = hook(&["--stop", &w("/w/stop.json")], "{}");

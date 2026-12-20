@@ -605,6 +605,31 @@ check that passes is stamped in the git directory (`leima/passed/<commit>` under
 In another harness, `leima hook --stop` as Claude Code's `Stop` hook runs `leima check --quick` each time a session
 wants to stop and sends it back while it fails. `docs/design/workflow.md` has the detail.
 
+### Portti in a session you start
+
+To hold a Claude Code session you start yourself to the standard, register `leima hook` for every tool call and
+`leima hook --stop` for when it stops, in the repository's `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "leima hook || exit 2", "timeout": 60 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "leima hook --stop" }] }
+    ]
+  }
+}
+```
+
+With no arguments the hook is in open mode: it keeps the session inside the git worktree it started in, with the
+programs and protected names the standard on the default branch gives, and lets it push its own branch and open its
+pull request. `|| exit 2` blocks the call when `leima` can't start, since Claude Code lets a call through on any other
+failure; the timeout leaves room for the hook's own 20-second limit. `.claude/` is protected, so the session can't edit
+the file to drop its hook. `docs/safety.md` says what each mode allows, and what the hook notes in the git directory
+(`leima/sessions/<session id>`).
+
 ## CI
 
 Paja waits for the pull request's CI before it lands. `.paja/ci`, read from the default branch next to `.paja/checks`,

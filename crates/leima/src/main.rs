@@ -16,7 +16,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Portti, the deny-list hook (Claude Code `PreToolUse`), with the arguments `paja hook`
-    /// takes. Reads the call on stdin; exits 2 to block (also on any error) and 0 to allow. No
+    /// takes, or with none of them in open mode, for a session the person started (bounds from
+    /// the worktree and its default branch's standard; docs/safety.md). Reads the call on stdin;
+    /// exits 2 to block (also on any error) and 0 to allow. No
     /// JSON: Claude Code reads only its exit code and stderr. With `--stop`, the stop hook:
     /// `leima check --quick` in the current folder, exiting 2 with what failed on stderr.
     Hook(leima::hook::Args),
@@ -86,7 +88,7 @@ fn hook(args: leima::hook::Args) -> ExitCode {
             );
             ExitCode::FAILURE
         }
-        None => leima::hook::run(args),
+        None => leima::hook::run_open(args, leima::session::bounds),
     }
 }
 

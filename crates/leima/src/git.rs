@@ -527,6 +527,16 @@ pub fn default_branch(repo: &Path, own: Option<Own>) -> Result<Option<(String, S
     Ok(None)
 }
 
+/// The default branch's name on origin, as [`default_branch`] finds it: the branch a trusted
+/// `origin/HEAD` points at, else `main`.
+pub fn default_branch_name(repo: &Path) -> Result<String> {
+    trusted_origin_head(repo, None)?;
+    let head = run_git(repo, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"])?;
+    let target = String::from_utf8_lossy(&head.stdout);
+    let name = target.trim().strip_prefix("refs/remotes/origin/");
+    Ok(name.unwrap_or("main").to_string())
+}
+
 /// Errors when `origin/HEAD` exists but can't be trusted to name the default branch: when it
 /// isn't a symbolic ref (one written with `git update-ref`), or points outside
 /// `refs/remotes/origin/` or at a branch the harness makes itself (`own`, such as Paja's

@@ -46,6 +46,38 @@ in your home folder). Paja detects changes to git's configuration and hooks and 
 everything such code does. `paja run --check` warns while there is no sandbox, and `paja run` says so before it starts.
 On Linux, `bwrap` closes this for the checks without Docker (see below).
 
+### The hook's two modes
+
+Portti, the deny-list hook (`leima hook`, which `paja hook` runs), has two modes.
+
+- **Sealed**, in every session Mestari starts: Mestari passes the worktree, the factory's home and the allowed programs
+  (`--root`, `--home`, `--programs`). The agent changes files only in its worktree, runs local git and the listed
+  programs, and never pushes or calls `gh`, since Mestari does those itself.
+- **Open**, in a Claude Code session you start yourself with `leima hook` registered (`docs/setup.md` has the
+  settings): no arguments. The root is the git worktree the session works in; the programs and protected names are
+  the builder's from the standard on the default branch. Reads and writes are judged as in sealed mode. Besides that
+  the session may push the branch checked out to its own name on `origin` (`git push origin <branch>`, with `-u` and
+  `-q` at most), and run `gh pr create`, `gh pr view`, `gh pr checks`, `gh issue view` and `gh issue list` with the
+  flags each lists (no `--repo`, no `--body-file`, no `--web`), and `leima land`, `check`, `status` and `review`. It
+  may not push the default branch or any other branch, force a push or delete a branch, run `gh pr merge`, `gh api` or
+  any other `gh` command, run `leima approve`, write anything under the git directory, or start `claude`, `codex` or
+  `paja`, whatever the commands file lists. A commands file that lists `gh` or `leima` is an error, since the hook
+  judges them by its own rules.
+
+In both modes the hook notes, for each call it allows that writes a file or makes a commit, one line in
+`leima/sessions/<session id>` in the git directory all worktrees share (`git rev-parse --git-common-dir`); a
+subagent's call is noted under the session id it carries, with its agent id. Reads are not noted, and open mode
+refuses a call with no session id. The notes are evidence, not a boundary: a command the hook allows (a build script,
+`cargo fmt`) can write files in ways the hook can't see, so the harness's sandbox and the review of the diff stand
+behind them.
+
+What the hook can't see: it judges a command's text, not what the program it starts does, so what a test or build
+script does is the sandbox's to confine. A session forked or cleared by you (`/clear`, `/branch`, `--fork-session`)
+starts a new session id, so its notes start empty; `--resume` and `--continue` keep the id. Open mode keeps what it
+needs of the standard in the git directory by the default branch's commit (`leima/standard/<commit>`), so code that can
+write the git directory, such as a test the session runs without a sandbox, could change what the next call is
+allowed.
+
 **A run nobody confirms needs a sandbox, unless you allowed it.** A single `paja run` on a terminal shows a summary with
 a "no sandbox" line and asks "Go ahead?"; your answer is your decision for that run. A run that asks nobody (`paja run
 --every`, `--workers`, `--yes`, `--stop-on-stdin`, one without a terminal, or one Paja Desk starts) refuses to start on

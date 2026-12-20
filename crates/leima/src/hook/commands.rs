@@ -51,7 +51,7 @@ impl Commands {
                      digits, `_`, `-`, `.` or `+`); fix it on the default branch"
                 );
             }
-            if ["git", "cd", "pwd"].contains(&name) {
+            if ["git", "cd", "pwd", "gh", "leima"].contains(&name) {
                 bail!(
                     "{path} line `{line}` has no effect: the hook has its own rules for \
                      `{name}`; remove the line from the default branch"

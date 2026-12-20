@@ -36,7 +36,9 @@ standard during a session, for any agent harness to call. Its parts are **Portti
 **Kaava**, the standard's one reader (`kaava`, see [The standard](#the-standard-kaava)), with git as Leima runs it
 (`git`: the hardened git command, a file at a commit, the default branch) and the platform layer (`platform`) below
 them. `paja hook` and `leima hook` run the same hook with the same arguments, apart from `--stop`, Mestari's stop hook,
-which only `paja hook` runs. A `forbid` rule in `.paja/structure` holds Leima to naming nothing in Paja, and the core
+which only `paja hook` runs. Without Mestari's arguments `leima hook` is in open mode, for a session the person started:
+`session` finds its worktree and reads the standard to hand the hook its bounds, which the hook, below the reader,
+can't do itself. A `forbid` rule in `.paja/structure` holds Leima to naming nothing in Paja, and the core
 names Leima's modules as its own `hook` and `platform` (`pub use` in `lib.rs`); Ahjo re-exports Leima's git command,
 `show_at` and `ref_commit`, and asks `leima::git::default_branch` once GitHub has no answer.
 
@@ -113,8 +115,9 @@ in both folders is an error that says to move them into `.leima/`. A missing fil
 A map of the repository for someone looking for where a concern lives; each file's own doc comment says what it holds.
 Which files are high risk is `.paja/high-risk`'s list, and which of them need the person is `.paja/boundary`'s.
 
-- `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook, `kaava.rs` and `kaava/` the
-  standard's reader (`structure.rs` the structure rules' parser, `glob.rs` their path globs, `risk.rs` the high-risk
+- `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook (`entry.rs` its command line and
+  run, `open.rs` what open mode allows besides sealed mode's rules, `notes.rs` the session notes), `session.rs` open
+  mode's bounds from the worktree and the default branch's standard, `kaava.rs` and `kaava/` the standard's reader (`structure.rs` the structure rules' parser, `glob.rs` their path globs, `risk.rs` the high-risk
   and boundary match), `structure.rs` and `structure/` Vasara's structure check (the judgement, `forbid` rules and
   reading the files at a commit), `check.rs` and `check/` Vasara's verdict (`run.rs` the running of check commands
   through the caller's `Shell`, `here.rs` `leima check`'s checkout and its stamp), `git.rs` git as Leima runs it (a

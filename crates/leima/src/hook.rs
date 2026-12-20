@@ -2,9 +2,9 @@
 //! under. It keeps an agent inside its Ahjo environment: no pushing or GitHub, no network, no
 //! credentials, no factory state, and no changes to files outside its worktree.
 //!
-//! Mestari passes the environment's root, the factory's home and the programs agents may run
-//! explicitly (`paja hook --root <env> --home <home> --programs <list>`), because the `cwd`
-//! Claude Code reports moves when the agent runs `cd`.
+//! Sealed mode: Mestari passes the root, the home and the programs (`paja hook --root <env> --home
+//! <home> --programs <list>`), as the `cwd` Claude Code reports moves on `cd`. With none of them it
+//! is open mode, a session the person started (`open.rs`); allowed writes are noted (`notes.rs`).
 //!
 //! Shell commands are not parsed in general, since a shell has too many ways to hide a denied
 //! command. Instead a command must have one plain shape: an optional `cd` to the worktree's
@@ -32,13 +32,17 @@ use serde_json::Value;
 
 mod commands;
 mod entry;
+mod notes;
+mod open;
 pub mod progress;
 mod protected;
 mod tokens;
 mod words;
 use commands::{decode_programs, valid_program};
 pub use commands::{encode_programs, Commands, COMMANDS_FILE};
-pub use entry::{run, Args, HOOK_DEADLINE_SECS};
+pub use entry::{run, run_open, Args, OpenBounds, HOOK_DEADLINE_SECS};
+pub use notes::Note;
+pub use open::{self_test_open, Open};
 pub use protected::{
     encode as encode_protected, parse as parse_protected, parse_in as parse_protected_in,
     PROTECTED_FILE, RUST_NAMES,
@@ -61,8 +65,9 @@ pub struct HookInput {
 pub struct Bounds {
     /// The environment's worktree: the only place the agent may change files.
     pub root: PathBuf,
-    /// The factory's state directory. Agents never touch it, apart from `root` inside it.
-    pub home: PathBuf,
+    /// The factory's state directory, none in open mode. Agents never touch it, apart from
+    /// `root` inside it.
+    pub home: Option<PathBuf>,
     /// A reviewer: it reads the change and changes nothing, not even inside the worktree.
     pub read_only: bool,
     /// Dependency sources and the toolchain, readable although they sit outside the worktree:
@@ -75,6 +80,8 @@ pub struct Bounds {
     /// The names no write may reach besides the built-in ones, from `.paja/protected` on the
     /// default branch. [`Bounds::new`] starts with the Rust names; `--protected` replaces them.
     pub protected: Vec<String>,
+    /// In a session the person started, what open mode knows (`open.rs`); None when sealed.
+    pub open: Option<Open>,
 }
 
 impl Bounds {
@@ -83,11 +90,12 @@ impl Bounds {
         match (root, home) {
             (Some(root), Some(home)) if root.is_absolute() && home.is_absolute() => Ok(Bounds {
                 root: resolve(&root),
-                home: resolve(&home),
+                home: Some(resolve(&home)),
                 read_only: false,
                 deps: dependency_roots(),
                 programs: vec!["cargo".into()],
                 protected: protected::rust_names(),
+                open: None,
             }),
             _ => bail!("`paja hook` needs absolute --root and --home paths; Mestari passes both"),
         }
@@ -595,7 +603,7 @@ fn check_read(path: &Path, b: &Bounds) -> Option<String> {
             crate::platform::shown(&full)
         ));
     }
-    if full.starts_with(&b.home) {
+    if b.home.as_ref().is_some_and(|home| full.starts_with(home)) {
         return Some(format!(
             "{} is the factory's own state; agents never touch it",
             crate::platform::shown(&full)
@@ -740,6 +748,9 @@ fn check_simple(
             crate::platform::shown(here),
             crate::platform::shown(&b.root)
         ));
+    }
+    if let Some(decision) = open::judge(program, args, here, b) {
+        return decision;
     }
     match *program {
         "cargo" if listed => check_cargo(args, b.read_only),
