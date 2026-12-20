@@ -1,8 +1,8 @@
 # From Paja to Leima: the plan
 
 Written on 19 and 20 December 2026. The charter is [`leima.md`](./leima.md). This is the order of work from Paja as a
-factory to a repository that builds only Leima, with the factory kept aside in `archive/`, and the point where the
-owner decides whether to go all the way.
+factory to a repository that builds only Leima, with the factory kept aside in `archive/`. The owner decided on 20
+December 2026 to go all the way, without a trial.
 
 ## Phase 1: build Leima inside Paja
 
@@ -28,42 +28,23 @@ The first seven each touch a high-risk or boundary file, so each waits for the o
 hook and the gate are in one small crate that is easy to review, and a repository on a free GitHub plan gets a merge
 gate that doesn't depend on Mestari.
 
-## Phase 2: the trial
+## Phase 2: no trial
 
-One milestone of a second project that Paja has been building, built without Mestari. The owner runs it; it needs no
-issue.
+The first version of this plan had a trial here: one milestone of another project built without the factory, before
+anything was archived. On 20 December 2026 the owner decided to go on without it.
 
-1. In that project, run `leima init` on a branch, review what it wrote, and land it. `leima doctor` must pass.
-2. Pick a milestone of about the size of one Paja has already built there, so there is something to compare with.
-3. Build it with Claude Code and the Taito skills alone: `plan` to split it into issues, `build` in a session per
-   issue, `review` in a separate session, `land`. Note each time a step had to be typed out because no skill covered
-   it.
-4. Stop Paja's own factory runs on that project for the trial, so the two don't mix.
+The archive work is the first real use of Leima instead. #949 and #950 are made in plain sessions with the Taito
+skills and landed with `leima land`. What the trial would have measured is watched during that work:
 
-**Measure**, for the trial and for the comparable Paja milestone:
-
-- the owner's time: minutes spent starting, unblocking and approving;
-- wall-clock time from first issue to last landing;
-- usage, as far as each side reports it;
-- rounds per change, and how many changes landed without a fix round;
-- defects found after landing, in the two weeks that follow;
-- how often Leima refused something, and whether each refusal was right.
-
-**The trial passes when** all of these hold:
-
-- no change landed without the checks, the reviews its risk needed, and the owner's approval where the standard asked
-  for it;
-- the owner's time is no more than with Paja;
-- defects found after landing are no more than with Paja;
-- nothing the owner relied on in Paja was missing with no substitute. Each thing missed is written down;
-- the skills carried the process: no step had to be explained to a session more than once.
-
-**If it fails**, the list of what was missed is the result. Each item is either a gap in Leima (a new issue),
-something the harness will get (wait, and repeat the trial later), or a reason to keep that part of the factory.
+- nothing lands without the checks, the reviews its risk needs, and the owner's approval where the standard asks for
+  it;
+- a step that has to be explained to a session more than once is a gap in a skill, and becomes an issue;
+- anything the factory gave that is missed is written down. Each is a new issue for Leima, something to wait for from
+  the harness, or a reason to move that part back out of the archive.
 
 ## Phase 3: archive the factory
 
-Only after the trial passes. Nothing is deleted. The factory is moved aside into `archive/`, where it is kept as it
+Starts when phase 1 has landed. Nothing is deleted. The factory is moved aside into `archive/`, where it is kept as it
 was, not built, not released and not maintained.
 
 ### What goes to the archive and what stays
@@ -92,42 +73,33 @@ was, not built, not released and not maintained.
 
 ### The steps
 
-Steps 5 to 7 are #948, #949 and #950; the last two are re-checked against the code when their turn comes. The others
-become issues then.
-
 1. **Stop new factory work.** Close the held Codex issues (#910, #911, #913 to #918) with a pointer to the charter.
-   Say in the README that the factory is going to the archive.
-2. **Cut the last factory release.** One ordinary release of everything, named in the README as the last with `paja`
-   and Desk. From here on, releases build `leima` only.
-3. **Move both repositories to `.leima/`.** The trial's project first, then this one. The factory's own files stay in
-   `.paja/` until step 6 takes them.
-4. **Publish what the record needs to outlive the factory.** Export each landed item's run record from Paja's event
-   log to the records branch once, so nothing is lost when its reader stops being built.
-5. **Move Desk** (#948). `desk/` to `archive/desk/`, out of the workspace; its CI job and its release job go with it
-   as files. One pull request, moves only.
-6. **Move the factory's plugin, evals and own files** (#949). From this step on the factory no longer builds this
-   repository. `plugin/` to `archive/plugin/` and out of the marketplace file, leaving `plugin-leima/` as the only
-   plugin; the evals that test the factory; `.paja/`'s remaining files.
-7. **Move the core** (#950). Before it, any test of Leima that still lives in the core moves to `crates/leima`.
-   `crates/paja/` to `archive/crates/paja/` in one pull request, with the factory's docs. Leima names nothing in Paja,
-   so nothing has to be untangled first; the check before merging is that the root workspace builds and `leima check`
-   passes without it. The archive gets its own workspace file and lock file here.
-8. **Rename.** The repository becomes `leima`, the binary is `leima` only, and the docs are rewritten around the five
-   parts. The glossary keeps one line for each retired name, marked "archived".
-9. **Release Leima 1.0** and update the other project's CI to it.
+2. **Move Desk** (#948). It depends on nothing else and the factory builds it.
+3. **Move this repository's standard to `.leima/`** (#956). The factory builds it; its own files stay in `.paja/`
+   until step 5 takes them.
+4. **Cut the last factory release.** One ordinary release of everything, named in the README as the last with `paja`.
+   The owner tags it.
+5. **Move the factory's plugin, evals and own files** (#949). From this step on the factory no longer builds this
+   repository.
+6. **Move the core** (#950), after Leima's own tests have moved out of it (#952). The root workspace then builds Leima
+   only.
+7. **Rename and rewrite.** The docs are rewritten around the five parts and everything built is named `leima` (#957).
+   The owner renames the repository on GitHub.
+8. **Release Leima 1.0.** The owner tags it.
 
-Steps 6 and 7 (and step 5, unless it went early) are made in plain Claude Code sessions with the Taito skills and
-landed with `leima land`: the first real work done the new way, in the repository that defines it. Each touches the
-workspace file, the CI workflows or the standard, so each waits for the owner's approval.
+There is no step for exporting the factory's records. Each item's run record is already a comment on its pull request,
+and this repository never published transcripts, so nothing is lost when the event log's reader stops being built.
 
-**Step 5 can go early.** If Desk is not needed during the trial, Desk can move to the archive before the trial ends;
-nothing else depends on it. The factory builds it in that case. Everything else waits for the trial's result.
+The other project Paja builds moves on its own schedule: the owner runs the `setup` skill there, and it needs no change
+here.
 
-**Undoing it:** until step 8, moving a folder back and restoring its workspace entry and CI job brings it back as it
+Steps 5 to 7 are made in plain Claude Code sessions with the Taito skills and landed with `leima land`. Each touches
+the workspace file, the CI workflows or the standard, so each waits for the owner's approval.
+
+**Undoing it:** until step 7, moving a folder back and restoring its workspace entry and CI job brings it back as it
 was.
 
 ## What stays the owner's throughout
 
 - Approving every boundary and high-risk change.
-- The decision after the trial. Phase 1 commits to nothing.
 - Branch protection on the public repository, which is still off.
