@@ -44,7 +44,7 @@ The core's modules have one dependency order, lowest first, all above Leima; a m
 `forbid` rules in `.paja/structure` (zero each) hold it:
 
 ```
-leima: platform, git, hook, then kaava
+leima: platform, git, hook, kaava, structure, then check
 events (with its submodules compat and repos), home
 sandbox, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
   public comment's quoted text and body file), design (Paja's design rules and rules for agents), run (the
@@ -115,13 +115,15 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
 
 - `crates/leima/src/`: Leima. `hook.rs` and `hook/` are Portti, the deny-list hook, `kaava.rs` and `kaava/` the
   standard's reader (`structure.rs` the structure rules' parser, `glob.rs` their path globs, `risk.rs` the high-risk
-  and boundary match), `git.rs` git as Leima runs it (a file at a commit, the default branch), `platform.rs` what
-  differs between Windows and Unix, and `main.rs` the `leima` CLI; `crates/leima/tests/` runs the real `leima hook`
-  and `leima kaava`.
+  and boundary match), `structure.rs` and `structure/` Vasara's structure check (the judgement, `forbid` rules and
+  reading the files at a commit), `check.rs` and `check/` Vasara's verdict (`run.rs` the running of check commands
+  through the caller's `Shell`, `here.rs` `leima check`'s checkout and its stamp), `git.rs` git as Leima runs it (a
+  file at a commit, the default branch), `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
+  CLI; `crates/leima/tests/` runs the real `leima hook`, `leima kaava` and `leima check`.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
   environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `forge.rs` and `forge/` GitHub behind the
   `Forge` trait (`forge/fake.rs` the in-memory forge tests use), `sandbox.rs` and `sandbox/` where agents and checks
-  run, `structure.rs` and `structure/` Vasara's structure check, `posti.rs` the notices, `settings.rs` the person's
+  run, `structure.rs` and `structure/` Vasara's structure report, `posti.rs` the notices, `settings.rs` the person's
   settings, `design.rs` the rules Paja gives its own agents, `mcp.rs` the MCP server, `describe.rs` the text commands
   print without `--json`, and `main.rs` the CLI, which holds no library code.
 - `crates/paja/src/mestari/`: `paja run` and every agent step, `paja project`'s interview (`interview.rs`) included.
@@ -813,8 +815,8 @@ three more):
    warning on stderr and the files under `outside_cone` on the round's `checks` step. A file the change deletes outside
    the cone isn't in the rebuilt index, so it isn't named.
 
-   Before the commands, Vasara runs its structure check (`structure.rs`, with `structure/forbid.rs` for `forbid`
-   rules, `structure/glob.rs` for path globs and `structure/tree.rs` for reading git) on the commit it checked, against
+   Before the commands, Vasara runs its structure check (Leima's `structure.rs`, `structure/forbid.rs` for `forbid`
+   rules and `structure/tree.rs` for reading git; the path globs are `kaava/glob.rs`) on the commit it checked, against
    the default branch tip. `.paja/structure`, read from the default branch like `.paja/checks` (a missing file means no
    rules), holds one rule per line, `#` comments, of three forms. Globs are from the top of the tree, with `*` and `?`
    within a folder and `**` for any number of folders.

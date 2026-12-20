@@ -7320,6 +7320,30 @@ fn a_quick_check_out_of_time_in_the_stop_hook_is_recorded_as_a_problem() {
     );
 }
 
+/// `paja hook --stop` with no configuration file checks nothing, so it never lets a session stop
+/// as if it had: it fails, says what to pass, and leaves no state behind.
+#[test]
+fn paja_hook_stop_without_a_file_fails_and_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = paja_command()
+        .args(["hook", "--stop"])
+        .current_dir(dir.path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    std::io::Write::write_all(&mut stdin, b"{}").unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("leima hook --stop"), "{said}");
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// A branch that edits `.paja/quick` doesn't change what its own builder is held to: the stop
 /// hook has no quick checks while main has no `.paja/quick`.
 #[test]

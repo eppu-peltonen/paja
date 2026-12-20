@@ -7,12 +7,10 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-use crate::ahjo;
-
 /// The text of each regular file at `commit` for which `wanted` holds, by path. Symbolic links
 /// and submodules aren't files of the tree's own, so they aren't read. Bytes that aren't UTF-8
 /// are replaced, which keeps every line where it is.
-pub(super) fn files_at(
+pub fn files_at(
     repo: &Path,
     commit: &str,
     wanted: impl Fn(&str) -> bool,
@@ -115,23 +113,9 @@ fn blobs<'a>(repo: &Path, objects: &[&'a str]) -> Result<BTreeMap<&'a str, Strin
     Ok(texts)
 }
 
-/// The commit `rev` names in `repo`.
-pub(super) fn resolve(repo: &Path, rev: &str) -> Result<String> {
-    if rev.starts_with('-') {
-        bail!("{rev:?} is not a revision; pass a branch name or a commit id");
-    }
-    let out = git(
-        repo,
-        &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
-        None,
-    )
-    .with_context(|| format!("{rev} names no commit in {}", repo.display()))?;
-    Ok(String::from_utf8_lossy(&out).trim().to_string())
-}
-
 /// Run git in `repo`, with `input` on its stdin, and return its stdout.
 fn git(repo: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
-    let mut cmd = ahjo::git_command();
+    let mut cmd = crate::git::command();
     cmd.arg("-C").arg(repo).args(args);
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());

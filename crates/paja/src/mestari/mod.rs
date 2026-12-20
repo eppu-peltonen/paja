@@ -70,7 +70,7 @@ mod world;
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
 #[cfg(test)]
 use agent::claude_code::{clip_json, kept_result, program_tools, CLIP_ITEMS, KEPT_MAX};
-pub use agent::stop_hook;
+pub use agent::hook;
 #[cfg(test)]
 use agent::{config_entries, reset_time, usage_limit, ClaudeFailed};
 use agent::{
@@ -2436,7 +2436,7 @@ fn vasara(
         let verdict = RoundVerdict::ChecksFailed;
         return Ok(Judged::Failed { verdict, failure });
     }
-    let (checks, structure) = (checks.len(), judgement.counts());
+    let (checks, structure) = (checks.len(), crate::structure::counts(&judgement));
     let repeated = judged.repeated;
     Ok(Judged::Passed(Passed {
         checks,

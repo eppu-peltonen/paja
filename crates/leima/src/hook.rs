@@ -134,9 +134,9 @@ pub struct Args {
     /// judges nothing and only tells the agent how many it has used (`progress.rs`).
     #[arg(long, conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected"])]
     pub turns: Option<u32>,
-    /// Run as a builder's stop hook instead, with the configuration Mestari wrote to this file:
-    /// the quick checks run when the session wants to stop (`mestari/agent/deny_list/stop.rs`).
-    #[arg(long, conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected", "turns"])]
+    /// Run as a stop hook instead: `leima check --quick` here, or given a file (`-` when not),
+    /// Mestari's, with the configuration it wrote there (`mestari/agent/deny_list/stop.rs`).
+    #[arg(long, num_args = 0..=1, default_missing_value = "-", conflicts_with_all = ["root", "home", "stamp", "read_only", "programs", "protected", "turns"])]
     pub stop: Option<PathBuf>,
 }
 

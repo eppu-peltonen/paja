@@ -29,7 +29,7 @@ pub(super) mod spent;
 mod stream;
 mod usage_check;
 pub(super) use claude_code::{usage_check, ClaudeCode};
-pub use deny_list::stop_hook;
+pub use deny_list::hook;
 #[cfg(test)]
 use deny_list::Allowed;
 use deny_list::{after_session, settings_on, stop_marked, HookedAgent};

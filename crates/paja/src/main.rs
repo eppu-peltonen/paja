@@ -528,10 +528,7 @@ fn main() -> ExitCode {
         }
     };
     if let Command::Hook(args) = &cli.command {
-        return match &args.stop {
-            Some(config) => mestari::stop_hook(config),
-            None => leima::hook::run(args.clone()),
-        };
+        return mestari::hook(args.clone());
     }
     match run(&cli) {
         Ok(()) => ExitCode::SUCCESS,

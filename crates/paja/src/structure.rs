@@ -1,214 +1,37 @@
-//! Vasara's structure check: the standard's structure rules (`structure` in `.leima/` or
-//! `.paja/`), read from the default branch by Leima's reader (`leima::kaava::read`), judged as a
-//! ratchet. A change may not make a file worse than its size budget allows, nor raise the number
-//! of lines a `forbid` rule counts; what was already so on the default branch passes as long as
-//! it doesn't get worse.
-//!
-//! The rules and the judgement take and return data; only [`check_commit`], [`report`] and
-//! [`standing`] run git, to read the files git tracks at one commit or two.
+//! Vasara's structure check as Paja shows it: the judgement is Leima's ([`leima::structure`]),
+//! by the standard's structure rules read from the default branch (`leima::kaava::read`); here
+//! are `paja structure`'s report, the counts `run.checked` records and where the default branch
+//! stands by its own rules ([`standing`]).
 
-mod forbid;
 mod standing;
-mod tree;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-pub use forbid::{ForbidFinding, Place};
 /// The path globs of the structure rules, which `.paja/huolto` writes its paths in too.
 pub(crate) use leima::kaava::glob::{invalid as invalid_glob, matches as glob_matches};
-use leima::kaava::structure::skip_from;
 pub use leima::kaava::structure::{Forbid, Pattern, Rule};
+pub use leima::structure::{
+    check_commit, check_worktree, feedback, judge, Finding, ForbidFinding, Judgement, OverBudget,
+    Place,
+};
 pub(crate) use standing::standing;
 pub use standing::{FileSize, Standing};
 
 use crate::ahjo;
 use crate::home::Home;
 
-/// The budget the first matching rule gives `path`, if any rule matches it.
-fn budget_of(rules: &[Rule], path: &str) -> Option<usize> {
-    rules.iter().find_map(|rule| match rule {
-        Rule::FileLines { budget, globs } => globs
-            .iter()
-            .any(|g| glob_matches(g, path))
-            .then_some(*budget),
-        _ => None,
-    })
-}
-
-/// Whether some rule reads `path`.
-fn judged(rules: &[Rule], path: &str) -> bool {
-    budget_of(rules, path).is_some()
-        || rules.iter().any(|rule| match rule {
-            Rule::Forbid(forbid) => forbid.covers(path),
-            _ => false,
-        })
-}
-
-/// A file over its budget.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct OverBudget {
-    pub path: String,
-    pub budget: usize,
-    /// Its lines on the base commit, None when it is new.
-    pub base_lines: Option<usize>,
-    /// Its lines now.
-    pub lines: usize,
-}
-
-/// What a rule found: a file over its budget, or a `forbid` rule that counts lines.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum Finding {
-    File(OverBudget),
-    Forbid(ForbidFinding),
-}
-
-/// What the rules found: what the change made worse, and what was already so on the base and
-/// didn't get worse. Files over budget come first, in path order, then `forbid` rules in the
-/// order the file has them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Judgement {
-    pub failed: Vec<Finding>,
-    pub inherited: Vec<Finding>,
-}
-
 /// How many findings a passing or failing judgement has, as `run.checked` records them.
 pub use crate::run::Counts;
 
-impl Judgement {
-    pub fn counts(&self) -> Counts {
-        Counts {
-            over: self.failed.len(),
-            inherited: self.inherited.len(),
-        }
+/// How many findings `judgement` has, as `run.checked` records them.
+pub fn counts(judgement: &Judgement) -> Counts {
+    Counts {
+        over: judgement.failed.len(),
+        inherited: judgement.inherited.len(),
     }
-}
-
-/// Judge the files `now` has (path to text) against the files on the base. A file over its
-/// budget fails when it is new, was within the budget on the base, or grew; one already over
-/// on the base that didn't grow is inherited. A `forbid` rule fails when it counts more lines
-/// than on the base; one that counts some, but not more, is inherited. Files no rule matches
-/// are ignored.
-pub fn judge(
-    rules: &[Rule],
-    base: &BTreeMap<String, String>,
-    now: &BTreeMap<String, String>,
-) -> Judgement {
-    let mut judgement = Judgement::default();
-    for (path, text) in now {
-        let lines = count_lines(text.as_bytes());
-        let Some(budget) = budget_of(rules, path).filter(|b| lines > *b) else {
-            continue;
-        };
-        let base_lines = base.get(path).map(|t| count_lines(t.as_bytes()));
-        let finding = Finding::File(OverBudget {
-            path: path.clone(),
-            budget,
-            base_lines,
-            lines,
-        });
-        match base_lines {
-            Some(before) if before > budget && lines <= before => judgement.inherited.push(finding),
-            _ => judgement.failed.push(finding),
-        }
-    }
-    let skip = skip_from(rules);
-    for rule in rules {
-        let Rule::Forbid(rule) = rule else { continue };
-        let Some(found) = forbid::judge(rule, skip, base, now) else {
-            continue;
-        };
-        match found.rose() {
-            true => judgement.failed.push(Finding::Forbid(found)),
-            false => judgement.inherited.push(Finding::Forbid(found)),
-        }
-    }
-    judgement
-}
-
-/// What the builder is told when the change fails the check: each file, its budget, its size
-/// on `branch` and now, and how to get under the budget; each `forbid` rule, its counts, its
-/// fix and the lines added. `file` is where the rules were read from (`.paja/structure`).
-pub fn feedback(judgement: &Judgement, file: &str, branch: &str) -> String {
-    let mut files = Vec::new();
-    let mut forbids = Vec::new();
-    for finding in &judgement.failed {
-        match finding {
-            Finding::File(f) => {
-                let before = match f.base_lines {
-                    Some(lines) => format!("{lines} on {branch}"),
-                    None => format!("new, not on {branch}"),
-                };
-                files.push(format!(
-                    "- {}: budget {} lines; {before}; {} now",
-                    f.path, f.budget, f.lines
-                ));
-            }
-            Finding::Forbid(f) => forbids.push(forbid::describe_failed(f, branch)),
-        }
-    }
-    let mut parts = Vec::new();
-    if !files.is_empty() {
-        parts.push(format!(
-            "Vasara's structure check: the change leaves these files over their line budget in \
-             {file} on {branch}:\n\n{}\n\nSplit each one by responsibility (rule 6 of \
-             the design rules): move a part with one job of its own into its own file. Don't trim \
-             lines, squeeze code together or drop comments and tests to get under the budget.",
-            files.join("\n")
-        ));
-    }
-    if !forbids.is_empty() {
-        parts.push(format!(
-            "Vasara's structure check: the change adds lines that these `forbid` rules in \
-             {file} on {branch} count, each more than on {branch}:\n\n{}\n\nDo what \
-             each rule's fix says at the lines named. \
-             Don't reword a line only so the rule no longer matches it. If the change can't do \
-             without one, ask the person instead.",
-            forbids.join("\n")
-        ));
-    }
-    parts.push(format!(
-        "Don't edit {file}, which is read from {branch}, never from this branch."
-    ));
-    parts.join("\n\n")
-}
-
-/// Line counts as git stores them: the number of newlines, and one more for a last line
-/// without one.
-fn count_lines(bytes: &[u8]) -> usize {
-    let newlines = bytes.iter().filter(|&&b| b == b'\n').count();
-    newlines + usize::from(bytes.last().is_some_and(|&b| b != b'\n'))
-}
-
-/// Judge `commit` against `base` in the repository at `repo`: the files git tracks at each
-/// that a rule matches, read line by line. Both are commit ids or names git resolves.
-pub(crate) fn check_commit(
-    repo: &Path,
-    rules: &[Rule],
-    base: &str,
-    commit: &str,
-) -> Result<Judgement> {
-    if rules.is_empty() {
-        return Ok(Judgement::default());
-    }
-    let before = tree::files_at(repo, base, |path| judged(rules, path))?;
-    let now = tree::files_at(repo, commit, |path| judged(rules, path))?;
-    Ok(judge(rules, &before, &now))
-}
-
-/// Judge the worktree at `repo` as it stands, edits not yet committed included, against `base`
-/// (a commit id or a name git resolves): for a builder's stop hook, before it commits.
-pub(crate) fn check_worktree(repo: &Path, rules: &[Rule], base: &str) -> Result<Judgement> {
-    if rules.is_empty() {
-        return Ok(Judgement::default());
-    }
-    let before = tree::files_at(repo, base, |path| judged(rules, path))?;
-    let now = tree::files_in_worktree(repo, |path| judged(rules, path))?;
-    Ok(judge(rules, &before, &now))
 }
 
 /// `paja structure` and its MCP tool: the checkout's HEAD judged against `base`.
@@ -227,7 +50,7 @@ pub fn report(home: &Home, repo: &Path, base: Option<&str>) -> Result<Report> {
     let ok = ahjo::untampered(home, repo)?;
     let top = ahjo::top_level(&ok)?;
     let (commit, name) = match base {
-        Some(rev) => (tree::resolve(&top, rev)?, rev.to_string()),
+        Some(rev) => (leima::git::commit_of(&top, rev)?, rev.to_string()),
         None => ahjo::default_branch(&ok)?.with_context(|| {
             format!(
                 "{} has no default branch to judge against (origin/HEAD, origin/main or main); \
@@ -237,7 +60,7 @@ pub fn report(home: &Home, repo: &Path, base: Option<&str>) -> Result<Report> {
         })?,
     };
     let rules = leima::kaava::read(&top, &commit, &name)?.structure;
-    let head = tree::resolve(&top, "HEAD")?;
+    let head = leima::git::commit_of(&top, "HEAD")?;
     let Judgement { failed, inherited } = check_commit(&top, &rules, &commit, &head)?;
     Ok(Report {
         base: commit,
@@ -282,157 +105,16 @@ pub fn describe(report: &Report) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn rule(budget: usize, globs: &[&str]) -> Rule {
-        Rule::FileLines {
-            budget,
-            globs: globs.iter().map(|g| g.to_string()).collect(),
-        }
-    }
-
-    /// Files of so many lines each.
-    fn files(entries: &[(&str, usize)]) -> BTreeMap<String, String> {
-        entries
-            .iter()
-            .map(|(p, n)| (p.to_string(), "x\n".repeat(*n)))
-            .collect()
-    }
-
-    fn finding(path: &str, budget: usize, base_lines: Option<usize>, lines: usize) -> Finding {
-        Finding::File(OverBudget {
-            path: path.into(),
-            budget,
-            base_lines,
-            lines,
-        })
-    }
+    use super::{counts, Counts, Judgement};
 
     #[test]
-    fn a_file_over_budget_fails_when_new_grown_past_it_or_grown_further() {
-        let rules = [rule(10, &["src/**"])];
-        let base = files(&[("src/grew.rs", 8), ("src/over.rs", 12), ("src/ok.rs", 3)]);
-        let now = files(&[
-            ("src/new.rs", 11),
-            ("src/grew.rs", 11),
-            ("src/over.rs", 13),
-            ("src/ok.rs", 10),
-            ("other/big.rs", 500),
-        ]);
+    fn the_counts_are_the_failed_and_inherited_findings() {
         assert_eq!(
-            judge(&rules, &base, &now),
-            Judgement {
-                failed: vec![
-                    finding("src/grew.rs", 10, Some(8), 11),
-                    finding("src/new.rs", 10, None, 11),
-                    finding("src/over.rs", 10, Some(12), 13),
-                ],
-                inherited: vec![],
-            }
-        );
-    }
-
-    #[test]
-    fn a_file_over_budget_on_the_base_that_did_not_grow_is_inherited() {
-        let rules = [rule(10, &["*.rs"])];
-        let base = files(&[("same.rs", 12), ("shrank.rs", 20), ("gone.rs", 30)]);
-        let now = files(&[("same.rs", 12), ("shrank.rs", 15)]);
-        let judgement = judge(&rules, &base, &now);
-        assert_eq!(
-            judgement.inherited,
-            [
-                finding("same.rs", 10, Some(12), 12),
-                finding("shrank.rs", 10, Some(20), 15)
-            ]
-        );
-        assert!(judgement.failed.is_empty());
-        assert_eq!(
-            judgement.counts(),
+            counts(&Judgement::default()),
             Counts {
                 over: 0,
-                inherited: 2
+                inherited: 0
             }
         );
-    }
-
-    #[test]
-    fn the_first_matching_glob_decides_the_budget() {
-        let rules = [rule(100, &["a/big.rs", "b/*.rs"]), rule(10, &["**"])];
-        let now = files(&[("a/big.rs", 50), ("b/x.rs", 50), ("a/small.rs", 50)]);
-        let judgement = judge(&rules, &BTreeMap::new(), &now);
-        assert_eq!(judgement.failed, [finding("a/small.rs", 10, None, 50)]);
-    }
-
-    #[test]
-    fn forbid_rules_are_judged_with_the_budgets_and_skip_from_cuts_their_counts() {
-        let text = "file-lines 2 src/**\n\
-                    forbid src/** #\\[allow\\( -- fix the lint\n\
-                    forbid src/** use super::\\* -- import by name\n\
-                    skip-from ^#\\[cfg\\(test\\)\\]\n";
-        let rules = leima::kaava::structure::parse(text, ".paja/structure", "main").unwrap();
-        let text = |s: &str| s.to_string();
-        let base = BTreeMap::from([(text("src/a.rs"), text("use super::*;\n"))]);
-        let now = BTreeMap::from([(
-            text("src/a.rs"),
-            text("use super::*;\n#[allow(dead_code)]\n#[cfg(test)]\n#[allow(x)]\n"),
-        )]);
-        let judgement = judge(&rules, &base, &now);
-        let rules_of = |found: &[Finding]| -> Vec<String> {
-            found
-                .iter()
-                .map(|f| match f {
-                    Finding::File(f) => f.path.clone(),
-                    Finding::Forbid(f) => format!("{} {}/{}", f.rule, f.base_count, f.count),
-                })
-                .collect()
-        };
-        assert_eq!(
-            rules_of(&judgement.failed),
-            ["src/a.rs", "forbid src/** #\\[allow\\( 0/1"]
-        );
-        assert_eq!(
-            rules_of(&judgement.inherited),
-            ["forbid src/** use super::\\* 1/1"]
-        );
-        let told = feedback(&judgement, ".paja/structure", "main");
-        assert!(told.contains("Split each one by responsibility"), "{told}");
-        assert!(
-            told.contains("- `forbid src/** #\\[allow\\(`: 0 on main; 1 now. Fix: fix the lint\n  - src/a.rs:2"),
-            "{told}"
-        );
-        assert!(!told.contains("use super"), "{told}");
-    }
-
-    #[test]
-    fn lines_are_counted_as_they_are() {
-        assert_eq!(count_lines(b""), 0);
-        assert_eq!(count_lines(b"a"), 1);
-        assert_eq!(count_lines(b"a\n"), 1);
-        assert_eq!(count_lines(b"a\r\nb"), 2);
-        assert_eq!(count_lines(b"\n\n"), 2);
-    }
-
-    #[test]
-    fn the_feedback_names_each_file_its_budget_and_sizes_and_says_to_split_it() {
-        let judgement = Judgement {
-            failed: vec![
-                finding("src/a.rs", 10, Some(8), 11),
-                finding("src/b.rs", 10, None, 12),
-            ],
-            inherited: vec![finding("src/c.rs", 10, Some(20), 20)],
-        };
-        let text = feedback(&judgement, ".paja/structure", "origin/main");
-        assert!(
-            text.contains("- src/a.rs: budget 10 lines; 8 on origin/main; 11 now"),
-            "{text}"
-        );
-        assert!(
-            text.contains("- src/b.rs: budget 10 lines; new, not on origin/main; 12 now"),
-            "{text}"
-        );
-        assert!(!text.contains("src/c.rs"), "{text}");
-        assert!(text.contains("by responsibility (rule 6"), "{text}");
-        assert!(text.contains("Don't trim lines"), "{text}");
-        assert!(!text.contains("forbid"), "{text}");
     }
 }
