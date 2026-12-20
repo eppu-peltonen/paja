@@ -8,6 +8,10 @@ Paja (Finnish: *workshop, forge*) runs on your own machine, on Windows or Linux,
 for a new project and for one you already have, and it builds itself: the issues labelled `paja` in this repository
 are its own work queue.
 
+**Where Paja is heading:** it is being refocused on Leima, the part that holds a repository's standard whichever agent
+or person wrote the change, with the factory to be kept aside in `archive/` once a trial passes. The reasons and the
+decisions are in the [charter](docs/design/leima.md).
+
 ![Paja Desk's board: work items in columns from backlog to done, two workers running, the spend and each worker's activity on the right](docs/images/desk-board.png)
 
 ## How it works
