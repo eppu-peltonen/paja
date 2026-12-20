@@ -10,8 +10,26 @@ use serde_json::{json, Value};
 
 mod confine;
 mod stop;
-pub use stop::stop_hook;
 pub(super) use stop::{after_session, stop_marked, stopped_in};
+
+/// `paja hook`: the stop hook with Mestari's configuration file (`--stop <file>`), else the
+/// deny-list hook ([`leima::hook::run`]). Exits as Claude Code reads a hook's answer.
+pub fn hook(args: leima::hook::Args) -> std::process::ExitCode {
+    match &args.stop {
+        // `--stop` with no file (`leima hook --stop`'s form): there is no configuration to
+        // judge by, and a hook that let the session stop would check nothing.
+        Some(config) if config.as_os_str() == "-" => {
+            eprintln!(
+                "error: `paja hook --stop` needs the configuration file Mestari wrote \
+                 (`paja hook --stop <file>`); for the quick check with no configuration, \
+                 point the Stop hook at `leima hook --stop`"
+            );
+            std::process::ExitCode::FAILURE
+        }
+        Some(config) => stop::stop_hook(config),
+        None => leima::hook::run(args),
+    }
+}
 
 use super::hook_binary;
 use crate::home::Home;

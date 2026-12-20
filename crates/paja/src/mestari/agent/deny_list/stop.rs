@@ -221,7 +221,7 @@ fn last_in_transcript(transcript: &str) -> Option<String> {
 /// `paja hook --stop <config>`: judge the session that wants to stop, with Claude Code's input on
 /// stdin. 0 lets it stop; 2 sends it back, with what failed on stderr. A hook that can't judge
 /// lets the session stop and records why, since Vasara judges the commit anyway.
-pub fn stop_hook(config: &Path) -> ExitCode {
+pub(super) fn stop_hook(config: &Path) -> ExitCode {
     let mut input = String::new();
     let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
     let input: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
