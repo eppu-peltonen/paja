@@ -65,12 +65,12 @@ pub(in crate::mestari) enum CatchUp {
 
 /// What Vasara's checks found.
 pub(in crate::mestari) enum Checks {
-    /// They passed on the round's commit, or already had. `risky`: the change touches a
-    /// high-risk path. `rewritten`: the fix after a review merged or rewrote history, so it
-    /// isn't a plain diff on what was reviewed. `boundary`: the safety boundary paths it
-    /// touches ([`leima::kaava::boundary_touched`]).
+    /// They passed on the round's commit, or already had. `need`: what the change needs to land,
+    /// by the paths it touches ([`leima::review::need`]). `rewritten`: the fix after a review
+    /// merged or rewrote history, so it isn't a plain diff on what was reviewed. `boundary`: the
+    /// safety boundary paths it touches ([`leima::kaava::boundary_touched`]).
     Passed {
-        risky: bool,
+        need: leima::review::Need,
         rewritten: bool,
         boundary: Vec<String>,
     },

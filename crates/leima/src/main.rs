@@ -40,6 +40,12 @@ enum Command {
     /// What the head of the branch checked out has (verdicts, whether each counts, the owner's
     /// approvals) and what it still needs.
     Status(StatusArgs),
+    /// The one way a change merges: the pull request of the branch checked out (or `--pr`)
+    /// merges, by squash where the repository allows it, when its head commit has what the
+    /// standard requires (one commit locally, on origin and as the head; the default branch's
+    /// tip in it; `leima check`'s stamp by the standard now, run here when missing; the verdicts
+    /// and approvals; CI). Otherwise it changes nothing and exits 2 with what is missing.
+    Land(LandArgs),
 }
 
 #[derive(clap::Args)]
@@ -70,6 +76,19 @@ struct ApproveArgs {
     /// The commit approved.
     #[arg(long, default_value = "HEAD")]
     commit: String,
+    /// The checkout.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Print one JSON value on stdout, errors as `{"error": "..."}`.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args)]
+struct LandArgs {
+    /// The pull request's number, instead of the checked-out branch's.
+    #[arg(long)]
+    pr: Option<u64>,
     /// The checkout.
     #[arg(long, default_value = ".")]
     repo: PathBuf,
@@ -131,6 +150,7 @@ fn main() -> ExitCode {
         Command::Review(args) => review(args),
         Command::Approve(args) => approve(&args),
         Command::Status(args) => status(&args),
+        Command::Land(args) => land(&args),
     }
 }
 
@@ -336,4 +356,44 @@ fn kaava(args: &KaavaArgs) -> ExitCode {
         }
         Err(err) => failed(&err, args.json),
     }
+}
+
+fn land(args: &LandArgs) -> ExitCode {
+    let landed = leima::git::common_dir(&args.repo).and_then(|common| {
+        let forge = leima::forge::GhForge::new(&args.repo, common.join("leima").join("tmp"));
+        leima::land::land(&args.repo, &forge, args.pr, now())
+    });
+    let outcome = match landed {
+        Ok(outcome) => outcome,
+        Err(err) => return failed(&err, args.json),
+    };
+    if args.json {
+        println!("{}", serde_json::json!(outcome));
+    } else {
+        println!("{}", describe_landing(&outcome));
+    }
+    if outcome.landed() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    }
+}
+
+/// `leima land`'s outcome as text: how it merged, or what is missing and who supplies it.
+fn describe_landing(outcome: &leima::land::Outcome) -> String {
+    let mut text = match (&outcome.merged, &outcome.decision) {
+        (Some(method), _) => format!("Merged {} by {method}", outcome.pr),
+        (None, leima::land::Decision::Refuse { missing, .. }) => {
+            let mut text = format!("{} doesn't merge yet; it needs:", outcome.pr);
+            for each in missing {
+                text.push_str(&format!("\n- {} (from {})", each.what, each.by));
+            }
+            text
+        }
+        (None, leima::land::Decision::Merge) => format!("{} didn't merge", outcome.pr),
+    };
+    if let Some(err) = &outcome.record_error {
+        text.push_str(&format!("\nThe record comment wasn't written: {err}"));
+    }
+    text
 }

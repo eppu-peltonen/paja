@@ -2,6 +2,10 @@
 
 pub(in crate::mestari) use crate::run::{Approval, Prior};
 
+use leima::land::{decide, Base, Ci, Decision, Facts};
+use leima::review::{Given, Need};
+use leima::ticket::Maker;
+
 use crate::mestari::follow_ups::{Finding, FindingKind};
 use crate::mestari::session::carried::Carried;
 use crate::run::{Repeated, StepUsage};
@@ -64,6 +68,11 @@ pub(in crate::mestari) struct RunState {
     /// The person approved the change the cut-off round's approval names, at the safety
     /// boundary. It holds only with that approval: the first checks that pass take it.
     pub(in crate::mestari) person_approved: bool,
+    /// The round under way: what its change needs to land, by the paths it touches.
+    pub(in crate::mestari) need: Need,
+    /// The round under way: the person approved the change it lands (`leima approve`, which
+    /// resume records), so the owner's approval is among what it has.
+    pub(in crate::mestari) owner: bool,
     /// What was decided, in lines for the person, which the loop prints and clears.
     pub(in crate::mestari) told: Vec<String>,
 }
@@ -93,6 +102,8 @@ impl RunState {
             risky: false,
             boundary: Vec::new(),
             person_approved: false,
+            need: Need::Standard,
+            owner: false,
             told: Vec::new(),
         }
     }
@@ -109,6 +120,31 @@ impl RunState {
         } else {
             1
         }
+    }
+
+    /// Whether the round's approved change may merge, by Leima's gate ([`decide`]): the commit
+    /// Vasara passed on is the one pushed, on the base it was checked against, with CI left to
+    /// the landing, which merges only once it passed. Its reviewers are Claude Code sessions, one
+    /// maker's, each recorded with its verdict (`mestari/verdict.rs`); the owner's approval is
+    /// the person's answer to a hold.
+    pub(in crate::mestari) fn landing(&self) -> Decision {
+        let facts = Facts {
+            head: self.checked.clone(),
+            local: self.checked.clone(),
+            remote: self.checked.clone(),
+            base: Base::Contains,
+            stamp: Some(self.base.clone()),
+            standard: self.base.clone(),
+            need: self.need,
+            given: Given {
+                approvals: vec![Maker::Anthropic; self.reviewers()],
+                changes: Vec::new(),
+                owner: self.owner,
+                boundary: self.owner && !self.boundary.is_empty(),
+            },
+            ci: Ci::None,
+        };
+        decide(&facts)
     }
 
     /// What a review narrows itself to: the earlier blockers, whose fix alone it reads. A

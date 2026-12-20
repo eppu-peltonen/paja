@@ -263,6 +263,13 @@ the one Paja reviews. Required approvals stay at zero, since agents review and n
 [`setup.md`](./setup.md#protect-the-default-branch-and-the-release-tags) lists the rules; `paja run --check` warns
 while they are missing.
 
+Where GitHub can't protect the branch (a private repository on a free plan has no branch rules), `leima land` is the
+gate that still holds against agents: in a session, the hook allows `leima land` and refuses every other way to merge
+(`gh pr merge`, `gh api`, a push to the default branch, a forced push or a deleted branch), so a session finishes its
+own work only when the head commit has what the standard requires. It does not hold against you: you can always merge
+by hand, and that is intended. Without branch rules a token that can write the repository can still push straight to
+it from outside a session, so keep such tokens off the machines agents run on.
+
 ## Stopping and undoing
 
 - **Stop a run:** Ctrl-C. The first lets the step in flight finish and then stops; the item stays active and the next

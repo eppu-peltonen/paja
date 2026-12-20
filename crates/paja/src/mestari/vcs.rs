@@ -42,6 +42,9 @@ pub(super) trait Vcs {
     /// Whether the branch went on from `from` by plain commits: `from` is in its history and
     /// no merge commit came after it.
     fn plain_since(&self, from: &str) -> Result<bool>;
+    /// Keep the owner's approval of `commit` where Leima counts it (`leima/approvals/`), and
+    /// of its boundary change too with `boundary`.
+    fn approve_as_owner(&self, commit: &str, boundary: bool) -> Result<()>;
     /// What in the worktree is changed or untracked, as `git status --porcelain` lines (each
     /// untracked file by name), with no leading space.
     fn changed(&self) -> Result<Vec<String>>;

@@ -49,31 +49,36 @@ forbid **/*.rs !archive/** (^|[^.\w])(allow|expect)\( -- fix what the lint found
 # in it, so Leima stays a tool any harness can call. Within Leima: platform, git, ticket (what
 # the hook hands `leima review`), hook, kaava (the standard's reader, which calls the hook's
 # parsers), session (the hook's bounds in open mode, from the standard), structure (Vasara's
-# structure check), check (Vasara's verdict, which judges by both), then review (verdicts and
-# what a change needs, from the hook's notes and the standard).
+# structure check), check (Vasara's verdict, which judges by both), review (verdicts and what a
+# change needs, from the hook's notes and the standard), redact (text made safe to show in
+# public), comment (a public comment's text and body file), gh (running the GitHub CLI), forge
+# (the Forge trait and GhForge behind it), then land (`leima land`, the gate a change merges
+# through).
 forbid crates/leima/** \bpaja::|^\s*paja\s*=|\bpaja\.workspace\b|dependencies\.paja\b|\.\./paja\b -- Leima names nothing in Paja; move what both need into Leima
-forbid crates/leima/src/platform.rs crate::(git|ticket|hook|kaava|session|structure|check|review)\b -- platform.rs is Leima's lowest module; move what both need below both
-forbid crates/leima/src/git.rs crate::(ticket|hook|kaava|session|structure|check|review)\b -- git.rs is below that module; move what both need below both
-forbid crates/leima/src/ticket*/** crate::(hook|kaava|session|structure|check|review)\b -- the ticket is below that module; move what both need below both
-forbid crates/leima/src/hook*/** crate::(kaava|session|structure|check|review)\b -- the hook is below that module; move what both need below both
-forbid crates/leima/src/kaava*/** crate::(session|structure|check|review)\b -- the standard's reader is below that module; move what both need below both
-forbid crates/leima/src/session*/** crate::(structure|check|review)\b -- open mode's bounds are below that module; move what both need below both
-forbid crates/leima/src/structure*/** crate::(check|review)\b -- the structure check is below that module; move what both need below both
-forbid crates/leima/src/check*/** crate::review\b -- Vasara's verdict is below the reviews; move what both need below both
+forbid crates/leima/src/platform.rs crate::(git|ticket|hook|kaava|session|structure|check|review|redact|comment|gh|forge|land)\b -- platform.rs is Leima's lowest module; move what both need below both
+forbid crates/leima/src/git.rs crate::(ticket|hook|kaava|session|structure|check|review|redact|comment|gh|forge|land)\b -- git.rs is below that module; move what both need below both
+forbid crates/leima/src/ticket*/** crate::(hook|kaava|session|structure|check|review|redact|comment|gh|forge|land)\b -- the ticket is below that module; move what both need below both
+forbid crates/leima/src/hook*/** crate::(kaava|session|structure|check|review|redact|comment|gh|forge|land)\b -- the hook is below that module; move what both need below both
+forbid crates/leima/src/kaava*/** crate::(session|structure|check|review|redact|comment|gh|forge|land)\b -- the standard's reader is below that module; move what both need below both
+forbid crates/leima/src/session*/** crate::(structure|check|review|redact|comment|gh|forge|land)\b -- open mode's bounds are below that module; move what both need below both
+forbid crates/leima/src/structure*/** crate::(check|review|redact|comment|gh|forge|land)\b -- the structure check is below that module; move what both need below both
+forbid crates/leima/src/check*/** crate::(review|redact|comment|gh|forge|land)\b -- Vasara's verdict is below the reviews; move what both need below both
+forbid crates/leima/src/review*/** crate::(redact|comment|gh|forge|land)\b -- the reviews are below that module; move what both need below both
+forbid crates/leima/src/redact*/** crate::(comment|gh|forge|land)\b -- redact.rs is below that module; move what both need below both
+forbid crates/leima/src/comment.rs crate::(gh|forge|land)\b -- comment.rs is below that module; move what both need below both
+forbid crates/leima/src/gh.rs crate::(forge|land)\b -- gh.rs is below that module; move what both need below both
+forbid crates/leima/src/forge*/** crate::land\b -- forge.rs is below the gate; move what both need below both
 # The core's dependency order (docs/design/architecture.md, Units), lowest first, all above
-# Leima: events, home; sandbox, gh, redact, comment, design, run; ahjo; forge; jono; settings,
+# Leima (whose hook, platform, redact, comment, gh and forge the core names as `crate::…`):
+# events, home; sandbox, design, run; ahjo; jono; settings,
 # usage, structure; posti; mestari; kaava, describe; init, mcp, main. A module names only
 # modules before it, so each rule below forbids, in one module, every module after it.
-forbid crates/paja/src/events*/** crate::(home|sandbox|gh|redact|comment|design|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- the event log is below that module; move what both need below both
-forbid crates/paja/src/home.rs crate::(sandbox|gh|redact|comment|design|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- the home is below that module; move what both need below both
-forbid crates/paja/src/sandbox.rs crate::(gh|redact|comment|design|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- sandbox.rs is below that module; move what both need below both
-forbid crates/paja/src/gh.rs crate::(redact|comment|design|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- gh.rs is below that module; move what both need below both
-forbid crates/paja/src/redact*/** crate::(comment|design|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- redact.rs is below that module; move what both need below both
-forbid crates/paja/src/comment.rs crate::(design|run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- comment.rs is below that module; move what both need below both
-forbid crates/paja/src/design.rs crate::(run|ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- design.rs is below that module; move what both need below both
-forbid crates/paja/src/run*/** crate::(ahjo|forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- run.rs is below that module; move what both need below both
-forbid crates/paja/src/ahjo.rs crate::(forge|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Ahjo is below that module; move what both need below both
-forbid crates/paja/src/forge*/** crate::(jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- forge.rs is below that module; move what both need below both
+forbid crates/paja/src/events*/** crate::(home|sandbox|design|run|ahjo|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- the event log is below that module; move what both need below both
+forbid crates/paja/src/home.rs crate::(sandbox|design|run|ahjo|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- the home is below that module; move what both need below both
+forbid crates/paja/src/sandbox.rs crate::(design|run|ahjo|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- sandbox.rs is below that module; move what both need below both
+forbid crates/paja/src/design.rs crate::(run|ahjo|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- design.rs is below that module; move what both need below both
+forbid crates/paja/src/run*/** crate::(ahjo|jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- run.rs is below that module; move what both need below both
+forbid crates/paja/src/ahjo.rs crate::(jono|settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Ahjo is below that module; move what both need below both
 forbid crates/paja/src/jono*/** crate::(settings|usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- Jono is below that module; move what both need below both
 forbid crates/paja/src/settings*/** crate::(usage|structure|posti|mestari|kaava|describe|init|mcp)\b -- the settings are below that module; move what both need below both
 forbid crates/paja/src/usage.rs crate::(structure|posti|mestari|kaava|describe|init|mcp)\b -- usage.rs is below that module; move what both need below both

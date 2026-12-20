@@ -43,11 +43,11 @@ pub(super) fn decide(state: RunState, round: u32, happened: Happened) -> (Then, 
     (then, state)
 }
 
-/// The turn to land an approved change, after recording `end`: one that touches the safety
-/// boundary is held for the person at its merge. [`checked`] empties [`RunState::boundary`] once
-/// the person approved the change.
+/// The turn to land an approved change, after recording `end`: one Leima's gate won't merge yet
+/// ([`RunState::landing`]), since it lacks the owner's approval (a boundary change, or a high-risk
+/// one its reviewers, all one maker's, can't carry alone), is held for the person at its merge.
 fn to_land(state: &RunState, end: Option<RoundEnd>) -> Then {
-    if state.boundary.is_empty() {
+    if state.landing() == leima::land::Decision::Merge {
         Then::Land(end)
     } else {
         Then::Hold(end)

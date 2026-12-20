@@ -173,7 +173,6 @@ pub fn missing(need: Need, given: &Given) -> Vec<String> {
         .iter()
         .map(|what| format!("a reviewer asked for changes: {what}"))
         .collect();
-    let makers: BTreeSet<Maker> = given.approvals.iter().copied().collect();
     let one = !given.approvals.is_empty();
     match need {
         Need::Standard if !one => lacks.push(
@@ -186,7 +185,7 @@ pub fn missing(need: Need, given: &Given) -> Vec<String> {
              owner's (`leima approve`)"
                 .into(),
         ),
-        Need::HighRisk | Need::Boundary if makers.len() < 2 && !given.owner => lacks.push(
+        Need::HighRisk | Need::Boundary if lacks_second(given) => lacks.push(
             "a second approval that counts from another maker's harness, or the owner's \
              (`leima approve`), since the change is high risk"
                 .into(),
@@ -201,6 +200,22 @@ pub fn missing(need: Need, given: &Given) -> Vec<String> {
         );
     }
     lacks
+}
+
+/// Whether a high-risk change with `given` lacks its second view: fewer than two makers
+/// approved and the owner didn't.
+fn lacks_second(given: &Given) -> bool {
+    let makers: BTreeSet<Maker> = given.approvals.iter().copied().collect();
+    makers.len() < 2 && !given.owner
+}
+
+/// Whether the owner's approval is among what a change that needs `need` lacks, given `given`
+/// (what `needs-owner` marks): the boundary approval, or, once one approval counts, the second
+/// view the owner can give.
+pub fn owner_missing(need: Need, given: &Given) -> bool {
+    let boundary = need == Need::Boundary && !given.boundary;
+    let second = need != Need::Standard && !given.approvals.is_empty() && lacks_second(given);
+    boundary || second
 }
 
 /// Why `leima approve` refuses to run, if it does: the owner's approval is given at a terminal

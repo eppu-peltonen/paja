@@ -38,21 +38,19 @@ them. `paja hook` and `leima hook` run the same hook with the same arguments, ap
 which only `paja hook` runs. Without Mestari's arguments `leima hook` is in open mode, for a session the person started:
 `session` finds its worktree and reads the standard to hand the hook its bounds, which the hook, below the reader,
 can't do itself. A `forbid` rule in `.paja/structure` holds Leima to naming nothing in Paja, and the core
-names Leima's modules as its own `hook` and `platform` (`pub use` in `lib.rs`); Ahjo re-exports Leima's git command,
+names Leima's modules as its own `hook`, `platform`, `redact`, `comment`, `gh` and `forge` (`pub use` in `lib.rs`); Ahjo re-exports Leima's git command,
 `show_at` and `ref_commit`, and asks `leima::git::default_branch` once GitHub has no answer.
 
 The core's modules have one dependency order, lowest first, all above Leima; a module names only modules before it, and
 `forbid` rules in `.paja/structure` (zero each) hold it:
 
 ```
-leima: platform, git, hook, kaava, structure, then check
+leima: platform, git, ticket, hook, kaava, session, structure, check, review, redact (secrets and local paths
+  taken out of text), comment (a public comment's quoted text and body file), gh (running the GitHub CLI), forge
+  (the interface to GitHub), then land (the gate a change merges through)
 events (with its submodules compat and repos), home
-sandbox, gh (running the GitHub CLI), redact (secrets and local paths taken out of text), comment (a
-  public comment's quoted text and body file), design (Paja's design rules and rules for agents), run (the
-  `run.*` event names
-  and what a step spent)
+sandbox, design (Paja's design rules and rules for agents), run (the `run.*` event names and what a step spent)
 ahjo
-forge (Jono's interface to GitHub)
 jono
 settings (with the roles and models), usage, structure
 posti
@@ -122,13 +120,14 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
   and boundary match), `structure.rs` and `structure/` Vasara's structure check (the judgement, `forbid` rules and
   reading the files at a commit), `check.rs` and `check/` Vasara's verdict (`run.rs` the running of check commands
   through the caller's `Shell`, `here.rs` `leima check`'s checkout and its stamp), `git.rs` git as Leima runs it (a
-  file at a commit, the default branch), `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
+  file at a commit, the default branch), `forge.rs` and `forge/` GitHub behind the `Forge` trait (`forge/fake.rs`
+  the in-memory forge tests use, built for other crates' tests by the `fake` feature), `gh.rs` the GitHub CLI,
+  `redact.rs` and `comment.rs` text made fit for a public comment, `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
   CLI (`review`, `approve` and `status` among its commands); `crates/leima/tests/` runs the real `leima hook`, `leima
   kaava` and `leima check`, and `crates/paja/tests/smoke.rs` `leima review`, `leima status` and `leima approve`.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
-  environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `forge.rs` and `forge/` GitHub behind the
-  `Forge` trait (`forge/fake.rs` the in-memory forge tests use), `sandbox.rs` and `sandbox/` where agents and checks
-  run, `structure.rs` and `structure/` Vasara's structure report, `posti.rs` the notices, `settings.rs` the person's
+  environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `sandbox.rs` and `sandbox/` where agents and
+  checks run, `structure.rs` and `structure/` Vasara's structure report, `posti.rs` the notices, `settings.rs` the person's
   settings, `design.rs` the rules Paja gives its own agents, `mcp.rs` the MCP server, `describe.rs` the text commands
   print without `--json`, and `main.rs` the CLI, which holds no library code.
 - `crates/paja/src/mestari/`: `paja run` and every agent step, `paja project`'s interview (`interview.rs`) included.

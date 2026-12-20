@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use super::pull_request::open_pull_request;
 use super::{git, git_succeeds, Options, BRANCH, CHECKS_FILE};
 use crate::ahjo;
-use crate::forge::{Forge, GhForge};
+use crate::forge::Forge;
 use crate::home::Home;
 use crate::mestari::{step_stopped, wait_for_ci, Ci, CiTimedOut};
 
@@ -201,7 +201,7 @@ fn set_up(home: &Home, repo: &Path, branch: &str) -> Result<()> {
         crate::mestari::lines(&checks).join("; "),
         or_none(&crate::mestari::lines(&commands).join(", "))
     ));
-    let forge = GhForge::new(home, &ok);
+    let forge = ok.forge(home);
     let head_ci = ahjo::show_at(&top, &head, crate::mestari::CI_FILE)?.unwrap_or_default();
     let ci_none = matches!(
         crate::mestari::parse_ci(&head_ci),

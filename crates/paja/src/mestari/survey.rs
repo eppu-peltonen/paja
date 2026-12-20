@@ -27,7 +27,7 @@ use super::huolto::{prompt, ROLE};
 use super::vcs::fetch_tip;
 use super::{is_tampered, models_on, repo_settings};
 use crate::ahjo;
-use crate::forge::{Forge, GhForge};
+use crate::forge::Forge;
 use crate::home::Home;
 use crate::jono::{self, Labels};
 
@@ -170,7 +170,7 @@ fn survey_holding(home: &Home, repo: &Path, name: String, slug: &str) -> Result<
     })?;
     let axis = axis_named(repo, &base, branch, slug)?;
     let ok = ahjo::untampered(home, repo)?;
-    let forge = GhForge::new(home, &ok);
+    let forge = ok.forge(home);
     let open = issues::open(&forge)
         .context("listing the open `Huolto:` and `Survey:` issues; check `gh auth status`")?;
     let work_label = Labels::of_default_branch(&ok)?.work;

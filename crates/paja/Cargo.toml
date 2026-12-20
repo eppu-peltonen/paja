@@ -28,4 +28,5 @@ leima = { path = "../leima" }
 libc = "0.2"
 
 [dev-dependencies]
+leima = { path = "../leima", features = ["fake"] }
 tempfile = "3"

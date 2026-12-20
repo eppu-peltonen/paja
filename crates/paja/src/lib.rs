@@ -13,12 +13,9 @@
 )]
 
 pub mod ahjo;
-mod comment;
 pub mod describe;
 mod design;
 pub mod events;
-pub mod forge;
-mod gh;
 pub mod home;
 pub mod init;
 pub mod jono;
@@ -26,13 +23,12 @@ pub mod kaava;
 pub mod mcp;
 pub mod mestari;
 pub mod posti;
-mod redact;
 pub mod run;
 pub mod sandbox;
 pub mod settings;
 pub mod structure;
 pub mod usage;
 
-// Portti (the deny-list hook) and the platform layer live in Leima, below every module here;
-// the core and Paja Desk name them as `crate::hook`, `paja::hook` and `paja::platform`.
-pub use leima::{hook, platform};
+// Portti (the deny-list hook), the platform layer, the forge and what Paja posts on it live in
+// Leima, below every module here; the core names them as `crate::hook`, `crate::forge` and so on.
+pub use leima::{comment, forge, gh, hook, platform, redact};

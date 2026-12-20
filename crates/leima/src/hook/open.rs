@@ -264,8 +264,8 @@ fn gh(args: &[&str]) -> Option<String> {
         .find(|c| args.get(..2) == Some(&c.words[..]))
     else {
         return Some(format!(
-            "`gh {named}` is not allowed: a session uses {}; merging, the API and everything \
-             else on GitHub are left to the person",
+            "`gh {named}` is not allowed: a session uses {}; a change merges only through \
+             `leima land`, and the API and everything else on GitHub are left to the person",
             allowed.join(", ")
         ));
     };

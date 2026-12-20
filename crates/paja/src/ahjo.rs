@@ -388,6 +388,9 @@ pub(crate) fn remove_unless(
 /// Branch code changed git's configuration in `repo`; Paja runs no git or gh there until a
 /// person has checked it and recorded [`EV_TAMPER_CHECKED`].
 pub use crate::run::{EV_TAMPERED, EV_TAMPER_CHECKED};
+pub use untampered::Untampered;
+
+mod untampered;
 
 /// The error Paja raises when git's configuration changed under it, or when a command is
 /// asked to run git or gh in a repository locked by [`EV_TAMPERED`]. Nothing may run git in
@@ -422,26 +425,6 @@ pub fn repo_key(path: &Path) -> Result<String> {
         .unwrap_or_else(|_| PathBuf::from(&common))
         .display()
         .to_string())
-}
-
-/// Proof that the tamper lock allowed git and gh in a repository. Only [`untampered`] makes
-/// one, and Ahjo's and Jono's git and gh helpers take it, so a new command can't run them
-/// there without the check.
-pub struct Untampered {
-    key: String,
-    path: PathBuf,
-}
-
-impl Untampered {
-    /// The repository's key (see [`repo_key`]).
-    pub fn key(&self) -> &str {
-        &self.key
-    }
-
-    /// The path the check was made for, where gh runs.
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
 }
 
 /// Refuse with [`Tampered`] when the repository at `path` is locked: the log's last tamper

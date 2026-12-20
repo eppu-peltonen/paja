@@ -9,13 +9,12 @@ use std::time::Instant;
 use anyhow::Result;
 use serde::Deserialize;
 
-#[cfg(test)]
-pub(crate) mod fake;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 mod gh_forge;
 mod rules;
 mod setup;
 
-pub(crate) use gh_forge::gh;
 pub use gh_forge::GhForge;
 pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
 pub use setup::FoundRepository;
@@ -85,6 +84,11 @@ pub trait Forge {
     /// The checks that ran on pull request `pr`'s earlier commits and on the pull request last
     /// merged into the default branch, and those finished on `pr`'s head commit, each by name.
     fn check_history(&self, pr: &str) -> Result<CheckHistory>;
+    /// Pull request `which` (its number, URL or head branch): its number, URL, head commit and
+    /// branch.
+    fn pull_request(&self, which: &str) -> Result<Pull>;
+    /// How pull request `pr`'s checks stand now, without waiting for them.
+    fn checks_now(&self, pr: &str) -> Result<Checks>;
     /// Merge pull request `pr` with `method` and delete its branch. `repo` (`owner/name`)
     /// names the repository in what the person is told when the forge refuses.
     fn merge(&self, repo: &str, pr: &str, method: MergeMethod) -> Result<(), Unmerged>;
@@ -302,6 +306,19 @@ pub enum Checks {
     /// None failed, but at least one was cancelled, so CI never finished: one line per cancelled
     /// check with its link. Never green.
     Cancelled { checks: String },
+}
+
+/// A pull request as `leima land` judges it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Pull {
+    pub number: u64,
+    pub url: String,
+    /// Its head commit.
+    #[serde(rename = "headRefOid")]
+    pub head: String,
+    /// Its head branch.
+    #[serde(rename = "headRefName")]
+    pub branch: String,
 }
 
 /// The checks a pull request had before, and those finished on its head commit, by name: what

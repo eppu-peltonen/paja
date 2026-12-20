@@ -3,9 +3,9 @@
 # An entry that is a single name (`.cargo/`, `CLAUDE.md`) also matches at any depth, in any
 # letter case.
 crates/paja/src/events.rs
-crates/paja/src/redact.rs
-crates/paja/src/redact/
-crates/paja/src/comment.rs
+crates/leima/src/redact.rs
+crates/leima/src/redact/
+crates/leima/src/comment.rs
 crates/paja/src/design.rs
 crates/paja/src/run.rs
 crates/paja/src/run/
@@ -87,8 +87,12 @@ crates/leima/Cargo.toml
 Cargo.toml
 build.rs
 crates/paja/src/ahjo.rs
-crates/paja/src/forge.rs
-crates/paja/src/forge/
+crates/paja/src/ahjo/
+crates/leima/src/forge.rs
+crates/leima/src/gh.rs
+crates/leima/src/forge/
+crates/leima/src/land.rs
+crates/leima/src/land/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/leima/src/platform.rs
