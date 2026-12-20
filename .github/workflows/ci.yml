@@ -128,9 +128,14 @@ jobs:
           shared-key: leima
       - if: env.AFFECTED == 'true'
         shell: bash
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
+          # The base the merge commit was made on, its first parent, which the clone has; a
+          # push judges main by its own standard.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            BASE=$(git rev-parse HEAD^1)
+          else
+            BASE=$(git rev-parse HEAD)
+          fi
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
           cargo build --release -p leima --manifest-path "$RUNNER_TEMP/base/Cargo.toml" \
             --target-dir "$RUNNER_TEMP/leima-target"

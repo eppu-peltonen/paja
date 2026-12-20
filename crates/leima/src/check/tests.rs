@@ -1,7 +1,16 @@
-use super::{describe, outcomes, Checked, Failed, Outcome, Report, Structure};
+use std::collections::VecDeque;
+
+use super::{
+    at_failure, describe, outcomes, quick_stopped, run_quick, Checked, Ended, Failed, Outcome,
+    Report, Shell, Structure,
+};
 
 fn commands() -> Vec<String> {
     ["fmt", "clippy", "test"].map(String::from).to_vec()
+}
+
+fn fared(checked: Vec<Checked>) -> Vec<Outcome> {
+    checked.into_iter().map(|checked| checked.outcome).collect()
 }
 
 #[test]
@@ -11,14 +20,42 @@ fn the_checks_before_a_failure_passed_and_those_after_it_did_not_run() {
         command: "clippy".into(),
         printed: String::new(),
     };
-    let fared: Vec<Outcome> = outcomes(&commands(), Some(&failed), &["fmt".into()])
-        .into_iter()
-        .map(|checked| checked.outcome)
-        .collect();
-    assert_eq!(fared, [Outcome::TimedOut, Outcome::Failed, Outcome::NotRun]);
+    let stopped = at_failure(Some(&failed));
+    assert_eq!(
+        fared(outcomes(&commands(), stopped, &["fmt".into()])),
+        [Outcome::TimedOut, Outcome::Failed, Outcome::NotRun]
+    );
     assert!(outcomes(&commands(), None, &[])
         .iter()
         .all(|checked| checked.outcome == Outcome::Passed));
+}
+
+/// A shell that starts nothing: each command ends as scripted, in turn.
+struct Scripted(VecDeque<Ended>);
+
+impl Shell for Scripted {
+    fn run(&mut self, _command: &str) -> anyhow::Result<Ended> {
+        Ok(self.0.pop_front().unwrap_or(Ended::NoTimeLeft))
+    }
+}
+
+#[test]
+fn quick_checks_never_started_for_want_of_time_are_not_run_not_passed() {
+    let timed_out = Ended::TimedOut(std::process::Output {
+        status: std::process::ExitStatus::default(),
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+    });
+    let mut shell = Scripted([timed_out, Ended::NoTimeLeft].into());
+    let quick = run_quick(&mut shell, &commands()).unwrap();
+    assert_eq!(
+        fared(outcomes(
+            &commands(),
+            quick_stopped(&quick),
+            &quick.timed_out
+        )),
+        [Outcome::TimedOut, Outcome::NotRun, Outcome::NotRun]
+    );
 }
 
 #[test]

@@ -163,3 +163,20 @@ fn the_clip_keeps_the_end_and_never_splits_a_character() {
     assert!(clipped.starts_with('…') && clipped.len() <= 11, "{clipped}");
     assert!(!clipped.contains('\u{FFFD}'));
 }
+
+#[test]
+fn a_check_that_changes_the_tree_names_what_it_changed() {
+    assert!(!super::moved(&[], true).contains("git status"));
+    let said = super::moved(&["M frontend/src/routeTree.gen.ts".into()], true);
+    assert!(
+        said.contains("    M frontend/src/routeTree.gen.ts\n"),
+        "{said}"
+    );
+    let many: Vec<String> = (0..25).map(|n| format!("?? f{n}")).collect();
+    let said = super::moved(&many, true);
+    assert!(
+        said.contains("?? f19") && !said.contains("?? f20"),
+        "{said}"
+    );
+    assert!(said.contains("... and 5 more"), "{said}");
+}

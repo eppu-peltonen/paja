@@ -90,12 +90,24 @@ fn hook(args: leima::hook::Args) -> ExitCode {
 
 /// `leima hook --stop`: the quick check of the current folder. 2 sends the session back, with
 /// what failed on stderr; 0 lets it stop; 1 is any other error, which Claude Code shows and
-/// lets the session stop.
+/// lets the session stop. A session already sent back once (Claude Code's `stop_hook_active`)
+/// may stop with the failure still there, so one it can't fix never loops until its turns run
+/// out.
 fn stop_hook() -> ExitCode {
-    // Claude Code's input names the session; the verdict needs none of it.
-    let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new());
+    let mut input = String::new();
+    let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
+    let input: serde_json::Value = serde_json::from_str(&input).unwrap_or_default();
+    let sent_back_before = input["stop_hook_active"].as_bool() == Some(true);
     match leima::check::check(std::path::Path::new("."), None, true) {
         Ok(report) if report.passed => ExitCode::SUCCESS,
+        Ok(report) if sent_back_before => {
+            eprintln!(
+                "Leima's quick check still fails, and this session was sent back once already, \
+                 so it stops anyway; `leima check` judges the commit:\n\n{}",
+                report.failure.unwrap_or_default()
+            );
+            ExitCode::SUCCESS
+        }
         Ok(report) => {
             eprintln!(
                 "Leima's quick check failed. Fix this, commit, and finish again:\n\n{}",

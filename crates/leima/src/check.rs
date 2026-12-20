@@ -12,11 +12,9 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-pub use here::{check, stamp, Direct, Stamp};
-pub use run::{
-    clip_to, judge, moved, printed, run_each, run_quick, Ended, Failed, Quick, Ran, Shell, Verdict,
-    PRINTED_MAX,
-};
+pub use here::{check, stamp};
+use run::run_quick;
+pub use run::{clip_to, judge, printed, run_each, Ended, Failed, Ran, Shell, Verdict};
 
 use crate::kaava::{File, Kaava};
 use crate::structure::{self, Judgement};
@@ -71,7 +69,7 @@ pub struct Report {
 /// The commit at `head` in the checkout `top`, judged by the standard `kaava` on `on`: the
 /// structure rules against the default branch, then, when they pass, the checks, each run by
 /// `shell`. `moved` tells what a run of the checks changed in the checkout (None when nothing).
-pub fn commit(
+fn commit(
     top: &Path,
     head: &str,
     standard: (&Kaava, &str),
@@ -96,7 +94,7 @@ pub fn commit(
             moved: moved()?,
         })
     })?;
-    report.checks = outcomes(&kaava.checks, verdict.failed.as_ref(), &[]);
+    report.checks = outcomes(&kaava.checks, at_failure(verdict.failed.as_ref()), &[]);
     report.failure = verdict.failure(false);
     report.passed = report.failure.is_none();
     report.repeated = verdict.repeated.map(|failed| failed.command);
@@ -119,7 +117,7 @@ pub fn quick(
         return Ok(report);
     }
     let quick = run_quick(shell, &kaava.quick)?;
-    report.checks = outcomes(&kaava.quick, quick.failed.as_ref(), &quick.timed_out);
+    report.checks = outcomes(&kaava.quick, quick_stopped(&quick), &quick.timed_out);
     report.failure = quick.failed.map(|failed| failed.feedback());
     report.passed = report.failure.is_none();
     Ok(report)
@@ -169,17 +167,32 @@ impl Report {
     }
 }
 
-/// How each of `commands` fared when `failed` failed (None: none did) and `timed_out` ran out
-/// of time: those before it passed, those after it didn't run.
-fn outcomes(commands: &[String], failed: Option<&Failed>, timed_out: &[String]) -> Vec<Checked> {
-    let at = failed.map_or(usize::MAX, |failed| failed.at);
+/// Where a run of commands stopped early, and how the command there fared: [`Outcome::Failed`],
+/// or [`Outcome::NotRun`] when the time for all of them was spent before it started.
+type Stopped = (usize, Outcome);
+
+/// Where a run stopped at the failed command `failed`, if one failed.
+fn at_failure(failed: Option<&Failed>) -> Option<Stopped> {
+    failed.map(|failed| (failed.at, Outcome::Failed))
+}
+
+/// Where the quick checks stopped: at the one that failed, or where the time ran out.
+fn quick_stopped(quick: &run::Quick) -> Option<Stopped> {
+    let no_time = quick.stopped_at.map(|at| (at, Outcome::NotRun));
+    at_failure(quick.failed.as_ref()).or(no_time)
+}
+
+/// How each of `commands` fared when the run `stopped` early (None: it ran them all) and
+/// `timed_out` ran out of time: those before the stop passed, those after it didn't run.
+fn outcomes(commands: &[String], stopped: Option<Stopped>, timed_out: &[String]) -> Vec<Checked> {
+    let (at, there) = stopped.unwrap_or((usize::MAX, Outcome::NotRun));
     commands
         .iter()
         .enumerate()
         .map(|(index, command)| {
             let outcome = match index.cmp(&at) {
                 std::cmp::Ordering::Greater => Outcome::NotRun,
-                std::cmp::Ordering::Equal => Outcome::Failed,
+                std::cmp::Ordering::Equal => there,
                 std::cmp::Ordering::Less if timed_out.contains(command) => Outcome::TimedOut,
                 std::cmp::Ordering::Less => Outcome::Passed,
             };

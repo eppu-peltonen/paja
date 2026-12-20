@@ -64,8 +64,8 @@ fn status(top: &Path) -> Result<Vec<String>> {
 }
 
 /// Runs each command directly in the checkout `dir`, with a POSIX shell and no time limit.
-pub struct Direct {
-    pub dir: PathBuf,
+struct Direct {
+    dir: PathBuf,
 }
 
 impl Shell for Direct {
@@ -82,12 +82,12 @@ impl Shell for Direct {
 /// What a passing full check leaves in the repository's git directory: this commit passed,
 /// under the standard on this commit of the default branch, at this time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Stamp {
-    pub commit: String,
-    pub standard: String,
-    pub on: String,
+struct Stamp {
+    commit: String,
+    standard: String,
+    on: String,
     /// When it passed, in seconds since the Unix epoch.
-    pub at: u64,
+    at: u64,
 }
 
 /// Write `report`'s stamp, it having passed at `at` (seconds since the Unix epoch), in the git

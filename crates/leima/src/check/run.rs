@@ -72,14 +72,16 @@ pub fn run_each(shell: &mut dyn Shell, commands: &[String]) -> Result<Option<Fai
 /// What the quick checks found: the first that failed, and those that ran out of time, which
 /// count as passed since the full checks judge the commit anyway.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Quick {
-    pub failed: Option<Failed>,
-    pub timed_out: Vec<String>,
+pub(super) struct Quick {
+    pub(super) failed: Option<Failed>,
+    pub(super) timed_out: Vec<String>,
+    /// Where the run stopped for want of time: that command and those after it never started.
+    pub(super) stopped_at: Option<usize>,
 }
 
 /// Run the quick checks `commands` with `shell` in their order, up to the first that fails. One
 /// out of time is noted and the next runs; once the time for all is spent, the rest don't.
-pub fn run_quick(shell: &mut dyn Shell, commands: &[String]) -> Result<Quick> {
+pub(super) fn run_quick(shell: &mut dyn Shell, commands: &[String]) -> Result<Quick> {
     let mut quick = Quick::default();
     for (at, command) in commands.iter().enumerate() {
         let ended = shell
@@ -96,7 +98,10 @@ pub fn run_quick(shell: &mut dyn Shell, commands: &[String]) -> Result<Quick> {
                 break;
             }
             Ended::TimedOut(_) => quick.timed_out.push(command.clone()),
-            Ended::NoTimeLeft => break,
+            Ended::NoTimeLeft => {
+                quick.stopped_at = Some(at);
+                break;
+            }
         }
     }
     Ok(quick)
@@ -171,7 +176,7 @@ const MOVED_SHOWN: usize = 20;
 /// status --porcelain` afterwards: naming the files lets the builder find what wrote them (a
 /// build that regenerates a tracked file, say) instead of guessing. `put_back` says whether the
 /// caller undid the change.
-pub fn moved(changed: &[String], put_back: bool) -> String {
+fn moved(changed: &[String], put_back: bool) -> String {
     let undone = if put_back {
         "; the change was put back"
     } else {
@@ -204,7 +209,7 @@ pub fn moved(changed: &[String], put_back: bool) -> String {
 }
 
 /// The most bytes of a failed check's or measure's output its feedback holds.
-pub const PRINTED_MAX: usize = 8000;
+const PRINTED_MAX: usize = 8000;
 const STDOUT_LABEL: &str = "stdout:\n";
 const STDERR_LABEL: &str = "\n\nstderr:\n";
 

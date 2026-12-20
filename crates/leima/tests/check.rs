@@ -156,7 +156,8 @@ fn uncommitted_changes_are_refused_and_quick_judges_them() {
 #[test]
 fn leima_hook_stop_sends_a_session_back_while_the_quick_check_fails() {
     let (_dir, work) = clone_with("true\n");
-    let stop = |work: &Path| {
+    // Claude Code's input on stdin.
+    let stop = |work: &Path, input: &str| {
         let mut child = command(env!("CARGO_BIN_EXE_leima"))
             .args(["hook", "--stop"])
             .current_dir(work)
@@ -165,7 +166,9 @@ fn leima_hook_stop_sends_a_session_back_while_the_quick_check_fails() {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .unwrap();
-        drop(child.stdin.take());
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+        drop(stdin);
         let out = child.wait_with_output().unwrap();
         (
             out.status.code(),
@@ -173,11 +176,16 @@ fn leima_hook_stop_sends_a_session_back_while_the_quick_check_fails() {
         )
     };
     write(&work, "broken", "");
-    let (code, said) = stop(&work);
+    let (code, said) = stop(&work, r#"{"stop_hook_active": false}"#);
     assert_eq!(code, Some(2), "{said}");
     assert!(said.contains("`test ! -f broken` failed"), "{said}");
+    // Sent back once already: it may stop, told the failure is still there.
+    let (code, said) = stop(&work, r#"{"stop_hook_active": true}"#);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("stops anyway"), "{said}");
+    assert!(said.contains("`test ! -f broken` failed"), "{said}");
     std::fs::remove_file(work.join("broken")).unwrap();
-    assert_eq!(stop(&work).0, Some(0));
+    assert_eq!(stop(&work, "{}").0, Some(0));
 }
 
 #[test]
