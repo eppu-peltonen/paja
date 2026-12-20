@@ -17,10 +17,14 @@
 )]
 
 pub mod check;
+pub mod comment;
+pub mod forge;
+pub mod gh;
 pub mod git;
 pub mod hook;
 pub mod kaava;
 pub mod platform;
+pub mod redact;
 pub mod review;
 pub mod session;
 pub mod structure;

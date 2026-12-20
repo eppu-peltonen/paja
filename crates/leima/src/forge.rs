@@ -9,13 +9,12 @@ use std::time::Instant;
 use anyhow::Result;
 use serde::Deserialize;
 
-#[cfg(test)]
-pub(crate) mod fake;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 mod gh_forge;
 mod rules;
 mod setup;
 
-pub(crate) use gh_forge::gh;
 pub use gh_forge::GhForge;
 pub use rules::{BranchRead, BranchRules, RulesUnreadable, TagRuleset};
 pub use setup::FoundRepository;

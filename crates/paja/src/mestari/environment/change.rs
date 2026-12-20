@@ -16,7 +16,7 @@ use super::{
     REVIEWERS, ROLE, SETUP, WORKFLOWS,
 };
 use crate::ahjo;
-use crate::forge::{no_merge_method, Forge, GhForge, NewPullRequest, RepoSettings};
+use crate::forge::{no_merge_method, Forge, NewPullRequest, RepoSettings};
 use crate::home::Home;
 use crate::jono::{self, Status};
 use crate::mestari::arbiter::{own_brief, settle};
@@ -71,7 +71,7 @@ pub(in crate::mestari) fn change(
         format!("pushing the environment change to {branch}; check the network")
     })?;
     let ok = ahjo::untampered(home, repo)?;
-    let forge = GhForge::new(home, &ok);
+    let forge = ok.forge(home);
     let target = &config.target.branch;
     let pr = open(&forge, &branch, target, item.number, need.need)?;
     let paths: Vec<String> = files.into_iter().map(|(path, _)| path).collect();
@@ -178,7 +178,7 @@ pub(in crate::mestari) fn land_approved(
         item.number, held.pr
     ));
     let ok = ahjo::untampered(home, repo)?;
-    let forge = GhForge::new(home, &ok);
+    let forge = ok.forge(home);
     if let CiEnd::Red(why) = ci_end(&forge, &held.pr, (config.ci, config.ci_wait))? {
         return to_arbiter(scene, round, &need, &ci_red(&held.pr, &why));
     }

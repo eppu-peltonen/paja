@@ -8,13 +8,15 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 
 /// `gh`, or the program named by `PAJA_GH` (tests point it at a fake).
-pub(crate) fn program() -> String {
-    std::env::var("PAJA_GH").unwrap_or_else(|_| "gh".to_string())
+pub fn program() -> String {
+    crate::platform::env_os("PAJA_GH")
+        .and_then(|v| v.into_string().ok())
+        .unwrap_or_else(|| "gh".to_string())
 }
 
 /// `gh args` in `dir`. With a `limit`, gh is stopped once it has run that long, and that is an
 /// error.
-pub(crate) fn output_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<Output> {
+pub fn output_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<Output> {
     let gh = program();
     let mut cmd = crate::platform::command(&gh);
     crate::platform::own_process_group(cmd.env("GH_PROMPT_DISABLED", "1"))
@@ -36,16 +38,12 @@ pub(crate) fn output_within(dir: &Path, args: &[&str], limit: Option<Duration>) 
 
 /// `gh args` in `dir`, its trimmed stdout, or an error that names the whole command and ends
 /// with the last of what it printed. The checkout's tamper check is the caller's.
-pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String> {
+pub fn run(dir: &Path, args: &[&str]) -> Result<String> {
     run_reporting_within(dir, args, None)
 }
 
 /// [`run`], stopped once it has run for `limit`.
-pub(crate) fn run_reporting_within(
-    dir: &Path,
-    args: &[&str],
-    limit: Option<Duration>,
-) -> Result<String> {
+pub fn run_reporting_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<String> {
     let gh = program();
     let output = output_within(dir, args, limit)?;
     if !output.status.success() {
@@ -55,14 +53,14 @@ pub(crate) fn run_reporting_within(
 }
 
 /// What `output` printed, stdout then stderr, trimmed and cut to its last 4000 bytes.
-pub(crate) fn tail(output: &Output) -> String {
+pub fn tail(output: &Output) -> String {
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
     clip(text.trim())
 }
 
 /// `text`, or its last 4000 bytes after an ellipsis when it is longer.
-pub(crate) fn clip(text: &str) -> String {
+pub fn clip(text: &str) -> String {
     const MAX: usize = 4000;
     if text.len() <= MAX {
         return text.to_string();
@@ -71,8 +69,8 @@ pub(crate) fn clip(text: &str) -> String {
 }
 
 /// `text`, or an ellipsis and as much of its end as fits when it is longer than `max` bytes:
-/// never more than `max` bytes, and never a split character ([`leima::check::clip_to`]).
-pub(crate) use leima::check::clip_to;
+/// never more than `max` bytes, and never a split character ([`crate::check::clip_to`]).
+pub use crate::check::clip_to;
 
 /// The end of `text`, at most `keep` bytes of it, starting on a character boundary.
 fn last(text: &str, keep: usize) -> &str {
@@ -85,7 +83,7 @@ fn last(text: &str, keep: usize) -> &str {
 
 /// `gh args` in the checkout at `dir`, its trimmed stdout, or an error that names the command
 /// and what to check.
-pub(crate) fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<String> {
+pub fn run_within(dir: &Path, args: &[&str], limit: Option<Duration>) -> Result<String> {
     if !dir.is_dir() {
         bail!(
             "{} is not a directory; pass --repo with a path inside the checkout",

@@ -4,21 +4,21 @@
 use std::path::{Path, PathBuf};
 
 mod tokens;
-pub(crate) use tokens::redact_tokens;
+pub use tokens::redact_tokens;
 
 /// The user's home folders (`HOME`, and `USERPROFILE` on Windows), which a public text names
 /// as `<home>`.
-pub(crate) fn user_homes() -> Vec<PathBuf> {
+pub fn user_homes() -> Vec<PathBuf> {
     ["HOME", "USERPROFILE"]
-        .iter()
-        .filter_map(std::env::var_os)
+        .into_iter()
+        .filter_map(crate::platform::env_os)
         .map(PathBuf::from)
         .collect()
 }
 
 /// The places a text Paja posts on a public issue names instead of showing: the factory home,
 /// the repository and the user's home folders.
-pub(crate) fn public_places<'a>(
+pub fn public_places<'a>(
     factory_home: &'a Path,
     repo: &'a Path,
     user_home: &'a [PathBuf],
@@ -33,7 +33,7 @@ pub(crate) fn public_places<'a>(
 /// home is named as the factory home, not cut in half. A path is matched only where no letter
 /// or digit follows it, so `/home/me` leaves `/home/meg` alone. A place under the user's
 /// home (the last entry labelled `<home>`) is also matched in its `~/...` spelling.
-pub(crate) fn redact(text: &str, places: &[(&Path, &str)]) -> String {
+pub fn redact(text: &str, places: &[(&Path, &str)]) -> String {
     let user_homes: Vec<String> = places
         .iter()
         .filter(|(_, label)| *label == "<home>")

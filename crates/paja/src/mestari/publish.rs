@@ -155,7 +155,7 @@ fn publish(home: &Home, repo: &Path, item: &WorkItem, pr: Option<&str>) -> Optio
         )
         .context("listing the comments to find the run record's")?;
         let found = mine(&comments, &marker(item.number), &login);
-        let file = body_file(home, &format!("record-{}", item.number), &body)?;
+        let file = body_file(&home.tmp(), &format!("record-{}", item.number), &body)?;
         let field = format!("body=@{}", file.to_string_lossy());
         let written = match found {
             Some(id) => run_gh(

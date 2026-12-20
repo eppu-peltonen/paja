@@ -2,6 +2,7 @@
 //! arguments, its JSON, its error texts and `PAJA_GH`. How it reads what `gh` prints is in
 //! [`reads`].
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -13,10 +14,8 @@ use super::{
     NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread,
     Unmergeable, Unmerged, TITLED_LIMIT,
 };
-use crate::ahjo::Untampered;
 use crate::comment::body_file;
 use crate::gh::{clip, program, tail};
-use crate::home::Home;
 
 mod history;
 mod reads;
@@ -26,11 +25,12 @@ use reads::{
     merge_refusal, parse_open_issues, parse_settings, permits_writing, query_value, Ended,
 };
 
-/// The forge behind the GitHub CLI, run in a checkout the tamper check passed.
+/// The forge behind the GitHub CLI, run in a checkout the caller's own checks allowed (Paja's
+/// tamper lock).
 pub struct GhForge<'a> {
-    ok: &'a Untampered,
+    checkout: &'a Path,
     /// Where a body too long for a command line is written for `--body-file`.
-    home: &'a Home,
+    scratch: PathBuf,
     limit: Option<Duration>,
 }
 
@@ -47,11 +47,11 @@ const REBASE: &str = "--rebase";
 const MERGE: &str = "--merge";
 
 impl<'a> GhForge<'a> {
-    /// `gh` in the checkout `ok`, writing long bodies under `home`.
-    pub fn new(home: &'a Home, ok: &'a Untampered) -> Self {
+    /// `gh` in `checkout`, writing long bodies in the directory `scratch`.
+    pub fn new(checkout: &'a Path, scratch: PathBuf) -> Self {
         GhForge {
-            ok,
-            home,
+            checkout,
+            scratch,
             limit: None,
         }
     }
@@ -63,17 +63,17 @@ impl<'a> GhForge<'a> {
 
     /// `gh args` in the checkout, within the limit; also how `rules.rs` asks for the rules.
     pub(super) fn gh(&self, args: &[&str]) -> Result<String> {
-        gh_within(self.ok, args, self.limit)
+        crate::gh::run_within(self.checkout, args, self.limit)
     }
 
     /// `gh args`, its error naming the whole command and ending with what gh printed.
     fn run(&self, args: &[&str]) -> Result<String> {
-        crate::gh::run_reporting_within(self.ok.path(), args, self.limit)
+        crate::gh::run_reporting_within(self.checkout, args, self.limit)
     }
 
     /// [`GhForge::run`] with `--body-file` and a file holding `body`, removed once gh is done.
     fn run_with_body_file(&self, args: &[&str], stem: &str, body: &str) -> Result<String> {
-        let file = body_file(self.home, stem, body)?;
+        let file = body_file(&self.scratch, stem, body)?;
         let file_arg = file.to_string_lossy();
         let out = self.run(&[args, &["--body-file", &file_arg]].concat());
         let _ = std::fs::remove_file(&file);
@@ -85,7 +85,7 @@ impl<'a> GhForge<'a> {
         if body.len() <= INLINE_BODY_CHARS && !body.contains('\n') {
             return self.gh(&[args, &["--body", body]].concat());
         }
-        let file = body_file(self.home, stem, body)?;
+        let file = body_file(&self.scratch, stem, body)?;
         let file_arg = file.to_string_lossy();
         let out = self.gh(&[args, &["--body-file", &file_arg]].concat());
         let _ = std::fs::remove_file(&file);
@@ -191,7 +191,7 @@ impl Forge for GhForge<'_> {
                     "`{} repo view` did not name the repository of {}; check `gh auth status` \
                      and that this checkout has a GitHub remote",
                     program(),
-                    self.ok.path().display()
+                    self.checkout.display()
                 )
             })
     }
@@ -285,7 +285,7 @@ impl Forge for GhForge<'_> {
         }
         let path = format!("repos/{{owner}}/{{repo}}/collaborators/{login}/permission");
         let out = crate::gh::output_within(
-            self.ok.path(),
+            self.checkout,
             &["api", &path, "--jq", ".permission"],
             self.limit,
         )
@@ -324,11 +324,8 @@ impl Forge for GhForge<'_> {
 
     fn state(&self, number: u64) -> Result<IssueState> {
         let path = format!("repos/{{owner}}/{{repo}}/issues/{number}");
-        let output = crate::gh::output_within(
-            self.ok.path(),
-            &["api", &path, "--jq", ".state"],
-            self.limit,
-        )?;
+        let output =
+            crate::gh::output_within(self.checkout, &["api", &path, "--jq", ".state"], self.limit)?;
         let state = String::from_utf8_lossy(&output.stdout)
             .trim()
             .to_ascii_lowercase();
@@ -461,7 +458,7 @@ impl Forge for GhForge<'_> {
         let args = ["pr", "checks", pr, "--watch", "--fail-fast"];
         let mut cmd = crate::platform::command(&gh);
         cmd.env("GH_PROMPT_DISABLED", "1")
-            .current_dir(self.ok.path())
+            .current_dir(self.checkout)
             .args(args)
             .stdin(std::process::Stdio::null());
         let ended =
@@ -553,17 +550,6 @@ impl Forge for GhForge<'_> {
     fn tag_rulesets(&self) -> Result<Vec<TagRuleset>, RulesUnreadable> {
         self.read_tag_rulesets()
     }
-}
-
-/// `gh args` in the checkout: its output, trimmed, or an error with what it printed. Taking the
-/// tamper lock's proof (`ok`) means no command can run it without the check.
-pub(crate) fn gh(ok: &Untampered, args: &[&str]) -> Result<String> {
-    gh_within(ok, args, None)
-}
-
-/// [`gh`], stopped once it has run for `limit`.
-fn gh_within(ok: &Untampered, args: &[&str], limit: Option<Duration>) -> Result<String> {
-    crate::gh::run_within(ok.path(), args, limit)
 }
 
 /// Whether `url`, as `gh issue view` prints it, is a pull request's (`.../pull/12`).

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::home::Home;
 use crate::redact::{public_places, redact, user_homes};
 
 /// `text` made fit for a comment on a public issue: tokens redacted, the factory home, the
@@ -15,12 +14,7 @@ use crate::redact::{public_places, redact, user_homes};
 /// that is done first, so the cut counts the characters it adds. For the parts of a comment
 /// that quote agent text or logs, so the frame around them (how to answer, how to undo) is
 /// never what gets cut, and never renders as code.
-pub(crate) fn redact_for_comment(
-    text: &str,
-    repo: &Path,
-    factory_home: &Path,
-    max: usize,
-) -> String {
+pub fn redact_for_comment(text: &str, repo: &Path, factory_home: &Path, max: usize) -> String {
     let text = without_fences(&public_text(text, repo, factory_home));
     let count = text.chars().count();
     if count <= max {
@@ -38,7 +32,7 @@ pub(crate) fn redact_for_comment(
 /// redacted, the factory home, the repository and the user's home named, not shown, and
 /// mentions made inert so it can't ping anyone. `<!--` is broken too, since it would hide the
 /// rest of the text, the frame's instructions with it.
-pub(crate) fn public_text(text: &str, repo: &Path, factory_home: &Path) -> String {
+pub fn public_text(text: &str, repo: &Path, factory_home: &Path) -> String {
     let user_home = user_homes();
     redact(text, &public_places(factory_home, repo, &user_home))
         .replace('@', "@\u{200b}")
@@ -65,17 +59,16 @@ fn without_fences(text: &str) -> String {
 
 /// The most of one quoted part (a question, an answer, a reason) a comment shows: two or three
 /// fit GitHub's limit with the frame around them.
-pub(crate) const QUOTED_CHARS: usize = 20_000;
+pub const QUOTED_CHARS: usize = 20_000;
 
-/// Write `body` to a new file of its own in the factory home's `tmp`, out of the way of its
-/// state, for a `gh ... --body-file`: a long body would not fit a Windows command line. The name
+/// Write `body` to a new file of its own in `dir` (the factory home's `tmp`, out of the way of its
+/// state), for a `gh ... --body-file`: a long body would not fit a Windows command line. The name
 /// is unique to this call (the process id and a counter), and the file is created new, so two
 /// posts at once, in one process or two, never share one. The caller removes it.
-pub(crate) fn body_file(home: &Home, stem: &str, body: &str) -> Result<PathBuf> {
+pub fn body_file(dir: &Path, stem: &str, body: &str) -> Result<PathBuf> {
     use std::io::Write as _;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = home.root().join("tmp");
-    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let path = dir.join(format!("{stem}-{}-{n}.md", std::process::id()));
     let mut file = std::fs::OpenOptions::new()
@@ -92,7 +85,7 @@ pub(crate) fn body_file(home: &Home, stem: &str, body: &str) -> Result<PathBuf> 
 }
 
 /// GitHub's limit for a comment, in characters.
-pub(crate) const GITHUB_COMMENT_CHARS: usize = 65_536;
+pub const GITHUB_COMMENT_CHARS: usize = 65_536;
 
 // Three cut parts and a frame fit a GitHub comment.
 const _: () = assert!(3 * (QUOTED_CHARS + 30) + 1_000 < GITHUB_COMMENT_CHARS);

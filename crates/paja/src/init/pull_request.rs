@@ -76,7 +76,7 @@ pub(super) fn open_pull_request(
     ok: &ahjo::Untampered,
     base: Option<&str>,
 ) -> Result<Option<String>> {
-    crate::forge::GhForge::new(home, ok).open_pull_request_from(BRANCH, base)
+    ok.forge(home).open_pull_request_from(BRANCH, base)
 }
 
 #[expect(clippy::too_many_lines, reason = "split: files, labels, push, PR")]
@@ -147,7 +147,7 @@ pub(super) fn prepare_and_open(
     }
 
     // The label first: a failure here (no permission) stops before anything is pushed.
-    let labels_created = create_labels(&crate::forge::GhForge::new(home, ok), None, &labels)?;
+    let labels_created = create_labels(&ok.forge(home), None, &labels)?;
 
     git(work, &["add", "-A"])?;
     if git(work, &["status", "--porcelain"])?.is_empty() {
@@ -202,8 +202,8 @@ pub(super) fn prepare_and_open(
         shape::summary(debt, &shapes),
         labels.work
     );
-    let created = crate::forge::gh(
-        ok,
+    let created = crate::gh::run_within(
+        ok.path(),
         &[
             "pr",
             "create",
@@ -216,6 +216,7 @@ pub(super) fn prepare_and_open(
             "--body",
             &body,
         ],
+        None,
     );
     let out = match created {
         Ok(out) => out,

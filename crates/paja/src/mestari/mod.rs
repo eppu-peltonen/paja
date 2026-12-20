@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::ahjo::{self, Env};
-use crate::forge::{Forge, GhForge, RepoSettings};
+use crate::forge::{Forge, RepoSettings};
 use crate::gh::{clip, tail};
 use crate::home::Home;
 use crate::jono::{self, Status, WorkItem};
@@ -658,7 +658,7 @@ fn one_pass(home: &Home, opts: RunOptions<'_>, sandbox: &mut bool) -> Result<Run
     }
     let ok = ahjo::untampered(home, &repo)?;
     let key = ok.key().to_string();
-    let forge = GhForge::new(home, &ok);
+    let forge = ok.forge(home);
     // Once per pass: the default branch and the merge methods the repository allows.
     let target = forge.settings()?;
     let branch = target.branch.as_str();
@@ -901,14 +901,14 @@ struct Unrecorded {
 /// passes.
 fn comment_on(home: &Home, repo: &Path, number: u64, body: &str) -> Result<()> {
     let ok = ahjo::untampered(home, repo)?;
-    follow_ups::comment_on_issue(&GhForge::new(home, &ok), number, body)
+    follow_ups::comment_on_issue(&ok.forge(home), number, body)
 }
 
 /// The default branch and merge methods of the repository checked out at `repo`, asked of its
 /// forge once the tamper check passes.
 fn repo_settings(home: &Home, repo: &Path) -> Result<RepoSettings> {
     let ok = ahjo::untampered(home, repo)?;
-    GhForge::new(home, &ok).settings()
+    ok.forge(home).settings()
 }
 
 /// What every phase of an item's run is given, the same in every round: the factory's home, the

@@ -11,7 +11,6 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::forge::GhForge;
 use crate::home::Home;
 use crate::jono::Labels;
 use crate::mestari::interview;
@@ -30,7 +29,7 @@ pub(super) fn file_due(home: &Home, repo: &Path, name: &str, labels: &Labels) {
 
 fn try_file_due(home: &Home, repo: &Path, name: &str, labels: &Labels) -> Result<()> {
     let ok = crate::ahjo::untampered(home, repo)?;
-    let forge = GhForge::new(home, &ok);
+    let forge = ok.forge(home);
     let Some(next) = interview::file_next_milestone(home, &forge, name, &labels.work)? else {
         return Ok(());
     };

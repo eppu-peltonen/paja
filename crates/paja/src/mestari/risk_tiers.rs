@@ -21,8 +21,6 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         "events/repos.rs",
         // Terminal text of reports that `--json` prints in full; decides nothing.
         "describe.rs",
-        // Runs `gh` in a checkout its callers proved untampered.
-        "gh.rs",
         "home.rs",
         "init.rs",
         // The `CLAUDE.md` section, the built-in stack table and the `.paja/structure` that
