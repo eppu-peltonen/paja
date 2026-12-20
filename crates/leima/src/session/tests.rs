@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use super::bounds;
-use crate::hook::Open;
+use crate::hook::{Mode, Open};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = crate::git::command()
@@ -35,16 +35,47 @@ fn the_bounds_come_from_the_worktree_and_the_default_branch() {
     let b = bounds(&repo.join("src")).unwrap();
     assert_eq!(b.root, repo.canonicalize().unwrap());
     assert_eq!(b.programs, ["npm"]);
-    assert_eq!(b.home, None);
     assert_eq!(
-        b.open,
-        Some(Open {
+        b.mode,
+        Mode::Open(Open {
             branch: Some("work".into()),
             default_branch: "main".into()
         })
     );
     git(&repo, &["checkout", "-q", "--detach"]);
-    assert_eq!(bounds(&repo).unwrap().open.unwrap().branch, None);
+    let detached = Mode::Open(Open {
+        branch: None,
+        default_branch: "main".into(),
+    });
+    assert_eq!(bounds(&repo).unwrap().mode, detached);
+}
+
+/// With no remote, the standard is read from the local `main`: a session on it could commit
+/// a new commands file and loosen its own hook, so it gets no bounds and every call is refused.
+#[test]
+fn a_session_on_the_branch_its_rules_come_from_gets_no_bounds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = repo(tmp.path());
+    git(&repo, &["checkout", "-q", "main"]);
+    let why = format!("{:#}", bounds(&repo).unwrap_err());
+    assert!(why.contains("check out a branch of your own"), "{why}");
+    // With the default branch on origin, the local `main` is not where the rules come from.
+    let origin = tmp.path().join("origin.git");
+    git(
+        tmp.path(),
+        &["init", "-q", "--bare", origin.to_str().unwrap()],
+    );
+    git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-q", "origin", "main"]);
+    let b = bounds(&repo).unwrap();
+    let on_main = Mode::Open(Open {
+        branch: Some("main".into()),
+        default_branch: "main".into(),
+    });
+    assert_eq!(b.mode, on_main);
 }
 
 #[test]
@@ -75,6 +106,7 @@ fn outside_a_worktree_or_with_gh_listed_there_are_no_bounds() {
     git(&repo, &["checkout", "-q", "main"]);
     std::fs::write(repo.join(".paja").join("commands"), "gh\n").unwrap();
     git(&repo, &["commit", "-q", "-am", "gh"]);
+    git(&repo, &["checkout", "-q", "work"]);
     let why = format!("{:#}", bounds(&repo).unwrap_err());
     assert!(why.contains("own rules for `gh`"), "{why}");
 }

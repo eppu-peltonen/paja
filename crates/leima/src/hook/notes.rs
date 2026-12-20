@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::tokens::{tokenize, Token};
 use super::words::is_assignment;
-use super::{resolve, Bounds, HookInput};
+use super::{resolve, Bounds, HookInput, Mode};
 
 /// Who made a call, as Claude Code sends it beside the call.
 #[derive(Debug, Default, Deserialize)]
@@ -23,30 +23,42 @@ pub(super) struct Session {
 }
 
 /// One line of a session's notes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "note", rename_all = "kebab-case")]
-pub enum Note {
+pub(super) enum Note {
     /// A file tool wrote `path`, from the top of the worktree with `/`.
     Write { path: String },
     /// A `git commit`.
     Commit,
 }
 
-/// Why a call from `session` is refused before it is judged: open mode needs a session id to
-/// note under, and an id names a file, so it must be a plain name.
-pub(super) fn refusal(session: &Session, b: &Bounds) -> Option<String> {
+/// Why `input` from `session` is refused before it is judged. Open mode needs a session id to
+/// note under, and an id names a file, so it must be a plain name. In open mode a subagent (a
+/// call with an `agent_id`) writes and commits nothing: that its calls carry the session's own
+/// id is unconfirmed, and if they didn't, its writes would escape the session's notes.
+pub(super) fn refusal(session: &Session, input: &HookInput, b: &Bounds) -> Option<String> {
+    let open = matches!(b.mode, Mode::Open(_));
     match &session.session_id {
-        None if b.open.is_some() => Some(
-            "the call carries no session id, so what the session writes can't be noted; run \
-             it under a harness that sends one (Claude Code does)"
-                .into(),
-        ),
-        Some(id) if !is_session_id(id) => Some(format!(
-            "the session id {id:?} is not a plain name (letters, digits, `-` and `_`), so it \
-             can't name the session's notes"
-        )),
-        _ => None,
+        None if open => {
+            return Some(
+                "the call carries no session id, so what the session writes can't be noted; \
+                 run it under a harness that sends one (Claude Code does)"
+                    .into(),
+            )
+        }
+        Some(id) if !is_session_id(id) => {
+            return Some(format!(
+                "the session id {id:?} is not a plain name (letters, digits, `-` and `_`), so \
+                 it can't name the session's notes"
+            ))
+        }
+        _ => {}
     }
+    (open && session.agent_id.is_some() && !notes_of(input, b).is_empty()).then(|| {
+        "a subagent writes and commits nothing in a session the person started, so every \
+         change is noted under the session; make the change in the main session"
+            .into()
+    })
 }
 
 fn is_session_id(id: &str) -> bool {

@@ -57,7 +57,7 @@ struct Call {
 
 /// Where a call's bounds come from: Mestari's arguments, or in open mode what `open` finds for
 /// the session's working directory.
-enum Mode {
+enum Source {
     Sealed(Bounds),
     Open(OpenBounds),
 }
@@ -117,14 +117,14 @@ fn run_with(args: Args, open: Option<OpenBounds>) -> ExitCode {
         // Read the call first, so the caller's write never meets a closed pipe.
         let mut input = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut input)?;
-        let mode = match open {
-            Some(open) if !sealed(&args) => Mode::Open(open),
-            _ => Mode::Sealed(bounds_for(args)?),
+        let source = match open {
+            Some(open) if !sealed(&args) => Source::Open(open),
+            _ => Source::Sealed(bounds_for(args)?),
         };
         let call: Call = serde_json::from_str(&input)?;
-        let bounds = match mode {
-            Mode::Sealed(bounds) => bounds,
-            Mode::Open(open) => open(&call.input.cwd)?,
+        let bounds = match source {
+            Source::Sealed(bounds) => bounds,
+            Source::Open(open) => open(&call.input.cwd)?,
         };
         decide(&call, &bounds)
     })();
@@ -146,7 +146,7 @@ fn run_with(args: Args, open: Option<OpenBounds>) -> ExitCode {
 
 /// Judge `call` within `bounds`, and note what it writes when it is allowed.
 fn decide(call: &Call, bounds: &Bounds) -> Result<Option<String>> {
-    if let Some(reason) = notes::refusal(&call.session, bounds) {
+    if let Some(reason) = notes::refusal(&call.session, &call.input, bounds) {
         return Ok(Some(reason));
     }
     let verdict = check(&call.input, bounds)?;

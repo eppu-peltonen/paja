@@ -55,7 +55,9 @@ Portti, the deny-list hook (`leima hook`, which `paja hook` runs), has two modes
   programs, and never pushes or calls `gh`, since Mestari does those itself.
 - **Open**, in a Claude Code session you start yourself with `leima hook` registered (`docs/setup.md` has the
   settings): no arguments. The root is the git worktree the session works in; the programs and protected names are
-  the builder's from the standard on the default branch. Reads and writes are judged as in sealed mode. Besides that
+  the builder's from the standard on the default branch. A session checked out on the very branch the standard is read
+  from (the local `main` of a repository with no `origin/main`) gets no bounds and every call is refused, since its own
+  commits would change its rules: start it on a branch of its own. Reads and writes are judged as in sealed mode. Besides that
   the session may push the branch checked out to its own name on `origin` (`git push origin <branch>`, with `-u` and
   `-q` at most), and run `gh pr create`, `gh pr view`, `gh pr checks`, `gh issue view` and `gh issue list` with the
   flags each lists (no `--repo`, no `--body-file`, no `--web`), and `leima land`, `check`, `status` and `review`. It
@@ -65,9 +67,11 @@ Portti, the deny-list hook (`leima hook`, which `paja hook` runs), has two modes
   judges them by its own rules.
 
 In both modes the hook notes, for each call it allows that writes a file or makes a commit, one line in
-`leima/sessions/<session id>` in the git directory all worktrees share (`git rev-parse --git-common-dir`); a
-subagent's call is noted under the session id it carries, with its agent id. Reads are not noted, and open mode
-refuses a call with no session id. The notes are evidence, not a boundary: a command the hook allows (a build script,
+`leima/sessions/<session id>` in the git directory all worktrees share (`git rev-parse --git-common-dir`); in sealed
+mode a subagent's call is noted under the session id it carries, with its agent id. Reads are not noted. Open mode
+refuses a call with no session id, and refuses a subagent's writes and commits (a call with an `agent_id`): that a
+subagent's calls carry the session's own id is not confirmed, and if they didn't, its writes would escape the notes.
+A subagent there reads and runs commands; the main session makes the change. The notes are evidence, not a boundary: a command the hook allows (a build script,
 `cargo fmt`) can write files in ways the hook can't see, so the harness's sandbox and the review of the diff stand
 behind them.
 

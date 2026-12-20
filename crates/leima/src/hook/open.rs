@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
-use super::{check_listed, dependency_roots, resolve, Bounds};
+use super::{check_listed, dependency_roots, resolve, Bounds, Mode};
 
 /// What open mode knows about the worktree that sealed mode doesn't need.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,12 +39,11 @@ impl Bounds {
         }
         Ok(Bounds {
             root: resolve(root),
-            home: None,
+            mode: Mode::Open(open),
             read_only: false,
             deps: dependency_roots(),
             programs,
             protected,
-            open: Some(open),
         })
     }
 }
@@ -62,7 +61,9 @@ pub(super) fn judge(
     here: &Path,
     b: &Bounds,
 ) -> Option<Option<String>> {
-    let open = b.open.as_ref()?;
+    let Mode::Open(open) = &b.mode else {
+        return None;
+    };
     match program {
         "git" if args.first() == Some(&"push") => {}
         "gh" | "leima" => {}

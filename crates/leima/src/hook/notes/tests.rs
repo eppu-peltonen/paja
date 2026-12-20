@@ -64,16 +64,38 @@ fn writes_and_commits_are_noted_and_reads_are_not() {
 
 #[test]
 fn open_mode_needs_a_plain_session_id_and_sealed_mode_needs_none() {
-    let b = open_bounds(Path::new("/w/repo"));
-    let why = refusal(&session(None, None), &b).unwrap();
+    let root = Path::new("/w/repo");
+    let b = open_bounds(root);
+    let read = call("Read", json!({"file_path": "src/lib.rs"}), root);
+    let why = refusal(&session(None, None), &read, &b).unwrap();
     assert!(why.contains("no session id"), "{why}");
-    assert_eq!(refusal(&session(Some("4f1c-9a_2"), None), &b), None);
+    assert_eq!(refusal(&session(Some("4f1c-9a_2"), None), &read, &b), None);
     for bad in ["../x", "a/b", "", ".", "a b"] {
-        assert!(refusal(&session(Some(bad), None), &b).is_some(), "{bad:?}");
+        let refused = refusal(&session(Some(bad), None), &read, &b);
+        assert!(refused.is_some(), "{bad:?}");
     }
     let sealed = Bounds::new(Some("/w/repo".into()), Some("/w/home".into())).unwrap();
-    assert_eq!(refusal(&session(None, None), &sealed), None);
-    assert!(refusal(&session(Some("../x"), None), &sealed).is_some());
+    assert_eq!(refusal(&session(None, None), &read, &sealed), None);
+    assert!(refusal(&session(Some("../x"), None), &read, &sealed).is_some());
+}
+
+#[test]
+fn in_open_mode_a_subagent_reads_but_writes_and_commits_nothing() {
+    let root = Path::new("/w/repo");
+    let b = open_bounds(root);
+    let subagent = session(Some("s1"), Some("agent-7"));
+    let write = call("Write", json!({"file_path": "src/lib.rs"}), root);
+    let commit = call("Bash", json!({"command": "git commit -m x"}), root);
+    for refused in [&write, &commit] {
+        let why = refusal(&subagent, refused, &b).unwrap();
+        assert!(why.contains("subagent"), "{why}");
+    }
+    let read = call("Read", json!({"file_path": "src/lib.rs"}), root);
+    assert_eq!(refusal(&subagent, &read, &b), None);
+    // The main session writes; in sealed mode a subagent does too, as before.
+    assert_eq!(refusal(&session(Some("s1"), None), &write, &b), None);
+    let sealed = Bounds::new(Some("/w/repo".into()), Some("/w/home".into())).unwrap();
+    assert_eq!(refusal(&subagent, &write, &sealed), None);
 }
 
 fn git(dir: &Path, args: &[&str]) {

@@ -41,7 +41,6 @@ mod words;
 use commands::{decode_programs, valid_program};
 pub use commands::{encode_programs, Commands, COMMANDS_FILE};
 pub use entry::{run, run_open, Args, OpenBounds, HOOK_DEADLINE_SECS};
-pub use notes::Note;
 pub use open::{self_test_open, Open};
 pub use protected::{
     encode as encode_protected, parse as parse_protected, parse_in as parse_protected_in,
@@ -65,9 +64,8 @@ pub struct HookInput {
 pub struct Bounds {
     /// The environment's worktree: the only place the agent may change files.
     pub root: PathBuf,
-    /// The factory's state directory, none in open mode. Agents never touch it, apart from
-    /// `root` inside it.
-    pub home: Option<PathBuf>,
+    /// Who set the boundary: Mestari (sealed), or the session's own worktree (open).
+    pub mode: Mode,
     /// A reviewer: it reads the change and changes nothing, not even inside the worktree.
     pub read_only: bool,
     /// Dependency sources and the toolchain, readable although they sit outside the worktree:
@@ -80,8 +78,16 @@ pub struct Bounds {
     /// The names no write may reach besides the built-in ones, from `.paja/protected` on the
     /// default branch. [`Bounds::new`] starts with the Rust names; `--protected` replaces them.
     pub protected: Vec<String>,
-    /// In a session the person started, what open mode knows (`open.rs`); None when sealed.
-    pub open: Option<Open>,
+}
+
+/// The hook's two modes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// A session Mestari started, with the factory's state directory (`home`), which agents
+    /// never touch apart from `root` inside it.
+    Sealed { home: PathBuf },
+    /// A session the person started, and what open mode knows of it (`open.rs`).
+    Open(Open),
 }
 
 impl Bounds {
@@ -90,12 +96,13 @@ impl Bounds {
         match (root, home) {
             (Some(root), Some(home)) if root.is_absolute() && home.is_absolute() => Ok(Bounds {
                 root: resolve(&root),
-                home: Some(resolve(&home)),
+                mode: Mode::Sealed {
+                    home: resolve(&home),
+                },
                 read_only: false,
                 deps: dependency_roots(),
                 programs: vec!["cargo".into()],
                 protected: protected::rust_names(),
-                open: None,
             }),
             _ => bail!("`paja hook` needs absolute --root and --home paths; Mestari passes both"),
         }
@@ -603,7 +610,7 @@ fn check_read(path: &Path, b: &Bounds) -> Option<String> {
             crate::platform::shown(&full)
         ));
     }
-    if b.home.as_ref().is_some_and(|home| full.starts_with(home)) {
+    if matches!(&b.mode, Mode::Sealed { home } if full.starts_with(home)) {
         return Some(format!(
             "{} is the factory's own state; agents never touch it",
             crate::platform::shown(&full)

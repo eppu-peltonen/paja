@@ -52,12 +52,28 @@ pub fn bounds(cwd: &Path) -> Result<Bounds> {
             top.display()
         );
     };
+    if reads_own_branch(head, &on) {
+        bail!(
+            "the session is on {on}, the branch the hook reads its rules from, so a commit there \
+             would change them; check out a branch of your own (`git switch -c <name>`) before \
+             the session starts"
+        );
+    }
     let open = Open {
         branch: head.strip_prefix("refs/heads/").map(str::to_string),
         default_branch: git::default_branch_name(top)?,
     };
     let kept = standard(top, Path::new(common), &commit, &on)?;
     Bounds::open(top, kept.programs, kept.protected, open)
+}
+
+/// Whether the standard, read from the default branch found as `on` (a short name of
+/// [`git::DEFAULT_REFS`]), comes from `head`, the branch checked out (`refs/heads/main` when
+/// there is no remote-tracking ref): the session's own commits would then change its rules.
+fn reads_own_branch(head: &str, on: &str) -> bool {
+    git::DEFAULT_REFS
+        .iter()
+        .any(|(full, short)| *short == on && *full == head)
 }
 
 /// What the hook needs of the standard at one commit of the default branch.
