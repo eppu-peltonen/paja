@@ -235,3 +235,78 @@ fn a_head_that_moved_after_it_was_judged_is_refused() {
     assert!(matches!(moved, Err(NotLanded::Forge(_))));
     assert!(forge.pulls()[&url].open, "a moved head was merged");
 }
+
+#[test]
+fn two_approvals_from_one_maker_wait_for_the_owner() {
+    let high = Facts {
+        need: Need::HighRisk,
+        given: Given {
+            approvals: vec![Maker::Anthropic, Maker::Anthropic],
+            ..Given::default()
+        },
+        ..ready()
+    };
+    let (missing, owner) = refused(&high);
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(owner, "the owner's approval is what it lacks");
+}
+
+/// A verdict of session `session` on the head, counting.
+fn approval(session: &str) -> crate::review::Judged {
+    crate::review::Judged {
+        verdict: crate::review::Verdict {
+            commit: HEAD.into(),
+            session: session.into(),
+            harness: crate::ticket::Harness::ClaudeCode,
+            maker: Maker::Anthropic,
+            said: crate::review::Said::Approve,
+            at: 1,
+            by: crate::review::Recorder::Session,
+        },
+        counts: true,
+        reason: None,
+    }
+}
+
+#[test]
+fn the_record_names_the_commit_the_standard_each_verdict_and_how_it_merged() {
+    let facts = ready();
+    let token = format!("ghp_{}", "a".repeat(36));
+    let mut changes = approval("s2");
+    changes.verdict.said = crate::review::Said::Changes {
+        what: format!("leaked {token}"),
+    };
+    let checks = ["cargo test".to_string()];
+    let record = super::record::Record {
+        facts: &facts,
+        checks: &checks,
+        verdicts: &[approval("s1"), changes],
+        decision: &Decision::Merge,
+        landed: Some(super::Landed {
+            method: MergeMethod::Squash,
+        }),
+    };
+    let body = super::record::body(&record, std::path::Path::new("/nowhere/repo"));
+    assert!(body.starts_with(super::record::MARKER), "{body}");
+    for part in [
+        "111111111111",
+        "222222222222",
+        "`cargo test`",
+        "session s1 (Anthropic)",
+        "by squash",
+    ] {
+        assert!(body.contains(part), "{part} missing from {body}");
+    }
+    assert!(!body.contains(&token), "{body}");
+}
+
+#[test]
+fn the_record_is_one_comment_edited_on_a_second_run() {
+    let forge = FakeForge::default();
+    forge.put_pull_request(1);
+    let first = format!("{}\nfirst", super::record::MARKER);
+    let second = format!("{}\nsecond", super::record::MARKER);
+    super::record::keep(&forge, 1, &first).unwrap();
+    super::record::keep(&forge, 1, &second).unwrap();
+    assert_eq!(forge.comments(1), vec![second]);
+}

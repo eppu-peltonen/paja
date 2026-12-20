@@ -12,7 +12,7 @@ use std::path::Path;
 use anyhow::Result;
 use serde::Serialize;
 
-pub use here::{check, stamp};
+pub use here::{check, stamp, stamped};
 use run::run_quick;
 pub use run::{clip_to, judge, printed, run_each, Ended, Failed, Ran, Shell, Verdict};
 

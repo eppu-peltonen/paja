@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Ended, Report, Shell};
 use crate::git;
@@ -81,7 +81,7 @@ impl Shell for Direct {
 
 /// What a passing full check leaves in the repository's git directory: this commit passed,
 /// under the standard on this commit of the default branch, at this time.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Stamp {
     commit: String,
     standard: String,
@@ -118,4 +118,21 @@ pub fn stamp(repo: &Path, report: &Report, at: u64) -> Result<PathBuf> {
         )
     })?;
     Ok(path)
+}
+
+/// The standard's commit the stamp of `commit` names, when a full `leima check` passed on it in
+/// the repository of the checkout `repo`; None when it has no stamp or one that can't be read,
+/// which is the same as none: run the check again.
+pub fn stamped(repo: &Path, commit: &str) -> Result<Option<String>> {
+    let path = git::common_dir(repo)?
+        .join("leima")
+        .join("passed")
+        .join(commit);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_str::<Stamp>(&text)
+        .ok()
+        .filter(|stamp| stamp.commit == commit)
+        .map(|stamp| stamp.standard))
 }

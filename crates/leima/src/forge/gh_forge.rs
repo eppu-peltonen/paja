@@ -11,13 +11,14 @@ use serde_json::Value;
 
 use super::{
     comment_id, BranchRead, CheckHistory, Checks, Forge, IssueState, MergeMethod, NewLabel,
-    NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset, Thread,
+    NewPullRequest, OpenIssue, Outside, Pull, RepoSettings, RulesUnreadable, TagRuleset, Thread,
     Unmergeable, Unmerged, TITLED_LIMIT,
 };
 use crate::comment::body_file;
 use crate::gh::{clip, program, tail};
 
 mod history;
+mod pulls;
 mod reads;
 
 use reads::{
@@ -502,6 +503,15 @@ impl Forge for GhForge<'_> {
             }
             (_, false) => bail!(err),
         }
+    }
+
+    // How `leima land` reads a pull request is in `gh_forge/pulls.rs`.
+    fn pull_request(&self, which: &str) -> Result<Pull> {
+        self.read_pull(which)
+    }
+
+    fn checks_now(&self, pr: &str) -> Result<Checks> {
+        self.read_checks_now(pr)
     }
 
     // The query and how its answer is read are in `gh_forge/history.rs`.

@@ -7,10 +7,15 @@
 use serde::Serialize;
 
 use crate::forge::{Forge, MergeMethod, NewLabel, Unmerged};
-use crate::review::{missing as reviews_missing, short, Given, Need};
+use crate::review::{missing as reviews_missing, owner_missing, short, Given, Need};
 
 #[cfg(test)]
 mod tests;
+
+mod here;
+pub mod record;
+
+pub use here::{land, Outcome};
 
 /// How the head commit stands to the default branch's tip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -105,16 +110,9 @@ pub fn decide(facts: &Facts) -> Decision {
     if missing.is_empty() {
         Decision::Merge
     } else {
-        let owner = needs_owner(facts.need, &facts.given);
+        let owner = owner_missing(facts.need, &facts.given);
         Decision::Refuse { missing, owner }
     }
-}
-
-/// Whether the owner's approval is one of the things a change that needs `need` lacks.
-fn needs_owner(need: Need, given: &Given) -> bool {
-    let boundary = need == Need::Boundary && !given.boundary;
-    let second = need != Need::Standard && given.approvals.len() == 1 && !given.owner;
-    boundary || second
 }
 
 /// What is missing when the local branch, the remote branch and the pull request's head are
@@ -148,10 +146,7 @@ fn same_commit(facts: &Facts) -> Vec<Missing> {
 fn base(base: Base) -> Option<Missing> {
     let what = match base {
         Base::Contains | Base::Clean { passed: true } => return None,
-        Base::Clean { passed: false } => {
-            "Vasara's pass on the branch merged with the default \
-                                          branch's tip"
-        }
+        Base::Clean { passed: false } => "Vasara's pass on its merge with the default branch",
         Base::Conflicts => "a branch that merges with the default branch's tip",
     };
     Some(Missing {

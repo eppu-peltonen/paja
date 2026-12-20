@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail, Result};
 
 use super::{
     Author, BranchRead, CheckHistory, Checks, Comment, Forge, IssueState, Label, MergeMethod,
-    NewLabel, NewPullRequest, OpenIssue, Outside, RepoSettings, RulesUnreadable, TagRuleset,
+    NewLabel, NewPullRequest, OpenIssue, Outside, Pull, RepoSettings, RulesUnreadable, TagRuleset,
     Thread, Unmergeable, Unmerged, TITLED_LIMIT,
 };
 
@@ -442,6 +442,38 @@ impl Forge for FakeForge {
             _ => state.checks.remove(0),
         };
         Ok(found)
+    }
+
+    fn pull_request(&self, which: &str) -> Result<Pull> {
+        self.check("pull_request")?;
+        let state = self.0.borrow();
+        let by_number = format!("/{which}");
+        let (url, pull) = state
+            .pulls
+            .iter()
+            .find(|(url, p)| {
+                *url == which || url.ends_with(&by_number) || (p.open && p.head == which)
+            })
+            .ok_or_else(|| anyhow!("no pull request {which}"))?;
+        Ok(Pull {
+            number: url
+                .rsplit('/')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
+            url: url.clone(),
+            head: state.heads.get(url).cloned().unwrap_or_default(),
+            branch: pull.head.clone(),
+        })
+    }
+
+    fn checks_now(&self, pr: &str) -> Result<Checks> {
+        self.check("checks_now")?;
+        let state = self.0.borrow();
+        if !state.pulls.contains_key(pr) {
+            bail!("no pull request {pr}");
+        }
+        Ok(state.checks.first().cloned().unwrap_or(Checks::Passed))
     }
 
     fn check_history(&self, pr: &str) -> Result<CheckHistory> {

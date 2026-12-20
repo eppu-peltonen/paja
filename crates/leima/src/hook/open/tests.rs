@@ -140,6 +140,14 @@ fn open_mode_refuses_the_rest_of_github() {
     }
     let why = bash("gh pr merge 12").unwrap();
     assert!(why.contains("gh pr create"), "{why}");
+    // Merging has one way, the gate.
+    for merge in [
+        "gh pr merge 1 --squash",
+        "gh api -X PUT repos/a/b/pulls/1/merge",
+    ] {
+        let why = bash(merge).unwrap();
+        assert!(why.contains("leima land"), "{merge}: {why}");
+    }
     // gh evaluates jq and templates with access to the environment, which holds credentials.
     for bad in [
         "gh pr view 12 --json title --jq '$ENV'",

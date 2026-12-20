@@ -34,8 +34,25 @@ pub fn redact_for_comment(text: &str, repo: &Path, factory_home: &Path, max: usi
 /// rest of the text, the frame's instructions with it.
 pub fn public_text(text: &str, repo: &Path, factory_home: &Path) -> String {
     let user_home = user_homes();
-    redact(text, &public_places(factory_home, repo, &user_home))
-        .replace('@', "@\u{200b}")
+    inert(&redact(
+        text,
+        &public_places(factory_home, repo, &user_home),
+    ))
+}
+
+/// [`public_text`] for a tool that runs with no factory home (`leima land`'s record): tokens
+/// redacted, the repository and the user's home named, not shown, mentions and `<!--` broken.
+pub fn public_text_in(text: &str, repo: &Path) -> String {
+    let user_home = user_homes();
+    let mut places = vec![(repo, "<repository>")];
+    places.extend(user_home.iter().map(|dir| (dir.as_path(), "<home>")));
+    inert(&redact(text, &places))
+}
+
+/// `text` with mentions made inert, so it can't ping anyone, and `<!--` broken, since it
+/// would hide the rest of the text.
+fn inert(text: &str) -> String {
+    text.replace('@', "@\u{200b}")
         .replace("<!--", "<\u{200b}!--")
 }
 

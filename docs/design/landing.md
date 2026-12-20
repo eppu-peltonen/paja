@@ -82,6 +82,31 @@ that lets one session drive another, or a session the person forks from the buil
 empty notes (`docs/safety.md`). With one maker's harness only, a high-risk change needs the owner: that is what a
 second maker's reviewer or a person is for.
 
+### The gate: `leima land`
+
+`leima land` is the one way a change merges (`crates/leima/src/land.rs`). It acts on the pull request of the branch
+checked out, or `--pr <number>`, and merges only when the pull request's head commit has all of these:
+
+- the local branch, the branch on origin and the pull request's head are one commit;
+- the branch contains the default branch's tip (one that merges cleanly but lacks it is refused until the tip is merged
+  in and checked);
+- a full `leima check` stamp for that commit (`leima/passed/<commit>` in the git directory) names the standard's
+  commit the default branch has now; when it doesn't and the commit is checked out, `leima land` runs the check first;
+- the verdicts and approvals [what a change needs](#when-a-review-counts-in-leima) asks for, counted as `leima status`
+  counts them;
+- CI passed on the pull request, when the repository has a workflow.
+
+The decision is `land::decide`, a function of those facts as data; `land/here.rs` finds them (git, the stamp, the
+verdicts, the forge) and `land::merge` carries the decision out through the `Forge`: by squash where the repository
+allows it, else the method it allows, pinned to the commit judged, so a head that moved since is refused by the forge.
+When it won't merge, it changes nothing, exits 2 and lists what is missing, each with the command or the person that
+supplies it; a refusal that needs the owner's approval also puts `needs-owner` on the pull request.
+
+On a merge, and on a refusal that needs the owner, it keeps one comment on the pull request, found again by its marker
+and edited in place (`land/record.rs`): the commit, the standard's commit, the checks, each verdict with its session,
+maker and whether it counts, the owner's approvals, and how it merged or what it still needs. Its text is redacted as
+Paja's public comments are. A run Mestari lands keeps its own run record too.
+
 ## Review rounds
 
 Review has to converge, or a fresh reviewer finding one more edge case each time keeps a change open forever.
