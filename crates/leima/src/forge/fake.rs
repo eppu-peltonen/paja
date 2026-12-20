@@ -84,6 +84,9 @@ pub struct State {
     pub unmergeable: Option<Unmergeable>,
     /// The head commit the last [`Forge::merge_at`] was pinned to.
     pub merged_at: Option<String>,
+    /// Each pull request's head commit, where a test sets one: [`Forge::merge_at`] refuses
+    /// another.
+    pub heads: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
@@ -482,7 +485,17 @@ impl Forge for FakeForge {
         method: MergeMethod,
         head: &str,
     ) -> Result<(), Unmerged> {
-        self.0.borrow_mut().merged_at = Some(head.to_string());
+        {
+            let mut state = self.0.borrow_mut();
+            if state.heads.get(pr).is_some_and(|now| now != head) {
+                return Err(Unmerged {
+                    why: Unmergeable::Failed,
+                    error: anyhow!("the head of {pr} is no longer {head}"),
+                    advice: None,
+                });
+            }
+            state.merged_at = Some(head.to_string());
+        }
         self.merge(repo, pr, method)
     }
 
