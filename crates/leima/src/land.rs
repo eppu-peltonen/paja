@@ -219,7 +219,7 @@ pub fn merge(
 }
 
 /// The `needs-owner` label, as it is made when the repository lacks it.
-fn needs_owner_label() -> NewLabel<'static> {
+pub fn needs_owner_label() -> NewLabel<'static> {
     NewLabel {
         name: NEEDS_OWNER,
         color: "d93f0b",

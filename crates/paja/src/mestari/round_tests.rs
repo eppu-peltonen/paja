@@ -500,3 +500,31 @@ fn a_change_held_past_five_rounds_by_a_conflict_round_lands_once_approved() {
     assert!(agent.agent.asked().is_empty());
     assert_eq!(*bench.landed.borrow(), [built]);
 }
+
+#[test]
+fn the_person_s_approval_of_a_held_change_is_kept_as_the_owner_s() {
+    let table = table();
+    let vcs = FakeVcs::new(BASE);
+    let built = vcs.commit(&["src/config.rs"]);
+    let (repo, number) = ("acme/app", 9);
+    let held = |paths: Vec<&str>| {
+        json!({
+            "repo": repo, "number": number, "rounds": 1,
+            "boundary": {
+                "paths": paths, "pr": "u/1", "base": BASE,
+                "approval": {"reviewed": built, "commit": built, "reviewers": 2, "findings": []},
+            },
+        })
+    };
+    table.append(crate::run::EV_ESCALATED, held(vec!["src/config.rs"]));
+    table.append(
+        crate::jono::EV_ANSWERED,
+        json!({ "repo": repo, "number": number, "answer": "approve" }),
+    );
+    let agent = Working::new(&vcs, Vec::new());
+    let bench = Bench::default();
+    table.run(&agent, &vcs, &bench, true).unwrap();
+    // Of the change and of its boundary change, where `leima land` counts them.
+    assert_eq!(vcs.owner_approvals(), [(built.clone(), true)]);
+    assert_eq!(*bench.landed.borrow(), [built]);
+}

@@ -96,6 +96,8 @@ impl Branch {
 #[derive(Debug, Default)]
 pub(in crate::mestari) struct FakeVcs {
     branch: RefCell<Branch>,
+    /// The owner's approvals kept: each commit, and whether of its boundary change too.
+    owner: RefCell<Vec<(String, bool)>>,
 }
 
 impl FakeVcs {
@@ -118,7 +120,13 @@ impl FakeVcs {
                 tip: base.id,
                 ..Branch::default()
             }),
+            owner: RefCell::default(),
         }
+    }
+
+    /// The owner's approvals kept, as [`Vcs::approve_as_owner`] got them.
+    pub(in crate::mestari) fn owner_approvals(&self) -> Vec<(String, bool)> {
+        self.owner.borrow().clone()
     }
 
     /// The builder commits a change to `paths`; its id.
@@ -196,6 +204,11 @@ impl Vcs for FakeVcs {
     fn plain_since(&self, from: &str) -> Result<bool> {
         let branch = self.branch.borrow();
         Ok(branch.at(from).is_some() && branch.since(from)?.iter().all(|c| c.merged.is_none()))
+    }
+
+    fn approve_as_owner(&self, commit: &str, boundary: bool) -> Result<()> {
+        self.owner.borrow_mut().push((commit.to_string(), boundary));
+        Ok(())
     }
 
     fn changed(&self) -> Result<Vec<String>> {

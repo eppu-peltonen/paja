@@ -6427,6 +6427,7 @@ fn a_landing_pass_says_once_that_the_checks_passed() {
         .unwrap();
     let report: Value =
         serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stderr.matches("checks passed").count(), 1, "{stderr}");
@@ -6929,6 +6930,7 @@ fn a_run_publishes_each_steps_redacted_account_in_the_run_record() {
     .unwrap();
     let (ok, report) = f.run();
     assert!(ok, "{report}");
+    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let roles = account_roles(&f);
     assert_eq!(
@@ -8762,6 +8764,7 @@ fn an_approval_by_one_reviewer_does_not_land_a_change_now_high_risk() {
     assert_eq!(review_prompts(&f).len(), 1);
     f.on_main(".paja/high-risk", "feature.txt\n");
     let (report, stderr) = f.run_with_stderr();
+    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}\n{stderr}");
     assert!(
         stderr.contains("the change is high risk now and needs 2 reviewers, but 1 approved it"),
@@ -8816,6 +8819,28 @@ fn held_at_the_boundary(f: &Factory, report: &Value, stderr: &str) -> Value {
     let held = escalated.last().unwrap()["data"]["boundary"].clone();
     assert_eq!(held["pr"], "https://example.com/pull/1", "{held}");
     held
+}
+
+/// A high-risk change its two reviewers, both Claude Code sessions and so one maker's, approved
+/// waits for the owner at Leima's gate: escalated with reason `high_risk`, its pull request
+/// labelled `needs-owner` and not merged. The person's `approve` lands it in the next run,
+/// whose report this returns.
+#[track_caller]
+fn held_for_the_owner_then_approved(f: &Factory, report: &Value) -> Value {
+    assert_eq!(report["outcome"], "escalated", "{report}");
+    assert_eq!(report["reason"], "high_risk", "{report}");
+    assert!(!f.gh_log().contains("pr merge"), "{}", f.gh_log());
+    assert!(
+        f.gh_log().contains("--add-label needs-owner"),
+        "{}",
+        f.gh_log()
+    );
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, item) = paja_with(&f.home, &f.repo, &["work", "answer", "5", "approve"], &vars);
+    assert!(ok, "{item}");
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    report
 }
 
 /// The branch Paja keeps for item #5 between runs.
@@ -9264,6 +9289,7 @@ fn the_second_high_risk_reviewer_runs_as_review_2() {
     f.on_main(".paja/models", "review opus\nreview-2 sonnet medium\n");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
+    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let calls = f.claude_calls();
     let reviews: Vec<&String> = calls
@@ -9392,6 +9418,7 @@ fn both_high_risk_reviewers_get_the_same_diff_first() {
     f.on_main(".paja/high-risk", "feature.txt\n");
     let (ok, report) = f.run();
     assert!(ok, "{report}");
+    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     let calls = f.claude_calls();
     let prefixes: Vec<&str> = calls
@@ -15805,6 +15832,7 @@ fn a_capped_reviewer_runs_again_focused_and_the_other_verdict_is_kept() {
     std::fs::write(f.tmp.path().join("review-limit-second"), "").unwrap();
     let (ok, report) = f.run();
     assert!(ok, "{report}");
+    let report = held_for_the_owner_then_approved(&f, &report);
     assert_eq!(report["outcome"], "landed", "{report}");
     assert_eq!(report["rounds"], 1, "{report}");
     let calls = f.claude_calls();

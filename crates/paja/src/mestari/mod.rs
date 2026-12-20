@@ -100,7 +100,7 @@ pub use land::ci::mode::CI_FILE;
 pub(crate) use land::ci::mode::{parse_ci, CiMode};
 pub(crate) use land::ci::{stopped as step_stopped, wait_for_ci, Ci, CiTimedOut};
 use land::{comment, land_turn, parked_line, tell, Landing};
-use leima::kaava::{boundary_touched, is_high_risk};
+use leima::kaava::boundary_touched;
 use progress::shown_line;
 use resume::{resume, resume_point};
 use review::{review_prompt, review_schema};
@@ -1517,9 +1517,7 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
         paths: paths_owned,
     })
     .record(ctx.home)?;
-    let risky = paths
-        .iter()
-        .any(|path| is_high_risk(path, &ctx.config.high_risk));
+    let need = leima::review::need(&paths, &ctx.config.high_risk, &ctx.config.boundary);
     let boundary = boundary_touched(&paths, &ctx.config.boundary);
     // A fix that merged or rewrote history isn't a plain diff on what was reviewed.
     let rewritten = match &state.prior {
@@ -1529,7 +1527,7 @@ fn changed(ctx: &ItemRun, state: &RunState, now: &Round) -> Result<Checks> {
     progress("Vasara's checks passed");
     stop_point()?;
     Ok(Checks::Passed {
-        risky,
+        need,
         rewritten,
         boundary,
     })

@@ -8,7 +8,7 @@ escalations; agents review and land code.
 | Tier | What puts a change here | Gate before landing |
 | --- | --- | --- |
 | Standard | Everything not listed below | Green CI, Vasara's checks, and one independent reviewer agent that did not write the change |
-| High risk | Sandbox and secrets handling, the deny-list hook, landing and revert logic, Vasara's rules, the harness evals, the event log's format; in target projects also auth, money, data migrations, public APIs and security | Green CI, Vasara's checks, two independent reviewer agents who must agree, and the full eval suite |
+| High risk | Sandbox and secrets handling, the deny-list hook, landing and revert logic, Vasara's rules, the harness evals, the event log's format; in target projects also auth, money, data migrations, public APIs and security | Green CI, Vasara's checks, two independent reviewer agents who must agree, and the full eval suite; and, since the factory's reviewers are all Claude Code sessions, one maker's, the owner's approval (`leima land`'s rule) |
 
 Automation sets the tier from the files and areas a change touches. A tier earns more autonomy only while its revert
 rate stays low. Every landed change is re-verified on `main` and reverted automatically if it turns `main` red.
@@ -25,18 +25,22 @@ names no file. Paja's list is the deny-list hook (`hook.rs` and `hook/`), the sa
 `.paja/checks`, `.paja/commands`, `.paja/high-risk`, `.paja/boundary` and `.github/`; files that change often
 (`.paja/structure`, the round loop, landing, the event log) stay behind the two reviewers alone.
 
-- **When.** Whether a change needs the person is a function of the paths it touches (the list its risk tier is decided
-  from) and the list, in `decide.rs`: an approved change that touches a boundary path goes on as `Then::Hold` instead
-  of `Then::Land`. It is pushed, its pull request opened and CI waited for as for any landing (a red CI goes back to
-  the builder, and a late one is waited for again with the change still held), and then, instead of the merge, the run
-  escalates with reason `boundary`: `run.escalated` records
-  `boundary` with the paths, the pull request, the base the checks passed on and the approval (the commit, the
-  reviewers, the findings), and `paja run` reports `reason: "boundary"`.
+- **When.** Whether a change needs the person is Leima's gate's answer (`leima::land::decide`, asked in `decide.rs`
+  through `RunState::landing`): an approved change that lacks the owner's approval goes on as `Then::Hold` instead of
+  `Then::Land`. That is a change touching a boundary path, and also every high-risk change the factory builds, since
+  its two reviewers are Claude Code sessions, one maker's, and the gate takes the owner's approval as the second view.
+  It is pushed, its pull request opened, labelled `needs-owner` as `leima land` labels it, and CI waited for as for any
+  landing (a red CI goes back to the builder, and a late one is waited for again with the change still held), and then,
+  instead of the merge, the run escalates with reason `boundary`, or `high_risk` for a change that touches no boundary
+  path: `run.escalated` records `boundary` with the paths (none for a high-risk change), the pull request, the base the
+  checks passed on and the approval (the commit, the reviewers, the findings), and `paja run` reports the reason.
 - **Only the person answers.** The arbiter is never asked; Posti tells the person as for any escalation, and `paja
   work discuss` stays read-only. The question names the files, the commit and the pull request, which the person reads
   on GitHub.
-- **Approve.** An answer whose first word is `approve` approves. The next run lands that commit without building or
-  reviewing it again, in the round it was held in, on the condition an earlier approval always holds by: the item's
+- **Approve.** An answer whose first word is `approve` approves, and is kept as the owner's approval of that commit in
+  `leima/approvals/` (of its boundary change too, when it touches one), where `leima status` and `leima land` count it.
+  The next run lands that commit without building or reviewing it again, in the round it was held in, on the
+  condition an earlier approval always holds by: the item's
   branch is still at that very commit, untouched. Paja's own merge of a moved default branch is checked again, as at
   any turn to land, and the approval moves to that merge once it passes. If the branch moved otherwise, the approval is
   void and the round loop starts over, which ends at the person again. The approval is used once: any round, escalation
@@ -106,6 +110,10 @@ On a merge, and on a refusal that needs the owner, it keeps one comment on the p
 and edited in place (`land/record.rs`): the commit, the standard's commit, the checks, each verdict with its session,
 maker and whether it counts, the owner's approvals, and how it merged or what it still needs. Its text is redacted as
 Paja's public comments are. A run Mestari lands keeps its own run record too.
+
+Mestari decides by the same function: its turn to land asks `leima::land::decide` on the facts it holds (the commit
+Vasara passed on, which it pushes; its reviewers' approvals, each Anthropic's; the person's approval), merges only on
+`Merge` and otherwise holds the change for the owner, as above. Its lock, events, waiting and retrying stay its own.
 
 ## Review rounds
 
