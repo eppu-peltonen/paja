@@ -44,7 +44,7 @@ fn open_mode_allows_pushing_the_branch_and_its_pull_request() {
         "gh pr create -t T -b B --base main --draft --label bug",
         "gh pr create --title=T --body=B",
         "gh pr view",
-        "gh pr view 12 --json state,url --jq .state",
+        "gh pr view 12 --json state,url",
         "gh pr view work --comments",
         "gh pr checks",
         "gh pr checks 12 --watch",
@@ -140,6 +140,20 @@ fn open_mode_refuses_the_rest_of_github() {
     }
     let why = bash("gh pr merge 12").unwrap();
     assert!(why.contains("gh pr create"), "{why}");
+    // gh evaluates jq and templates with access to the environment, which holds credentials.
+    for bad in [
+        "gh pr view 12 --json title --jq '$ENV'",
+        "gh issue list --json title -q 'env'",
+        "gh pr checks 12 --json state --jq=.x",
+        "gh pr view 12 --json title -q.state",
+        "gh issue view 1 --template '{{.title}}'",
+    ] {
+        let why = bash(bad).unwrap_or_else(|| panic!("{bad} was allowed"));
+        assert!(why.contains("environment"), "{bad}: {why}");
+    }
+    // Behind `sh -c` the shape rules refuse it first (a `\` in double quotes), before gh's rule.
+    let hidden = "sh -c \"gh pr view 12 --json title --jq '\\$ENV'\"";
+    assert!(bash(hidden).is_some(), "{hidden} was allowed");
 }
 
 #[test]

@@ -60,7 +60,9 @@ Portti, the deny-list hook (`leima hook`, which `paja hook` runs), has two modes
   commits would change its rules: start it on a branch of its own. Reads and writes are judged as in sealed mode. Besides that
   the session may push the branch checked out to its own name on `origin` (`git push origin <branch>`, with no flags
   but `-u`/`--set-upstream`, `-q`/`--quiet` and `-v`/`--verbose`), and run `gh pr create`, `gh pr view`, `gh pr checks`, `gh issue view` and `gh issue list` with the
-  flags each lists (no `--repo`, no `--body-file`, no `--web`), and `leima land`, `check`, `status` and `review`. It
+  flags each lists (no `--repo`, no `--body-file`, no `--web`; and no `--jq`/`-q` or `--template` on the read
+  commands, since `gh` evaluates them with access to the environment, so a session could read the credentials in it;
+  it filters the `--json` output with a program the commands file allows instead), and `leima land`, `check`, `status` and `review`. It
   may not push the default branch or any other branch, force a push or delete a branch, run `gh pr merge`, `gh api` or
   any other `gh` command, run `leima approve`, write anything under the git directory, or start `claude`, `codex` or
   `paja`, whatever the commands file lists. A commands file that lists `gh` or `leima` is an error, since the hook

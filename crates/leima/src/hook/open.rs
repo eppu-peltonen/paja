@@ -207,19 +207,19 @@ const GH_COMMANDS: &[GhCommand] = &[
     GhCommand {
         words: ["pr", "view"],
         switches: &["--comments", "-c"],
-        values: &["--json", "--jq", "-q"],
+        values: &["--json"],
         operands: 1,
     },
     GhCommand {
         words: ["pr", "checks"],
         switches: &["--watch", "--required", "--fail-fast"],
-        values: &["--json", "--jq", "-q", "--interval", "-i"],
+        values: &["--json", "--interval", "-i"],
         operands: 1,
     },
     GhCommand {
         words: ["issue", "view"],
         switches: &["--comments", "-c"],
-        values: &["--json", "--jq", "-q"],
+        values: &["--json"],
         operands: 1,
     },
     GhCommand {
@@ -227,8 +227,6 @@ const GH_COMMANDS: &[GhCommand] = &[
         switches: &[],
         values: &[
             "--json",
-            "--jq",
-            "-q",
             "--state",
             "-s",
             "--label",
@@ -245,6 +243,13 @@ const GH_COMMANDS: &[GhCommand] = &[
         operands: 0,
     },
 ];
+
+/// A flag of gh's read commands that evaluates a jq expression or a template (`--jq`, `-q`,
+/// `--template`, `-t`, with or without `=` or a glued value), which can read the environment.
+fn evaluates_env(arg: &str) -> bool {
+    let flag = arg.split_once('=').map_or(arg, |(flag, _)| flag);
+    matches!(flag, "--jq" | "-q" | "--template" | "-t") || (arg.starts_with("-q") && arg.len() > 2)
+}
 
 /// `gh <args>`: the few commands a session needs for its own pull request, in this repository
 /// (no `--repo`), with no file read for a body (no `--body-file`) and nothing in a browser.
@@ -278,6 +283,13 @@ fn gh(args: &[&str]) -> Option<String> {
             if command.values.contains(&flag) {
                 value_next = flag == *arg;
                 continue;
+            }
+            if command.words != ["pr", "create"] && evaluates_env(arg) {
+                return Some(format!(
+                    "`gh {named} {arg}` is not allowed: gh evaluates it with access to the \
+                     environment, which holds credentials; drop it, and filter the `--json` \
+                     output with a program the commands file allows"
+                ));
             }
             let mut flags = command.switches.to_vec();
             flags.extend(command.values);
