@@ -65,6 +65,7 @@ mod triage;
 mod turns;
 mod usage;
 mod vcs;
+mod verdict;
 mod world;
 
 pub use crate::run::{ReviewVerdict, RoundVerdict, RulingVerdict};
@@ -120,6 +121,7 @@ use usage::{window_nearly_used, LiveStep};
 use vcs::{fetch_tip, git, read_from_base, GitVcs, Index, Since, Vcs};
 #[cfg(test)]
 use vcs::{review_diff, section_names};
+use verdict::{record_reviewed, Read};
 use world::{with_room, Live, Roomy, ToLand, World};
 
 use crate::comment::{body_file, redact_for_comment, QUOTED_CHARS};
@@ -1614,8 +1616,12 @@ fn read_change(
                     &review.problems,
                     &used,
                 );
+                let read = Read {
+                    checked: &state.checked,
+                    used: &used,
+                };
+                record_reviewed(scene, (round, reviewer), &review, &read)?;
                 now.steps.push(used);
-                record_reviewed(scene, round, reviewer, &review)?;
                 let text = review_account(&review);
                 let reviewer = Some(reviewer);
                 record_account(
@@ -1985,20 +1991,6 @@ fn step_of(item: &WorkItem, round: u32, role: &str, on: StepOn) -> crate::run::S
         role: role.to_string(),
         on,
     }
-}
-
-/// Record a reviewer's verdict as soon as it is in, so someone following the run sees which
-/// reviews of the round are still out.
-fn record_reviewed(scene: &Scene, round: u32, reviewer: u32, review: &Review) -> Result<()> {
-    let reviewed = crate::run::Reviewed {
-        repo: Some(scene.item.repo.clone()),
-        number: scene.item.number,
-        round,
-        reviewer: Some(reviewer),
-        verdict: review.verdict.clone(),
-    };
-    RunEvent::Reviewed(reviewed).record(scene.home)?;
-    Ok(())
 }
 
 /// Record that a builder session is about to start, before it does.

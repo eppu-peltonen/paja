@@ -5,7 +5,7 @@
 // The function budgets (Cargo.toml, clippy.toml) hold Paja's code, not its tests.
 #![allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
@@ -2977,7 +2977,8 @@ impl Factory {
                  v=$(cat {d}/verdict.txt); q=$(cat {d}/review-question 2>/dev/null || echo 'Which API?'); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review'); c=$(cat {d}/review-comments 2>/dev/null || echo 'add more')\n\
                  if [ -f {d}/verdict-second.txt ]; then r=$(cat {d}/review-count 2>/dev/null || echo 0); r=$((r+1)); echo $r > {d}/review-count; [ $((r % 2)) = 0 ] && v=$(cat {d}/verdict-second.txt); fi\n\
                  if [ -f {d}/findings.json ]; then f=$(cat {d}/findings.json); [ -f {d}/findings-once ] && rm {d}/findings.json; fi\n\
-                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
+                 sid=''; if [ -f {d}/review-session ]; then sid=\", \\\"session_id\\\": \\\"$(cat {d}/review-session)\\\"\"; fi\n\
+                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}$sid}}\" ;;\n\
                  *) case \"$*\" in *--resume*) if [ -f {d}/resume-fails ]; then echo '{{\"is_error\": true, \"result\": \"No conversation found\", \"session_id\": \"s-2\", \"total_cost_usd\": 0.05}}'; exit 0; fi\n\
                  if [ -f {d}/resume-limited ]; then echo '{{\"is_error\": true, \"api_error_status\": 429, \"result\": \"usage limit reached\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.4}}'; exit 1; fi ;; esac\n\
                  if [ -f {d}/mode-rejected ]; then echo \"error: option '--permission-mode <mode>' argument 'auto' is invalid.\" >&2; exit 1; fi\n\
@@ -3619,6 +3620,44 @@ fn run_builds_reviews_and_lands_an_issue() {
     let (ok, idle) = f.run();
     assert!(ok);
     assert_eq!(idle["outcome"], "idle");
+}
+
+/// A reviewer's `land` verdict is kept where Leima keeps verdicts, in the repository's shared
+/// git directory, under the commit it judged, with the reviewer's session, recorded by Mestari.
+#[test]
+fn mestari_keeps_its_reviewers_verdict_where_leima_reads_it() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("review-session"), "r-1").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let common = Command::new("git")
+        .arg("-C")
+        .arg(&f.repo)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .unwrap();
+    let common = PathBuf::from(String::from_utf8_lossy(&common.stdout).trim());
+    let verdicts = common.join("leima").join("verdicts");
+    let kept: Vec<Value> = std::fs::read_dir(&verdicts)
+        .unwrap_or_else(|err| panic!("no verdicts in {}: {err}", verdicts.display()))
+        .flat_map(|commit| std::fs::read_dir(commit.unwrap().path()).unwrap())
+        .map(|file| {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            serde_json::from_str(&text).unwrap()
+        })
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let verdict = &kept[0];
+    assert_eq!(verdict["session"], "r-1", "{verdict}");
+    assert_eq!(verdict["harness"], "claude-code", "{verdict}");
+    assert_eq!(verdict["maker"], "anthropic", "{verdict}");
+    assert_eq!(verdict["by"], "mestari", "{verdict}");
+    assert_eq!(verdict["said"], "approve", "{verdict}");
+    // Kept under the commit it judged.
+    let commit = verdict["commit"].as_str().unwrap();
+    let dir = verdicts.join(commit);
+    assert!(dir.is_dir(), "{}", dir.display());
 }
 
 #[test]
@@ -17991,6 +18030,141 @@ fn a_session_in_open_mode_pushes_its_branch_and_opens_its_pull_request() {
     let notes = std::fs::read_to_string(notes).unwrap();
     assert!(notes.contains("\"path\":\"notes.txt\""), "{notes}");
     assert!(notes.contains("\"commit\""), "{notes}");
+}
+
+/// The `leima` program beside `paja`, which `cargo test` at the workspace root builds.
+fn leima_program() -> PathBuf {
+    let leima = Path::new(env!("CARGO_BIN_EXE_paja"))
+        .with_file_name(format!("leima{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        leima.is_file(),
+        "{} is missing; run `cargo test` at the workspace root, or `cargo build -p leima` first",
+        leima.display()
+    );
+    leima
+}
+
+/// A checkout on `work`, one commit past `main`, which origin has: what a session reviews.
+/// Returns the checkout and its path as the session sends it.
+fn review_checkout(tmp: &Path) -> (PathBuf, String) {
+    let (repo, origin) = (tmp.join("repo"), tmp.join("origin.git"));
+    std::fs::create_dir(&repo).unwrap();
+    git(
+        tmp,
+        &["init", "-q", "--bare", "-b", "main", &slash(&origin)],
+    );
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "start"]);
+    git(&repo, &["remote", "add", "origin", &slash(&origin)]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(&repo, &["checkout", "-q", "-b", "work"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "a"]);
+    let root = slash(Path::new(&paja::platform::shown(
+        &repo.canonicalize().unwrap(),
+    )));
+    (repo, root)
+}
+
+/// `leima <args>` in `repo`, with no harness in its environment; its exit code and stdout.
+fn leima_in(repo: &Path, args: &[&str]) -> (Option<i32>, String) {
+    let out = Command::new(leima_program())
+        .args(args)
+        .current_dir(repo)
+        .env_remove("CLAUDECODE")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    )
+}
+
+/// Two sessions review the same commit through `leima hook` and `leima review --approve`: the
+/// one that edited a file first doesn't count, with the reason, and the clean one does.
+#[test]
+fn leima_status_shows_a_review_from_a_session_that_wrote_as_not_counting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, root) = review_checkout(tmp.path());
+    let leima = leima_program();
+    let hook = |session: &str, tool: &str, input: Value| {
+        let call =
+            json!({"session_id": session, "tool_name": tool, "tool_input": input, "cwd": root});
+        let mut cmd = Command::new(&leima);
+        cmd.arg("hook");
+        let (code, why) = answer(cmd, &call.to_string());
+        assert_eq!(code, Some(0), "{call}: {why}");
+    };
+    let review = json!({"command": "leima review --approve --json"});
+    hook(
+        "wrote",
+        "Edit",
+        json!({"file_path": format!("{root}/a.txt"), "old_string": "a", "new_string": "b"}),
+    );
+    hook("wrote", "Bash", review.clone());
+    let (code, out) = leima_in(&repo, &["review", "--approve", "--json"]);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap()["session"],
+        "wrote"
+    );
+    // Without a ticket of its own, the same command is refused.
+    let (code, out) = leima_in(&repo, &["review", "--approve", "--json"]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("no ticket"), "{out}");
+    let (code, out) = leima_in(&repo, &["status", "--json"]);
+    assert_eq!(code, Some(0), "{out}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    let verdict = &status["verdicts"][0];
+    assert_eq!(verdict["counts"], false, "{status}");
+    assert!(
+        verdict["reason"].as_str().unwrap().contains("wrote a.txt"),
+        "{status}"
+    );
+    assert!(
+        !status["missing"].as_array().unwrap().is_empty(),
+        "{status}"
+    );
+    hook("clean", "Bash", review);
+    let (code, out) = leima_in(&repo, &["review", "--approve", "--json"]);
+    assert_eq!(code, Some(0), "{out}");
+    let (_, out) = leima_in(&repo, &["status"]);
+    assert!(
+        out.contains("session clean (Claude Code, Anthropic): counts"),
+        "{out}"
+    );
+    assert!(out.contains("It has what it needs."), "{out}");
+}
+
+/// `leima approve` is the owner's alone: the hook refuses it in a session, and run directly it
+/// refuses itself when a harness started it or its input is not a terminal.
+#[test]
+fn leima_approve_is_refused_in_a_session_and_away_from_a_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, root) = review_checkout(tmp.path());
+    let call = json!({"session_id": "s1", "tool_name": "Bash",
+        "tool_input": {"command": "leima approve --boundary"}, "cwd": root});
+    let mut cmd = Command::new(leima_program());
+    cmd.arg("hook");
+    let (code, why) = answer(cmd, &call.to_string());
+    assert_eq!(code, Some(2), "{why}");
+    assert!(why.contains("person's answer"), "{why}");
+    let out = Command::new(leima_program())
+        .args(["approve", "--json"])
+        .current_dir(&repo)
+        .env("CLAUDECODE", "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("CLAUDECODE=1"), "{said}");
+    let (code, said) = leima_in(&repo, &["approve", "--json"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("not a terminal"), "{said}");
+    assert!(!repo.join(".git").join("leima").join("approvals").exists());
 }
 
 #[test]

@@ -29,6 +29,63 @@ enum Command {
     /// standard on the default branch. Exits 0 when all passed, 2 when one failed (its last
     /// lines on stderr) and 1 on any other error. A pass is stamped in the git directory.
     Check(CheckArgs),
+    /// A verdict on one commit, from inside the reviewing session, whose id the hook's ticket
+    /// gives (run it as a command of its own). Kept in the git directory; `leima status` says
+    /// whether it counts.
+    Review(ReviewArgs),
+    /// The owner's own approval of one commit, or with `--boundary` of its boundary change. Only
+    /// at a terminal: the hook refuses it in every session, and it refuses itself when a harness
+    /// started it.
+    Approve(ApproveArgs),
+    /// What the head of the branch checked out has (verdicts, whether each counts, the owner's
+    /// approvals) and what it still needs.
+    Status(StatusArgs),
+}
+
+#[derive(clap::Args)]
+#[command(group = clap::ArgGroup::new("said").required(true))]
+struct ReviewArgs {
+    /// The change may land as it is.
+    #[arg(long, group = "said")]
+    approve: bool,
+    /// What must change before it lands.
+    #[arg(long, group = "said", value_name = "WHAT")]
+    changes: Option<String>,
+    /// The commit reviewed.
+    #[arg(long, default_value = "HEAD")]
+    commit: String,
+    /// The checkout.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Print one JSON value on stdout, errors as `{"error": "..."}`.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args)]
+struct ApproveArgs {
+    /// Approve the change at the safety boundary, which it touches.
+    #[arg(long)]
+    boundary: bool,
+    /// The commit approved.
+    #[arg(long, default_value = "HEAD")]
+    commit: String,
+    /// The checkout.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Print one JSON value on stdout, errors as `{"error": "..."}`.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(clap::Args)]
+struct StatusArgs {
+    /// The checkout.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Print one JSON value on stdout, errors as `{"error": "..."}`.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -71,6 +128,76 @@ fn main() -> ExitCode {
         Command::Hook(args) => hook(args),
         Command::Kaava(args) => kaava(&args),
         Command::Check(args) => check(&args),
+        Command::Review(args) => review(args),
+        Command::Approve(args) => approve(&args),
+        Command::Status(args) => status(&args),
+    }
+}
+
+/// Seconds since the Unix epoch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// `value` as one JSON line or as `text`, exit 0.
+fn answered(value: &impl serde::Serialize, text: &str, json: bool) -> ExitCode {
+    if json {
+        println!("{}", serde_json::json!(value));
+    } else {
+        println!("{text}");
+    }
+    ExitCode::SUCCESS
+}
+
+fn review(args: ReviewArgs) -> ExitCode {
+    // The ticket holds the command's words as the hook saw them, after `leima`.
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let said = match args.changes {
+        Some(what) => leima::review::Said::Changes { what },
+        None => leima::review::Said::Approve,
+    };
+    match leima::review::give(&args.repo, &words, said, &args.commit, now()) {
+        Ok(verdict) => {
+            let text = format!(
+                "Verdict on {} kept for session {}; `leima status` says whether it counts",
+                leima::review::short(&verdict.commit),
+                verdict.session
+            );
+            answered(&verdict, &text, args.json)
+        }
+        Err(err) => failed(&err, args.json),
+    }
+}
+
+fn approve(args: &ApproveArgs) -> ExitCode {
+    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let harness = leima::platform::env_os("CLAUDECODE").is_some_and(|v| v == "1");
+    if let Some(why) = leima::review::owner_refusal(terminal, harness) {
+        return failed(&anyhow::anyhow!(why), args.json);
+    }
+    match leima::review::approve(&args.repo, &args.commit, args.boundary, now()) {
+        Ok(approval) => {
+            let what = if approval.boundary {
+                "boundary change"
+            } else {
+                "change"
+            };
+            let text = format!(
+                "The owner's approval of the {what} at {} is kept",
+                leima::review::short(&approval.commit)
+            );
+            answered(&approval, &text, args.json)
+        }
+        Err(err) => failed(&err, args.json),
+    }
+}
+
+fn status(args: &StatusArgs) -> ExitCode {
+    match leima::review::status(&args.repo) {
+        Ok(status) => answered(&status, &leima::review::describe(&status), args.json),
+        Err(err) => failed(&err, args.json),
     }
 }
 

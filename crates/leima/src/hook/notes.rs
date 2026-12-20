@@ -2,8 +2,11 @@
 //! line in `leima/sessions/<session id>` in the git directory a repository's worktrees share
 //! (beside `leima/passed/`), so what a session wrote can be told later. Reads are not noted.
 //! The notes are evidence, not a boundary: a command the hook allows can still write a file in a
-//! way it can't see.
+//! way it can't see. A commit is noted with the commit it was made on (`on`), and a call whose
+//! whole command is one `leima review` leaves that command its ticket ([`crate::ticket`]) and a
+//! `review` note, so a session that only reviewed still has notes. [`sessions`] reads them back.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result};
@@ -12,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::tokens::{tokenize, Token};
 use super::words::is_assignment;
 use super::{resolve, Bounds, HookInput, Mode};
+use crate::ticket::{Harness, Ticket};
 
 /// Who made a call, as Claude Code sends it beside the call.
 #[derive(Debug, Default, Deserialize)]
@@ -30,6 +34,8 @@ pub(super) enum Note {
     Write { path: String },
     /// A `git commit`.
     Commit,
+    /// A `leima review`, which was left its ticket.
+    Review,
 }
 
 /// Why `input` from `session` is refused before it is judged. Open mode needs a session id to
@@ -124,13 +130,42 @@ fn shown(path: &Path, root: &Path) -> String {
     }
 }
 
-/// The lines noting `notes`, made by the subagent `agent` when one made the call.
-fn lines(notes: &[Note], agent: Option<&str>) -> Result<String> {
+/// The arguments after `leima` when `input`, from `session`, is a call whose whole command is
+/// one `leima review`: the call that earns a ticket. A subagent's call earns none, nor does a
+/// command chained or piped with another, whose `leima review` might never run.
+pub(super) fn review_args(session: &Session, input: &HookInput) -> Option<Vec<String>> {
+    if session.agent_id.is_some() || input.tool_name != "Bash" {
+        return None;
+    }
+    let tokens = tokenize(input.tool_input["command"].as_str()?).ok()?;
+    let words = tokens
+        .iter()
+        .map(|token| match token {
+            Token::Word { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect::<Option<Vec<String>>>()?;
+    match words.split_first() {
+        Some((program, args))
+            if program == "leima" && args.first().is_some_and(|a| a == "review") =>
+        {
+            Some(args.to_vec())
+        }
+        _ => None,
+    }
+}
+
+/// The lines noting `notes`, made by the subagent `agent` when one made the call, a commit on
+/// the commit `on`.
+fn lines(notes: &[Note], agent: Option<&str>, on: Option<&str>) -> Result<String> {
     let mut text = String::new();
     for note in notes {
         let mut value = serde_json::to_value(note)?;
         if let Some(agent) = agent {
             value["agent"] = agent.into();
+        }
+        if let (Note::Commit, Some(on)) = (note, on) {
+            value["on"] = on.into();
         }
         text.push_str(&value.to_string());
         text.push('\n');
@@ -140,24 +175,47 @@ fn lines(notes: &[Note], agent: Option<&str>) -> Result<String> {
 
 /// Append what `input`, a call the hook allowed, is noted as to its session's notes in the git
 /// directory of `b.root`. A call with no session id (sealed mode only, see [`refusal`]) is not
-/// noted. Nothing to note touches nothing.
+/// noted. Nothing to note touches nothing. A `leima review` ([`review_args`]) is left its ticket,
+/// stamped with the clock's time.
 pub(super) fn record(session: &Session, input: &HookInput, b: &Bounds) -> Result<()> {
     use std::io::Write;
-    let notes = notes_of(input, b);
+    let mut notes = notes_of(input, b);
     let Some(id) = session.session_id.as_deref() else {
         return Ok(());
     };
+    let review = review_args(session, input);
+    if review.is_some() {
+        notes.push(Note::Review);
+    }
     if notes.is_empty() {
         return Ok(());
     }
-    let common = crate::git::stdout_of(
-        &b.root,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    let dir = Path::new(&common).join("leima").join("sessions");
+    let common = crate::git::common_dir(&b.root)?;
+    if let Some(args) = review {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let ticket = Ticket {
+            session: id.to_string(),
+            // The hook reads Claude Code's call; another harness's hook input is its own.
+            harness: Harness::ClaudeCode,
+            root: b.root.clone(),
+            args,
+            at,
+        };
+        crate::ticket::leave(&common, &ticket)?;
+    }
+    // The commit a `git commit` is made on, so it can be told whose commits a branch holds. A
+    // repository with no commit yet has none.
+    let on = if notes.contains(&Note::Commit) {
+        crate::git::stdout_of(&b.root, &["rev-parse", "--verify", "-q", "HEAD"]).ok()
+    } else {
+        None
+    };
+    let dir = common.join("leima").join("sessions");
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let path = dir.join(id);
-    let text = lines(&notes, session.agent_id.as_deref())?;
+    let text = lines(&notes, session.agent_id.as_deref(), on.as_deref())?;
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -169,6 +227,64 @@ pub(super) fn record(session: &Session, input: &HookInput, b: &Bounds) -> Result
                 path.display()
             )
         })
+}
+
+/// What a session's notes in one repository say it did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Noted {
+    /// Each file it wrote, as noted; a line that can't be read counts as one.
+    pub writes: Vec<String>,
+    /// Each commit it made, by the commit it was made on when that was noted.
+    pub commits: Vec<Option<String>>,
+    /// How many `leima review` commands it ran.
+    pub reviews: usize,
+}
+
+/// One line of the notes as it is read back.
+#[derive(Deserialize)]
+#[serde(tag = "note", rename_all = "kebab-case")]
+enum Line {
+    Write { path: String },
+    Commit { on: Option<String> },
+    Review,
+}
+
+/// What `text`, a session's notes, says it did.
+fn noted(text: &str) -> Noted {
+    let mut noted = Noted::default();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        match serde_json::from_str(line) {
+            Ok(Line::Write { path }) => noted.writes.push(path),
+            Ok(Line::Commit { on }) => noted.commits.push(on),
+            Ok(Line::Review) => noted.reviews += 1,
+            Err(_) => noted
+                .writes
+                .push(format!("(a note Leima can't read: {line})")),
+        }
+    }
+    noted
+}
+
+/// Every session's notes in the git directory `common`, by session id.
+pub fn sessions(common: &Path) -> Result<BTreeMap<String, Noted>> {
+    let dir = common.join("leima").join("sessions");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(err) => return Err(err).with_context(|| format!("reading {}", dir.display())),
+    };
+    let mut found = BTreeMap::new();
+    for entry in entries {
+        let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
+        let Some(id) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let path = entry.path();
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("reading the session notes {}", path.display()))?;
+        found.insert(id, noted(&text));
+    }
+    Ok(found)
 }
 
 #[cfg(all(test, unix))]

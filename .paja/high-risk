@@ -78,6 +78,11 @@ crates/leima/src/structure.rs
 crates/leima/src/structure/
 crates/leima/src/check.rs
 crates/leima/src/check/
+crates/leima/src/ticket.rs
+crates/leima/src/ticket/
+crates/leima/src/review.rs
+crates/leima/src/review/
+crates/paja/src/mestari/verdict.rs
 crates/leima/Cargo.toml
 Cargo.toml
 build.rs

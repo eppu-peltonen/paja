@@ -44,6 +44,44 @@ names no file. Paja's list is the deny-list hook (`hook.rs` and `hook/`), the sa
 - **Reject.** Any other answer is a rejection: the item is queued again and the builder gets the person's words, as
   with any answer.
 
+### When a review counts in Leima
+
+Mestari trusts a review because it started the reviewer itself, read-only. A review a harness runs (a session the
+person started, under `leima hook`) is trusted by another proof, the hook's notes of which session wrote what
+(`docs/safety.md`), and the rule is Leima's (`crates/leima/src/review.rs`):
+
+- **The verdict.** `leima review --approve` or `leima review --changes "<what must change>"` (`--commit`, default
+  `HEAD`) is run from inside the reviewing session. The hook can hand it nothing, so when it allows a call whose whole
+  command is one `leima review`, from the main session (no `agent_id`) and not chained with another command, it leaves
+  a ticket in `leima/tickets/` in the git directory (the session, the harness, the worktree the call ran in, the
+  command's words, the time) and notes `review` under the session (`crates/leima/src/ticket.rs`). `leima review` takes
+  the one unused ticket from its own worktree (resolved as the hook resolves it) that matches its own words and is
+  under a minute old; with none or more than one it refuses and says to run it again. A `leima review` that earned no
+  ticket, such as a subagent's call in the same worktree within the minute, can still take that worktree's ticket. The verdict is
+  kept in `leima/verdicts/<commit>/` with the commit, the session, the harness and its maker (Anthropic for Claude
+  Code, OpenAI for Codex), and is never rewritten. Mestari keeps its reviewers' verdicts there the same way
+  (`mestari/verdict.rs`), recorded by Mestari rather than through a ticket.
+- **When it counts.** A verdict counts for a commit when it is for that very commit (a new commit ends it; after a
+  fix the same session may review again), and its session has no write and no commit in the hook's notes for the
+  repository, and is the session of no commit on the branch since it left the default branch (a commit note holds the
+  commit it was made on). A session with no notes at all doesn't count, since nothing shows it ran under the hook; a
+  reviewer Mestari started is the exception, as its hook refused every write. A verdict that doesn't count is kept,
+  and `leima status` gives the reason. Each session's latest counting verdict is what the commit has; one that asks for
+  changes holds the change back.
+- **What a change needs** is one function of its changed paths and the standard on the default branch: one counting
+  approval at standard risk; on a high-risk path, two from two makers, or one and the owner's; on a boundary path,
+  that and the owner's boundary approval.
+- **The owner.** `leima approve` records the owner's approval of one commit and `leima approve --boundary` their
+  approval of a boundary change, in `leima/approvals/<commit>/`. The hook refuses both in every session, and the
+  command refuses itself when its input is not a terminal or `CLAUDECODE=1` says Claude Code started it.
+- **`leima status`** says what the head of the branch checked out has and still needs, with `--json`.
+
+What it proves is separation of sessions, not the quality of a review: that the session that gave the verdict wrote
+and committed nothing that the hook saw. It does not prove the reviewer read the change, and it can't see a harness
+that lets one session drive another, or a session the person forks from the builder's, which starts with a new id and
+empty notes (`docs/safety.md`). With one maker's harness only, a high-risk change needs the owner: that is what a
+second maker's reviewer or a person is for.
+
 ## Review rounds
 
 Review has to converge, or a fresh reviewer finding one more edge case each time keeps a change open forever.

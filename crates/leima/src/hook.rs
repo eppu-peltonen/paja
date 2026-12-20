@@ -32,7 +32,7 @@ use serde_json::Value;
 
 mod commands;
 mod entry;
-mod notes;
+pub mod notes;
 mod open;
 pub mod progress;
 mod protected;
@@ -1173,7 +1173,7 @@ fn touches_secret(text: &str) -> bool {
 
 /// Resolve symlinks in the part of `path` that exists, and `.` and `..` everywhere, so a link
 /// can't lead out of the worktree and paths that don't exist yet still work.
-fn resolve(path: &Path) -> PathBuf {
+pub fn resolve(path: &Path) -> PathBuf {
     resolve_within(path, 40)
 }
 
