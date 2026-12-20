@@ -86,9 +86,9 @@ allowed.
 
 **A run nobody confirms needs a sandbox, unless you allowed it.** A single `paja run` on a terminal shows a summary with
 a "no sandbox" line and asks "Go ahead?"; your answer is your decision for that run. A run that asks nobody (`paja run
---every`, `--workers`, `--yes`, `--stop-on-stdin`, one without a terminal, or one Paja Desk starts) refuses to start on
-your machine, before it claims anything, and its error names both ways out: install Docker Sandboxes (`sbx`), or allow
-it with `paja settings set unattended-host allow` (in Paja Desk: Settings). `PAJA_SBX=off` alone doesn't allow it; the
+--every`, `--workers`, `--yes`, `--stop-on-stdin` or one without a terminal) refuses to start on your machine, before it
+claims anything, and its error names both ways out: install Docker Sandboxes (`sbx`), or allow it with `paja settings
+set unattended-host allow`. `PAJA_SBX=off` alone doesn't allow it; the
 setting does, and the event log records when you set it. A factory decides once, for its workers and its daily triage.
 Each `run.started` of a run nobody confirmed records `unattended: true`.
 

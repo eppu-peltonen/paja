@@ -1117,7 +1117,7 @@ mod tests {
         // The binary's `--json work list --all` prints exactly this value.
         let out = std::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()))
             .args(["run", "-q", "--manifest-path"])
-            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml"))
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml"))
             .args(["-p", "paja", "--", "--json", "work", "list", "--all"])
             .env("PAJA_HOME", home.root())
             .current_dir(dir.path())
@@ -1770,7 +1770,7 @@ mod tests {
             env!("CARGO_PKG_VERSION"),
             "desk/tauri.conf.json"
         );
-        let core = include_str!("../../crates/paja/Cargo.toml");
+        let core = include_str!("../../../crates/paja/Cargo.toml");
         let line = core.lines().find(|l| l.starts_with("version = ")).unwrap();
         assert_eq!(
             line,

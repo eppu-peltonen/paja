@@ -42,7 +42,8 @@ forbid crates/paja/src/mestari/mod.rs \bgit(_command\b|\() -- ask the branch thr
 forbid crates/paja/src/mestari/land.rs \bgit(_command\b|\() -- ask the branch through the Vcs trait (mestari/vcs.rs) and add a method there if the landing needs one
 # Lint suppressions: `#[allow(`, `#[expect(`, `#![allow(` and the `allow(` of a `cfg_attr`, not
 # a call to `.expect(`. An expectation of a function budget goes when the function is fixed.
-forbid **/*.rs (^|[^.\w])(allow|expect)\( -- fix what the lint found; a function over a budget is split, never given an expectation (CLAUDE.md, design rule 6)
+# archive/ is kept as it was and never checked.
+forbid **/*.rs !archive/** (^|[^.\w])(allow|expect)\( -- fix what the lint found; a function over a budget is split, never given an expectation (CLAUDE.md, design rule 6)
 
 # The crates' order: Leima (crates/leima) is below Paja's core (crates/paja) and names nothing
 # in it, so Leima stays a tool any harness can call. Within Leima: platform, git, hook, kaava
@@ -79,29 +80,6 @@ forbid crates/paja/src/mestari/** crate::(kaava|describe|init|mcp)\b -- Mestari 
 forbid crates/paja/src/kaava.rs crate::(describe|init|mcp)\b -- kaava.rs is below that module; move what both need below both
 forbid crates/paja/src/describe.rs crate::(init|mcp)\b -- describe.rs is below that module; move what both need below both
 forbid crates/paja/src/init*/** crate::mcp\b -- init is below the MCP server; move what both need below both
-
-# Paja Desk follows its design system (docs/design/desk.md): its stylesheets take every colour,
-# type size and spacing from the tokens in desk/ui/tokens.css, and no styling lives outside the
-# stylesheets (no `style` attribute, no write to an element's `.style`).
-forbid desk/ui/*.css !desk/ui/tokens.css #[0-9a-fA-F]{3,8}([^\w-]|$)|\b(rgba?|hsla?)\( -- use a colour token from desk/ui/tokens.css by its role (docs/design/desk.md, Colour); an item's own colour is a class from the item-tag palette
-forbid desk/ui/*.css !desk/ui/tokens.css \bfont(-size)?\s*:[^;}]*\d(px|r?em|pt|%|vw|vh)|\bfont-size\s*:\s*(\.?\d|x*-?small|medium|x*-?large|larger|smaller) -- use a type style's tokens from desk/ui/tokens.css (docs/design/desk.md, Type)
-forbid desk/ui/*.css !desk/ui/tokens.css \b(padding|margin|gap|row-gap|column-gap)(-[a-z-]+)?\s*:[^;}]*\d(\.\d+)?px -- use a spacing token from desk/ui/tokens.css (docs/design/desk.md, Spacing)
-# Widths, heights, grid tracks and position offsets come from the spacing scale or a size token,
-# and no colour comes from a `filter`. Counted as a ratchet: the 5px meter and stage bars, the 16px
-# navigation icon, the visually-hidden 1px and the narrow-window breakpoint are inherited.
-forbid desk/ui/*.css !desk/ui/tokens.css \b(min-|max-)?(width|height)\s*:[^;}]*\d(\.\d+)?px|(^|[;{\s])(top|right|bottom|left|inset(-[a-z-]+)?|grid-template-(rows|columns)|grid-auto-(rows|columns))\s*:[^;}]*\d(\.\d+)?px|\bfilter\s*: -- take the size from a spacing or size token in desk/ui/tokens.css (docs/design/desk.md, Spacing and Sizes); no filter on a colour
-# A height or height cap is not in a unit that follows the font or the window (`em`, `vh`, `vw`;
-# `rem` is the grid's). Counted as a ratchet: the modal's 88vh caps and the narrow-window page
-# height are inherited.
-forbid desk/ui/*.css !desk/ui/tokens.css \b(min-|max-)?height\s*:[^;}]*\d(\.\d+)?(em|vh|vw)\b -- cap the height in rem on the 8px grid or take a size token from desk/ui/tokens.css (docs/design/desk.md, Sizes)
-# A size a Desk script builds is no pixel value of its own.
-forbid desk/ui/*.js !desk/ui/*.test.js \dpx\b|\}px\b -- take the size from a token in desk/ui/tokens.css and keep the number it stands for next to it in view.js
-# A state shows through the status indicator or a notification, never as text in a support or
-# error colour. Counted as a ratchet: the status tones, the field error, `.error`, the meter's
-# near-limit figure, the recommended option and the needs-you action line are inherited.
-forbid desk/ui/*.css !desk/ui/tokens.css (^|[;{\s])color\s*:\s*var\(--cds-(support-[a-z]+|text-error)\) -- show a state with the status indicator (view.js's status) or a notification (docs/design/desk.md, Status)
-forbid desk/ui/*.html \sstyle\s*=|<style\b -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
-forbid desk/ui/*.js \.style\b|setAttribute\(\s*["']style|\bstyle\s*:\s*["'`] -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
 
 forbid crates/paja/src/** !crates/paja/src/home.rs HomeLock::take -- take the home lock with Home::lock or Home::lock_within, so every write holds the home's own lock
 

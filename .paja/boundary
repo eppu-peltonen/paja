@@ -15,3 +15,6 @@ crates/paja/src/mestari/agent/
 .paja/high-risk
 .paja/boundary
 .github/
+# The archive: parts kept as they were and no longer built or maintained. A change there lands
+# only once the person approves it, so nothing archived is edited or moved back out unasked.
+archive/

@@ -12,12 +12,12 @@ owns it. Instructions for agents working on Paja's own code live in [`../CLAUDE.
 | [`troubleshooting.md`](./troubleshooting.md) | Paja printed an error, or you want to update or uninstall it |
 | [`design/overview.md`](./design/overview.md) | You want to know what Paja is for and the principles every part follows |
 | [`design/leima.md`](./design/leima.md) | You want to know why Paja is becoming Leima, what Leima is and the decisions behind it |
-| [`design/leima-plan.md`](./design/leima-plan.md) | You want the order of the work, the trial, and how the factory is archived |
-| [`design/architecture.md`](./design/architecture.md) | You need the parts (Jono, Kaava, Posti, Mestari, Ahjo, Vasara, Paja Desk), what each does and how they connect, or the map of where each concern lives in the source tree |
+| [`design/leima-plan.md`](./design/leima-plan.md) | You want the order of the work and how the factory is archived |
+| [`design/architecture.md`](./design/architecture.md) | You need the parts (Jono, Kaava, Posti, Mestari, Ahjo, Vasara), what each does and how they connect, or the map of where each concern lives in the source tree |
 | [`design/workflow.md`](./design/workflow.md) | You want to follow one piece of work from an issue to verified code on `main` |
 | [`design/landing.md`](./design/landing.md) | You need to know who decides whether a change lands, the risk tiers, and when a person is asked |
 | [`design/canon.md`](./design/canon.md) | You are building or reviewing a change and need the design rules code is shaped by, and where Paja breaks them today |
-| [`design/desk.md`](./design/desk.md) | You are building or reviewing a change to Paja Desk's screen and need its design system: the tokens, the rules, where things go and the components |
+| [`../archive/README.md`](../archive/README.md) | You want a part that was set aside: Paja Desk is archived in `archive/desk`, with its docs and design system in `archive/docs/` |
 | [`design/build-order.md`](./design/build-order.md) | You want to know what gets built next and the exit test for each step |
 | [`design/decisions.md`](./design/decisions.md) | You need a settled decision (language, work source, where workers run, budget) and why |
 | [`glossary.md`](./glossary.md) | You met a Finnish part name and want its meaning |
