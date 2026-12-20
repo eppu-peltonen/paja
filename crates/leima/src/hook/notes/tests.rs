@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::super::{Bounds, HookInput, Open};
-use super::{notes_of, record, refusal, Note, Session};
+use super::{notes_of, record, refusal, review_args, Note, Session};
 
 fn call(tool: &str, input: serde_json::Value, cwd: &Path) -> HookInput {
     HookInput {
@@ -138,4 +138,79 @@ fn notes_go_to_the_shared_git_directory_under_the_session_id() {
         ]
     );
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+#[test]
+fn only_a_whole_leima_review_from_the_main_session_earns_a_ticket() {
+    let root = Path::new("/w/repo");
+    let main = session(Some("s1"), None);
+    let bash = |command: &str| call("Bash", json!({"command": command}), root);
+    let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        review_args(&main, &bash("leima review --changes 'Keep the last line'")),
+        Some(words(&["review", "--changes", "Keep the last line"]))
+    );
+    for command in [
+        "cargo test && leima review --approve",
+        "leima review --approve | tail -1",
+        "RUST_LOG=x leima review --approve",
+        "leima status",
+    ] {
+        assert_eq!(review_args(&main, &bash(command)), None, "{command}");
+    }
+    let subagent = session(Some("s1"), Some("agent-7"));
+    assert_eq!(
+        review_args(&subagent, &bash("leima review --approve")),
+        None
+    );
+}
+
+#[test]
+fn a_review_leaves_a_ticket_and_a_note_and_a_chained_one_or_a_subagents_neither() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let b = open_bounds(&repo);
+    let bash = |command: &str| call("Bash", json!({"command": command}), &repo);
+    let tickets = repo.join(".git").join("leima").join("tickets");
+    record(
+        &session(Some("s2"), Some("a")),
+        &bash("leima review --approve"),
+        &b,
+    )
+    .unwrap();
+    record(
+        &session(Some("s2"), None),
+        &bash("cargo test && leima review --approve"),
+        &b,
+    )
+    .unwrap();
+    assert!(!tickets.exists());
+    record(
+        &session(Some("s1"), None),
+        &bash("leima review --approve"),
+        &b,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read_dir(&tickets).unwrap().count(), 1);
+    let common = repo.join(".git");
+    let found = super::sessions(&common).unwrap();
+    assert_eq!(found["s1"].reviews, 1);
+    assert!(found["s1"].writes.is_empty() && found["s1"].commits.is_empty());
+    assert!(!found.contains_key("s2"));
+}
+
+#[test]
+fn notes_read_back_with_the_commit_each_commit_was_made_on() {
+    let text = "{\"note\":\"write\",\"path\":\"a.txt\"}\n{\"note\":\"commit\",\"on\":\"c1\"}\n\
+                {\"note\":\"commit\"}\n{\"note\":\"review\"}\nnot json\n";
+    let noted = super::noted(text);
+    assert_eq!(
+        noted.writes.len(),
+        2,
+        "an unreadable line counts as a write"
+    );
+    assert_eq!(noted.commits, [Some("c1".to_string()), None]);
+    assert_eq!(noted.reviews, 1);
 }

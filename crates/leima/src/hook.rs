@@ -32,7 +32,7 @@ use serde_json::Value;
 
 mod commands;
 mod entry;
-mod notes;
+pub mod notes;
 mod open;
 pub mod progress;
 mod protected;

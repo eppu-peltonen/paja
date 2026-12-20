@@ -467,6 +467,16 @@ pub fn stdout_of(repo: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// The git directory every worktree of `repo` shares, where Leima keeps what it notes
+/// (`leima/` in it): a worktree's own git directory would lose them with the worktree.
+pub fn common_dir(repo: &Path) -> Result<std::path::PathBuf> {
+    let common = stdout_of(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    Ok(std::path::PathBuf::from(common))
+}
+
 /// The error for a git command that failed while reading `spec`.
 fn git_failed(spec: &str, repo: &Path, what: &str, output: &std::process::Output) -> anyhow::Error {
     anyhow::anyhow!(
