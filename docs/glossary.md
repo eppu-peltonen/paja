@@ -14,7 +14,7 @@ Paja's parts have Finnish names from the smithy. Use them in code, docs and comm
 | Ahjo | forge hearth | Isolated environments where the work runs |
 | Vasara | hammer | Verifier. In Leima ([charter](./design/leima.md)), the checks: runs the repository's check commands and structure rules on a commit and gives one verdict, the same command when a session wants to stop and in CI (`leima check`) |
 | Huolto | maintenance, upkeep | The standing check of the whole codebase, one axis of `.paja/huolto` at a time (`paja huolto`) |
-| Paja Desk | workshop desk | App for watching and steering the fleet |
+| Paja Desk | workshop desk | Archived ([`archive/desk`](../archive/desk), [docs](../archive/docs/desk.md)): the desktop app for watching and steering the fleet, last released in v0.11.0 |
 | Leima | stamp, hallmark | What holds a repository's standard (Kaava), as a crate and a `leima` binary any agent harness can call (`crates/leima`); names nothing in Paja. In the [charter](./design/leima.md), also the stamp: the part that decides whether a change may land (Vasara passed on that commit, the reviews its risk requires are in and are independent of the author, and the owner approved any boundary change) and writes the record |
 | Portti | gate | Leima's deny-list hook, the gate each tool call passes during a session (`leima hook`, which `paja hook` runs) |
 | Taito | skill | Leima's skill library: a plugin of short instructions a harness loads, one per step (`setup`, `plan`, `build`, `review`, `land`), that carries no rule of its own |

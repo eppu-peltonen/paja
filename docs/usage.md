@@ -23,9 +23,8 @@ few items to get yours. Most of the tokens are cache reads, which a session pays
 - **`.paja/models`.** One line per role sets its model and optionally its effort. Models differ most in cost: the
   build and fix roles are the most steps, the first review reads the most. A role with no line runs on your account's
   default model.
-- **Models in Settings.** Paja Desk's Settings, under **Models for** a repository (or `paja settings model <role>
-  <model>`), pick a role's model for that repository from a dropdown, over its `.paja/models` line, without a pull
-  request: for example Fable for build and review while a new project's design is young, then `.paja/models` again to
+- **Models in settings.** `paja settings model <role> <model>` picks a role's model for a repository, over its
+  `.paja/models` line, without a pull request: for example Fable for build and review while a new project's design is young, then `.paja/models` again to
   follow the file.
 - **`max-turns`.** Caps the turns of one session of a role (80 for build and fix, 30 for reviews when no line says
   otherwise). Fewer turns cap the worst case, at the price of an item sometimes needing another round. Every agent is
@@ -58,7 +57,7 @@ When a step stops because the plan's usage limit is reached, the run stops, keep
 When a recorded usage window is nearly used up, Mestari starts no build or claim until that window resets; the review of
 a change already built still runs in that round, and later passes start nothing until the reset. Each of the plan's
 windows is judged on its own share: the session (five-hour) window from 90% used, a weekly (seven-day) window from 95%.
-Change them under **Usage limits** in Paja Desk's **Settings**, or with `paja settings set session-limit <percent>` and
+Change them with `paja settings set session-limit <percent>` and
 `paja settings set weekly-limit <percent>`; they apply to every repository on the machine. Set, they win over a
 repository's `window <percent>` and `window weekly <percent>` lines in `.paja/models`, which otherwise decide. Claude
 Code's warning alone holds nothing back, since it comes well before a weekly window is full; a `rejected` status (the
@@ -67,14 +66,13 @@ until its window resets. Changing a limit in **Settings** releases a hold Paja m
 new limit; Claude Code's own limit still holds until its reset. `paja run --check` warns when none of the latest five
 steps reported a window.
 
-A factory (`paja run --every --workers`, or Start in Paja Desk) pauses the same way: it starts nothing until the window
-resets, Paja Desk's header shows **Paused** with a line under the bar saying until when and which window holds it, and
-`paja factory status` says so too. Raising the limit in **Settings** starts it again within a few seconds; a changed
+A factory (`paja run --every --workers`) pauses the same way: it starts nothing until the window resets, and
+`paja factory status` says so, with until when and which window holds it. Raising the limit in the settings starts it again within a few seconds; a changed
 `window` line in `.paja/models` waits for the reset.
 
 A window can be reset early, and Paja only learns how much is used when a Claude Code session reports it. So a paused
 factory checks every 30 minutes with one tiny session (no tools, the cheapest model, a fraction of a cent) and goes on as
-soon as the window is under its limit. **Check usage now** on Desk's pause line, or `paja factory check-usage`, checks at
+soon as the window is under its limit. `paja factory check-usage` checks at
 once. The check runs where the agents run (in the sandbox, when Paja uses one), so it reads the account they use.
 
 ## Watching spend
@@ -101,6 +99,6 @@ changed, each reviewer's verdict, the findings and whether the next round settle
 time. It ends with the totals per role and model. As in `paja usage`, a step with a token figure missing counts as
 not recorded and adds nothing; a step with tokens but no cost adds its tokens and time.
 
-`paja usage` counts finished rounds. While a round runs, `paja factory status` and Paja Desk's workers and `Spend:` also
+`paja usage` counts finished rounds. While a round runs, `paja factory status`'s workers and `Spend:` also
 count what its agents spent so far, updated every 30 seconds: the tokens as they come, and each agent's cost once it
 finishes, so the cost shows a `+` until then.

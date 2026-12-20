@@ -16,10 +16,8 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-They cover the core only. A change to the core's public API also has to build Paja Desk, which CI's `desk` job does:
-where WebKitGTK (Linux) or WebView2 (Windows) is available, run `cargo clippy -p paja-desk --all-targets -- -D
-warnings` and `cargo test -p paja-desk` too. On Windows run the whole `cargo test`, since it builds the
-`fake_tool` example the smoke test's fake `gh` and `claude` run through. Agents Mestari starts run the checks their
+They cover Leima and the core; nothing under `archive/` is built or checked. On Windows run the whole `cargo test`,
+since it builds the `fake_tool` example the smoke test's fake `gh` and `claude` run through. Agents Mestari starts run the checks their
 prompt names instead, since Vasara runs all three on their commit.
 
 Try the CLI against a throwaway home so you never touch real state:
@@ -42,7 +40,7 @@ it adds a worktree to the real repository.
   only with a migration that keeps old logs readable, since a home's log outlives the release that wrote it.
 - **Every write holds the home lock** (`Home::lock`), so sequence numbers and port blocks are never handed out twice.
 - **Every command supports `--json`** and prints exactly one JSON value on stdout, errors as `{"error": "..."}`, so
-  agents and Paja Desk can parse it. Except: `paja mcp` speaks MCP (each tool returns the matching command's JSON),
+  agents and scripts can parse it. Except: `paja mcp` speaks MCP (each tool returns the matching command's JSON),
   `paja run --every` prints a line per item, and `paja hook` answers by exit code and stderr. Progress goes to stderr.
 - **The CLI and the MCP server are two doors to one core**, so they never disagree: new behaviour goes in the library
   modules and is exposed through both, with the same JSON shape.
@@ -87,23 +85,6 @@ that breaks one, which is no reason to break it again.
    `.paja/structure` or the linter; never suppress a check to pass it.
 10. **Tests go through the interface**, so a rewrite of the inside keeps them: the public surface, decisions without
     the world, end to end for the wiring.
-
-## Desk rules
-
-What every change to Paja Desk's screen (`desk/ui/`) keeps; the detail is in
-[`docs/design/desk.md`](docs/design/desk.md).
-
-1. **Tokens only**, so the look changes in one place: every colour, type size and spacing comes from
-   `desk/ui/tokens.css`, with no raw value and no token of Paja's own; `.paja/structure` holds it.
-2. **Components from the doc only**, so every page reads the same: use a component as `docs/design/desk.md` writes
-   it; one that isn't there is added to the doc, from Carbon, in the same pull request first. Never a one-off style.
-3. **One primary action per view**, so the next step is never in doubt: at most one in a page and one in a dialog.
-   The header's run button belongs to the shell and isn't counted against the page's.
-4. **Colour means state or action**, so a colour always tells the person something: the support colours for state,
-   the interactive colour for action, never decoration.
-5. **A control goes in the region the doc gives its kind**, so the person finds it where they found the last one.
-6. **The doc changes with Desk**: a change to how Desk looks or is laid out updates `docs/design/desk.md` in the same
-   pull request, so the doc stays what the next change is built from.
 
 ## How changes land
 

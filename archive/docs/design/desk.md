@@ -1,6 +1,6 @@
 # Paja Desk's design system
 
-Part of Kaava. [`canon.md`](./canon.md) says how code is shaped; this file says how Paja Desk looks and where its
+Part of Kaava. [`canon.md`](../../../docs/design/canon.md) says how code is shaped; this file says how Paja Desk looks and where its
 parts go. The builder follows it for every change under `desk/ui/`, and the reviewers hold each change to it: a change
 that breaks a rule here is a blocker, named with its place and its fix. `CLAUDE.md`'s "Desk rules" are the short form;
 this file is the detail, and everything an agent needs is in it, so nothing has to be looked up elsewhere.

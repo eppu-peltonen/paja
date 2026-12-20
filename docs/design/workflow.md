@@ -175,9 +175,9 @@ declares what it wants checked as **axes** in `.paja/huolto` on the default bran
 review), one block per axis:
 
 ```
-axis desk
-  paths desk/ui/**
-  rules docs/design/desk.md
+axis design
+  paths crates/**
+  rules CLAUDE.md#Design rules
   measure findings
 ```
 

@@ -88,7 +88,4 @@ crates/leima/src/platform.rs
 crates/leima/src/platform/
 .gitattributes
 Cargo.lock
-desk/capabilities/
-desk/tauri.conf.json
-desk/tauri.bundle.json
-desk/installer.nsh
+archive/
