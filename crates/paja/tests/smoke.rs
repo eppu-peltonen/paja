@@ -9934,6 +9934,70 @@ fn kaava_says_what_every_agent_works_from_on_the_default_branch() {
     mcp.finish();
 }
 
+/// A repository whose standard is in `.leima/` (Paja's own files stay in `.paja/`): `paja kaava`
+/// shows the standard's files where they are, and `paja structure` judges by `.leima/structure`.
+#[test]
+fn kaava_and_structure_read_a_standard_kept_in_leima() {
+    let f = Factory::new("true\n", "land");
+    let standard = [
+        "checks",
+        "quick",
+        "structure",
+        "protected",
+        "high-risk",
+        "boundary",
+        "commands",
+    ];
+    std::fs::create_dir_all(f.repo.join(".leima")).unwrap();
+    for name in standard {
+        let from = format!(".paja/{name}");
+        if f.repo.join(&from).exists() {
+            git(&f.repo, &["mv", &from, &format!(".leima/{name}")]);
+        }
+    }
+    std::fs::write(f.repo.join("old.txt"), "1\n2\n3\n4\n5\n").unwrap();
+    std::fs::write(f.repo.join(".leima/structure"), "file-lines 3 *.txt\n").unwrap();
+    std::fs::write(f.repo.join(".leima/boundary"), "ci/\nsrc/hook.rs\n").unwrap();
+    f.on_main(".leima/checks", "true\n");
+    let vars = [("PAJA_GH", f.gh.as_path())];
+    let (ok, kaava) = paja_with(&f.home, &f.repo, &["kaava"], &vars);
+    assert!(ok, "{kaava}");
+    let file = |path: &str| {
+        kaava["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == path)
+            .unwrap_or_else(|| panic!("{path} not in {kaava}"))
+            .clone()
+    };
+    assert_eq!(file(".leima/structure")["present"], true, "{kaava}");
+    assert_eq!(file(".leima/structure")["entries"], 1, "{kaava}");
+    assert_eq!(file(".leima/boundary")["entries"], 2, "{kaava}");
+    assert_eq!(file(".leima/checks")["present"], true, "{kaava}");
+    assert!(
+        kaava["files"].as_array().unwrap().iter().all(|f| !standard
+            .iter()
+            .any(|name| f["path"] == format!(".paja/{name}"))),
+        "{kaava}"
+    );
+    assert_eq!(
+        kaava["boundary"],
+        serde_json::json!(["ci/", "src/hook.rs"]),
+        "{kaava}"
+    );
+    let (ok, judged) = paja_with(&f.home, &f.repo, &["structure"], &vars);
+    assert!(ok, "{judged}");
+    assert_eq!(
+        judged["rules"],
+        serde_json::json!([{"rule": "file-lines", "budget": 3, "globs": ["*.txt"]}])
+    );
+    assert_eq!(
+        judged["inherited"],
+        serde_json::json!([{"path": "old.txt", "budget": 3, "base_lines": 5, "lines": 5}])
+    );
+}
+
 #[test]
 fn kaava_without_a_default_branch_is_all_defaults_unless_there_is_an_origin_to_fetch() {
     let tmp = tempfile::tempdir().unwrap();

@@ -11,6 +11,7 @@ crates/paja/src/run.rs
 crates/paja/src/run/
 crates/paja/src/mestari/mod.rs
 crates/paja/src/mestari/checks.rs
+crates/paja/src/mestari/config.rs
 crates/paja/src/mestari/resume.rs
 crates/paja/src/mestari/decide.rs
 crates/paja/src/mestari/decide/
@@ -53,6 +54,7 @@ crates/paja/src/structure.rs
 crates/paja/src/structure/
 crates/paja/src/main.rs
 .paja/
+.leima/
 evals/
 CLAUDE.md
 .github/
@@ -67,6 +69,9 @@ crates/paja/src/lib.rs
 crates/paja/Cargo.toml
 crates/leima/src/lib.rs
 crates/leima/src/main.rs
+crates/leima/src/git.rs
+crates/leima/src/kaava.rs
+crates/leima/src/kaava/
 crates/leima/Cargo.toml
 Cargo.toml
 build.rs

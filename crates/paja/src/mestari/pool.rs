@@ -539,8 +539,7 @@ impl Pool<'_> {
         let read = high_risk_at(self.repo, &self.base);
         if let Some(said) = take_list(&mut self.high_risk, read) {
             progress(&format!(
-                "{said}; check that {} on the default branch is a plain text file",
-                super::HIGH_RISK_FILE
+                "{said}; check that the standard on the default branch reads (`leima kaava`)"
             ));
         } else if let Some(paths) = self.high_risk.clone().filter(|_| self.high_risk != before) {
             // Recorded, so `paja pool status` judges plans by the same list.
@@ -1015,11 +1014,10 @@ fn high_risk_read(pool: &[Logged], repo: &str) -> Option<Vec<String>> {
     })
 }
 
-/// `.paja/high-risk` as commit `base` (a sync's fetched tip of main) has it. No file is an
+/// The standard's high-risk list as commit `base` (a sync's fetched tip of main) has it. No file is an
 /// empty list.
 fn high_risk_at(repo: &Path, base: &str) -> Result<Vec<String>> {
-    let text = super::read_from_base(repo, base, super::HIGH_RISK_FILE)?;
-    Ok(super::lines(&text.unwrap_or_default()))
+    Ok(leima::kaava::read(repo, base, base)?.high_risk)
 }
 
 /// Take a list just `read` into `list`, or keep the one read last when the read failed: then

@@ -1,14 +1,14 @@
 //! The safety boundary at the merge: an approved change that touches a path `.paja/boundary` on
 //! the default branch names waits for the person with its pull request open, and the person's
 //! approval lands it on the next run while the branch is still at the commit they approved.
-//! Which paths need the person is `decide.rs`'s rule ([`super::decide::boundary_touched`]); this
+//! Which paths need the person is Leima's rule ([`leima::kaava::boundary_touched`]); this
 //! asks the person and reads their answer back from the log.
 
 use anyhow::Result;
 use serde::Serialize;
 
 use super::land::{escalate_as, parked_line};
-use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene, BOUNDARY_FILE};
+use super::{arbiter, progress, shown_paths, RunReport, RunState, Scene};
 use crate::events::Event;
 use crate::jono::{self, WorkEvent};
 use crate::run::{Approval, Escalated, Held, RunEvent};
@@ -80,7 +80,7 @@ pub(super) fn hold(
 /// What the person is asked about a held change.
 fn question(held: &Held) -> String {
     format!(
-        "This change touches the safety boundary ({BOUNDARY_FILE} on the default branch): {}. \
+        "This change touches the safety boundary (the standard's boundary file on the default branch): {}. \
          Its reviewers approved it and the checks and CI passed on {}, but a change to what an \
          agent may do lands only once a person approves it. Read the pull request, then answer \
          `{APPROVE}` to land commit {} as it is, or `reject` with what should change, which the \

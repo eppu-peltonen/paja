@@ -8,14 +8,14 @@ Paja's parts have Finnish names from the smithy. Use them in code, docs and comm
 | Factory | | One running Paja home (one machine's `~/.paja`) that works a queue and claims items on GitHub under one id. Not Paja the product: many factories can share one queue |
 | Worker | | One of a factory's workers (`paja run --workers N`) that builds one item at a time, each in its own environment. A factory has one or more |
 | Jono | queue | Work queue and scheduler, fed by GitHub issues |
-| Kaava | pattern, formula | Specs, held-out scenarios, harness evals and the harness agents work from |
+| Kaava | pattern, formula | The repository's standard as Leima reads it (`leima::kaava::read` into a `Kaava`): the checks, quick checks, structure rules, protected names, high-risk and boundary paths and the programs agents may run, from `.leima/` or else `.paja/` on one commit of the default branch (`leima kaava` shows it). Also the unit of specs, held-out scenarios and harness evals; Paja's `paja kaava` is the wider harness view, the standard with Paja's own files and models beside it |
 | Posti | mail | Inbox for agent questions and escalations |
 | Mestari | master craftsman | Orchestrator that runs workflow graphs |
 | Ahjo | forge hearth | Isolated environments where the work runs |
 | Vasara | hammer | Verifier |
 | Huolto | maintenance, upkeep | The standing check of the whole codebase, one axis of `.paja/huolto` at a time (`paja huolto`) |
 | Paja Desk | workshop desk | App for watching and steering the fleet |
-| Leima | stamp, hallmark | What holds a repository's standard, as a crate and a `leima` binary any agent harness can call (`crates/leima`); names nothing in Paja |
+| Leima | stamp, hallmark | What holds a repository's standard (Kaava), as a crate and a `leima` binary any agent harness can call (`crates/leima`); names nothing in Paja |
 | Portti | gate | Leima's deny-list hook, the gate each tool call passes during a session (`leima hook`, which `paja hook` runs) |
 
 Other terms:

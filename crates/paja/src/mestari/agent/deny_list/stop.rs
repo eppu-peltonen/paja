@@ -1,5 +1,5 @@
 //! The stop hook: when a `build` or `fix` session on Claude Code wants to stop, `paja hook --stop
-//! <config>` runs Vasara's structure check and the project's quick checks (`.paja/quick` on the
+//! <config>` runs Vasara's structure check and the project's quick checks (the standard's `quick` file on the
 //! default branch) on the worktree, where Vasara would run them, and sends the session back to fix
 //! what fails, so a format or lint failure is fixed in the session that made it. After
 //! [`TRIES`] failures it lets the session stop and Vasara judges the commit as ever. Mestari
@@ -19,12 +19,9 @@ use crate::mestari::builder::ASK;
 use crate::mestari::checks::run_checks_in;
 use crate::mestari::git;
 use crate::mestari::problems::PROBLEM;
-use crate::mestari::read_from_base;
 use crate::sandbox::{Backend, Choice, Sandbox, Why};
+use leima::kaava::File;
 
-/// The project's quick checks: one shell command per line, each cheap enough to run every time a
-/// builder stops. Read from the default branch; without it there is no stop hook.
-pub const QUICK_FILE: &str = ".paja/quick";
 /// How many failures in one session send it back; the last lets it stop.
 const TRIES: u32 = 3;
 /// How long one quick check may run in the hook.
@@ -39,23 +36,16 @@ const STATE_NAME: &str = "quick-state.json";
 /// What the structure check calls the branch its rules come from.
 const BASE_NAME: &str = "the default branch";
 
-/// `.paja/quick`'s commands: one per line, blank lines and `#` comments left out.
-pub fn quick_commands(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(str::to_string)
-        .collect()
-}
-
-/// What the hook is given: the worktree, the base it compares with, the quick checks and
-/// structure rules read from the base, and where the checks run (`bwrap`'s program, or the host).
+/// What the hook is given: the worktree, the base it compares with (whose standard gives the
+/// structure rules), the quick checks read from it and the file they came from, and where the
+/// checks run (`bwrap`'s program, or the host).
 #[derive(Debug, Serialize, Deserialize)]
 pub(in crate::mestari) struct Config {
     root: PathBuf,
     base: String,
     commands: Vec<String>,
-    structure: Option<String>,
+    /// Where the quick checks were read from (`.paja/quick`), for messages.
+    quick: String,
     bwrap: Option<String>,
     programs: Vec<String>,
     /// How long one check, and all of them, may run, in seconds.
@@ -63,9 +53,11 @@ pub(in crate::mestari) struct Config {
 }
 
 /// The stop hook's configuration for a builder in `root` that may run `programs`, when
-/// `.paja/quick` is on `base`; `None` without it, or in a sandbox, where no hook runs.
+/// the standard on `base` has quick checks; `None` without them, or in a sandbox, where no hook
+/// runs.
 pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<Option<Config>> {
-    let Some(text) = read_from_base(root, base, QUICK_FILE)? else {
+    let kaava = leima::kaava::read(root, base, base)?;
+    if !kaava.has(File::Quick) {
         return Ok(None);
     };
     let sandbox = crate::sandbox::current();
@@ -79,7 +71,8 @@ pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<
             } => Some(program),
             _ => anyhow::bail!(
                 "the checks run under `bwrap`, but Paja can't tell which `bwrap` for the stop \
-                 hook; set PAJA_BWRAP to its path, or remove {QUICK_FILE} from the default branch"
+                 hook; set PAJA_BWRAP to its path, or remove {} from the default branch",
+                kaava.path(File::Quick)
             ),
         },
         Backend::Sandbox => return Ok(None),
@@ -87,8 +80,8 @@ pub(super) fn config_on(root: &Path, base: &str, programs: &[String]) -> Result<
     Ok(Some(Config {
         root: root.to_path_buf(),
         base: base.to_string(),
-        commands: quick_commands(&text),
-        structure: read_from_base(root, base, crate::structure::STRUCTURE_FILE)?,
+        quick: kaava.path(File::Quick),
+        commands: kaava.quick,
         bwrap,
         programs: programs.to_vec(),
         limits: (COMMAND_SECS, HOOK_SECS),
@@ -303,14 +296,14 @@ fn changed(config: &Config) -> Result<bool> {
 }
 
 /// Vasara's structure check of the worktree as it stands, uncommitted edits included, by the
-/// rules on the base.
+/// standard's rules on the base.
 fn structure_failure(config: &Config) -> Result<Option<String>> {
-    let Some(text) = &config.structure else {
-        return Ok(None);
-    };
-    let rules = crate::structure::parse(text, BASE_NAME)?;
-    let judgement = crate::structure::check_worktree(&config.root, &rules, &config.base)?;
-    Ok((!judgement.failed.is_empty()).then(|| crate::structure::feedback(&judgement, BASE_NAME)))
+    let kaava = leima::kaava::read(&config.root, &config.base, BASE_NAME)?;
+    let rules = &kaava.structure;
+    let judgement = crate::structure::check_worktree(&config.root, rules, &config.base)?;
+    let file = kaava.path(File::Structure);
+    Ok((!judgement.failed.is_empty())
+        .then(|| crate::structure::feedback(&judgement, &file, BASE_NAME)))
 }
 
 /// Where the checks run: under `bwrap` when Vasara's do, else on the host.
@@ -354,7 +347,8 @@ fn quick_failure(
             problems.push(format!(
                 "Paja's quick check `{check}` ran out of time in the stop hook ({command_secs} s \
                  a check, {hook_secs} s in all) and counted as passed; make it quicker or take it \
-                 out of {QUICK_FILE}"
+                 out of {}",
+                config.quick
             ));
             if Instant::now() >= hook_ends {
                 return Ok(None);

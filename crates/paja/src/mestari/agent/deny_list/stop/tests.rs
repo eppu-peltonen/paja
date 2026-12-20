@@ -3,10 +3,13 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::{
-    after_session, config_on, last_in_transcript, nothing_to_check, quick_commands, respond,
-    stop_marked, stopped_in, verdict, Stopped, Verdict, CONFIG_NAME, QUICK_FILE,
+    after_session, config_on, last_in_transcript, nothing_to_check, respond, stop_marked,
+    stopped_in, verdict, Stopped, Verdict, CONFIG_NAME,
 };
 use crate::mestari::git;
+
+/// Where `paja init` writes the quick checks.
+const QUICK_FILE: &str = ".paja/quick";
 
 /// A repository with one commit holding `files`; returns its directory and that commit.
 fn repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
@@ -44,7 +47,7 @@ fn configured(
         root: root.to_path_buf(),
         base: base.to_string(),
         commands: commands.iter().map(|c| (*c).to_string()).collect(),
-        structure: None,
+        quick: QUICK_FILE.to_string(),
         bwrap: None,
         programs: Vec::new(),
         limits,
@@ -53,15 +56,6 @@ fn configured(
     let path = dir.path().join(CONFIG_NAME);
     std::fs::write(&path, serde_json::to_string(&config).unwrap()).unwrap();
     (dir, path)
-}
-
-#[test]
-fn the_quick_file_is_one_command_a_line_without_comments_or_blanks() {
-    let text = "# quick checks\ncargo fmt --all --check\n\n  cargo clippy -- -D warnings  \n";
-    assert_eq!(
-        quick_commands(text),
-        ["cargo fmt --all --check", "cargo clippy -- -D warnings"]
-    );
 }
 
 #[test]

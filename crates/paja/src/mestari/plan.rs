@@ -14,13 +14,14 @@ use super::agent::{discard, start_sandbox, ClaudeCode};
 use super::problems::{self, property, report_problems, Reports};
 use super::session::{Access, Agent, Request};
 use super::{
-    account_data, fetch_tip, git, is_high_risk, is_tampered, lines, models_on, open_on,
-    read_from_base, record, Account, Models, Sessions, HIGH_RISK_FILE,
+    account_data, fetch_tip, git, is_tampered, models_on, open_on, record, Account, Models,
+    Sessions,
 };
 use crate::ahjo::{self, CreateOptions};
 use crate::home::Home;
 use crate::jono::{self, WorkItem};
 use crate::run::EV_ACCOUNT;
+use leima::kaava::is_high_risk;
 
 use super::pool_events::PoolEvent;
 pub use super::pool_events::{Plan, EV_POOL_PLANNED};
@@ -284,7 +285,7 @@ fn make(
              repository"
         )
     })?;
-    let high_risk = lines(&read_from_base(repo, &base, HIGH_RISK_FILE)?.unwrap_or_default());
+    let high_risk = leima::kaava::read(repo, &base, branch)?.high_risk;
     // The agent's account is kept as it said it; it is redacted once the paths are final.
     let mut said: Option<(String, PathBuf, Sessions)> = None;
     let (paths, source) = match touches_line(&item.body) {

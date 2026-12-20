@@ -45,9 +45,12 @@ forbid crates/paja/src/mestari/land.rs \bgit(_command\b|\() -- ask the branch th
 forbid **/*.rs (^|[^.\w])(allow|expect)\( -- fix what the lint found; a function over a budget is split, never given an expectation (CLAUDE.md, design rule 6)
 
 # The crates' order: Leima (crates/leima) is below Paja's core (crates/paja) and names nothing
-# in it, so Leima stays a tool any harness can call. Within Leima: platform, then hook.
+# in it, so Leima stays a tool any harness can call. Within Leima: platform, git, hook, then
+# kaava (the standard's reader, which calls the hook's parsers).
 forbid crates/leima/** \bpaja::|^\s*paja\s*=|\bpaja\.workspace\b|dependencies\.paja\b|\.\./paja\b -- Leima names nothing in Paja; move what both need into Leima
-forbid crates/leima/src/platform.rs crate::hook\b -- platform.rs is Leima's lowest module; move what both need below both
+forbid crates/leima/src/platform.rs crate::(git|hook|kaava)\b -- platform.rs is Leima's lowest module; move what both need below both
+forbid crates/leima/src/git.rs crate::(hook|kaava)\b -- git.rs is below that module; move what both need below both
+forbid crates/leima/src/hook*/** crate::kaava\b -- the hook is below the standard's reader; move what both need below both
 # The core's dependency order (docs/design/architecture.md, Units), lowest first, all above
 # Leima: events, home; sandbox, gh, redact, comment, design, run; ahjo; forge; jono; settings,
 # usage, structure; posti; mestari; kaava, describe; init, mcp, main. A module names only
@@ -96,6 +99,14 @@ forbid desk/ui/*.html \sstyle\s*=|<style\b -- give the element a class and style
 forbid desk/ui/*.js \.style\b|setAttribute\(\s*["']style|\bstyle\s*:\s*["'`] -- give the element a class and style it in desk/ui/desk.css (docs/design/desk.md)
 
 forbid crates/paja/src/** !crates/paja/src/home.rs HomeLock::take -- take the home lock with Home::lock or Home::lock_within, so every write holds the home's own lock
+
+# The standard's files (checks, quick, structure, protected, high-risk, boundary, commands) are
+# known to Leima's reader, leima::kaava, alone: Paja asks it for the standard, and names a file
+# with Kaava::path or File::path_in, so a standard in .leima/ is read where it is. `paja init`
+# writes the standard into .paja/ and keeps those names until `leima init` takes it over; test
+# code builds repositories that hold the files. In Leima, the hook keeps the two parsers it owns.
+forbid crates/paja/src/** !crates/paja/src/init.rs !crates/paja/src/init/** !crates/paja/src/**/tests.rs !crates/paja/src/**/tests/** !crates/paja/src/**/*_tests.rs !crates/paja/src/**/*_tests/** !crates/paja/src/mestari/risk_tiers.rs "(\.paja|\.leima)/(checks|quick|structure|protected|high-risk|boundary|commands)"|\b(CHECKS|QUICK|STRUCTURE|PROTECTED|HIGH_RISK|BOUNDARY|COMMANDS)_FILE\b|\bquick_commands\b -- read the standard through leima::kaava::read and name a file with Kaava::path or File::path_in
+forbid crates/leima/src/** !crates/leima/src/kaava*/** !crates/leima/src/hook*/** "(\.paja|\.leima)/(checks|quick|structure|protected|high-risk|boundary|commands)"|\b(CHECKS|QUICK|STRUCTURE|PROTECTED|HIGH_RISK|BOUNDARY|COMMANDS)_FILE\b -- read the standard through leima::kaava::read and name a file with Kaava::path or File::path_in
 
 # Lines from the first match to the end of a file are not judged by `forbid` (a file's own tests).
 skip-from ^#\[cfg\(test\)\]

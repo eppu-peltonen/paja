@@ -7,6 +7,7 @@ use std::path::Path;
 use anyhow::{bail, Result};
 use serde::Serialize;
 
+use super::STRUCTURE_FILE;
 use crate::structure::{self, Finding, Judgement};
 
 /// The line budget `paja init` gives source files. Loose on purpose: a tight number that is
@@ -137,14 +138,14 @@ fn debt(judgement: &Judgement) -> Debt {
 /// Judge `commit` in `repo` against `base` by the rules in `text`, as Mestari will once they are
 /// on the default branch: every rule must pass by the ratchet. The debt is what they inherit.
 pub(super) fn check(repo: &Path, text: &str, base: &str, commit: &str) -> Result<Debt> {
-    let rules = structure::parse(text, "the branch paja/init")?;
+    let rules = leima::kaava::structure::parse(text, STRUCTURE_FILE, "the branch paja/init")?;
     let judgement = structure::check_commit(repo, &rules, base, commit)?;
     if !judgement.failed.is_empty() {
         bail!(
             "the {} `paja init` wrote fails on its own commit:\n{}\nfix the file on the branch \
              by hand, or report this as a bug in Paja",
-            structure::STRUCTURE_FILE,
-            structure::feedback(&judgement, base)
+            STRUCTURE_FILE,
+            structure::feedback(&judgement, STRUCTURE_FILE, base)
         );
     }
     Ok(debt(&judgement))
@@ -159,9 +160,7 @@ pub(super) fn summary(debt: Option<Debt>, shapes: &[&Shape]) -> String {
             "\n\n`{}` starts from what is here: {} file(s) over the line budget and {} \
              suppression comment(s), the debt the project starts with. Each rule passes while \
              that doesn't grow; lower the budgets as files get split.",
-            structure::STRUCTURE_FILE,
-            debt.over_budget,
-            debt.suppressions
+            STRUCTURE_FILE, debt.over_budget, debt.suppressions
         ));
     }
     let limits: Vec<&(&str, &str)> = shapes.iter().flat_map(|s| s.limits.iter()).collect();
@@ -197,7 +196,7 @@ mod tests {
     #[test]
     fn no_stack_gets_the_file_lines_rule_only_and_says_what_to_fill_in() {
         let text = structure_file(&[]);
-        let rules = structure::parse(&text, "main").unwrap();
+        let rules = leima::kaava::structure::parse(&text, STRUCTURE_FILE, "main").unwrap();
         assert_eq!(rules.len(), 1, "{text}");
         assert!(matches!(rules[0], structure::Rule::FileLines { .. }));
         assert!(text.contains("Change `src/**` to where the source files are"));
@@ -210,7 +209,12 @@ mod tests {
         assert!(text.contains("forbid apps/web/**/*.ts eslint-disable -- fix it\n"));
         assert_eq!(text.matches("forbid **/*.js eslint-disable").count(), 1);
         assert!(!text.contains("skip-from"));
-        assert_eq!(structure::parse(&text, "main").unwrap().len(), 6);
+        assert_eq!(
+            leima::kaava::structure::parse(&text, STRUCTURE_FILE, "main")
+                .unwrap()
+                .len(),
+            6
+        );
     }
 
     #[test]

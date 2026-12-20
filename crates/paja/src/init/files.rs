@@ -85,7 +85,7 @@ pub(super) fn skeleton_high_risk_file(stacks: &[Stack], files: &[String]) -> Str
         let entry = [entry.to_string()];
         files
             .iter()
-            .any(|file| crate::mestari::is_high_risk(file, &entry))
+            .any(|file| leima::kaava::is_high_risk(file, &entry))
     })
 }
 
@@ -226,7 +226,7 @@ mod tests {
         let rust = tempfile::tempdir().unwrap();
         std::fs::write(rust.path().join("Cargo.toml"), "{}").unwrap();
         let text = quick_file(&detected(&detect_stacks(rust.path()))).unwrap();
-        let commands = crate::mestari::quick_commands(&text);
+        let commands = leima::kaava::lines(&text);
         assert_eq!(
             commands,
             [

@@ -4,13 +4,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Serialize;
 
-use super::{
-    count_lines, glob, judge, judged, parse, tree, Finding, Judgement, Rule, STRUCTURE_FILE,
-};
-use crate::ahjo;
+use super::{count_lines, glob_matches, judge, judged, tree, Finding, Judgement, Rule};
 
 /// A file and its lines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,7 +28,7 @@ pub struct Standing {
 }
 
 /// Judge `commit` (read from `branch`) of the repository at `repo` by the rules in its own
-/// [`STRUCTURE_FILE`], and list its `longest` longest source files; only the files one of the
+/// standard (its structure rules), and list its `longest` longest source files; only the files one of the
 /// globs `within` matches count.
 pub(crate) fn standing(
     repo: &Path,
@@ -40,12 +37,10 @@ pub(crate) fn standing(
     longest: usize,
     within: &[String],
 ) -> Result<Standing> {
-    let text = ahjo::show_at(repo, commit, STRUCTURE_FILE)
-        .with_context(|| format!("reading {STRUCTURE_FILE} from {branch}"))?;
-    let rules = parse(text.as_deref().unwrap_or_default(), branch)?;
+    let rules = leima::kaava::read(repo, commit, branch)?.structure;
     let reads_files = rules.iter().any(|r| !matches!(r, Rule::SkipFrom { .. }));
     let files = tree::files_at(repo, commit, |path| {
-        (!reads_files || judged(&rules, path)) && within.iter().any(|g| glob::matches(g, path))
+        (!reads_files || judged(&rules, path)) && within.iter().any(|g| glob_matches(g, path))
     })?;
     let Judgement { inherited, .. } = judge(&rules, &files, &files);
     Ok(Standing {

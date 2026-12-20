@@ -11,8 +11,7 @@ use super::{arbiter_account, consult, overruled, Ruling, FOR_THE_PERSON, PERSONS
 use crate::design::AGENT_RULES;
 use crate::mestari::problems::{report_problems, Reports};
 use crate::mestari::progress::progress;
-use crate::mestari::vcs::read_from_base;
-use crate::mestari::{lines, Scene, CHECKS_FILE};
+use crate::mestari::Scene;
 use crate::run::StepUsage;
 
 /// The escalation the arbiters read.
@@ -176,10 +175,8 @@ fn touches_a_check(scene: &Scene, asked: &Asked, ruling: &Ruling) -> Option<Stri
     if let Some(name) = names_a_guard(&own).or_else(|| names_a_guard(&ruling.answer)) {
         return Some(format!("the escalation or the answer names {name}"));
     }
-    let checks = read_from_base(scene.repo, scene.base, CHECKS_FILE)
-        .ok()
-        .flatten()
-        .map(|text| lines(&text))
+    let checks = leima::kaava::read(scene.repo, scene.base, scene.base)
+        .map(|kaava| kaava.checks)
         .unwrap_or_default();
     answer_names_a_check(&ruling.answer, &checks)
 }
