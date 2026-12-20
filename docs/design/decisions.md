@@ -2,6 +2,11 @@
 
 Settled decisions, newest first within each date. Change one only by adding a new entry that says what it replaces.
 
+## 2026-12-20
+
+- **Paja is being refocused on Leima.** The factory will be archived once the trial passes. The reasons, what Leima is
+  and is not, and the decisions behind it are in the [charter](./leima.md).
+
 ## 2026-11-26
 
 - **A project's Paja files live in its own repository.** `.paja/` and `CLAUDE.md` sit on the default branch, and Paja
