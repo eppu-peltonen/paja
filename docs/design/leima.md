@@ -1,6 +1,6 @@
 # Leima: charter
 
-Settled on 19 and 20 December 2026. The order of work, the trial and the archiving of the factory are in
+Settled on 19 and 20 December 2026. The order of work and the archiving of the factory are in
 [`leima-plan.md`](./leima-plan.md).
 
 ## What Leima is
@@ -101,10 +101,13 @@ exercises it from the first day. Taito is a second plugin, `plugin-leima/`, besi
    the process in each session. They are not on the high-risk list, because weakening a skill can't weaken what the
    binary enforces. A step that needs more than one screen of instructions is the harness's job, not a skill's.
 7. **The factory is kept, not deleted: it goes to `archive/`.** That is a plain folder with no term of its own, where
-   Mestari, Jono, Ahjo, Posti, Huolto, Desk and the factory's plugin are moved once the trial has passed. It is not
-   built, released, checked or maintained; it is frozen behind the owner's approval; and it can be built by hand as
-   it was on the day it moved. The retired names keep their meaning and are marked "archived" in the glossary. The
+   Mestari, Jono, Ahjo, Posti, Huolto, Desk and the factory's plugin are moved once Leima's parts have landed. It is
+   not built, released, checked or maintained; it is frozen behind the owner's approval; and it can be built by hand
+   as it was on the day it moved. The retired names keep their meaning and are marked "archived" in the glossary. The
    steps are in the plan, phase 3.
+8. **There is no trial.** The first plan had one milestone of another project built without the factory before
+   anything was archived. On 20 December 2026 the owner decided to go on without it. The archive work itself is the
+   first real use of Leima, and what is missed from the factory during it becomes an issue.
 
 ## What this means for open work
 

@@ -4,6 +4,9 @@ Settled decisions, newest first within each date. Change one only by adding a ne
 
 ## 2026-12-20
 
+- **The factory is archived once Leima's parts have landed, without a trial.** This replaces "once the trial passes"
+  in the entry below. Why, and what is watched instead, is in the [charter](./leima.md), decision 8, and the
+  [plan](./leima-plan.md), phase 2.
 - **Paja is being refocused on Leima.** The factory will be archived once the trial passes. The reasons, what Leima is
   and is not, and the decisions behind it are in the [charter](./leima.md).
 
