@@ -17933,7 +17933,11 @@ fn a_session_in_open_mode_pushes_its_branch_and_opens_its_pull_request() {
     git(&repo, &["push", "-q", "origin", "main"]);
     git(&repo, &["checkout", "-q", "-b", "work"]);
     fake_gh(tmp.path(), "[]");
-    let root = slash(&repo.canonicalize().unwrap());
+    // As the person would type it: on Windows without the `\\?\` that `canonicalize` adds,
+    // which the hook refuses in a path.
+    let root = slash(Path::new(&paja::platform::shown(
+        &repo.canonicalize().unwrap(),
+    )));
     // Each call goes through the hook first, as Claude Code sends it, and runs only if allowed.
     let call = |tool: &str, input: Value| {
         let json = json!({"session_id": "s1", "tool_name": tool, "tool_input": input, "cwd": root});
