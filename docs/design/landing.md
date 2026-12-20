@@ -53,9 +53,11 @@ person started, under `leima hook`) is trusted by another proof, the hook's note
 - **The verdict.** `leima review --approve` or `leima review --changes "<what must change>"` (`--commit`, default
   `HEAD`) is run from inside the reviewing session. The hook can hand it nothing, so when it allows a call whose whole
   command is one `leima review`, from the main session (no `agent_id`) and not chained with another command, it leaves
-  a ticket in `leima/tickets/` in the git directory (the session, the harness, the command's words, the time) and notes
-  `review` under the session (`crates/leima/src/ticket.rs`). `leima review` takes the one unused ticket that matches its
-  own words and is under a minute old; with none or more than one it refuses and says to run it again. The verdict is
+  a ticket in `leima/tickets/` in the git directory (the session, the harness, the worktree the call ran in, the
+  command's words, the time) and notes `review` under the session (`crates/leima/src/ticket.rs`). `leima review` takes
+  the one unused ticket from its own worktree (resolved as the hook resolves it) that matches its own words and is
+  under a minute old; with none or more than one it refuses and says to run it again. A `leima review` that earned no
+  ticket, such as a subagent's call in the same worktree within the minute, can still take that worktree's ticket. The verdict is
   kept in `leima/verdicts/<commit>/` with the commit, the session, the harness and its maker (Anthropic for Claude
   Code, OpenAI for Codex), and is never rewritten. Mestari keeps its reviewers' verdicts there the same way
   (`mestari/verdict.rs`), recorded by Mestari rather than through a ticket.

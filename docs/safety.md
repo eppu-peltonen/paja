@@ -76,7 +76,8 @@ subagent's calls carry the session's own id is not confirmed, and if they didn't
 A subagent there reads and runs commands; the main session makes the change. The notes are evidence, not a boundary: a command the hook allows (a build script,
 `cargo fmt`) can write files in ways the hook can't see, so the harness's sandbox and the review of the diff stand
 behind them. A commit is noted with the commit it was made on, and a `leima review` the hook allows is noted too and
-left a ticket, so the verdict names its session; a review counts only from a session that wrote and committed nothing
+left a ticket for its own worktree, so the verdict names its session (a `leima review` that earned no ticket, such as
+a subagent's call in the same worktree within the minute, can still take that worktree's ticket); a review counts only from a session that wrote and committed nothing
 (`docs/design/landing.md`, When a review counts in Leima). That proves sessions were apart, not that the review was
 good: a harness that lets one session drive another could still coordinate them, and a session you fork from the
 builder's has a new id and looks clean.

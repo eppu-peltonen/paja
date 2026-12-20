@@ -1,9 +1,11 @@
 //! The ticket: how the hook tells `leima review` which session runs it. The hook answers a
 //! harness with an exit code only, so it can hand the command nothing. Instead, when it allows a
 //! call whose whole command is one `leima review`, it leaves a ticket in the git directory every
-//! worktree shares (`leima/tickets/`) with the session, the harness, the command's arguments and
-//! the time. `leima review` takes the one unused ticket that matches its own arguments and is
-//! under a minute old ([`choose`]), so its verdict names the session that gave it.
+//! worktree shares (`leima/tickets/`) with the session, the harness, the worktree, the command's
+//! arguments and the time. `leima review` takes the one unused ticket from its own worktree that
+//! matches its own arguments and is under a minute old ([`choose`]), so its verdict names the
+//! session that gave it. What is left: a `leima review` that earned no ticket (a subagent's, in
+//! the same worktree within the minute) can still take that worktree's ticket.
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +63,9 @@ pub struct Ticket {
     /// The session that ran the command.
     pub session: String,
     pub harness: Harness,
+    /// The worktree the call ran in, as the hook resolved it: a `leima review` in another
+    /// worktree of the repository never takes it.
+    pub root: PathBuf,
     /// The command's words after `leima` (`review`, `--approve`).
     pub args: Vec<String>,
     /// When the hook allowed it, in seconds since the Unix epoch.
@@ -83,11 +88,15 @@ fn fresh(ticket: &Ticket, now: u64) -> bool {
     ticket.at <= now && now - ticket.at < LIFETIME_SECS
 }
 
-/// Which of `tickets` a `leima review` with `args` takes at `now`: the one under a minute old
-/// whose arguments are its own.
-pub fn choose(tickets: &[Ticket], args: &[String], now: u64) -> Choice {
+/// Which of `tickets` a `leima review` with `args`, run in the worktree `root` (resolved as the
+/// hook resolves it), takes at `now`: the one under a minute old from that worktree whose
+/// arguments are its own.
+pub fn choose(tickets: &[Ticket], root: &Path, args: &[String], now: u64) -> Choice {
     let matching: Vec<usize> = (0..tickets.len())
-        .filter(|&i| fresh(&tickets[i], now) && tickets[i].args == args)
+        .filter(|&i| {
+            let ticket = &tickets[i];
+            fresh(ticket, now) && ticket.root == root && ticket.args == args
+        })
         .collect();
     match matching[..] {
         [one] => Choice::Take(one),
@@ -135,9 +144,10 @@ pub fn leave(common: &Path, ticket: &Ticket) -> Result<()> {
     )
 }
 
-/// Take the ticket a `leima review` with `args` is owed at `now` from the git directory
-/// `common`: it is removed, so it is used once. Tickets past their minute are removed too.
-pub fn take(common: &Path, args: &[String], now: u64) -> Result<Ticket> {
+/// Take the ticket a `leima review` with `args`, run in the worktree `root`, is owed at `now`
+/// from the git directory `common` ([`choose`]): it is removed, so it is used once. Tickets
+/// past their minute are removed too.
+pub fn take(common: &Path, root: &Path, args: &[String], now: u64) -> Result<Ticket> {
     let dir = dir(common);
     let mut tickets = Vec::new();
     let mut paths = Vec::new();
@@ -163,7 +173,7 @@ pub fn take(common: &Path, args: &[String], now: u64) -> Result<Ticket> {
         }
     }
     let shown = args.join(" ");
-    match choose(&tickets, args, now) {
+    match choose(&tickets, root, args, now) {
         Choice::Take(i) => match std::fs::remove_file(&paths[i]) {
             Ok(()) => Ok(tickets.swap_remove(i)),
             Err(_) => {
@@ -173,7 +183,9 @@ pub fn take(common: &Path, args: &[String], now: u64) -> Result<Ticket> {
         Choice::Missing => bail!(
             "the hook left no ticket for `leima {shown}` in the last minute, so the session \
              that gives this verdict can't be told; run it again as a command of its own (no \
-             `&&`, not from a subagent) in a session whose PreToolUse hook is `leima hook`"
+             `&&`, not from a subagent) in a session whose PreToolUse hook is `leima hook`, in \
+             the worktree {} the session works in",
+            root.display()
         ),
         Choice::Several(n) => bail!(
             "{n} sessions ran `leima {shown}` within the minute, so which one gives this \

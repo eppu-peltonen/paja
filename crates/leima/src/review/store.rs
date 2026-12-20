@@ -34,7 +34,13 @@ fn approvals_dir(common: &Path, commit: &str) -> PathBuf {
 pub fn give(repo: &Path, args: &[String], said: Said, rev: &str, now: u64) -> Result<Verdict> {
     let commit = git::commit_of(repo, rev)?;
     let common = git::common_dir(repo)?;
-    let ticket = crate::ticket::take(&common, args, now)?;
+    // The worktree, resolved as the hook resolves the root it leaves on a ticket.
+    let top = git::stdout_of(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--show-toplevel"],
+    )?;
+    let root = crate::hook::resolve(Path::new(&top));
+    let ticket = crate::ticket::take(&common, &root, args, now)?;
     let verdict = Verdict {
         commit,
         session: ticket.session,

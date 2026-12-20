@@ -199,6 +199,7 @@ pub(super) fn record(session: &Session, input: &HookInput, b: &Bounds) -> Result
             session: id.to_string(),
             // The hook reads Claude Code's call; another harness's hook input is its own.
             harness: Harness::ClaudeCode,
+            root: b.root.clone(),
             args,
             at,
         };
