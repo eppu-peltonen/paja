@@ -529,6 +529,15 @@ fn main() -> ExitCode {
     };
     if let Command::Hook(args) = &cli.command {
         return match &args.stop {
+            // `--stop` with no file: Mestari has no configuration to judge by.
+            Some(config) if config.as_os_str() == "-" => {
+                eprintln!(
+                    "error: `paja hook --stop` needs the configuration file Mestari wrote \
+                     (`paja hook --stop <file>`); for the quick check with no configuration, \
+                     point the Stop hook at `leima hook --stop`"
+                );
+                ExitCode::FAILURE
+            }
             Some(config) => mestari::stop_hook(config),
             None => leima::hook::run(args.clone()),
         };
