@@ -2977,7 +2977,8 @@ impl Factory {
                  v=$(cat {d}/verdict.txt); q=$(cat {d}/review-question 2>/dev/null || echo 'Which API?'); f='[]'; s=$(cat {d}/review-summary 2>/dev/null || echo 'fake review'); c=$(cat {d}/review-comments 2>/dev/null || echo 'add more')\n\
                  if [ -f {d}/verdict-second.txt ]; then r=$(cat {d}/review-count 2>/dev/null || echo 0); r=$((r+1)); echo $r > {d}/review-count; [ $((r % 2)) = 0 ] && v=$(cat {d}/verdict-second.txt); fi\n\
                  if [ -f {d}/findings.json ]; then f=$(cat {d}/findings.json); [ -f {d}/findings-once ] && rm {d}/findings.json; fi\n\
-                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}}}\" ;;\n\
+                 sid=''; if [ -f {d}/review-session ]; then sid=\", \\\"session_id\\\": \\\"$(cat {d}/review-session)\\\"\"; fi\n\
+                 echo \"{{\\\"is_error\\\": false, \\\"structured_output\\\": {{\\\"verdict\\\": \\\"$v\\\", \\\"summary\\\": \\\"$s\\\", \\\"comments\\\": \\\"$c\\\", \\\"question\\\": \\\"$q\\\", \\\"follow_ups\\\": $f}}$sid}}\" ;;\n\
                  *) case \"$*\" in *--resume*) if [ -f {d}/resume-fails ]; then echo '{{\"is_error\": true, \"result\": \"No conversation found\", \"session_id\": \"s-2\", \"total_cost_usd\": 0.05}}'; exit 0; fi\n\
                  if [ -f {d}/resume-limited ]; then echo '{{\"is_error\": true, \"api_error_status\": 429, \"result\": \"usage limit reached\", \"session_id\": \"s-1\", \"total_cost_usd\": 0.4}}'; exit 1; fi ;; esac\n\
                  if [ -f {d}/mode-rejected ]; then echo \"error: option '--permission-mode <mode>' argument 'auto' is invalid.\" >&2; exit 1; fi\n\
@@ -3619,6 +3620,44 @@ fn run_builds_reviews_and_lands_an_issue() {
     let (ok, idle) = f.run();
     assert!(ok);
     assert_eq!(idle["outcome"], "idle");
+}
+
+/// A reviewer's `land` verdict is kept where Leima keeps verdicts, in the repository's shared
+/// git directory, under the commit it judged, with the reviewer's session, recorded by Mestari.
+#[test]
+fn mestari_keeps_its_reviewers_verdict_where_leima_reads_it() {
+    let f = Factory::new("test -f feature.txt\n", "land");
+    std::fs::write(f.tmp.path().join("review-session"), "r-1").unwrap();
+    let (ok, report) = f.run();
+    assert!(ok, "{report}");
+    assert_eq!(report["outcome"], "landed", "{report}");
+    let common = Command::new("git")
+        .arg("-C")
+        .arg(&f.repo)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .unwrap();
+    let common = PathBuf::from(String::from_utf8_lossy(&common.stdout).trim());
+    let verdicts = common.join("leima").join("verdicts");
+    let kept: Vec<Value> = std::fs::read_dir(&verdicts)
+        .unwrap_or_else(|err| panic!("no verdicts in {}: {err}", verdicts.display()))
+        .flat_map(|commit| std::fs::read_dir(commit.unwrap().path()).unwrap())
+        .map(|file| {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            serde_json::from_str(&text).unwrap()
+        })
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let verdict = &kept[0];
+    assert_eq!(verdict["session"], "r-1", "{verdict}");
+    assert_eq!(verdict["harness"], "claude-code", "{verdict}");
+    assert_eq!(verdict["maker"], "anthropic", "{verdict}");
+    assert_eq!(verdict["by"], "mestari", "{verdict}");
+    assert_eq!(verdict["said"], "approve", "{verdict}");
+    // Kept under the commit it judged.
+    let commit = verdict["commit"].as_str().unwrap();
+    let dir = verdicts.join(commit);
+    assert!(dir.is_dir(), "{}", dir.display());
 }
 
 #[test]
