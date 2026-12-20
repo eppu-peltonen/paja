@@ -76,7 +76,9 @@ fn hook(args: leima::hook::Args) -> ExitCode {
     match &args.stop {
         Some(config) if config.as_os_str() == "-" => stop_hook(),
         Some(_) => {
-            // Given a file, it is Mestari's stop hook, whose configuration is Paja's.
+            // Given a file, it is Mestari's stop hook, whose configuration is Paja's. Claude
+            // Code's input is taken whole first, so its writer never meets a closed pipe.
+            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut String::new());
             eprintln!(
                 "`leima hook --stop <config>` is Mestari's stop hook, which runs as `paja hook \
                  --stop <config>`; point the Stop hook at paja, or run `leima hook --stop` with no \
