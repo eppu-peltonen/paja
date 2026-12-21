@@ -46,6 +46,26 @@ enum Command {
     /// tip in it; `leima check`'s stamp by the standard now, run here when missing; the verdicts
     /// and approvals; CI). Otherwise it changes nothing and exits 2 with what is missing.
     Land(LandArgs),
+    /// Set the repository up for Leima, on a new branch: the standard (in `.leima/`, unless
+    /// `.paja/` holds one), the hooks in `.claude/settings.json` (merged), a CI workflow that runs
+    /// `leima check`, and a section in the instructions file. Writes only what is missing;
+    /// commits and pushes nothing.
+    Init(RepoArgs),
+    /// Whether the set-up holds on the default branch: the standard parses, the hook is
+    /// registered and passes its self-test, the settings and workflows are guarded, a CI job runs
+    /// `leima check` with no condition, and whether GitHub protects the branch. Exits 2 when a
+    /// part fails.
+    Doctor(RepoArgs),
+}
+
+#[derive(clap::Args)]
+struct RepoArgs {
+    /// The checkout.
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Print one JSON value on stdout, errors as `{"error": "..."}`.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::Args)]
@@ -151,6 +171,33 @@ fn main() -> ExitCode {
         Command::Approve(args) => approve(&args),
         Command::Status(args) => status(&args),
         Command::Land(args) => land(&args),
+        Command::Init(args) => init(&args),
+        Command::Doctor(args) => doctor(&args),
+    }
+}
+
+fn init(args: &RepoArgs) -> ExitCode {
+    match leima::init::init(&args.repo, leima::init::VERSION) {
+        Ok(report) => answered(&report, &leima::init::describe(&report), args.json),
+        Err(err) => failed(&err, args.json),
+    }
+}
+
+fn doctor(args: &RepoArgs) -> ExitCode {
+    let checked = leima::git::common_dir(&args.repo).and_then(|common| {
+        let forge = leima::forge::GhForge::new(&args.repo, common.join("leima").join("tmp"));
+        leima::doctor::doctor(&args.repo, &forge)
+    });
+    match checked {
+        Ok(report) if report.holds => {
+            answered(&report, &leima::doctor::describe(&report), args.json)
+        }
+        Ok(report) => {
+            // Answered as a pass is, but a part failed.
+            let _ = answered(&report, &leima::doctor::describe(&report), args.json);
+            ExitCode::from(2)
+        }
+        Err(err) => failed(&err, args.json),
     }
 }
 

@@ -158,3 +158,34 @@ the recorded steps back: per item the rounds, steps by role and model, tokens, t
 per day and overall, and the median and 90th percentile per landed item. Steps whose usage couldn't be read are
 counted as unknown, never as zero. Before leaving Paja running on its own, read [`safety.md`](./safety.md) again, and
 see [`troubleshooting.md`](./troubleshooting.md) when something goes wrong.
+
+## Leima without the factory
+
+Leima holds a repository to its standard in Claude Code sessions you start yourself, with no `paja` command. Put
+`leima` from a release (it is in the same archive as `paja`) on your `PATH`, then in a checkout of the default branch:
+
+```sh
+leima init
+```
+
+It makes the branch `leima/init` and writes only what is missing, so a second run changes nothing:
+
+- the standard in `.leima/` (or nothing when `.paja/` already holds one): the checks and quick checks for the stack it
+  recognises (Rust, Node, Python, Go, .NET), a structure budget, the protected names, the programs a session may run,
+  and high-risk and boundary lists that start with the standard itself, `.claude/` and `.github/`. For a stack it
+  doesn't recognise it leaves the commands for you to fill in, and says so;
+- `.claude/settings.json`: `leima hook || exit 2` before each tool call and `leima hook --stop` when a session stops,
+  added to what the file holds;
+- `.github/workflows/leima.yml`: one job, with no condition, that installs this release's `leima` and runs `leima check`
+  on every pull request;
+- a section in `CLAUDE.md` (or `AGENTS.md`): changes land with `leima land`, and what `leima status` shows.
+
+Each file's first line says what reads it. `leima init` commits and pushes nothing: review the files, commit them on
+`leima/init`, open a pull request and merge it. From then on a session works on its own branch, `leima check` judges
+its commit, a session that wrote nothing reviews it with `leima review`, and `leima land` merges the pull request once
+`leima status` shows it has what it needs.
+
+`leima doctor` checks that the set-up holds on the default branch, and exits 2 when a part doesn't: the standard
+parses, the hook is registered and passes its self-test in open mode, the settings and workflows are high risk, the CI
+job runs `leima check` on pull requests with no condition, and whether GitHub protects the default branch (when it
+doesn't, or can't be read, the hook is the gate: a note, not a failure). `--json` prints each part's finding and fix.

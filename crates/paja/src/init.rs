@@ -107,11 +107,11 @@ pub struct Options {
 
 /// The text of `.paja/structure` for `stacks`, each judged by its shape where it lives.
 fn structure_file(stacks: &[Stack]) -> String {
-    let shaped: Vec<(&str, &shape::Shape)> = stacks
+    let shaped: Vec<(&str, &leima::stacks::Shape)> = stacks
         .iter()
-        .filter_map(|s| Some((s.dir.as_str(), table::shape_of(&s.file)?)))
+        .filter_map(|s| Some((s.dir.as_str(), leima::stacks::shape_of(&s.file)?)))
         .collect();
-    shape::structure_file(&shaped)
+    leima::stacks::structure_file(&shaped)
 }
 
 fn detected(stacks: &[Stack]) -> Detected {
@@ -438,7 +438,8 @@ fn find_stacks(
     d.dropped = accepted.dropped;
     d.fallback = why.map(|why| {
         format!(
-            "{why}; the built-in table of known files (Rust, Node, Python, Go) was used instead"
+            "{why}; the built-in table of known files (Rust, Node, Python, Go, .NET) was used \
+             instead"
         )
     });
     Ok((stacks, d))
@@ -475,6 +476,18 @@ mod tests {
             ]
         );
         assert!(models.skipped.is_empty(), "{:?}", models.skipped);
+    }
+
+    /// The release (`release.yml`) is tagged and named by this crate's version, and the
+    /// workflow `leima init` writes downloads the release of Leima's: the two must be one.
+    #[test]
+    fn leimas_version_is_the_release_the_workflow_it_writes_installs() {
+        assert_eq!(
+            leima::init::VERSION,
+            env!("CARGO_PKG_VERSION"),
+            "crates/leima/Cargo.toml and crates/paja/Cargo.toml must have one version, since \
+             the release is tagged by paja's and `leima init`'s workflow installs leima's"
+        );
     }
 
     #[test]

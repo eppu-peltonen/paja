@@ -584,7 +584,9 @@ wants to stop and sends it back while it fails. `docs/design/workflow.md` has th
 
 ### Portti in a session you start
 
-To hold a Claude Code session you start yourself to the standard, register `leima hook` for every tool call and
+`leima init` writes all of this set-up in one step, and `leima doctor` checks that it holds:
+[Leima without the factory](./quickstart.md#leima-without-the-factory). By hand: to hold a Claude Code session you start
+yourself to the standard, register `leima hook` for every tool call and
 `leima hook --stop` for when it stops, in the repository's `.claude/settings.json`:
 
 ```json
