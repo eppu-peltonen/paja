@@ -167,6 +167,9 @@ fn every_source_file_is_high_risk_or_reviewed_as_standard_risk_on_purpose() {
         // Reports where a run would put agents and checks; the choice itself is `sandbox`'s.
         "mestari/ready/sandbox.rs",
         "mestari/ready/vasara.rs",
+        // Its tests: that `paja run --check` reports what `leima doctor` decides (Leima's
+        // judgement is high risk); they decide nothing.
+        "mestari/ready/vasara/tests.rs",
         // The error types a run stops with because of how it was started; whether it may run on
         // the host is decided in `mod.rs` and `sandbox`.
         "mestari/started.rs",
