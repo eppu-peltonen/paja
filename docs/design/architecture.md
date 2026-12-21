@@ -128,8 +128,9 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
   init` (`settings.rs` the harness's hook settings, `workflow.rs` the CI workflow written and read back,
   `instructions.rs` the instructions file's section), `doctor.rs` and `doctor/` `leima doctor` (`judge.rs` the finding
   for each part from what was read), `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
-  CLI (`review`, `approve` and `status` among its commands); `crates/leima/tests/` runs the real `leima hook`, `leima
-  kaava`, `leima check`, `leima init` and `leima doctor`, and `crates/paja/tests/smoke.rs` `leima review`, `leima status` and `leima approve`.
+  CLI (`review`, `approve` and `status` among its commands); `crates/leima/tests/` runs the real `leima` and each of
+  its commands, with fake `gh` and `claude` shell scripts (`tests/fake/`) that `crates/leima/examples/fake_tool.rs`
+  runs on Windows.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
   environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `sandbox.rs` and `sandbox/` where agents and
   checks run, `structure.rs` and `structure/` Vasara's structure report, `posti.rs` the notices, `settings.rs` the person's

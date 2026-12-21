@@ -14,6 +14,12 @@ workspace = true
 name = "leima"
 path = "src/main.rs"
 
+# The tests' fake `gh` and `claude` on Windows (tests/fake/mod.rs). Its name keeps it apart from
+# any other workspace member's example, since all build into one `target/<profile>/examples`.
+[[example]]
+name = "leima_fake_tool"
+path = "examples/fake_tool.rs"
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
