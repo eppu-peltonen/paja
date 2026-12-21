@@ -478,6 +478,18 @@ mod tests {
         assert!(models.skipped.is_empty(), "{:?}", models.skipped);
     }
 
+    /// The release (`release.yml`) is tagged and named by this crate's version, and the
+    /// workflow `leima init` writes downloads the release of Leima's: the two must be one.
+    #[test]
+    fn leimas_version_is_the_release_the_workflow_it_writes_installs() {
+        assert_eq!(
+            leima::init::VERSION,
+            env!("CARGO_PKG_VERSION"),
+            "crates/leima/Cargo.toml and crates/paja/Cargo.toml must have one version, since \
+             the release is tagged by paja's and `leima init`'s workflow installs leima's"
+        );
+    }
+
     #[test]
     fn a_working_directory_yaml_would_misread_is_quoted() {
         let step = detect::Step {

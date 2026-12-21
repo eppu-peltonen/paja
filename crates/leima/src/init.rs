@@ -19,6 +19,10 @@ use crate::git;
 use crate::kaava::{File, Folder};
 use crate::stacks::{self, files, Stack};
 
+/// The release the workflow `leima init` writes installs: this `leima`'s own version. The
+/// release is tagged and named by `paja`'s version, which a test in Paja holds equal to it.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The branch `leima init` makes when the default branch is checked out.
 pub const BRANCH: &str = "leima/init";
 

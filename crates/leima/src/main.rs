@@ -177,7 +177,7 @@ fn main() -> ExitCode {
 }
 
 fn init(args: &RepoArgs) -> ExitCode {
-    match leima::init::init(&args.repo, env!("CARGO_PKG_VERSION")) {
+    match leima::init::init(&args.repo, leima::init::VERSION) {
         Ok(report) => answered(&report, &leima::init::describe(&report), args.json),
         Err(err) => failed(&err, args.json),
     }
