@@ -13,6 +13,8 @@ or person wrote the change, with the factory to be kept aside in `archive/`. The
 [charter](docs/design/leima.md). Paja Desk, the desktop app, is the first part archived: it is kept in
 [`archive/desk`](archive/README.md) and no longer built or released.
 
+**0.12.0 is the last release with the factory;** the [charter](docs/design/leima.md) says what follows it.
+
 ## How it works
 
 1. **You write an issue.** A few words are enough: `paja work draft` (or `/paja:spec` in Claude Code) turns them into a
