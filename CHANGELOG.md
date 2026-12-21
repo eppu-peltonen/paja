@@ -17,6 +17,75 @@ release given the wrong number keeps it, and the next one is numbered from it by
 
 ## Unreleased
 
+## 0.12.0
+
+This is the last release that contains the factory (`paja`, Mestari, Jono, Ahjo, Posti, Huolto), which is being
+archived. Leima, which is in the same archive, continues with its own releases.
+
+- **Leima, a new `leima` command, holds a repository to its standard without the factory.** It is in the same release
+  archive as `paja`, and is used from Claude Code sessions you start yourself. `leima kaava` prints the standard in
+  effect on the default branch. The entries below give its other parts; the quickstart's "Leima without the factory"
+  shows how to start.
+- **A repository's standard can live in `.leima/`.** Its seven files (`checks`, `quick`, `structure`, `protected`,
+  `high-risk`, `boundary`, `commands`) are read from `.leima/`, or else from `.paja/`, so a repository set up by
+  `paja init` works as before; `paja run` and `paja init` take a standard in either folder as set up. Having them in
+  both folders is an error that says to move them into `.leima/`. The factory's own files (`models`, `labels`,
+  `setup`, `huolto`) stay in `.paja/`. When a file of the standard can't be read, `paja run --check` names that file.
+- **`leima check` runs a repository's checks on the commit checked out.** It judges the structure rules, then each
+  check, by the standard on the default branch (or `--base`), prints one verdict (`--json` too), and exits 0 when all
+  passed and 2 when one failed. It refuses uncommitted changes. `leima check --quick` judges the worktree as it
+  stands by the structure rules and the quick checks only, and `leima hook --stop`, as Claude Code's `Stop` hook,
+  runs it each time a session stops.
+- **`leima hook` guards a session you started, not only the factory's.** Run with no arguments as Claude Code's
+  `PreToolUse` hook, it keeps the session to its worktree and the programs the standard's `commands` file lists, and
+  refuses a write to a name `protected` lists. The session may push its own branch to origin, open a pull request,
+  read pull requests and issues with `gh`, and run `leima land`, `check`, `status` and `review`. Other pushes, forced
+  pushes, other `gh` commands, `gh`'s `--jq` and `--template`, `leima approve`, and `claude`, `codex` and `paja` are
+  refused, as are a checkout, switch, fetch or pull: you move between branches yourself. `docs/safety.md` lists what
+  it allows and what it can't see.
+- **A review counts only when it comes from a session that wrote nothing.** `leima review` keeps a reviewing session's
+  verdict on a commit, and `leima status` shows the verdicts on the branch's head, whether each counts and what the
+  change still needs: one verdict at standard risk; on a high-risk path two from two makers, or one and yours; on a
+  boundary path your boundary approval as well. `leima approve` records your approval of one commit and works only
+  at a terminal, never from a session.
+- **`leima land` merges a pull request only when its head commit has what the standard requires:** the same commit
+  locally, on origin and as the head, the default branch's tip in it, a pass of `leima check`, the verdicts and
+  approvals, and green CI. Otherwise it changes nothing and exits 2 with what is missing and who supplies it. It
+  keeps one record comment on the pull request and labels one that waits for you `needs-owner`.
+- **Every high-risk change the factory builds now waits for your approval.** Its two reviewers are Claude Code
+  sessions, one maker's, so Paja takes your approval as the second view: the pull request is opened and labelled
+  `needs-owner`, and Paja asks you with reason `high_risk`, as it already did for a boundary change. Answer
+  `approve` to land that commit. Before, two agreeing reviewers landed a high-risk change that touched no boundary
+  path.
+- **`leima init` sets a repository up for Leima, and `leima doctor` says whether the set-up holds.** `leima init`
+  writes, on the branch `leima/init`, only what is missing: the standard in `.leima/` (nothing when `.paja/` holds
+  one), the hooks in `.claude/settings.json`, a CI workflow that runs `leima check` on every pull request, and a
+  section in `CLAUDE.md` or `AGENTS.md`. It commits nothing. `leima doctor` reads the default branch and exits 2 when
+  a part fails, with the fix for each. `paja run --check` judges the standard and its guarded paths the same way.
+- **.NET is a recognised stack.** `leima init`, and `paja init` when it falls back to its built-in table, find a
+  solution, a project or a `global.json` and write the checks for it.
+- **Leima's skills carry work from an idea to a landed change.** A second Claude Code plugin, `leima`
+  (`claude plugin install leima --marketplace eppu-peltonen/paja`), has the skills `setup`, `plan`, `build`, `review`
+  and `land`, each ending with the step that follows it. `docs/workflow.md` shows the steps, which need a new session
+  and what you approve yourself.
+- **A builder can't finish while the quick checks fail.** A new file of the standard, `quick`, lists the fast checks
+  (a formatter, a linter). When a builder's session stops, Paja runs them and the structure rules on its worktree and
+  sends the session back with the failure, so these no longer cost a build round; after the third failure the session
+  may stop and Vasara judges the commit. `paja init` writes the file with the formatter and linter checks it
+  recognises, and `paja run --check` warns about a quick check that isn't among the checks.
+- **Without Docker, an agent's shell commands run in Claude Code's own sandbox** on Linux and macOS: no network, and
+  your home folder unreadable except the worktree, its git directory and the toolchain. Linux needs `bwrap` and
+  `socat` on `PATH`. Paja tests the sandbox before a run's first agent and stops, naming what to install or update,
+  when a command can get out; `paja run --check` runs the same test. A build that has to download a dependency fails
+  there, so build once outside the run first. `PAJA_BWRAP=off` leaves the agents' commands unconfined, as it does the
+  checks.
+- **Paja Desk is archived, and a release no longer has its installers.** The desktop app's code and docs are kept in
+  `archive/`, and nothing builds or releases it; 0.11.0 is the last release with a Desk installer. An installed Desk
+  keeps running the `paja` it was installed with. To use this release, install `paja` from its archive as
+  `docs/setup.md` shows, and use the commands where you used Desk: `paja run`, `paja factory board` and
+  `paja settings set`.
+- **The rules Paja gives agents each say why they hold**, so an agent can apply one to a case the rule doesn't name.
+
 ## 0.11.0
 
 - **Paja no longer merges before CI has really finished.** GitHub lists only the checks that exist, so a job still
