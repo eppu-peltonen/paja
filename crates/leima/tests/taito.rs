@@ -18,7 +18,8 @@ fn library() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin-leima")
 }
 
-/// Each skill's `SKILL.md`, by its folder's name.
+/// Each skill's `SKILL.md`, by its folder's name, its lines ending in `\n` alone: a Windows
+/// checkout (`core.autocrlf`) ends them in `\r\n`, which the broken copies' edits wouldn't match.
 fn skills() -> BTreeMap<String, String> {
     let mut skills = BTreeMap::new();
     for entry in std::fs::read_dir(library().join("skills")).unwrap() {
@@ -27,7 +28,7 @@ fn skills() -> BTreeMap<String, String> {
         let text = std::fs::read_to_string(&file)
             .unwrap_or_else(|err| panic!("{}: {err}", file.display()));
         let name = folder.file_name().unwrap().to_string_lossy().into_owned();
-        skills.insert(name, text);
+        skills.insert(name, text.replace("\r\n", "\n"));
     }
     skills
 }
