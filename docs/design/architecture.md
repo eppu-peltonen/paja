@@ -147,9 +147,10 @@ Which files are high risk is `.leima/high-risk`'s list, and which of them need t
   (`archive/Cargo.toml`): Paja Desk in `archive/desk`, its docs in `archive/docs/`, and its old CI jobs in
   `archive/ci/`. A change there waits for the person (`.leima/boundary`).
 - `evals/`: the harness evals, which run headless Claude Code and so not in CI.
-- `.paja/`: the harness files Mestari reads from the default branch: `checks`, `structure`, `high-risk`, `boundary`,
-  `models`, `commands`, `protected`, `labels`, `queue`, `ci`, `open`, `notify`, `huolto`, `quick` and `setup`, each described
-  where the part that reads it is.
+- `.leima/`: the standard, read from the default branch through `leima::kaava::read`: `checks`, `quick`,
+  `structure`, `protected`, `high-risk`, `boundary` and `commands` ([above](#the-standard-kaava)).
+- `.paja/`: the factory's own files Mestari reads from the default branch: `models`, `labels`, `setup` and `huolto`,
+  and the optional `queue`, `ci`, `open` and `notify`, each described where the part that reads it is.
 - `.cargo/config.toml`: git settings for every process `cargo test` and `cargo run` start; `clippy.toml`: the
   function budgets and the ban on a bare `Command::new` (use `platform::command`).
 
@@ -931,7 +932,7 @@ three more):
    added (a sync in its folder). Nothing reaches GitHub before Connect, and Paja never creates the repository. `paja
    init --new <name> --stack <stack>` still skips planning.
 
-   `paja run` on a repository whose default branch has no `.paja/checks` sets it
+   `paja run` on a repository whose default branch has no checks (`.paja/checks` or `.leima/checks`) sets it
    up first (`init/start.rs`, called from `main.rs` before the pass or the factory, never by a factory's worker): it opens
    the setup pull request as `paja init` does, or takes up the open one from this repository's `paja/init` (a fork's
    branch of that name never counts), refuses one that changes anything but what the setup writes, waits for its CI

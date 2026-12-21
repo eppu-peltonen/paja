@@ -58,6 +58,13 @@ pub use terminal::plan_on_terminal;
 use crate::mestari::INIT_BRANCH as BRANCH;
 
 const CHECKS_FILE: &str = ".paja/checks";
+
+/// Where a commit can have the standard's checks, `.leima/` first: a default branch with either
+/// is set up for Paja, though `paja init` writes `.paja/`.
+fn checks_paths() -> [String; 2] {
+    leima::kaava::Folder::ALL.map(|folder| leima::kaava::File::Checks.path_in(folder))
+}
+
 const COMMANDS_FILE: &str = ".paja/commands";
 const MODELS_FILE: &str = ".paja/models";
 const HIGH_RISK_FILE: &str = ".paja/high-risk";
@@ -270,13 +277,15 @@ pub fn run(home: &Home, repo: &Path, options: Options) -> Result<Report> {
     if !options.force {
         let mut revs = vec![base.clone()];
         revs.push(branch.clone());
-        if revs
-            .iter()
-            .any(|rev| git_succeeds(&top, &["cat-file", "-e", &format!("{rev}:{CHECKS_FILE}")]))
-        {
+        let found = revs.iter().find_map(|rev| {
+            checks_paths()
+                .into_iter()
+                .find(|path| git_succeeds(&top, &["cat-file", "-e", &format!("{rev}:{path}")]))
+        });
+        if let Some(path) = found {
             bail!(
-                "{CHECKS_FILE} is already on {branch} in {}, so Paja is set up; edit the files in \
-                 `.paja/` there, or run `paja init --force` to add what is missing there (such as \
+                "{path} is already on {branch} in {}, so Paja is set up; edit the files beside it \
+                 there, or run `paja init --force` to add what is missing there (such as \
                  {STRUCTURE_FILE}) and take the rules an older `paja init` wrote out of CLAUDE.md, \
                  on the branch {BRANCH}",
                 top.display()

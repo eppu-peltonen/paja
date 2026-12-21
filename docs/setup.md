@@ -114,8 +114,8 @@ In a checkout of an existing repository, with `gh` signed in and the default bra
 paja init          # --ci also writes a GitHub Actions workflow when the repository has none
 ```
 
-Or just start: `paja run` on a repository whose default branch has no `.paja/checks` sets
-it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
+Or just start: `paja run` on a repository whose default branch has no `.paja/checks` (nor
+`.leima/checks`) sets it up first. It opens the same pull request `paja init` opens (or takes up the one an earlier start left open from this
 repository's `paja/init`, never a fork's), waits for its CI as a run waits for a change's when the repository or the
 pull request has workflows (at most an hour; no check at all within 30 minutes stops it too), and merges it at the
 commit whose CI passed, then goes on to the run. Starting is your go-ahead for the setup, so nobody reviews that pull
@@ -183,7 +183,7 @@ never the default branch. Read the pull request, change what is wrong, and merge
 merged, on issues with the work label. A `paja/init` branch on `origin` with no open pull request, whether its pull
 request was closed or never opened, is replaced without `--force`: keep work you want on another branch.
 
-If `.paja/checks` is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
+If `.paja/checks` (or `.leima/checks`) is already on the default branch, `paja init` refuses; `--force` runs anyway and adds only what the
 default branch lacks: an older setup gets `.paja/structure`, its "Working with Paja" section loses the "Rules for
 agents" list and the design rules an older `paja init` wrote into it (the rest of `CLAUDE.md` is kept), and every other
 file already there is left alone. Run it once on a repository an older `paja init` set up, so its agents aren't given
