@@ -10,7 +10,7 @@ by the `leima` binary underneath. A step done without a skill lands the same way
  setup (once per repository)
    |
    v
- plan  --files-->  issues #1, #2, ...
+ plan  --you file-->  issues #1, #2, ...
    |
    v  new session, one issue
  build  --opens-->  pull request
@@ -29,8 +29,8 @@ by the `leima` binary underneath. A step done without a skill lands the same way
 
 | Skill | The person starts it with | What it does |
 | --- | --- | --- |
-| `setup` | nothing | Runs `leima init`, explains each file, fits the checks to the stack with you, and runs `leima doctor` once the set-up is merged |
-| `plan` | an idea, a document or a milestone | Proposes the issues in order, with their dependencies, and files them with `gh` once you approve the list |
+| `setup` | nothing | Runs `leima init`, explains each file, fits the checks to the stack with you, and, once the set-up is merged, explains what `leima doctor` finds when you run it |
+| `plan` | an idea, a document or a milestone | Proposes the issues in order, with their dependencies; once you approve the list, hands you a `gh issue create` command per issue, in order, and fills each `Depends on` line with the number the one before was given |
 | `build` | an issue number (or a pull request with review findings) | Builds that issue on its own branch, runs `leima check` until it passes, and opens the pull request |
 | `review` | a pull request number | Reads the issue, the diff and the standard, reports findings, and gives its verdict with `leima review` |
 | `land` | a pull request number | Says what `leima status` still misses, and runs `leima land` once nothing is |
@@ -54,8 +54,11 @@ the owner's: one more `review`, in another new session.
 
 ## What the person does
 
-- Starts each step, and approves what the skills only propose: the issue list before `plan` files it, and the
-  commit of the set-up in `setup`.
+- Starts each step, and approves what the skills only propose: the issue list `plan` proposes, and the commit of the
+  set-up in `setup`.
+- Runs what the hook refuses a session, in their own terminal, when a skill hands it over: `gh issue create` for
+  each issue `plan` proposed, and `leima doctor` after the set-up is merged. In a session the hook allows only
+  `leima land`, `check`, `status` and `review`, and only the `gh` commands a pull request needs.
 - Answers what only they can decide: scope, intent an issue leaves open, their preference.
 - Approves a change themselves when `leima status` asks for the owner's approval, or for a change at the safety
   boundary: `land` prints the `leima approve` command, and they run it in their own terminal. The hook refuses it in

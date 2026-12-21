@@ -192,5 +192,5 @@ doesn't, or can't be read, the hook is the gate: a note, not a failure). `--json
 
 To go from an idea to a landed change the same way each time, install Leima's skills (Taito) with
 `claude plugin install leima --marketplace eppu-peltonen/paja` and start with its `setup` skill, which runs
-`leima init` and `leima doctor` with you. [`workflow.md`](./workflow.md) shows the steps (`setup`, `plan`, `build`,
+`leima init` and explains what `leima doctor` finds. [`workflow.md`](./workflow.md) shows the steps (`setup`, `plan`, `build`,
 `review`, `land`), which of them need a new session and why, and what you approve yourself.

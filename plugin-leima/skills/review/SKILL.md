@@ -15,7 +15,8 @@ The argument is the pull request's number. When it is missing, ask for it.
 2. Check the pull request's branch out and run `leima status`. It lists each verdict with its session and, for one
    that doesn't count, why; when a verdict from this session is there and doesn't count, stop as in step 1.
 3. Read the linked issue, then the whole diff against the default branch, then the standard: the instructions file
-   and what `leima kaava` shows. Read the code around the diff where the diff alone doesn't settle a question.
+   and the files of the standard folder as they are on the default branch (`git show origin/HEAD:.leima/<file>`, or
+   `.paja/` when the repository keeps its standard there), not as the branch has them. Read the code around the diff where the diff alone doesn't settle a question.
 4. Judge the change against its issue: does it do what `Done when` lists, and only that; does it follow the standard;
    are its tests real; does it break anything around it. Write nothing while reviewing: no edits, no commits, no fixes.
    Any write would make this session's verdict not count (step 1).
