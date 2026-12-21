@@ -565,7 +565,7 @@ the repository's checkout, because the MCP tools work on the checkout they run i
 ## Checking a commit yourself: `leima check`
 
 `leima check`, run in a checkout, gives Vasara's verdict on the commit checked out without starting Paja: the structure
-rules, then each command in `.paja/checks` (or `.leima/checks`), all read from the default branch as last fetched, so a
+rules, then each command in `.leima/checks` (or `.paja/checks`), all read from the default branch as last fetched, so a
 branch that edits them is still judged by the default branch's. It prints each check with its result and the verdict
 (`--json` for one JSON value), and exits 0 when all passed, 2 when one failed (the end of what failed on stderr) and 1 on
 any other error.
@@ -573,7 +573,7 @@ any other error.
 ```sh
 git fetch origin
 leima check                      # the commit checked out; refuses uncommitted changes
-leima check --quick              # the worktree as it stands: the structure rules and .paja/quick only
+leima check --quick              # the worktree as it stands: the structure rules and the quick checks only
 leima check --base origin/main   # judge against another branch, such as a pull request's base
 ```
 

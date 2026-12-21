@@ -2,7 +2,7 @@
 # from the branch under review.
 #
 # axis <slug>                          lowercase letters, digits and `-`
-#   paths <glob>...                    what it covers, in the globs of .paja/structure
+#   paths <glob>...                    what it covers, in the globs of .leima/structure
 #   rules <path>[#<heading>]           where its standard lives; with a heading, that section
 #   measure findings | command <program> <args>...
 axis design

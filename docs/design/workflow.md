@@ -83,7 +83,8 @@ The same problem reported by two runs in a week makes `paja run --check` warn, s
 
 ## Who runs the checks
 
-Vasara runs every command in `.paja/checks` on the default branch on the builder's commit, and nothing is reviewed or
+Vasara runs every command in the standard's checks (`.leima/checks` here, `.paja/checks` in a repository with no
+`.leima/`) on the default branch on the builder's commit, and nothing is reviewed or
 landed unless they all passed on that commit. The builder doesn't run the same suite again before it: its prompt lists
 the checks and says Vasara runs them after it finishes, and asks it to run the quick ones (format, lint, build) and the
 tests that cover what it changed before it commits, the whole suite only when it can't tell which tests cover the
@@ -95,7 +96,7 @@ instruction. Anyone working in the repository outside Mestari still runs every c
 
 ### The quick checks when a builder stops
 
-A request in a prompt can be forgotten; a hook always runs. `.paja/quick`, an optional file read from the default
+A request in a prompt can be forgotten; a hook always runs. `.leima/quick` (or `.paja/quick`), an optional file read from the default
 branch like the other harness files (never from the branch under review), lists the checks cheap enough to run every
 time a builder stops, one shell command per line (here `cargo fmt --all --check` and `cargo clippy --all-targets -- -D
 warnings`). When it is there, the settings Mestari gives a `build` or `fix` session on Claude Code gain a `Stop` hook,
@@ -109,7 +110,7 @@ When the session wants to stop, the hook passes at once when there is nothing to
 (committed, staged or a new file), or a last message (Claude Code's `last_assistant_message`, else the last assistant
 text in the transcript) that asks a question (`PAJA-QUESTION:`) or reports a problem (`PAJA-PROBLEM:`). Otherwise it
 judges the worktree as it stands, uncommitted edits too, by the structure rules read from the base, when the base has
-`.paja/structure`, and then runs each quick check where Vasara would run it for this backend (on the host with no
+structure rules, and then runs each quick check where Vasara would run it for this backend (on the host with no
 credentials, or under `bwrap`), each within 180 seconds and all within 300, well under Claude Code's own ten minutes. A failure exits 2 with the failure (the end of the
 command's output, or the structure check's findings) on stderr, which sends the session back to fix it, at the cost of
 turns from its own cap. The third failure in a session lets it stop, with one line saying so, and Vasara judges the
@@ -119,7 +120,7 @@ is recorded as a `run.problem` for the step. The step's usage in `run.round` rec
 unchanged.
 
 `paja init` writes `.paja/quick` with the checks that run a formatter or linter it recognises, and `paja run --check`
-warns about a line of `.paja/quick` that isn't in `.paja/checks`.
+warns about a quick check that isn't among the checks.
 
 ### The same verdict without the factory: `leima check`
 
@@ -182,10 +183,10 @@ axis design
 ```
 
 `axis <slug>` (lowercase letters, digits and `-`, unique in the file) opens the block; `paths <glob>...` is what the
-axis covers, in the globs of `.paja/structure`; `rules <path>[#<heading>]` is where its standard lives, with a heading
+axis covers, in the globs of the structure rules; `rules <path>[#<heading>]` is where its standard lives, with a heading
 only the section under it (to the next heading of its level); `measure findings` counts the problems found, and
 `measure command <program> <args>...` also runs a command, through the sandbox in use with only the programs
-`.paja/commands` allows, whose stdout's last line is a number (`measured` in the output and the log). `#` comments and
+the standard's `commands` allows, whose stdout's last line is a number (`measured` in the output and the log). `#` comments and
 blank lines are allowed, and a line Paja can't read is an error naming the file, the line and what to write. Without
 the file one axis applies, `design`: the design-rules section of `CLAUDE.md` over the whole tree, counting findings.
 
@@ -198,7 +199,7 @@ A run of an axis has four steps:
    its standard, and lists every problem it finds, one entry per problem and place (`class`, `locus` such as a file and
    line or a function's name, `summary`, the rule it breaks): instances, not themes. Paja gives it the standard (Paja's
    own design rules, the floor every reviewer holds code to, when the default branch has no such file or section), the
-   structure report (every finding `.paja/structure` already has there, and the twenty longest source files) and
+   structure report (every finding of the structure rules already there, and the twenty longest source files) and
    churn (the files the last fifty landings changed most), both within the axis's paths. When the axis's paths are too
    big to cover honestly it returns one `too-big` entry instead of a partial list, and the run records and proposes
    nothing.
@@ -226,7 +227,7 @@ A run of an axis has four steps:
    measure most, looking first for what produces many problems. Each has a `kind` (`fix`: clean up the problems;
    `prevent`: change the guidance that keeps producing them; `automate`: add a check so no later run needs an agent to
    spot that kind again, looking first for a tool Paja already runs that can be tightened, then an existing tool it
-   doesn't run, then a new `.paja/structure` rule or test, naming the tool and rule, after which the axis's `rules`
+   doesn't run, then a new structure rule or test, naming the tool and rule, after which the axis's `rules`
    should point at it; `ask`: something only the person can decide), a title, why it is worth doing (in plain words for
    the person), a spec in the drafted-spec format and `problems`, the ids it answers. It is shown only the open
    problems no open `Huolto:` issue cites and no declined proposal did, and the titles of the open Huolto issues,

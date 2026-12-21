@@ -28,13 +28,14 @@ adds to it; in the sandbox the hook does not run, and the sandbox and auto mode 
   it stops the step with an error telling you to update it.
 - **Turn caps.** Each session has `--max-turns` (80 for builders, 30 for reviewers, set per role in `.paja/models`), so
   an agent going in circles can't burn your usage.
-- **Checks come from the default branch.** `.paja/checks`, `.paja/commands`, `.paja/models` and the rest of `.paja/`
-  are read from `main`, never from the branch under review, so a change can't edit the checks that judge it.
+- **Checks come from the default branch.** The standard (`.paja/checks`, `.paja/commands` and the rest, or the same
+  files in `.leima/` when the repository keeps them there), `.paja/models` and the rest of `.paja/` are read from
+  `main`, never from the branch under review, so a change can't edit the checks that judge it.
 - **Review before landing.** A reviewer that didn't write the change must approve it, and CI must be green (high-risk
   changes need two reviewers).
 - **You approve changes to the safety boundary.** A change that touches a path `.paja/boundary` on the default branch
-  lists (in Paja: the hook, the sandbox, how agents start, `.paja/checks`, `.paja/commands`, `.paja/high-risk`,
-  `.paja/boundary` and `.github/`) doesn't land on its reviewers' approval alone. With CI green and before the merge,
+  lists (in Paja, whose list is `.leima/boundary`: the hook, the sandbox, how agents start, `.leima/checks`,
+  `.leima/commands`, `.leima/high-risk`, `.leima/boundary` and `.github/`) doesn't land on its reviewers' approval alone. With CI green and before the merge,
   the run asks you (reason `boundary`, never the arbiter), naming the files, the commit and the pull request. Read the
   pull request, then `paja work answer N approve` lands that commit on the next run, as long as nothing was added to
   the branch since; any other answer sends it back to the builder with your words. Every boundary path must be high

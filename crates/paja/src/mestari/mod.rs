@@ -3526,9 +3526,9 @@ mod tests {
     #[test]
     fn the_prompts_fit_this_repositorys_own_checks_and_commands() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let checks = super::lines(&std::fs::read_to_string(root.join(".paja/checks")).unwrap());
+        let checks = super::lines(&std::fs::read_to_string(root.join(".leima/checks")).unwrap());
         let commands = crate::hook::Commands::parse(
-            std::fs::read_to_string(root.join(".paja/commands"))
+            std::fs::read_to_string(root.join(".leima/commands"))
                 .ok()
                 .as_deref(),
         )

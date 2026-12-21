@@ -68,8 +68,8 @@ agents keep reporting the same problem with their environment: 2 runs reported "
 
 An agent of the run found something it needed broken or missing (a program, a file, a permission, a check) and
 reported it; the run went on as it would have. `paja work record <number>` shows each report under the step that made
-it. Fix what the report names (install the program, add it to `.paja/commands`,
-fix the check), since otherwise every run pays for it. A report of `Paja's deny-list hook refused <n> commands` is
+it. Fix what the report names (install the program, add it to the standard's
+`commands`, in `.leima/` or `.paja/`, fix the check), since otherwise every run pays for it. A report of `Paja's deny-list hook refused <n> commands` is
 Mestari's own: the agent kept trying commands the hook doesn't allow. The report is the agent's words and may be
 wrong; Paja never acts on it.
 
@@ -113,7 +113,8 @@ says and start again, which takes that pull request up where it is.
 ```
 
 Vasara's checks are read from the default branch, never from the branch under review. Put one command per line in
-`.paja/checks` there (the commands Paja must run before a change may land), and merge it.
+the file the error names (`.leima/checks`, or `.paja/checks` when the repository has no `.leima/`) there (the
+commands Paja must run before a change may land), and merge it.
 
 ### The repository has no CI
 
