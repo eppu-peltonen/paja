@@ -5,7 +5,7 @@ owns it. Instructions for agents working on Paja's own code live in [`../CLAUDE.
 
 | File | When to read |
 | --- | --- |
-| [`quickstart.md`](./quickstart.md) | You want Paja to build your own project: install, set it up, write the first issue and land it |
+| [`quickstart.md`](./quickstart.md) | You want Paja to build your own project: install, set it up, write the first issue and land it; or, with [Leima without the factory](./quickstart.md#leima-without-the-factory), hold your own Claude Code sessions to a standard with `leima init` and `leima doctor` |
 | [`setup.md`](./setup.md) | You want to install Paja and start it, on Windows or Linux |
 | [`safety.md`](./safety.md) | You are about to run Paja on your own machine and want to know what it can touch, how to limit it and how to undo it |
 | [`usage.md`](./usage.md) | You want to know what a work item costs against your Claude plan, and how to lower it |

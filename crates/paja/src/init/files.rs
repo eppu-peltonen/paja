@@ -15,8 +15,10 @@ pub(super) fn checks_file(d: &Detected) -> String {
     files::checks_file(&commands_of(d))
 }
 
+/// The quick checks file, when a check is quick: with none, Paja's stop hook doesn't run.
 pub(super) fn quick_file(d: &Detected) -> Option<String> {
-    files::quick_file(&commands_of(d), Folder::Paja)
+    let checks = commands_of(d);
+    (!files::quick(&checks).is_empty()).then(|| files::quick_file(&checks, Folder::Paja))
 }
 
 pub(super) fn commands_file(d: &Detected) -> String {

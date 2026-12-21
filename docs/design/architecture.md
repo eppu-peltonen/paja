@@ -122,9 +122,13 @@ Which files are high risk is `.paja/high-risk`'s list, and which of them need th
   through the caller's `Shell`, `here.rs` `leima check`'s checkout and its stamp), `git.rs` git as Leima runs it (a
   file at a commit, the default branch), `forge.rs` and `forge/` GitHub behind the `Forge` trait (`forge/fake.rs`
   the in-memory forge tests use, built for other crates' tests by the `fake` feature), `gh.rs` the GitHub CLI,
-  `redact.rs` and `comment.rs` text made fit for a public comment, `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
+  `redact.rs` and `comment.rs` text made fit for a public comment, `stacks.rs` and `stacks/` the built-in table of
+  known stacks and the text of each file of the standard (which `paja init` writes too), `init.rs` and `init/` `leima
+  init` (`settings.rs` the harness's hook settings, `workflow.rs` the CI workflow written and read back,
+  `instructions.rs` the instructions file's section), `doctor.rs` and `doctor/` `leima doctor` (`judge.rs` the finding
+  for each part from what was read), `platform.rs` what differs between Windows and Unix, and `main.rs` the `leima`
   CLI (`review`, `approve` and `status` among its commands); `crates/leima/tests/` runs the real `leima hook`, `leima
-  kaava` and `leima check`, and `crates/paja/tests/smoke.rs` `leima review`, `leima status` and `leima approve`.
+  kaava`, `leima check`, `leima init` and `leima doctor`, and `crates/paja/tests/smoke.rs` `leima review`, `leima status` and `leima approve`.
 - `crates/paja/src/`: the core. `events.rs` is the log, `home.rs` the state directory and its lock, `ahjo.rs` the
   environments, `jono.rs` the queue (`jono/claims.rs` the claim race), `sandbox.rs` and `sandbox/` where agents and
   checks run, `structure.rs` and `structure/` Vasara's structure report, `posti.rs` the notices, `settings.rs` the person's

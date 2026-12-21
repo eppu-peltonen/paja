@@ -68,28 +68,36 @@ const QUICK_TOOLS: [&str; 7] = [
     "dotnet format",
 ];
 
-/// The quick checks file: the checks that run a formatter or linter the table recognises,
-/// which the stop hook runs each time a session stops; `None` when there is none.
-pub fn quick_file(checks: &[String], folder: Folder) -> Option<String> {
-    let quick: Vec<&str> = checks
+/// Of `checks`, those that run a formatter or linter the table recognises.
+pub fn quick(checks: &[String]) -> Vec<&str> {
+    checks
         .iter()
         .map(String::as_str)
         .filter(|command| QUICK_TOOLS.iter().any(|tool| command.contains(tool)))
-        .collect();
-    if quick.is_empty() {
-        return None;
-    }
+        .collect()
+}
+
+/// The quick checks file: the [`quick`] checks, which the stop hook runs each time a session
+/// stops; with none, a comment saying what to fill in.
+pub fn quick_file(checks: &[String], folder: Folder) -> String {
+    let quick = quick(checks);
     let mut text = format!(
         "# The quick checks, which `leima check --quick` and the stop hook read from the default\n\
          # branch: the checks cheap enough to run each time a session stops, one per line; each\n\
          # is in {} too.\n",
         File::Checks.path_in(folder)
     );
+    if quick.is_empty() {
+        text.push_str(
+            "# None the built-in table knows were found. Copy a fast check (a formatter or \
+             linter) here, for example:\n# make lint\n",
+        );
+    }
     for command in quick {
         text.push_str(command);
         text.push('\n');
     }
-    Some(text)
+    text
 }
 
 /// The commands file: each program for builders and reviewers alike.
@@ -251,7 +259,8 @@ mod tests {
         assert!(crate::hook::parse_protected(Some(&protected))
             .unwrap()
             .is_empty());
-        assert_eq!(quick_file(&[], Folder::Leima), None);
+        assert!(crate::kaava::lines(&quick_file(&[], Folder::Leima)).is_empty());
+        assert!(quick(&[]).is_empty());
     }
 
     #[test]
@@ -259,7 +268,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Cargo.toml"), "{}").unwrap();
         let found = Found::of(&detect(dir.path()));
-        let text = quick_file(&found.checks, Folder::Leima).unwrap();
+        let text = quick_file(&found.checks, Folder::Leima);
         assert_eq!(
             crate::kaava::lines(&text),
             [

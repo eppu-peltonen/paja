@@ -18,10 +18,12 @@
 
 pub mod check;
 pub mod comment;
+pub mod doctor;
 pub mod forge;
 pub mod gh;
 pub mod git;
 pub mod hook;
+pub mod init;
 pub mod kaava;
 pub mod land;
 pub mod platform;

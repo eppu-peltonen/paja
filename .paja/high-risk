@@ -93,6 +93,12 @@ crates/leima/src/gh.rs
 crates/leima/src/forge/
 crates/leima/src/land.rs
 crates/leima/src/land/
+crates/leima/src/stacks.rs
+crates/leima/src/stacks/
+crates/leima/src/init.rs
+crates/leima/src/init/
+crates/leima/src/doctor.rs
+crates/leima/src/doctor/
 crates/paja/src/sandbox.rs
 crates/paja/src/sandbox/
 crates/leima/src/platform.rs
